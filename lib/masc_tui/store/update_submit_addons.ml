@@ -53,6 +53,32 @@ let detach (form : Form.t) ~target =
   in
   Form.post form (Cmd.Post_lane_addon_detach target)
 
+let submit_action ?modal ~instance_id ~expected_incarnation action (m : Model.t) =
+  let* action = Lane_action_wire.canonical action in
+  let submission_id, m = match modal with
+    | Some modal -> Model.modal_mark_submitting_with_id modal m
+    | None -> Model.next_modal_submission_id m
+  in
+  let input = action |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string in
+  let same (item : Runtime_state.pending_action) =
+    String.equal item.worker instance_id && Agent_core_sha256.equal input item.input in
+  let pending = m.runtime.addon_pending_actions in
+  let addon_pending_actions, cmd = match List.find_opt same pending with
+    | Some item ->
+        pending, Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_action_status
+          { instance_id; request_id = item.request; submission_id } }
+    | None ->
+        let request_id = "tui-addon-" ^ Random_id.uuid_v7 () in
+        let item : Runtime_state.pending_action = { worker = instance_id; request = request_id; input } in
+        item :: pending, Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_lane_addon_action
+          { instance_id; expected_incarnation; request_id; submission_id; action } }
+  in
+  let runtime = { m.runtime with addon_pending_actions; addon_action_visit = Some submission_id } in
+  Ok ({ m with runtime }, [cmd])
+
+let submit_from_form (form : Form.t) ~instance_id ~expected_incarnation action =
+  submit_action ~modal:form.modal ~instance_id ~expected_incarnation (`Assoc action) form.m
+
 (* The name chosen in the form goes in unless the payload names an action. *)
 let invoke_action (form : Form.t) ~instance_id ~action_selector =
   let* payload =
@@ -73,30 +99,11 @@ let invoke_action (form : Form.t) ~instance_id ~action_selector =
                (Say.make ~ko:"목록에서 명령을 고르거나 비우고 JSON을 입력하세요."
                   ~en:"Choose a listed action or leave it blank to send JSON.")))
   in
-  Form.post form
-    (Cmd.Post_lane_addon_action
-       {
-         instance_id;
-         expected_incarnation = instance_id;
-         request_id =
-           Printf.sprintf "tui-addon-act-%Ld" (Clock.Mono.to_ns form.now);
-         action = `Assoc action;
-       })
+  submit_from_form form ~instance_id ~expected_incarnation:instance_id action
 
 let act (form : Form.t) ~instance_id ~expected_incarnation =
   let* action = Form.json_object form "action" ~called:"action" in
-  let runtime, request_id =
-    Runtime_addons_store.next_addon_request_id form.m.runtime
-  in
-  Form.post
-    { form with m = { form.m with runtime } }
-    (Cmd.Post_lane_addon_act
-       {
-         instance_id;
-         expected_incarnation;
-         request_id;
-         action = `Assoc action;
-       })
+  submit_from_form form ~instance_id ~expected_incarnation action
 
 let save_declaration form ~file_name ~mode ~expected_source_revision =
   let file_name =

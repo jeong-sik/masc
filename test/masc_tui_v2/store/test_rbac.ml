@@ -1751,7 +1751,7 @@ let test_slash_addon_status_rbac () =
   in
   let req =
     Cmd.Get_lane_addon_action_status
-      { instance_id = "inst-1"; request_id = "req-9" }
+      { instance_id = "inst-1"; request_id = "req-9"; submission_id = 1 }
   in
   check_verdict "worker_session allowed /addon status" Rbac.Allowed
     (Rbac_policy.decide_slash_parsed Rbac.worker_session parsed);

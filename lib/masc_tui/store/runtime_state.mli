@@ -70,6 +70,12 @@ type skill_write = {
   status : Wire_skills.skill_write_status;
 }
 
+type pending_action = {
+  worker : string;
+  request : string;
+  input : Agent_core_sha256.t;
+}
+
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_account_usage.provider_usage_windows Observed.t;
@@ -97,7 +103,9 @@ type t = {
   addon_last_action_receipt : Wire_lane_addons.addon_action_receipt Observed.t;
   addon_slice : Wire_lane_addons.addon_slice_snapshot Observed.t;
   study_session : Study_session.t;
-  addon_req_seq : int;
+  addon_pending_actions : pending_action list;
+  addon_action_visit : int option;
+  addon_operator_preview : (string * string * string) option;
   browser_scene : (int * Wire_browser_lane.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_browser_lane.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_browser_lane.browser_op_receipt Observed.t;

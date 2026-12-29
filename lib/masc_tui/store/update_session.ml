@@ -166,6 +166,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         addon_detail = None; addon_package_catalog = empty.addon_package_catalog;
         addon_package_preview = empty.addon_package_preview;
         addon_last_action_receipt = empty.addon_last_action_receipt;
+        addon_pending_actions = []; addon_action_visit = None; addon_operator_preview = None;
         addon_slice = empty.addon_slice; addon_declaration_doc = empty.addon_declaration_doc;
         pending_addon_decl_path = None; addon_selected_index = 0; addon_scroll_offset = 0;
         browser_lane = empty.browser_lane; browser_tabs = empty.browser_tabs;

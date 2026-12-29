@@ -481,35 +481,6 @@ let lane_addon_declaration ~now ~source_path
           (Msg.http_error_summary err) next
       , cmds )
 
-let lane_addon_action_status ~now
-    (result : (Wire_lane_addons.addon_action_receipt, Msg.http_error) result) (m : Model.t) =
-  match result with
-  | Ok recp ->
-      let runtime =
-        Runtime_addons_store.apply_addon_action_receipt ~observed_at:now recp m.runtime
-      in
-      let toast =
-        Say.make
-          ~ko:
-            (Printf.sprintf "Add-on 액션 상태: %s [%s]" recp.request_id recp.state)
-          ~en:
-            (Printf.sprintf "Add-on action status: %s [%s]" recp.request_id
-               recp.state)
-      in
-      ( { m with runtime }
-        |> Model.with_toast ~now ~level:Model.Toast_info toast
-      , [] )
-  | Error err ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:
-            (Say.make ~ko:"Add-on 액션 상태 조회" ~en:"Add-on action status")
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
-
 let lane_addon_slice ~now
     (result : (Wire_lane_addons.addon_slice_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with
@@ -555,19 +526,7 @@ let lane_addon_operator ~now ~instance_id ~mode_label
       let preview =
         Masc_tui_term.Grapheme.truncate_to_width ~max_width:120 raw_s
       in
-      let receipt : Wire_lane_addons.addon_action_receipt =
-        {
-          instance_id;
-          request_id = "operator:" ^ mode_label;
-          state = "ok";
-          detail = Some preview;
-          result_json = Some json;
-        }
-      in
-      let runtime =
-        Runtime_addons_store.apply_addon_action_receipt ~observed_at:now receipt
-          m.runtime
-      in
+      let runtime = { m.runtime with addon_operator_preview = Some (instance_id, mode_label, preview) } in
       let toast =
         Say.make
           ~ko:

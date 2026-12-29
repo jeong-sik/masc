@@ -6,5 +6,5 @@
 (library
  (name lane_action_wire)
  (public_name masc.lane_action_wire)
- (libraries masc.lane_action_laws yojson)
+ (libraries masc.lane_action_laws masc.result_list yojson)
  (preprocess (pps ppx_enumerate)))

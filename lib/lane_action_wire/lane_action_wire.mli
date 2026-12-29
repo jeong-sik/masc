@@ -7,6 +7,18 @@
     has a name. The host and the workers both use these functions, so the
     name a worker writes is the name the host reads. *)
 
+(** A host receipt carries a [state], a worker answers with a [package_status]. *)
+type state = Lane_action_laws.state =
+  | Queued | Running | Confirmed | Failed_before_effect | Outcome_unknown
+
+val state_name : state -> string
+val state_of_json : Yojson.Safe.t -> (state, string) result
+
+val unique : (string * 'a) list -> (unit, string) result
+val canonical : Yojson.Safe.t -> (Yojson.Safe.t, string) result
+(** The host and the submitter match the same input, including object order
+    and numerical values written either as integers or as integral floats. *)
+
 type package_status = Lane_action_laws.package_status =
   | Package_confirmed
   | Package_failed_before_effect

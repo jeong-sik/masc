@@ -304,13 +304,3 @@ let apply_addon_action_receipt ~observed_at recp t =
 
 let apply_addon_slice ~observed_at sl t =
   { t with Runtime_state.addon_slice = Observed.settle (Observed.answer ~observed_at sl) t.Runtime_state.addon_slice }
-
-let addon_request_nonce =
-  let pid = Unix.getpid () in
-  let ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
-  Printf.sprintf "%d-%Lx" pid ms
-
-let next_addon_request_id t =
-  let n = t.Runtime_state.addon_req_seq in
-  ( { t with Runtime_state.addon_req_seq = n + 1 },
-    Printf.sprintf "tui-addon-%s-%d" addon_request_nonce n )

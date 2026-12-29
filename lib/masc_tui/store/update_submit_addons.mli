@@ -4,6 +4,12 @@ module Form = Update_submit_form
 
 val attach : Form.t -> Form.sent
 val detach : Form.t -> target:Masc_tui_core.Nav.addon_removal -> Form.sent
+val submit_action :
+  ?modal:Model.inline_modal_state -> instance_id:string -> expected_incarnation:string ->
+  Yojson.Safe.t -> Model.t -> Form.sent
+(** Identical unresolved input looks up the first request. A numbered reply
+    only settles the form that submitted or checked it. *)
+
 val invoke_action : Form.t -> instance_id:string ->
   action_selector:Masc_tui_core.Nav.addon_action_selector -> Form.sent
 

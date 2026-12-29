@@ -227,6 +227,7 @@ type get_request =
   | Get_goal_confirmation of { goal_id : string; node_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
+      submission_id : int;
       instance_id : string;
       request_id : string;
     }
@@ -496,6 +497,7 @@ type post_request =
     }
   | Post_lane_addon_detach of Nav.addon_removal
   | Post_lane_addon_action of {
+      submission_id : int;
       instance_id : string;
       expected_incarnation : string;
       request_id : string;
@@ -620,12 +622,6 @@ type post_request =
       keeper_name : string option;
       broadcast : bool;
       request_id : string option;
-    }
-  | Post_lane_addon_act of {
-      instance_id : string;
-      expected_incarnation : string;
-      request_id : string;
-      action : Yojson.Safe.t;
     }
   | Post_lane_addon_operator of {
       instance_id : string;

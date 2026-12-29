@@ -1,0 +1,3 @@
+### Fixed
+
+- The Add-on menu and `/addon act` now use the same receipt. Repeating an unresolved action on the same worker checks the original request. Only the matching reply can close its editor.

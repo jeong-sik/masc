@@ -37,7 +37,7 @@ let submit ?choice tools ~name ~payload =
   let _, commands = Update_nav_submit.submit_inline_modal ~now:(Clock.Mono.of_ns 1_000_000_000L)
     {opened with inline_modal=Some {modal with fields}} in
   match List.filter_map (function
-    | Cmd.Http_post {req=Cmd.Post_lane_addon_action {instance_id;expected_incarnation;request_id;action};_} ->
+    | Cmd.Http_post {req=Cmd.Post_lane_addon_action {instance_id;expected_incarnation;request_id;action;_};_} ->
         Alcotest.(check string) "the selected worker" instance.instance_id instance_id;
         Alcotest.(check string) "the same incarnation" instance_id expected_incarnation;
         Some (Action.arguments ~instance_id ~request_id ~action)
@@ -98,7 +98,76 @@ let unlisted () =
   Alcotest.(check bool) "a valid object with no required selection stays raw" true
     (selector (envelope plain) = Nav.Json_action)
 
+let receipt_recovery () =
+  let instance_id = "dispute-worker" in
+  let now = Clock.Mono.of_ns 1_500_000_000L in
+  let submit (model : Model.t) form key payload =
+    let opened, _ = Nav_forms.open_inline_modal model form in
+    let modal = Option.get opened.inline_modal in
+    let fields = List.map (fun (field : Model.modal_form_field) ->
+      if String.equal field.key key then {field with value=payload} else field) modal.fields in
+    Update_nav_submit.submit_inline_modal ~now {opened with inline_modal=Some {modal with fields}} in
+  let post = function
+    | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {request_id;submission_id;_};_}] ->
+        request_id, submission_id
+    | _ -> Alcotest.fail "expected exactly one post" in
+  let lookup request = function
+    | [Cmd.Http_get {req=Cmd.Get_lane_addon_action_status {instance_id=worker;request_id;submission_id};_}] ->
+        Alcotest.(check (pair string string)) "original worker and request" (instance_id,request) (worker,request_id);
+        submission_id
+    | _ -> Alcotest.fail "expected exactly one status lookup, without another post" in
+  let reply (m : Model.t) request_id submission_id operation result =
+    let reply = Msg.Reply_lane_addon_action_receipt {instance_id;request_id;submission_id;operation;result} in
+    fst (Update.step ~now m (Msg.Http_reply {epoch=m.epoch;reply})) in
+  let menu = Nav.Addon_invoke_action {instance_id; action_selector=Nav.Json_action} in
+  let command = Nav.Addon_act_form {instance_id;expected_incarnation=instance_id} in
+  let payload = {|{"revision":7,"kind":"dispute"}|} in
+  let action = Yojson.Safe.from_string payload in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let sending, commands = submit initial menu "addon_action_payload" payload in
+  let id, first = post commands in
+  let read ?(worker=instance_id) ?(input=action) state result =
+    let receipt : Action.receipt = {instance_id;incarnation=worker;request_id=id;
+      requester="operator";executor=None;input_sha256="";action=input;state;result;detail=None} in
+    Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id:id (Action.to_json receipt)
+    |> Result.map_error (fun reason -> Msg.Decode_error reason) in
+  let lost = reply sending id first `Post (Error (Msg.Transport (Health.Other_io "lost"))) in
+  Alcotest.(check bool) "lost response keeps the entered action"
+    true (Option.exists (fun (m : Model.inline_modal_state) ->
+      not m.submitting && List.exists (fun (f : Model.modal_form_field) -> f.value=payload) m.fields) lost.inline_modal);
+  let checking, commands = submit lost command "action" {|{"kind":"dispute","revision":7.0}|} in
+  let second = lookup id commands in
+  let late = reply checking id first `Post (read Queued None) in
+  Alcotest.(check bool) "late post cannot close the other form" true
+    (Option.exists (fun (m : Model.inline_modal_state) -> m.submitting && m.submission_id=second) late.inline_modal);
+  let success = Some (`Assoc ["disputed",`Bool true]) in
+  let rejected = reply late id second `Lookup (read ~input:(`Assoc []) Confirmed success) in
+  let again model =
+    let m, commands = Update_nav_submit.submit_inline_modal ~now model in
+    m, lookup id commands in
+  let verifying, third = again rejected in
+  let unknown = reply verifying id third `Lookup (read Outcome_unknown None) in
+  let next, fourth = again unknown in
+  let missing = reply next id fourth `Lookup
+    (Error (Msg.Http_error {status=400;body="";api_error=None})) in
+  let next, fifth = again missing in
+  let completed = reply next id fifth `Lookup (read Confirmed success) in
+  Alcotest.(check bool) "verified result closes the submitting form" true (Option.is_none completed.inline_modal);
+  let receipt = Option.get (Observed.to_option completed.runtime.addon_last_action_receipt) in
+  Alcotest.(check bool) "the first action's result remains available" true
+    (receipt.request_id=id && receipt.state=Confirmed && receipt.result_json=success);
+  let _, commands = submit completed menu "addon_action_payload" payload in
+  Alcotest.(check bool) "after completion a deliberate new action gets its own id" true (fst (post commands) <> id);
+  Alcotest.(check bool) "a retired worker cannot settle this action" true
+    (Result.is_error (read ~worker:"other" Confirmed success));
+  Alcotest.(check bool) "confirmation needs its result" true (Result.is_error (read Confirmed None));
+  let refused = reply sending id first `Post (read Failed_before_effect None) in
+  let _, commands = Update_nav_submit.submit_inline_modal ~now refused in
+  Alcotest.(check bool) "a pre-effect failure keeps the editor and permits a fresh attempt" true
+    (fst (post commands) <> id)
+
 let () = Alcotest.run "Lane action forms" ["submit", [
+  Alcotest.test_case "One receipt across menu and command, failure and re-entry" `Quick receipt_recovery;
   Alcotest.test_case "Camera revision and default action" `Quick camera;
   Alcotest.test_case "Table command and cable schema" `Quick table;
   Alcotest.test_case "No, unreadable and raw schemas" `Quick unlisted;

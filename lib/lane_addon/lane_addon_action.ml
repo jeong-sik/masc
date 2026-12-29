@@ -9,8 +9,7 @@ type receipt = {
 type package_status = Lane_action_laws.package_status =
   | Package_confirmed | Package_failed_before_effect | Package_outcome_unknown
 type package_result = { status : package_status; result : Yojson.Safe.t; output : Lane_addon_types.output option }
-let state_name = function Queued -> "queued" | Running -> "running" | Confirmed -> "confirmed"
-  | Failed_before_effect -> "failed_before_effect" | Outcome_unknown -> "outcome_unknown"
+let state_name = Lane_action_wire.state_name
 let to_json (r : receipt) = `Assoc ["instance_id", `String r.instance_id;
   "incarnation", `String r.incarnation; "request_id", `String r.request_id;
   "requester", `String r.requester; "executor", Json_encode.option Lane_addon_lifecycle.resource_to_json r.executor;
@@ -40,10 +39,7 @@ let of_json json =
     | `Null -> Ok None
     | value -> Lane_addon_lifecycle.resource_of_json value |> Result.map Option.some in
   let* detail = nullable_text "detail" in
-  let* state = match List.assoc "state" fields with
-    | `String "queued" -> Ok Queued | `String "running" -> Ok Running
-    | `String "confirmed" -> Ok Confirmed | `String "failed_before_effect" -> Ok Failed_before_effect
-    | `String "outcome_unknown" -> Ok Outcome_unknown | _ -> Error "invalid action state" in
+  let* state = Lane_action_wire.state_of_json (List.assoc "state" fields) in
   let* action = canonical (List.assoc "action" fields) in
   let* result = match List.assoc "result" fields with
     | `Null -> Ok None

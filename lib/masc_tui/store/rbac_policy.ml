@@ -194,7 +194,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_action _
   | Cmd.Post_lane_addon_observe _
   | Cmd.Post_lane_addon_evidence _
-  | Cmd.Post_lane_addon_act _
   (* Which Keepers this account answers is on their rows
      ([Rbac.Keeper_answer]), read before the command is made. *)
   | Cmd.Post_ask_answer _

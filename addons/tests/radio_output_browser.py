@@ -14,6 +14,7 @@ from itertools import pairwise
 from pathlib import Path
 
 from aiohttp.test_utils import TestServer, unused_port
+from hub import BroadcastHub
 from models import SegmentKind, SegmentStatus, TrackSource
 from public_receiver import SCHEDULE_CHECKED, build_receiver
 from radio_link_receivers import compare, exercise
@@ -162,6 +163,7 @@ class OutputExercise:
         self.receivers: asyncio.Task[list[dict]] | None = None
         self.profile = station.data_dir / "studio-output.toml"
         self.home = station.store.audio_dir
+        self.hub = BroadcastHub(station.root / "media", clock=lambda: station.air.clock())
         self.upstream = self.relay = None
         self.recorder: asyncio.subprocess.Process | None = None
         self.changes: list[dict] = []
@@ -210,7 +212,7 @@ class OutputExercise:
         port = unused_port()
         origin = f"http://127.0.0.1:{port}"
         self.upstream = TestServer(build_app(station.store, station.config, station.search, station.air,
-                                             allowed_origin=origin, local_only=False))
+                                             allowed_origin=origin, local_only=False, hub=self.hub))
         await self.upstream.start_server()
         assert isinstance(self.upstream.port, int)
         self.relay = TestServer(build_receiver(origin=origin, port=self.upstream.port, data=station.data_dir,
@@ -218,6 +220,24 @@ class OutputExercise:
         await self.relay.start_server()
         await asyncio.wait_for(self.relay.app[SCHEDULE_CHECKED].wait(), 5)
         return origin
+
+    async def stage(self, show: bool) -> None:
+        if show:
+            path = self.station.root / "card.png"
+            await asyncio.to_thread(subprocess.run, [
+                "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180",
+                "-frames:v", "1", "-threads", "1", str(path),
+            ], check=True)
+            picture = self.hub.vault.register_existing("operator", {
+                "title": "Picture check", "file_path": str(path),
+            }, allow_any_path=True)
+            self.hub.stage.cue("operator", {
+                "channel": "cinema", "mode": "image_audio", "title": "정지 화면 점검",
+                "visual_asset": picture["asset_id"], "duration": 60,
+            }, vault=self.hub.vault)
+        else:
+            self.hub.stage.clear_channel("cinema", now=self.station.air.clock())
+        self.station.air.notify_change("cinema", "stage_cue" if show else "stage_clear")
 
     def cut(self, name: str) -> None:
         station = self.station
@@ -281,3 +301,4 @@ class OutputExercise:
         for server in (self.relay, self.upstream):
             if server is not None:
                 await server.close()
+        self.hub.close()

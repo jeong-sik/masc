@@ -285,6 +285,21 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.newChannel = await publicPage.getAttribute("#studio-screen", "aria-label");
     assert(report.newChannel.includes("Cinema Wave") && !report.newChannel.includes("지금은 보이는 라디오"));
     await capture(publicPage, "visual-standby-receiver");
+    assert.equal(await command("stage"), "stage");
+    await publicPage.waitForSelector("#stage-jump:visible");
+    await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
+    report.stage = await publicPage.locator("#stage-image").evaluate(img => ({
+      width: img.naturalWidth, height: img.naturalHeight, top: img.getBoundingClientRect().top + scrollY,
+    }));
+    assert.equal(report.stage.width, 320);
+    assert.equal(report.stage.height, 180);
+    assert(report.stage.top < 200);
+    assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "broadcast-stage");
+    await capture(publicPage, "visual-stage-receiver");
+    assert.equal(await command("clear"), "clear");
+    await publicPage.waitForSelector("#broadcast-stage", { state: "hidden" });
+    await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
+    assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "studio-screen");
     const offline = await browser.newContext({ locale: "ko-KR", viewport: { width: 1240, height: 1100 } });
     contexts.push(offline);
     offline.setDefaultTimeout(8000);

@@ -24,7 +24,7 @@
   color: var(--accent);
 }
 #studio-watch[aria-pressed="true"] { border-color: currentColor; }
-#studio-link {
+#studio-link, #stage-jump {
   padding: 9px 0;
   color: var(--text);
   text-underline-offset: 4px;
@@ -39,7 +39,21 @@
   overflow: hidden;
 }
 #wide-screen #studio-screen { margin: 0; border-radius: 0; }
-#wide-screen:not([hidden]) + .cabinet { max-width: 540px; margin-inline: auto; }
+#broadcast-stage { margin: 0 calc(-1 * clamp(14px, 3.4vw, 46px)) 18px; }
+#broadcast-stage .stage-video, #broadcast-stage .stage-image { object-fit: contain; }
+.hero-cabinet > :is(#wide-screen, #broadcast-stage):not([hidden]) ~ .cabinet { max-width: 540px; margin-inline: auto; }
+#broadcast-stage:fullscreen {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  background: #070812;
+  border: 0;
+  border-radius: 0;
+}
+#broadcast-stage:fullscreen :is(.stage-video, .stage-image) { flex: 1; min-height: 0; }
+body.is-mini .hero-cabinet:has(#broadcast-stage:not([hidden])) { display: contents !important; }
+body.is-mini #cabinet { display: none; }
+body.is-mini #broadcast-stage { width: 100%; margin: 12px 0; }
 #studio-screen:fullscreen { width: 100%; height: 100%; object-fit: contain; border-radius: 0; background: #070812; margin: 0; }
 #air-screen, #picture-fullscreen { min-height: 44px; }
 #air-screen { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); }

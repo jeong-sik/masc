@@ -103,6 +103,11 @@ async def exercise(
                         player.stdin.write(b"recorded\n")
                         await player.stdin.drain()
                         continue
+                    case b"stage" | b"clear" if output:
+                        await output.stage(message.strip() == b"stage")
+                        player.stdin.write(message)
+                        await player.stdin.drain()
+                        continue
                     case b"revoke" if output:
                         output.profile.unlink()
                         player.stdin.write(b"revoked\n")

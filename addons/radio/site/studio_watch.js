@@ -9,6 +9,10 @@
   const automatic = $("air-screen");
   const expand = $("picture-fullscreen");
   const link = $("studio-link");
+  const broadcast = $("broadcast-stage");
+  const video = $("vault-video");
+  const image = $("stage-image");
+  const jump = $("stage-jump");
   const message = $("studio-message");
   const t = (en, ko) => window.RadioListening?.isKorean ? ko : en;
   const promptTimeout = 8000;
@@ -19,6 +23,7 @@
   let local = false;
   let packet = null;
   let view = null;
+  let nativeStage = false;
 
   // On two-column receivers keep the controls and player in place when
   // switching pictures. Only move the silent canvas, never a media element.
@@ -44,6 +49,9 @@
     toggle.setAttribute("aria-pressed", String(feed));
     automatic.textContent = auto ? t("Audio only", "소리만 듣기") : t("Visual radio", "보이는 라디오");
     automatic.setAttribute("aria-pressed", String(auto));
+    jump.textContent = t("View stage", "무대 보기");
+    automatic.hidden = nativeStage;
+    jump.hidden = !nativeStage;
     expand.textContent = t("Full screen", "전체 화면");
   }
 
@@ -52,8 +60,23 @@
     message.textContent = text;
   }
 
+  function fullscreenTarget() {
+    if (!screen.hidden) return screen;
+    return nativeStage ? broadcast : null;
+  }
+
+  function fullscreenControl() {
+    const target = fullscreenTarget();
+    expand.hidden = !document.fullscreenEnabled || !target?.requestFullscreen;
+    if (target) expand.setAttribute("aria-controls", target.id);
+    else expand.removeAttribute("aria-controls");
+  }
+
   function visible(show) {
-    if (show && !screen.hidden) return;
+    if (show === !screen.hidden) {
+      fullscreenControl();
+      return;
+    }
     if (!show) {
       if (document.fullscreenElement === screen) document.exitFullscreen().catch(() => {});
       screen.getContext("2d")?.clearRect(0, 0, screen.width, screen.height);
@@ -61,7 +84,7 @@
     }
     screen.hidden = !show;
     dock();
-    expand.hidden = !show || !document.fullscreenEnabled || !screen.requestFullscreen;
+    fullscreenControl();
   }
 
   function disconnect(text = "") {
@@ -82,7 +105,20 @@
     const current = packet?.data.channel === channel ? packet : null;
     tell(replay ? t("Return to live to see this channel.", "생방송으로 돌아가면 다시 보여요.")
       : current ? "" : t("Waiting for the station…", "방송국 연결을 기다리고 있어요."));
-    view.renderer.update(replay ? null : current);
+    // The player's existing stage stays in the DOM throughout. Never
+    // open a second media source or cover a broadcast with a title card.
+    view.renderer.update(replay || nativeStage ? null : current);
+  }
+
+  function stageChanged() {
+    const live = Boolean(channel && !broadcast.hidden && !window.RadioReplay?.session?.active
+      && ((!video.hidden && !video.error && !video.ended && video.readyState >= 2)
+        || (!image.hidden && image.complete && image.naturalWidth)));
+    if (nativeStage && !live && document.fullscreenElement === broadcast) document.exitFullscreen().catch(() => {});
+    nativeStage = live;
+    label();
+    showProgramme();
+    fullscreenControl();
   }
 
   async function follow() {
@@ -205,14 +241,17 @@
 
   expand.onclick = () => {
     const active = view;
-    if (!screen.hidden) screen.requestFullscreen().catch(() => {
+    fullscreenTarget()?.requestFullscreen().catch(() => {
       if (active === view) tell(t("Full screen unavailable.", "전체 화면으로 전환할 수 없어요."));
     });
   };
   automatic.onclick = () => view?.kind === "auto" ? disconnect() : follow();
   toggle.onclick = () => view?.kind === "feed" ? disconnect() : connect();
   const replay = $("replay");
-  if (replay) new MutationObserver(showProgramme).observe(replay, { attributes: true, attributeFilter: ["hidden"] });
+  if (replay) new MutationObserver(stageChanged).observe(replay, { attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(stageChanged).observe(broadcast, { attributes: true, subtree: true, attributeFilter: ["hidden", "src"] });
+  for (const name of ["loadeddata", "emptied", "playing", "ended", "error"]) video.addEventListener(name, stageChanged);
+  for (const name of ["load", "error"]) image.addEventListener(name, stageChanged);
   window.addEventListener("pagehide", () => disconnect());
   window.RadioStudioWatch = {
     observe(data, requestedAt) {
@@ -231,11 +270,11 @@
       else link.removeAttribute("href");
       if (!channel) {
         packet = null;
+        stageChanged();
         return;
       }
       if (packet) packet.data.station = station;
-      showProgramme();
-      label();
+      stageChanged();
       if (first) {
         first = false;
         if (requested === "auto") void follow();

@@ -825,6 +825,12 @@ show. The receiver needs neither a live console nor a connection to the
 studio. It never sends a video request to the private station. This is an
 automatic visualisation, independent of a producer's manual cuts.
 
+When a station picture or video is already playing on the stage, the
+receiver gives that player priority. **View stage** jumps to the original
+media and **Full screen** includes its credits. When the stage closes,
+the automatic picture resumes if it was on. Switching the picture never
+creates another player or starts a second audio source.
+
 Upgrade the public receiver and station from the same package. The receiver
 needs the shared picture modules in its list of page files. See
 [public receiver handover](#keep-the-public-address-available-during-a-restart).

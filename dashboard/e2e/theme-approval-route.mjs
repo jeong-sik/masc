@@ -9,6 +9,7 @@ import { patchbayPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
+import { checkJudgeNames } from './theme-legibility.mjs'
 import { checkRackThemes, wireContrast } from './theme-rack.mjs'
 
 const keeper = 'dawn'
@@ -760,6 +761,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   })
   assert.deepEqual(branches, { source: own.id, moved: 'reply-check', kept: own.id, clipped: [] },
     'The original judge and both branches must fit the rack')
+  await checkJudgeNames(preview)
   await capture(page, size + '-approval-tool-split')
   await activate(wiring.getByTestId('pb-judge-add'))
   await inspector.and(page.locator(':focus')).waitFor()

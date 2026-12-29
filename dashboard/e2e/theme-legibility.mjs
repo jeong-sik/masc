@@ -62,3 +62,25 @@ export async function contrastOn(surface, foreground) {
     return { opaque: base.opacity === 255, ratio }
   }, foreground)
 }
+
+// The short words of the fixture judge IDs each fit the card. The whole
+// ID can span two lines, so measure each word separately from the icon.
+export async function checkJudgeNames(preview) {
+  const labels = await preview.locator('.pb-split-path > strong').evaluateAll(cards => cards.map(card => {
+    const text = card.lastChild
+    const range = document.createRange()
+    const words = [...text.data.matchAll(/[a-z]+/g)]
+    const split = words.filter(match => {
+      range.setStart(text, match.index)
+      range.setEnd(text, match.index + match[0].length)
+      const boxes = [...range.getClientRects()].filter(box => box.width > 0)
+      return !boxes.length || boxes.some(box => box.top !== boxes[0].top)
+    })
+    return { id: text.data, count: words.length, broken: split.map(match => match[0]) }
+  }))
+  assert.equal(labels.length, 2)
+  for (const label of labels) {
+    assert.equal(label.count, 2, label.id)
+    assert.deepEqual(label.broken, [], 'A short name broke inside a word in ' + label.id)
+  }
+}

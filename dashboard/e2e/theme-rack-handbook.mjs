@@ -2,6 +2,7 @@
 // The page is backed by the gallery's empty test workspace.
 import assert from 'node:assert/strict'
 import { resizeDashboard, setContrast } from './theme-inspection.mjs'
+import { checkJudgeNames } from './theme-legibility.mjs'
 import { THEME_PRESETS } from '../src/lib/appearance-names.ts'
 import { patchbayManualPath, patchbayPracticePath } from '../src/routes/paths.ts'
 
@@ -82,6 +83,7 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   await outcome('moved')
   await press('같은 대화에 게시')
   await outcome('original')
+  await checkJudgeNames(book.getByRole('group', { name: '분리한 초안' }))
   await shot('judges', book.locator('.split-example'))
   await book.getByRole('link', { name: '겹치는 작업' }).click()
   await chapter('overlap').waitFor()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkInteraction } from './theme-music-interaction.mjs'
+import { controls, trialPage, benchmark } from './daw-probe.mjs'
 import * as engine from '@coderline/alphatab'
 import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
@@ -54,13 +54,13 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  await benchmark(options.directory, trial => studioSession(parent, { ...options, trial },
+    (page, app) => trialPage(page, app, trial)))
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, trial }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1440, height: 900 }, acceptDownloads: true,
+    viewport: trial.viewport, hasTouch: trial.touch, acceptDownloads: true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
@@ -77,6 +77,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       return route.continue()
     })
     await page.route(prefix + '**', serveScore)
+    await controls(page, url, trial)
     await page.route(url => url.pathname === '/graphql', route => {
       const request = route.request()
       if (graphqlOperation(request.url(), { body: request.postData() }) !== 'LaneAddonsRelayQuery')
@@ -89,6 +90,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       if (path === 'capabilities') return route.fulfill({ json: {
         protocol: 1, installed: true, revision, lanes: [lane],
       } })
+      if (trial?.assets && path.startsWith('assets/' + revision + '/')) {
+        const name=path.split('/').at(-1)
+        const body=trial.assets[name]
+        if(!body)return route.abort()
+        return route.fulfill({contentType:name.endsWith('.css')?'text/css':'text/javascript',body})
+      }
       if (path === 'assets/' + revision + '/studio.mjs')
         return route.fulfill({ contentType: 'text/javascript', body: 'export * from ' + JSON.stringify(url + 'studio-web/studio.mjs') })
       if (path === 'assets/' + revision + '/studio.css')
@@ -100,6 +107,14 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       if (path === 'command') {
         const command = request.postDataJSON()
         const reply = value => route.fulfill({ json: { ok: true, value } })
+        if (trial) {
+          try { return reply(await trial.command(command)) }
+          catch (error) {
+            console.error('PROBE_COMMAND_ERROR', command.op, error)
+            errors.push(error.message)
+            return route.fulfill({ status: 400, json: { ok: false, code: error.studioCode, message: error.message } })
+          }
+        }
         if (command.op === 'list') return reply({ projects: [...projects.values()].map(({ id, title, kind }) => ({ id, title, kind })) })
         if (command.op === 'import') {
           imports.push(command)
@@ -127,7 +142,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      if (trial.expectAudio) assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
       assert.deepEqual(errors, [])
       assert.deepEqual(await reported.jsonValue(), [])
       return

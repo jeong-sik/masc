@@ -43,7 +43,7 @@ function inspect(ledger: Ledger, target: Target): Reading {
   const invalid = { message: '이 기억의 제안 자료를 확인할 수 없습니다.' }
   if (!isRecord(ledger)) return invalid
   const row = ledger.worldProposal
-  if (row === null) return { message: '이 판을 더 이상 볼 수 없습니다. 세계 보기를 다시 읽어 주세요.' }
+  if (row === null) return { message: '이 판을 더 이상 볼 수 없습니다. 다시 읽기를 눌러 주세요.' }
   if (!isRecord(row) || row.factId !== target.factId || row.revision !== target.revision) return invalid
   if (ledger.status === 'MISSING') return { message: '아직 저장된 정리 원장이 없습니다.' }
   if (ledger.status !== 'AVAILABLE' || !Array.isArray(row.proposers as unknown) || !row.proposers.length

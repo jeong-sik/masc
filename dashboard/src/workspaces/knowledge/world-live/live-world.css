@@ -221,11 +221,11 @@
 .wl-mark { color: var(--focus); margin-inline-end: var(--sp-2); font-weight: 600; }
 .wl-mark[data-review="CHECKED"] { color: var(--ok-fg); }
 .wl-mark:not([data-review]), .wl-review [data-warning="true"] { color: var(--warn-fg); }
-.wl-review, .wl-review-missing { display: grid; gap: var(--sp-1); margin-block: var(--sp-3); }
+.wl-review { display: grid; gap: var(--sp-1); margin-block: var(--sp-3); }
 .wl-selected .wl-review[role] .wl-actions { margin: 0; gap: var(--sp-2); }
 .wl-review button { min-height: 2.1rem; text-align: start; }
 .wl-review button[aria-pressed="true"] { color: var(--fg-1); background: var(--selection-bg); border-color: var(--focus); }
-.wl-review button[aria-disabled="true"] { cursor: default; }
+.wl-review button[aria-disabled="true"] { cursor: default; color: var(--fg-2); background: var(--bg-2); }
 .wl-review button span { display: inline-block; inline-size: 1em; text-align: center; color: var(--focus); }
 .wl-review small { line-height: 1.6; overflow-wrap: anywhere; }
 @container (max-width: 28rem) or (47rem < width < 68rem) {

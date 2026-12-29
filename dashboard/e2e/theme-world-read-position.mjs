@@ -1,0 +1,143 @@
+// A full archive with a long Korean record, delayed added-only notices
+// and a failed personal read. Compare the same DOM nodes on every frame.
+import assert from 'node:assert/strict'
+import { worldMemoryEventHref } from '../src/routes/world-memory-link.ts'
+import { claimChange } from '../src/test-support/world-log-graphql.ts'
+
+const sentence = '야간 입항을 승인하기 전에 서쪽 부두의 실제 수심과 마지막 관측 시각을 확인한다. 등대가 점검 중이면 임시 등표의 위치와 안내선의 대기 장소를 선장에게 알리고, 예정보다 조수가 빨리 빠지면 북쪽 선석으로 안내한다.'
+function event(now, seq) {
+  const text = [
+    '남쪽 잔교에서 어선의 귀항 순서를 정했다.',
+    '오전 운항을 마친 배는 동쪽 방파제 옆에서 정비한다.',
+    '서쪽 계류장의 통신 장비를 교체했다.',
+    '중앙 등대의 점등 시각을 항해 일지에 남겼다.',
+    '수심을 재는 동안 북쪽 부두의 출입을 제한한다.',
+    '안개가 짙어지면 출항 신호를 기다린다.',
+    '등표가 보이지 않는 해역에 안내선을 배치했다.',
+    '조수 관측표에 만조 시각을 반영했다.',
+  ]
+  return claimChange({
+    at: new Date(Date.parse(now) - (4751 - seq) * 60_000).toISOString(),
+    seq, claimId: 'harbour-' + seq, kind: 'ADDED',
+    actor: seq === 4644 ? 'librarian:west-harbour-night-approach-coordinator' : ['mist', 'moon', 'tide'][seq % 3],
+    claim: seq === 4644 ? sentence : text[seq % text.length],
+    summary: '항만 운영 · 야간 당직 일지',
+  })
+}
+
+async function watchPaper(button, heading, link) {
+  return button.evaluateHandle(async (action, { title, more }) => {
+    action.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    action.focus({ preventScroll: true })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const targets = [title, action, more].map(node => ({ node, start: node.getBoundingClientRect() }))
+    const initial = targets[1].start
+    const x = initial.left + initial.width / 2
+    const y = initial.top + initial.height / 2
+    const result = { frames: 0, moved: 0, detached: false, focused: true, hit: true, shift: null }
+    // Include recent-input shifts, restricted to the observed interval.
+    // This is not a page-lifetime cumulative layout shift score.
+    function add(entries) {
+      for (const entry of entries) result.shift += entry.value
+    }
+    const observer = globalThis.PerformanceObserver?.supportedEntryTypes?.includes('layout-shift')
+      ? new PerformanceObserver(list => add(list.getEntries())) : null
+    if (observer) {
+      result.shift = 0
+      observer.observe({ type: 'layout-shift' })
+    }
+    let next
+    function tick() {
+      for (const { node, start } of targets) {
+        result.detached ||= !node.isConnected || !node.getClientRects().length
+        const rect = node.getBoundingClientRect()
+        result.moved = Math.max(result.moved, Math.abs(start.left - rect.left), Math.abs(start.top - rect.top))
+      }
+      result.frames++
+      result.focused &&= action === document.activeElement
+      result.hit &&= action.contains(document.elementFromPoint(x, y))
+      next = requestAnimationFrame(tick)
+    }
+    tick()
+    return async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      cancelAnimationFrame(next)
+      if (observer) {
+        add(observer.takeRecords())
+        observer.disconnect()
+      }
+      return result
+    }
+  }, { title: await heading.elementHandle(), more: await link.elementHandle() })
+}
+
+export async function checkLongRead({ page, origin, size, capture, desk, log, refresh, writes }) {
+  const priorWrites = writes.length
+  log.changes = Array.from({ length: 298 }, (_, i) => event(log.now, 4352 + i))
+  log.observedRev = 4649
+  await page.goto(origin + '/dashboard/' + worldMemoryEventHref(4649))
+  await desk.getByRole('link', { name: '← 변경 이력으로' }).click()
+  await desk.getByText('전체 298건', { exact: true }).waitFor()
+  const queue = desk.getByRole('list', { name: '기록 목록' })
+  const row = queue.getByRole('button', { name: /r4644 ·/ })
+  await row.click()
+  const paper = desk.getByRole('region', { name: '기억 본문' })
+  const title = paper.getByRole('heading', { name: sentence })
+  const action = paper.getByRole('button', { name: '이 변경 확인' })
+  const link = paper.getByRole('link', { name: '이 변경만 열기 →' })
+  await title.waitFor()
+  assert(await paper.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.equal(await action.getAttribute('aria-disabled'), 'false')
+  await capture(page, size + '-memory-298')
+  const watch = await watchPaper(action, title, link)
+  log.changes = [...log.changes, ...Array.from({ length: 100 }, (_, i) => event(log.now, 4650 + i))]
+  log.observedRev = 4749
+  await refresh({ additions: true, marks: false }, async () => {
+    await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+    assert.equal(await action.getAttribute('aria-disabled'), 'true')
+  })
+  await paper.getByText(/내 표시를 읽지 못했습니다/).waitFor()
+  assert.equal(await action.getAttribute('aria-disabled'), 'true')
+  assert.equal(await action.getAttribute('aria-pressed'), null)
+  await action.evaluate(button => button.click())
+  await capture(page, size + '-memory-298-unavailable')
+  log.changes = [...log.changes, event(log.now, 4750)]
+  log.observedRev = 4750
+  await refresh({ additions: true, marks: true }, async () => {
+    await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+  })
+  await paper.getByText('나만 보는 표시 · 미확인', { exact: true }).waitFor()
+  assert.equal(await action.getAttribute('aria-disabled'), 'false')
+  const result = await watch.evaluate(stop => stop())
+  await watch.dispose()
+  console.info(size, '298 records, 101 arrivals, unavailable then restored marks', JSON.stringify(result))
+  assert(result.frames > 1 && !result.detached && result.focused && result.hit && result.moved <= 1)
+  if (size === 'phone') {
+    await desk.getByRole('button', { name: '← 목록으로' }).click()
+    assert(await row.evaluate(node => document.activeElement === node))
+  }
+  const show = desk.getByRole('button', { name: '새 변경 101건 보기' })
+  await show.waitFor()
+  assert(await desk.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert(await queue.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.equal(await row.getAttribute('aria-pressed'), 'true')
+  await capture(page, size + '-memory-298-list')
+  await show.click()
+  await desk.getByText('전체 399건', { exact: true }).waitFor()
+  await desk.getByRole('searchbox', { name: '변경 목록 검색' }).fill('r4644')
+  await row.click()
+  await title.waitFor()
+  // An unqualified invalidation must still remove the old text and all
+  // controls before the delayed answer says this record is gone.
+  log.changes = log.changes.filter(item => item.seq !== 4644)
+  await refresh({ additions: false, marks: true }, async () => {
+    await title.waitFor({ state: 'detached' })
+    assert(!await desk.evaluate((region, words) => region.textContent.includes(words), sentence))
+    assert.equal(await paper.getByRole('button', { name: '기록 링크 복사' }).count(), 0)
+    assert.equal(await action.count(), 0)
+  })
+  await paper.getByText('선택한 기록은 지금 이 범위에서 확인할 수 없습니다.').waitFor()
+  assert.equal(writes.length, priorWrites)
+  assert.deepEqual(log.faults, [])
+  console.info(size, 'Withdrew the selected record and actions before the fresh permission check completed')
+}

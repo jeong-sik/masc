@@ -7,6 +7,7 @@ async function context(browser,log,w){
  const ctx=await browser.newContext({viewport:{width:w,height:w===1440?960:844},locale:"ko-KR",serviceWorkers:"block"})
  ctx.setDefaultTimeout(8500)
  await ctx.addInitScript(()=>{
+    if(window!==window.top || location.protocol!=="http:" || location.pathname!=="/")return
     localStorage.setItem("masc.radio.player.v1","station")
     window.eventLog=[]
     window.pos=()=>{

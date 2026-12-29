@@ -1,10 +1,12 @@
-import { act, fireEvent, within } from '@testing-library/react'
+import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { parse as parseToml } from 'smol-toml'
 import { describe, expect, it } from 'vitest'
 import { ok } from '../../lib/result'
-import { newCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { bumpSessionEpoch } from '../../core/auth'
+import { newCable, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import {
-  blankRackSnapshot, container, leavePage, makeMockTransport, mountRack, q, saveButton, setUpRack,
+  blankRackSnapshot, choosePatch, container, leavePage, leaveRack, makeMockTransport, mountListening, mountRack,
+  patchbayChanged, patchSelect, powerButton, q, saveButton, setUpRack,
 } from './patchbay-rack.test-fixture'
 
 const keeper = 'b-1'
@@ -58,7 +60,7 @@ describe('connecting a Keeper to a patch judge', () => {
     expect(add.disabled).toBe(true)
     await input(id, 'post')
     await input(panel.getByTestId('pb-judge-instructions'), 'Check the channel.')
-    expect(leavePage()).toBe(false)
+    expect(leavePage()).toBe(true)
     await click(add)
     expect(document.activeElement).toBe(within(container).getByRole('complementary', { name: '선택한 연결' }))
     expect(q('pb-cable-judge')).toHaveProperty('value', 'post')
@@ -109,6 +111,132 @@ describe('connecting a Keeper to a patch judge', () => {
       judges: [{ id: existing.id, instructions: existing.instructions }],
       cables: [{ from: 'keeper:b-2.out.tool_input', to: 'keeper:b-2.in.tool_run', when: 'effect:answers_here', judge: existing.id }],
     })
+  })
+
+  it('keeps the unfinished instructions across navigation and rechecks the Keeper and effect before saving', async () => {
+    const data = snapshot()
+    const first = data.patches[0]!
+    const other = { ...first, id: 'other', name: 'Other' }
+    const saves: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...data, patches: [first, other] }, { savedCalls: saves, requestedPatchId: first.id })
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: 'Keeper' }), 'b-2')
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    await click(panel.getByRole('button', { name: '새 심판 만들기' }))
+    expect(leavePage()).toBe(false)
+    await input(panel.getByTestId('pb-judge-instructions'), 'Keep only with b-2.')
+    await choosePatch(other.id)
+    expect(patchSelect().value).toBe(first.id)
+    expect(document.activeElement).toBe(panel.getByTestId('pb-judge-id'))
+    await leaveRack()
+    expect(leavePage()).toBe(true)
+    await mountRack({ ...data, outsideTextPolicy: { ...policy, effects: ['answers_here'] } }, { savedCalls: saves })
+    expect(q('pb-judge-add')).toHaveProperty('disabled', true)
+    expect(saveButton().disabled).toBe(true)
+    await leaveRack()
+    await mountRack(data, { savedCalls: saves })
+    const resumed = within(q('pb-tool-wiring')!)
+    expect(resumed.getByRole('combobox', { name: 'Keeper' })).toHaveProperty('value', 'b-2')
+    expect(resumed.getByRole('combobox', { name: '검토할 작업' })).toHaveProperty('value', 'runs_code')
+    expect(resumed.getByTestId('pb-judge-instructions')).toHaveProperty('value', 'Keep only with b-2.')
+    await click(powerButton())
+    await click(saveButton())
+    expect(saves).toEqual([])
+    await click(resumed.getByTestId('pb-judge-add'))
+    await click(saveButton())
+    expect(parseToml(saves[0]!.toml)).toMatchObject({
+      judges: [{ instructions: 'Keep only with b-2.' }],
+      cables: [{ from: 'keeper:b-2.out.tool_input', to: 'keeper:b-2.in.tool_run', when: 'effect:runs_code' }],
+    })
+  })
+
+  it('parks instructions while a read removes the editor and never puts them on the replacement patch', async () => {
+    const first = snapshot()
+    const original = first.patches[0]!
+    const next: { current: PatchbaySnapshot } = { current: first }
+    const { send, transport } = await mountListening(first, next)
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    await click(panel.getByRole('button', { name: '새 심판 만들기' }))
+    await input(panel.getByTestId('pb-judge-instructions'), 'Private draft.')
+    for (const change of [
+      { outsideTextPolicy: { ...policy, readable: false } },
+      { patches: [{ ...original, access: { editable: false, deletable: false, owner: null } }] },
+      { patches: [{ ...original, id: 'replacement' }] },
+    ]) {
+      next.current = { ...first, ...change }
+      await send(patchbayChanged())
+      await waitFor(() => expect(q('pb-judge-held')).not.toBeNull())
+      expect(q('pb-judge-instructions')).toBeNull()
+      expect(leavePage()).toBe(true)
+      next.current = first
+      await send(patchbayChanged())
+      await waitFor(() => expect(q('pb-judge-instructions')).toHaveProperty('value', 'Private draft.'))
+      expect(patchSelect().value).toBe(original.id)
+    }
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    await leaveRack()
+    bumpSessionEpoch()
+    expect(leavePage()).toBe(false)
+    await mountRack(first)
+    expect(q('pb-judge-instructions')).toBeNull()
+  })
+
+  it('protects the original judge form too and clears the warning after explicit cancellation', async () => {
+    const data = snapshot({ judges: [{ id: 'one', instructions: 'Existing.', order: null }] })
+    await mountRack(data)
+    const judges = within(q('pb-judges')!)
+    await click(judges.getByText(/도구 호출 심판/))
+    await click(judges.getByTestId('pb-judge-start'))
+    await input(judges.getByTestId('pb-judge-id'), 'check-later')
+    await leaveRack()
+    await mountRack(data)
+    expect(q('pb-judge-id')).toHaveProperty('value', 'check-later')
+    expect(leavePage()).toBe(true)
+    await click(within(q('pb-judges')!).getByRole('button', { name: '취소' }))
+    expect(leavePage()).toBe(false)
+    expect(saveButton().disabled).toBe(true)
+  })
+
+  it('names all competing wires, separates unknown scopes and opens the chosen local wire', async () => {
+    const wire = newCable([], from, to)
+    const data = snapshot({
+      cables: [{ ...wire, id: 'a', judge: 'post' }, { ...wire, id: 'b', judge: 'code', whenFilter: 'effect:runs_code' }],
+      judges: ['post', 'code'].map(id => ({ id, instructions: 'Check calls.', order: null })),
+    })
+    const first = data.patches[0]!
+    const peer = { ...first, id: 'server', name: 'Other', outsideText: [], cables: [
+      { ...wire, id: 'third', whenFilter: 'effect:' }, { ...wire, id: 'fourth', whenFilter: 'effect:runs_code' },
+    ] }
+    await mountRack({ ...data, patches: [first, peer] }, { requestedPatchId: first.id })
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    const entries = within(panel.getByRole('status'))
+    expect(entries.getByText(/Other.*third.*확인 불가/)).toBeTruthy()
+    expect(entries.getByText(/Other.*fourth.*코드 실행/)).toBeTruthy()
+    await click(panel.getByRole('button', { name: /code.*케이블 열기/ }))
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'code')
+    await click(panel.getByRole('button', { name: /post.*케이블 열기/ }))
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'post')
+    expect(leavePage()).toBe(false)
+  })
+
+  it('explains a blocked connection and allows the same selection after cancelling a pending rule', async () => {
+    await mountRack(snapshot())
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    const create = panel.getByRole('button', { name: '새 심판 만들기' })
+    const rules = within(container.querySelector<HTMLElement>('.pb-approval')!)
+    await click(rules.getByText(/도구 실행 승인/))
+    await click(rules.getByText('승인 규칙 추가'))
+    const fresh = within(rules.getByText('취소').closest<HTMLElement>('.pb-approval-row')!)
+    await click(fresh.getByText('코드 실행'))
+    expect(create).toHaveProperty('disabled', true)
+    expect(panel.getByRole('status').textContent).toContain('승인 규칙')
+    await click(fresh.getByText('취소'))
+    expect(create).toHaveProperty('disabled', false)
+    await click(create)
+    expect(panel.getByTestId('pb-judge-id')).toBe(document.activeElement)
   })
 
   it.each(['any', 'effect:posts_elsewhere,runs_code'])('respects %s even behind a closed condition on another enabled patch', async whenFilter => {

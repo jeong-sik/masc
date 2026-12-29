@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { PatchbayPractice } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
-import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch, type NewApprovalRule, type UnsavedPatch } from '../../patchbay/patchbay-drafts'
+import {
+  forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch, type NewApprovalRule, type NewPatchJudge, type UnsavedPatch,
+} from '../../patchbay/patchbay-drafts'
 import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { PatchOnRack, RackDraft } from './patchbay-rack-draft'
 import { clonePatch, NO_PATCHES } from './patchbay-rack-helpers'
@@ -39,6 +41,7 @@ export function firstOnRack(
   const listed = initialSnapshot?.patches ?? NO_PATCHES
   const restorePatch = restored !== undefined && (
     restored.pending?.patchEdited !== false || initialSnapshot === undefined
+    || (restored.pending.judge !== undefined && !listed.some(p => p.id === restored.patch.id))
   )
   const patch = restorePatch
     ? restored.patch
@@ -71,34 +74,41 @@ export function useKeptEdits(input: {
   readonly inSandbox: boolean
   readonly restored: UnsavedPatch | undefined
   readonly pendingRule: NewApprovalRule | undefined
-  /** A pending rule on an otherwise clean patch must wait for its saved copy. */
+  readonly pendingJudge: NewPatchJudge | undefined
+  /** A pending form on an otherwise clean patch must wait for its saved copy. */
   readonly snapshot: PatchbaySnapshot | null
   readonly requestedPatchId: string | null | undefined
 }): void {
-  const { practice, inSandbox, restored, pendingRule, snapshot, requestedPatchId } = input
+  const { practice, inSandbox, restored, pendingRule, pendingJudge, snapshot, requestedPatchId } = input
   const { draft, dirty, isNew } = input.desk
   const [openedIn] = useState(currentSessionEpoch)
   useEffect(() => {
     if (practice !== null || inSandbox || !isEpochCurrent(openedIn)) return
-    if (draft !== null && (dirty || pendingRule)) {
-      keepUnsavedPatch(draft, isNew, pendingRule && { rule: pendingRule, patchEdited: dirty })
+    if (draft !== null && (dirty || pendingRule || pendingJudge)) {
+      const pending = pendingRule || pendingJudge ? {
+        ...(pendingRule && { rule: pendingRule }), ...(pendingJudge && { judge: pendingJudge }), patchEdited: dirty,
+      } : undefined
+      keepUnsavedPatch(draft, isNew, pending)
     } else forgetUnsavedPatch()
-  }, [draft, dirty, isNew, inSandbox, practice, pendingRule, openedIn])
+  }, [draft, dirty, isNew, inSandbox, practice, pendingRule, pendingJudge, openedIn])
   const told = useRef(false)
   useEffect(() => {
     if (restored === undefined || told.current) return
-    const ruleOnly = restored.pending?.patchEdited === false
-    if (ruleOnly && snapshot === null) return
+    const formOnly = restored.pending?.patchEdited === false
+    if (formOnly && snapshot === null) return
     told.current = true
     const name = restored.patch.name || restored.patch.id
-    if (ruleOnly && !snapshot?.patches.some((patch) => patch.id === restored.patch.id)) {
-      pushShellToast(`‘${name}’ 패치를 목록에서 찾을 수 없어 입력 중이던 승인 규칙을 버렸습니다.`, 'info')
+    const fields = [restored.pending?.rule && '승인 규칙', restored.pending?.judge && '심판'].filter(Boolean).join('과 ')
+    if (formOnly && !snapshot?.patches.some((patch) => patch.id === restored.patch.id)) {
+      pushShellToast(restored.pending?.judge
+        ? `‘${name}’ 패치가 목록에 없습니다. 입력 중이던 ${fields}을 이 탭에 보관합니다.`
+        : `‘${name}’ 패치를 목록에서 찾을 수 없어 입력 중이던 ${fields}을 버렸습니다.`, 'info')
       return
     }
     const other = requestedPatchId != null && requestedPatchId !== restored.patch.id
       ? ' 고른 패치는 열지 않았습니다. 다른 패치를 열려면 패치 선택에서 골라 주세요.' : ''
-    const rule = restored.pending ? ' 입력 중이던 승인 규칙은 아직 패치에 추가되지 않았습니다.' : ''
-    pushShellToast(`‘${name}’의 초안을 다시 열었습니다.${rule}${other}`, 'info')
+    const form = fields ? ` 입력 중이던 ${fields}은 아직 패치에 추가되지 않았습니다.` : ''
+    pushShellToast(`‘${name}’의 초안을 다시 열었습니다.${form}${other}`, 'info')
   }, [restored, snapshot, requestedPatchId])
 }
 

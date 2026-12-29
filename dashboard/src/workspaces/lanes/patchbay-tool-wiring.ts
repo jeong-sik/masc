@@ -1,13 +1,14 @@
 /** The rack can start a tool cable before the patch has a judge. The chosen
  *  effect never widens to "any" while the two ends are being connected. */
-import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { effectFilterLabel, parseEffectFilter } from '../../patchbay/patchbay-effect-filter'
-import type { PatchbayCable, PatchbayJudge, PatchbayPatch } from '../../patchbay/patchbay-model'
+import type { PatchbayJudge, PatchbayPatch } from '../../patchbay/patchbay-model'
 import { ApprovalEdge } from './patchbay-approval-nodes'
-import { NewJudge } from './patchbay-judges'
+import { NewJudge, type JudgeEntry } from './patchbay-judges'
 import { keeperKey } from './patchbay-rack-helpers'
 
 interface Props {
@@ -16,112 +17,141 @@ interface Props {
   readonly keepers: readonly string[]
   readonly preferred?: string
   readonly effects: readonly string[]
-  readonly paused: boolean
+  readonly pause: string | null
+  readonly entry: JudgeEntry
   readonly startEditing?: () => void
   readonly inspect: (id: string) => void
   readonly connect: (keeper: string, effect: string, judge: string | PatchbayJudge) => boolean
 }
 
-// Include out-of-view cables and a cable whose condition is closed. The
-// server checks the full set of enabled patches again when saving.
+// Include hidden cables and closed conditions. If the scope cannot be read,
+// let the operator inspect it without treating it as a confirmed match.
 function claims(keeper: string, effect: string) {
   const key = keeperKey(keeper)
   const from = outJack(key, 'tool_input')
   const to = inJack(key, 'tool_run')
-  return (cable: PatchbayCable) => {
-    if (cable.fromJack !== from || cable.toJack !== to) return false
+  return (patch: PatchbayPatch) => patch.cables.flatMap(cable => {
+    if (cable.fromJack !== from || cable.toJack !== to) return []
     const filter = parseEffectFilter(cable.whenFilter)
-    return filter.kind !== 'these' || filter.effects.includes(effect)
-  }
+    if (filter.kind === 'these' && !filter.effects.includes(effect)) return []
+    const scope = filter.kind === 'unreadable' ? '작업 범위 확인 불가' : effectFilterLabel(cable.whenFilter)
+    return [{ patch, cable, scope }]
+  })
 }
 
-export function ToolWiring({ patch, keepers, preferred, effects, peers, paused, startEditing, inspect, connect }: Props) {
-  const [picked, pick] = useState(preferred ?? (keepers.length === 1 ? keepers[0]! : ''))
-  const [task, choose] = useState('')
+export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, entry, startEditing, inspect, connect }: Props) {
+  const wiring = entry.value?.wiring
+  const [picked, pick] = useState(wiring?.keeper ?? preferred ?? (keepers.length === 1 ? keepers[0]! : ''))
+  const [task, choose] = useState(wiring?.effect ?? '')
   const [assignment, assign] = useState('')
-  const [adding, add] = useState(false)
-  const [open, show] = useState(false)
+  const [open, show] = useState(!!wiring)
   const id = useId()
-  const trigger = useRef<HTMLButtonElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const focusAfter = useRef<'new' | 'pick' | null>(null)
   useLayoutEffect(() => {
     if (!focusAfter.current) return
     const target = focusAfter.current === 'new' ? 'input' : '.pb-tool-destination :is(select, button):enabled'
     focusAfter.current = null
-    const control = body.current?.querySelector<HTMLElement>(target) ?? trigger.current
+    const control = body.current?.querySelector<HTMLElement>(target) ?? entry.opener.current
     control?.focus()
-  }, [adding, startEditing])
+  }, [wiring, startEditing, entry.opener])
   const judges = patch.judges ?? []
-  // A fresh listing cannot silently move a selection to a different Keeper.
-  const keeper = keepers.includes(picked) ? picked : ''
-  const effect = effects.includes(task) ? task : ''
+  // Keep an unfinished form bound to its original pair across a roster change.
+  const keeper = wiring?.keeper ?? picked
+  const effect = wiring?.effect ?? task
+  const missingKeeper = keeper !== '' && !keepers.includes(keeper)
+  const missingTask = effect !== '' && !effects.includes(effect)
   const judge = judges.some(row => row.id === assignment) ? assignment : ''
-  const match = keeper && effect ? claims(keeper, effect) : null
-  const local = match && patch.cables.find(match)
-  const other = match && peers.find(p => p.cables.some(match))
-  const blocked = paused || !match || !!local || !!other || !!startEditing
+  const match = open && keeper && effect && !missingKeeper && !missingTask ? claims(keeper, effect) : null
+  const local = match ? match(patch) : []
+  const other = match ? peers.flatMap(match) : []
+  const paused = pause ?? (entry.pending?.wiring === null ? '작성 중인 심판을 먼저 추가하거나 취소하세요.' : null)
+  const reason = paused ?? (missingKeeper || missingTask ? '선택한 Keeper나 작업이 목록에 없습니다. 다시 확인해 주세요.'
+    : !match ? 'Keeper와 작업을 고르면 연결된 케이블을 먼저 확인합니다.'
+    : local.length === 1 && !other.length ? '이 작업의 심판을 바꾸려면 케이블을 여세요.'
+    : local.length || other.length ? '같은 Keeper의 작업 범위가 겹치지 않도록 아래 케이블을 먼저 확인하세요.'
+    : null)
   const submit = (choice: string | PatchbayJudge) => {
-    if (blocked || !choice || !connect(keeper, effect, choice)) return
+    if (startEditing || reason || !choice || !connect(keeper, effect, choice)) return
     assign('')
-    add(false)
+    entry.clear()
+  }
+  const destination = () => {
+    if (local.length) return local.map(({ cable }) => html`
+      <button type="button" key=${cable.id} className="pb-btn" disabled=${!!pause} onClick=${() => inspect(cable.id)}>
+        ${cable.judge || '심판 미지정'} · 케이블 열기${local.length > 1 && ` · ${cable.id}`}
+      </button>`)
+    if (other.length) return html`<strong>다른 패치의 케이블 확인</strong>`
+    if (startEditing) return html`<button type="button" className="pb-btn" disabled=${!!paused}
+      onClick=${() => { focusAfter.current = 'pick'; startEditing() }}>연결 편집 시작</button>`
+    if (wiring) return html`<strong>새 심판</strong>`
+    if (entry.pending) return html`<button type="button" className="pb-btn" onClick=${entry.focus}>작성 중인 심판으로 이동</button>`
+    return html`
+      ${judges.length > 0 && html`
+        <label>패치 심판
+          <select className="pb-dsl-select" value=${judge}
+            onChange=${(e: ChangeEvent<HTMLSelectElement>) => assign(e.currentTarget.value)}>
+            <option value="">심판 선택</option>
+            ${judges.map(row => html`<option key=${row.id} value=${row.id}>${row.id}</option>`)}
+          </select>
+        </label>
+        <button type="button" className="pb-btn" disabled=${!!reason || !judge} onClick=${() => submit(judge)}>초안에 연결</button>
+      `}
+      <button type="button" className="pb-btn" disabled=${!!reason} onClick=${() => {
+        focusAfter.current = 'new'
+        entry.start(judges.map(row => row.id), { keeper, effect })
+      }}>새 심판 만들기</button>
+    `
   }
   return html`
-    <section className="pb-tool-wiring" data-testid="pb-tool-wiring" aria-label="작업별 심판">
-      <button type="button" className="pb-btn" ref=${trigger} aria-expanded=${open} aria-controls=${id}
+    <section className="pb-tool-wiring" data-testid="pb-tool-wiring" aria-label="작업별 심판"
+      onKeyDown=${(event: KeyboardEvent<HTMLElement>) => {
+        if (open && isDismissEscape(event)) {
+          event.stopPropagation()
+          show(false)
+          entry.opener.current?.focus()
+        }
+      }}>
+      <button type="button" className="pb-btn" ref=${entry.opener} aria-expanded=${open} aria-controls=${id}
         onClick=${() => show(!open)}>패치 전용 심판 연결</button>
-      <span>도구 호출 → 도구 실행</span>
+      <span>도구 호출 → 도구 실행${entry.pending?.wiring && ' · 심판 작성 중'}</span>
       <div className="pb-tool-body" ref=${body} id=${id} hidden=${!open}>
-        ${(open || adding) && html`
-          <p>같은 Keeper라도 게시와 코드 실행에 다른 심판을 연결할 수 있습니다. 연결하지 않은 작업은 기존 Gate 설정을 따릅니다.</p>
+        ${(open || wiring) && html`
+          <p>게시와 코드 실행에 다른 심판을 연결할 수 있습니다. 연결하지 않은 작업의 승인은 기존 Gate 설정을 따릅니다.</p>
+          <p role="note">케이블을 하나만 켜도 이 Keeper는 내장 도구로 읽기만 할 수 있고, 클라이언트에 직접 연결한 MCP 서버는 해당 턴에서 빠집니다.</p>
           <div className="pb-node-path">
             <label>Keeper
-              <select className="pb-dsl-select" disabled=${adding} value=${keeper}
+              <select className="pb-dsl-select" disabled=${!!wiring} value=${keeper}
                 onChange=${(e: ChangeEvent<HTMLSelectElement>) => { pick(e.currentTarget.value); assign('') }}>
                 <option value="">Keeper 선택</option>
+                ${missingKeeper && html`<option value=${keeper} disabled>${keeper} (목록에 없음)</option>`}
                 ${keepers.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
               </select>
             </label>
             <${ApprovalEdge} />
             <label>검토할 작업
-              <select className="pb-dsl-select" disabled=${adding} value=${effect}
+              <select className="pb-dsl-select" disabled=${!!wiring} value=${effect}
                 onChange=${(e: ChangeEvent<HTMLSelectElement>) => { choose(e.currentTarget.value); assign('') }}>
                 <option value="">작업 선택</option>
+                ${missingTask && html`<option value=${effect} disabled>${approvalRuleLabel(effect)} (목록에 없음)</option>`}
                 ${effects.map(name => html`<option key=${name} value=${name}>${approvalRuleLabel(name)}</option>`)}
               </select>
             </label>
             <${ApprovalEdge} />
-            <div className="pb-tool-destination">
-              ${local ? html`
-                <button type="button" className="pb-btn" disabled=${paused} onClick=${() => inspect(local.id)}>
-                  ${local.judge || '심판 미지정'} · 케이블 열기
-                </button>
-              ` : other ? html`<strong>다른 패치에 연결됨</strong>`
-                : startEditing ? html`<button type="button" className="pb-btn" disabled=${paused}
-                    onClick=${() => { focusAfter.current = 'pick'; startEditing() }}>연결 편집 시작</button>`
-                : adding ? html`<strong>새 심판</strong>` : html`
-                  ${judges.length > 0 && html`
-                    <label>패치 심판
-                      <select className="pb-dsl-select" value=${judge}
-                        onChange=${(e: ChangeEvent<HTMLSelectElement>) => assign(e.currentTarget.value)}>
-                        <option value="">심판 선택</option>
-                        ${judges.map(row => html`<option key=${row.id} value=${row.id}>${row.id}</option>`)}
-                      </select>
-                    </label>
-                    <button type="button" className="pb-btn" disabled=${blocked || !judge} onClick=${() => submit(judge)}>초안에 연결</button>
-                  `}
-                  <button type="button" className="pb-btn" disabled=${blocked}
-                    onClick=${() => { focusAfter.current = 'new'; add(true) }}>새 심판 만들기</button>
-                `}
-            </div>
+            <div className="pb-tool-destination">${destination()}</div>
           </div>
-          <p role="status">${local ? `이 패치의 ‘${effectFilterLabel(local.whenFilter)}’ 케이블을 확인하세요.`
-            : other ? `‘${other.name || other.id}’ 패치에 해당 케이블이 있습니다. 같은 Keeper의 작업 범위는 켜진 패치끼리 겹칠 수 없습니다.`
-            : !match ? 'Keeper와 작업을 고르면 연결된 케이블을 먼저 확인합니다.'
-            : '이 패치를 저장하고 켜면 적용됩니다. 다른 패치와 겹치는 작업은 저장할 때 다시 확인합니다.'}</p>
-          ${adding && html`<div className="pb-approval" hidden=${!!startEditing}><${NewJudge} takenIds=${judges.map(row => row.id)}
-            onAdd=${submit} disabled=${blocked} submitLabel="심판과 케이블을 초안에 추가"
-            onCancel=${() => { focusAfter.current = 'pick'; add(false) }} /></div>`}
+          <div role="status">
+            <p>${reason ?? (startEditing ? '연결을 만들려면 편집을 시작하세요.'
+              : !wiring && !judge ? (judges.length ? '심판을 선택하거나 새로 만드세요.' : '새 심판을 만들어 이 작업에 연결하세요.')
+              : '패치를 저장하고 켜면 적용됩니다. 저장할 때 다른 패치와 겹치는 작업을 확인합니다.')}</p>
+            ${(local.length > 0 || other.length > 0) && html`<ul>
+              ${[...local, ...other].map(({ patch: source, cable, scope }) => html`
+                <li key=${JSON.stringify([source.id, cable.id])}>${source.id === patch.id ? '이 패치' : source.name || source.id} · ${cable.id} · ${scope}</li>`)}
+            </ul>`}
+          </div>
+          ${wiring && html`<div className="pb-approval" hidden=${!!startEditing}><${NewJudge} entry=${entry} takenIds=${judges.map(row => row.id)}
+            onAdd=${submit} disabled=${!!reason} submitLabel="심판과 케이블을 초안에 추가"
+            onCancel=${() => { focusAfter.current = 'pick'; entry.clear() }} /></div>`}
         `}
       </div>
     </section>

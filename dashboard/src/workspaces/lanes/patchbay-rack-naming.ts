@@ -22,7 +22,7 @@ export function namingSteps(input: {
 }): NamingSteps {
   const { forms, draft, onRefused } = input
   const opening = (open: () => void) => () => {
-    if (forms.keepBeforeMove({ keepsRule: true })) return
+    if (forms.keepBeforeMove({ keepsEntries: true })) return
     input.putAwayBars()
     open()
   }

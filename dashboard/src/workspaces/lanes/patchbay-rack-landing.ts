@@ -30,6 +30,7 @@ export interface SnapshotLandingInput {
   /** The rack holds unsaved edits outside a sandbox. */
   readonly editsOnRack: boolean
   readonly holdsInput: boolean
+  readonly holdsJudge: boolean
   readonly takenPatchIds: readonly string[]
   readonly closePresetSheet: () => void
   readonly putAwayBars: () => void
@@ -108,6 +109,9 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
         desk.follow(stored)
         return
       }
+      // Another patch must never inherit the unfinished instructions or
+      // the Keeper and effect picked for this one. The rack offers cancel.
+      if (input.holdsJudge) return
       desk.put(storedOnRack(next.patches[0] ?? null))
       // Keep unsubmitted fields, even if a concurrent delete removed their
       // owner. The rename form will not apply them to the replacement patch.

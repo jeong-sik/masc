@@ -78,6 +78,13 @@ let patch_caller ~field ctx =
 
 let keeper_turn_outcome_typ = Graphql_connector_turns.make_outcome_typ ()
 
+let patch_change_of_live (live : Graphql_request_context.live_ctx) =
+  { Graphql_patchbay.config = live.workspace_config
+  ; caller = patchbay_caller_of_live live
+  ; reader = lane_reader_of_live live
+  ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
+  }
+
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~outcome_typ:keeper_turn_outcome_typ
@@ -89,16 +96,11 @@ let patchbay_query_fields, patchbay_mutation_fields =
             guest_keepers_of_live live ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
-      Result.map
-        (fun live ->
-          ( live.Graphql_request_context.workspace_config,
-            patchbay_caller_of_live live,
-            lane_reader_of_live live ))
+      Result.map patch_change_of_live
         (Graphql_field_permissions.start_mutation ctx ~field:"savePatch"))
     ~patch_writer:(patch_caller ~field:"savePatch")
     ~authorize_patch_delete:(fun ctx ->
-      Result.map
-        (fun live -> (live.Graphql_request_context.workspace_config, patchbay_caller_of_live live))
+      Result.map patch_change_of_live
         (Graphql_field_permissions.start_mutation ctx ~field:"deletePatch"))
     ~patch_deleter:(patch_caller ~field:"deletePatch")
     ~authorize_group_write:(fun ctx ->

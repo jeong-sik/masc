@@ -50,7 +50,9 @@ type delete_patch_outcome =
   | Delete_patch_validation_failure of string
   | Delete_patch_storage_failure of Patchbay_patch_store.storage_failure
 
-val save_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> reader:Lane_addon_visibility.reader -> replaces:Patchbay_patch_store.replaces -> id:string -> toml:string -> save_patch_outcome
+val save_answer : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> Patchbay_patch_store.save_outcome -> save_patch_outcome
+(** What the mutation answers for a save the store has settled. A stored patch
+    is drawn from the files as they are now. *)
 
 val view_draft : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller option -> Graphql_patchbay_dock.draft -> (Graphql_patch_view.patch_view, string) result
 
@@ -60,4 +62,4 @@ val dock_patch : config:Workspace_utils.config -> reader:Lane_addon_visibility.r
 
 val dock_targets : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller -> Graphql_patchbay_dock.drag -> Graphql_patchbay_dock.drag_outcome
 
-val delete_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> id:string -> expected_revision:Agent_core_sha256.t option -> delete_patch_outcome
+val delete_answer : Patchbay_patch_store.delete_outcome -> delete_patch_outcome

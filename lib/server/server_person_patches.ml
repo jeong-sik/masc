@@ -112,8 +112,15 @@ let save_over ~base_path ~trusted who ~patch_id ~toml ~replaces =
   let caller = Patchbay_caller.writer who in
   let config = Workspace.default_config base_path in
   match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Store.save ~config ~caller ~replaces ~id:patch_id ~toml)
+    Patchbay_patch_audit.change
+      ~config
+      ~actor:(Auth_gate.actor_of_principal who.Auth_gate.principal)
+      ~action:Audit_log.Save_patch
+      ~patch_id
+      ~refusal:Patchbay_patch_audit.save_refusal
+      (fun () ->
+         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+           Store.save ~config ~caller ~replaces ~id:patch_id ~toml))
   with
   | Store.Saved doc ->
     announce_stored ();
@@ -163,8 +170,15 @@ let delete ~base_path who ~patch_id ~expected_revision =
   let caller = Patchbay_caller.writer who in
   let config = Workspace.default_config base_path in
   match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Store.delete ~config ~caller ~id:patch_id ~expected_revision)
+    Patchbay_patch_audit.change
+      ~config
+      ~actor:(Auth_gate.actor_of_principal who.Auth_gate.principal)
+      ~action:Audit_log.Delete_patch
+      ~patch_id
+      ~refusal:Patchbay_patch_audit.delete_refusal
+      (fun () ->
+         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+           Store.delete ~config ~caller ~id:patch_id ~expected_revision))
   with
   | Store.Deleted deleted_id ->
     announce_stored ();

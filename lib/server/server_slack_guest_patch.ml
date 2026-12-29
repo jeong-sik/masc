@@ -104,15 +104,22 @@ let patch_of_template ~id ~keeper_name ~caller =
          })
 ;;
 
-let save ~config ~caller (patch : T.patch_doc) =
+let save ~config ~caller ~author (patch : T.patch_doc) =
   match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Store.save
-        ~config
-        ~caller
-        ~replaces:Store.Nothing
-        ~id:patch.T.id
-        ~toml:(T.to_toml_string patch))
+    Patchbay_patch_audit.change
+      ~config
+      ~actor:(Authz_types.User_id.to_string author)
+      ~action:Audit_log.Save_patch
+      ~patch_id:patch.T.id
+      ~refusal:Patchbay_patch_audit.save_refusal
+      (fun () ->
+         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+           Store.save
+             ~config
+             ~caller
+             ~replaces:Store.Nothing
+             ~id:patch.T.id
+             ~toml:(T.to_toml_string patch)))
   with
   | Store.Saved (saved : T.patch_doc) ->
     Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
@@ -196,7 +203,7 @@ let opened ~base_path ~zone ~author engine_name =
          ^ String.concat ", " (List.map (fun (r : T.refused_patch) -> r.T.id_or_file) refused))
     | [] ->
       let* patch = patch_of_template ~id:(free_id ~keeper_name found) ~keeper_name ~caller in
-      (match save ~config ~caller patch with
+      (match save ~config ~caller ~author patch with
        | Ok patch_id ->
          Log.Server.info "Slack guest path opened keeper=%s patch=%s" keeper_name patch_id;
          Ok ()

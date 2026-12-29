@@ -218,6 +218,7 @@ export interface EditToolsProps {
   readonly onRevert: (() => void) | null
   readonly save: SaveButtonProps | null
   readonly confirmsDelete: boolean
+  readonly deleteWarning: string | null
   /** Null where the patch cannot be deleted. */
   readonly onDelete: (() => void) | null
   readonly onCancelDelete: () => void
@@ -247,6 +248,7 @@ export function EditTools(props: EditToolsProps) {
       ${onDelete !== null && html`
         <${DeleteButtons}
           confirming=${props.confirmsDelete}
+          warning=${props.deleteWarning}
           saving=${saving}
           onPress=${onDelete}
           onCancel=${props.onCancelDelete}

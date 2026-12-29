@@ -1417,6 +1417,14 @@ let a_keeper_without_a_path_gets_the_template_s () =
     check (list string) "the next guest makes no other" [ "open"; "open" ]
       [ open_path keeper ~author:admin; open_path ~at:"nova" keeper ~author:person ];
     check (list string) "the same patches" made (stored keeper);
+    let module Rows = Masc_test_deps.Audit_rows in
+    check (list (pair string string)) "an audit row says who let the first guest in"
+      [ Authz_types.User_id.to_string admin, {|{"patch_id":"connector-path-luna"}|}
+      ; owned, {|{"patch_id":"connector-path-nova"}|}
+      ]
+      (Rows.read keeper.config
+       |> List.filter (Rows.has_action Audit_log.(Patch Save_patch))
+       |> List.map (fun (row : Rows.row) -> row.agent_id, Yojson.Safe.to_string row.details));
     check string "a name no patch id takes" "open"
       (open_path ~at:"nova.of_two" keeper ~author:person);
     check string "takes them as well" "into the turn" (arrives ~at:"nova.of_two" keeper))

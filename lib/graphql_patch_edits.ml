@@ -146,10 +146,9 @@ let installed_addons_of_config ~reader (config : Workspace_utils.config) =
 (* Mutation handlers                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-let save_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~(reader : Lane_addon_visibility.reader)
-    ~replaces ~id ~toml : save_patch_outcome =
-  match Patch_store.save ~config ~caller ~replaces ~id ~toml with
+let save_answer ~(config : Workspace_utils.config)
+    ~(reader : Lane_addon_visibility.reader) :
+    Patch_store.save_outcome -> save_patch_outcome = function
   | Patch_store.Save_validation_failure reason
   | Patch_store.Save_jack_refused reason ->
       Save_patch_validation_failure reason
@@ -433,9 +432,7 @@ let dock_targets ~(config : Workspace_utils.config)
            ~peers:(enabled_patches ground.dock_others)
            ~subject:drag.dragged ~targets:drag.targets ground.dock_draft)
 
-let delete_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~id ~expected_revision : delete_patch_outcome =
-  match Patch_store.delete ~config ~caller ~id ~expected_revision with
+let delete_answer : Patch_store.delete_outcome -> delete_patch_outcome = function
   | Patch_store.Deleted patch_id -> Delete_patch_ok patch_id
   | Patch_store.Delete_not_found patch_id -> Delete_patch_not_found patch_id
   | Patch_store.Delete_revision_conflict patch_id ->

@@ -56,6 +56,13 @@
   margin-left: auto;
 }
 
+/* Under the buttons it is about, on a line of its own. */
+.pb-delete-warning {
+  flex-basis: 100%;
+  margin: 0;
+  max-width: 80ch;
+}
+
 /* The rack alone fills the window; Esc or the header button closes it. */
 .pb-root[data-fullscreen="true"] {
   position: fixed;

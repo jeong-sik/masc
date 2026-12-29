@@ -49,6 +49,13 @@ let tool_category_name : Offered_jacks.tool_category -> string = function
 let announce_stored () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
+type patch_change = {
+  config : Workspace_utils.config;
+  caller : Patchbay_toml.caller;
+  reader : Lane_addon_visibility.reader;
+  actor : string;
+}
+
 let make_fields (type ctx)
     ~(outcome_typ : (ctx, Keeper_turn_log.outcome option) Schema.typ)
     ~(authorize_read :
@@ -56,14 +63,9 @@ let make_fields (type ctx)
        ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
          Gql_field_error.t )
        result)
-    ~(authorize_patch_write :
-       ctx ->
-       ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_visibility.reader,
-         Gql_field_error.t )
-       result)
+    ~(authorize_patch_write : ctx -> (patch_change, Gql_field_error.t) result)
     ~(patch_writer : ctx -> Patchbay_toml.caller option)
-    ~(authorize_patch_delete :
-       ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result)
+    ~(authorize_patch_delete : ctx -> (patch_change, Gql_field_error.t) result)
     ~(patch_deleter : ctx -> Patchbay_toml.caller option)
     ~(authorize_group_write : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_group_delete : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
@@ -2210,7 +2212,7 @@ let make_fields (type ctx)
         ~resolve:(fun info () id toml create_only expected_revision ->
           match authorize_patch_write info.ctx with
           | Error msg -> Error msg
-          | Ok (config, caller, reader) ->
+          | Ok { config; caller; reader; actor } ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
                 match
@@ -2224,8 +2226,17 @@ let make_fields (type ctx)
                     Graphql_patch_edits.Save_patch_validation_failure
                       "Use either createOnly or expectedRevision for a save."
                 | Ok (Some replaces) ->
+                    (* The row follows the write, before the answer is drawn. *)
+                    let stored =
+                      Patchbay_patch_audit.change ~config ~actor
+                        ~action:Audit_log.Save_patch ~patch_id:id
+                        ~refusal:Patchbay_patch_audit.save_refusal
+                        (fun () ->
+                          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                            (fun () -> Patch_store.save ~config ~caller ~replaces ~id ~toml))
+                    in
                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                      (fun () -> Graphql_patch_edits.save_patch ~config ~caller ~reader ~replaces ~id ~toml)
+                      (fun () -> Graphql_patch_edits.save_answer ~config ~reader stored)
               in
               Ok
                 (match outcome with
@@ -2250,13 +2261,18 @@ let make_fields (type ctx)
         ~resolve:(fun info () id expected_revision ->
           match authorize_patch_delete info.ctx with
           | Error msg -> Error msg
-          | Ok (config, caller) ->
+          | Ok { config; caller; actor; reader = (_ : Lane_addon_visibility.reader) } ->
               let outcome =
                 match revision_read expected_revision with
                 | Error reason -> Graphql_patch_edits.Delete_patch_validation_failure reason
                 | Ok expected_revision ->
-                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                      (fun () -> Graphql_patch_edits.delete_patch ~config ~caller ~id ~expected_revision)
+                    Patchbay_patch_audit.change ~config ~actor
+                      ~action:Audit_log.Delete_patch ~patch_id:id
+                      ~refusal:Patchbay_patch_audit.delete_refusal
+                      (fun () ->
+                        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                          (fun () -> Patch_store.delete ~config ~caller ~id ~expected_revision))
+                    |> Graphql_patch_edits.delete_answer
               in
               Ok
                 (match outcome with

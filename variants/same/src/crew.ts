@@ -1,4 +1,11 @@
 // Works that go on beside each other, so many at once.
+import { availableParallelism } from 'node:os'
+
+/**
+ * So many pages of one drawing are open at once. Each has a program of its own, and one program paints for all of them, so a
+ * third page mostly waits, and each holds as much memory as the first. How many there are changes nothing of what comes out.
+ */
+export const PAGES = availableParallelism() > 2 ? 2 : 1
 
 export interface Crew {
   /** Does this as soon as there is room for it. Once one has failed, those that wait do not begin any more. */

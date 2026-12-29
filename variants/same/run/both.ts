@@ -27,11 +27,12 @@ async function all({ ask, told, draft }: Engine, html: string) {
   const asked = async (question: Parameters<Engine['ask']>[0]) => { const { id: _, ...answer } = await ask(question); return answer }
   const fonts = await told({ ask: 'fonts', draft: before })
   const drawn = await told({ ask: 'draw', draft: before, frames: FRAMES, brief: '' })
+  const alone = await told({ ask: 'draw', draft: before, frames: ['390'], brief: '' }), turned = await told({ ask: 'draw', draft: before, frames: ['1440', '390'], brief: '' })
   const cases = await asked({ ask: 'look', draft: before, frame: '390', scale: 1, cases: [{ state: 'hover' }, { state: 'focus' }, { stress: 'long' }] })
   const hover = await asked({ ask: 'look', draft: before, frame: '1440', scale: 1, state: 'hover' })
   const again = await told({ ask: 'draw', draft: after, frames: FRAMES, brief: '' })
   const changes = await told({ ask: 'differ', before: drawn.frames.map(f => f.facts), after: again.frames.map(f => f.facts) })
-  return { fonts, drawn, cases, hover, again, changes }
+  return { fonts, drawn, alone, turned, cases, hover, again, changes }
 }
 
 interface Other { readonly at: string; readonly was: unknown; readonly is: unknown }

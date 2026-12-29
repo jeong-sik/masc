@@ -1,7 +1,10 @@
+import { sampleScore,reloadStudy,switchStudy } from './scroll-study.mjs'
+
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkInteraction } from './theme-music-interaction.mjs'
+
+import { project as longScore } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
 import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
@@ -53,18 +56,41 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // Only the library, metadata and the workspace SoundFont response are local
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
-export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
-}
+// Keep the actual project data and bridge; only the route responses and the rendering experiment vary.
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+export async function checkStudioPage(parent,options){
+  const fixture=(title,m,id)=>{
+    const f=longScore(title,m)
+    return project({name:f.name,data:f.buffer.toString('base64')},id)
+  }
+  const initial=fixture('Comparison',152,'preview'),other=fixture('Different score',16,'other')
+  const pairs=['base','change','change','base','change','base','base','change','base','change','change','base']
+  const failures=[]
+  for(const [n,mode] of pairs.entries()){
+    await studioSession(parent,{...options,initial,other,mode},async(page,app)=>{
+      await sampleScore(page,app,mode,n)
+      try{
+        await switchStudy(page,app,mode,n)
+      }catch(e){
+        console.error('SWITCH_ISSUE',n,mode,String(e))
+        failures.push(e)
+        await page.setViewportSize({width:1512,height:982})
+        await app.locator('[data-el=sourceView]').click()
+      }
+      try{await reloadStudy(page,app,mode,n)}catch(e){console.error('RESTORE_ISSUE',n,mode,String(e));failures.push(e)}
+    })
+  }
+  if(failures.length)throw failures[0]
+}
+async function studioSession(parent, { prefix, url, serveScore, directory, initial, other, mode, touch=false }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1440, height: 900 }, acceptDownloads: true,
+    viewport: touch ? {width:390,height:844}:{ width: 1512, height: 982 },hasTouch:touch,isMobile:touch,acceptDownloads:true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
-  const projects = new Map()
+  const projects = new Map([[initial.id, initial],[other.id,other]])
   const page = await context.newPage()
+  await page.addInitScript(v=>{window.__mode=v},mode)
+  await page.addInitScript(()=>{globalThis.__faults=[];window.addEventListener('error',e=>globalThis.__faults.push([globalThis.__stage||'init',e.message]))})
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {
@@ -90,9 +116,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
         protocol: 1, installed: true, revision, lanes: [lane],
       } })
       if (path === 'assets/' + revision + '/studio.mjs')
-        return route.fulfill({ contentType: 'text/javascript', body: 'export * from ' + JSON.stringify(url + 'studio-web/studio.mjs') })
+        return route.fulfill({ contentType: 'text/javascript', body: 'export * from ' + JSON.stringify(url + (mode==='base'?'studio-web/studio-before.mjs':'studio-web/studio.mjs')) })
       if (path === 'assets/' + revision + '/studio.css')
-        return route.fulfill({ contentType: 'text/css', body: '@import "' + url + 'studio-web/studio.css";' })
+        return route.fulfill({ contentType: 'text/css', body: '@import "' + url + (mode==='base'?'studio-web/studio-before.css':'studio-web/studio.css') + '";' })
       if (path.startsWith('instruments/')) {
         fonts.push(path)
         return route.fulfill({ status: 404, json: { code: 'no_soundfont' } })
@@ -119,9 +145,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
+      await page.locator('.rt-music-studio .music-studio').waitFor()
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      assert.equal(fonts.length,0,'Toggling tracks does not play notes')
+      const faults=await page.evaluate(()=>globalThis.__faults)
       assert.deepEqual(errors, [])
+      assert.deepEqual(faults, [])
       return
     }
     const app = page.locator('.rt-music-studio .music-studio')

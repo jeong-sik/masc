@@ -1,3 +1,5 @@
+import { openPins as earlierPins } from './before-pins'
+import { DesignStory as earlierStory } from './before-story'
 /** The design board of one installation: people compare drafts there and choose. */
 
 import { signal, type Signal } from '@preact/signals-react'
@@ -23,9 +25,9 @@ import { openCounter, type Counter } from './design-hand-in'
 import { openLine, type Line } from './design-line'
 import { openMail, type Mail } from './design-mail'
 import { openShelf, type Shelf } from './design-pictures'
-import { openPins, type Pins } from './design-pins'
+import { openPins as currentPins, type Pins } from './design-pins'
 import { openStore, type DesignStore } from './design-store'
-import { DesignStory } from './design-story'
+import { DesignStory as currentStory } from './design-story'
 import { designStudioAt, isTakenAway } from './design-studio'
 import { DesignAsked, DesignWaiting } from './design-waiting'
 
@@ -58,6 +60,8 @@ interface OpenBoard extends Board {
   instance?: string
 }
 
+const openPins = (globalThis as any).__mode==='base'?earlierPins:currentPins
+const DesignStory = (globalThis as any).__mode==='base'?earlierStory:currentStory
 let opened: OpenBoard | null = null
 
 /**

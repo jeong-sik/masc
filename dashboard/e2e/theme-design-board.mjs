@@ -53,6 +53,41 @@ async function card(page, colour, title) {
   return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) }, facts, heading }
 }
 
+// Playwright retries a click on an inert target. Observe the first frame
+// that contains this control instead, before an entrance effect can finish.
+async function openForInput(board, selector, open) {
+  const reading = await board.evaluateHandle((root, selector) => {
+    if (root.querySelector(selector)) throw Error('Control is already present: ' + selector)
+    const reachable = control => {
+      const rect = control.getBoundingClientRect()
+      return control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    }
+    let finish
+    const first = new Promise(done => { finish = done })
+    const observer = new MutationObserver(() => {
+      const control = root.querySelector(selector)
+      if (!control) return
+      observer.disconnect()
+      requestAnimationFrame(() => {
+        const preset = root.querySelector('.db-ready-word')
+        finish({ accepts: reachable(control), canSend: !!preset && reachable(preset) })
+      })
+    })
+    observer.observe(root, { childList: true, subtree: true })
+    return { first, stop: () => observer.disconnect() }
+  }, selector)
+  try {
+    await open()
+    await board.locator(selector).waitFor({ state: 'attached' })
+    const { accepts, canSend } = await reading.evaluate(sample => sample.first)
+    assert(accepts, selector + ' must accept a pointer on its first frame')
+    assert(!canSend, 'A second tap must not send a note on the first frame')
+  } finally {
+    await reading.evaluate(sample => sample.stop())
+    await reading.dispose()
+  }
+}
+
 /** Waits until a piece lies this far from the hole it left. It is a little larger while it is held, so its middle counts. */
 async function waitForPiece(page, shift) {
   const seen = await page.waitForFunction(({ x, y }) => {
@@ -398,7 +433,13 @@ async function dragToEdge({ page, pin, shot, properties }) {
 /** Holds the heading of the enlarged picture at the bottom edge of the stage. The page scrolls on under it, until the
  *  heading is at the end of the page and both are in sight. */
 async function carryToEdge({ page, picture, heading, shot, hold }) {
-  await picture.evaluate(image => { image.closest('.db-stage').scrollTop = 0 })
+  const afterDrop = await picture.evaluate(async image => {
+    const stage = image.closest('.db-stage')
+    stage.scrollTop = 0
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    return stage.scrollTop
+  })
+  assert.equal(afterDrop, 0, 'Revealing the dropped pin must not undo a new scroll')
   const size = (await picture.boundingBox()).width / shot.width
   const from = { x: (heading.x + heading.w / 2) * size, y: (heading.y + heading.h / 2) * size }
   await picture.hover({ position: from })
@@ -431,6 +472,45 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
     await page.mouse.up()
   }
   await waitForPiece(page, { x: 0, y: room })
+}
+
+// At 400% the page can scroll with the editor closed. Dropping the title
+// while still scrolling makes the editor take the space under the pointer.
+async function dropWhileScrolling(page, picture, heading, shot) {
+  await page.keyboard.press('=')
+  await page.waitForFunction(width => document.querySelector('figure[data-draft="1"] img.db-page').clientWidth === width,
+    shot.width * 4, { timeout: 5000 })
+  const start = await picture.evaluate((image, heading) => {
+    const stage = image.closest('.db-stage'), area = stage.getBoundingClientRect()
+    const middle = (heading.x + heading.w / 2) * 4
+    stage.scrollTop = 0
+    stage.scrollLeft += image.getBoundingClientRect().left + middle - area.left - stage.clientWidth / 2
+    const sheet = image.getBoundingClientRect()
+    return { x: sheet.left + middle, y: sheet.top + (heading.y + heading.h / 2) * 4,
+      edge: area.top + stage.clientHeight - 8 }
+  }, heading)
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(start.x, start.edge)
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.db-stage')
+      return stage.scrollTop > 0 && stage.scrollTop + stage.clientHeight < stage.scrollHeight
+    }, null, { timeout: 5000 })
+  } finally {
+    await page.mouse.up()
+  }
+  const revealed = await page.waitForFunction(() => {
+    const grip = document.querySelector('.db-move-grip')
+    if (!grip || grip.closest('button') !== document.activeElement) return false
+    const stage = grip.closest('.db-stage'), area = stage.getBoundingClientRect()
+    const box = grip.getBoundingClientRect()
+    return box.top >= area.top && box.bottom <= area.top + stage.clientHeight
+      && box.left >= area.left && box.right <= area.left + stage.clientWidth
+      && { top: box.top, bottom: box.bottom, edge: area.top + stage.clientHeight, scrolled: stage.scrollTop }
+  }, null, { timeout: 5000 })
+  console.info('DESIGN_DROP', JSON.stringify(await revealed.jsonValue()))
+  await revealed.dispose()
 }
 
 export async function checkDesignBoard({ page, origin, size, capture }) {
@@ -588,7 +668,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   }
   // Choosing from the list and clicking the picture must inspect the same
   // box, even with an unrelated imported reference in the other pane.
-  await press('요소 속성')
+  await openForInput(board, '.db-pick-sheet select', () => press('요소 속성'))
   const picker = board.getByRole('region', { name: '요소 선택' })
   const chooseElement = picker.getByRole('combobox', { name: '시안 1 요소 선택' })
   await chooseElement.locator('option[value="' + heading.mark + '"]').waitFor({ state: 'attached' })
@@ -629,7 +709,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
-  await picture.click({ position: point })
+  await openForInput(board, '.db-arrange-toggle', () => picture.click({ position: point }))
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   await coordinates()
   assert((await properties.innerText()).includes(heading.size + 'px'))
@@ -758,8 +838,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await carryToEdge({ page, picture, heading, shot, hold: () => capture(page, size + '-design-carried-on') })
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
+    await dropWhileScrolling(page, picture, heading, shot)
+    await press('그만두기')
+    await properties.waitFor({ state: 'detached' })
     await press('확대 맞춤')
-    await board.locator('.db-stage').evaluate(stage => { stage.scrollTop = 0 })
+    await board.locator('.db-stage').evaluate(stage => stage.scrollTo(0, 0))
   }
   const zoom = (await picture.boundingBox()).width / shot.width
   const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }
@@ -778,7 +861,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
     try {
       await page.mouse.down()
-      await page.mouse.move(x + shift.x, y + shift.y, { steps: 24 })
+      const half = { x: Math.round(shift.x / 2), y: Math.round(shift.y / 2) }
+      await page.mouse.move(x + half.x, y + half.y, { steps: 12 })
+      await waitForPiece(page, half)
+      await page.mouse.move(x + shift.x, y + shift.y, { steps: 12 })
       await waitForPiece(page, shift)
       assert.equal(await proposal.count(), 0)
       await capture(page, size + '-design-carried')

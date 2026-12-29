@@ -335,13 +335,22 @@ it('takes hold of the element under the pointer as soon as it is pressed, withou
 
 it('carries an element from where it is pressed, and proposes the move only when it is let go', async () => {
   const { page, readings } = await openPicture()
+  await press('확대 50%')
   fireEvent.pointerDown(page, mouse(195, 550, 1))
   fireEvent.pointerMove(page, mouse(201, 550, 1))
   expect(lifted()).toBeNull()
   fireEvent.pointerMove(page, mouse(215, 562, 1))
-  expect(lifted()).toBeTruthy()
+  const piece = lifted()!
+  const shift = () => piece.style.translate.split(' ').map(value => parseFloat(value))
+  expect(shift()).toEqual([10, 6])
+  fireEvent.pointerMove(page, mouse(205, 574, 1))
+  expect(lifted()).toBe(piece)
+  expect(shift()).toEqual([5, 12])
   expect(screen.queryByRole('group', { name: '이 자리에 남길 말' })).toBeNull()
+  // The final position can differ from the last pointer sample.
   release(page, mouse(215, 562))
+  expect(piece.isConnected).toBe(false)
+  expect(position()).toEqual([title!.x + 20, title!.y + 12])
   expect((await proposal()).textContent).toContain('오른쪽 20px · 아래 12px')
   // Once cancelled, it does not come back with the element.
   await press('제안 취소')

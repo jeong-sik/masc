@@ -1,6 +1,6 @@
 /** A placement is a suggestion on the original picture. Nothing is written until the person leaves a pin. */
 import { computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
-import { useEffect, useRef, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
 import { isAtMostShifted, isDismissEscape } from '../../lib/keyboard'
 import type { MeasuredElement, Shot } from './design-answers'
@@ -8,7 +8,7 @@ import { edgesFrom, openPull, type Pointer, type Pull } from './design-edge'
 import type { Point } from './design-elements'
 import { boxOn, nameOf, shiftedPixel, type Inspection } from './design-inspect'
 import { received } from './design-leaf'
-import { pointOn } from './design-pin-handle'
+import { pointOn, revealAfterLayout } from './design-pin-handle'
 import type { Shelf } from './design-pictures'
 import './design-arrange.css'
 
@@ -120,12 +120,14 @@ function pointer(piece: HTMLElement | null, shot: Shot, { clientX, clientY }: Pi
   return box ? pointOn(shot, box, clientX, clientY) : null
 }
 
+const translation = ({ x, y }: Point, scale: number) => `${x * scale}px ${y * scale}px`
+
 /** The part of the picture that lies in this box, at some way from its place. */
-function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement, by: Point) {
+function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement, by?: Point) {
   const picture = received(shelf.picture(shot.picture))
   return {
     ...boxOn(shot, item),
-    translate: `${by.x * scale}px ${by.y * scale}px`,
+    translate: by && translation(by, scale),
     backgroundImage: picture?.kind === 'here' ? `url("${picture.url}")` : undefined,
     backgroundPosition: `${-item.x * scale}px ${-item.y * scale}px`,
     backgroundSize: `${shot.width * scale}px ${shot.height * scale}px`,
@@ -134,16 +136,27 @@ function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement,
 
 /** What the pointer carries, before it is let go. */
 export function InTheAir({ shelf, item, shot, by, scale }: {
-  shelf: Shelf; item: MeasuredElement; shot: Shot; by: Point; scale: number
+  shelf: Shelf; item: MeasuredElement; shot: Shot; by: ReadonlySignal<Point>; scale: number
 }) {
-  const x = shiftedPixel(item.x, by.x), y = shiftedPixel(item.y, by.y)
+  const piece = useRef<HTMLSpanElement>(null)
+  const position = useRef<HTMLSpanElement>(null)
+  // The crop and its outline stay the same for the whole drag. Only the
+  // translation and the coordinates follow each sample, including edge scroll.
+  useLayoutEffect(() => {
+    const box = piece.current, label = position.current
+    if (!box || !label) return
+    return by.subscribe(shift => {
+      const x = shiftedPixel(item.x, shift.x), y = shiftedPixel(item.y, shift.y)
+      box.style.translate = translation(shift, scale)
+      label.style.left = `clamp(0px, ${x * scale}px, 100% - 12em)`
+      label.style.top = `clamp(0px, ${y * scale}px - 2.4em, 100% - 2em)`
+      label.textContent = `X ${x}　Y ${y}`
+    })
+  }, [by, item, scale])
   return html`
     <span className="db-move-preview db-in-the-air" aria-hidden="true">
-      <span className="db-move-box" data-lifted="true" style=${pieceOf(shelf, shot, scale, item, by)}></span>
-      <span className="db-drag-at" style=${{
-        left: `clamp(0px, ${x * scale}px, 100% - 12em)`,
-        top: `clamp(0px, ${y * scale}px - 2.4em, 100% - 2em)`,
-      }}>X ${x}　Y ${y}</span>
+      <span className="db-move-box" data-lifted="true" ref=${piece} style=${pieceOf(shelf, shot, scale, item)}></span>
+      <span className="db-drag-at" ref=${position}></span>
     </span>`
 }
 
@@ -164,11 +177,13 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
     // A late measurement can open the proposal while the author is typing.
     // The explicit placement button is also in the panel. Activating it
     // should hand the arrow keys to the selected element.
-    if (!piece.current?.ownerDocument.activeElement?.matches('.db-words')) {
-      piece.current?.focus({ preventScroll: true })
-      grip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (piece.current?.ownerDocument.activeElement?.matches('.db-words')) return release
+    piece.current?.focus({ preventScroll: true })
+    const stop = revealAfterLayout(grip.current)
+    return () => {
+      stop?.()
+      release()
     }
-    return release
   }, [arrangement])
   const current = edit.value
   if (!current) return null

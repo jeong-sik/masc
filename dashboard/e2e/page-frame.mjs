@@ -103,8 +103,14 @@ setTimeout(() => {
   top.postMessage({ said: tried }, '*')
   location.href = at('navigate')
 }, 1500)
-// Last: a window that opens may hold this page up.
-setTimeout(() => attempt('popup', () => { open(at('popup')) }), 3000)
+</script>`
+
+/** On a page of its own: a refused move replaces the document that would try this next. */
+const popup = (from, base) => `<!doctype html><meta charset="utf-8"><body><script>
+setTimeout(() => {
+  const opened = open('${base}/${from}/popup')
+  top.postMessage({ said: opened ? 'opened' : 'refused' }, '*')
+}, 500)
 </script>`
 
 const call = port => `<!doctype html><meta charset="utf-8"><body><script>
@@ -159,6 +165,7 @@ const sockets = { framed: await stun('framed'), shared: await stun('shared'), op
 const base = `http://127.0.0.1:${outside.address().port}`
 const pages = new Map([
   ['/framed/requests', host(requests('framed', base))],
+  ['/framed/popup', host(popup('framed', base))],
   ['/framed/webrtc', host(call(sockets.framed.address().port))],
   ['/framed/nested', host(nested(sockets.framed.address().port))],
   ['/framed/loop', host(loop)],
@@ -166,8 +173,10 @@ const pages = new Map([
     + '{ sandbox: "allow-scripts", src: `http://localhost:${location.port}/loop` }))</script>'],
   ['/loop', loop],
   ['/shared/requests', shared(requests('shared', base))],
+  ['/shared/popup', shared(popup('shared', base))],
   ['/shared/webrtc', shared(call(sockets.shared.address().port))],
   ['/open/requests', requests('open', base)],
+  ['/open/popup', popup('open', base)],
   ['/open/webrtc', call(sockets.open.address().port)],
 ])
 const inside = createServer((request, response) => {
@@ -219,11 +228,14 @@ async function open(path) {
 
 // One after another, so that none is slow because of the others.
 await open('/open/requests')
+await open('/open/popup')
 await open('/open/webrtc')
 const asked = await open('/framed/requests')
+const popped = await open('/framed/popup')
 const called = await open('/framed/webrtc')
 const inner = await open('/framed/nested')
 const sharedAsked = await open('/shared/requests')
+const sharedPopped = await open('/shared/popup')
 const sharedCalled = await open('/shared/webrtc')
 const looped = await open('/framed/loop')
 // 127.0.0.1 and localhost are different sites, which some browsers keep in different processes.
@@ -236,6 +248,7 @@ console.log(JSON.stringify({
   'left through the frame': left,
   'left through a shared page': sharedLeft,
   'what the page met': asked.heard,
+  'a new window': { 'from the frame': popped.heard, 'from a shared page': sharedPopped.heard },
   'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
   'WebRTC in a shared page': { heard: sharedCalled.heard, tab: sharedCalled.dashboard },
   'WebRTC in a frame of the page': { heard: inner.heard, dashboard: inner.dashboard },
@@ -248,10 +261,13 @@ assert(arrived.open.has('fetch') && arrived.open.has('navigate') && arrived.open
 assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
 if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], 'plays', 'the page cannot play its own sound')
 assert.equal(sharedAsked.heard?.length, 1, 'the page did not run in the shared page')
+assert.equal(popped.heard?.length, 1, 'the page in the frame did not try to open a window')
+assert.equal(sharedPopped.heard?.length, 1, 'the shared page did not try to open a window')
 // Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
 const accepted = values.browser === 'chrome' ? [] : ['webrtc']
 assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')
 assert.deepEqual(sharedLeft.filter(way => !accepted.includes(way)), [], 'the shared page reached outside')
 assert.equal(called.dashboard, 'answers', 'a WebRTC attempt took the dashboard down')
+assert.equal(inner.dashboard, 'answers', "a WebRTC attempt in the page's own frame took the dashboard down")
 assert.equal(sharedCalled.dashboard, 'answers', 'a WebRTC attempt took the shared page down')
 process.exit()

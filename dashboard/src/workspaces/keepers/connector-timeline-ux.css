@@ -110,7 +110,8 @@
 }
 
 /* ── Keyboard cursor & shortcut badge ── */
-[data-ct-nav-index] {
+/* A citation is outside the keyboard list, but its controls line up with the list. */
+[data-ct-nav-index], .ct-cited-outside > .ct-row {
   padding-inline: var(--sp-2);
 }
 

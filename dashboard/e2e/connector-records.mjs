@@ -62,6 +62,25 @@ async function withRecords(page, origin) {
   })
 }
 
+async function checkTargetColumns(page) {
+  const targets = await page.locator('.ct-view .ct-stamp').evaluateAll(async stamps => {
+    await document.fonts.ready
+    return stamps.map(stamp => {
+      const box = stamp.querySelector('input')?.getBoundingClientRect()
+      const time = stamp.lastElementChild.getBoundingClientRect()
+      if (!box) return { time: time.left }
+      if (box.right > time.left || box.bottom < time.top || box.top > time.bottom) {
+        throw Error('A record selection target moved away from its timestamp')
+      }
+      return { time: time.left, target: box.left + box.width / 2 }
+    })
+  })
+  const checks = targets.filter(t => t.target !== undefined)
+  assert(checks.every(t => Math.abs(t.target - checks[0].target) < 1), 'The selection column shifts between records')
+  assert(targets.every(t => Math.abs(t.time - checks[0].time) < 1), 'The time column shifts between records')
+  return { targets, checks }
+}
+
 export async function checkConnectorRecords({ page, origin, size, capture, choose }) {
   await withRecords(page, origin)
   await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'records' }))
@@ -74,23 +93,9 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await list.locator('.ct-approval-head').waitFor()
   await choose('glass')
   await page.mouse.move(0, 0)
-  const targets = await list.evaluate(async root => {
-    await document.fonts.ready
-    return [...root.querySelectorAll('.ct-stamp')].map(stamp => {
-      const box = stamp.querySelector('input')?.getBoundingClientRect()
-      const time = stamp.lastElementChild.getBoundingClientRect()
-      if (!box) return { time: time.left }
-      if (box.right > time.left || box.bottom < time.top || box.top > time.bottom) {
-        throw Error('A record selection target moved away from its timestamp')
-      }
-      return { time: time.left, target: box.left + box.width / 2 }
-    })
-  })
-  const checks = targets.filter(t => t.target !== undefined)
+  const { targets, checks } = await checkTargetColumns(page)
   assert.equal(checks.length, 4)
   assert.equal(targets.length - checks.length, 1, 'The webhook has no Keeper to ask')
-  assert(checks.every(t => Math.abs(t.target - checks[0].target) < 1), 'The selection column shifts between records')
-  assert(targets.every(t => Math.abs(t.time - checks[0].time) < 1), 'The time column shifts between records')
   console.info('Connector record targets', size, JSON.stringify(targets))
   await capture(page, size + '-connector-records')
 
@@ -130,6 +135,8 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await press(attachments.getByRole('button', { name: /Slack/ }))
   const source = page.locator('.ct-cited-outside [data-cited]')
   await source.locator('.ct-message').waitFor()
+  const cited = await checkTargetColumns(page)
+  assert.equal(cited.checks.length, 2, 'Expected both the selected source and the filtered turn')
   const placement = await source.evaluate(article => {
     const bounds = selector => article.querySelector(selector).getBoundingClientRect()
     const body = bounds('.ct-message')
@@ -138,6 +145,6 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   assert(placement.gap >= -1, 'The cited message was placed beside its header')
   if (size === 'desktop') assert(Math.abs(placement.inset) < 1, 'The cited message did not line up with its service')
   assert.equal(await single.count(), 0, 'Opening a citation removed the active filter')
-  console.info('Connector citation', size, JSON.stringify(placement))
+  console.info('Connector citation', size, JSON.stringify({ ...placement, targets: cited.targets }))
   await capture(page, size + '-connector-citation')
 }

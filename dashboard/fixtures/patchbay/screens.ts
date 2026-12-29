@@ -40,6 +40,8 @@ export const scenes: readonly { name: string; shots: readonly { id: string; labe
     { id: 'approval-route-open', label: '자동 판정' },
     { id: 'approval-prompt', label: '공용 지시문' },
     { id: 'approval-route-local', label: '패치 지시문' },
+    { id: 'approval-tool-start', label: '전용 심판 만들기' },
+    { id: 'approval-tool-branches', label: '작업별 심판 연결' },
     { id: 'approval-decision-trace', label: '최근 결정' },
   ] },
   { name: '색상 설정', shots: [

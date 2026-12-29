@@ -107,7 +107,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
       const json = await response.json()
       Object.assign(json.data.patchbay, {
         patches: [{ ...patch, layout, toml: renderPatchToml(patch) }],
-        outsideTextWriters: rule.writers, outsideTextEffects: rule.ask,
+        outsideTextWriters: rule.writers, outsideTextEffects: [...rule.ask, 'runs_code'],
       })
       return route.fulfill({ response, json })
     }
@@ -522,4 +522,37 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await stopped.waitFor({ state: 'detached' })
   const rackTitle = page.getByRole('heading', { name: '배선 랙' })
   assert.ok(await rackTitle.evaluate(el => el === document.activeElement), 'Clearing a stop keeps focus in the rack')
+
+  // Build a second branch on the same Keeper. Keep the existing posting
+  // cable intact and leave the new code review in the local draft.
+  const wiring = page.getByTestId('pb-tool-wiring')
+  const activate = button => phone ? button.tap() : button.press('Enter')
+  await activate(wiring.getByRole('button', { name: '패치 전용 심판 연결' }))
+  const effect = wiring.getByRole('combobox', { name: '검토할 작업' })
+  assert.equal(await wiring.getByRole('combobox', { name: 'Keeper', exact: true }).inputValue(), keeper)
+  await effect.selectOption('posts_elsewhere')
+  await wiring.getByRole('button', { name: /channel-check.*케이블 열기/ }).waitFor()
+  await effect.selectOption('runs_code')
+  await activate(wiring.getByRole('button', { name: '새 심판 만들기' }))
+  await wiring.getByTestId('pb-judge-id').and(page.locator(':focus')).waitFor()
+  await wiring.getByTestId('pb-judge-id').fill('code-check')
+  await wiring.getByTestId('pb-judge-instructions').fill('실행할 명령과 변경할 파일이 요청 범위에 있는지 확인합니다.')
+  await reveal(wiring)
+  assert.ok(await wiring.evaluate(region => [...region.querySelectorAll('button, select, input, textarea')].every(el => {
+    const box = el.getBoundingClientRect()
+    return box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1
+  })), 'The Keeper, effect, and new judge controls must fit in the rack')
+  await capture(page, size + '-approval-tool-start')
+  await activate(wiring.getByTestId('pb-judge-add'))
+  await inspector.and(page.locator(':focus')).waitFor()
+  assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), 'code-check')
+  const selectedEffects = inspector.getByTestId('pb-cable-effects').locator('input:checked')
+  assert.equal(await selectedEffects.count(), 1)
+  assert.ok(await inspector.getByRole('checkbox', { name: '코드 실행' }).isChecked())
+  await reveal(local)
+  await capture(page, size + '-approval-tool-branches')
+  await activate(local.getByRole('button', { name: /다른 대화에 게시/ }))
+  assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), own.id)
+  assert.ok(await inspector.getByRole('checkbox', { name: '다른 대화에 게시' }).isChecked())
+  console.info('Patchbay judge wiring', size, 'posting and code use separate draft cables')
 }

@@ -170,6 +170,28 @@ let test_snapshot_is_reused_until_a_source_changes () =
   contains "stale snapshot does not know the new value"
     (R.redact_text first ("b=" ^ second_secret)) second_secret
 
+(* Becoming readable changes neither the size nor the write time of a file, so
+   a kept snapshot would go on without its value, in every domain. *)
+let test_a_file_that_could_not_be_read_is_read_again () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "unread-keeper" in
+  let env = Filename.concat (secret_root_default ~base ~keeper_name) "env" in
+  let locked_file = Filename.concat env "LOCKED" in
+  let locked_secret = "locked.away.value" in
+  let open_secret = "always.readable.value" in
+  write_file locked_file locked_secret;
+  write_file (Filename.concat env "OPEN") open_secret;
+  let redacted () =
+    R.redact_text (R.snapshot ~base_path:base ~keeper_name)
+      ("a=" ^ locked_secret ^ " b=" ^ open_secret)
+  in
+  Unix.chmod locked_file 0o000;
+  not_contains "the files that can be read still count" (redacted ()) open_secret;
+  Unix.chmod locked_file 0o600;
+  not_contains "the value is hidden once its file can be read" (redacted ()) locked_secret
+
 (* Jobs a pool worker took to list the source files. Work run in place is not
    counted. *)
 let listing_jobs () =
@@ -1795,6 +1817,8 @@ let () =
             test_json_redaction_preserves_shape;
           Alcotest.test_case "reuses the snapshot until a source changes" `Quick
             test_snapshot_is_reused_until_a_source_changes;
+          Alcotest.test_case "a file that could not be read is read again" `Quick
+            test_a_file_that_could_not_be_read_is_read_again;
           Alcotest.test_case "the waiting snapshot lists the files on the pool"
             `Quick test_the_waiting_snapshot_lists_the_files_on_the_pool;
           Alcotest.test_case "redacts json object keys" `Quick

@@ -126,16 +126,22 @@ let lstat_opt path =
   try Some (Unix.lstat path) with
   | Unix.Unix_error _ -> None
 
+type file_text =
+  | Text of string
+  | Over_size  (** Left out on purpose. *)
+  | Unread of string  (** Why; the file may hold values nobody looked for. *)
+
 let read_regular_file path st =
-  if st.Unix.st_size < 0 || st.Unix.st_size > max_secret_file_bytes then None
+  if st.Unix.st_size < 0 || st.Unix.st_size > max_secret_file_bytes then Over_size
   else
     try
       let ic = open_in_bin path in
       Fun.protect
         ~finally:(fun () -> close_in_noerr ic)
-        (fun () -> Some (really_input_string ic st.Unix.st_size))
+        (fun () -> Text (really_input_string ic st.Unix.st_size))
     with
-    | Sys_error _ | End_of_file -> None
+    | Sys_error reason -> Unread reason
+    | End_of_file -> Unread (path ^ ": shorter than when it was listed")
 
 let add_value value acc =
   let trimmed = String.trim value in
@@ -356,19 +362,27 @@ let sources ~additional_secret_files ~base_path ~keeper_name =
     acc
     additional_secret_files
 
-let values_of_source ~(redact_identity_scalars : bool) { source_path; extraction; st } acc =
-  match read_regular_file source_path st with
-  | None -> acc
-  | Some value ->
-      let acc = add_value (Keeper_secret_projection.strip_one_final_newline value) acc in
-      (match extraction with
-       | Whole_and_lines -> add_lines value acc
-       | Whole_and_mapping_scalars ->
-           add_mapping_scalar_values ~redact_identity_scalars value acc
-       | Whole_and_toml_strings -> add_toml_string_values value acc
-       | Whole_and_login_values ->
-           List.fold_left (fun acc value -> add_value value acc) acc
-             (Keeper_shared_login.secret_values value))
+let values_of_text ~(redact_identity_scalars : bool) extraction text acc =
+  let acc = add_value (Keeper_secret_projection.strip_one_final_newline text) acc in
+  match extraction with
+  | Whole_and_lines -> add_lines text acc
+  | Whole_and_mapping_scalars ->
+      add_mapping_scalar_values ~redact_identity_scalars text acc
+  | Whole_and_toml_strings -> add_toml_string_values text acc
+  | Whole_and_login_values ->
+      List.fold_left (fun acc value -> add_value value acc) acc
+        (Keeper_shared_login.secret_values text)
+
+(* The values of [sources] and, for each one that could not be read, why. *)
+let values_of_sources ~redact_identity_scalars sources values =
+  List.fold_left
+    (fun (values, unread) { source_path; extraction; st } ->
+       match read_regular_file source_path st with
+       | Text text -> values_of_text ~redact_identity_scalars extraction text values, unread
+       | Over_size -> values, unread
+       | Unread reason -> values, reason :: unread)
+    (values, [])
+    sources
 
 (* Tool-call arguments are JSON text wherever an operator reads them: a
    provider streams them as JSON and the approval gate prints the parsed
@@ -435,15 +449,11 @@ let of_exact_values values =
    they join the values the files give; [ref_generation] in the memo below
    says when they changed. *)
 let build ~redact_identity_scalars ~ref_values sources =
-  let values =
-    List.fold_left
-      (fun acc source -> values_of_source ~redact_identity_scalars source acc)
-      (List.fold_left (fun acc value -> add_value value acc) [] ref_values)
-      sources
-    |> with_spellings
-    |> dedupe
+  let values, unread =
+    List.fold_left (fun acc value -> add_value value acc) [] ref_values
+    |> values_of_sources ~redact_identity_scalars sources
   in
-  of_exact_values values
+  of_exact_values (values |> with_spellings |> dedupe), unread
 
 let same_policy left right =
   left == right || List.equal String.equal left.exact_values right.exact_values
@@ -536,8 +546,18 @@ let snapshot_with_additional_secret_files
                   (fun info -> info.Keeper_secret_projection.root)
                   (Keeper_secret_projection.secret_roots ~base_path ~keeper_name))
       in
-      let snapshot = build ~redact_identity_scalars ~ref_values sources in
-      remember { key; stamps; ref_generation; snapshot };
+      let snapshot, unread = build ~redact_identity_scalars ~ref_values sources in
+      (* Every domain takes what is kept, and the stamps of a file that could
+         not be read stay the same once it can be. So a snapshot that lacks
+         one is not kept, and the next call reads the files again. *)
+      (match unread with
+       | [] -> remember { key; stamps; ref_generation; snapshot }
+       | _ :: _ ->
+           List.iter
+             (fun reason ->
+                Log.Keeper.warn ~keeper_name
+                  "a secret file could not be read, so its values are not masked: %s" reason)
+             unread);
       snapshot
 
 let snapshot_with_additional_secret_files_waiting

@@ -52,16 +52,16 @@ let persist_planned ~session_dir ~(reference : Keeper_checkpoint_ref.t) ~plan =
 
 let persist_exact_snapshot ~session_dir snapshot =
   persist_planned ~session_dir ~reference:snapshot.reference ~plan:(fun session_dir ->
-    plan_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot.checkpoint
+    plan_snapshot_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot
+    |> snd
     |> Result.map_error (fun error -> Persist_unencodable error))
 
-(* A tail's head is planned after its base in the canonical, as for its
-   retained head. *)
+(* A tail's head is planned over the canonical, as for its retained head. *)
 let persist_exact_tail_snapshot ~session_dir snapshot =
   persist_planned ~session_dir ~reference:(exact_tail_snapshot_reference snapshot)
     ~plan:(fun session_dir ->
-      plan_tail_for_session ~session_dir ~boundary:Objects.Turn_continues
-        (exact_tail_snapshot_tail snapshot)
+      plan_tail_snapshot_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot
+      |> snd
       |> Result.map_error (function
         | Tail_canonical_unavailable error -> Persist_canonical_unavailable error
         | Tail_not_after_base (Objects.After_base_refused refusal) -> Persist_not_after_base refusal

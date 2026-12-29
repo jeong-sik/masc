@@ -187,6 +187,13 @@ let snapshot_history = function
   | Full_snapshot snapshot -> Full (Store.exact_snapshot_checkpoint snapshot)
   | Tail_snapshot snapshot -> Tail (Store.exact_tail_snapshot_tail snapshot)
 
+let save_over_snapshot ~keeper_name ~session_dir ~boundary snapshot checkpoint =
+  match snapshot with
+  | Full_snapshot source ->
+    Store.save_agent_core_over_snapshot ~keeper_name ~session_dir ~source ~boundary checkpoint
+  | Tail_snapshot source ->
+    Store.save_agent_core_tail_over_snapshot ~keeper_name ~session_dir ~source ~boundary checkpoint
+
 let retain ~session_dir = function
   | Full_snapshot snapshot -> Store.retain_exact_snapshot ~session_dir snapshot
   | Tail_snapshot snapshot -> Store.retain_exact_tail_snapshot ~session_dir snapshot

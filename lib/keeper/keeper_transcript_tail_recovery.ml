@@ -149,8 +149,8 @@ type closure =
   ; result_errors : string list
   }
 
-(* Read a journal only after validating the whole history and only when
-   its last round needs answers. No execution or continuation is opened. *)
+(* Read a journal only after validating the messages given and only when
+   their last round needs answers. No execution or continuation is opened. *)
 let close_request ~base_path ~keeper_name checkpoint =
   let open Result.Syntax in
   let+ { Unit_.protected_suffix; _ } =
@@ -296,7 +296,10 @@ let log_outcome name outcome =
 (* A turn can stop without a process restart. Finish a linked request before
    hydration or an approval can put a new message after it. The next writer
    may read the canonical head again, so a repaired prompt alone would lose
-   the settlement. A tail's own read proof binds the save to the whole head. *)
+   the settlement. A tail answers no request made before its base, so its own
+   messages are all the closing reads, and its read proof binds the save to
+   the whole head. The turn then goes on from what is stored, read from where
+   it read before. *)
 let recover_before_turn ~base_path ~keeper_name ~session_dir ~trace_id history =
   let module Turn = Keeper_turn_history in
   let open Result.Syntax in
@@ -305,12 +308,8 @@ let recover_before_turn ~base_path ~keeper_name ~session_dir ~trace_id history =
   | Ok None -> Ok history
   | Ok (Some _) | Error _ ->
     let unread detail = Store.Store_error ("native result recovery: " ^ detail) in
-    let* messages =
-      Turn.whole (Turn.front ~session_dir history) checkpoint.messages
-      |> Result.map_error (fun error -> unread (Store.before_base_error_to_string error))
-    in
     let* closure =
-      close_request ~base_path ~keeper_name { checkpoint with messages }
+      close_request ~base_path ~keeper_name checkpoint
       |> Result.map_error (fun error -> Store.Parse_error (Unit_.show_structural_error error))
     in
     match closure with
@@ -325,13 +324,13 @@ let recover_before_turn ~base_path ~keeper_name ~session_dir ~trace_id history =
          restart-resumes-running-chat-operations 4.5). *)
       let turn = Turn_ended in
       let installed =
-        Store.save_agent_core_if_source ~keeper_name ~session_dir
-          ~expected_source_ref:(Turn.snapshot_reference snapshot) ~boundary:(boundary turn) candidate
+        Turn.save_over_snapshot ~keeper_name ~session_dir ~boundary:(boundary turn) snapshot candidate
       in
       match Store.require_confirmed_installation installed with
       | Ok _ ->
         log_outcome keeper_name (Closed { tool_use_ids; result_errors; turn });
-        Ok (Turn.Full candidate)
+        Turn.load ~keeper_name ~session_dir ~session_id:(Keeper_id.Trace_id.to_string trace_id)
+          ~from:(Turn.first_message history)
       | Error (Store.Not_installed { cause; _ }) ->
         Error (unread (Store.checkpoint_cas_error_to_string cause))
       | Error (Store.Installed { auxiliary; _ }) ->

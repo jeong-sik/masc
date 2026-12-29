@@ -34,6 +34,15 @@ val value_shows_prefix :
   chain:Agent_core.Checkpoint_objects.chain ->
   (bool, prefix_error) result
 
+(** {!value_shows_prefix} for a snapshot, by the proof it holds: the
+    canonical read's for {!Keeper_checkpoint_store_exact_snapshot.load_agent_core_exact_snapshot}. *)
+val snapshot_shows_prefix :
+  session_dir:string ->
+  Keeper_checkpoint_store_exact_snapshot.exact_checkpoint_snapshot ->
+  messages:int ->
+  chain:Agent_core.Checkpoint_objects.chain ->
+  (bool, prefix_error) result
+
 (** {!value_shows_prefix} for a tail, by its own read proof, whose head holds
     the messages before the base as well. *)
 val tail_shows_prefix :

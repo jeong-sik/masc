@@ -61,16 +61,18 @@ let check_session_dir ~config ~session_dir ~session_id =
   if String.equal session_dir (Keeper_fs.keeper_session_dir config session_id) then Ok ()
   else Error "Gate session directory does not match its checkpoint identity"
 
+let not_retained = "original Gate checkpoint is not retained"
+
 let retained ~config ~operation_id ~reference =
   let session_dir = Keeper_fs.keeper_session_dir config
     (Keeper_id.Trace_id.to_string reference.Keeper_checkpoint_ref.trace_id) in
-  let* original = Checkpoint.load_retained_exact_snapshot ~session_dir ~reference
-    |> Result.map_error (fun _ -> "original Gate checkpoint is not retained") in
-  let checkpoint = Checkpoint.exact_snapshot_checkpoint original in
-  let* frame = Keeper_repetition_scope.load checkpoint.context |> Result.map_error Snapshot.error_to_string in
+  let* original = Checkpoint.load_retained_exact_head ~session_dir ~reference
+    |> Result.map_error (fun _ -> not_retained) in
+  let* frame = Keeper_repetition_scope.load original.Checkpoint.retained_context
+    |> Result.map_error Snapshot.error_to_string in
   match Snapshot.active frame with
   | Some scope when Keeper_execution_scope_id.equal scope (Keeper_execution_scope_id.direct_operation operation_id) ->
-    Ok original
+    Ok (session_dir, original, frame)
   | Some _ | None -> Error "retained checkpoint does not own this original direct operation"
 
 type left_to_next_turn =
@@ -84,17 +86,18 @@ let current_with_original ~config ~operation_id ~session_dir ~session_id (waitin
   let* reference = match waiting.checkpoint with Semantic.Agent_core value -> Ok value
     | Semantic.Official_client _ ->
       Error (Could_not_go_on "official-client Gate has no Agent Core checkpoint") in
-  let* original = retained ~config ~operation_id ~reference |> could_not_go_on in
+  let* retained_session_dir, original, source =
+    retained ~config ~operation_id ~reference |> could_not_go_on in
   let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
     |> Result.map_error (fun _ -> Could_not_go_on "current Keeper checkpoint is unavailable") in
-  let original_checkpoint = Checkpoint.exact_snapshot_checkpoint original in
   let current_checkpoint = Checkpoint.exact_snapshot_checkpoint current in
-  if not (List_util.is_prefix ~equal:( = ) original_checkpoint.messages current_checkpoint.messages) then
+  let* continues = Checkpoint.continues_retained ~session_dir current ~retained_session_dir original
+    |> Result.map_error (fun _ -> Could_not_go_on not_retained) in
+  if not continues then
     Error (Conversation_elsewhere
       "the Keeper's history no longer begins with the messages this request stopped at")
   else
     let frame_error result = Result.map_error Snapshot.error_to_string result |> could_not_go_on in
-    let* source = Keeper_repetition_scope.load original_checkpoint.context |> frame_error in
     let* target = Keeper_repetition_scope.load current_checkpoint.context |> frame_error in
     let* frame = Snapshot.restore_scope ~scope:(Keeper_execution_scope_id.direct_operation operation_id) ~source ~target
       |> frame_error in

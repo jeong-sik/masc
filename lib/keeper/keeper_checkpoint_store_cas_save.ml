@@ -109,55 +109,78 @@ let plan_for_session ~session_dir ~boundary checkpoint =
   offload_checkpoint_cpu (fun () ->
     Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary checkpoint)
 
-(* The messages a candidate still holds from the canonical read it goes on
-   from are the ones that read's proof holds, so only the messages after them
-   are encoded. A canonical that moved since is not the head the proof names;
-   that plan, and one the proof cannot carry (closed turns rewritten, objects
-   missing), is made in full, as without a proof, and the route names why. *)
-let plan_over_snapshot ~session_dir ~boundary ~(source : exact_checkpoint_snapshot) checkpoint =
+(* The messages a checkpoint still holds from the ones [proof] holds are the
+   messages of the head it names, so only the messages after them are encoded.
+   [otherwise] plans what cannot be planned onto that head: a canonical that
+   moved since, closed turns rewritten, objects missing. *)
+let plan_onto_or ~session_dir ~onto ~absent ~proof ~boundary checkpoint otherwise =
+  match proof with
+  | None -> otherwise No_proof
+  | Some proof ->
+    (match
+       Objects.plan_onto
+         ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
+         ~onto ~absent proof boundary checkpoint
+     with
+     | Ok plan -> Planned_onto_head, Ok plan
+     | Error (Objects.Onto_refused refusal) -> otherwise (Onto_refused refusal)
+     | Error (Objects.Onto_unencodable (_ : Agent_core.Error.t)) -> otherwise Onto_unencodable
+     | Error (Objects.Onto_unreadable (_ : Objects.load_error)) -> otherwise Onto_unreadable)
+
+let plan_from_proof ~session_dir ~boundary ~proof checkpoint =
   let previous, absent = canonical_to_follow ~session_dir checkpoint in
   offload_checkpoint_cpu (fun () ->
     let in_full reason =
       ( Planned_in_full reason
       , Objects.plan_save (Objects.create_memo ()) ?previous ~absent boundary checkpoint )
     in
-    match previous, source.canonical_proof with
-    | Some onto, Some proof ->
-      (match
-         Objects.plan_onto
-           ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
-           ~onto ~absent proof boundary checkpoint
-       with
-       | Ok plan -> Planned_onto_head, Ok plan
-       | Error (Objects.Onto_refused refusal) -> in_full (Onto_refused refusal)
-       | Error (Objects.Onto_unencodable (_ : Agent_core.Error.t)) -> in_full Onto_unencodable
-       | Error (Objects.Onto_unreadable (_ : Objects.load_error)) -> in_full Onto_unreadable)
-    | Some (_ : Objects.head), None -> in_full No_proof
-    | None, (Some (_ : Objects.proof) | None) -> in_full No_stored_head)
+    match previous with
+    | None -> in_full No_stored_head
+    | Some onto -> plan_onto_or ~session_dir ~onto ~absent ~proof ~boundary checkpoint in_full)
+
+let plan_snapshot_for_session ~session_dir ~boundary (snapshot : exact_checkpoint_snapshot) =
+  plan_from_proof ~session_dir ~boundary ~proof:snapshot.proof snapshot.checkpoint
 
 type tail_plan_error =
   | Tail_canonical_unavailable of checkpoint_ref_load_error
   | Tail_not_after_base of Objects.after_base_error
 
-(* A tail's head, planned after its base in the canonical as the session
-   holds it now: the canonical keeps the messages before the base, and the
-   tail's checkpoint follows them. Without a canonical there is nothing to
-   keep them from, so a tail is never planned from its own messages. *)
-let plan_tail_for_session ~session_dir ~boundary (tail : Keeper_checkpoint_store_load.tail) =
+(* A tail's head, planned from its proof onto the canonical as the session
+   holds it now, or else after its base in it: the canonical keeps the
+   messages before the base, and the tail's checkpoint follows them. Without a
+   canonical there is nothing to keep them from, so a tail is never planned
+   from its own messages. *)
+let plan_tail_for_session ~session_dir ~boundary ~proof (tail : Keeper_checkpoint_store_load.tail) =
   let session_id = tail.checkpoint.Agent_core.Checkpoint.session_id in
+  let unavailable error =
+    Planned_after_base No_stored_head, Error (Tail_canonical_unavailable error)
+  in
   if not (leaf_is_real_segment session_id)
-  then Error (Tail_canonical_unavailable (Ref_read_failed (Store_error "session_id is not a real path segment")))
+  then unavailable (Ref_read_failed (Store_error "session_id is not a real path segment"))
   else
     match known_canonical ~canonical_path:(agent_core_checkpoint_path ~session_dir ~session_id) with
-    | Error error -> Error (Tail_canonical_unavailable (Ref_read_failed error))
-    | Ok None -> Error (Tail_canonical_unavailable Ref_not_found)
+    | Error error -> unavailable (Ref_read_failed error)
+    | Ok None -> unavailable Ref_not_found
     | Ok (Some known) ->
+      let onto = known.known_head in
       let absent = absent_objects ~session_dir known in
       offload_checkpoint_cpu (fun () ->
-        Objects.plan_after_base
-          ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
-          ~onto:known.known_head ~absent ~base:tail.base boundary tail.checkpoint)
-      |> Result.map_error (fun error -> Tail_not_after_base error)
+        plan_onto_or ~session_dir ~onto ~absent ~proof ~boundary tail.checkpoint (fun reason ->
+          ( Planned_after_base reason
+          , Objects.plan_after_base
+              ~read_object:(Keeper_checkpoint_object_store.read ~session_dir)
+              ~onto ~absent ~base:tail.base boundary tail.checkpoint
+            |> Result.map_error (fun error -> Tail_not_after_base error) )))
+
+let plan_tail_snapshot_for_session ~session_dir ~boundary (snapshot : exact_tail_snapshot) =
+  plan_tail_for_session ~session_dir ~boundary ~proof:snapshot.tail_proof snapshot.tail
+
+let cas_error_of_tail_plan_error = function
+  | Tail_canonical_unavailable error -> Source_unavailable error
+  | Tail_not_after_base (Objects.After_base_refused refusal) -> Candidate_not_after_base refusal
+  | Tail_not_after_base (Objects.After_base_unreadable error) ->
+    Source_unavailable (Ref_read_failed (classify_objects_error error))
+  | Tail_not_after_base (Objects.After_base_unencodable error) -> Candidate_unencodable error
 
 let install_plan_if_source
     ~require_absent
@@ -289,10 +312,10 @@ let install_planned_if_source
     ~(on_checkpoint_commit_observer : Keeper_checkpoint_ref.t -> unit)
     ~session_dir
     ~(expected_source_ref : Keeper_checkpoint_ref.t)
-    ~(planned : (Objects.plan, Agent_core.Error.t) result)
+    ~(planned : (Objects.plan, checkpoint_cas_error) result)
     (candidate : Agent_core.Checkpoint.t) =
   match planned with
-  | Error error -> not_installed (Candidate_unencodable error)
+  | Error cause -> not_installed cause
   | Ok plan ->
     (match checkpoint_ref_of_content plan.content candidate with
      | Error error -> not_installed (Candidate_identity_invalid error)
@@ -336,7 +359,9 @@ let save_agent_core_if_source_with
     ~on_checkpoint_commit_observer
     ~session_dir
     ~expected_source_ref
-    ~planned:(plan_for_session ~session_dir ~boundary candidate)
+    ~planned:
+      (plan_for_session ~session_dir ~boundary candidate
+       |> Result.map_error (fun error -> Candidate_unencodable error))
     candidate
 ;;
 
@@ -364,9 +389,9 @@ let save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref ~bo
     candidate
 ;;
 
-let save_agent_core_over_snapshot ?keeper_name ~session_dir ~source ~boundary
+(* Install what was planned from a snapshot's proof, and log how. *)
+let install_from_snapshot ?keeper_name ~session_dir ~expected_source_ref (route, planned)
       (candidate : Agent_core.Checkpoint.t) =
-  let route, planned = plan_over_snapshot ~session_dir ~boundary ~source candidate in
   let installation =
     install_planned_if_source
       ?keeper_name
@@ -374,7 +399,7 @@ let save_agent_core_over_snapshot ?keeper_name ~session_dir ~source ~boundary
       ~write_checkpoint_bytes
       ~on_checkpoint_commit_observer:(fun _ -> ())
       ~session_dir
-      ~expected_source_ref:(exact_snapshot_reference source)
+      ~expected_source_ref
       ~planned
       candidate
   in
@@ -385,6 +410,41 @@ let save_agent_core_over_snapshot ?keeper_name ~session_dir ~source ~boundary
      | Installed _ -> "installed"
      | Not_installed _ -> "not_installed");
   installation
+;;
+
+let save_agent_core_over_snapshot ?keeper_name ~session_dir
+      ~(source : exact_checkpoint_snapshot) ~boundary candidate =
+  let route, planned = plan_from_proof ~session_dir ~boundary ~proof:source.proof candidate in
+  install_from_snapshot ?keeper_name ~session_dir ~expected_source_ref:source.reference
+    (route, Result.map_error (fun error -> Candidate_unencodable error) planned)
+    candidate
+;;
+
+let save_agent_core_tail_over_snapshot ?keeper_name ~session_dir
+      ~(source : exact_tail_snapshot) ~boundary candidate =
+  let route, planned =
+    plan_tail_for_session ~session_dir ~boundary ~proof:source.tail_proof
+      (Keeper_checkpoint_store_load.tail_with_checkpoint source.tail candidate)
+  in
+  install_from_snapshot ?keeper_name ~session_dir ~expected_source_ref:source.tail_reference
+    (route, Result.map_error cas_error_of_tail_plan_error planned)
+    candidate
+;;
+
+let save_exact_snapshot_if_source ?keeper_name ~session_dir ~expected_source_ref ~boundary
+      (snapshot : exact_checkpoint_snapshot) =
+  let reference = snapshot.reference in
+  let route, planned = plan_snapshot_for_session ~session_dir ~boundary snapshot in
+  let planned =
+    match planned with
+    | Error error -> Error (Candidate_unencodable error)
+    | Ok (plan : Objects.plan)
+      when not (Agent_core_sha256.equal plan.content reference.sha256) ->
+      Error (Candidate_content_mismatch { reference; content = plan.content })
+    | Ok plan -> Ok plan
+  in
+  install_from_snapshot ?keeper_name ~session_dir ~expected_source_ref (route, planned)
+    snapshot.checkpoint
 ;;
 
 let save_agent_core_if_absent ?keeper_name ~session_dir ~boundary candidate =

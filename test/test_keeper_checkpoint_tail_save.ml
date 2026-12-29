@@ -636,6 +636,46 @@ let test_a_turn_continues_a_retained_head_by_its_chain () =
     | Error error -> failf "the tail off its read: %s" (Store.prefix_error_to_string error)
     | Ok (_ : bool) -> fail "a tail off its read was judged")
 
+(* A continuation retained its head under the trace it stopped on, and the
+   canonical it goes on from is read from another. The stored chains show that
+   the canonical begins with the retained messages without a read of them, so
+   the answer stands when they are gone. When the chains differ the messages
+   decide, and a retained head whose messages are gone gives no answer. *)
+let test_a_canonical_read_continues_a_retained_head () =
+  with_session (fun session_dir ->
+    save_turns ~session_dir 5;
+    let retained_session_dir = Filename.concat (Filename.dirname session_dir) "earlier" in
+    Unix.mkdir retained_session_dir 0o700;
+    let stopped_at = retained_head ~session_dir:retained_session_dir 6 in
+    let longer = retained_head ~session_dir:retained_session_dir 12 in
+    let differing =
+      retained_head ~session_dir:retained_session_dir 6 ~change:(function
+        | first :: (_ : Agent_core.Types.message) :: rest ->
+          first :: message Agent_core.Types.Assistant "changed" :: rest
+        | messages -> messages)
+    in
+    let current =
+      match Store.load_agent_core_exact_snapshot ~session_dir ~session_id with
+      | Ok current -> current
+      | Error error -> failf "the canonical read: %s" (Store.checkpoint_ref_load_error_to_string error)
+    in
+    let continues = Store.continues_retained ~session_dir current ~retained_session_dir in
+    let answers label expected head =
+      match continues head with
+      | Ok answer -> check bool label expected answer
+      | Error error -> failf "%s: %s" label (Store.checkpoint_cas_error_to_string error)
+    in
+    answers "the canonical begins with the retained messages" true stopped_at;
+    answers "the retained head is longer than the canonical" false longer;
+    answers "the retained head's second message differs" false differing;
+    Fs_compat.remove_tree
+      (Filename.concat retained_session_dir Keeper_checkpoint_object_store.dirname);
+    answers "the stored chains answer without the retained messages" true stopped_at;
+    match continues differing with
+    | Error (Store.Source_unavailable _) -> ()
+    | Error error -> failf "a differing head without its messages: %s" (Store.checkpoint_cas_error_to_string error)
+    | Ok (_ : bool) -> fail "a differing head was judged without its messages")
+
 let test_model_retry_checks_canonical_tool_boundary () =
   with_session (fun session_dir ->
     let module Checkpoints = Keeper_turn_checkpoint in
@@ -729,7 +769,9 @@ let () =
             test_a_tail_saved_as_its_recovery_copy_is_named_by_its_save ] )
     ; ( "continuing a retained head"
       , [ test_case "a turn continues a retained head by its chain" `Quick
-            test_a_turn_continues_a_retained_head_by_its_chain ] )
+            test_a_turn_continues_a_retained_head_by_its_chain
+        ; test_case "a canonical read continues a retained head" `Quick
+            test_a_canonical_read_continues_a_retained_head ] )
     ; ( "saving a tail"
       , [ test_case "a tail saved onto its head keeps the messages before it" `Quick
             test_a_tail_saved_onto_its_head_keeps_the_messages_before_it

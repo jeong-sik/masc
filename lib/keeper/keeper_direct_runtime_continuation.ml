@@ -14,13 +14,16 @@ let checkpoint admission = admission.checkpoint
 let lane admission = admission.lane
 let owner_result result = Result.map_error Owner.command_error_to_string result
 
-let validate_scope ~operation_id (checkpoint : Agent_core.Checkpoint.t) =
-  let* snapshot = Keeper_repetition_scope.load checkpoint.context
+let validate_scope_of_context ~operation_id context =
+  let* snapshot = Keeper_repetition_scope.load context
     |> Result.map_error Keeper_repetition_snapshot.error_to_string in
   match Keeper_repetition_snapshot.active snapshot with
   | Some scope when Keeper_execution_scope_id.equal scope
       (Keeper_execution_scope_id.direct_operation operation_id) -> Ok ()
   | Some _ | None -> Error "checkpoint does not own this direct operation's active execution scope"
+
+let validate_scope ~operation_id (checkpoint : Agent_core.Checkpoint.t) =
+  validate_scope_of_context ~operation_id checkpoint.context
 
 let load_owned ~operation_id ~session_dir ~session_id =
   let* snapshot = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
@@ -160,22 +163,24 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
        session root, even if the Keeper has since started another trace. *)
     let original_session_dir = Filename.concat (Filename.dirname session_dir)
       (Keeper_id.Trace_id.to_string observed.checkpoint.trace_id) in
-    let* original = Checkpoint.load_retained_exact_snapshot ~session_dir:original_session_dir ~reference:observed.checkpoint
-      |> Result.map_error (fun _ -> Printf.sprintf
+    let unavailable result = Result.map_error (fun _ -> Printf.sprintf
         "original direct runtime checkpoint is unavailable or invalid (operation=%s trace=%s turn=%d sha256=%s); continuation cannot be replayed"
         (Keeper_chat_operation.Operation_id.to_string operation_id)
         (Keeper_id.Trace_id.to_string observed.checkpoint.trace_id)
-        observed.checkpoint.turn_count (Agent_core_sha256.to_hex observed.checkpoint.sha256)) in
-    let original_checkpoint = Checkpoint.exact_snapshot_checkpoint original in
-    let* () = validate_scope ~operation_id original_checkpoint in
+        observed.checkpoint.turn_count (Agent_core_sha256.to_hex observed.checkpoint.sha256)) result in
+    let* original = Checkpoint.load_retained_exact_head ~session_dir:original_session_dir
+        ~reference:observed.checkpoint |> unavailable in
+    let original_context = original.Checkpoint.retained_context in
+    let* () = validate_scope_of_context ~operation_id original_context in
     let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
       |> Result.map_error (fun _ -> "current direct runtime checkpoint is unavailable") in
     let checkpoint = Checkpoint.exact_snapshot_checkpoint current in
+    let* continues = Checkpoint.continues_retained ~session_dir current
+        ~retained_session_dir:original_session_dir original |> unavailable in
     let* () =
-      if List_util.is_prefix ~equal:( = ) original_checkpoint.messages checkpoint.messages
-      then Ok ()
+      if continues then Ok ()
       else Error "current history no longer retains the original direct runtime input and effects" in
-    let* source = Keeper_repetition_scope.load original_checkpoint.context
+    let* source = Keeper_repetition_scope.load original_context
       |> Result.map_error Snapshot.error_to_string in
     let* target = Keeper_repetition_scope.load checkpoint.context
       |> Result.map_error Snapshot.error_to_string in

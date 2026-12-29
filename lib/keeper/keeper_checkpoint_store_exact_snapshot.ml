@@ -9,7 +9,7 @@ open Keeper_checkpoint_store_ref_errors
 type exact_checkpoint_snapshot =
   { checkpoint : Agent_core.Checkpoint.t
   ; reference : Keeper_checkpoint_ref.t
-  ; canonical_proof : Objects.proof option
+  ; proof : Objects.proof option
   }
 
 let exact_snapshot_checkpoint snapshot = snapshot.checkpoint
@@ -28,7 +28,7 @@ let checkpoint_ref_of_content content (checkpoint : Agent_core.Checkpoint.t) =
       ~sha256:content
     |> Result.map_error (fun error -> Ref_create_failed error)
 
-let exact_snapshot_of_checkpoint ~expected_session_id ~content ~canonical_proof checkpoint =
+let exact_snapshot_of_checkpoint ~expected_session_id ~content ~proof checkpoint =
   match checkpoint_ref_of_content content checkpoint with
   | Error error -> Error (Ref_identity_invalid error)
   | Ok reference
@@ -38,23 +38,27 @@ let exact_snapshot_of_checkpoint ~expected_session_id ~content ~canonical_proof 
     Error
       (Ref_session_mismatch
          { expected = expected_session_id; actual = reference.trace_id })
-  | Ok reference -> Ok { checkpoint; reference; canonical_proof }
+  | Ok reference -> Ok { checkpoint; reference; proof }
 ;;
 
-(* A value's content digest, always the one a fresh encoding gives it. A
-   turn's checkpoint begins with the messages its load for a save or its
-   last save proved, so it is digested from that proof's chain and only the
-   turn's new messages are encoded. A load's proof is over the bytes the head
-   names until this build confirms it encodes them to the same bytes: the
-   first value it covers is digested in full once, and the kept proof is
-   confirmed for the saves and loads after it. A value no kept proof covers
-   is digested in full. *)
-let content_of_value checkpoint =
+(* A value's content digest, always the one a fresh encoding gives it, and
+   the proof it was digested from. A turn's checkpoint begins with the
+   messages its load for a save or its last save proved, so it is digested
+   from that proof's chain and only the turn's new messages are encoded. A
+   load's proof is over the bytes the head names until this build confirms it
+   encodes them to the same bytes: the first value it covers is digested in
+   full once, and the kept proof is confirmed for the saves and loads after
+   it. A value none of [proofs] covers is digested in full. One whose stored
+   bytes are another encoding is too, and comes back without a proof: a plan
+   from that proof would name the stored bytes and not this digest. *)
+let content_of_value ~proofs checkpoint =
   let rec onto = function
-    | [] -> Objects.content_digest (Objects.create_memo ()) checkpoint
+    | [] ->
+      Objects.content_digest (Objects.create_memo ()) checkpoint
+      |> Result.map (fun content -> content, None)
     | proof :: proofs ->
       (match Objects.content_digest_onto proof checkpoint with
-       | Ok content -> Ok content
+       | Ok content -> Ok (content, Some proof)
        | Error Objects.Digest_prefix_not_proven -> onto proofs
        | Error Objects.Digest_proof_not_confirmed ->
          (match Objects.confirm_proof proof checkpoint with
@@ -64,18 +68,20 @@ let content_of_value checkpoint =
               (fun confirmed ->
                  Keeper_checkpoint_store_proofs.confirm_kept_proof ~was:proof confirmed)
               confirmed;
-            Ok content)
+            Ok (content, confirmed))
        | Error (Objects.Digest_unencodable error) -> Error error)
   in
-  onto (Keeper_checkpoint_store_proofs.kept_proofs ())
+  onto proofs
 ;;
 
-let exact_snapshot_of_value ~expected_session_id checkpoint =
+let exact_snapshot_of_value ?source ~expected_session_id checkpoint =
+  let read = Option.bind source (fun (source : exact_checkpoint_snapshot) -> source.proof) in
   offload_checkpoint_cpu (fun () ->
-    match content_of_value checkpoint with
+    let proofs = Option.to_list read @ Keeper_checkpoint_store_proofs.kept_proofs () in
+    match content_of_value ~proofs checkpoint with
     | Error error -> Error (Ref_read_failed (classify_core_error error))
-    | Ok content ->
-      exact_snapshot_of_checkpoint ~expected_session_id ~content ~canonical_proof:None checkpoint)
+    | Ok (content, proof) ->
+      exact_snapshot_of_checkpoint ~expected_session_id ~content ~proof checkpoint)
 ;;
 
 (* A turn's tail and the reference of the whole stored history it
@@ -84,6 +90,7 @@ let exact_snapshot_of_value ~expected_session_id checkpoint =
 type exact_tail_snapshot =
   { tail : Keeper_checkpoint_store_load.tail
   ; tail_reference : Keeper_checkpoint_ref.t
+  ; tail_proof : Objects.proof option
   }
 
 let exact_tail_snapshot_tail snapshot = snapshot.tail
@@ -110,20 +117,20 @@ let exact_snapshot_of_tail ~expected_session_id (tail : Keeper_checkpoint_store_
     let failed error = Error (Tail_reference_failed (Ref_read_failed (classify_core_error error))) in
     let content =
       match Objects.content_digest_onto tail.proof tail.checkpoint with
-      | Ok content -> Ok content
+      | Ok content -> Ok (content, Some tail.proof)
       | Error Objects.Digest_prefix_not_proven -> Error Tail_not_proven
       | Error Objects.Digest_proof_not_confirmed ->
         (* The checkpoint begins with the proof's messages; the proof's chain
            is over the stored bytes. Encoding the tail gives the digest. *)
         (match Objects.confirm_proof tail.proof tail.checkpoint with
-         | Ok (content, (_ : Objects.proof option)) -> Ok content
+         | Ok (content, confirmed) -> Ok (content, confirmed)
          | Error error -> failed error)
       | Error (Objects.Digest_unencodable error) -> failed error
     in
-    Result.bind content (fun content ->
-      exact_snapshot_of_checkpoint ~expected_session_id ~content ~canonical_proof:None tail.checkpoint
+    Result.bind content (fun (content, tail_proof) ->
+      exact_snapshot_of_checkpoint ~expected_session_id ~content ~proof:tail_proof tail.checkpoint
       |> Result.map (fun (snapshot : exact_checkpoint_snapshot) ->
-           { tail; tail_reference = snapshot.reference })
+           { tail; tail_reference = snapshot.reference; tail_proof })
       |> Result.map_error (fun error -> Tail_reference_failed error)))
 ;;
 
@@ -132,7 +139,7 @@ let exact_snapshot_of_head_bytes ~session_dir ~expected_session_id head_bytes =
   | Error error -> Error (Ref_read_failed (classify_objects_error error))
   | Ok (head, checkpoint) ->
     exact_snapshot_of_checkpoint
-      ~expected_session_id ~content:(Objects.head_content_digest head) ~canonical_proof:None checkpoint
+      ~expected_session_id ~content:(Objects.head_content_digest head) ~proof:None checkpoint
 ;;
 
 let load_ref_and_head_locked ~session_dir ~expected_session_id =
@@ -155,7 +162,7 @@ let load_ref_and_head_locked ~session_dir ~expected_session_id =
          head;
        exact_snapshot_of_checkpoint
          ~expected_session_id ~content:(Objects.head_content_digest head)
-         ~canonical_proof:(Some (Keeper_checkpoint_store_proofs.with_kept_encoding ~canonical_path proof))
+         ~proof:(Some (Keeper_checkpoint_store_proofs.with_kept_encoding ~canonical_path proof))
          checkpoint
        |> Result.map (fun snapshot -> snapshot, head))
 

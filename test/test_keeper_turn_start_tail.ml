@@ -194,6 +194,71 @@ let test_read_back { label; messages; ends; from; first_message } () =
       (bodies (History.checkpoint history).messages)
 ;;
 
+(* --- a call an earlier turn left open ----------------------------------- *)
+
+(* The fifth turn stopped with a call out: its messages are open in the
+   stored head, which names a journal that cannot be read. The next turn reads
+   its history from message 4 and closes the call there. The stored history
+   keeps the messages before that and answers the call once, and the turn goes
+   on from message 4 with the answer. *)
+let test_an_open_call_is_closed_over_the_tail () =
+  with_files
+  @@ fun ~sw:_ ~base_path ->
+  let session_dir = Filename.concat base_path "session" in
+  let closed = four_turns () in
+  save_turns ~session_dir closed every_two;
+  let read label =
+    match History.load ~keeper_name ~session_dir ~session_id:trace_id ~from:5 with
+    | Error error -> failf "%s: %s" label (Store.checkpoint_load_error_to_string error)
+    | Ok history ->
+      check int label 4 (History.first_message history);
+      history
+  in
+  let stopping = read "the turn that stops reads from message 4" in
+  let asked = [ asks ~turn:5 "question 5"; calls [ "open" ] ] in
+  let stopped =
+    let held = History.checkpoint stopping in
+    { held with
+      Agent_core.Checkpoint.turn_count = held.turn_count + 1
+    ; messages = held.messages @ asked
+    }
+  in
+  let collected : Agent_core.Agent.checkpoint_snapshot =
+    { stage = After_assistant_collected
+    ; checkpoint = stopped
+    ; turn = stopped.turn_count
+    ; timestamp = 0.0
+    }
+  in
+  Keeper_native_result_link.wrap ~trace_id ~call_id:"unreadable-journal"
+    (fun (linked : Agent_core.Agent.checkpoint_snapshot) ->
+       History.save ~keeper_name ~session_dir ~history_retained:1
+         ~boundary:Agent_core.Checkpoint_objects.Turn_continues
+         (History.with_checkpoint stopping linked.checkpoint)
+       |> Result.map (fun (_ : Store.save_agent_core_outcome) -> ()))
+    collected
+  |> unwrap;
+  let interrupted = read "the next turn reads from message 4" in
+  let recovered =
+    match
+      Keeper_transcript_tail_recovery.recover_before_turn ~base_path ~keeper_name ~session_dir
+        ~trace_id:(unwrap (Keeper_id.Trace_id.of_string trace_id)) interrupted
+    with
+    | Ok history -> history
+    | Error error -> fail (Store.checkpoint_load_error_to_string error)
+  in
+  let answered = bodies (closed @ asked) @ [ "answers open" ] in
+  (match Store.load_agent_core_exact_snapshot_with_boundary ~session_dir ~session_id:trace_id with
+   | Error error -> fail (Store.checkpoint_ref_load_error_to_string error)
+   | Ok (stored, (boundary : Store.canonical_history_boundary)) ->
+     check (list string) "the stored history keeps every message and answers the call" answered
+       (bodies (Store.exact_snapshot_messages stored));
+     check int "the interrupted turn is closed" 0 boundary.open_messages);
+  check int "the turn goes on from the message it read" 4 (History.first_message recovered);
+  check (list string) "the turn holds the answer" (List.drop 4 answered)
+    (bodies (History.checkpoint recovered).messages)
+;;
+
 (* --- a turn's start ----------------------------------------------------- *)
 
 (* Five turns that end after messages 100, 236, 240, 250 and 260. The grid a
@@ -624,6 +689,10 @@ let () =
   run "keeper_turn_start_tail"
     [ ( "the boundary a tail starts at"
       , List.map (fun case -> test_case case.label `Quick (test_read_back case)) read_backs )
+    ; ( "a call an earlier turn left open"
+      , [ test_case "is closed over the tail the turn read" `Quick
+            test_an_open_call_is_closed_over_the_tail
+        ] )
     ; ( "how far back a turn reads"
       , [ test_case "a request from message 250 is read from the line at 240" `Quick
             (test_a_turn_reads_back_to_the_line_before_its_requests 250 ~first_message:240

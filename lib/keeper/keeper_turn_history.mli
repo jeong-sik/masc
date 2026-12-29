@@ -180,9 +180,23 @@ val snapshot_reference : snapshot -> Keeper_checkpoint_ref.t
     its base on. *)
 val snapshot_history : snapshot -> t
 
+(** Install a checkpoint that goes on from the snapshot's history, over the
+    canonical the snapshot's reference names. Its messages are a list from
+    the history's {!first_message} on, so a tail's canonical keeps the
+    messages before the base
+    ({!Keeper_checkpoint_store.save_agent_core_over_snapshot},
+    {!Keeper_checkpoint_store.save_agent_core_tail_over_snapshot}). *)
+val save_over_snapshot :
+  keeper_name:string ->
+  session_dir:string ->
+  boundary:Agent_core.Checkpoint_objects.boundary ->
+  snapshot ->
+  Agent_core.Checkpoint.t ->
+  Keeper_checkpoint_store.checkpoint_installation
+
 (** Retain the snapshot's head for as long as a semantic execution names it.
-    A tail's head is planned after its base in the canonical, so it names the
-    whole history ({!Keeper_checkpoint_store.retain_exact_tail_snapshot}). *)
+    A tail's head is planned over the canonical, so it names the whole
+    history ({!Keeper_checkpoint_store.retain_exact_tail_snapshot}). *)
 val retain :
   session_dir:string -> snapshot -> Keeper_checkpoint_store.checkpoint_installation
 

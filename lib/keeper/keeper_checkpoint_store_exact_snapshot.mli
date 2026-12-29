@@ -18,11 +18,14 @@ open Keeper_checkpoint_store_ref_errors
 type exact_checkpoint_snapshot =
   { checkpoint : Agent_core.Checkpoint.t
   ; reference : Keeper_checkpoint_ref.t
-  ; canonical_proof : Agent_core.Checkpoint_objects.proof option
-      (** The canonical read's proof of its head for [checkpoint]'s messages,
-          so a save of those messages and more encodes only the new ones.
-          [None] for a snapshot of a value or of other head bytes. It is not
-          the turn's kept proof: the store's table is left as it was. *)
+  ; proof : Agent_core.Checkpoint_objects.proof option
+      (** The proof [reference] rests on: the canonical read's, or the one a
+          value was digested from. [checkpoint] begins with every message it
+          holds, and a plan of [checkpoint] onto the head it names has
+          [reference]'s content, so what is planned from it encodes only the
+          messages after them. [None] when the content was digested in full
+          or read from other head bytes. The store's table of kept proofs is
+          left as it was. *)
   }
 
 val exact_snapshot_checkpoint :
@@ -42,6 +45,7 @@ val checkpoint_ref_of_content :
   result
 
 val exact_snapshot_of_value :
+  ?source:exact_checkpoint_snapshot ->
   expected_session_id:Keeper_id.Trace_id.t ->
   Agent_core.Checkpoint.t ->
   (exact_checkpoint_snapshot,
@@ -50,8 +54,14 @@ val exact_snapshot_of_value :
 
 (** A turn's tail and the reference of the whole stored history it
     continues: the stored head's messages before the tail's base, then the
-    tail's checkpoint's. *)
-type exact_tail_snapshot
+    tail's checkpoint's. [tail_proof] is to it what [proof] is to an
+    {!exact_checkpoint_snapshot}: the tail's own read proof, [None] when the
+    stored bytes are not this build's encoding. *)
+type exact_tail_snapshot = private
+  { tail : Keeper_checkpoint_store_load.tail
+  ; tail_reference : Keeper_checkpoint_ref.t
+  ; tail_proof : Agent_core.Checkpoint_objects.proof option
+  }
 
 val exact_tail_snapshot_tail : exact_tail_snapshot -> Keeper_checkpoint_store_load.tail
 

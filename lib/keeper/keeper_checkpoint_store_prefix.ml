@@ -51,6 +51,13 @@ let value_shows_prefix ~session_dir (checkpoint : Agent_core.Checkpoint.t) ~mess
       shown_by_stored_chain ~session_dir proof ~messages ~chain
     | Some _ | None -> Ok false
 
+let snapshot_shows_prefix ~session_dir
+      (snapshot : Keeper_checkpoint_store_exact_snapshot.exact_checkpoint_snapshot) ~messages ~chain =
+  match snapshot.proof with
+  | Some proof when messages <= Objects.proof_message_count proof ->
+    shown_by_stored_chain ~session_dir proof ~messages ~chain
+  | Some _ | None -> Ok false
+
 let tail_shows_prefix ~session_dir (tail : tail) ~messages ~chain =
   if not (Objects.covers tail.proof tail.checkpoint)
   then Error Prefix_not_proven

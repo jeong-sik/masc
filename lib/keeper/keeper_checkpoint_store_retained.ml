@@ -58,6 +58,7 @@ type retained_head =
   ; retained_messages : int
   ; retained_chain : Objects.chain
   ; retained_pending_input : Agent_core.Agent_input_request.pending option
+  ; retained_context : Agent_core.Context.t
   }
 
 let pending_input_of_fields ~source fields =
@@ -193,15 +194,23 @@ let load_retained_snapshot ~session_dir ~reference =
   | Ok result -> result
   | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))
 
-let pending_input_of_head (head : Objects.head) =
+let context_of_fields fields =
+  match String_assoc.find "context" fields with
+  | One value ->
+    Agent_core.Context.of_json value |> Result.map_error Agent_core.Context.decode_error_to_string
+  | Missing -> Error "the checkpoint head has no context field"
+  | Duplicate -> Error "duplicate context field in checkpoint head"
+
+let pending_input_and_context_of_head (head : Objects.head) =
   match head.header_json with
   | `Assoc fields ->
-    pending_input_of_fields ~source:"checkpoint head" fields
+    Result.bind (pending_input_of_fields ~source:"checkpoint head" fields) (fun pending_input ->
+      context_of_fields fields |> Result.map (fun context -> pending_input, context))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "the head's header is not an object"
 
-(* The head alone names the reference, the pending input and the chain over
-   its messages; none of the objects it names is read. *)
+(* The head alone names the reference, the pending input, the context and the
+   chain over its messages; none of the objects it names is read. *)
 let retained_head_of_bytes ~(reference : Keeper_checkpoint_ref.t) bytes =
   match
     offload_checkpoint_cpu (fun () ->
@@ -232,15 +241,16 @@ let retained_head_of_bytes ~(reference : Keeper_checkpoint_ref.t) bytes =
         | Error error -> Error (Source_unavailable (Ref_identity_invalid (Ref_create_failed error)))
         | Ok actual when not (Keeper_checkpoint_ref.equal reference actual) -> Error (Source_changed actual)
         | Ok actual ->
-          (match pending_input_of_head head with
+          (match pending_input_and_context_of_head head with
            | Error detail -> Error (Source_unavailable (Ref_read_failed (Parse_error detail)))
-           | Ok pending_input ->
+           | Ok (pending_input, context) ->
              Ok
                (Retained_current
                   { retained_reference = actual
                   ; retained_messages = messages
                   ; retained_chain = chain
                   ; retained_pending_input = pending_input
+                  ; retained_context = context
                   }))))
 
 let load_retained_head ~session_dir ~reference =
@@ -252,6 +262,32 @@ let load_retained_head ~session_dir ~reference =
   with
   | Ok result -> result
   | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))
+
+let load_retained_exact_head ~session_dir ~reference =
+  Result.bind (load_retained_head ~session_dir ~reference) (function
+    | Retained_current head -> Ok head
+    | Retained_superseded { expected_version; got_version; reference = _; pending_input = _ } ->
+      Error
+        (Source_unavailable
+           (Ref_read_failed
+              (Superseded_version { expected = expected_version; got = got_version }))))
+
+(* Equal stored chains are the same stored bytes, so the canonical's read
+   answers without a read of the retained messages. Bytes another build wrote
+   need not be this build's, so the messages decide when the chains do not
+   show it, or cannot be read. *)
+let continues_retained ~session_dir (current : exact_checkpoint_snapshot) ~retained_session_dir
+      (retained : retained_head) =
+  match
+    Keeper_checkpoint_store_prefix.snapshot_shows_prefix ~session_dir current
+      ~messages:retained.retained_messages ~chain:retained.retained_chain
+  with
+  | Ok true -> Ok true
+  | Ok false | Error (_ : Keeper_checkpoint_store_prefix.prefix_error) ->
+    load_retained_exact_snapshot ~session_dir:retained_session_dir
+      ~reference:retained.retained_reference
+    |> Result.map (fun (original : exact_checkpoint_snapshot) ->
+      List_util.is_prefix ~equal:( = ) original.checkpoint.messages current.checkpoint.messages)
 
 (* Write the retained head [plan] makes under the lock for [reference]. *)
 let retain_planned_with ~write_checkpoint_bytes ~session_dir ~(reference : Keeper_checkpoint_ref.t) ~plan =
@@ -309,28 +345,22 @@ let retain_planned_with ~write_checkpoint_bytes ~session_dir ~(reference : Keepe
 let retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot =
   retain_planned_with ~write_checkpoint_bytes ~session_dir ~reference:snapshot.reference
     ~plan:(fun session_dir ->
-      plan_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot.checkpoint
+      plan_snapshot_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot
+      |> snd
       |> Result.map_error (fun error -> Candidate_unencodable error))
 
 let retain_exact_snapshot ~session_dir snapshot =
   retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot
 
-(* A tail is retained after its base in the canonical, which keeps the
-   messages before it; the plan's content is the whole history's and must be
-   the reference the tail's proof gave. *)
-let cas_error_of_tail_plan_error = function
-  | Tail_canonical_unavailable error -> Source_unavailable error
-  | Tail_not_after_base (Objects.After_base_refused refusal) -> Candidate_not_after_base refusal
-  | Tail_not_after_base (Objects.After_base_unreadable error) ->
-    Source_unavailable (Ref_read_failed (classify_objects_error error))
-  | Tail_not_after_base (Objects.After_base_unencodable error) -> Candidate_unencodable error
-
+(* A tail is retained over the canonical, which keeps the messages before its
+   base; the plan's content is the whole history's and must be the reference
+   the tail's proof gave. *)
 let retain_exact_tail_snapshot ~session_dir snapshot =
   retain_planned_with ~write_checkpoint_bytes ~session_dir
     ~reference:(exact_tail_snapshot_reference snapshot)
     ~plan:(fun session_dir ->
-      plan_tail_for_session ~session_dir ~boundary:Objects.Turn_continues
-        (exact_tail_snapshot_tail snapshot)
+      plan_tail_snapshot_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot
+      |> snd
       |> Result.map_error cas_error_of_tail_plan_error)
 
 type release_failure =

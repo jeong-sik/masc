@@ -84,7 +84,9 @@ val recover_before_turn :
   (Keeper_turn_history.t, Keeper_checkpoint_store.checkpoint_load_error) result
 (** Resolve a stored native request against its journal before the next turn
     starts from it. Unlinked histories pass through unchanged. A linked open
-    request requires a confirmed save against the history's exact source. *)
+    request requires a confirmed save against the history's exact source; the
+    turn then gets what is stored, read from the message [history] starts
+    at. *)
 
 val recover_open_tails :
   operation_was_cut_off:(string -> (bool, string) result) -> Workspace.config -> report

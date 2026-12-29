@@ -11,11 +11,15 @@ type Sheet = ReturnType<typeof layoutScore>
 
 // The studio positions these roots once, using fractional page coordinates.
 // Keep them stable when a jump, playback or a resize reveals another system.
+const drawn=new WeakMap<Part,SVGSVGElement>()
 function frame(part: Part) {
+  const hit=drawn.get(part)
+  if(hit)return hit
   const node = document.createElementNS(svgNamespace, 'svg')
   // AlphaTab rounds its SVG dimensions down, including at fractional zoom.
   node.setAttribute('width', Math.trunc(part.width) + 'px')
   node.setAttribute('height', Math.trunc(part.height) + 'px')
+  if((window as any).__mode==='systems')drawn.set(part,node)
   return node
 }
 
@@ -35,7 +39,7 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
   const page = document.createDocumentFragment()
   for (const part of sheet.parts) {
     const node = frame(part)
-    pending.add({ node, part, distance: 0 })
+    if(!node.hasChildNodes())pending.add({ node, part, distance: 0 })
     page.append(node)
     onFragment?.(part.x, part.y)
   }
@@ -84,6 +88,7 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
 }
 
 export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal) {
+  const ledger=new Map<string,any>()
   const active = new Map<HTMLElement, { reveal: () => void; close: () => void }>()
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
     for (const { target } of entries) {
@@ -94,6 +99,8 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
   signal.addEventListener('abort', () => {
     for (const score of active.values()) score.close()
     resize?.disconnect()
+    for(const r of ledger.values())r.sheet.destroy()
+    ledger.clear()
   }, { once: true })
 
   return function drawScore(
@@ -106,13 +113,41 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
     view?: ScoreView,
   ) {
     signal.throwIfAborted()
-    const bars = new Map<number, rendering.Bounds>()
-    const sheet = layoutScore(engine, score, measureScoreRenderWidth(target), profile,
-      resolveAlphaTabThemePalette(target), track, (index, box) => bars.set(index, box), onBeat, view)
-
+    const mode=(window as any).__mode
+    const phase=performance.now()
+    const width=measureScoreRenderWidth(target),palette=resolveAlphaTabThemePalette(target)
+    const key = JSON.stringify([track,profile,width,palette])
+    const t0=performance.now()
+    let entry=ledger.get(key)
+    if(entry?.score!==score||mode==='control')entry=undefined
+    if(!entry){
+      const bars = new Map<number, rendering.Bounds>()
+      const part=layoutScore(engine, score, width, profile, palette, track,
+        (index, box) => bars.set(index, box), onBeat, view)
+      const svgCache=new Map<Part,string>()
+      const sheet=mode==='strings'?{...part,svg(p:Part){let raw=svgCache.get(p);if(!raw){raw=part.svg(p);svgCache.set(p,raw)}return raw}}:part
+      entry={score,bars,sheet}
+      if(mode!=='control'){
+        if(ledger.size>=2){
+          const old=ledger.keys().next().value
+          ledger.get(old).sheet.destroy()
+          ledger.delete(old)
+        }
+        ledger.set(key,entry)
+      }
+    }else{
+      ledger.delete(key)
+      ledger.set(key,entry)
+    }
+    const t1=performance.now()
+    const bars=entry.bars
+    const sheet=mode==='control'?entry.sheet:{...entry.sheet,destroy:()=>{}}
+    const stat=[+(t0-phase).toFixed(1),+(t1-t0).toFixed(1)]
+    ;(window as any).__timed?.push(stat)
     try {
       const next = pendingScore(target, sheet, onFragment)
       next.reveal(!resize)
+      stat.push(+(performance.now()-t1).toFixed(1))
       const first = next.page.firstElementChild
       active.get(target)?.close()
       target.replaceChildren(next.page)

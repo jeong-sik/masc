@@ -349,9 +349,18 @@ describe('AddonsTab subscription reads and saves', () => {
     const saves: Array<{ expected_source_revision: string; subscriptions: unknown[] }> = []
     let reads = 0
     const visible = 'b'.repeat(64)
+    const payload = rackPayload()
+    const worker = payload.instances[0]!
+    const active = { ...payload, instances: [{ ...worker, package: { ...worker.package, action_tool: 'lane_act',
+      contributions: ['observe', 'act'] }, action_schema: { type: 'object', title: '문서 내보내기',
+        properties: { kind: { type: 'string', const: 'export' } }, required: ['kind'] } }] }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(rackPayload()))
+      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(active))
+      if (url === '/api/v1/lane-addons/actions') {
+        const action = JSON.parse(String(init?.body))
+        return json({ ...action, incarnation: action.expected_incarnation, state: 'confirmed', result: {} })
+      }
       if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
       if (!url.startsWith('/api/v1/lane-addons/subscriptions')) return json({})
       const body = JSON.parse(String(init?.body ?? '{}'))
@@ -376,6 +385,15 @@ describe('AddonsTab subscription reads and saves', () => {
     expect(shellToasts.value).toEqual([])
     if (mode === 'same') {
       await waitFor(() => expect(retry()?.disabled).toBe(false))
+      // Confirming another action clears its own feedback, never the pending subscription receipt.
+      fireEvent.click(document.querySelector('button[data-module-id="documents"]')!)
+      const form = await screen.findByTestId('addon-action-form')
+      const fold = form.closest('details')!
+      if (!fold.open) fireEvent.click(fold.querySelector('summary')!)
+      fireEvent.click(await screen.findByRole('button', { name: '문서 내보내기' }))
+      await screen.findByRole('button', { name: '영수증 보기' })
+      expect(retry()?.disabled).toBe(false)
+      expect(saves).toHaveLength(1)
       fireEvent.click(retry()!)
       await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('success'))
       expect(saves[1]).toEqual({ operation: 'save', expected_source_revision: visible, subscriptions: saves[0]!.subscriptions })

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { connectorTimelinePath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 // One timeline containing the three kinds of group, a single message and a
 // webhook with no Keeper. Only the first four have a selection control.
@@ -108,6 +109,35 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   assert(!await children.first().isChecked() && await children.last().isChecked())
   await thread.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, size + '-connector-thread-selection')
-  await page.getByRole('button', { name: '선택 해제', exact: true }).click()
+  await press(page.getByRole('button', { name: '선택 해제', exact: true }))
   assert(!await children.last().isChecked())
+
+  // Keep a wide timeline beside the docked question panel. A filtered source
+  // is rendered outside the stream, even when it is a normal Slack message.
+  if (size === 'desktop') await resizeDashboard(page, { width: 1840, height: 940 })
+  const single = list.locator('[data-ct-nav-index] > article[data-flow="in"]')
+  await press(single.getByRole('checkbox'))
+  const tools = page.getByRole('button', { name: '도구 호출', exact: true })
+  const folded = !await tools.isVisible()
+  if (folded) await press(page.getByRole('button', { name: '필터 펼치기' }))
+  await press(tools)
+  await single.waitFor({ state: 'detached' })
+  assert.equal(await tools.getAttribute('aria-pressed'), 'true')
+  if (folded) await press(page.getByRole('button', { name: '필터 접기' }))
+  await press(page.getByRole('button', { name: 'Keeper에게 묻기', exact: true }))
+  const attachments = page.locator('.ct-attachments')
+  await press(attachments.locator('summary'))
+  await press(attachments.getByRole('button', { name: /Slack/ }))
+  const source = page.locator('.ct-cited-outside [data-cited]')
+  await source.locator('.ct-message').waitFor()
+  const placement = await source.evaluate(article => {
+    const bounds = selector => article.querySelector(selector).getBoundingClientRect()
+    const body = bounds('.ct-message')
+    return { gap: body.top - bounds('.ct-line').bottom, inset: body.left - bounds('.ct-service').left }
+  })
+  assert(placement.gap >= -1, 'The cited message was placed beside its header')
+  if (size === 'desktop') assert(Math.abs(placement.inset) < 1, 'The cited message did not line up with its service')
+  assert.equal(await single.count(), 0, 'Opening a citation removed the active filter')
+  console.info('Connector citation', size, JSON.stringify(placement))
+  await capture(page, size + '-connector-citation')
 }

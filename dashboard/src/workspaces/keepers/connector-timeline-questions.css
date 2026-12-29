@@ -40,6 +40,20 @@
   cursor: pointer;
 }
 .ct-attach input { width: 16px; height: 16px; margin: 0; accent-color: var(--info-fg); cursor: pointer; }
+/* Give an empty box an outline against both light and dark rows. Keep the
+   native check and mixed marks, including the high-contrast system controls. */
+@media (forced-colors: none) {
+  .ct-attach input:not(:checked, :indeterminate) {
+    appearance: none;
+    border: 1px solid var(--fg-3);
+    border-radius: var(--radius-xs);
+    background: var(--bg-1);
+  }
+  .ct-attach:hover input:enabled:not(:checked, :indeterminate) {
+    border-color: var(--info-fg);
+    background: var(--ct-active);
+  }
+}
 .ct-attach:has(:disabled), .ct-attach input:disabled { cursor: not-allowed; }
 .ct-attach input:disabled { opacity: .45; }
 .ct-row:has(> .ct-line > .ct-stamp :checked), .ct-chat-msg:has(> .ct-attach :checked),

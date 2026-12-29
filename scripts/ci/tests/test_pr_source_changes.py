@@ -833,6 +833,11 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(plan["binary_free"], False)
         self.assertIs(plan["src"], True)
 
+    def test_dune_rules_and_includes_run_the_binary_free_checks(self) -> None:
+        for path in ("lib/embedded_carried_addons/dune", "lib/exec_shim/shim_libraries.inc"):
+            with self.subTest(path=path):
+                self.assertIs(self.decision(self.commit(path, "\n"))["binary_free"], True)
+
     def test_installer_change_reaches_both_selectors(self) -> None:
         base = self.run_git("rev-parse", "HEAD")
         merge = self.commit("scripts/install-runtime-setup.py", "value = 1\n")

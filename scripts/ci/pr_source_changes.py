@@ -488,6 +488,8 @@ def scope(git_dir: str, remote: str, merge: str, chosen: Plan) -> Scope:
 def needs_binary_free(paths: Iterable[str]) -> bool:
     return any(
         path in BINARY_FREE_FILES or path.startswith(BINARY_FREE_DIRS)
+        # Dune includes in this repository use .inc.
+        or path.rsplit("/", 1)[-1] in DUNE_FILES or path.endswith(".inc")
         or (path.startswith("test/") and path.endswith(".py"))
         for path in paths
     )

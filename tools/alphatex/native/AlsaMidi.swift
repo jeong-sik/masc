@@ -181,12 +181,13 @@ enum MidiDriver {
         let found = try port(endpoint)
         return MidiEndpointState(uid: found.port.uid(found.kind), offline: found.port.capability & SND_SEQ_PORT_CAP_INACTIVE != 0)
     }
-    static func name(_ endpoint: MidiEndpoint) throws -> String {
+    private static func title(_ endpoint: MidiEndpoint, _ name: KeyPath<SequencerPort, String>) throws -> String {
         let found = try port(endpoint).port
-        let shared = try ports().contains { $0.client != found.client && $0.displayName == found.displayName }
-        return found.usb.title(found.displayName, shared: shared)
+        let shared = try ports().contains { $0.client != found.client && $0[keyPath: name] == found[keyPath: name] }
+        return found.usb.title(found[keyPath: name], shared: shared)
     }
-    static func portName(_ endpoint: MidiEndpoint) throws -> String { try port(endpoint).port.portName }
+    static func name(_ endpoint: MidiEndpoint) throws -> String { try title(endpoint, \.displayName) }
+    static func portName(_ endpoint: MidiEndpoint) throws -> String { try title(endpoint, \.portName) }
     // This client speaks MIDI 1.0 and the kernel converts for the rest.
     static func nativeProtocol(_ endpoint: MidiEndpoint) throws -> UmpNativeProtocol { _ = try port(endpoint); return .midi1 }
     static func activeGroups(_ endpoint: MidiEndpoint) throws -> Int32? { nil }

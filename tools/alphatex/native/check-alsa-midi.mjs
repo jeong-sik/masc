@@ -76,6 +76,7 @@ try {
     ['music-midi-input', ['--sources'], 'sources', id => ['--source', id]]]) {
     const found = list(name, args, key).filter(entry => entry.name.includes(hidden))
     assert.equal(found.length, 1, `${name}: ${JSON.stringify(found)}`)
+    assert.ok(!found[0].name.endsWith(hidden), `${name} lists it like any other: ${found[0].name}`)
     const refused = spawnSync(programs[name], open(found[0].id), { encoding: 'utf8', timeout: 10_000 })
     assert.equal(refused.status, 1, refused.stdout + refused.stderr)
     assert.ok((refused.stdout + refused.stderr).includes(hidden), refused.stdout + refused.stderr)

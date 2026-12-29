@@ -788,7 +788,7 @@ let names_a_blob ~base_path ~path json =
   | Error (_ : error) -> true
 ;;
 
-let references_in_file ?context ~mode ~ownership_root path =
+let load_record ~ownership_root path =
   match Fs_compat.load_owned_regular_file ~ownership_root path with
   | Error error ->
     Error
@@ -801,7 +801,13 @@ let references_in_file ?context ~mode ~ownership_root path =
     Error
       (Durable_source_read_failed
          { path; reason = "durable source disappeared during scan" })
-  | Ok (Some payload) ->
+  | Ok (Some payload) -> Ok payload
+;;
+
+let references_in_file ?context ~mode ~ownership_root path =
+  match load_record ~ownership_root path with
+  | Error _ as error -> error
+  | Ok payload ->
     try
       let json = Yojson.Safe.from_string payload in
       let tool_result_source = Keeper_official_client_paths.tool_result_source
@@ -1137,8 +1143,14 @@ type exclusion =
   | Attachment_references_only
   | Repairable_pointer
 
+type tree_file =
+  | Record
+  | Private_config
+  | Receipt of (string -> bool)
+
 type source =
   | Tree
+  | Classified_tree of (root:string -> path:string -> tree_file)
   | Dated_tree of
       { is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool
@@ -1196,6 +1208,10 @@ type scope =
    belongs to. *)
 type consumer_source =
   | Tree_source of string (* scanned recursively; an absent root holds no references *)
+  | Classified_tree_source of
+      { root : string
+      ; classify : root:string -> path:string -> tree_file
+      }
   | Dated_tree_source of
       { root : string
       ; is_day_file : month:string -> file:string -> bool
@@ -1212,6 +1228,8 @@ let rec sources_of ~dir entries =
     (function
       | Store { name; classification = In_scope (Tree | Tree_with_blob_bodies) } ->
         [ Tree_source (Filename.concat dir name) ]
+      | Store { name; classification = In_scope (Classified_tree classify) } ->
+        [ Classified_tree_source { root = Filename.concat dir name; classify } ]
       | Store { name; classification = In_scope (Dated_tree { is_day_file; is_side_file }) } ->
         [ Dated_tree_source { root = Filename.concat dir name; is_day_file; is_side_file } ]
       | Store { name; classification = In_scope Payload_tree } -> [ Payload_tree_source (Filename.concat dir name) ]
@@ -1235,6 +1253,7 @@ let rec attachment_only_paths_of ~dir entries =
           { classification =
               In_scope
                 ( Tree
+                | Classified_tree _
                 | Dated_tree _
                 | Tree_with_blob_bodies
                 | Payload_tree
@@ -1269,7 +1288,7 @@ let rec blob_body_paths_of ~dir entries =
         [ Filename.concat dir name ]
       | Store
           { classification =
-              In_scope (Tree | Dated_tree _ | Payload_tree | File | Request_records)
+              In_scope (Tree | Classified_tree _ | Dated_tree _ | Payload_tree | File | Request_records)
               | Excluded
                   ( Blob_store
                   | Sweep_record
@@ -1302,6 +1321,7 @@ let consumer_paths scope ~base_path =
   |> List.map
        (function
          | Tree_source path | Payload_tree_source path | Request_records_source path
+         | Classified_tree_source { root = path; classify = _ }
          | Dated_tree_source { root = path; is_day_file = _; is_side_file = _ }
          | Optional_file path -> path)
 ;;
@@ -1766,6 +1786,21 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
   in
   let scan_source references = function
     | Tree_source root -> scan_directory (references_in_file ~mode ~context) root references
+    | Classified_tree_source { root; classify } ->
+      let read_file ~ownership_root path =
+        match classify ~root ~path with
+        | Record -> references_in_file ~mode ~context ~ownership_root path
+        | Private_config -> Ok Live_reference_set.empty
+        | Receipt valid ->
+          let open Result.Syntax in
+          let* bytes = load_record ~ownership_root path in
+          if valid bytes then Ok Live_reference_set.empty
+          else
+            Error
+              (Durable_source_parse_failed
+                 { path; line = 1; detail = "invalid receipt signature" })
+      in
+      scan_directory read_file root references
     | Dated_tree_source { root; is_day_file; is_side_file } ->
       scan_directory
         ~is_foreign:(is_foreign_to_dated_tree ~root ~is_day_file ~is_side_file)

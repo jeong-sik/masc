@@ -57,7 +57,8 @@ let key owner candidate_id =
            Keeper_id.Keeper_name.to_string (Owner.keeper_name owner); candidate_id ]
 
 let path ~owner ~directory ~candidate_id =
-  Filename.concat directory ("board-admission-" ^ key owner candidate_id ^ ".sha256")
+  Filename.concat directory
+    (Keeper_queue_receipt_store.signature_filename Board_admission ~key:(key owner candidate_id))
 
 let receipt ~owner ~directory source (attention : Q.board_attention) =
   let path = path ~owner ~directory ~candidate_id:attention.candidate_id in

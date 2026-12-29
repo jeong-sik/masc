@@ -18,7 +18,8 @@ let key owner post_id =
            post_id ]
 
 let path ~owner ~directory ~post_id =
-  Filename.concat directory ("task-verdict-" ^ key owner post_id ^ ".sha256")
+  Filename.concat directory
+    (Keeper_queue_receipt_store.signature_filename Task_verdict ~key:(key owner post_id))
 
 let fingerprint (source : Q.stimulus) =
   (* Arrival time and urgency are queue observations. A previous release
@@ -101,7 +102,8 @@ let record ~owner ~directory (receipt : State.transition_receipt) =
     (State.transition_source receipt.transition)
 
 let return_path ~owner ~directory post_id =
-  Filename.concat directory ("task-verdict-return-" ^ key owner post_id ^ ".sha256")
+  Filename.concat directory
+    (Keeper_queue_receipt_store.signature_filename Task_verdict_return ~key:(key owner post_id))
 
 let return_signature ~owner ~arrival (transfer : State.accepted_transfer) =
   digest [ "masc.keeper.task-verdict.return.v1"; key owner transfer.source.post_id

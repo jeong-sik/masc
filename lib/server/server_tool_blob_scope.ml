@@ -2,6 +2,25 @@ module M = Tool_blob_maintenance
 module Board = Masc_board_handlers.Board_paths
 
 let tree name = M.Store { name; classification = M.In_scope M.Tree }
+
+(* The queue owns single-digest receipts directly in a Keeper's directory.
+   Its GitHub CLI owns a few configuration files one level below. Never feed
+   credentials to the JSON parser, even for diagnostics. Other paths,
+   including same-named files in session histories, retain the full scan. *)
+let keeper_file ~root ~path =
+  let owner directory =
+    String.equal (Filename.dirname directory) root
+    && Result.is_ok (Keeper_id.Keeper_name.of_string (Filename.basename directory))
+  in
+  let parent = Filename.dirname path in
+  let keeper_dir = Filename.dirname parent in
+  if owner parent && Keeper_queue_receipt_store.is_signature_filename (Filename.basename path)
+  then M.Receipt Keeper_queue_receipt_store.is_signature_body
+  else if owner keeper_dir && Keeper_github_identity.is_config_file ~keeper_dir ~path
+  then M.Private_config
+  else M.Record
+;;
+
 let tree_with_blob_bodies name =
   M.Store { name; classification = M.In_scope M.Tree_with_blob_bodies }
 let request_records name =
@@ -94,7 +113,10 @@ let lane_addons =
 let workspace =
   List.map dated_store Dated_jsonl.Store.Root.all
   @ [ tree Keeper_gate_path.dirname
-    ; tree Common.keepers_runtime_dirname
+    ; M.Store
+        { name = Common.keepers_runtime_dirname
+        ; classification = M.In_scope (M.Classified_tree keeper_file)
+        }
     ; tree Keeper_chat_store.chat_dirname
       (* The provenance index of each transcript: delivery keys, row ids and
          digests derived from the transcript, never a blob reference. *)

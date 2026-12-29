@@ -176,8 +176,18 @@ type exclusion =
       (** It names a blob that stores in scope own. When the blob is gone,
           its producer writes it again from another store. *)
 
+type tree_file =
+  | Record
+  | Private_config
+  | Receipt of (string -> bool)
+
 type source =
   | Tree  (** Every regular file below the entry is read. *)
+  | Classified_tree of (root:string -> path:string -> tree_file)
+      (** A store whose owner also writes non-JSON files. [Record] keeps
+          the ordinary scan. [Private_config] is never opened. A [Receipt]
+          must pass the owner's check on its complete bytes or the scan
+          fails. Symbolic links remain errors for all three. *)
   | Dated_tree of
       { is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool

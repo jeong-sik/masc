@@ -13,7 +13,8 @@ let key ~owner ~id =
 ;;
 
 let path ~owner ~directory ~id =
-  Filename.concat directory ("fork-admission-" ^ key ~owner ~id ^ ".sha256")
+  Filename.concat directory
+    (Keeper_queue_receipt_store.signature_filename Fork_admission ~key:(key ~owner ~id))
 ;;
 
 let inspect ~owner ~directory (source : Q.stimulus) (event : Q.fork_completion) =

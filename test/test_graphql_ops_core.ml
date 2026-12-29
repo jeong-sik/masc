@@ -945,6 +945,23 @@ let test_verification_read_after_replay () =
     (decide ~id:"v2" ~verdict:"approved" ~after:"done" ~details:{|"verdict":"rejected"|});
   Alcotest.(check string) "a verdict with two meanings is unusable" "indeterminate"
     (state (ask "v2"));
+  (* The two kinds of direct successor have different prerequisites. *)
+  let link ~id ~origin ~kind =
+    append_line path
+      (Printf.sprintf
+         {|{"task":"%s","type":"task_transition","ts":"2026-11-03T12:03:00Z","from_status":"%s","to_status":"awaiting_verification","verification_id":"next-%s","%s":"%s"}|}
+         task_id origin id kind id)
+  in
+  List.iter (fun id ->
+    append_line path (submit id);
+    append_line path (decide ~id ~verdict:"approved" ~after:"done" ~details:{|"notes":"read"|}))
+    ["v3"; "v4"];
+  link ~id:"v3" ~origin:"awaiting_verification" ~kind:"supersedes_verification_id";
+  link ~id:"v4" ~origin:"in_progress" ~kind:"follows_rejected_verification_id";
+  Alcotest.(check string) "a version cannot be approved and replaced while pending"
+    "indeterminate" (state (ask "v3"));
+  Alcotest.(check string) "a correction cannot name an approval as a rejection"
+    "indeterminate" (state (ask "v4"));
   Alcotest.(check bool) "a Task-only read never guesses which submission to inspect" true
     (ask_history ~config ~task_id 0 |> member "verification" = `Null)
 ;;

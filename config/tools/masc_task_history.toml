@@ -3,16 +3,13 @@ name = "masc_task_history"
 domain = "work"
 title = "Task Event History"
 description = """
-Read what happened to a task, newest first: claims, transitions, links and \
-completion verdicts, with their notes. Use task_id and verification_id from \
-the submission receipt. With both IDs, limit=0 returns verification.state \
-and recorded links without bodies. submission_only means the ledger shows \
-a submission but no decision. Check the current Task before acting. \
-Use limit=1 for the verdict details when decided. To read a retained rejection, use the same task_id \
-with follows_rejected_verification_id as verification_id. A new submission \
-after release and reclaim omits the old rejection link. \
-supersedes_verification_id identifies a replaced pending version. \
-older_changes says how many more the limit left out."""
+Read Task claims, transitions, links and verdicts with notes, newest first. \
+With both receipt IDs, limit=0 gives verification.state and links. \
+submission_only records no verdict. Use limit=1 for verdict details once decided. \
+To read a rejection, use follows_rejected_verification_id as verification_id \
+on that Task. A submission after release and reclaim omits this link. \
+supersedes_verification_id names a replaced pending version. \
+older_changes counts omitted rows."""
 
 [[params]]
 name = "task_id"
@@ -23,10 +20,10 @@ description = "Task ID (e.g., 'task-001')"
 [[params]]
 name = "verification_id"
 type = "string"
-description = "Filter to this exact submission and its verdict before applying the limit."
+description = "Select this submission and its verdict before limiting rows."
 
 [[params]]
 name = "limit"
 type = "integer"
-description = "Most changes to return. With verification_id, 0 returns a compact verification record. The default is 50."
+description = "Max rows (default 50). Use 0 with both IDs for a summary."
 default = 50

@@ -128,6 +128,18 @@ let observe ~task_id ~verification_id progress row =
   | Event (Transition _ | Verdict _) | Unreadable_loop_row | Not_a_loop_row -> None
 ;;
 
+let classify facts =
+  match facts.decision, facts.next with
+  | None, _ ->
+      (match facts.submission with None -> Not_observed | Some _ -> Observed facts)
+  | Some _, None -> Observed facts
+  | Some _, Some (Replacement _) -> Indeterminate
+  | Some { verdict; _ }, Some (Correction _) ->
+      (match verdict with
+       | Verdict.Approved -> Indeterminate
+       | Verdict.Rejected -> Observed facts)
+;;
+
 let of_rows ~task_id ~verification_id rows =
   let matching_changes = List.fold_left (fun n row ->
     if Safe_ops.json_string_opt id_key row = Some verification_id then n + 1 else n) 0 rows in
@@ -135,11 +147,7 @@ let of_rows ~task_id ~verification_id rows =
   let observation =
     match List.fold_left (observe ~task_id ~verification_id) (Some empty) rows with
     | None -> Indeterminate
-    | Some { submission = None; decision = None; _ } -> Not_observed
-    | Some { decision = Some _; next = Some (Replacement _); _ }
-    | Some { decision = Some { verdict = Approved; _ }; next = Some (Correction _); _ } ->
-        Indeterminate
-    | Some facts -> Observed facts
+    | Some facts -> classify facts
   in
   { task_id; verification_id; matching_changes; observation }
 ;;

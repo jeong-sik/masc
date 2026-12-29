@@ -5,10 +5,10 @@ import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { recordSavedPatch } from './patchbay-cable-activity'
 import type { CableFocus } from './patchbay-cable-focus'
-import { parseChannelFilter } from '../../patchbay/patchbay-channel-filter'
+import { channelSelectionError } from '../../patchbay/patchbay-channel-filter'
 import { writerDraft } from '../../patchbay/patchbay-writer-filter'
 import { forgetUnwiredHidden, hiddenModulesByPatch, withoutPatch } from './patchbay-hidden-modules'
-import type { PatchbayPatch } from '../../patchbay/patchbay-model'
+import { bringsOwnerMentions, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import type { RackForms } from './patchbay-rack-forms'
 import { storageFailureMessage, type PendingMove } from './patchbay-rack-helpers'
@@ -104,16 +104,12 @@ export function usePatchSaves(input: {
   const save = async (move?: PendingMove): Promise<boolean> => {
     if (draft === null || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
     for (const cable of draft.cables) {
-      const { error } = writerDraft(cable.whenFilter)
+      const error = bringsOwnerMentions(cable)
+        ? channelSelectionError(cable.whenFilter, 'owner')
+        : writerDraft(cable.whenFilter).error
       if (error === null) continue
       focus.selectCable(cable.id)
       setNotice(`저장하지 않았습니다. ${error}`)
-      return false
-    }
-    const unchosen = draft.cables.find((cable) => parseChannelFilter(cable.whenFilter).kind === 'none_yet')
-    if (unchosen !== undefined) {
-      focus.selectCable(unchosen.id)
-      setNotice('저장하지 않았습니다. 주인을 부른 글을 받을 채널을 고르세요. 채널 ID를 적거나 「모든 채널」을 누르면 됩니다.')
       return false
     }
     inFlightRef.current = true

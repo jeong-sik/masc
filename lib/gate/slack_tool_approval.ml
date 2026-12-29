@@ -228,26 +228,12 @@ let prompt_fallback_text ~tool_call_name ~question =
   in
   truncate_codepoints ~limit:max_fallback_codepoints raw
 
-let is_slack_user_id s =
-  let len = String.length s in
-  len >= 2
-  && (s.[0] = 'U' || s.[0] = 'W')
-  &&
-  let rec check i =
-    if i >= len then true
-    else
-      match s.[i] with
-      | 'A' .. 'Z' | '0' .. '9' -> check (i + 1)
-      | _ -> false
-  in
-  check 1
-
 let format_actor_mrkdwn = function
   | None -> ""
   | Some raw ->
     let trimmed = String.trim raw in
     if String.equal trimmed "" then ""
-    else if is_slack_user_id trimmed then Printf.sprintf " (<@%s>)" trimmed
+    else if Slack_identifier.member trimmed then Printf.sprintf " (<@%s>)" trimmed
     else
       let safe =
         Secret_patterns.redact_text trimmed

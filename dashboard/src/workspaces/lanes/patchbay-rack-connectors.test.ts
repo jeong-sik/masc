@@ -322,7 +322,9 @@ describe('connector paths and walks on the rack', () => {
     const enter = async (value: string) => {
       await act(async () => { fireEvent.change(panel().getByLabelText('사람·봇의 Slack 멤버 ID'), { target: { value } }) })
     }
-    for (const invalid of ['U123,U123', 'U123 W456', 'U123\nW456', 'B0123', 'A0123']) {
+    const maxMember = 'W' + '2'.repeat(63)
+    const maxChannel = 'G' + '1'.repeat(63)
+    for (const invalid of ['U123,U123', 'U123 W456', 'U123\nW456', 'B0123', 'A0123', 'U123,' + maxMember + '0']) {
       await enter(invalid)
       await save()
       expect(saved).toHaveLength(0)
@@ -341,6 +343,10 @@ describe('connector paths and walks on the rack', () => {
       await act(async () => { fireEvent.change(panel().getByLabelText('채널 ID'), { target: { value } }) })
     }
     await enter('U123, W456')
+    await typeChannel('C123,' + maxChannel + '0')
+    await save()
+    expect(saved).toHaveLength(0)
+    expect(panel().getByLabelText('채널 ID').getAttribute('aria-invalid')).toBe('true')
     await typeChannel('C123:U777')
     await save()
     expect(saved).toHaveLength(0)
@@ -353,7 +359,8 @@ describe('connector paths and walks on the rack', () => {
     await act(async () => { fireEvent.click(panel().getByRole('button', { name: '#partners' })) })
     await save()
     expect(saved).toHaveLength(0)
-    await typeChannel(' C123 ')
+    await typeChannel(` C123, ${maxChannel} `)
+    await enter(`U123, ${maxMember}`)
     await act(async () => { fireEvent.click(rack.getByRole('button', { name: /^답장 설정 열기 · reply/ })) })
     expect(rack.queryByTestId('pb-slack-mentions')).toBeNull()
     expect(rack.getByTestId<HTMLSelectElement>('pb-cable-review').value).toBe('answer-check')
@@ -364,7 +371,7 @@ describe('connector paths and walks on the rack', () => {
     const parsed = parseToml(saved[0]!.toml)
     expect(parsed.patch).toMatchObject({ operator_authority: true })
     expect(parsed.cables).toMatchObject([
-      { id: 'receive', when: 'writer:guest,linked_person;slack_mention:C123:U123,W456' },
+      { id: 'receive', when: `writer:guest,linked_person;slack_mention:C123,${maxChannel}:U123,${maxMember}` },
       { id: 'reply', when: 'writer:guest', review: 'answer-check' },
     ])
   })
@@ -403,6 +410,12 @@ describe('connector paths and walks on the rack', () => {
     expect(strip.queryByTestId('pb-cable-excl')).toBeNull()
     expect(strip.queryByTestId('pb-wake-AT_TICK')).toBeNull()
     expect(strip.getByRole('button', { name: '모든 채널' }).getAttribute('aria-pressed')).toBe('true')
+    for (const invalid of ['D123', 'C123,C123', 'G' + '1'.repeat(64)]) {
+      await act(async () => { fireEvent.change(strip.getByLabelText('채널 ID'), { target: { value: invalid } }) })
+      await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+      expect(saved).toHaveLength(0)
+      expect(strip.getByLabelText<HTMLTextAreaElement>('채널 ID').value).toBe(invalid)
+    }
     await act(async () => { fireEvent.change(strip.getByLabelText('채널 ID'), { target: { value: 'c0123456789, G0987' } }) })
     expect(strip.getByLabelText<HTMLTextAreaElement>('채널 ID').value).toBe('c0123456789, G0987')
     expect(strip.getByRole('button', { name: '모든 채널' }).getAttribute('aria-pressed')).toBe('false')

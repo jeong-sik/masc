@@ -412,7 +412,7 @@ val save_atomic :
   patch_doc ->
   (unit, save_error) result
 (** Validate patch id, authority ({!authorize_write}, which takes
-    [receiver]), static graph, source-jack runtime
+    [receiver]), Slack selection lengths, static graph, source-jack runtime
     producers via {!validate_produced_cables}, canonical TOML round-trip
     via {!parse_toml}, and — when [doc.enabled = true] — that no cross-patch
     turnless cycle runs through [doc], checked with

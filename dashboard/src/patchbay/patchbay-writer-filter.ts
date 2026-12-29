@@ -1,6 +1,7 @@
 import { channelWriterLabels, isChannelWriter, type ChannelWriter } from '../lib/patchbay-channel-writers'
+import { isSlackMemberId, SLACK_ID_LIMIT } from '../lib/slack-identifier'
 import {
-  CHANNEL_FILTER_PREFIX, channelFilterLabel, parseChannelFilter, type ChannelNames,
+  CHANNEL_FILTER_PREFIX, channelFilterLabel, channelSelectionError, type ChannelNames,
 } from './patchbay-channel-filter'
 
 type WriterFilter =
@@ -42,16 +43,15 @@ export function writerDraft(raw: string) {
   const members = fieldText(memberIds)
   const mentions = { channelFilter: CHANNEL_FILTER_PREFIX + fieldText(ids), members }
   const users = members.split(',')
-  const invalidMembers = !users.every((id) => /^[UW][A-Z0-9]+$/.test(id)) || new Set(users).size !== users.length
+  const invalidMembers = !users.every(isSlackMemberId) || new Set(users).size !== users.length
+  const memberError = invalidMembers
+    ? `U 또는 W로 시작하는 Slack 멤버 ID를 중복 없이 입력하세요. ID 하나당 최대 ${SLACK_ID_LIMIT}자입니다.`
+    : null
   const error = parts.length > 1 || extra.length > 0
     ? 'Slack 멘션 허용 목록 형식을 확인하세요.'
     : filter.kind === 'unsupported' || (filter.kind === 'writer' && !filter.writers.includes('guest'))
       ? '작성자 조건에 손님을 포함하세요.'
-      : parseChannelFilter(mentions.channelFilter).kind !== 'these'
-        ? '멘션을 받을 Slack 채널을 한 개 이상 고르세요.'
-        : invalidMembers
-          ? 'U 또는 W로 시작하는 Slack 멤버 ID를 중복 없이 입력하세요.'
-          : null
+      : channelSelectionError(mentions.channelFilter, 'guest') ?? memberError
   return { selection, filter, mentions, error, invalidMembers }
 }
 

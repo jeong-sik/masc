@@ -2235,6 +2235,15 @@ type save_error =
   | Save_walk_refused of Patchbay_wiring.refusal list
   | Save_storage_failed of { step : storage_step; detail : string }
 
+(* Keep the stored reader able to open older selections for repair. Check
+   the same bounds on both a dry run and a write. *)
+let oversized_slack_selection (c : Patchbay_signal.cable) =
+  match c.filter with
+  | Filter_slack_mentions { allow; _ } -> not (Patchbay_slack_mentions.within_id_limit allow)
+  | Filter_channels channels -> not (Patchbay_channel_filter.within_id_limit channels)
+  | Filter_any | Filter_writers _ | Filter_effects _ | Filter_verdict _ | Filter_tool_name _
+  | Filter_goal_id _ | Filter_has_ref _ -> false
+
 let checked_for_save ~render ~config_root ~caller ~existing ~group_members
     ~is_operator_keeper ~receiver (doc : patch_doc) =
   match validate_patch_id doc.id with
@@ -2246,6 +2255,11 @@ let checked_for_save ~render ~config_root ~caller ~existing ~group_members
       else
         match authorize_write ~receiver ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
+        | Ok doc when List.exists oversized_slack_selection doc.cables ->
+            Error
+              (Save_rejected
+                 (Printf.sprintf "Slack channel and member IDs may be at most %d bytes each"
+                    Slack_identifier.max_length))
         | Ok doc -> (
             match owner_mention_of_a_person ~is_operator_keeper doc with
             | Some name ->

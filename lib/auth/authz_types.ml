@@ -136,24 +136,13 @@ module Slack_id () = struct
   module Id = Authz_id.Make ()
   include Id
 
-  let max_length = 64
-
-  let is_slack_id_byte = function
-    | 'A' .. 'Z' | '0' .. '9' -> true
-    | _ -> false
-  ;;
-
   let of_string s =
     if String.equal s ""
     then Error Authz_id.Empty
-    else if String.length s > max_length
+    else if not (Slack_identifier.within_limit s)
     then Error Authz_id.Too_long
     else (
-      match
-        Seq.find_map
-          (fun (index, byte) -> if is_slack_id_byte byte then None else Some index)
-          (String.to_seqi s)
-      with
+      match Slack_identifier.first_invalid_byte s with
       | Some index -> Error (Authz_id.Invalid_byte { index })
       | None -> Id.of_string s)
   ;;

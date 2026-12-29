@@ -64,7 +64,45 @@ let current (fact : Masc.World_memory_types.world_fact) =
 
 type scenario = Admission | Selection | Memory | Progress
 
-let run scenario ~base_path ~serve ~configure ~ask ~stream =
+(* Hold the one seat of the published order, including both model
+   candidates. End the client at the flush of its waiting frame.
+   Cancellation has to remove its waiter while the seat is still held. *)
+let disconnect_while_waiting ~stream body =
+  let module Slots = Masc.Exact_lane_slots in
+  let module Admission = Llm_provider.Provider_admission in
+  let order = Runtime_order_slots.resolve ~order:None |> Result.get_ok in
+  let slot = List.hd (Slots.of_resolved_lane order) in
+  let config =
+    match Slots.seats ~admission_class:Llm_provider.Admission_class.Standard slot with
+    | Seats_of (Admission.Endpoint_seats config) -> config
+    | Seats_of (Scheduler_seats _) | Refused_before_seat -> fail "expected a published HTTP slot"
+  in
+  let usage () = Option.get (Admission.snapshot_for ~config) in
+  let clock = Option.get (Eio_context.get_clock_opt ()) in
+  let queued n =
+    Eio.Time.with_timeout_exn clock Exact_output_fixture.fixture_wait_seconds (fun () ->
+      let rec await () =
+        if (usage ()).queue_length <> n then (Eio.Fiber.yield (); await ())
+      in
+      await ())
+  in
+  Admission.with_admission ~config (fun () ->
+    let closing = ref false in
+    let on_frame name payload =
+      check (option string) "no terminal frame while the only seat is held" (Some "progress") name;
+      if field "activity" payload = "waiting" then (
+        check string "the pinned request waits to narrate" "narrate" (field "stage" payload);
+        queued 1;
+        closing := true)
+    in
+    stream ~disconnect:(fun () -> !closing) ~on_frame body;
+    check bool "closed while the request was queued" true !closing;
+    queued 0;
+    check int "the other request still has its permit" 1 (usage ()).active);
+  check int "only the original holder can return that permit" 0 (usage ()).active
+;;
+
+let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~ask ~stream =
   let calls = ref [] and remaining = ref [] in
   let on_response = ref (fun _ -> ()) in
   let endpoint =
@@ -99,10 +137,12 @@ let run scenario ~base_path ~serve ~configure ~ask ~stream =
   let pinned = scene ~focus:(`Int 2) [ board; memory 8 ] in
   match scenario with
   | Progress ->
+    disconnect_while_waiting ~stream pinned;
+    check int "no provider call on disconnect" 0 (List.length !calls);
     (* The provider cannot answer a step until its actual requesting
        event has reached the HTTP client. Buffering all progress until
        publication would leave the two sides waiting for each other. *)
-    let run body replies =
+    let run ?(before_reply = ignore) body replies =
       calls := [];
       remaining := replies;
       let delivered = Eio.Stream.create (List.length replies) in
@@ -118,8 +158,11 @@ let run scenario ~base_path ~serve ~configure ~ask ~stream =
         | Some ("answer" | "refused" as kind) -> terminal := Some (kind, payload)
         | Some _ | None -> fail "unexpected observation frame"
       in
-      on_response := (fun _ -> observed := Eio.Stream.take delivered :: !observed);
-      stream ~on_frame body;
+      on_response := (fun _ ->
+        let stage = Eio.Stream.take delivered in
+        before_reply stage;
+        observed := stage :: !observed);
+      stream ~disconnect:(fun () -> false) ~on_frame body;
       on_response := ignore;
       let stages = List.rev_map (fun call -> field "stage" (sent call)) !calls in
       check (list string) "the progress names the calls made" stages (List.rev !observed);
@@ -137,7 +180,28 @@ let run scenario ~base_path ~serve ~configure ~ask ~stream =
     check string "a negative review is terminal" "refused" kind;
     check int "same refusal as JSON" 409 Json.(member "status" refusal |> to_int);
     check bool "never expose the rejected draft" false
-      (String_util.contains_substring (Yojson.Safe.to_string refusal) "미공개 초안")
+      (String_util.contains_substring (Yojson.Safe.to_string refusal) "미공개 초안");
+    (* Only the source's readership changes. The administrator still
+       owns the HTTP stream and the reviewer still returns support. *)
+    let keeper = "harbour-guide" and id = "keeper-guide" in
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:id ~engine_name:keeper;
+    let keeper_id = Authz_types.Keeper_id.of_string id |> Result.get_ok in
+    let share readers =
+      match Authz_keeper.set_readers fx.zone ~user_id:fx.worker_user_id ~keeper_id readers with
+      | Ok () -> ()
+      | Error error -> fail (Authz_keeper.error_detail error)
+    in
+    share Authz_keeper_event.Shared_pool;
+    let source = put ~keeper "wf-lantern" "새 등불을 켰습니다" in
+    let before_reply stage = if stage = "review" then share Authz_keeper_event.Owner_only in
+    let stages, (kind, refusal) = run ~before_reply (scene ~focus:(`Int 1) [ current source ])
+        [ narrate "검토받은 비공개 답" [1]; supported ] in
+    check (list string) "revoked only after starting review" ["narrate"; "review"] stages;
+    check string "even a supported answer requires current access" "refused" kind;
+    check int "reader lost access to a source" 409 Json.(member "status" refusal |> to_int);
+    check bool "no supported draft after losing the source" false
+      (String_util.contains_substring (Yojson.Safe.to_string refusal) "검토받은 비공개 답")
   | Admission ->
     List.iter
       (fun body -> ignore (request 400 body []))

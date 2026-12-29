@@ -55,7 +55,8 @@ let loopback () =
 
 (* One request through an HTTP/1 server connection: the head and the body of
    the answer. [to_the_end] waits for the parts of one that comes in parts. *)
-let exchange ?(on_chunk = ignore) ~to_the_end ~path ~router ~headers body =
+let exchange ?(on_chunk = ignore) ?(disconnect = fun () -> false)
+      ~to_the_end ~path ~router ~headers body =
   let raw_request =
     Printf.sprintf
       "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
@@ -82,8 +83,10 @@ let exchange ?(on_chunk = ignore) ~to_the_end ~path ~router ~headers body =
           0
           iovecs
       in
-      Httpun.Server_connection.report_write_result connection (`Ok written);
-      drain ()
+      if disconnect () then Httpun.Server_connection.report_write_result connection `Closed
+      else (
+        Httpun.Server_connection.report_write_result connection (`Ok written);
+        drain ())
     | `Yield when to_the_end ->
       let more, wake = Eio.Promise.create () in
       Httpun.Server_connection.yield_writer connection (Eio.Promise.resolve wake);
@@ -110,7 +113,7 @@ let post ?(path = path) ~router ~headers body =
 ;;
 
 (* What each event of a stream holds. *)
-let events ?(on_frame = fun _ _ -> ()) ~clock ~path ~router ~headers body =
+let events ?(on_frame = fun _ _ -> ()) ?disconnect ~clock ~path ~router ~headers body =
   let decoder = Sse_wire.create_decoder () and frames = ref [] in
   let on_chunk chunk =
     Sse_wire.feed_named decoder chunk
@@ -123,6 +126,7 @@ let events ?(on_frame = fun _ _ -> ()) ~clock ~path ~router ~headers body =
     Eio.Time.with_timeout_exn clock 30. (fun () ->
       exchange
         ~on_chunk
+        ?disconnect
         ~to_the_end:true
         ~path
         ~router
@@ -136,6 +140,7 @@ type route =
   { fx : Masc_test_rbac_fixture.t
   ; post : ?path:string -> headers:(string * string) list -> string -> int * Yojson.Safe.t
   ; events : ?on_frame:(string option -> Yojson.Safe.t -> unit)
+      -> ?disconnect:(unit -> bool)
       -> path:string -> headers:(string * string) list -> string -> Yojson.Safe.t list
   ; on_disk : unit -> string
   ; write : string -> unit
@@ -221,8 +226,8 @@ let with_route use =
          { fx
          ; post = (fun ?path ~headers body -> post ?path ~router ~headers body)
          ; events =
-             (fun ?on_frame ~path ~headers body ->
-               events ?on_frame ~clock:(Eio.Stdenv.clock env) ~path ~router ~headers body)
+             (fun ?on_frame ?disconnect ~path ~headers body ->
+               events ?on_frame ?disconnect ~clock:(Eio.Stdenv.clock env) ~path ~router ~headers body)
          ; write
          ; on_disk = (fun () -> In_channel.with_open_bin config In_channel.input_all)
          ; base_path
@@ -278,6 +283,7 @@ default = "main"
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "%s/v1"
+max-concurrent = 1
 connect-timeout-s = 60.0
 exact-body-timeout-s = 60.0
 [providers.openrouter.credentials]
@@ -301,12 +307,12 @@ steps = [
       check int (Yojson.Safe.to_string published) 200 status
     in
     let ask = post ~headers ~path:world_observer in
-    let stream ~on_frame body =
+    let stream ~disconnect ~on_frame body =
       let headers = ("Accept", "text/event-stream") :: headers in
-      ignore (events ~path:world_observer ~headers ~on_frame body : Yojson.Safe.t list)
+      ignore (events ~path:world_observer ~headers ~disconnect ~on_frame body : Yojson.Safe.t list)
     in
     let saved = ref None in
-    World_observer_http_cases.run scenario ~base_path ~serve ~ask ~stream ~configure:(fun endpoint ->
+    World_observer_http_cases.run scenario ~fx ~base_path ~serve ~ask ~stream ~configure:(fun endpoint ->
       configure endpoint;
       saved := Some (on_disk ()));
     check (option string) "observation leaves the model order alone" !saved (Some (on_disk ())))

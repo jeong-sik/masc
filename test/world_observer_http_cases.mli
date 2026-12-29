@@ -5,9 +5,10 @@ type scenario = Admission | Selection | Memory | Progress
     [configure] publishes the test model order against the given URL. *)
 val run
   :  scenario
+  -> fx:Masc_test_rbac_fixture.t
   -> base_path:string
   -> serve:((string -> string -> int * string) -> string)
   -> configure:(string -> unit)
   -> ask:(string -> int * Yojson.Safe.t)
-  -> stream:(on_frame:(string option -> Yojson.Safe.t -> unit) -> string -> unit)
+  -> stream:(disconnect:(unit -> bool) -> on_frame:(string option -> Yojson.Safe.t -> unit) -> string -> unit)
   -> unit

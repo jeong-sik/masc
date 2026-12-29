@@ -184,11 +184,11 @@ export function mountStudio(host, bridge) {
             <option value=".75">75%</option><option value="1" selected>100%</option>
             <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option>
           </select>
-          <div data-el="rollTools" class="ms-tools"><label data-el="snapLabel">음 길이·격자 <select data-el="snap"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16" selected>1/16</option><option value="32">1/32</option><option value="64">1/64</option></select></label>
-            <label>리듬 <select data-el="feel"><option value="straight">기본</option><option value="dotted">점음표</option><option value="double-dotted">겹점음표</option><option value="triplet">셋잇단음표</option></select></label>
+          <div data-el="rollTools" class="ms-tools"><label>음 길이·격자 <select data-el="snap"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16" selected>1/16</option><option value="32">1/32</option><option value="64">1/64</option></select></label>
+            <label data-el="feelLabel">리듬 <select data-el="feel"><option value="straight">기본</option><option value="dotted">점음표</option><option value="double-dotted">겹점음표</option><option value="triplet">셋잇단음표</option></select></label>
             <button data-el="setLength" title="고른 음을 이 길이와 리듬으로 바꿉니다">고른 음에 적용</button>
-            <div class="ms-group" data-el="rollZoom"><button data-el="prev" aria-label="이전 구간" title="이전 구간">‹</button><select data-el="zoom" aria-label="피아노롤 표시 범위"><option value="4">4박</option><option value="8">8박</option><option value="16" selected>16박</option><option value="32">32박</option><option value="64">64박</option></select><button data-el="next" aria-label="다음 구간" title="다음 구간">›</button></div>
-            <div class="ms-group" data-el="rollOctave"><button data-el="down" aria-label="낮은 옥타브" title="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브" title="높은 옥타브">+8va</button></div>
+            <div class="ms-group"><button data-el="prev" aria-label="이전 구간" title="이전 구간">‹</button><select data-el="zoom" aria-label="피아노롤 표시 범위"><option value="4">4박</option><option value="8">8박</option><option value="16" selected>16박</option><option value="32">32박</option><option value="64">64박</option></select><button data-el="next" aria-label="다음 구간" title="다음 구간">›</button></div>
+            <div class="ms-group"><button data-el="down" aria-label="낮은 옥타브" title="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브" title="높은 옥타브">+8va</button></div>
           </div>
         </div>
         <div class="ms-score-tools" data-el="scoreTools" hidden></div>
@@ -1887,10 +1887,13 @@ export function mountStudio(host, bridge) {
   }
   function showView() {
     const source = view === 'source', staff = view === 'score', piano = view === 'roll'
-    updateControl(ui.rollTools, { hidden: source })
-    for (const control of [ui.snapLabel, ui.setLength]) updateControl(control, { hidden: !piano })
+    // The rhythm stands with the note values, which each view has in another row.
+    if (piano !== ui.rollTools.contains(ui.feelLabel)) {
+      if (piano) ui.setLength.before(ui.feelLabel)
+      else ui.scoreTools.querySelector('[data-tool=palette]').append(ui.feelLabel)
+    }
     updateControl(ui.noteValues, { hidden: !piano && !inspectingNote && !pendingValues() })
-    for (const control of [ui.rollZoom, ui.rollOctave, ui.roll]) updateControl(control, { hidden: !piano })
+    for (const control of [ui.rollTools, ui.roll]) updateControl(control, { hidden: !piano })
     for (const option of ui.profile.options) {
       if (option.value !== 'slash' && option.value !== 'numbered') continue
       if (source && option.selected) ui.profile.value = 'score-tab'

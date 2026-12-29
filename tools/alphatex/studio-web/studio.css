@@ -225,7 +225,7 @@
 .ms-inspector label {font-size:11px}
 .ms-inspector input {width:4.8em;padding:2px 4px;min-height:24px;font:11px var(--font-mono,monospace)}
 .ms-inspector button {min-height:23px;font-size:11px}
-.ms-note-name {min-width:3rem;font-size:12px;color:var(--brass-1);border-right:1px solid var(--line-1);margin-right:2px}
+.ms-note-name {min-width:3rem;padding-inline-end:9px;white-space:nowrap;font-size:12px;color:var(--brass-1);border-right:1px solid var(--line-1);margin-right:2px}
 .ms-inspector [data-el=entryHint] {color:var(--fg-2);font-size:12px}
 .ms-note-values {gap:inherit;flex-wrap:wrap}
 .ms-score {flex:1 0 15rem;contain:size;min-height:0;overflow:auto;background:var(--bg-1);position:relative}

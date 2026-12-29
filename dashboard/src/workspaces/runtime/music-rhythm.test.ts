@@ -556,7 +556,7 @@ const shiftClickOn = (roll: Element) => (x: number, y: number) =>
 it('lets go of a chord note by note where all its handles are in one place', async () => {
   const { roll, field, key } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord.map(note => ({ ...note, velocity: 80 })) }] })
   key('a', { metaKey: true })
-  for (const left of ['2개 음', 'G♯4', '새 음']) {
+  for (const left of ['2개 음', 'G♯4', '고른 음 없음']) {
     shiftClickOn(roll)(65, barAt(80))
     expect(field('noteName').textContent).toBe(left)
   }

@@ -37,11 +37,9 @@
   color: var(--brass-1);
   white-space: nowrap;
 }
-.music-studio .ms-score-tools :is(button,summary,input,select) {
-  min-height: 25px;
-  font-size: 12px;
-  padding: 3px 7px;
-}
+/* The dashboard keeps room for the arrow at the end of a select. */
+.music-studio :is(.ms-score-tools, .ms-edit-row) :is(button, summary, input, select) { min-height: 25px; font-size: 12px; padding-block: 3px }
+.music-studio :is(.ms-score-tools, .ms-edit-row) :is(button, summary, input) { padding-inline: 7px }
 .ms-score-tools .ms-popover > div {
   left: 0;
   right: auto;
@@ -72,6 +70,7 @@
   color: var(--brass-1);
 }
 .ms-note-palette { display: flex; align-items: stretch; gap: 2px; margin-inline-start: auto }
+.ms-note-palette label { align-self: center; margin-inline-start: 7px; color: var(--fg-2); font-size: 12px }
 .music-studio .ms-note-palette button {
   /* Bravura draws the flags above the notehead. Keep both the ink and
      WebKit's hit area inside the button, including on a wrapped row. */
@@ -118,7 +117,6 @@
 .ms-edit-bar [data-edit=scope] { color: var(--brass-1); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap }
 .ms-edit-bar .ms-group { flex-wrap: wrap }
 .ms-edit-bar summary { gap: 5px }
-.music-studio .ms-edit-row :is(button, summary, input, select) { min-height: 25px; font-size: 12px; padding: 3px 8px }
 .ms-edit-bar .ms-popover > div { left: 0; right: auto; width: max-content; max-width: min(22rem, 82cqi); line-height: 1.55; z-index: 4 }
 .ms-edit-bar form { display: flex; align-items: center; flex-wrap: wrap; gap: 5px }
 .ms-edit-bar textarea { width: 100%; box-sizing: border-box; font: inherit }
@@ -139,10 +137,10 @@
 }
 @container (max-width: 480px) {
   .music-studio .ms-edit-row :is(button, summary, select) { min-height: var(--mobile-touch-target-min, 44px) }
-  .ms-edit-bar { border-inline-start: 0; padding-inline-start: 0 }
+  .ms-edit-bar { flex-basis: 100%; border-inline-start: 0; padding-inline-start: 0 }
   .ms-score-tools .ms-tuning { grid-template-columns: minmax(0, 1fr) }
   .ms-score-tools .ms-tuning > div { display: grid }
-  .ms-note-palette { margin-inline-start: 0; flex: auto }
+  .ms-note-palette { margin-inline-start: 0; flex: auto; flex-wrap: wrap }
   .music-studio .ms-note-palette button {
     flex: 1 1 var(--mobile-touch-target-min, 44px);
     min-width: 26px;

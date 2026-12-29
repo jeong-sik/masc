@@ -177,6 +177,11 @@ it('marks the note value of the picked note, and a rhythm changes that note from
   press(host, 'a')
   expect([1, 2, 4, 8][value()]).toBe(4)
   expect(value()).not.toBe(next)
+  expect(host.querySelector('[data-tool=palette]').contains(field('feel'))).toBe(true)
+  field('rollView').click()
+  expect(field('rollTools').contains(field('feel'))).toBe(true)
+  field('scoreView').click()
+  press(host, 'a')
   field('feel').value = 'dotted'
   field('feel').dispatchEvent(new Event('change'))
   expect((await saved()).notes).toEqual({ Lead: [[0, 64, 720], [1920, 67, 480]] })

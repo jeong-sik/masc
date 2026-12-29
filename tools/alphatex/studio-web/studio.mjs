@@ -195,7 +195,8 @@ export function mountStudio(host, bridge) {
             <button data-el="tie" title="같은 높이의 바로 다음 음표와 연결 (피아노롤에서 T)">붙임줄 T</button>
             <button data-el="setLength" title="선택한 음표에 현재 음가와 리듬 적용">음가 적용</button>
             <button data-el="quantize" title="선택한 음표의 시작을 격자에 맞춤 (피아노롤에서 Q)">격자 맞춤</button>
-            <button data-el="apply" title="선택한 음표에 적용 (입력 칸에서 Enter · Esc 취소)">적용</button><button data-el="delete">삭제</button>
+            <button data-el="apply" title="선택한 음표에 적용 (입력 칸에서 Enter)">적용</button>
+            <button data-el="cancelProperties" title="속성 입력 취소 (Esc)" disabled>취소</button><button data-el="delete">삭제</button>
             <div class="ms-group"><button data-el="copyNotes" title="선택한 음표 복사 (피아노롤에서 ⌘C·Ctrl+C)">복사</button>
               <button data-el="pasteNotes" title="복사한 음표를 커서나 재생 위치의 박에 붙여넣기 (피아노롤에서 ⌘V·Ctrl+V)">붙여넣기</button>
               <button data-el="repeatNotes" title="선택한 음표를 바로 뒤 박부터 한 번 더 (피아노롤에서 ⌘D·Ctrl+D)">반복</button></div>
@@ -282,7 +283,7 @@ export function mountStudio(host, bridge) {
       .tracks.filter(t => t.kind === 'Audio' && t.events.length).map(({ index, name }) => ({ index, name: name || '오디오 ' + (index + 1) })),
     barsRange: (first, last) => song ? barsSelection(song, first, last, maxTick) : null,
     audition: async (row, proposed) => {
-      if (busy || dirty() || row.expected_revision !== song.revision || row.project_id !== song.id)
+      if (busy || dirty() || pendingValues() || row.expected_revision !== song.revision || row.project_id !== song.id)
         throw new Error('제안의 저장본을 열어 미리 들어주세요.')
       stop(false)
       notePlayer.stop()
@@ -425,10 +426,7 @@ export function mountStudio(host, bridge) {
     if (follow && !roll.dragging() && (tick < first || tick >= first + song.ppq * span())) {
       first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
       // Paging the hidden roll would cancel an in-progress staff drag.
-      if (view === 'roll') {
-        if (pendingValues()) roll.viewport(first, high, span())
-        else drawRoll()
-      }
+      if (view === 'roll') drawRoll()
     } else roll.position(tick)
   }
   const notePlayer = bridge.createPlayer({ began() {}, place() {}, ended() {}, loading() {}, failed: fail })
@@ -1203,10 +1201,14 @@ export function mountStudio(host, bridge) {
   }
   const changeBy = (by) => editFromRoll(() => changeNotes(shifted(pickedNotes(), by, step())))
   function applyValues() {
-    const from = lead(), to = values()
+    const from = lead()
+    if (!from || !writable()) return 'read_only'
+    const to = values()
     // Notes keep their places to each other. A length or velocity is typed for all.
     const move = shifted(pickedNotes(), { tick: to.tick - from.tick, pitch: to.pitch - from.pitch }, step())
     const typed = Object.fromEntries(['duration', 'velocity'].filter((f) => ui[f].value !== '').map((f) => [f, to[f]]))
+    // An accepted edit draws the new numbers before returning.
+    propertyInput = undefined
     return changeNotes((n) => ({ ...move(n), ...typed }))
   }
   function inspectNote() {
@@ -1219,9 +1221,14 @@ export function mountStudio(host, bridge) {
   }
   let propertyError
   function commitProperties() {
+    const previous = propertyInput
     const result = editFromRoll(applyValues)
+    if (result === 'invalid_edit') propertyInput = previous
     propertyError = result === 'invalid_edit' ? ui.message.textContent : undefined
-    if (result === 'unchanged') drawRoll()
+    if (result === 'unchanged') {
+      drawRoll()
+      updateProposalPanel()
+    }
     return result === 'draft_changed' || result === 'unchanged'
   }
   function commitPending() {
@@ -1230,12 +1237,18 @@ export function mountStudio(host, bridge) {
   function finishProperties(cancel) {
     if (cancel) {
       if (ui.message.textContent === propertyError) message(notices())
-      propertyError = undefined
+      propertyError = propertyInput = undefined
       drawRoll()
+      updateProposalPanel()
     } else if (!commitProperties()) return
-    if (view === 'score') ui.paper.focus()
-    else {
+    if (view === 'score') {
+      ui.paper.focus({ preventScroll: true })
+      ui.paper.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    } else {
       roll.focus()
+      // On a short screen the strip can already be visible while most
+      // of the keys are scrolled out above it.
+      ui.roll.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       roll.reveal()
     }
   }
@@ -1302,7 +1315,8 @@ export function mountStudio(host, bridge) {
       tick: Math.round(ui.tick.valueAsNumber * song.ppq),
       duration: Math.round(ui.duration.valueAsNumber * song.ppq),
     }
-    for (const field of mixed) if (ui[field].value === '' && !ui[field].validity.badInput) n[field] = lead()[field]
+    for (const field of mixed) if (ui[field].value === '' && !ui[field].validity.badInput &&
+        propertyInput?.changes[field] !== null) n[field] = lead()[field]
     if (
       !fields.every((k) => Number.isSafeInteger(n[k])) ||
       n.pitch < 0 ||
@@ -1316,16 +1330,37 @@ export function mountStudio(host, bridge) {
     }
     return n
   }
-  // A partially entered number stays out of the draft until Apply or Save.
-  const shownValues = () => fields.map(name => ui[name].value)
-  let drawnValues = []
-  const pendingValues = () => song?.kind !== 'audio' && Boolean(lead()) && !ui.editor.hidden && !ui.apply.disabled &&
-    fields.some((name, i) => ui[name].value !== drawnValues[i] || ui[name].validity.badInput)
+  // Unapplied numbers belong to the exact selection, including its lead.
+  // A redraw (playback, a mixer change, another editor's save) can replace
+  // the other fields without moving this input to a different note.
+  let propertyInput, drawnValues
+  function pendingValues() {
+    return !!propertyInput && propertyInput.track === selectedTrack && propertyInput.ids.length === picked.length &&
+      propertyInput.ids.every((id, i) => id === picked[i]) && !!lead() && writable()
+  }
+  function readProperties(changed) {
+    if (!drawnValues || !lead() || !writable()) return
+    const changes = {}
+    for (const field of fields) {
+      const box = ui[field]
+      // A browser reports an incomplete number as an empty string. It must
+      // not become a deliberately blank mixed value on restoration.
+      if (box.validity.badInput || (changed !== box && propertyInput?.changes[field] === null && !box.value))
+        changes[field] = null
+      else if (box.value !== drawnValues[field]) changes[field] = box.value
+    }
+    propertyInput = Object.keys(changes).length ? { track: selectedTrack, ids: picked, changes } : undefined
+  }
   function showSaveState(pending = false) {
     updateControl(ui.save, { disabled: !song || inspecting || busy || !(dirty() || pending) })
+    updateControl(ui.cancelProperties, { disabled: busy || !pending })
     writeLabel(ui.saved, pending ? '속성 입력 중' : dirty() ? '편집 중' : '저장됨')
   }
-  ui.properties.oninput = () => showSaveState(pendingValues())
+  ui.properties.oninput = event => {
+    readProperties(event.target)
+    showSaveState(pendingValues())
+    updateProposalPanel()
+  }
   function drawRoll() {
     if (!song || !track()) return
     const t = track(),
@@ -1356,13 +1391,19 @@ export function mountStudio(host, bridge) {
       const placeholder = mixed.includes(field) ? '여러 값' : ''
       if (ui[field].placeholder !== placeholder) ui[field].placeholder = placeholder
     }
-    ui.pitch.value = at.pitch
-    ui.tick.value = at.tick / song.ppq
-    ui.velocity.value = mixed.includes('velocity') ? '' : at.velocity
-    ui.duration.value = mixed.includes('duration') ? '' : (n?.duration ?? step()) / song.ppq
-    drawnValues = shownValues()
+    if (!pendingValues()) propertyInput = propertyError = undefined
+    drawnValues = {
+      pitch: String(at.pitch), tick: String(at.tick / song.ppq),
+      velocity: mixed.includes('velocity') ? '' : String(at.velocity),
+      duration: mixed.includes('duration') ? '' : String((n?.duration ?? step()) / song.ppq),
+    }
     const readOnly = !editable
-    for (const field of fields) if (ui[field].readOnly !== readOnly) ui[field].readOnly = readOnly
+    for (const field of fields) {
+      const box = ui[field], typed = propertyInput?.changes[field]
+      const value = typed === undefined ? drawnValues[field] : typed ?? ''
+      if (box.value !== value || (typed !== null && box.validity.badInput)) box.value = value
+      if (box.readOnly !== readOnly) box.readOnly = readOnly
+    }
     const locked = busy || !editable
     const disabled = locked || !n
     for (const button of [ui.apply, ui.delete, ui.quantize, ui.repeatNotes]) updateControl(button, { disabled })
@@ -1372,7 +1413,7 @@ export function mountStudio(host, bridge) {
     updateControl(ui.pasteNotes, { disabled: locked || !phrase })
     updateControl(ui.insert, { disabled: locked })
     updateControl(ui.rest, { disabled: locked })
-    showSaveState()
+    showSaveState(!!propertyInput)
     drawNotation()
   }
   function drawScore(updateCursor = true) {
@@ -1397,7 +1438,7 @@ export function mountStudio(host, bridge) {
   }
   function updateProposalPanel() {
     proposals?.update(song && !inspecting && song.kind !== 'audio' ? song : undefined,
-      song && !inspecting && song.kind !== 'audio' ? track() : undefined, range, song && dirty(), busy)
+      song && !inspecting && song.kind !== 'audio' ? track() : undefined, range, song && (dirty() || pendingValues()), busy)
   }
   // A step that leaves the last written bar can stand on the blank bar
   // beyond it. Merely placing the cursor there does not lengthen the song.
@@ -1668,6 +1709,7 @@ export function mountStudio(host, bridge) {
       for (const pane of [ui.document, ui.score, ui.paper]) pane.scrollTop = pane.scrollLeft = 0
     }
     song = s
+    propertyInput = propertyError = drawnValues = undefined
     inspecting = false
     baseline = initialDraft(s)
     draft = baseline
@@ -1858,7 +1900,6 @@ export function mountStudio(host, bridge) {
     initialOpen?.abort()
     initialOpen = null
   }
-  let restoredPending
   async function operation(fn, propagate = false) {
     if (busy || !active()) return
     if (!commitPending()) {
@@ -1896,11 +1937,6 @@ export function mountStudio(host, bridge) {
         ui.document.removeAttribute('aria-busy')
         for (const el of commands) el.disabled = false
         render()
-        if (restoredPending) {
-          restorePending(restoredPending)
-          restoredPending = undefined
-          remember()
-        }
         if (missed) void catchUp()
       }
     }
@@ -1913,7 +1949,7 @@ export function mountStudio(host, bridge) {
     const here = draft, before = baseline, theirs = initialDraft(saved)
     // What is undone on the way to a save that waits comes back with it. What was undone before that does not.
     const waited = refused?.draft
-    const next = reimported ? isSameState(here, here.base ?? before) && theirs : takenIn(saved, before, here, theirs, waited)
+    const next = reimported ? !pendingValues() && isSameState(here, here.base ?? before) && theirs : takenIn(saved, before, here, theirs, waited)
     if (!next) {
       if (refused?.saved !== saved) refused = { saved, draft: waited ?? here }
       message(notices())
@@ -1927,17 +1963,12 @@ export function mountStudio(host, bridge) {
       return { reimported, changed: [] }
     }
     ;({ past, future } = stepsOnTop({ past: [...past, stepTo(here)], future }, saved, before, theirs))
-    // Values that are typed and not applied yet stay in their fields.
-    const typed = shownValues()
-    if (!audio) drawRoll()
-    const drawn = shownValues()
+    if (!audio) readProperties()
     refused = undefined
     song = saved
     baseline = theirs
     draft = next
     render()
-    fields.forEach((name, i) => { if (typed[i] !== drawn[i]) ui[name].value = typed[i] })
-    if (!audio) showSaveState(pendingValues())
     if (!audio) refreshSound()
     remember()
     return { reimported, changed: audio ? [] : changedTracks(here, next) }
@@ -2017,23 +2048,14 @@ export function mountStudio(host, bridge) {
     const taken = !isTakenBack(saved) && takeIn(saved)
     if (taken && !told) tellTaken(taken)
   }
-  function restorePending(pending) {
-    if (!pending || !lead() || ui.apply.disabled) return
-    pending.forEach((field, i) => { if (field && !field.invalid) ui[fields[i]].value = field.value })
-    showSaveState(pendingValues())
-    if (pending.some(field => field?.invalid)) message(notices('숫자로 읽을 수 없던 속성은 다시 입력하세요.'))
-  }
   function remember() {
     if (!song) return
-    const unsaved = dirty()
+    const pending = pendingValues()
+    const unsaved = dirty() || pending
     const state = { viewport: viewport() }
-    if (pendingValues()) {
-      state.pending = fields.map((name, i) =>
-        ui[name].validity.badInput ? { invalid: true }
-          : ui[name].value !== drawnValues[i] ? { value: ui[name].value } : null)
-    }
-    if (unsaved || state.pending) Object.assign(state, { song, baseline, draft, past, future, refused: refused && { draft: refused.draft } })
-    bridge.remember(song.id, state, unsaved || Boolean(state.pending))
+    if (pending) state.propertyInput = propertyInput
+    if (unsaved) Object.assign(state, { song, baseline, draft, past, future, refused: refused && { draft: refused.draft } })
+    bridge.remember(song.id, state, unsaved)
   }
   async function open(command, { reload = false, signal, restore } = {}) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
@@ -2074,6 +2096,7 @@ export function mountStudio(host, bridge) {
       past = prior.past
       future = prior.future
       refused = prior.refused
+      propertyInput = prior.propertyInput
     }
     const state = restore ?? prior?.viewport
     if (state) restoreView(state)
@@ -2081,11 +2104,9 @@ export function mountStudio(host, bridge) {
       render()
       drawScore()
     }
-    if (busy && prior?.pending) restoredPending = prior.pending
-    else {
-      restorePending(prior?.pending)
-      remember()
-    }
+    if (propertyInput && Object.values(propertyInput.changes).includes(null))
+      message(notices('숫자로 읽을 수 없던 속성은 다시 입력하세요.'))
+    remember()
     if (command.op !== 'open' || reload) void library()
     // Unsaved edits are kept with the song they were made on, which can have been saved elsewhere since.
     if (prior?.song || missed) void catchUp()
@@ -2341,7 +2362,7 @@ export function mountStudio(host, bridge) {
   }
   listen(ui.reload, () => {
     if (!discard()) return
-    drawRoll()
+    propertyInput = propertyError = undefined
     return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
   })
   function save() {
@@ -2382,16 +2403,15 @@ export function mountStudio(host, bridge) {
   listen(ui.save, save)
   listen(ui.copy, () => {
     const title = window.prompt('새 프로젝트 제목', song.title + ' (편집본)')?.trim()
-    if (title && commitPending()) return operation(() => open({ op: 'save-as', ...body(), title }))
+    if (title) return operation(() => open({ op: 'save-as', ...body(), title }))
   })
-  listen(ui.export, () => {
-    if (!commitPending()) return
-    return operation(async () => {
+  listen(ui.export, () =>
+    operation(async () => {
       const audio = song.kind === 'audio'
       const f = await bridge.command({ op: 'export', format: audio ? 'wav' : 'midi', ...body() })
       if (active()) download(f, audio ? 'audio/wav' : 'audio/midi')
-    })
-  })
+    }),
+  )
   listen(ui.exportWave, () => {
     if (waveExport || busy || !song || song.kind === 'audio' || !commitPending()) return
     stop(false)
@@ -2412,7 +2432,7 @@ export function mountStudio(host, bridge) {
       closed() { waveExport = null; if (active()) ui.fileMenu.querySelector('summary').focus() },
     })
   })
-  listen(ui.exportGp, () => commitPending() && operation(async () => {
+  listen(ui.exportGp, () => operation(async () => {
     const file = await bridge.command({ op: 'export', format: 'gp', ...body() })
     if (active()) {
       download(file, 'application/octet-stream')
@@ -2563,7 +2583,8 @@ export function mountStudio(host, bridge) {
   listen(ui.tie, tieNotes)
   listen(ui.setLength, () => changeNotes((n) => ({ ...n, duration: step() })))
   listen(ui.quantize, quantizeNotes)
-  listen(ui.apply, commitProperties)
+  listen(ui.apply, () => finishProperties(false))
+  listen(ui.cancelProperties, () => finishProperties(true))
   listen(ui.delete, removeNotes)
   listen(ui.copyNotes, copyNotes)
   listen(ui.pasteNotes, pasteNotes)

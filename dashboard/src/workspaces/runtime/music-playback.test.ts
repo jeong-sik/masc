@@ -1305,6 +1305,12 @@ it('takes a selected note to the inspector, rejects invalid edits and returns to
   expect([field('pitch').value, field('tick').value]).toEqual(['60', '0'])
   expect(field('save').disabled).toBe(true)
   expect(document.activeElement).toBe(roll)
+  properties.click()
+  type('tick', '1.5')
+  field('cancelProperties').click()
+  expect(field('tick').value).toBe('0')
+  expect(document.activeElement).toBe(roll)
+  expect(field('undo').disabled).toBe(true)
   expect(key(roll, 'ㅑ', { code: 'KeyI' })).toBe(false)
   expect(document.activeElement).toBe(field('pitch'))
   type('pitch', '65')
@@ -1339,6 +1345,70 @@ it('takes a selected note to the inspector, rejects invalid edits and returns to
   expect(field('velocity').value).toBe('73')
   field('redo').click()
   expect(field('velocity').value).toBe('75')
+})
+
+it('never applies an old inspector to the bar reached on a different page', async () => {
+  const kept = savedSong(midiSourceFromTracks([[
+    ...track(0, 'Keys', 60).slice(0, 3), { kind: 'meta', tick: 5760, type: 0x2f, data: [] },
+  ]], { ppq: 480 }))
+  const { field } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer, roll } = notesOf(field)
+  pointer('pointerdown', 80, 150)
+  pointer('pointerup', 80, 150)
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))
+  field('velocity').value = '37'
+  field('velocity').dispatchEvent(new Event('input', { bubbles: true }))
+  field('scoreView').click()
+  field('rollView').click()
+  expect(field('velocity').value).toBe('37')
+  const lane = field('tracks').querySelector('canvas[data-range]')!
+  lane.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+  expect(field('seek').valueAsNumber).toBe(1920)
+  expect(field('apply').disabled).toBe(true)
+  expect(field('cancelProperties').disabled).toBe(true)
+  expect(field('velocity').value).not.toBe('37')
+  lane.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(kept.open().tracks[0]!.notes).toMatchObject([{ pitch: 61, velocity: 90 }]))
+})
+
+it('returns pending note inputs with their project, including after leaving the Studio', async () => {
+  const drafts = new Map<string, unknown>()
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
+  const other = savedSong(midiSourceFromTracks([track(0, 'Bass', 48)], { ppq: 480 }), [], { id: 'other', kind: 'midi' })
+  const reply = (request: { op: string; id?: string }) => {
+    if (request.op === 'list') return { projects: [kept.open(), other.open()] }
+    return request.id === 'other' ? other.reply(request) : kept.reply(request)
+  }
+  const before = await studio(kept.open(), 'Keys', reply, drafts)
+  const { field } = before
+  const { pointer } = notesOf(field)
+  pointer('pointerdown', 80, 150)
+  pointer('pointerup', 80, 150)
+  field('pitch').value = '63'
+  field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  const select = async (id: string, name: string) => {
+    field('library').value = id
+    field('library').dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(field('trackName').textContent).toBe(name))
+  }
+  await select('other', 'Bass')
+  expect(field('save').disabled).toBe(true)
+  await select('song', 'Keys')
+  expect(field('pitch').value).toBe('63')
+  expect(field('save').disabled).toBe(false)
+  expect(field('undo').disabled).toBe(false)
+  field('velocity').value = '42'
+  field('velocity').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(kept.notes()).toEqual([[[0, 60]]])
+  close?.()
+  before.host.remove()
+  const back = await studio(kept.open(), 'Keys', reply, drafts)
+  expect(back.field('pitch').value).toBe('63')
+  expect(back.field('velocity').value).toBe('42')
+  expect(back.field('cancelProperties').disabled).toBe(false)
+  back.field('save').click()
+  await vi.waitFor(() => expect(kept.open().tracks[0]!.notes).toMatchObject([{ pitch: 63, velocity: 42 }]))
+  expect(other.notes()).toEqual([[[0, 48]]])
 })
 
 it('saves a group edit without filling mixed values or taking shortcuts outside the focused editor', async () => {

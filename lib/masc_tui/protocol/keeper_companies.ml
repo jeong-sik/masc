@@ -28,7 +28,7 @@ type company_group = {
   docker_count : int;
   turns_24h : int;
   turns_complete : bool;
-  cost_24h_usd : float;
+  cost_24h_usd : float option;
   sparkline_24h : float list;
 }
 
@@ -44,6 +44,24 @@ let resolve_company (k : Wire_keepers_roster.keeper_summary) =
   | Some c -> c
   | None -> "Other"
 
+let group_cost readings =
+  let costs = Hashtbl.create (List.length readings) in
+  List.iter (fun (keeper, cost) ->
+    let valid = not (Hashtbl.mem costs keeper) && cost >= 0. && Float.is_finite cost in
+    Hashtbl.replace costs keeper (if valid then Some cost else None)) readings;
+  fun members ->
+    let counted = Hashtbl.create (List.length members) in
+    let rec add sum = function
+      | [] -> if Float.is_finite sum && Hashtbl.length counted > 0 then Some sum else None
+      | (row : Wire_keepers_roster.keeper_summary) :: rest ->
+          match Hashtbl.find_opt costs row.name with
+          | Some (Some value) when not (Hashtbl.mem counted row.name) ->
+              Hashtbl.add counted row.name ();
+              add (sum +. value) rest
+          | Some (Some _ | None) | None -> None
+    in
+    add 0. members
+
 let group_by_company ?(attention = []) ?(sandbox_profiles = [])
     ?(keeper_costs_24h = []) ?now_unix ?(turn_pulses = []) keepers =
   let profile_tbl =
@@ -54,14 +72,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
       Some tbl
     end
   in
-  let cost_tbl =
-    if keeper_costs_24h = [] then None
-    else begin
-      let tbl = Hashtbl.create (max 8 (List.length keeper_costs_24h)) in
-      List.iter (fun (n, c) -> Hashtbl.replace tbl n c) keeper_costs_24h;
-      Some tbl
-    end
-  in
+  let cost_of = group_cost keeper_costs_24h in
   let pulse_tbl =
     if turn_pulses = [] || Option.is_none now_unix then None
     else begin
@@ -114,7 +125,6 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
         let docker_count = ref 0 in
         let turns_24h = ref 0 in
         let complete = ref 0 in
-        let cost_24h_usd = ref 0.0 in
         let spark_sums = ref None in
         List.iter
           (fun (k : Wire_keepers_roster.keeper_summary) ->
@@ -171,13 +181,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
                     done;
                     turns_24h := !turns_24h + !member_turns
                 | None -> ())
-            | Some _, None | None, (Some _ | None) -> ());
-            (match cost_tbl with
-            | None -> ()
-            | Some tbl -> (
-                match Hashtbl.find_opt tbl k.Wire_keepers_roster.name with
-                | Some c -> cost_24h_usd := !cost_24h_usd +. c
-                | None -> ())))
+            | Some _, None | None, (Some _ | None) -> ()))
           members;
         let turns_complete = !complete = List.length members in
         let sparkline_24h =
@@ -198,7 +202,7 @@ let group_by_company ?(attention = []) ?(sandbox_profiles = [])
           docker_count = !docker_count;
           turns_24h = !turns_24h;
           turns_complete;
-          cost_24h_usd = !cost_24h_usd;
+          cost_24h_usd = cost_of members;
           sparkline_24h;
         }
         :: acc)

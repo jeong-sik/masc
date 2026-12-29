@@ -55,32 +55,30 @@ val effective_cache_hit_pct : Runtime_state.t -> float Observed.t
     neither has a figure, as on an idle day. *)
 
 type spend_24h_source =
-  | Spend_provider_24h
+  | Spend_models_24h
+  | Spend_runtimes_24h
   | Spend_keeper_turns_24h
   | Spend_unreported
 
 type spend_24h_breakdown = {
   source : spend_24h_source;
   total_usd : float Observed.t;
-  provider_usd : float Observed.t;
   keeper_attributed_usd : float Observed.t;
-  system_unattributed_usd : float option;
 }
 
 type spend_table_window =
   | Spend_window_mtd of { month : string; days_covered : int }
   | Spend_window_month_complete of { month : string; days_covered : int }
-  | Spend_window_24h of { window_minutes : int }
+  | Spend_window_rolling of { window_minutes : int }
   | Spend_window_none
 
 val effective_spend_24h_usd : Runtime_state.t -> float Observed.t
-(** Authoritative 24h USD spend from [models_metrics], [runtime_metrics], or
-    summed [keeper_costs]. *)
+(** The selected 24-hour measurement, in the same order as [spend_24h_breakdown]. *)
 
 val spend_24h_breakdown : Runtime_state.t -> spend_24h_breakdown
-(** Typed 24h spend provenance separating provider-wide inference spend
-    ([Query.modelsMetrics] and the model-metrics stream) from keeper-turn attributed spend
-    ([Query.keeperCosts]) and the unattributed system delta. *)
+(** Prefer the 24-hour model costs, then attributed runtime costs and
+    finally complete Keeper records. These sources can describe different
+    sets of requests. A difference cannot identify the spender. *)
 
 val keeper_spend_table_window : Runtime_state.t -> spend_table_window
 (** Authoritative time-window provenance of {!keeper_spend_rows} so monthly MTD
@@ -117,18 +115,24 @@ val sync_keeper_companies : Wire_keepers_roster.keeper_summary list -> Runtime_s
     roster so Efficiency & Spend grouping matches Keepers & Pulse. *)
 
 val keeper_costs_24h_assoc : Runtime_state.t -> (string * float) list
-(** Per-keeper 24h USD costs from [keeper_costs] for Company rollup. *)
+(** Only complete Keeper amounts for a window of exactly 24 hours. *)
 
 val keeper_cost_usd : keeper:string -> Runtime_state.t -> float Observed.t
-(** The keeper's [total_cost_usd] over the [keeper_costs] window; [Absent]
-    when the response has no row for the keeper or no turn reported a cost. *)
+(** A Keeper's complete cost in the selected window. Incomplete amounts
+    are unreported. Missing rows and read failures stay distinct. *)
+
+val keeper_cost_24h_usd : keeper:string -> Runtime_state.t -> float Observed.t
+(** As [keeper_cost_usd], restricted to the window named by the daily column. *)
 
 val keeper_tokens : keeper:string -> Runtime_state.t -> int Observed.t
 (** The keeper's [total_tokens] over the [keeper_costs] window, under the
     same rule as [keeper_cost_usd]. *)
 
+val window_label : window_minutes:int -> string
+(** Hours for whole hours, minutes for other durations. *)
+
 val keeper_costs_window_label : Runtime_state.t -> string option
-(** ["24h"] for the loaded [keeper_costs] [window_minutes]; [None] before the
+(** The loaded [keeper_costs] duration. [None] before the
     response arrives. *)
 
 val keeper_spend_rows : Runtime_state.t -> keeper_spend_row list

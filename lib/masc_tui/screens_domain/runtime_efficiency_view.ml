@@ -81,9 +81,10 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let spend_label =
       match spend_bd.source with
-      | Runtime_spend_store.Spend_provider_24h ->
-          Say.resolve lang
-            (Say.make ~ko:"24h 제공자 지출" ~en:"24h Provider Spend")
+      | Runtime_spend_store.Spend_models_24h ->
+          Say.resolve lang (Say.make ~ko:"24h 모델 비용" ~en:"24h Model Cost")
+      | Runtime_spend_store.Spend_runtimes_24h ->
+          Say.resolve lang (Say.make ~ko:"24h 런타임 비용" ~en:"24h Runtime Cost")
       | Runtime_spend_store.Spend_keeper_turns_24h ->
           Say.resolve lang
             (Say.make ~ko:"24h Keeper 귀속 지출" ~en:"24h Keeper Spend")
@@ -95,12 +96,14 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         ( spend_bd.source
         , Observed.to_option spend_bd.keeper_attributed_usd )
       with
-      | Runtime_spend_store.Spend_provider_24h, Some kp_usd ->
+      | (Runtime_spend_store.Spend_models_24h | Runtime_spend_store.Spend_runtimes_24h), Some kp_usd ->
           Printf.sprintf "%s %s"
             (Say.resolve lang (Say.make ~ko:"Keeper" ~en:"Kp"))
             (Format_val.format_value Format_val.Usd kp_usd)
-      | Runtime_spend_store.Spend_provider_24h, None ->
-          Say.resolve lang (Say.make ~ko:"제공자" ~en:"Provider")
+      | Runtime_spend_store.Spend_models_24h, None ->
+          Say.resolve lang (Say.make ~ko:"모델" ~en:"Models")
+      | Runtime_spend_store.Spend_runtimes_24h, None ->
+          Say.resolve lang (Say.make ~ko:"런타임" ~en:"Runtimes")
       | Runtime_spend_store.Spend_keeper_turns_24h, _ ->
           Say.resolve lang (Say.make ~ko:"Keeper 귀속" ~en:"Keeper-only")
       | Runtime_spend_store.Spend_unreported, _ -> "24h"
@@ -578,14 +581,14 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                (Say.make ~ko:"월간 마감" ~en:"Month Complete"))
         in
         (Some badge, monthly_subtitle ~month ~days_covered)
-    | Runtime_spend_store.Spend_window_24h { window_minutes } ->
-        let hrs = Int.max 1 (window_minutes / 60) in
+    | Runtime_spend_store.Spend_window_rolling { window_minutes } ->
+        let duration = Runtime_spend_store.window_label ~window_minutes in
         let badge =
           H.make_badge ~tone:Theme.Status_active
             (Say.resolve lang
                (Say.make
-                  ~ko:(Printf.sprintf "%dh Keeper 귀속" hrs)
-                  ~en:(Printf.sprintf "%dh Keeper-Attributed" hrs)))
+                  ~ko:(duration ^ " Keeper 귀속")
+                  ~en:(duration ^ " Keeper-Attributed")))
         in
         (Some badge, groups_subtitle)
     | Runtime_spend_store.Spend_window_none -> (None, groups_subtitle)

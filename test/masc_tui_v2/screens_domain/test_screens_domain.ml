@@ -2053,7 +2053,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
         ];
     }
   in
-  (* 1. Keeper-costs only: Spend_keeper_turns_24h & Spend_window_24h *)
+  (* 1. Keeper-costs only: Spend_keeper_turns_24h & Spend_window_rolling *)
   let rt_kp_only =
     m0.runtime
     |> Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono keeper_costs
@@ -2084,15 +2084,41 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     (bd_kp.source = Runtime_spend_store.Spend_keeper_turns_24h);
   Alcotest.(check (option (float 0.01))) "keeper-only total = 7.83" (Some 7.83)
     (Observed.to_option bd_kp.total_usd);
-  Alcotest.(check (option (float 0.01))) "keeper-only system delta = None" None
-    bd_kp.system_unattributed_usd;
+  let keeper = "active-keeper-00" in
+  let check_amount = Alcotest.(check (option (float 1e-9))) in
+  let daily rt = Observed.to_option (Runtime_spend_store.keeper_cost_24h_usd ~keeper rt) in
+  check_amount "intact daily cell" (Some 7.83) (daily rt_kp_only);
+  check_amount "no partial amount in the daily cell" None (daily partial);
+  check_amount "no half-hour amount in the daily cell" None (daily other_window);
+  check_amount "half-hour measurement retains its own amount" (Some 7.83)
+    (Observed.to_option (Runtime_spend_store.keeper_cost_usd ~keeper other_window));
+  Alcotest.(check (option string)) "actual duration" (Some "30m")
+    (Runtime_spend_store.keeper_costs_window_label other_window);
+  List.iter (fun rt ->
+    Alcotest.(check int) "incomplete or mismatched daily records" 0
+      (List.length (Runtime_spend_store.keeper_costs_24h_assoc rt)))
+    [partial; other_window];
+  let group_total fleet amounts =
+    let grouped = Fleet_roster.grouped_keepers ~keeper_costs_24h:amounts fleet in
+    (List.hd grouped).cost_24h_usd
+  in
+  let daily_costs = List.map (fun (k : Wire_keepers_roster.keeper_summary) ->
+    k.name, if String.equal keeper k.name then 0.002 else 0.) active_keepers in
+  List.iter (fun axis ->
+    let grouped = {fleet with group_axis = axis} in
+    check_amount "the whole group" (Some 0.002) (group_total grouped daily_costs);
+    check_amount "one unmeasured member" None (group_total grouped (List.tl daily_costs));
+    check_amount "a truncated list cannot prove the group total" None
+      (group_total {grouped with roster_truncated=true} daily_costs))
+    [Fleet_state.Group_by_company; Fleet_state.Group_by_status;
+     Fleet_state.Group_by_sandbox; Fleet_state.Group_by_runtime];
   (match Runtime_spend_store.keeper_spend_table_window rt_kp_only with
-  | Runtime_spend_store.Spend_window_24h { window_minutes = 1440 } -> ()
-  | Runtime_spend_store.Spend_window_24h _
+  | Runtime_spend_store.Spend_window_rolling { window_minutes = 1440 } -> ()
+  | Runtime_spend_store.Spend_window_rolling _
   | Runtime_spend_store.Spend_window_mtd _
   | Runtime_spend_store.Spend_window_month_complete _
   | Runtime_spend_store.Spend_window_none ->
-      Alcotest.fail "expected Spend_window_24h(1440)");
+      Alcotest.fail "expected Spend_window_rolling(1440)");
   (* 2. Add models/metrics ($82.57 24h provider total, peak 4200 calls & $6.12/h)
      and monthly MTD efficiency (40 keepers = 32 active + 8 retired). *)
   let buckets =
@@ -2227,14 +2253,36 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   check_durations ~missing:1 ~invalid:0;
   check_durations ~missing:0 ~invalid:1;
   let bd_full = Runtime_spend_store.spend_24h_breakdown rt_full in
-  Alcotest.(check bool) "provider source = Spend_provider_24h" true
-    (bd_full.source = Runtime_spend_store.Spend_provider_24h);
+  Alcotest.(check bool) "model source = Spend_models_24h" true
+    (bd_full.source = Runtime_spend_store.Spend_models_24h);
   Alcotest.(check (option (float 0.01))) "provider total = 82.57" (Some 82.57)
     (Observed.to_option bd_full.total_usd);
   Alcotest.(check (option (float 0.01))) "keeper attributed = 7.83" (Some 7.83)
     (Observed.to_option bd_full.keeper_attributed_usd);
-  Alcotest.(check (option (float 0.01))) "system delta = 74.74" (Some 74.74)
-    bd_full.system_unattributed_usd;
+  let short = Runtime_spend_store.apply_models_metrics ~observed_at:now_mono
+      {models_metrics with window_minutes=30} rt_full in
+  let daily_summary = Runtime_spend_store.spend_24h_breakdown in
+  check_amount "30-minute models cannot replace a daily reading" (Some 7.83)
+    (Observed.to_option (daily_summary short).total_usd);
+  let runtime_metrics : Wire_runtime_metrics.runtime_metrics_snapshot =
+    { state=Runtime_metrics_ready; observed_at_unix=Some now_unix; window_minutes=1440;
+      attributed_entries=1; unattributed_entries=0; runtimes=[]; hourly_buckets=[];
+      fleet_cache_hit_pct=Observed.unreported; fleet_cost_usd=Observed.known ~observed_at:now_mono 0.;
+      fleet_input_tokens=100; fleet_output_tokens=4; fleet_cache_read_tokens=0;
+      fleet_cache_creation_tokens=0; fleet_tool_calls=0 }
+  in
+  let apply_runtime snapshot =
+    daily_summary (Runtime_spend_store.apply_runtime_metrics ~observed_at:now_mono snapshot short)
+  in
+  let free = apply_runtime runtime_metrics in
+  Alcotest.(check bool) "runtime source" true (free.source = Runtime_spend_store.Spend_runtimes_24h);
+  check_amount "a reported zero is a measurement" (Some 0.) (Observed.to_option free.total_usd);
+  check_amount "Keeper spending stays separate" (Some 7.83) (Observed.to_option free.keeper_attributed_usd);
+  List.iter (fun snapshot ->
+    let b = apply_runtime snapshot in
+    Alcotest.(check bool) "a partial or short runtime view is not the day"
+      true (b.source = Runtime_spend_store.Spend_keeper_turns_24h))
+    [{runtime_metrics with unattributed_entries=1}; {runtime_metrics with window_minutes=90}];
   let rt_unread =
     Runtime_spend_store.apply_keeper_costs ~observed_at:now_mono
       { keeper_costs with
@@ -2246,14 +2294,15 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       }
       rt_full
   in
-  Alcotest.(check (option (float 0.01)))
-    "unread Keeper records are not system spend" None
-    (Runtime_spend_store.spend_24h_breakdown rt_unread).system_unattributed_usd;
+  check_amount "unread Keeper costs stay unknown" None
+    (Observed.to_option (daily_summary rt_unread).keeper_attributed_usd);
+  check_amount "the model measurement is independent" (Some 82.57)
+    (Observed.to_option (daily_summary rt_unread).total_usd);
   (match Runtime_spend_store.keeper_spend_table_window rt_full with
   | Runtime_spend_store.Spend_window_mtd { month = "2026-11"; days_covered = 22 } -> ()
   | Runtime_spend_store.Spend_window_mtd _
   | Runtime_spend_store.Spend_window_month_complete _
-  | Runtime_spend_store.Spend_window_24h _
+  | Runtime_spend_store.Spend_window_rolling _
   | Runtime_spend_store.Spend_window_none ->
       Alcotest.fail "expected Spend_window_mtd(2026-11, 22)");
   let g =
@@ -2279,7 +2328,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   | Runtime_spend_store.Spend_window_month_complete { month = "2026-10"; days_covered = 31 } -> ()
   | Runtime_spend_store.Spend_window_month_complete _
   | Runtime_spend_store.Spend_window_mtd _
-  | Runtime_spend_store.Spend_window_24h _
+  | Runtime_spend_store.Spend_window_rolling _
   | Runtime_spend_store.Spend_window_none ->
       Alcotest.fail "expected Spend_window_month_complete(2026-10, 31)")
 

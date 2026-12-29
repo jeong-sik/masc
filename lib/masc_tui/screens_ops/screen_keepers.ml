@@ -213,7 +213,7 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
       (Observed.map Float.of_int k.total_turns)
       ~lang:model.lang
   in
-  let cost_obs = Runtime_spend_store.keeper_cost_usd ~keeper:k.name model.runtime in
+  let cost_obs = Runtime_spend_store.keeper_cost_24h_usd ~keeper:k.name model.runtime in
   let cost_str = Format_val.format_observed Format_val.Usd cost_obs ~lang:model.lang in
   let muted_cell glyph = Table.text_cell ~fg:(Color.of_rgb theme.text_muted) (Glyph.to_utf8 glyph) in
   let next_cell =
@@ -474,8 +474,9 @@ let company_group_header_row ~(model : Model.t) ~(theme : Theme.t) ~collapsed
   let counts = format_fleet_counts (count_fleet ~model grp.keepers) in
   let infra_mix = format_company_infra_mix grp in
   let cost_s =
-    if grp.cost_24h_usd > 0.005 then Printf.sprintf "$%.2f" grp.cost_24h_usd
-    else ""
+    match grp.cost_24h_usd with
+    | Some usd -> Format_val.format_value Format_val.Usd usd
+    | None -> ""
   in
   let turns_s =
     if grp.turns_24h <= 0 then ""

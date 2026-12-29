@@ -30,9 +30,14 @@ type company_group = {
   docker_count : int;
   turns_24h : int;
   turns_complete : bool;
-  cost_24h_usd : float;
+  cost_24h_usd : float option;
   sparkline_24h : float list;
 }
+
+val group_cost :
+  (string * float) list -> Wire_keepers_roster.keeper_summary list -> float option
+(** Index daily costs once, then sum a group of unique members. Every
+    member must have exactly one valid amount and the sum must be finite. *)
 
 val group_by_company :
   ?attention:attention_item list ->

@@ -754,7 +754,18 @@ let test_v25_data_pipeline_decoders () =
   in
   Alcotest.(check int) "company turns_24h drops to 0 after 2 quiet days" 0
     (List.hd companies_2d_later).turns_24h;
-  Alcotest.(check (float 0.01)) "company cost_24h_usd = 0.35" 0.35 cg.cost_24h_usd;
+  let check_cost = Alcotest.(check (option (float 1e-9))) in
+  check_cost "company cost" (Some 0.35) cg.cost_24h_usd;
+  let alpha = List.hd cg.keepers in
+  let beta = { alpha with name = "another-keeper" } in
+  let charge a b = Keeper_companies.group_cost [alpha.name, a; beta.name, b] [alpha; beta] in
+  check_cost "explicit zero" (Some 0.) (charge 0. 0.);
+  check_cost "small charges survive" (Some 0.003) (charge 0.001 0.002);
+  check_cost "overflow is unknown" None (charge Float.max_float Float.max_float);
+  check_cost "negative charge" None (charge 1. (-1.));
+  check_cost "unmeasured member" None (Keeper_companies.group_cost [alpha.name, 0.35] [alpha; beta]);
+  check_cost "duplicate cost" None (Keeper_companies.group_cost [alpha.name, 0.35; alpha.name, 0.35] [alpha]);
+  check_cost "duplicate member" None (Keeper_companies.group_cost [alpha.name, 0.35] [alpha; alpha]);
   (* 6. Planning backlog, Board signal filter, workspace-memory fallback, Config KO/EN labels *)
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let _, backlog =

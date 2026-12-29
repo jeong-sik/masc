@@ -48,16 +48,8 @@ let card_spec (model : Model.t) ~groups ~has_keys : Card.spec =
     | Observed.Value _ ->
         let companies = Render_util.int_s (List.length groups) in
         let keepers = Render_util.int_s keepers in
-        let spend = Runtime_spend_store.spend_24h_breakdown model.runtime in
-        let system =
-          match spend.system_unattributed_usd with
-          | None -> ""
-          | Some usd ->
-              Typography.sep_dot ^ say ~ko:"시스템" ~en:"Sys" ^ " "
-              ^ Format_val.format_value Format_val.Usd usd
-        in
         ( say ~ko:(companies ^ "개 자율 조직") ~en:(companies ^ " Autonomous Companies"),
-          Some (say ~ko:(keepers ^ " Keeper") ~en:(keepers ^ " Keepers") ^ system) )
+          Some (say ~ko:(keepers ^ " Keeper") ~en:(keepers ^ " Keepers")) )
     | Observed.Loading _ | Observed.Failed _ | Observed.Absent | Observed.Unreported ->
         (say ~ko:"자율 조직" ~en:"Autonomous Companies", None)
   in
@@ -205,9 +197,6 @@ let infra_tag ~sandboxes (g : Keeper_companies.company_group) =
     in
     tag ~vm:(among vms) ~ssh:(among sshs) ~docker:0
 
-(* Half a cent: a smaller cost would read as nothing. *)
-let least_cost_shown_usd = 0.005
-
 (* What the company spent today, or else the turns or the Tasks it did. *)
 let output ~lang ~done_24h (g : Keeper_companies.company_group) =
   let turns n = Format_val.format_value Format_val.Count (float_of_int n) ^ "t" in
@@ -215,12 +204,12 @@ let output ~lang ~done_24h (g : Keeper_companies.company_group) =
   let done_tasks (k : Wire_keepers_roster.keeper_summary) =
     match Lazy.force done_24h with None -> 0 | Some done_by -> done_by k.name
   in
-  if g.cost_24h_usd > least_cost_shown_usd then
-    Format_val.format_value Format_val.Usd g.cost_24h_usd
-  else if g.turns_24h > 0 then
+  match g.cost_24h_usd with
+  | Some usd -> Format_val.format_value Format_val.Usd usd
+  | None when g.turns_24h > 0 ->
     let prefix = if g.turns_complete then "" else Say.resolve lang (Say.make ~ko:"부분 " ~en:"part ") in
     prefix ^ turns g.turns_24h
-  else
+  | None ->
     let tasks = total done_tasks in
     if tasks > 0 then "+" ^ Render_util.int_s tasks ^ "t"
     else if g.turns_complete then turns 0
@@ -349,7 +338,7 @@ let draw_company grid ~lang ~(theme : Theme.t) ~columns ~sandboxes ~done_24h (ro
   let output = Grapheme.truncate_to_width ~max_width:columns.output.w (output ~lang ~done_24h g) in
   let w = Grapheme.display_width output in
   put
-    (if g.cost_24h_usd > least_cost_shown_usd then primary else structure)
+    (if Option.is_some g.cost_24h_usd then primary else structure)
     output
     { x = Int.max columns.output.x (columns.right - w); w }
 

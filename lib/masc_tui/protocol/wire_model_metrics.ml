@@ -311,7 +311,7 @@ let aggregate_model_buckets (rows : model_metrics_row list) :
         | None -> None
       in
       let total_cost_usd =
-        if acc.b_cost_reported > 0 && acc.b_cost_unknown = 0 then
+        if acc.b_cost_reported > 0 && acc.b_cost_unknown = 0 && Float.is_finite acc.b_cost_sum then
           Some acc.b_cost_sum
         else
           None
@@ -397,7 +397,7 @@ let summarize_metrics_rows ~observed_at (rows : model_metrics_row list)
         | _, _, _, ([] | _ :: _ :: _) -> Observed.unreported)
   in
   let fleet_cost_usd =
-    if !cost_seen && !cost_complete then Observed.known ~observed_at !cost_sum
+    if !cost_seen && !cost_complete && Float.is_finite !cost_sum then Observed.known ~observed_at !cost_sum
     else Observed.unreported
   in
   ( fleet_cache_hit_pct

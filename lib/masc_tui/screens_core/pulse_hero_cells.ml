@@ -201,17 +201,15 @@ let latest_velocity (model : Model.t) =
   let+ output = Observed.to_option last.output_tok_per_min in
   (input, output)
 
-(* The Keepers' part of the cost when something else spent too, or else how
-   fast tokens go by, or how many tool calls failed. *)
+(* Keeper measurements beside a model or runtime total cover their own turns. *)
 let cost_note t =
   let cost = Runtime_spend_store.spend_24h_breakdown t.model.runtime in
   let count = Format_val.format_value Format_val.Count in
-  match
-    (Observed.to_option cost.keeper_attributed_usd, cost.system_unattributed_usd)
-  with
-  | Some usd, Some _ ->
+  match cost.source, Observed.to_option cost.keeper_attributed_usd with
+  | (Runtime_spend_store.Spend_models_24h | Runtime_spend_store.Spend_runtimes_24h), Some usd ->
       say t ~ko:"Keeper " ~en:"Kp " ^ Format_val.format_value Format_val.Usd usd
-  | Some _, None | None, _ -> (
+  | (Runtime_spend_store.Spend_keeper_turns_24h | Runtime_spend_store.Spend_unreported), _
+  | (Runtime_spend_store.Spend_models_24h | Runtime_spend_store.Spend_runtimes_24h), None -> (
       match
         (latest_velocity t.model, Observed.to_option t.hero.tool_error_rate_pct)
       with

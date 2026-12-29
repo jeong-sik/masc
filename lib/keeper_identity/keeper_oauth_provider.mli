@@ -118,6 +118,10 @@ type app_requirement =
     is mandatory. Otherwise a server can offer dynamic registration or
     accept a client metadata document. *)
 
+val app_requirement_fields : app_requirement -> (string * Yojson.Safe.t) list
+(** Public prerequisites for the dashboard and [keeper_identity_link].
+    These describe the provider, independently of any stored app. *)
+
 type oauth = private {
   app_requirement : app_requirement;
   client_name : string option;

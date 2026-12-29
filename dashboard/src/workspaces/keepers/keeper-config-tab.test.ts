@@ -691,6 +691,7 @@ describe('Keeper connections', () => {
     ]
     const { view, writes } = setupAccounts(() => [{
       ...slack, attached: true, enabled: true, tools: ['a'], accounts, apps, login_kept_here: true,
+      app_required: true, client_secret_required: true,
     }])
     const items = within(await view.findByRole('list', { name: 'Slack 계정' })).getAllByRole('listitem')
     expect(items.map(item => item.querySelector('[data-note=app]')?.getAttribute('data-app') ?? null))
@@ -700,14 +701,60 @@ describe('Keeper connections', () => {
     expect(account.value).toBe('default')
     const choices = document.getElementById(account.getAttribute('list')!)!
     expect([...choices.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['default', 'home', 'work'])
+    fireEvent.input(view.getByLabelText('OAuth Client Secret'), { target: { value: 'another-app' } })
     fireEvent.input(account, { target: { value: 'home' } })
     fireEvent.input(view.getByLabelText('OAuth Client ID'), { target: { value: 'home-client' } })
+    const secret = view.getByLabelText('OAuth Client Secret') as HTMLInputElement
+    expect(secret.value).toBe('')
+    expect(secret.checkValidity()).toBe(false)
+    fireEvent.input(secret, { target: { value: 'home-fixture' } })
     fireEvent.click(view.getByRole('button', { name: '공용 앱 저장' }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({
       path: '/api/v1/keepers/oauth/client',
-      body: { provider: 'slack', client_id: 'home-client', account: 'home', scopes: '' },
+      body: { provider: 'slack', client_id: 'home-client', account: 'home', client_secret: 'home-fixture' },
     })
+  })
+
+  it('opens the linked service directly and keeps the saved app restrictions unless the operator clears them', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=oauth&provider=slack')
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
+      apps: [{ account: 'default', app_state: { kind: 'on_file' } }],
+    }])
+    const save = async (clear: boolean) => {
+      fireEvent.click(await view.findByRole('button', { name: 'Slack 앱 설정' }))
+      const form = view.getByRole('form', { name: 'Slack 앱 설정' })
+      fireEvent.input(within(form).getByLabelText('OAuth Client ID'), { target: { value: 'existing' } })
+      if (clear) {
+        const scopes = within(form).getByLabelText('OAuth Scopes')
+        fireEvent.input(scopes, { target: { value: 'search:read.public' } })
+        fireEvent.input(scopes, { target: { value: '' } })
+      }
+      fireEvent.click(within(form).getByRole('button', { name: '공용 앱 저장' }))
+      await waitFor(() => expect(form.isConnected).toBe(false))
+    }
+    await save(false)
+    await save(true)
+    expect(writes.map(w => w.body)).toEqual([
+      { provider: 'slack', client_id: 'existing' },
+      { provider: 'slack', client_id: 'existing', scopes: '' },
+    ])
+  })
+
+  it('opens app repair for an unreadable named registration without starting a login with the default app', async () => {
+    const open = vi.fn()
+    vi.stubGlobal('open', open)
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
+      apps: [{ account: 'default', app_state: { kind: 'on_file' } }, { account: 'work', app_state: { kind: 'problem' } }],
+      accounts: [{ account: 'work', tool_count: 2, discovered_at: 1, login_ended_at: 2 }],
+    }])
+    fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 다시 로그인' }))
+    const form = await view.findByRole('form', { name: 'Slack 앱 설정' })
+    expect((within(form).getByLabelText('계정') as HTMLInputElement).value).toBe('work')
+    expect(open).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
   })
 
   it('says in the app form when the apps of other accounts could not be listed', async () => {
@@ -780,7 +827,10 @@ describe('Keeper connections', () => {
     const popup = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     const { view, writes } = setupAccounts(() => [
-      { ...slack, apps: [{ account: 'work', app_state: { kind: 'on_file' } }] },
+      {
+        ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
+        apps: [{ account: 'default', app_state: { kind: 'none' } }, { account: 'work', app_state: { kind: 'on_file' } }],
+      },
       { ...slack, provider: 'linear', provider_label: 'Linear' },
     ])
     fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))

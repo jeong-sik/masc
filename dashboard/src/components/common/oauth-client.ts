@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEve
 import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
-import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
+import { loginApp, type OAuthAppRequirement, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { OAuthClientSetup, OAuthSetupStep } from '../../lib/oauth-client-setup'
 import { copyToClipboard } from './copyable-code'
 import { GoogleOAuthImport } from './google-oauth-import'
@@ -19,13 +19,13 @@ interface LoginProps {
 
 /** Even the first name forces a new registration. Automatic login can use
  * a saved app or MASC's client metadata document without registering. */
-export function useRegistrationChoice(options: readonly string[], hasApp: boolean) {
+export function useRegistrationChoice(options: readonly string[], app: OAuthProviderApp | undefined) {
   const [choice, setChoice] = useState<string>()
   const selected = choice && options.includes(choice) ? choice : undefined
   useLayoutEffect(() => {
     if (selected !== choice) setChoice(undefined)
   }, [choice, selected])
-  return { hasApp, options, selected, setChoice }
+  return { hasApp: app?.state !== 'none', options, selected, setChoice }
 }
 
 /** An empty selection lets the server choose the client for this account. */
@@ -52,7 +52,7 @@ export function OAuthRegistrationChoice({ providerLabel, registration }: {
 }
 
 export function OAuthConnectButton({ providerLabel, showKeeperLabel, names, apps, onLogin }: LoginProps) {
-  const registration = useRegistrationChoice(names, mayHaveLoginApp(apps, DEFAULT_ACCOUNT))
+  const registration = useRegistrationChoice(names, loginApp(apps, DEFAULT_ACCOUNT))
   const action = showKeeperLabel ? 'Keeper 연결' : '연결'
   return html`
     <${OAuthRegistrationChoice} providerLabel=${providerLabel} registration=${registration} />
@@ -65,6 +65,8 @@ export interface OAuthClientDraft {
   readonly provider: string
   readonly providerLabel: string
   readonly clientGroup?: string
+  readonly requirement?: OAuthAppRequirement
+  readonly apps: readonly OAuthProviderApp[]
   /**
    * The account name the app is filed under. A Google app in personal mode
    * signs in only the account that made it, so each Google account gets its
@@ -77,7 +79,7 @@ export interface OAuthClientDraft {
   readonly accountsProblem?: string
   readonly clientId: string
   readonly clientSecret: string
-  /** Omit untouched Google scopes to keep the same app's restrictions.
+  /** Omit untouched scopes to keep the same app's restrictions.
    * An explicit empty string asks for the published scopes. */
   readonly scopes: string | undefined
   readonly callbackUrl: string | null
@@ -86,8 +88,8 @@ export interface OAuthClientDraft {
   readonly setup: OAuthClientSetup | null
 }
 
-export function emptyOAuthClientFields(clientGroup?: string) {
-  return { clientId: '', clientSecret: '', scopes: clientGroup === 'google' ? undefined : '' }
+export function emptyOAuthClientFields() {
+  return { clientId: '', clientSecret: '', scopes: undefined }
 }
 
 // A reply can move a service between lists or remove the picker altogether.
@@ -265,6 +267,11 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
   const accountListId = useId()
   const [copyResult, setCopyResult] = useState('')
   const google = draft.clientGroup === 'google'
+  // Saving a new app cannot borrow another account's secret, even when
+  // signing in under that name would have used the default app.
+  const filed = draft.apps.find(app => app.account === draft.account.trim())
+  const needsSecret = draft.requirement === 'client_id_and_secret'
+    && (filed ? filed.state === 'none' || filed.state === 'problem' : !draft.accountsProblem)
   const describedBy = google ? `${scopeId} ${googleScopeId}` : scopeId
   const close = () => {
     if (busy) return
@@ -274,8 +281,8 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
   const edit = (key: 'account' | 'clientId' | 'clientSecret' | 'scopes') => (event: SyntheticEvent<HTMLInputElement>) => {
     if (busy) return
     const value = event.currentTarget.value
-    if (key === 'account' && google && value !== draft.account) {
-      onEdit({ ...draft, account: value, ...emptyOAuthClientFields(draft.clientGroup) })
+    if (key === 'account' && value !== draft.account) {
+      onEdit({ ...draft, account: value, ...emptyOAuthClientFields() })
       return
     }
     onEdit({ ...draft, [key]: value })
@@ -299,8 +306,8 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       <p id=${scopeId} className="ap-service-note">
         ${google
           ? '이 계정의 Google 앱을 모든 Keeper가 공유합니다.'
-          : '같은 클라이언트 그룹의 모든 서비스와 Keeper가 이 계정으로 로그인할 때 씁니다. Scopes를 비우면 서비스가 공개한 권한 전체를 요청할 수 있습니다.'}
-        ${' '}Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.
+          : '같은 클라이언트 그룹의 모든 서비스와 Keeper가 이 계정으로 로그인할 때 씁니다. 같은 앱의 Scopes를 수정하지 않으면 기존 권한 범위를 유지합니다. 새 앱에서 비워 두거나 직접 지우면 서비스가 공개한 권한 전체를 요청할 수 있습니다.'}
+        ${' '}${needsSecret ? '이 앱은 Client Secret이 필요합니다.' : 'Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.'}
       </p>
       ${draft.callbackUrl && !setupShowsCallback(draft.setup) && html`
         <div className="ap-service-actions">
@@ -333,8 +340,9 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       </label>
       <p id=${accountHintId} className="ap-service-note">
         ${google
-          ? 'Google 개인용 앱은 계정마다 등록하세요. 계정을 바꾸면 입력한 앱 정보가 지워집니다.'
+          ? 'Google 개인용 앱은 계정마다 등록하세요.'
           : '계정마다 앱이 따로 있어야 할 때만 바꾸세요. 자기 앱이 없는 계정은 default 앱으로 로그인합니다.'}
+        ${' '}계정을 바꾸면 입력한 앱 정보가 지워집니다.
       </p>
       ${draft.accountsProblem && html`
         <div className="ap-error" role="alert">다른 계정의 앱 목록을 읽지 못했습니다 · ${draft.accountsProblem}</div>
@@ -350,7 +358,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       </label>
       <label className="ap-field">
         <span>OAuth Client Secret</span>
-        <input type="password" className="ap-input" autoComplete="new-password" readOnly=${busy}
+        <input type="password" className="ap-input" autoComplete="new-password" readOnly=${busy} required=${needsSecret}
           aria-describedby=${scopeId} value=${draft.clientSecret} onInput=${edit('clientSecret')} />
       </label>
       <label className="ap-field">

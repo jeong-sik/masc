@@ -739,6 +739,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     let releaseClient!: () => void
     const pendingClient = new Promise<void>(resolve => { releaseClient = resolve })
     const oauthLoginBodies: unknown[] = []
+    let savedSlackApp = false
     let attachedSlack = false
     let attachedGithub = false
     let githubStreamCalled = false
@@ -759,7 +760,12 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
           keeper: 'sangsu',
           callback: { url: 'http://127.0.0.1:8935/oauth/callback' },
           providers: [
-            { provider: 'slack', provider_label: 'Slack', attached: attachedSlack, enabled: true, tools: attachedSlack ? ['slack_post'] : [], login_kept_here: true },
+            {
+              provider: 'slack', provider_label: 'Slack', attached: attachedSlack, enabled: true,
+              tools: attachedSlack ? ['slack_search_public'] : [], mcp_url: 'https://mcp.slack.com/mcp',
+              login_kept_here: true, several_accounts: true, app_required: true, client_secret_required: true,
+              apps: [{ account: 'default', app_state: { kind: savedSlackApp ? 'on_file' : 'none' } }],
+            },
             { provider: 'github', provider_label: 'GitHub', attached: attachedGithub, enabled: true, tools: attachedGithub ? ['gh_pr_view'] : [], login_kept_here: false, gh_hostname: 'github.com' },
           ],
         })
@@ -802,6 +808,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       if (url === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
         clientBodies.push(JSON.parse(String(init.body)))
         await pendingClient
+        savedSlackApp = true
         return jsonResponse({ ok: true })
       }
       return jsonResponse({})
@@ -812,18 +819,31 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     const ui = within(container)
     openKeeperSettings('sangsu', 'connections')
     fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
+    expect(ui.queryByRole('button', { name: 'Slack Keeper 연결' })).toBeNull()
+    expect(ui.queryByRole('button', { name: 'Slack 여러 Keeper로 로그인' })).toBeNull()
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
     const clientForm = await ui.findByRole('form', { name: 'Slack 앱 설정' })
     expect(clientForm.textContent).toContain('http://127.0.0.1:8935/oauth/callback')
     fireEvent.input(within(clientForm).getByLabelText('OAuth Client ID'), { target: { value: 'my-slack-client-id' } })
     fireEvent.click(within(clientForm).getByRole('button', { name: '공용 앱 저장' }))
-    await vi.waitFor(() => expect(clientBodies).toEqual([{ provider: 'slack', client_id: 'my-slack-client-id', scopes: '' }]))
+    expect(clientBodies).toEqual([])
+    fireEvent.input(within(clientForm).getByLabelText('OAuth Client Secret'), { target: { value: 'fixture-secret' } })
+    fireEvent.input(within(clientForm).getByLabelText('OAuth Scopes'), { target: { value: 'search:read.public' } })
+    fireEvent.click(within(clientForm).getByRole('button', { name: '공용 앱 저장' }))
+    await vi.waitFor(() => expect(clientBodies).toEqual([{
+      provider: 'slack', client_id: 'my-slack-client-id', client_secret: 'fixture-secret', scopes: 'search:read.public',
+    }]))
+    expect(ui.queryByRole('button', { name: 'Slack Keeper 연결' })).toBeNull()
     releaseClient()
     await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))
 
     // Open the Slack popup and wait for the current server attempt to complete.
-    fireEvent.click(await ui.findByRole('button', { name: 'Slack 연결' }))
+    const connectSlack = await ui.findByRole('button', { name: 'Slack Keeper 연결' })
+    expect(oauthLoginBodies).toEqual([])
+    expect(window.open).not.toHaveBeenCalled()
+    fireEvent.click(connectSlack)
     await flushUi(40)
+    expect(oauthLoginBodies).toEqual([{ provider: 'slack' }])
     expect(popupMock.location.href).toBe('https://slack.com/oauth/v2/authorize?state=st-1')
 
     // Ignored: missing keeper/provider

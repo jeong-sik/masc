@@ -18,6 +18,7 @@ import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
+import { appSetupNeeded } from '../../lib/oauth-provider-apps'
 import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -323,12 +324,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const sharedBy = (prov: KeeperAttachedProvider) => (account: string): number | null =>
     sharedLoginUsedBy(prov, keeperName, account)?.keepers.length ?? null
 
-  /** What the button of the account form offers, or null where the service has no use for that form. */
-  const accountFormWord = (prov: KeeperAttachedProvider): string | null => {
+  /** Offer sharing by default only when that account can actually sign in. */
+  const accountForm = (prov: KeeperAttachedProvider): { label: string; startWith?: string } | null => {
     if (!prov.several_accounts) return null
-    if (heldUnderAnyAccount(prov)) return '계정 추가'
-    if (prov.login_kept_here) return '여러 Keeper로 로그인'
-    return readiedAccountsOf(heldAccountsOf(prov), prov.apps).length > 0 ? '계정 추가' : null
+    if (heldUnderAnyAccount(prov)) return { label: '계정 추가' }
+    if (prov.login_kept_here && !appSetupNeeded(prov)) return { label: '여러 Keeper로 로그인', startWith: DEFAULT_ACCOUNT }
+    if ((prov.login_kept_here && prov.apps_problem) || readiedAccountsOf([], prov.apps).length > 0) return { label: '계정 추가' }
+    return null
   }
 
   const offerSharing = (prov: KeeperAttachedProvider, account: string): (() => void) | null =>
@@ -390,6 +392,25 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     void loadProviders()
   }
 
+  const openClient = (prov: KeeperAttachedProvider, opener: HTMLButtonElement | null, account = DEFAULT_ACCOUNT) => {
+    if (clientDrawer !== null) return
+    oauthFocus.opener.current = opener
+    setClientDrawer({
+      provider: prov.provider,
+      providerLabel: prov.provider_label,
+      clientGroup: prov.client_group,
+      requirement: prov.app_requirement,
+      apps: prov.apps,
+      account,
+      accountChoices: accountChoicesOf(prov),
+      accountsProblem: prov.apps_problem,
+      ...emptyOAuthClientFields(),
+      callbackUrl: prov.callback_problem ? null : (prov.callback_url ?? oauthCallbackUrl),
+      callbackProblem: prov.callback_problem ?? null,
+      setup: prov.client_setup ?? null,
+    })
+  }
+
   // Opens the login window, so it runs inside the click that asked for it.
   const startLogin = (
     prov: KeeperAttachedProvider,
@@ -399,6 +420,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   ) => {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
+    // Named accounts and expired logins can reach this point without the default connect button.
+    if (appSetupNeeded(prov, account)) {
+      setOauthError(`${accountLabel(prov, account)} 로그인 전에 앱 설정을 확인하세요.`)
+      openClient(prov, document.activeElement instanceof HTMLButtonElement ? document.activeElement : null, account)
+      return
+    }
     oauthFlowRef.current?.cancel()
     setOauthError(null)
     if (prov.gh_hostname !== undefined) {
@@ -812,36 +839,27 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   <${OAuthServiceList}
                     providers=${providers}
                     preferredProvider=${preferredProvider}
-                    renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => html`
+                    renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => {
+                      const held = heldUnderAnyAccount(prov)
+                      const setup = !held && appSetupNeeded(prov)
+                      const accountAction = accountForm(prov)?.label
+                      return html`
                       <div className="ap-service-actions">
                         ${prov.login_kept_here && html`
+                          ${setup && html`<span className="ap-service-note">
+                            ${setup === 'problem' ? '기본 앱 설정을 확인하세요.' : '기본 계정으로 연결하려면 먼저 앱을 등록하세요.'}
+                          </span>`}
                           <button
                             type="button"
-                            className="btn-ghost"
+                            className=${setup ? 'btn-primary' : 'btn-ghost'}
                             disabled=${clientDrawer !== null}
                             aria-label=${`${prov.provider_label} 앱 설정`}
-                            onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-                              oauthFocus.opener.current = event.currentTarget
-                              setClientDrawer({
-                                provider: prov.provider,
-                                providerLabel: prov.provider_label,
-                                clientGroup: prov.client_group,
-                                account: DEFAULT_ACCOUNT,
-                                accountChoices: accountChoicesOf(prov),
-                                accountsProblem: prov.apps_problem,
-                                ...emptyOAuthClientFields(prov.client_group),
-                                callbackUrl: prov.callback_problem
-                                  ? null
-                                  : (prov.callback_url ?? oauthCallbackUrl),
-                                callbackProblem: prov.callback_problem ?? null,
-                                setup: prov.client_setup ?? null,
-                              })
-                            }}
+                            onClick=${(event: MouseEvent<HTMLButtonElement>) => openClient(prov, event.currentTarget)}
                           >
                             앱 설정
                           </button>
                         `}
-                        ${heldUnderAnyAccount(prov)
+                        ${held
                           ? html`
                               <button
                                 type="button"
@@ -906,16 +924,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 </button>
                               `}
                             `
-                          : html`
+                          : !setup && html`
                               <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
                                 names=${prov.registration_client_names ?? []} apps=${prov.apps}
                                 onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
                             `}
-                        ${accountFormWord(prov) !== null && html`
+                        ${accountAction && html`
                           <button
                             type="button"
                             className="btn-ghost"
-                            aria-label=${`${prov.provider_label} ${accountFormWord(prov)}`}
+                            aria-label=${`${prov.provider_label} ${accountAction}`}
                             aria-expanded=${addingAccountFor === prov.provider}
                             aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
                             onClick=${(event: MouseEvent<HTMLButtonElement>) => {
@@ -923,11 +941,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
                             }}
                           >
-                            ${accountFormWord(prov)}
+                            ${accountAction}
                           </button>
                         `}
                       </div>
-                    ` : undefined}
+                    `
+                    } : undefined}
                     renderDetail=${(prov: KeeperAttachedProvider) => html`
                       ${hasOtherAccounts(prov) && html`
                         <${IdentityAccountChips}
@@ -987,7 +1006,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           registrationNames=${prov.registration_client_names}
                           sharedBy=${sharedBy(prov)}
                           sharing=${prov.login_kept_here
-                            ? { provider: prov.provider, keeper: keeperName, startWith: heldUnderAnyAccount(prov) ? undefined : DEFAULT_ACCOUNT }
+                            ? { provider: prov.provider, keeper: keeperName, startWith: accountForm(prov)?.startWith }
                             : undefined}
                           onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
                             setAddingAccountFor(null)

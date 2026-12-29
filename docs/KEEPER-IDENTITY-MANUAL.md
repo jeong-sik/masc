@@ -284,8 +284,13 @@ reads only. A saved account or a successful app login does not change the
 Keeper's tool permissions.
 
 1. On the target Keeper, `keeper_identity_link(provider="slack")` gives the
-   signed-in dashboard page. Only give out the dashboard link. The admin
-   opens **App settings** there. The flags `app_required` and
+   signed-in dashboard page with Slack at the top of **서비스 로그인**.
+   Only give out the dashboard link. An admin can also reach it through
+   **Keeper → 설정 → 메신저 · 서비스 · 시크릿 → 서비스 로그인 → 서비스 추가 → Slack**.
+   If the default app is ready, choose **Keeper 연결** and authorize the
+   intended Slack account. If an app is missing or needs repair, open
+   **앱 설정**. A separate app under a named account is accessible through
+   **계정 추가** even without a default app. The flags `app_required` and
    `client_secret_required` describe the provider's requirements. The Keeper
    does not inspect credentials. Missing app credentials stop the login before
    discovery and consent.
@@ -299,12 +304,14 @@ Keeper's tool permissions.
    Leave out capabilities you do not need. Private channels, DMs, user lookup
    and writes have separate [scope requirements](https://docs.slack.dev/ai/slack-mcp-server/#oauth-scopes-needed-on-user-token-for-different-tools).
 4. Copy the Client ID and Client Secret from **Basic Information** into the
-   Keeper's **App settings**. Enter the selected scopes, space separated.
-   Leaving scopes empty asks for the entire advertised set. When editing an
-   existing registration, leaving the secret field empty keeps the stored
-   secret for the same Client ID. A different ID needs its own secret.
-   Incomplete updates leave the previous registration in place. Press **Connect**,
-   verify the workspace, account and consent screen, then authorize.
+   **앱 설정** form. Enter the selected scopes, space separated, and press
+   **공용 앱 저장**. A new app with no scopes or explicitly clearing the field
+   requests the advertised set. For the same account and Client ID, untouched
+   scopes retain the existing restrictions and a blank secret keeps the
+   stored secret. A different ID needs its own secret. Incomplete updates
+   leave the previous registration in place. Saving the app only prepares
+   sign-in. Press **Keeper 연결**, verify the workspace, account and consent
+   screen, then authorize.
 5. On the next turn check `keeper_identity_link(provider="slack")`.
    `catalog.status` distinguishes disabled, empty, unreadable and filtered
    catalogs. For `offered`, `catalog.read_tools` contains profile-selected

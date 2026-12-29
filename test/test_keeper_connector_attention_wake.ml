@@ -378,11 +378,19 @@ let test_an_observed_post_names_its_writer () =
     ; metadata = [ Masc.Slack_message_admission.key, admission ]
     }
   in
-  check (list string) "a Slack post"
-    (named
-       (Masc.Outside_text_writer.slack_writer ~team_id:(Some "T456") ~user_id:(Some "user-1")
-          ~bot_id:None))
-    (kinds (slack_item {|{"app_team_id":"T123","sender_team_id":"T456","registration":null}|}));
+  let item = slack_item {|{"app_team_id":"T123","sender_team_id":"T456","registration":null}|} in
+  let sender = named (Masc.Outside_text_writer.slack_writer
+    ~team_id:(Some "T456") ~user_id:(Some "user-1") ~bot_id:None) in
+  let with_secondary value =
+    { item with metadata = (Masc.Slack_message_admission.secondary_content_key, value) :: item.metadata }
+  in
+  let mixed = sender @ named Outside_text_laws.Unknown_writer in
+  check (list string) "Slack post without secondary content" sender
+    (kinds (with_secondary "false"));
+  check (list string) "Slack post with secondary content" mixed
+    (kinds (with_secondary "true"));
+  check (list string) "Slack post without saved secondary content metadata" mixed
+    (kinds item);
   let unknown =
     named (Masc.Outside_text_writer.slack_writer ~team_id:None ~user_id:None ~bot_id:None)
   in

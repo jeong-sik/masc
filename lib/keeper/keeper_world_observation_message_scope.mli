@@ -25,7 +25,7 @@ type pending_kind =
 
 type pending_message = {
   message_id : string;
-  writer : Outside_text_writer.identity;
+  writers : Outside_text_writer.identity list;
       (** Who wrote the row ({!Keeper_surface_read.user_line_writer}). *)
   sent_by : Keeper_identity.Keeper_id.t option;
       (** The Keeper that sent it ({!Keeper_surface_read.sending_keeper}). *)
@@ -64,7 +64,7 @@ type assistant_line =
           line's speaker column is ["operator"]. *)
 
 type direct_line_role =
-  | User of Outside_text_writer.identity
+  | User of Outside_text_writer.identity list
       (** Who wrote the line ({!Keeper_surface_read.user_line_writer}). *)
   | Assistant of assistant_line
   | Tool_call

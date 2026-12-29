@@ -40,6 +40,14 @@ let user_line_writer (m : Store.chat_message) =
        (Some _ | None) -> Outside_text_laws.Unknown_writer)
 ;;
 
+let user_line_writers (m : Store.chat_message) =
+  let writer = user_line_writer m in
+  match m.surface, writer with
+  | Some (Surface_ref.Slack _), Outside_text_laws.Slack_account _ ->
+    writer :: Slack_message_admission.secondary_writers m.slack_secondary_content
+  | _ -> [ writer ]
+;;
+
 let sending_keeper (m : Store.chat_message) =
   match m.speaker with
   | Some { speaker_authority = Store.Keeper; speaker_id = Some id; speaker_name = (_ : string option) } ->
@@ -58,7 +66,9 @@ let row_writer ~facts ~principal (m : Store.chat_message) =
   | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure | Store.Role.Tool ->
     None
   | Store.Role.User ->
-    let identity = user_line_writer m in
+    let identity = match user_line_writers m with
+      | [ writer ] -> writer
+      | _ -> Outside_text_laws.Unknown_writer in
     Some (Outside_text_writer.writer facts principal identity)
 ;;
 
@@ -269,13 +279,13 @@ let lane_rows ~surface (page : Store.history_page) =
 (* A line other than a user's keeps no record of the session that wrote it:
    the Keeper's own lines, tool lines and host lines (§3.5). *)
 let lane_writers ~surface page =
-  List.map
+  List.concat_map
     (fun (m : Store.chat_message) ->
       match m.role with
-      | Store.Role.User -> user_line_writer m
+      | Store.Role.User -> user_line_writers m
       | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure
       | Store.Role.Tool ->
-        Outside_text_laws.Unknown_writer)
+        [ Outside_text_laws.Unknown_writer ])
     (lane_rows ~surface:(String.trim surface) page)
 ;;
 

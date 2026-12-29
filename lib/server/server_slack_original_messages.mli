@@ -59,8 +59,13 @@ val record_external_attention :
 
 val recorded_message_context :
   base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->
-  Masc.Keeper_external_attention.named_mention list * bool
-(** Saved mentioned accounts and whether the message included secondary content. *)
+  (Masc.Keeper_external_attention.named_mention list * bool option,
+   Masc.Keeper_external_attention.read_error) result
+(** Saved mentioned accounts and the secondary content flag, if recorded. *)
+
+val recorded_secondary_content :
+  base_path:string -> keeper_name:string -> surface:Surface_ref.t ->
+  external_message_id:string option -> bool option
 
 val record_reaction_attention :
   app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->

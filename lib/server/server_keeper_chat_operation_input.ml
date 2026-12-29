@@ -296,8 +296,10 @@ let slack_mention_lines ~base_path ~keeper_name (source : Keeper_chat_operation_
      | None -> []
      | Some message_id ->
        let mentions, has_secondary_content =
-         Server_slack_original_messages.recorded_message_context ~base_path ~keeper_name ~channel_id
-           ~ts:message_id
+         match Server_slack_original_messages.recorded_message_context
+                 ~base_path ~keeper_name ~channel_id ~ts:message_id with
+         | Ok context -> context
+         | Error _ -> [], None
        in
        let mentioned =
          mentions |> List.map (fun ({ user_id; name } : Keeper_external_attention.named_mention) ->
@@ -308,10 +310,10 @@ let slack_mention_lines ~base_path ~keeper_name (source : Keeper_chat_operation_
        in
        Server_discord_turn_context.message_lines ~message_id
          { Server_discord_turn_context.reply = Not_a_reply; mentioned }
-       @ if has_secondary_content then
-           [Keeper_input_entry.Written_by (Outside_text_laws.Unknown_writer,
-              "> Secondary Slack attachment text has an unknown writer.")]
-         else [])
+       @ List.map
+           (fun writer -> Keeper_input_entry.Written_by (writer,
+               "> Secondary Slack attachment provenance is unverified."))
+           (Slack_message_admission.secondary_writers has_secondary_content))
   | Surface_ref.Dashboard _
   | Surface_ref.Discord _
   | Surface_ref.Webhook _
@@ -601,6 +603,9 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
           ?workspace_id:source.workspace_id
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
+          ?slack_secondary_content:(Server_slack_original_messages.recorded_secondary_content
+            ~base_path:base_dir ~keeper_name ~surface:source.surface
+            ~external_message_id:source.external_message_id)
           ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
           ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)
           ~extra_mentions:source.extra_mentions ()

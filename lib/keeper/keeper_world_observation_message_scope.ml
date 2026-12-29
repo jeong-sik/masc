@@ -36,7 +36,7 @@ type pending_kind =
 
 type pending_message =
   { message_id : string
-  ; writer : Outside_text_writer.identity
+  ; writers : Outside_text_writer.identity list
   ; sent_by : Keeper_identity.Keeper_id.t option
   ; speaker : string
   ; content : string
@@ -80,12 +80,12 @@ type assistant_line =
   | Operator_reply of Outside_text_writer.identity
 
 type direct_line_role =
-  | User of Outside_text_writer.identity
+  | User of Outside_text_writer.identity list
   | Assistant of assistant_line
   | Tool_call
 
 let direct_line_role_to_label = function
-  | User (_ : Outside_text_writer.identity) -> "user"
+  | User (_ : Outside_text_writer.identity list) -> "user"
   | Assistant (Own_line | Operator_reply _) -> "assistant"
   | Tool_call -> "tool_call"
 
@@ -200,7 +200,7 @@ let recent_direct_line ?current_input (m : Keeper_chat_store.chat_message) =
       match m.role with
       | Keeper_chat_store.Role.User ->
         Some
-          { role = User (Keeper_surface_read.user_line_writer m)
+          { role = User (Keeper_surface_read.user_line_writers m)
           ; speaker_label = Some (speaker_display m)
           ; content
           }
@@ -284,7 +284,7 @@ let writers lines =
   List.concat_map
     (fun (line : recent_direct_line) ->
       match line.role with
-      | User writer -> Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
+      | User writers -> Outside_text_laws.entry_writers (Outside_text_laws.Embedded writers)
       | Assistant (Operator_reply writer) ->
         Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
       | Assistant Own_line | Tool_call -> [])
@@ -502,7 +502,7 @@ let owed_with_earlier ~target_ids owed (row : Keeper_chat_store.chat_message) =
      | Some kind when not (was_answered owed row) ->
        let message =
          { message_id = row.id
-         ; writer = Keeper_surface_read.user_line_writer row
+         ; writers = Keeper_surface_read.user_line_writers row
          ; sent_by = Keeper_surface_read.sending_keeper row
          ; speaker = speaker_display row
          ; content = row.content
@@ -601,7 +601,7 @@ let look_over ?ack_id ~targets ~fleet_limit messages =
    owed, and the record it began has forgotten who wrote it. *)
 let pending_writers messages =
   Outside_text_laws.entry_writers
-    (Outside_text_laws.Embedded (List.map (fun message -> message.writer) messages))
+    (Outside_text_laws.Embedded (List.concat_map (fun message -> message.writers) messages))
 ;;
 
 let pending_messages_of_messages ?ack_id ~targets messages =

@@ -499,6 +499,7 @@ let append_user_message_once
       ?external_message_id
       ?workspace_id
       ?sender_workspace_id
+      ?slack_secondary_content
       ?dashboard_sender
       ?speaker
       ?(mention_policy = Parse_mentions)
@@ -547,6 +548,7 @@ let append_user_message_once
         ?external_message_id
         ?workspace_id
         ?sender_workspace_id
+        ?slack_secondary_content
         ?dashboard_sender
         ?speaker
         ~mentions:(match disposition, mention_policy with

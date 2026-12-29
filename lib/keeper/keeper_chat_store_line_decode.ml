@@ -297,6 +297,10 @@ let decode_row ~drop fields =
       ; external_message_id = Fields.nonblank "external_message_id" row
       ; workspace_id = Fields.nonblank "workspace_id" row
       ; sender_workspace_id = Fields.nonblank "sender_workspace_id" row
+      ; slack_secondary_content =
+          (match Fields.json "slack_secondary_content" row with
+           | Some (`Bool present) -> Some present
+           | _ -> None)
       ; dashboard_sender = Option.join (Result.to_option dashboard_sender)
       ; speaker = Option.join (Result.to_option speaker)
       ; audio

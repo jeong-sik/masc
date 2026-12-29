@@ -165,6 +165,7 @@ val append_user_message_once :
   ?external_message_id:string ->
   ?workspace_id:string ->
   ?sender_workspace_id:string ->
+  ?slack_secondary_content:bool ->
   ?dashboard_sender:Authz_types.User_id.t ->
   ?speaker:speaker ->
   ?mention_policy:mention_policy ->

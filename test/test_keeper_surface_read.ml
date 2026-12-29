@@ -49,6 +49,7 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     external_message_id = None;
     workspace_id = None;
     sender_workspace_id = None;
+    slack_secondary_content = None;
     dashboard_sender = None;
     speaker;
     audio = None;
@@ -928,6 +929,7 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
           (Masc.Surface_ref.Slack
              { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts = None })
     ; sender_workspace_id = Some "T1"
+    ; slack_secondary_content = Some false
     }
   in
   let reply_line =
@@ -958,7 +960,19 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
     ; shown L.Unknown_writer
     ; shown L.Unknown_writer
     ]
-    (List.map shown (MS.writers lines))
+    (List.map shown (MS.writers lines));
+  let slack_writers row =
+    MS.recent_direct_conversation_of_messages [ row ] |> MS.writers |> List.map shown
+  in
+  let sender = shown (L.Slack_account (Some "T1", "U1")) in
+  check (list string) "Slack attachment has an unknown writer"
+    [ sender; shown L.Unknown_writer ]
+    (slack_writers { slack_line with slack_secondary_content = Some true });
+  check (list string) "old Slack row has unverified attachment provenance"
+    [ sender; shown L.Unknown_writer ]
+    (slack_writers { slack_line with slack_secondary_content = None });
+  check (list string) "Slack row with no attachment names only its sender"
+    [ sender ] (slack_writers { slack_line with slack_secondary_content = Some false })
 
 (* mode = "messages" on Slack: a channel's page has the fields of a
    thread's but names no thread, and keeps Slack's newest-first order. *)

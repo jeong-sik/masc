@@ -179,6 +179,9 @@ let append_user_row turn ~user_row_origin ~continuation_channel =
         ?workspace_id:submission.workspace_id
         ?sender_workspace_id:
           (Keeper_continuation_channel.slack_sender_team_id continuation_channel)
+        ?slack_secondary_content:(Server_slack_original_messages.recorded_secondary_content
+          ~base_path:turn.base_path ~keeper_name:payload.name ~surface:submission.surface
+          ~external_message_id:submission.external_message_id)
         ?dashboard_sender:submission.dashboard_sender
         ?passive_quote:submission.passive_quote
         ~mention_policy:(Keeper_chat_operation_payload.mention_policy submission.surface)

@@ -121,7 +121,7 @@ let test_an_older_markdown_revision_is_exported () =
     let update =
       `Assoc
         [ "id", `String id; "expected_revision", `Int 1; "title", `String "12월 보고"
-        ; "summary", `String ""; "format", `String "markdown"; "content", `String "# 고친 글" ]
+        ; "summary", `String "요약"; "format", `String "markdown"; "content", `String "# 고친 글" ]
     in
     (match A.request_of_json update with
      | Error message -> Alcotest.fail message

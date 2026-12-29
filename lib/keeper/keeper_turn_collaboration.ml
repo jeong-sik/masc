@@ -15,6 +15,10 @@ type execution = {
   opened_at : float;
   closed_at : float;
 }
+type reply_address = {
+  caller : string;
+  delivery_key : Keeper_chat_delivery_identity.delivery_key;
+}
 type branch = {
   relation : relation;
   peer : string;
@@ -25,6 +29,7 @@ type branch = {
   settled_at : float option;
   execution : execution option;
   returns : execution list;
+  reply_address : reply_address option;
 }
 type t = { branches : branch list; partial : bool }
 
@@ -191,7 +196,15 @@ let read ~config ~reads_keeper ~keeper_name ~turn_ref =
         | Dispatched -> Option.value ~default:[] (Key.find_opt key returns)
         | Received -> []
       in
-      { relation; peer; operation_ref = Agent_core_sha256.hex raw; state;
+      let reply_address =
+        match relation, state with
+        | Dispatched, Succeeded ->
+            let* op = operation in
+            let* delivery_key = Keeper_delegate_own_operation.reply_delivery_key op in
+            Some { caller = keeper_name; delivery_key }
+        | Received, _ | Dispatched, (Queued | Running | Failed | Cancelled | Unknown) -> None
+      in
+      { relation; peer; operation_ref = Agent_core_sha256.hex raw; state; reply_address;
         created_at = Option.map (fun (op : Operation.t) -> op.created_at) operation;
         started_at; settled_at; execution = None; returns }, reference
     in
@@ -219,3 +232,29 @@ let read ~config ~reads_keeper ~keeper_name ~turn_ref =
     in
     let partial, branches = List.fold_left_map resolve (incomplete || cut) requests in
     Some { branches; partial }
+
+type reply = Text of string | Missing | Ambiguous | Unreadable
+
+(* Resolve only an address issued by [read] for this caller. A peer's
+   turn can include other messages, even other terminal replies. *)
+let reply ~config ~reads_keeper view ~peer ~operation_ref ~execution_turn_ref =
+  let open Option.Syntax in
+  let* branch =
+    List.find_opt (fun b ->
+        b.relation = Dispatched && String.equal b.peer peer
+        && String.equal b.operation_ref operation_ref) view.branches
+  in
+  let* { caller; delivery_key } = branch.reply_address in
+  let* execution = branch.execution in
+  if not (String.equal (Ids.Turn_ref.to_string execution.turn_ref) execution_turn_ref
+          && readable reads_keeper caller && readable reads_keeper peer) then None
+  else
+    match Keeper_chat_store.load_turn_replies_result ~base_dir:config.Workspace.base_path
+            ~keeper_name:peer ~turn_ref:execution.turn_ref with
+    | Error _ -> Some Unreadable
+    | Ok messages ->
+      match Keeper_delegate_own_operation.terminal_replies ~delivery_key messages with
+      | [reply] when String.trim reply.content <> "" -> Some (Text reply.content)
+      | [] | [_] -> Some Missing
+      | _ :: _ :: _ -> Some Ambiguous
+;;

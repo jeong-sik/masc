@@ -53,6 +53,7 @@ import { useChatHistory, type ChatReadProblem } from './keeper-chat-history'
 import { useChatLive, useChatRefresh } from './keeper-chat-live'
 import { LiveTurnCard, useLiveTurn } from './keeper-chat-live-turn'
 import { KeeperChatMessage } from './keeper-chat-message'
+import { delegationAnchors } from './keeper-chat-delegations'
 import { useChatMessages } from './keeper-chat-messages'
 import { chatLandmark } from './chat-landmarks'
 import { useChatLandmark, type ChatMark } from './use-chat-landmark'
@@ -350,6 +351,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     [transcript],
   )
   const shown = useMemo(() => shownTranscript(parsed, prefs), [parsed, prefs])
+  const delegations = useMemo(() => delegationAnchors(entries, shown.visible, canReadPrivate),
+    [entries, shown.visible, canReadPrivate])
 
   const connectors = useMemo(
     () => (prefs.tools === 'hidden'
@@ -449,6 +452,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
           names=${names}
           cards=${cards}
           cacheHit=${msg.role === 'assistant' && msg.turnRef ? cacheHits.get(msg.turnRef) ?? null : null}
+          delegation=${msg.turnRef && delegations.has(msg.id)
+            ? { keeper: keeperName, turn: msg.turnRef, epoch, openTurn: panel.openCompanionForTurn }
+            : undefined}
           panel=${panel}
           discord=${discord}
           turn=${turn}

@@ -36,3 +36,14 @@ val find
 (** The wire [error_kind] of a refusal; [None] when nothing of the caller's
     begins with the given id. *)
 val error_kind : Keeper_chat_operation_store.id_prefix_match -> string option
+
+(** The execution writes the terminal reply, including when several
+    submissions are members of that execution. *)
+val reply_delivery_key :
+  Keeper_chat_operation.t -> Keeper_chat_delivery_identity.delivery_key option
+
+(** Only terminal assistant messages for this delivery in an exact turn. *)
+val terminal_replies :
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  Keeper_chat_store.chat_message list ->
+  Keeper_chat_store.chat_message list

@@ -54,3 +54,48 @@ let error_kind = function
   | One_counted_operation _ -> Some "operation_id_begins_one_of_yours"
   | Several_counted_operations -> Some "operation_id_begins_several_of_yours"
 ;;
+
+let reply_delivery_key (operation : Keeper_chat_operation.t) =
+  let id =
+    match operation.batch_membership with
+    | Some membership -> membership.execution_id
+    | None -> operation.operation_id
+  in
+  Keeper_chat_delivery_identity.Request_id.of_string
+    (Keeper_chat_operation.Operation_id.to_string id)
+  |> Result.to_option
+  |> Option.map (fun id -> Keeper_chat_delivery_identity.Operation id)
+;;
+
+let terminal_replies ~delivery_key messages =
+  List.filter_map
+    (fun (message : Keeper_chat_store.chat_message) ->
+      match message.role, message.delivery_provenance with
+      | Keeper_chat_store.Role.Assistant,
+        Some { Keeper_chat_delivery_identity.transcript_slot =
+                 Keeper_chat_delivery_identity.Terminal_result; delivery_key = observed_key }
+        when Keeper_chat_delivery_identity.delivery_key_equal delivery_key observed_key ->
+        Some message
+      | ( Keeper_chat_store.Role.User
+        | Keeper_chat_store.Role.System
+        | Keeper_chat_store.Role.Request_failure
+        | Keeper_chat_store.Role.Tool ), _ -> None
+      | Keeper_chat_store.Role.Assistant,
+        ( None
+        | Some
+            { Keeper_chat_delivery_identity.transcript_slot =
+                ( Keeper_chat_delivery_identity.Accepted_user
+                | Keeper_chat_delivery_identity.Tool_call _
+                | Keeper_chat_delivery_identity.Tool_delivery _
+                | Keeper_chat_delivery_identity.Terminal_result
+                | Keeper_chat_delivery_identity.Settled_failure
+                | Keeper_chat_delivery_identity.Approval_request
+                | Keeper_chat_delivery_identity.Approval_resolution
+                | Keeper_chat_delivery_identity.Approval_replay
+                | Keeper_chat_delivery_identity.Approval_replay_correction
+                | Keeper_chat_delivery_identity.Approval_continuation
+                | Keeper_chat_delivery_identity.Autonomous_input_binding _ )
+            ; _
+            } ) -> None)
+    messages
+;;

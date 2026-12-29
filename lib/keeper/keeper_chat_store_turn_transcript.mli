@@ -42,6 +42,15 @@ val turn_transcript_to_json :
   turn_transcript ->
   Yojson.Safe.t
 
+val load_turn_replies_result :
+  base_dir:string ->
+  keeper_name:string ->
+  turn_ref:Ids.Turn_ref.t ->
+  (chat_message list, Keeper_chat_history_page.error) result
+(** Redacted assistant rows of the exact turn, in one pass. A unique,
+    canonical reference to another turn excludes a row before its content
+    is decoded. Ambiguous row identities and unreadable input still fail. *)
+
 val load_turn_transcript_result :
   base_dir:string ->
   keeper_name:string ->

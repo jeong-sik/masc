@@ -1147,40 +1147,13 @@ let completed_delegate_reply ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
   | Some turn_ref ->
     let replies_of_messages messages =
       let transcript = Keeper_chat_store.transcript_of_messages messages ~turn_ref in
-      List.filter_map
-        (fun (message : Keeper_chat_store.chat_message) ->
-          match message.role, message.delivery_provenance with
-          | Keeper_chat_store.Role.Assistant,
-            Some { Keeper_chat_delivery_identity.transcript_slot =
-                     Keeper_chat_delivery_identity.Terminal_result; delivery_key = observed_key }
-            when Keeper_chat_delivery_identity.delivery_key_equal delivery_key observed_key ->
-            Some (`Assoc [ "message_id", `String message.id
-                         ; "text", `String message.content
-                         ; "blocks", (match message.blocks with
-                             | None -> `Null
-                             | Some blocks -> Keeper_chat_blocks.blocks_to_yojson blocks) ])
-          | ( Keeper_chat_store.Role.User
-            | Keeper_chat_store.Role.System
-            | Keeper_chat_store.Role.Request_failure
-            | Keeper_chat_store.Role.Tool ), _ -> None
-          | Keeper_chat_store.Role.Assistant,
-            ( None
-            | Some
-                { Keeper_chat_delivery_identity.transcript_slot =
-                    ( Keeper_chat_delivery_identity.Accepted_user
-                    | Keeper_chat_delivery_identity.Tool_call _
-                    | Keeper_chat_delivery_identity.Tool_delivery _
-                    | Keeper_chat_delivery_identity.Terminal_result
-                    | Keeper_chat_delivery_identity.Settled_failure
-                    | Keeper_chat_delivery_identity.Approval_request
-                    | Keeper_chat_delivery_identity.Approval_resolution
-                    | Keeper_chat_delivery_identity.Approval_replay
-                    | Keeper_chat_delivery_identity.Approval_replay_correction
-                    | Keeper_chat_delivery_identity.Approval_continuation
-                    | Keeper_chat_delivery_identity.Autonomous_input_binding _ )
-                ; _
-                } ) -> None)
-        transcript.assistant
+      Keeper_delegate_own_operation.terminal_replies ~delivery_key transcript.assistant
+      |> List.map (fun (message : Keeper_chat_store.chat_message) ->
+        `Assoc [ "message_id", `String message.id
+               ; "text", `String message.content
+               ; "blocks", (match message.blocks with
+                   | None -> `Null
+                   | Some blocks -> Keeper_chat_blocks.blocks_to_yojson blocks) ])
     in
     (* Check the bounded recent tail window first to avoid scanning the entire
        multi-MB chat JSONL on every delegate completion lookup; only fall back
@@ -1259,19 +1232,12 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
        let data =
          match operation.state, operation_json with
          | Keeper_owner.Chat_operation.Succeeded { outcome_ref; _ }, `Assoc fields ->
-           let execution_id =
-             match operation.batch_membership with
-             | Some membership -> membership.execution_id
-             | None -> operation.operation_id
-           in
            let reply =
-             match Keeper_chat_delivery_identity.Request_id.of_string
-               (Keeper_owner.Chat_operation.Operation_id.to_string execution_id) with
-             | Error _ ->
+             match Keeper_delegate_own_operation.reply_delivery_key operation with
+             | None ->
                `Assoc [ "status", `String "unavailable"
                       ; "reason", `String "invalid_delivery_identity" ]
-             | Ok request_id ->
-               let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
+             | Some delivery_key ->
                completed_delegate_reply ~base_dir:config.base_path
                  ~keeper_name ~delivery_key ~outcome_ref
            in

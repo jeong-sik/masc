@@ -1,0 +1,51 @@
+// What can be done in the Studio, in the words of somebody who wants to do it.
+// What the lesson teaches as well is written down there, and can be tried from here.
+import { steps } from './score-lesson.mjs'
+
+const command = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+const alt = command === '⌘' ? '⌥' : 'Alt+'
+const taught = (id, keys = '', also = '') => {
+  const { title, how } = steps.find(step => step.id === id)
+  return { id, title, how: how + also, keys }
+}
+const topics = [
+  ['음', [
+    taught('enter', '0–9 · Enter'),
+    taught('longer', '[ · ] · .', ' 「짧게」는 반으로 줄이고 「점」은 점음표로 바꿉니다.'),
+    taught('hold', 'T'),
+    { title: '높이와 자리 옮기기', keys: '↑ ↓ ← →', how: '음을 끌거나, 고른 뒤 화살표를 누르세요. ↑↓는 반음씩, ←→는 한 칸씩 움직입니다.' },
+    { title: '같은 음을 다른 줄로', keys: alt + '↑ · ' + alt + '↓', how: 'TAB에서 음 하나를 고르고 누르면, 소리는 그대로 두고 줄과 프렛만 바꿉니다.' },
+    { title: '여러 음 고르기', keys: command + 'A', how: '한 마디의 빈 곳에서 끌면 지나간 음이 골라집니다. 떨어진 음은 Shift를 누른 채 하나씩 누르세요.' },
+    { title: '피아노 롤에서 크게 보기', keys: 'Z · + · − · F', how: 'Z는 건반을, +와 −는 박자 폭을 키우고 줄입니다. 고른 음을 놓쳤으면 F를 누르세요. 그 음이 있는 곳으로 돌아갑니다.' },
+    { title: '쉼표 넣기와 지우기', keys: 'R · Delete', how: '음을 고르고 「쉼표」나 「음 지우기」를 누르세요. 뒤의 음은 움직이지 않습니다.' },
+    { ...taught('undo', command + 'Z'), id: null },
+  ]],
+  ['마디', [
+    { title: '여러 마디 고르기', how: '마디 번호를 누르세요. 번호 위에서 옆으로 끌거나, Shift를 누른 채 다른 마디를 누르면 그 사이가 모두 골라집니다.' },
+    taught('insert'),
+    { title: '마디 지우기', how: '마디를 고르고 「마디 삭제」를 누르세요. 모든 트랙에서 지워지고 뒤가 당겨집니다. 음만 비우려면 「잘라내기」를 쓰세요.' },
+    taught('paste', command + 'C · ' + command + 'V'),
+    { title: '바로 뒤에 한 번 더', keys: command + 'D', how: '마디를 고르고 「마디 복제」를 누르세요. 음을 골랐으면 「음 복제」입니다.' },
+    taught('meter'),
+    taught('sign'),
+    { title: '음까지 다른 조로', how: '마디를 고르고 「조 옮기기」에서 바꿀 조를 고르세요. 드럼을 뺀 모든 트랙의 음이 함께 움직입니다.' },
+    { title: 'Keeper에게 변주 맡기기', how: '마디를 고르고 「Keeper 변주」에서 방향과 Keeper를 고르세요. 답이 오면 들어 보고 「이 마디에 바꿔 넣기」를 누릅니다.' },
+  ]],
+  ['듣기와 연습', [
+    taught('play', 'Space'),
+    { title: '고른 마디만 되풀이', keys: 'Shift+L', how: '마디를 고르고 「선택 반복」을 누르세요. 한 마디보다 짧게는 피아노 롤의 마디 숫자 줄을 옆으로 끄세요. L로 반복을 끄고 켭니다.' },
+    { title: '천천히 연습하기', how: '「빠르기」를 낮추고 「메트로놈」을 켜세요. 「한 마디 세기」를 켜면 한 마디를 센 뒤에 시작합니다.' },
+    taught('practise'),
+  ]],
+  ['악보와 파일', [
+    { title: '불러온 원본 고치기', how: '「편집용 MIDI 사본 만들기」가 보이면 그것부터 누르세요. 사본에서 고치고 원본은 그대로 남습니다.' },
+    { title: 'Guitar Pro 악보 고치기', how: '「GP 기보 편집」을 누르세요. 그 안에서는 「명령」이나 ?로 할 일을 찾습니다.' },
+    { title: '저장하고 내보내기', how: '「저장」을 누르세요. MIDI나 소리 파일로 내보내는 메뉴는 「···」에 있습니다.' },
+  ]],
+]
+
+const entry = ({ id, title, how, keys }) => `<div><dt>${title}${keys ? ` <kbd>${keys}</kbd>` : ''}${
+  id ? ` <button type="button" data-step="${id}" aria-label="${title} 해 보기">해 보기</button>` : ''}</dt><dd>${how}</dd></div>`
+export const manual = `<details class="ms-popover ms-manual" data-el="manualMenu"><summary title="하려는 일과 단축키 찾기 (?)">사용법</summary><div>
+  <button class="ms-primary" data-el="learn" title="연습용 악보에서 음 찍기부터 스케일 연습까지 직접 해 봅니다">처음부터 따라 하며 배우기</button>
+  ${topics.map(([name, entries]) => `<section><h4>${name}</h4><dl>${entries.map(entry).join('')}</dl></section>`).join('')}</div></details>`

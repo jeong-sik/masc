@@ -463,6 +463,27 @@ it('teaches one edit at a time on the practice score, and goes on only when it h
   expect(at()).toBe(1)
 })
 
+it('opens the manual beside the score, and tries one task from it on a practice score with notes', async () => {
+  onTestFinished(() => window.localStorage.clear())
+  const { host, field, edit } = await studio([lead([]), second([])])
+  const at = () => Number(host.querySelector('[data-lesson=title]').textContent.match(/(\d+)\/\d+/)?.[1])
+  const ask = target => target.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true }))
+  ask(field('paper'))
+  expect(field('manualMenu').open).toBe(true)
+  // A question mark in a title is only a letter.
+  ask(field('title'))
+  expect(field('manualMenu').open).toBe(true)
+  host.querySelector('[data-step=hold]').click()
+  await vi.waitFor(() => expect(field('lesson').hidden).toBe(false))
+  expect(field('manualMenu').open).toBe(false)
+  expect(at()).toBe(4)
+  host.querySelector('[data-el=paper] [data-note-id] rect')
+    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  for (let presses = 0; presses < 8 && at() === 4; presses++) edit('hold').click()
+  expect(at()).toBe(5)
+})
+
 it('has something to change in a practice score that is in 3/4 and G already, and marks nothing in another song', () => {
   const bar = document.createElement('section'), root = document.createElement('div')
   root.innerHTML = '<button data-el="play"></button>'

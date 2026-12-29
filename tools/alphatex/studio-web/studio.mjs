@@ -20,7 +20,8 @@ import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingerin
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
-import { scoreLesson } from './score-lesson.mjs'
+import { scoreLesson, steps } from './score-lesson.mjs'
+import { manual } from './studio-manual.mjs'
 import { fretAt } from './score-fingering.mjs'
 import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'
 import { noteTime } from './roll-readout.mjs'
@@ -105,7 +106,6 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-library" data-el="libraryMenu"><summary>프로젝트</summary>
         <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
           <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
-          <button data-el="learn" title="연습용 악보에서 음 찍기부터 조표까지 직접 해 봅니다">따라 하며 배우기</button>
           <button data-el="midiScore" aria-haspopup="dialog" hidden>MIDI에서 악보 만들기</button>
           <button data-el="textTab" aria-haspopup="dialog" hidden>텍스트 TAB 붙여넣기</button>
           <button data-el="batch" aria-haspopup="dialog" hidden>여러 악보 변환</button>
@@ -123,6 +123,7 @@ export function mountStudio(host, bridge) {
         <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
         <button data-el="exportWave" aria-haspopup="dialog" hidden>오디오 내보내기</button>
         <button data-el="original">원본 다운로드</button></div></details>
+      ${manual}
     </header>
     <div class="ms-start" data-el="start" hidden>
       <div class="ms-start-grid" aria-hidden="true"></div>
@@ -130,7 +131,7 @@ export function mountStudio(host, bridge) {
         <h3>새 프로젝트</h3>
         <form data-el="startForm"><label>곡 이름<input data-el="startTitle" type="text" placeholder="Untitled"></label>
           <button class="ms-primary" type="submit">새 MIDI 곡</button><button data-el="startGuitar" type="submit">새 기타 악보</button></form>
-        <button data-el="startLesson" title="연습용 악보에서 음 찍기부터 조표까지 직접 해 봅니다">따라 하며 배우기</button>
+        <button data-el="startLesson" title="연습용 악보에서 음 찍기부터 스케일 연습까지 직접 해 봅니다">따라 하며 배우기</button>
         <button data-el="startImport">파일에서 열기</button>
         <button data-el="startMidiScore" aria-haspopup="dialog" hidden>MIDI에서 악보 만들기</button>
       </div>
@@ -2485,7 +2486,8 @@ export function mountStudio(host, bridge) {
   // The lesson keeps to one practice score in each browser, and does not add one to the
   // list each time. A score of the same name can be the musician's own.
   const lessonKey = 'masc.music.lesson.project'
-  async function learn() {
+  async function learn(step) {
+    ui.manualMenu.open = false
     const practice = await newSong('따라 하기 연습', true, async () => {
       const kept = window.localStorage.getItem(lessonKey)
       if (!kept) return
@@ -2494,10 +2496,14 @@ export function mountStudio(host, bridge) {
     })
     if (!practice || !active() || song !== practice) return
     window.localStorage.setItem(lessonKey, practice.id)
-    lesson.start(practice.id)
+    // A later step on its own finds what the first one would have left: two notes.
+    if (step && step !== steps[0].id && writable() && !track().notes.length) setNotes([67, 69].map((pitch, i) =>
+      newNote(track(), { tick: 2 * i * song.ppq, duration: song.ppq, pitch, velocity: 96 })))
+    lesson.start(practice.id, step)
   }
-  listen(ui.learn, learn)
-  listen(ui.startLesson, learn)
+  listen(ui.learn, () => learn())
+  listen(ui.startLesson, () => learn())
+  for (const button of ui.manualMenu.querySelectorAll('[data-step]')) listen(button, () => learn(button.dataset.step))
   ui.newForm.onsubmit = (e) => {
     e.preventDefault()
     void newSong(ui.title.value, e.submitter === ui.createGuitar)
@@ -3050,6 +3056,11 @@ export function mountStudio(host, bridge) {
       if (e.repeat) return
       if (song.kind === 'audio') waveEditor.toggle()
       else play()
+    }
+    // It opens beside the score, which keeps the keyboard.
+    if (e.key === '?' && !(e.ctrlKey || e.altKey || e.metaKey)) {
+      e.preventDefault()
+      ui.manualMenu.open = !ui.manualMenu.open
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault()

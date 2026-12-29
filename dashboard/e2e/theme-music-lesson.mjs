@@ -106,7 +106,17 @@ export async function checkLesson(page, app, directory) {
   const held = await note(0).boundingBox()
   assert(Math.abs(held.y - pressed.y) < 2, JSON.stringify({ pressed, held }))
   await app.screenshot({ path: join(directory, 'phone-music-note-picked.png'), animations: 'disabled' })
+  await lesson('close').click()
+  await el('lesson').waitFor({ state: 'hidden' })
+  // The manual fits the screen of a phone, and one task of it can be tried.
+  await el('manualMenu').locator('summary').click()
+  const sheet = await el('manualMenu').locator(':scope > div').boundingBox()
+  assert(sheet.x >= 0 && sheet.x + sheet.width <= 390 && sheet.y + sheet.height <= 844, JSON.stringify(sheet))
+  await app.screenshot({ path: join(directory, 'phone-music-manual.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 1440, height: 900 })
+  await shot('manual')
+  await app.locator('[data-step=hold]').click()
+  await reach(4)
   await lesson('close').click()
   await el('lesson').waitFor({ state: 'hidden' })
 }

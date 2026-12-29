@@ -67,6 +67,8 @@ let microvm_guest_local_unavailable_reason =
   "microvm_guest_local_ownership_unverified: the work volume may be shared across workspaces; guest_local is unavailable"
 ;;
 
+type dispatch_purpose = Keeper_command | File_attribution
+
 (* ── What the lane last did ─────────────────────────────────────────────
    Each arm below is one return branch of [runner]: the class is decided
    where the branch is, never read back out of the message text. The record
@@ -1388,12 +1390,16 @@ let lane_standing_of_dispatch ~endpoint = function
      | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
 ;;
 
-(* No Keeper owns a check run, so nothing keeps its dispatch. *)
-let record_dispatch_for : type lane. lane remote -> dispatch_record -> unit =
-  fun t record ->
+(* Attribution can run after another command has already finished. Never
+   restore a saved record: a different turn may have used the lane since. *)
+let record_dispatch_for : type lane.
+    ?purpose:dispatch_purpose -> lane remote -> dispatch_record -> unit =
+  fun ?(purpose = Keeper_command) t record ->
   (match t.principal with
    | Keeper_principal keeper ->
-     record_dispatch t.shared ~keeper_name:keeper.keeper_name record
+     (match purpose with
+      | Keeper_command -> record_dispatch t.shared ~keeper_name:keeper.keeper_name record
+      | File_attribution -> ())
    | Check_principal -> ());
   set_lane_standing_for t (lane_standing_of_dispatch ~endpoint:t.name record)
 ;;
@@ -2274,7 +2280,8 @@ let with_output_files capture_dir run =
           outcome))
 ;;
 
-let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Effect)
+let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
+      ?(mode = Exec_ssh_protocol.Effect)
       ?capture_dir ?on_receipt ?deadline ~request_root ~timeout_sec t =
   (* A real remote exit/signal is [Ran]; a transport that failed before or
      instead of producing one is [Transport_failed]. Every arm below that
@@ -2411,7 +2418,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         transport_failed ~failure:Not_sent (transport_error t detail)
       | Start (Error (reason, detail), _) ->
         unavailable reason;
-        record_dispatch_for t
+        record_dispatch_for ~purpose t
           (Dispatch_failed { at = Unix.gettimeofday (); failure = Not_sent; detail });
         transport_failed ~failure:Not_sent detail
       | Start (Ok (v, answer, send), timeout_sec) ->
@@ -2505,7 +2512,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            (* No byte of the request was written, so it cannot have run. *)
            let not_sent ?prefix_stderr detail =
              let error = transport_error t detail in
-             record_dispatch_for t
+             record_dispatch_for ~purpose t
                (Dispatch_failed
                   { at = Unix.gettimeofday (); failure = Not_sent; detail = error });
              transport_failed ?prefix_stderr ~failure:Not_sent error
@@ -2546,7 +2553,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            let settle record triple =
              Option.iter (fun value -> observation := value)
                (completed_execution_observation record control_tail);
-             record_dispatch_for t record;
+             record_dispatch_for ~purpose t record;
              triple
            in
            let failed failure detail =
@@ -2628,8 +2635,8 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
               | false, Wire_exit_chunk code -> by_trailer (Unix.WEXITED code))))))
 ;;
 
-let runner ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline ~timeout_sec t =
-  runner_for_root ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline
+let runner ?purpose ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline ~timeout_sec t =
+  runner_for_root ?purpose ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline
     ~request_root:(workspace_root t) ~timeout_sec t
 ;;
 

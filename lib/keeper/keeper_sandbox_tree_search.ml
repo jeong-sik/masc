@@ -397,10 +397,11 @@ let search_with ~(run : run) ~root ~dir ~pattern ~ignore_case ~max_matches ~max_
       Ok { checkout; result; files })
 ;;
 
-let lane_run ~config ~meta ~timeout_sec : run =
+let lane_run ~purpose ~config ~meta ~timeout_sec : run =
   fun argv ->
   match
     Keeper_sandbox_read_backend.run_command_bytes
+      ~purpose
       ~ok_exit_codes:(0 :: List.map exit_of_refusal refusals)
       ~config
       ~meta
@@ -420,7 +421,8 @@ let confined ~config ~meta ~host_path =
 
 let files ~config ~(meta : Keeper_meta_contract.keeper_meta) ~host_path ~max_bytes ~timeout_sec () =
   let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
-  files_with ~run:(lane_run ~config ~meta ~timeout_sec) ~root ~dir:path ~max_bytes
+  files_with ~run:(lane_run ~purpose:Keeper_command ~config ~meta ~timeout_sec)
+    ~root ~dir:path ~max_bytes
 ;;
 
 let search
@@ -436,7 +438,7 @@ let search
   =
   let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
   search_with
-    ~run:(lane_run ~config ~meta ~timeout_sec)
+    ~run:(lane_run ~purpose:Keeper_command ~config ~meta ~timeout_sec)
     ~root
     ~dir:path
     ~pattern
@@ -513,6 +515,7 @@ let git_with ~(run : run) ~root ~dir ~pathspec ~max_bytes args =
 ;;
 
 let git
+      ?(purpose = Keeper_sandbox_remote.Keeper_command)
       ~config
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~host_path
@@ -522,7 +525,7 @@ let git
       args
   =
   let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
-  git_with ~run:(lane_run ~config ~meta ~timeout_sec) ~root ~dir:path ~pathspec ~max_bytes args
+  git_with ~run:(lane_run ~purpose ~config ~meta ~timeout_sec) ~root ~dir:path ~pathspec ~max_bytes args
 ;;
 
 module For_testing = struct

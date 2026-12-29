@@ -173,8 +173,10 @@ val git_argv :
 
 (** Ask Git in the checkout owning [host_path], a directory under the
     Keeper's playground. Output that reaches [max_bytes] fails: a cut log or
-    diff reads as a complete one. *)
+    diff reads as a complete one. Only the automatic lookup after a tool
+    result uses [File_attribution]. Ordinary Git calls are Keeper commands. *)
 val git :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   host_path:string ->

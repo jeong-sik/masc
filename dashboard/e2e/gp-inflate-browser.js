@@ -11,16 +11,28 @@
       api = new WebAssembly.Instance(new WebAssembly.Module(input), {}).exports
       measurements.init = performance.now() - begin
     }
-    if (size >= 0xffffff) throw Error('This experiment only uses small entries')
-    const a = api.malloc(src.length), b = api.malloc(size + 1)
+    const block = 65536
+    const a = api.malloc(src.length), b = api.malloc(block)
     const stream = api.inflate_new()
     try {
       if (!a || !b || !stream || api.inflate_init_raw(stream) !== 0) throw Error('zlib allocation failed')
       new Uint8Array(api.memory.buffer, a, src.length).set(src)
-      const result = api.inflate_process(stream, a, src.length, b, size + 1, 4)
-      if ((result >>> 24) !== 1 || (result & 0xffffff) !== size || api.inflate_last_consumed(stream) !== src.length)
-        throw Error('Unexpected inflate result ' + result + ' for ' + src.length + ' → ' + size)
-      return new Uint8Array(api.memory.buffer, b, size).slice()
+      const bytes = new Uint8Array(size), blockData = new Uint8Array(api.memory.buffer, b, block)
+      let offset = 0, filled = 0
+      for (;;) {
+        const remaining = src.length - offset
+        const result = api.inflate_process(stream, a + offset, remaining, b, block, remaining ? 0 : 4)
+        const code = result >> 24, count = result & 0xffffff
+        const consumed = api.inflate_last_consumed(stream)
+        if (code < 0 || consumed > remaining || count > block) throw Error('zlib ' + code)
+        bytes.set(blockData.subarray(0, count), filled)
+        offset += consumed
+        filled += count
+        if (code === 1) break
+        if (!consumed && !count) throw Error('Incomplete stream')
+      }
+      if (filled !== size || offset !== src.length) throw Error('Incomplete entry')
+      return bytes
     } finally {
       api.inflate_end(stream)
       api.free(a)
@@ -51,9 +63,9 @@
       let decoded
       if (mode === 'current') decoded = original.call(this, size, limit)
       else {
-        const part = stream.getBuffer().subarray(file.offset, file.offset + file.packed)
+        const part = new Uint8Array(file.packed)
+        if (stream.read(part, 0, part.length) !== part.length) throw Error('Incomplete input')
         decoded = mode === 'wasm' ? wasm(part, size) : globalThis.__inflateSync(part, { out: new Uint8Array(size) })
-        stream.skip(file.packed)
       }
       measurements.inflate += performance.now() - begin
       outputs.push(decoded)

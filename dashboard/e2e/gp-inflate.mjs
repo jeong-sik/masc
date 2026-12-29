@@ -84,7 +84,9 @@ export async function openAndRead(page, app, trial) {
   })
   try {
     await launch.click()
-    await page.waitForFunction(t => Number.isFinite(t.next) || !!document.querySelector('[data-el=error]:not([hidden])')?.innerText, timing)
+    await page.waitForFunction(t => Number.isFinite(t.next) ||
+      (!!document.querySelector('.ms-track-row') && !document.querySelector('[data-el=document][aria-busy=true]') &&
+       !document.querySelector('[data-el=score] svg path') && !!document.querySelector('.music-studio [data-el=message]')?.innerText), timing)
     const details = await timing.jsonValue()
     assert(Number.isFinite(details.next), await app.innerText().then(s => s.slice(0, 500)))
     const { measurements, hashes } = await page.evaluate(() => window.__resultsGP())

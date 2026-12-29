@@ -1,4 +1,6 @@
-(** Read one file on one specific live Slack or Discord message. *)
+(** Read one file on one specific live Slack or Discord message.
+    [video_poster=true] explicitly requests the video's first frame.
+    This option never expands access to an upload. *)
 val with_slack_file_details :
   inspect:(unit -> (Keeper_slack_inbound_files.inspection,
                     Keeper_slack_inbound_files.inspection_error) result) ->

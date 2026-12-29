@@ -26,7 +26,7 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 - 파일은 첨부 자료로 확인한다. 캡션만 남은 경우 원본을 보거나 들었다고 말하지 않는다.
 - 개별 채널을 다른 Keeper가 담당하면 서버 전체 연결로 그 채널을 읽을 수 없다. 스레드의 직접 지정, 부모 채널, 서버 순으로 담당을 확인한다. 조회 중 담당이 바뀌면 새 권한을 확인한다.
 - “위 파일 봐 줘”처럼 앞선 업로드를 가리키면 `keeper_surface_read`의 `mode="messages"`로 해당 채널이나 스레드를 조회한다. `author.id`, 글의 `id`, `attachments[].id`를 대조한다. 로컬 수신 이력의 `external_message_id`가 원문 ID이고, 더 전의 원문은 `discord_before`로 찾는다.
-- 예를 들어 `{"surface":"discord","mode":"file","channel_id":"123","message_id":"456","file_id":"789"}`의 ID를 실제 조회값으로 바꿔 한 파일씩 읽는다. `reading.status`가 `read`면 `reading.text`, `image`면 그림을 확인한다. 영상은 `reference_only`다. 현재 Discord 요청자와 채널이 모두 원문과 일치해야 내용을 읽을 수 있다. 다른 대화에서 조회하면 `metadata_only`로 표시된다. `pending`이면 기존 승인 상태를 확인하고 `unavailable`이면 이유를 안내한다.
+- 예를 들어 `{"surface":"discord","mode":"file","channel_id":"123","message_id":"456","file_id":"789"}`의 ID를 실제 조회값으로 바꿔 한 파일씩 읽는다. `reading.status`가 `read`면 `reading.text`, `image`면 그림을 확인한다. 영상은 기본적으로 `reference_only`다. 첫 장면을 확인하려면 같은 요청에 `"video_poster": true`를 넣는다. `poster`로 받은 그림은 첫 프레임 한 장이므로 동작이나 소리를 추정하지 않는다. 현재 Discord 요청자와 채널이 모두 원문과 일치해야 내용을 읽을 수 있다. 다른 대화에서 조회하면 `metadata_only`로 표시된다. `pending`이면 기존 승인 상태를 확인하고 `unavailable`이면 이유를 안내한다.
 - `[file]`은 업로드 설명이다. `[Discord file … unavailable]`은 그 파일을 읽지 못했다는 뜻이다. 같은 바이트라는 안내가 있으면 실제로 들어온 사본을 확인한다. 원본이 없으면 요청과 파일을 같은 메시지에 넣어 Keeper를 멘션해 달라고 한다. 스포일러로 가린 파일을 다른 조회로 열거나 이름을 추측하지 않는다. Discord의 메시지 ID와 파일 ID는 MASC의 `attachment_ids`에 넣을 수 없다.
 
 ## 리치 게시물 구성하기

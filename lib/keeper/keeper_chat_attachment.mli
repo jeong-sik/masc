@@ -19,6 +19,15 @@ val stored_sha256 : Keeper_chat_types.attachment -> Agent_core_sha256.t option
 val read_diagnostic : Attachment_store.get_error -> string
 (** Operator diagnosis without bytes quoted by a sidecar decoder. *)
 
+val verified_meta :
+  store:Attachment_store.t ->
+  keeper:string ->
+  sha256:Agent_core_sha256.t ->
+  Keeper_chat_types.attachment ->
+  (Attachment_store.meta, string) result
+(** Check read access, media kind, MIME type and size before using the
+    stored file or producing a derivative of that same file. *)
+
 val restore :
   store:Attachment_store.t ->
   keeper:string ->

@@ -580,7 +580,8 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
           | L.Unknown_writer -> Masc.Outside_text_writer.Standing L.Unknown
           | _ -> Masc.Outside_text_writer.Standing L.Guest
         in
-        Masc.Keeper_surface_file_content.respond ~source:(Slack {sender}) ~base_path:"." ~keeper_name:"fixture"
+        Masc.Keeper_surface_file_content.respond ~presentation:As_uploaded
+          ~source:(Slack {sender}) ~base_path:"." ~keeper_name:"fixture"
           ~observe:(fun _ -> fail "metadata should not start a reader")
           ~resolve:(fun ~kind:_ ~media_type:_ -> fail "metadata should not resolve a reader")
           ~standing ~bound:(fun () -> true) ~identity ~coordinates:[]

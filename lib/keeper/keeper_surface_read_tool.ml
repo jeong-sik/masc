@@ -33,6 +33,9 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~continuation
      | Error message -> Keeper_surface_call.discord_tool_error ~code:Tool_args.Validation_error message
      | Ok Message_file ->
        Keeper_surface_file_read.handle ~config ~meta ~continuation_channel ~principal ~args
+     | Ok _ when Option.is_some (Json_util.assoc_member_opt "video_poster" args) ->
+       Keeper_surface_call.discord_tool_error ~code:Tool_args.Validation_error
+         "video_poster is available only in mode='file'"
      | Ok Emojis when asks_slack args -> Keeper_surface_slack_read.handle_slack_emoji_read ~meta ~continuation_channel ~args
      | Ok Messages when asks_slack args ->
        Keeper_surface_slack_read.handle_slack_channel_read ~base_dir:config.Workspace.base_path ~meta ~continuation_channel ~principal ~args

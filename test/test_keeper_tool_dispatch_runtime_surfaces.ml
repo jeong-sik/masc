@@ -400,6 +400,9 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
       refuses "missing root" (id :: fields);
       refuses "file URL is not an ID" (("file_id", `String "https://example.invalid/") :: ts :: fields);
       refuses "no extra fetch target" (("url", `String "private") :: id :: ts :: fields);
+      refuses "poster flag is boolean" (("video_poster", `String "true") :: id :: ts :: fields);
+      refuses "poster flag is not nullable" (("video_poster", `Null) :: id :: ts :: fields);
+      check_refused ~mode:"local" "poster requires a file" [slack; "video_poster", `Bool true];
       refuses "ambiguous ID" (id :: id :: ts :: fields);
       refuses "cannot name a future root"
         (("thread_ts", `String "1700000002.000100") :: id :: fields);

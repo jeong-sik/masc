@@ -4,6 +4,7 @@ module Slack = Keeper_slack_inbound_files
 module Discord = Keeper_discord_inbound_media
 module Thread = Keeper_slack_thread_read
 module Writer = Outside_text_writer
+module Content = Keeper_surface_file_content
 
 type location = Discord_message | Slack_message of { thread_ts : Slack_ts.t; message_ts : Slack_ts.t }
 type selection =
@@ -11,7 +12,16 @@ type selection =
   ; channel_id : string
   ; message_id : string
   ; file_id : string
+  ; presentation : Content.presentation
   }
+
+let video_poster store ~meta ~raw_bytes =
+  let blocking : Attachment_store.blocking_runner =
+    { run_blocking = (fun f -> Systhread_host.run ~label:__FUNCTION__ f) } in
+  try Attachment_store.get_video_poster ~blocking store ~meta ~raw_bytes with
+  | Sys_error _ | Unix.Unix_error _ ->
+    Error (Attachment_store.Transform_failed "Video poster storage unavailable")
+;;
 
 let request args =
   let open Result.Syntax in
@@ -23,7 +33,12 @@ let request args =
     | Some "discord" -> Ok common
     | Some _ | None -> Error "mode='file' requires surface='slack' or surface='discord'"
   in
-  let* _ = Json_decode_fields.object_fields ~context:"mode='file'" ~required args in
+  let* fields = Json_decode_fields.object_fields ~context:"mode='file'" ~required
+      ~optional:["video_poster"] args in
+  let* poster =
+    if List.mem_assoc "video_poster" fields then Json_decode_fields.required_bool_field args "video_poster"
+    else Ok false in
+  let presentation = if poster then Content.Video_poster video_poster else Content.As_uploaded in
   let id key =
     let* value = Call.strict_string_opt key args in
     match value with
@@ -55,7 +70,7 @@ let request args =
       let* _ = Call.discord_snowflake ~field:"file_id" file_id in
       Ok Discord_message
   in
-  Ok { location; channel_id; message_id; file_id }
+  Ok { location; channel_id; message_id; file_id; presentation }
 ;;
 
 let slack_failure failure =
@@ -83,7 +98,7 @@ let discord_failure failure =
   code, Discord.reason failure
 ;;
 
-let coordinates { location; channel_id; message_id; file_id } =
+let coordinates { location; channel_id; message_id; file_id; presentation = _ } =
   [ "mode", `String (Keeper_surface_read_mode.surface_read_mode_label Message_file)
   ; "channel_id", `String channel_id; "message_id", `String message_id; "file_id", `String file_id ]
   @ match location with
@@ -105,7 +120,7 @@ let with_slack_file_details ~inspect ~respond =
 ;;
 
 let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channel
-      ~principal ~clock ({ location; channel_id; message_id; file_id } as selection) =
+      ~principal ~clock ({ location; channel_id; message_id; file_id; presentation } as selection) =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
   let observe media_store =
     let producer = Keeper_media_reading_producer.create ~config ~meta ~turn_sandbox_factory:None
@@ -120,7 +135,7 @@ let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channe
   in
   let respond ~source ~bound ~identity ~metadata ~download =
     let standing = standing identity in
-    Keeper_surface_file_content.respond ~source ~base_path ~keeper_name ~observe
+    Content.respond ~presentation ~source ~base_path ~keeper_name ~observe
       ~resolve:(Keeper_media_reading.production_readers ~base_path
         ~account_request:(Runtime_account_access.keeper_tool_request ~keeper_name))
       ~standing ~bound ~identity ~coordinates:(coordinates selection) ~metadata ~download

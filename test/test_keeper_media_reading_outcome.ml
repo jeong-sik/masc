@@ -324,7 +324,8 @@ let test_connector_read_observes_the_declared_reader () = with_fixture (fun base
   in
   let read observe =
     let identity = Outside_text_laws.Slack_account (Some "T1", "U17") in
-    let result = Keeper_surface_file_content.respond ~source:(Slack {sender=identity}) ~base_path:base
+    let result = Keeper_surface_file_content.respond ~presentation:As_uploaded
+        ~source:(Slack {sender=identity}) ~base_path:base
         ~keeper_name:keeper ~observe
         ~resolve:(fun ~kind:_ ~media_type:_ -> fail "a declared reader fell through to the builtin")
         ~standing:(fun () -> Outside_text_writer.Principal) ~bound:(fun () -> true)

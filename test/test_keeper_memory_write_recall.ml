@@ -636,10 +636,13 @@ let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
   in
   let initial_digest = write [ personal; overflow; second; first ] in
   let initial = render () in
-  Alcotest.(check bool) "both short ordinary claims appear with the overflow notice" true
+  let omitted =
+    Render.fragment Prompt_names.keeper_context_memory_os_recall_digest_more ["omitted", "1"]
+  in
+  Alcotest.(check bool) "both short ordinary claims appear and one ordinary fact is omitted" true
     (contains ~needle:first.claim initial.text
      && contains ~needle:second.claim initial.text
-     && contains ~needle:"+1 more fact(s)" initial.text);
+     && contains ~needle:omitted initial.text);
   Alcotest.(check bool) "the oversized and personal claims are absent" false
     (contains ~needle:"oversized claim" initial.text || contains ~needle:personal.claim initial.text);
   (match initial.memory_block with

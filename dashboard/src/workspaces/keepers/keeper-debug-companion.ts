@@ -37,7 +37,7 @@ import {
   keeperOwnershipKey,
 } from './keeper-access'
 import { KeeperRuntimeTrace } from './keeper-runtime-trace'
-import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
+import { KeeperToolCallInspector, toolDurationLabel } from './keeper-tool-call-inspector'
 import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import type { Result } from '../../lib/result'
 import { formatSharePercent } from '../../lib/format-metrics'
@@ -776,7 +776,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                       className="kp-kv-box"
                       onClick=${() => props.onInspect({
                         title: `Tool Call · ${tc.tool}`,
-                        subtitle: `${keeperName} · ${Math.round(tc.duration_ms)}ms`,
+                        subtitle: `${keeperName} · ${toolDurationLabel(tc.duration_ms)}`,
                         kind: 'tool_call',
                         data: tc,
                         render: () => html`
@@ -792,10 +792,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                       <div className="kp-card-head">
                         <span className="kp-roster-name">${tc.tool}</span>
                         <span className="kp-pill" data-tone=${recordedToolOutcomeTone(tc.outcome)}>
-                          ${Math.round(tc.duration_ms)}ms
+                          ${toolDurationLabel(tc.duration_ms)}
                         </span>
                       </div>
-                      <span className="kp-roster-sub">${tc.outcome}</span>
+                      <span className="kp-roster-sub">${tc.outcome}${tc.keeper === null ? ' · 출처 미확인' : ''}${tc.record_kind === 'unknown' ? ' · 종류 미확인' : ''}</span>
                     </button>
                   `)}
           </div>

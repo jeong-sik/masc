@@ -50,12 +50,13 @@ function continuations(gate?: TurnApprovals | null) {
   return { byRef, incomplete }
 }
 
-type Entry = { at: number; kind: string; tool?: string; label?: string; href?: string; linked?: boolean }
+type Entry = { at: number | null; kind: string; tool?: string; label?: string; href?: string; linked?: boolean }
 
 function callEvents(calls?: TurnCalls | null, linked = false): Entry[] {
   return (calls?.entries ?? []).map(row => ({
     at: row.at, kind: linked ? '후속 도구 결과' : '도구 결과', tool: row.tool, linked,
-    label: [outcomes[row.outcome], row.durationMs && elapsed(0, row.durationMs / 1000), receiptLabel(row)].filter(Boolean).join(' · '),
+    label: [outcomes[row.outcome], row.durationMs === undefined ? '미측정'
+      : row.durationMs > 0 && row.durationMs < 1 ? '<1ms' : elapsed(0, row.durationMs / 1000), receiptLabel(row)].filter(Boolean).join(' · '),
   }))
 }
 
@@ -104,7 +105,10 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
         href: '#' + connectorTimelinePath({ kind: 'turn', keeper, turnRef: attempt.ref, from: attempt.start, until: attempt.until }) },
     )
   }
-  records.sort((a, b) => a.at - b.at)
+  records.sort((a, b) => {
+    if (a.at === null) return b.at === null ? 0 : 1
+    return b.at === null ? -1 : a.at - b.at
+  })
   return html`
     <header>
       <strong>시간순 기록</strong>
@@ -130,7 +134,8 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
     <ol className="pb-run-events" aria-label="승인과 도구의 시간순 기록">
       ${records.map(({ at, kind, tool, label, href, linked }, i) => html`
         <li key=${href ?? i} data-follow-up=${linked || undefined}>
-          <time dateTime=${unixSecondsToDate(at).toJSON()}>${formatDateTimeKo(at, true)}</time>
+          ${at === null ? html`<span>시각 미보고</span>`
+            : html`<time dateTime=${unixSecondsToDate(at).toJSON()}>${formatDateTimeKo(at, true)}</time>`}
           <span>${kind}</span>
           <code>${tool}</code>
           ${href ? html`<a href=${href}>${label} ↗</a>` : html`<strong>${label}</strong>`}

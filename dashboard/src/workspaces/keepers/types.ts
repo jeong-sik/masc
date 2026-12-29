@@ -512,11 +512,12 @@ export interface KeeperToolCallEntry {
   readonly post?: PostObservation
   /** Display filter hint only. Read the execution page for the actual view. */
   readonly hasMcpView?: boolean
-  readonly ts: number
-  readonly record_kind: 'tool_call' | 'lifecycle_event'
-  readonly keeper: string
+  readonly ts: number | null
+  readonly record_kind: 'tool_call' | 'lifecycle_event' | 'unknown'
+  /** The Keeper named by the row. The request path cannot identify its source. */
+  readonly keeper: string | null
   readonly tool: string
-  readonly duration_ms: number
+  readonly duration_ms: number | null
   readonly outcome: RecordedToolOutcome
   readonly failure_class?: string
   readonly execution_id?: string
@@ -559,7 +560,7 @@ export interface KeeperToolCallsData extends KeeperToolSource {
 
 export interface KeeperToolStatsData extends KeeperToolSource {
   readonly keeper: string
-  readonly window_hours: number
+  readonly window_hours: number | null
   readonly total_entries: number | null
   readonly tools: readonly {
     readonly name: string

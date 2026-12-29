@@ -703,7 +703,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     cursor=${mode !== 'stream' && cursorRow === row.id}
     selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
-    state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
+    state=${row.flow === 'tool' ? switches.get(row.source.name)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService} onTurn=${turnAction(row)}
     byOccurrence=${timeBasis === 'occurred'} remember=${remember} inKeeperColumn=${mode === 'keeper'}
     cited=${row.id === origin} open=${rowOpen(row)} toggle=${() => toggleDetail(row)} />`

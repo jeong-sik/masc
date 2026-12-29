@@ -39,7 +39,8 @@ function PriorTurn({ read, keeper, turn }: {
     return () => controller.abort()
   }, [read, keeper, turn.ref])
   const longest = calls?.entries.reduce<RunCall | undefined>((best, item) =>
-    (item.durationMs ?? 0) > (best?.durationMs ?? 0) ? item : best, undefined)
+    item.durationMs !== undefined && (best?.durationMs === undefined || item.durationMs > best.durationMs)
+      ? item : best, undefined)
   return html`
     <section className="pb-wait-details" aria-label="겹친 턴의 근거">
       <header><strong>${turn.ref} · ${turnOutcomeLabel(turn.outcome)}</strong>
@@ -49,7 +50,7 @@ function PriorTurn({ read, keeper, turn }: {
       <p>모델 요청 ${reading ? '시간 조회 중' : record?.requestMs == null ? '시간 미확인' : seconds(record.requestMs / 1000)}
         · 도구 ${callSummary(calls).value}</p>
       ${longest && html`<p>
-        가장 긴 호출 · <strong>${longest.tool}</strong> · ${seconds(longest.durationMs! / 1000)}
+        ${calls?.entries.some(item => item.durationMs === undefined) ? '측정된 호출 중 ' : ''}가장 긴 호출 · <strong>${longest.tool}</strong> · ${seconds(longest.durationMs! / 1000)}
         · ${outcomes[longest.outcome]}
       </p>`}
       ${(calls?.truncated || calls?.gap || calls?.reversed) && html`<p role="note">일부 호출이나 시각을 확인할 수 없습니다.</p>`}

@@ -81,12 +81,18 @@ function isPreviewTruncated(entry: KeeperToolCallEntry): boolean {
   return false
 }
 
+export function toolDurationLabel(ms: number | null): string {
+  if (ms === null) return '미측정'
+  return ms > 0 && ms < 1 ? '<1ms' : `${Math.round(ms)}ms`
+}
+
 export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const { keeperName, ownership, entry, timelineRead } = props
   const ownershipKey = keeperOwnershipKey(ownership)
   const session = authSession.value
-  const canInspectResult = canAccessKeeperPrivateContent(ownership, session)
-  const executionId = entry.execution_id?.trim() || ''
+  const identified = entry.keeper === keeperName && entry.record_kind === 'tool_call'
+  const canInspectResult = identified && canAccessKeeperPrivateContent(ownership, session)
+  const executionId = identified ? entry.execution_id?.trim() || '' : ''
 
   const [resultState, setResultState] = useState<ToolResultState | null>(() =>
     executionId && canInspectResult ? { status: 'loading' } : null,
@@ -349,7 +355,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
 
   const secondaryMetaSummary: string[] = []
   if (entry.turn !== undefined) secondaryMetaSummary.push(`Turn #${entry.turn}`)
-  if (entry.record_kind !== 'tool_call') secondaryMetaSummary.push(entry.record_kind)
+  if (entry.record_kind === 'lifecycle_event') secondaryMetaSummary.push(entry.record_kind)
   if (entry.model) secondaryMetaSummary.push(entry.model)
   if (executionId) secondaryMetaSummary.push(`exec: ${executionId.slice(0, 12)}${executionId.length > 12 ? '…' : ''}`)
   const hasSecondaryMeta = secondaryMetaSummary.length > 0
@@ -361,7 +367,10 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         <span className="kp-pill" data-tone=${outcomeTone}>
           ${entry.outcome}
         </span>
-        <span className="kp-pill">${Math.round(entry.duration_ms)}ms</span>
+        <span className="kp-pill">${toolDurationLabel(entry.duration_ms)}</span>
+        ${entry.keeper === null && html`<span className="kp-pill" data-tone="warn">출처 미확인</span>`}
+        ${entry.record_kind === 'unknown' && html`<span className="kp-pill" data-tone="warn">종류 미확인</span>`}
+        ${entry.ts === null && html`<span className="kp-pill">시각 미보고</span>`}
         ${entry.failure_class && html`
           <span className="kp-pill" data-tone="bad">${entry.failure_class}</span>
         `}
@@ -388,7 +397,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
               ${entry.turn !== undefined && html`
                 <span className="kp-pill">Turn #${entry.turn}</span>
               `}
-              ${entry.record_kind !== 'tool_call' && html`
+              ${entry.record_kind === 'lifecycle_event' && html`
                 <span className="kp-pill">${entry.record_kind}</span>
               `}
               ${entry.model && html`

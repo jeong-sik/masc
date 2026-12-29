@@ -218,7 +218,7 @@ export function streamItems(rows: readonly TimelineRow[], groupReceipts = true, 
     }
     if (placed.has(found.key)) continue
     placed.add(found.key)
-    items.push({ kind: 'turn', id: 'turn:' + found.key, keeper: found.call.entry.keeper, turn: group.turn, rows: group.calls })
+    items.push({ kind: 'turn', id: 'turn:' + found.key, keeper: found.call.source.name, turn: group.turn, rows: group.calls })
   }
   return items
 }
@@ -231,8 +231,8 @@ export function streamItems(rows: readonly TimelineRow[], groupReceipts = true, 
 export function repeatedCalls(rows: readonly TimelineRow[]): ReadonlyMap<string, number> {
   const byKeeper = new Map<string, { readonly turn: number; readonly calls: Calls; readonly at: number }[]>()
   for (const { turn, calls } of byTurn(rows).values()) {
-    const keeper = calls[0].entry.keeper
-    const at = calls.reduce((first, call) => Math.min(first, call.entry.ts), calls[0].entry.ts)
+    const keeper = calls[0].source.name
+    const at = calls.reduce((first, call) => Math.min(first, call.entry.ts ?? Number.NaN), Infinity)
     const seen = byKeeper.get(keeper)
     if (seen) seen.push({ turn, calls, at })
     else byKeeper.set(keeper, [{ turn, calls, at }])
@@ -241,6 +241,8 @@ export function repeatedCalls(rows: readonly TimelineRow[]): ReadonlyMap<string,
   const signature = (call: TimelineCall) => call.entry.input_fingerprint === undefined ? undefined
     : JSON.stringify([call.entry.tool, call.entry.input_fingerprint])
   for (const turns of byKeeper.values()) {
+    // Missing time can change which turn was immediately before another.
+    if (turns.some(turn => !Number.isFinite(turn.at))) continue
     const order = [...turns].sort((a, b) => a.at - b.at)
     for (let i = 1; i < order.length; i++) {
       const previous = order[i - 1]!

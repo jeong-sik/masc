@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { act, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -7,6 +7,8 @@ import { err, ok } from '../../lib/result'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { withEarlier, type CablePassageLine } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
+import { html } from '../../lib/html'
+import { TurnEvents } from './patchbay-turn-events'
 import { postForApproval, receiptLabel } from './patchbay-delivery'
 import { passageEvidence } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
@@ -457,6 +459,36 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(elapsed().textContent).toContain(expires ? '턴 시작 대기 16초' : '이전 시도 종료 후 6초')
     expect(elapsed().querySelector('time')?.dateTime).toBe(new Date((at + 16) * 1000).toISOString())
     expect(approvals).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps unreported post times out of the chronology and decision interval', async () => {
+    const proof = '4'.repeat(64)
+    const approval = { kind: 'decided', id: 'time', at, tool: 'keeper_surface_post', decision: 'approve',
+      source: 'auto_judge', continuation: null, approvalRef: proof } as const
+    const common = { keeper, record_kind: 'tool_call', outcome: 'succeeded' }
+    const entries = [
+      { ...common, tool: approval.tool, ts: null, duration_ms: null,
+        post_observation: { service: 'slack', has_receipt: true }, post_approval_ref: proof },
+      { ...common, tool: 'measured', ts: at + 3, duration_ms: 0 },
+    ]
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      keeper, health: 'ok', entries, count: entries.length,
+      window: { scope: 'turn', from: attempt.start, until: attempt.until, truncated: false, clock_reversed: false },
+    }))
+    const calls = await passageEvidence.calls(keeper, attempt, new AbortController().signal)
+    expect(calls?.entries.map(call => [call.at, call.durationMs])).toEqual([[null, undefined], [at + 3, 0]])
+    const gate = { rows: [approval], partial: false, queueRead: true, windowMinutes: 10 }
+    const turn = { ref: attempt.ref, start: attempt.start, closed: attempt }
+    const view = render(html`<${TurnEvents} gate=${gate} calls=${calls} turn=${turn}
+      keeper=${keeper} read=${passageEvidence} selected=${null} onSelect=${vi.fn()} />`)
+    const events = within(view.getByRole('list', { name: '승인과 도구의 시간순 기록' })).getAllByRole('listitem')
+    expect(events.at(-1)?.querySelector('time')).toBeNull()
+    expect(events.at(-1)?.textContent).toContain('시각 미보고')
+    expect(events.at(-1)?.textContent).toContain('미측정')
+    expect(events.find(event => event.textContent?.includes('measured'))?.textContent).toContain('성공 · 0초')
+    const trail = view.getByRole('region', { name: '승인별 실행과 발신' })
+    expect(trail.textContent).toContain('판정 후 결과까지 시각 미보고')
+    expect(trail.textContent).toContain('Slack 접수 확인')
   })
 
   it('keeps the connector receipt separately from the one approval that authorized this post', async () => {

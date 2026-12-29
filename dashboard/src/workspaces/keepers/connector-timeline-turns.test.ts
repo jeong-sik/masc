@@ -21,6 +21,14 @@ const at = new Date(2026, 11, 19, 21, 0, 0).getTime() / 1000
 afterEach(() => cleanup())
 
 describe('Connector calls by Keeper turn', () => {
+  it('does not claim the previous turn when time is missing', () => {
+    const uncertain = connectorCalls(source, [
+      call(at, 1, 1), call(at + 1, 2, 2, { ts: null }), call(at + 2, 3, 1),
+    ])
+    expect(uncertain[1]?.instant).toBeNull()
+    expect(repeatedCalls(uncertain).size).toBe(0)
+  })
+
   // Newest first, as the timeline lists them: turn 8 made three calls, turn 7
   // made two, and a call without a recorded turn stays on its own line.
   const rows = connectorCalls(source, [

@@ -336,6 +336,7 @@ describe('the Work tab', () => {
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     await waitFor(() => expect(stats.textContent).toContain('성공 1 · 보류 1 · 실패 1 · 미확정 1'))
     expect(stats.textContent).toContain('성공 — · 보류 — · 실패 0 · 미확정 —')
+    expect(stats.textContent).toContain('기간 미확인')
     expect(stats.textContent).toContain('p95 0ms')
     expect(stats.textContent).toContain('p95 미측정')
   })
@@ -362,7 +363,7 @@ describe('the Work tab', () => {
     const history = { health: 'ok', stale_reason: null, coverage_gaps: [{ stale_reason: 'recovered append error' }] }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/tool-stats')) return Response.json({ ...history, total_entries: 1, tools: [{ name: 'rg', call_count: 1 }] })
+      if (url.includes('/tool-stats')) return Response.json({ ...history, window_hours: 24, total_entries: 1, tools: [{ name: 'rg', call_count: 1 }] })
       if (url.includes('/tool-calls')) return Response.json({ ...history, count: 1, entries: [{ ts: 1, tool: 'rg' }] })
       return Response.json({}, { status: 404 })
     })

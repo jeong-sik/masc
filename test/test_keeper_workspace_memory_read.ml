@@ -145,40 +145,59 @@ let test_source_identity_is_observed_on_demand () =
   let keepers_dir = (Masc.Keeper_memory_writers.binding ~base_path).keepers_dir in
   Fs_compat.mkdir_p keepers_dir;
   let path = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let original = "Internal draft for the harbour guide" in
+  let original = "Internal checklist for the east entrance" in
+  let exception_note = "Internal maintenance exception" in
   let source = Types.memory_id_of_claim original in
-  let save revision claim =
+  let condition = Types.memory_id_of_claim exception_note in
+  let save revision claims =
     let origin : Types.origin = { kind = Authored; trace_id = "trace" } in
-    let fact = Types.observed ~origin ~claim ~category:Fact ~now:1. in
+    let facts = List.map (fun claim -> Types.observed ~origin ~claim ~category:Fact ~now:1.) claims in
     let snapshot : Current.t =
       { revision; updated_at = float_of_int revision
       ; source = { kind = Explicit_write; trace_id = "trace" }
-      ; facts = [fact]
-      ; change = { added = [fact]; removed = []; retained = 0; invalidated = [] } }
+      ; facts
+      ; change = { added = facts; removed = []; retained = 0; invalidated = [] } }
     in
     Fs_compat.save_file_atomic_strict path (Yojson.Safe.to_string (Current.to_json snapshot))
     |> require
   in
-  save 1 original;
-  let id = publish base_path ~sources:[source] keeper_id 1. "Harbour gates open at dawn" in
-  let check_states expected =
-    let hits = read base_path (`Assoc ["query", `String "Harbour"]) |> items "matches" in
-    let hit = match hits with [hit] -> hit | _ -> fail "expected the published World fact" in
-    check string "source availability does not retire the shared fact" id (field "target_id" hit);
-    let opened = read base_path (detail id) in
-    List.iter (fun answer ->
-      check (list string) "the query and detail report the original ID's state" [expected]
-        (items "source_states" answer |> List.map Json.to_string);
-      let body = Yojson.Safe.to_string answer in
-      check bool "no other Keeper's source identity or text is returned" false
-        (String_util.contains_substring body source || String_util.contains_substring body original))
-      [hit; opened]
+  save 1 [original; exception_note];
+  (* Distinct readings of a single checklist. A second match cannot
+     independently establish what the routine check covers. *)
+  let routine = publish base_path ~sources:[source] keeper_id 1.
+      "Harbour staff inspect the east gate" in
+  let conditional = publish base_path ~sources:[source; condition] keeper_id 2.
+      "During maintenance inspect both Harbour gates" in
+  let check_states routine_states conditional_states =
+    let page = read base_path (`Assoc ["query", `String "Harbour"]) in
+    check string "a search does not verify these rules" "not_performed"
+      (field "semantic_verification" page);
+    let hits = items "matches" page in
+    check (list string) "both claims survive a change to their shared source"
+      (List.sort String.compare [routine; conditional])
+      (List.map (field "target_id") hits |> List.sort String.compare);
+    let check_fact id states =
+      let hit = List.find (fun row -> field "target_id" row = id) hits in
+      let opened = read base_path (detail id) in
+      check string "a detail lookup does not verify the rule" "not_performed"
+        (field "semantic_verification" opened);
+      List.iter (fun answer ->
+        check (list string) "search and detail follow each original"
+          (List.sort String.compare states)
+          (items "source_states" answer |> List.map Json.to_string |> List.sort String.compare);
+        check bool "the reader gets no private source identity or text" false
+          (List.exists (String_util.contains_substring (Yojson.Safe.to_string answer))
+             [source; original; condition; exception_note]))
+        [hit; opened]
+    in
+    check_fact routine routine_states;
+    check_fact conditional conditional_states
   in
-  check_states "exact_current";
-  save 2 "The source was replaced independently";
-  check_states "not_current";
+  check_states ["exact_current"] ["exact_current"];
+  save 2 [exception_note; "The original checklist has been replaced"];
+  check_states ["not_current"] ["not_current"; "exact_current"];
   Fs_compat.save_file path "{broken";
-  check_states "unresolved"
+  check_states ["unresolved"] ["unresolved"]
 ;;
 
 let test_visible_curator_classification_of_world_sources () =

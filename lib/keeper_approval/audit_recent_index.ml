@@ -216,13 +216,16 @@ type file =
             scan does. *)
   }
 
-type keeper_window = All_events | Resolutions
+type classification = Not_resolved | Approved | Rejected | Invalid_resolution
+type resolution_scope = All_resolutions | Rejections
+type keeper_window = All_events | Resolutions of resolution_scope
 
 type t =
   { files : file SMap.t
   ; by_keeper : recent_window SMap.t
   ; decisions : recent_window SMap.t
-  ; is_resolution : Yojson.Safe.t -> bool
+  ; rejections : recent_window SMap.t
+  ; classify : Yojson.Safe.t -> classification
   ; all_rows : recent_window
   ; malformed : refusal option  (** The newest row that is not JSON. *)
   ; unowned : refusal option
@@ -230,11 +233,12 @@ type t =
             Only a Keeper-scoped read refuses it. *)
   }
 
-let empty is_resolution =
+let empty classify =
   { files = SMap.empty
   ; by_keeper = SMap.empty
   ; decisions = SMap.empty
-  ; is_resolution
+  ; rejections = SMap.empty
+  ; classify
   ; all_rows = empty_window
   ; malformed = None
   ; unowned = None
@@ -259,14 +263,19 @@ let add_entry index at = function
     let index = { index with all_rows = insert index.all_rows (at, row) } in
     (match keeper_of_row row with
      | Some keeper ->
-       (* The dashboard and turn lookups share this second window. Pending
-          and summary writes must never evict an actual decision. *)
+       (* Keep the same row by reference. Neither summary writes nor a
+          burst of approvals may evict a refusal from its own window. *)
        let add windows =
          SMap.update keeper (fun prior ->
            Some (insert (Option.value ~default:empty_window prior) (at, row))) windows
        in
-       let decisions = if index.is_resolution row then add index.decisions else index.decisions in
-       { index with by_keeper = add index.by_keeper; decisions }
+       let decisions, rejections =
+         match index.classify row with
+         | Not_resolved -> index.decisions, index.rejections
+         | Approved -> add index.decisions, index.rejections
+         | Rejected | Invalid_resolution -> add index.decisions, add index.rejections
+       in
+       { index with by_keeper = add index.by_keeper; decisions; rejections }
      | None ->
        { index with
          unowned = newer_refusal index.unowned (Some { at; detail = unowned_row_detail })
@@ -507,7 +516,8 @@ let without_oldest_files index ~removed =
       { files = left
       ; by_keeper = SMap.map window index.by_keeper
       ; decisions = SMap.map window index.decisions
-      ; is_resolution = index.is_resolution
+      ; rejections = SMap.map window index.rejections
+      ; classify = index.classify
       ; all_rows = window index.all_rows
       ; malformed = refusal index.malformed
       ; unowned = refusal index.unowned
@@ -540,8 +550,8 @@ let advance store index =
       | None -> Ok Rebuild_needed)
 ;;
 
-let rebuild ~is_resolution store =
-  match advance store (empty is_resolution) with
+let rebuild ~classify store =
+  match advance store (empty classify) with
   | Error _ as error -> error
   | Ok (Advanced (index, refused)) -> Ok (index, refused)
   | Ok Rebuild_needed ->
@@ -563,7 +573,12 @@ let select_page index ~refused ~keeper_name ~window ~n =
   let window, unowned =
     match keeper_name with
     | Some keeper ->
-      let windows = match window with All_events -> index.by_keeper | Resolutions -> index.decisions in
+      let windows =
+        match window with
+        | All_events -> index.by_keeper
+        | Resolutions All_resolutions -> index.decisions
+        | Resolutions Rejections -> index.rejections
+      in
       ( Option.value ~default:empty_window (SMap.find_opt keeper windows)
       , index.unowned )
     | None -> index.all_rows, None
@@ -583,8 +598,8 @@ let select index ~refused ~keeper_name ~n =
   select_page index ~refused ~keeper_name ~window:All_events ~n |> Result.map fst
 ;;
 
-let recent_resolutions index ~refused ~keeper_name =
-  select_page index ~refused ~keeper_name:(Some keeper_name) ~window:Resolutions ~n:max_rows
+let recent_resolutions index ~scope ~refused ~keeper_name =
+  select_page index ~refused ~keeper_name:(Some keeper_name) ~window:(Resolutions scope) ~n:max_rows
   |> Result.map (fun (rows, omitted) ->
     let newest =
       By_file.fold

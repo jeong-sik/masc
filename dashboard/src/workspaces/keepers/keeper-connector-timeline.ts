@@ -324,7 +324,8 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const [channelSelection, setChannelSelection] = useState<ChannelSelection>('none')
   const external = useTimelineActivity(direct ? 'all' : preferences.view.webhooks, personal, channelSelection)
   const patches = useConnectorPatchActivity(!personal)
-  const decisions = useTimelineDecisions(readers, personal)
+  const [rejections, setRejections] = useState(!target && preferences.view.filters?.outcome === 'rejected')
+  const decisions = useTimelineDecisions(readers, personal, rejections ? 'reject' : 'all')
   const changes = props.changes
   const patchRead = patches.read
   const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'
@@ -353,6 +354,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const selection = useRef<TimelineFilters>({})
   const onSelection = useCallback((filters: TimelineFilters, channels: ChannelSelection) => {
     selection.current = filters
+    setRejections(filters.outcome === 'rejected')
     setChannelSelection(channels)
     setRead(current => current.period === filters.period ? current : { ...current, period: filters.period })
   }, [])
@@ -418,6 +420,8 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       ${decisions.feedback.message}
       <button type="button" onClick=${decisions.dismiss} aria-label="처리 알림 닫기"><${X} size=${14} /></button>
     </span>`}
+    ${rejections && decisions.gate.page?.coverage && html`
+      <span role="status" className=${decisions.gate.page.gateHistory?.partial ? 'ct-partial' : undefined}>${decisions.gate.page.coverage}</span>`}
     ${decisions.reads.map(read => read.page?.issue && html`<span key=${read.label} role="alert" className="ct-partial">
       ${read.label} · ${read.page.issue}
       <button type="button" disabled=${read.pending} onClick=${() => read.retry.current()}>${read.label} 다시 확인</button>
@@ -438,7 +442,8 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     <span className="ct-coverage" data-visible=${coverageOpen || busy}>
       <span>${personal ? props.accountLabel + ' · 개인 Keeper' : '운영 Keeper와 개인 Keeper · 공용 기록'}</span>
       ${summaries && html`<span>개인 도구 호출은 요약으로 표시됩니다.</span>`}
-      ${decisions.reads.map(read => read.page?.coverage && html`<span key=${read.label}>${read.page.coverage}</span>`)}
+      ${decisions.reads.map(read => read.page?.coverage && !(rejections && read === decisions.gate)
+        && html`<span key=${read.label}>${read.page.coverage}</span>`)}
       ${sources.length > 0 && html`
         <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
         <span>${read.period ? '기간 안에서 ' : ''}Keeper당 최근 ${read.limit}건 기준</span>

@@ -1231,6 +1231,52 @@ describe('Keeper workspace connector timeline', () => {
     expect(await view.findByText('PR 조회')).toBeTruthy()
   })
 
+  it('requests the rejection window before paging, keeps its coverage and restores the latest list', async () => {
+    const queries: string[] = []
+    const item = { id: 'old-refusal', keeper_name: 'unattached', tool_name: 'earlier_publish',
+      event: 'resolved', turn_id: null, task_id: null, goal_id: null, decision: 'reject:취소',
+      decision_kind: 'reject', decision_reason: '취소', actor: null, decision_source: 'human_operator',
+      resolved_at: 500, summary_status: 'not_requested', exact_attempt: { state: 'unbound' } }
+    network({ extra(url) {
+      if (url.pathname !== '/api/v1/external-activity/gate') return
+      queries.push(url.search)
+      if (!url.searchParams.has('resolution')) return Response.json(gateSnapshot())
+      const page = gateSnapshot([], [item, { ...item, id: 'other-owner', keeper_name: 'not-readable' }])
+      return Response.json({ ...page, resolution_scope: 'reject',
+        recent_resolved_page: { ...page.recent_resolved_page, scan_exhausted: true } })
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    const status = view.getByLabelText('활동 상태')
+    fireEvent.change(status, { target: { value: 'rejected' } })
+    await view.findByText('Gate 거절 · 최근 24시간 중 일부 · 1건')
+    await waitFor(() => expect(view.container.querySelectorAll('article[data-flow="decision"]')).toHaveLength(1))
+    expect(queries.at(-1)).toBe('?resolution=reject')
+    fireEvent.change(status, { target: { value: '' } })
+    await waitFor(() => expect(queries.at(-1)).toBe(''))
+    expect(view.queryByText(/Gate 거절 · 최근/)).toBeNull()
+  })
+
+  it.each(['legacy', 'invalid', 'empty'])('confirms an empty Gate rejection search only with matching evidence (%s)', async mode => {
+    network({ extra(url) {
+      if (url.pathname !== '/api/v1/external-activity/gate' || !url.searchParams.has('resolution')) return
+      const page = gateSnapshot()
+      if (mode === 'legacy') return Response.json(page)
+      return Response.json({ ...page, resolution_scope: 'reject',
+        recent_resolved: mode === 'invalid' ? [null] : [] })
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.change(view.getByLabelText('활동 상태'), { target: { value: 'rejected' } })
+    if (mode === 'empty') await view.findByText('Gate 거절 · 최근 24시간 · 0건')
+    else {
+      await view.findByText(mode === 'legacy' ? /최근 결정 확인 불가/ : /일부 기록 형식 오류/)
+      expect(view.queryByText('Gate 거절 · 최근 24시간 · 0건')).toBeNull()
+    }
+  })
+
   it('asks the originating Keeper about just the checked approvals and returns to the cited record across filters', async () => {
     const approved = (id: string, time: number) => ({
       id, keeper_name: 'unattached', tool_name: 'outside_text_auto', event: 'resolved', turn_id: null,

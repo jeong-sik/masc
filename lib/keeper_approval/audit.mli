@@ -234,15 +234,19 @@ val list_recent_resolved :
   unit ->
   (resolved_history, read_error) result
 
+type resolution_scope = Audit_recent_index.resolution_scope = All_resolutions | Rejections
+
 val list_recent_resolved_for_keepers :
+  scope:resolution_scope ->
   base_path:string ->
   now_ts:float ->
   keepers:string list ->
   limit:int ->
   window_minutes:int ->
   (resolved_history, read_error) result
-(** Merge the selected Keepers' decision windows before paginating.
-    Only omitted decisions in the requested period make the scan partial.
+(** Select the requested outcomes for authorized Keepers before paging.
+    Each scope tracks its own omitted rows. A decision without a readable
+    timestamp cannot establish an empty period.
     An empty selection returns an empty page without opening the store. *)
 
 val list_recent_resolved_where :

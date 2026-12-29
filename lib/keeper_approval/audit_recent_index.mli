@@ -29,11 +29,15 @@ val advance : Dated_jsonl.t -> t -> (advance, string) result
 (** Read the day files written since [t] last read them. Unchanged files are
     only [lstat]ed; a changed file is read once from its first byte. *)
 
+type classification = Not_resolved | Approved | Rejected | Invalid_resolution
+type resolution_scope = All_resolutions | Rejections
+
 val rebuild :
-  is_resolution:(Yojson.Safe.t -> bool) ->
+  classify:(Yojson.Safe.t -> classification) ->
   Dated_jsonl.t -> (t * refusal option, string) result
-(** Build both the ordinary window and the window of decisions from the
-    same files. Subsequent advances use the same event classifier. *)
+(** Build the ordinary, decision and rejection windows in one pass.
+    A resolution of unknown kind stays in both decision windows so a
+    reader can report the invalid evidence. *)
 
 val select :
   t ->
@@ -46,10 +50,11 @@ val select :
 
 val recent_resolutions :
   t ->
+  scope:resolution_scope ->
   refused:refusal option ->
   keeper_name:string ->
   (Yojson.Safe.t list * float option, string) result
-(** Select a Keeper's whole decision window, with the newest timestamp
+(** Select a Keeper's requested decision window, with the newest timestamp
     displaced from it by the index capacity. Non-decision events occupy
     no space in this window and cannot make its coverage partial. *)
 

@@ -74,7 +74,8 @@ let test_embedded_identity_preserves_binary_authority_and_current_age () =
    | Some timestamp ->
      check_age (timestamp -. 10.0) (Some 0);
      check_age (timestamp +. 10.75) (Some 10);
-     check_age (timestamp +. 70.75) (Some 70));
+     check_age (timestamp +. 70.75) (Some 70);
+     check_age (timestamp +. 86400.) (Some 86400));
   check_age infinity None
 
 let test_current_started_at_is_stable () =
@@ -195,6 +196,8 @@ let test_current_json_exposes_runtime_binary_identity () =
   let current = Build_identity.current () in
   let json = Build_identity.to_yojson current in
   let open Yojson.Safe.Util in
+  Alcotest.(check (option int)) "commit age remains an observation in health"
+    current.binary_commit_age_seconds (json |> member "binary_commit_age_seconds" |> to_int_option);
   Alcotest.(check bool) "binary version populated" true
     (String.length (json |> member "binary_version" |> to_string) > 0);
   Alcotest.(check bool) "repo version field present" true
@@ -507,16 +510,18 @@ let test_executable_provenance_binding_rejects_replacement_and_forgery () =
       write raw;
       let sidecar = Unix.lstat path in
       let digest = Agent_core_sha256.hex raw in
-      let validate () =
+      let validate ?(binary_commit = commit) () =
         Build_identity.For_testing.validate_executable_provenance_binding
           ~path
           ~expected_sidecar_sha256:digest
           ~expected_sidecar_device:sidecar.st_dev
           ~expected_sidecar_inode:sidecar.st_ino
-          ~binary_commit:commit
+          ~binary_commit
           ~executable:{ sha256; device = 1; inode = 2 }
       in
       Alcotest.(check bool) "exact inode binding accepted" true (Result.is_ok (validate ()));
+      Alcotest.(check bool) "a different executable commit fails the same launch receipt"
+        true (Result.is_error (validate ~binary_commit:(String.make 40 'd') ()));
       (* Keep the original inode allocated: unlink/recreate can reuse it and
          would not establish the distinct-file premise of this assertion. *)
       Unix.rename path displaced_path;

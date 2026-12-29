@@ -1,10 +1,11 @@
 ### Upgrade notes
 
-- Before replacing the executable, rename `[typesafeai]` to `[system_one]` in
-  the workspace's `runtime.toml`, including any destination table headers.
-  Keep the job switches and Keeper exclusions. The v0.93.1 default file includes
-  this table even without a key. With the old header, a new server starts
-  without Keepers and `masc restart` leaves the running server in place.
+- [Prepare the decision settings upgrade](docs/INSTALL.md#moving-decision-settings-to-system-one)
+  in a private copy of `runtime.toml`. The v0.93.1 default file includes
+  `[typesafeai]` even without a key. Rename it to `[system_one]`, including
+  any destination table headers. Keep job switches and Keeper exclusions.
+  Remove copied destinations you no longer want. Stop the old server before
+  replacing the live file because it can reread it during a tool call.
 - No first judgment goes to an implicit server. Set `system_one.order` to an
   existing model order or name decision servers explicitly. A job can have
   its own route without a common one. With no route the Board uses its full

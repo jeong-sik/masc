@@ -1003,6 +1003,10 @@ work, and other changes are still saved.
 
 ### 6.1. Choosing decision models with [system_one]
 
+Upgrading a workspace with an older decision table? Follow the
+[switching instructions](INSTALL.md#moving-decision-settings-to-system-one)
+before editing the live file. An old server can read it during a tool call.
+
 The workspace chooses who receives short decisions. **There is no built-in
 recipient.** With no route the Board goes straight to its full judgment.
 The other three jobs send nothing. An exported key or a default Keeper

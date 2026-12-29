@@ -106,7 +106,10 @@ jobs:
           key: ${{ steps.receipt.outputs.cache-primary-key }}
 
       # For any step above. Builds prove the same inputs again until one of
-      # them changes, and the issue hears of each set of inputs once.
+      # them changes. The issue hears once of each way they fail: a lost image
+      # pull must not keep a proof that fails afterwards out of it. The build
+      # job below writes commits into the same issue, so the mark says whose
+      # it is.
       - name: Report proofs that fail on main
         if: failure()
         env:
@@ -121,25 +124,28 @@ jobs:
           gh label create "$label" --color d93f0b --description "Nightly main health report" --force
           log="$RUNNER_TEMP/rocq/log"
           digest='(증명 로그가 없습니다. 실행 로그를 봐 주세요.)'
+          errors=''
           if [ -s "$log" ]; then
             # The suites that failed, and the end of the log for any other reason.
-            digest=$(grep -a '^ERROR: ' "$log" | sort -u | head -n 40 || true; echo ...; tail -n 15 "$log")
+            errors=$(grep -a '^ERROR: ' "$log" | sort -u || true)
+            digest=$(head -n 40 <<< "$errors"; echo ...; tail -n 15 "$log")
           fi
           inputs="${STATE:-$GITHUB_SHA}"
-          body=$(printf '%s\n\n%s\n%s\n%s\n\n%s\n%s\n%s\n' \
+          mark="<!-- main proofs: $inputs ${PROVE_OUTCOME:-skipped} $(sha256sum <<< "$errors" | cut -c1-16) -->"
+          body=$(printf '%s\n\n%s\n%s\n%s\n\n%s\n%s\n%s\n%s\n' \
             "main 에서 Rocq 증명 전체를 확인하다 실패했습니다. PR 은 영향을 받는 묶음만 증명하므로, 따로 통과한 두 PR 이 함께는 맞지 않는 경우가 여기서 드러납니다." \
             "- 실행: ${RUN_URL} (증명 단계: \`${PROVE_OUTCOME:-skipped}\`)" \
             "- 커밋: \`${GITHUB_SHA}\`" \
             "- 입력: \`${inputs}\`" \
-            '```' "$digest" '```')
+            '```' "$digest" '```' "$mark")
           existing=$(gh issue list --state open --label "$label" --limit 1 --json number --jq '.[0].number // empty')
           if [ -z "$existing" ]; then
             gh issue create --label "$label" --title "main 증명이 빨갛습니다" --body "$body"
             exit 0
           fi
           reported=$(gh issue view "$existing" --json body,comments --jq '.body, .comments[].body')
-          if [[ "$reported" == *"$inputs"* ]]; then
-            echo "#$existing already reports these inputs"
+          if [[ "$reported" == *"$mark"* ]]; then
+            echo "#$existing already reports this failure"
           else
             gh issue comment "$existing" --body "$body"
           fi

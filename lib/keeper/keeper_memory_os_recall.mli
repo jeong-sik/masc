@@ -56,8 +56,7 @@ type turn_settlement_status =
   | Turn_not_committed
 
 val render_demand_notice
-  :  memory_select_route:Keeper_request_tool_access.route
-  -> memory_search_route:Keeper_request_tool_access.route
+  :  memory_search_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> keepers_dir:string
   -> keeper_id:string
@@ -69,7 +68,6 @@ val render_demand_notice
     ordinary digest proofs, and delivered source invalidations are withheld. *)
 val render_demand_notice_if_current
   :  writer_current:(unit -> bool)
-  -> memory_select_route:Keeper_request_tool_access.route
   -> memory_search_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> keepers_dir:string
@@ -80,7 +78,6 @@ val render_demand_notice_if_current
 val render_if_enabled_with_delivered
   :  ?artifact_reader_available:bool
   -> ?memory_search_route:Keeper_request_tool_access.route
-  -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> keepers_dir:string
@@ -98,7 +95,6 @@ val render_if_enabled_with_delivered
 val render_if_enabled_for_workspace_with_delivered
   :  ?artifact_reader_available:bool
   -> ?memory_search_route:Keeper_request_tool_access.route
-  -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> keeper_id:string
@@ -109,7 +105,6 @@ val render_if_enabled_for_workspace_with_delivered
 val render_if_enabled
   :  ?artifact_reader_available:bool
   -> ?memory_search_route:Keeper_request_tool_access.route
-  -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> keepers_dir:string

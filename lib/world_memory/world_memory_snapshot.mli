@@ -25,6 +25,9 @@ val read
     database result while the same connection sees no commit. No permission
     decision or reader's projection is cached with it. *)
 
+val shared : reads_keeper:(string -> bool) -> world_fact -> bool
+(** Visibility of one shared fact, independently of its lifecycle. *)
+
 val shared_facts : reads_keeper:(string -> bool) -> world_fact list -> world_fact list
 (** The active facts of no private scope that this reader gets
     ({!World_memory_types.fact_readable}). *)

@@ -820,7 +820,7 @@ let left_out_text left_out =
        | Refused_by_world_memory { reason } -> Printf.sprintf "%d:%s: %s" number kind reason
        | Unknown_ref | Ref_used_twice | Source_outside_question
        | Source_reserved_for_personal_memory | Removed_during_flight { seq = (_ : int) }
-       | Not_valid_alone | Not_valid_in_room | Successor_unsupported | Promotion_refused
+       | Not_valid_alone | Not_valid_in_range | Not_valid_in_room | Successor_unsupported | Promotion_refused
        | Too_many_promotions -> Printf.sprintf "%d:%s" number kind)
     left_out
   |> String.concat ", "

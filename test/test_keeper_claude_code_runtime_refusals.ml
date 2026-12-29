@@ -332,6 +332,7 @@ let test_quota_enters_typed_recovery () =
               check bool "terminal HTTP 429 produces one captured execution" true
                 (observed.execution_evidence = Runtime_observation.Captured_execution);
               check string "execution source" "claude_code_http_error" observed.attempt_details_source;
+              check bool "a refusal cannot attest to delivery" true (observed.client_session = None);
               check (option string) "no reported model invented" None observed.selected_model;
               (match observed.attempts with
                | [ attempt ] ->

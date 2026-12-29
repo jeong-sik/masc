@@ -1,9 +1,13 @@
 import { html } from '../../lib/html'
+import { useMemo } from 'react'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
 import { isCount, isRecord } from '../../lib/type-guards'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
-import { capturedWorldFact, KeeperReplyWorldMemory, type CapturedWorldFact } from './keeper-reply-world-memory'
+import {
+  capturedWorldFact, capturedWorldPage, KeeperReplyWorldMemory, KeeperReplyWorldSearch,
+  type CapturedWorldFact, type CapturedWorldPage,
+} from './keeper-reply-world-memory'
 
 function parseJson(text: string): unknown {
   try {
@@ -74,6 +78,7 @@ type SearchEvidence = {
 type ReadableBlock =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'json'; readonly text: string }
+  | { readonly kind: 'world-search'; readonly page: CapturedWorldPage; readonly text: string }
   | { readonly kind: 'world'; readonly fact: CapturedWorldFact; readonly text: string }
   | {
       readonly kind: 'memory'
@@ -237,6 +242,8 @@ function readContentBlock(
   const payload = block.tool_result_json ?? textPayload
   const world = soleToolCallId === null ? null : capturedWorldFact(block, textPayload, soleToolCallId)
   if (world !== null) return { kind: 'world', fact: world, text: JSON.stringify(payload, null, 2) }
+  const page = soleToolCallId === null ? null : capturedWorldPage(block, textPayload, soleToolCallId)
+  if (page !== null) return { kind: 'world-search', page, text: JSON.stringify(payload, null, 2) }
   const search = soleToolCallId !== null && soleToolCallId === memorySearchToolUseId
     ? capturedMemorySearch(block, textPayload, soleToolCallId) : null
   const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload, search)
@@ -247,11 +254,11 @@ function readContentBlock(
   return typeof text === 'string' ? { kind: 'text', text } : null
 }
 
-function readMessage(part: ProviderInputPart, text: string, memorySearchToolUseId: string | null): readonly ReadableBlock[] {
-  if (part.kind !== 'message') return []
+function readMessage(role: string | null, text: string, memorySearchToolUseId: string | null): readonly ReadableBlock[] {
+  if (role === null) return []
   const message = parseJson(text)
-  if (!isRecord(message) || message.role !== part.role || !Array.isArray(message.content_blocks)) return []
-  const soleToolCallId = part.role === 'tool' && message.content_blocks.length === 1 && typeof message.tool_call_id === 'string'
+  if (!isRecord(message) || message.role !== role || !Array.isArray(message.content_blocks)) return []
+  const soleToolCallId = role === 'tool' && message.content_blocks.length === 1 && typeof message.tool_call_id === 'string'
     ? message.tool_call_id : null
   const blocks: ReadableBlock[] = []
   for (const block of message.content_blocks) {
@@ -404,6 +411,17 @@ function ReadablePartBlock({ block, capturedReply, index }: {
       return html`<p className="kpt-input-excerpt">${block.text}</p>`
     case 'json':
       return html`<pre className="mono kpt-pre">${block.text}</pre>`
+    case 'world-search':
+      return html`
+        <div className="kpt-input-memory">
+          ${capturedReply && html`<${KeeperReplyWorldSearch}
+            key=${JSON.stringify([capturedReply.keeper, capturedReply.turnRef, capturedReply.replyId, index, block.page])}
+            keeper=${capturedReply.keeper} turnRef=${capturedReply.turnRef} replyId=${capturedReply.replyId}
+            index=${index} page=${block.page}
+          />`}
+          <pre className="mono kpt-pre">${block.text}</pre>
+        </div>
+      `
     case 'world':
       return capturedReply !== undefined ? html`<${KeeperReplyWorldMemory}
         key=${JSON.stringify([capturedReply.keeper, capturedReply.turnRef, capturedReply.replyId, index, block.fact])}
@@ -443,8 +461,10 @@ export function KeeperInputPartContent({ part, text, capturedReply, memorySearch
   readonly capturedReply?: CapturedReply
   readonly memorySearchToolUseId?: string | null
 }) {
-  const replyToolResult = part.kind === 'message' && part.role === 'tool' ? capturedReply : undefined
-  const blocks = readMessage(part, text, replyToolResult ? memorySearchToolUseId : null)
+  const role = part.kind === 'message' ? part.role : null
+  const replyToolResult = role === 'tool' ? capturedReply : undefined
+  const owner = replyToolResult ? memorySearchToolUseId : null
+  const blocks = useMemo(() => readMessage(role, text, owner), [role, text, owner])
   if (blocks.length === 0) return html`<pre className="mono kpt-pre">${text}</pre>`
 
   return html`

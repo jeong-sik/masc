@@ -317,116 +317,6 @@ let test_a_stored_memory_rewrite_keeps_memory_identity () =
     (Agent_core_sha256.equal inline.P.input_fingerprint
        (io ~at:"10:01Z" first_stored).P.input_fingerprint)
 
-let selection_fact claim =
-  Masc.Keeper_memory_os_types.observed ~claim ~category:Masc.Keeper_memory_os_types.Fact
-    ~now:100. ~origin:{kind=Masc.Keeper_memory_os_types.Authored;trace_id="selection-fixture"}
-let selected_memory ~claim ~use =
-  let fact=selection_fact claim in
-  let id=Masc.Keeper_memory_os_types.memory_id fact in
-  `Assoc ["id",`String id;"use",`String use;"current",`Assoc
-    ["store",`String "current_memory_snapshot";"memory_id",`String id;
-     "current_fact",Masc.Keeper_memory_os_types.fact_to_json fact]]
-let selection_receipt receipt =
-  `Assoc ["status",`String "completed";"purpose",`String "E17 production approval";
-    "selection_id",`String receipt;"selected",`List [selected_memory ~claim:"Two approvals required" ~use:"current_decision"];
-    "deferred",`List [];"unavailable",`List [];"assessed_count",`Int 1;"selected_count",`Int 1;
-    "not_needed_count",`Int 0;"truncated_count",`Int 0;"incomplete",`Bool false;
-    "snapshot_revision",`Int 7;"guidance",`String "Comparison is not current-event authority."]
-let selection_fingerprint value = output_fingerprint ~tool_name:"keeper_memory_select" (Yojson.Safe.to_string value)
-let replace_field key value = function
-  | `Assoc fields -> `Assoc (List.map (fun (name,old) -> name,if name=key then value else old) fields)
-  | _ -> fail "fixture object required"
-let test_selection_receipts_do_not_create_false_progress () =
-  let first=selection_receipt "selection-first" and second=selection_receipt "selection-second" in
-  check fingerprint "different evaluation receipts are the same useful answer"
-    (selection_fingerprint first) (selection_fingerprint second);
-  List.iter (fun (name,changed) -> check bool (name ^ " still changes progress identity") false
-    (selection_fingerprint first=selection_fingerprint changed))
-    ["claim",replace_field "selected" (`List [selected_memory ~claim:"Owner approval required" ~use:"current_decision"]) second;
-     "role",replace_field "selected" (`List [selected_memory ~claim:"Two approvals required" ~use:"comparison"]) second;
-     "unresolved",replace_field "deferred" (`List [`Assoc
-       ["id",`String (Masc.Keeper_memory_os_types.memory_id (selection_fact "Other evidence"));
-        "kind",`String "evidence_changed";"detail",`String "Current evidence changed during selection."]]) second;
-     "snapshot",replace_field "snapshot_revision" (`Int 8) second;
-     "count",replace_field "truncated_count" (`Int 1) second;
-     "future answer field",(match second with `Assoc fields -> `Assoc (("future_meaning",`String "changed")::fields) | _ -> fail "fixture")]
-let test_selection_malformed_output_keeps_whole_identity () =
-  let answer text=Masc.Keeper_tool_answer.answer ~tool_name:"keeper_memory_select" ~output_text:text in
-  List.iter (fun text -> check bool "malformed or noncompleted output is not projected" true (answer text=None))
-    ["not json"; {|{"status":"completed","selection_id":"a"}|};
-     Yojson.Safe.to_string (replace_field "status" (`String "unknown") (selection_receipt "a"));
-     Yojson.Safe.to_string (match selection_receipt "a" with
-       | `Assoc fields -> `Assoc (("selection_id",`String "duplicate")::fields) | _ -> fail "fixture")];
-  let unavailable reason=`Assoc ["status",`String "unavailable";"reason",`String reason;"selected",`List [];"incomplete",`Bool true] in
-  check bool "policy failures remain distinct" false
-    (selection_fingerprint (unavailable "lane_disabled")=selection_fingerprint (unavailable "keeper_excluded"))
-
-let test_large_selection_projection_keeps_answer_identity () =
-  let path = Filename.temp_file "masc-selection-identity" "" in
-  Sys.remove path;
-  Unix.mkdir path 0o755;
-  let cleanup () =
-    Fs_compat.remove_tree path
-  in
-  Fun.protect ~finally:cleanup @@ fun () ->
-  let claim = String.concat "\n" (List.init
-      (O.inline_ceiling_bytes O.default_model_projection / 32 + 1)
-      (fun i -> Printf.sprintf "Release R%04d requires two independent approvals." i)) in
-  let receipt id claim use = selection_receipt id
-    |> replace_field "selected" (`List [selected_memory ~claim ~use]) in
-  let project value =
-    let raw = Yojson.Safe.to_string value in
-    check bool "actual selected claim exceeds bridge ceiling" true
-      (String.length raw > O.inline_ceiling_bytes O.default_model_projection);
-    let result = Tool_result.make_ok ~tool_name:"keeper_memory_select"
-        ~start_time:(Tool_timing.start ()) ~data:value () in
-    let content = match Masc.Tool_bridge.to_agent_core_typed_result ~base_path:path
-        ~answer_reader:(fun output_text -> A.answer ~tool_name:"keeper_memory_select" ~output_text) result with
-      | Ok result -> result.Agent_core.Types.content
-      | Error error -> fail error.Agent_core.Types.message in
-    match O.decode_from_agent_core content with
-    | O.Decoded reference ->
-      check (option string) "stored original preserves full receipt bytes" (Some raw)
-        (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path:path)
-           ~sha256:reference.sha256 with Ok value -> value | Error _ -> fail "fetch failed");
-      content, reference
-    | _ -> fail "actual bridge must externalize this selected claim" in
-  let input = `Assoc ["purpose",`String "release policies"] in
-  let identity ?base_path ?(tool_name="keeper_memory_select") content =
-    match P.digest_tool_io ?base_path ~tool_name ~input ~output_text:content () with
-    | Some io -> io.P.output_fingerprint | None -> fail "identity missing" in
-  let first_value = receipt "selection-first" claim "current_decision" in
-  let first, first_ref = project first_value in
-  let second, second_ref = project (receipt "selection-second" claim "current_decision") in
-  check bool "audit receipts remain distinct raw blobs" false (first_ref.sha256=second_ref.sha256);
-  let expected = selection_fingerprint first_value in
-  check fingerprint "verified first blob has producer semantic identity" expected (identity ~base_path:path first);
-  check fingerprint "receipt-only change preserves semantic identity" expected (identity ~base_path:path second);
-  check bool "without owned store identity remains distinct" false (identity first=identity second);
-  let changed, changed_ref = project (receipt "selection-third" (claim ^ "\nR9999 requires owner approval.") "current_decision") in
-  let comparison, _ = project (receipt "selection-fourth" claim "comparison") in
-  List.iter (fun content -> check bool "claim and use remain semantic differences" false
-      (expected=identity ~base_path:path content)) [changed;comparison];
-  let forged =
-    O.encode_for_agent_core
-      (O.Stored (O.with_answer_fingerprint changed_ref first_ref.answer_fingerprint)) in
-  check fingerprint "different blob cannot assert another answer" (identity forged) (identity ~base_path:path forged);
-  check fingerprint "Whole_output tool ignores declared answer" (identity ~tool_name:"keeper_artifact_read" first)
-    (identity ~base_path:path ~tool_name:"keeper_artifact_read" first);
-  let blob_path reference =
-    let hex = Agent_core_sha256.to_hex reference.O.sha256 in
-    Filename.concat (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:path))
-      (Filename.concat (String.sub hex 0 2) hex) in
-  Unix.unlink (blob_path first_ref);
-  check fingerprint "missing blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
-  Fs_compat.save_file (blob_path first_ref) "corrupt replacement";
-  check fingerprint "corrupt blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
-  Printf.printf "MEMORY_SELECTION_LARGE_IDENTITY %s\n%!"
-    (Yojson.Safe.to_string (`Assoc ["raw_blobs_distinct",`Bool (first_ref.sha256<>second_ref.sha256);
-      "verified_answers_equal",`Bool (expected=identity ~base_path:path second);
-      "first_bytes",`Int first_ref.bytes;"second_bytes",`Int second_ref.bytes]))
-
-
 let test_a_manifest_wrapped_execute_keeps_identity () =
   let path = Filename.temp_file "masc-manifest-identity" "" in
   Sys.remove path;
@@ -696,10 +586,6 @@ let () =
             test_a_memory_rewrite_is_the_same_answer
         ; test_case "a source-bound rewrite is named by its hash" `Quick
             test_a_source_bound_rewrite_is_named_by_its_hash
-        ; test_case "selection receipt identity is not retrieval progress" `Quick test_selection_receipts_do_not_create_false_progress
-        ; test_case "malformed selection preserves fallback identity" `Quick test_selection_malformed_output_keeps_whole_identity
-        ; test_case "large selection preserves answer identity" `Quick
-            test_large_selection_projection_keeps_answer_identity
         ; test_case "a manifest-wrapped execute keeps identity" `Quick
             test_a_manifest_wrapped_execute_keeps_identity
         ; test_case "an inline execute envelope keeps identity" `Quick

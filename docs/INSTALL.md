@@ -1005,21 +1005,28 @@ run `validate-stores` again before starting the new server.
 
 ### Moving decision settings to System One
 
-The v0.93.1 default `runtime.toml` includes `[typesafeai]` even if you
-never configured a decision key. A build with
+The v0.93.1 and v0.94.0 defaults include `[typesafeai]` and
+`workspace_memory_selection_enabled = false` in `runtime.toml` even if
+you never configured a decision key. A build with
 [System One routes](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
 refuses that header. A direct start with the old file opens model setup
-without starting Keepers. The new `masc restart` detects the old header
-before stopping the running server. That check cannot protect tools on
+without starting Keepers. The new `masc restart` checks for unsupported
+tables and switches before stopping the running server. Workspaces waiting
+for their first model can still restart into setup. This check cannot protect tools on
 the old server once you change the file. Resolving an SSH endpoint reads
 the file again and can fail with `remote_ssh_runtime_config_invalid` on
 `[system_one]`.
 
 **Prepare a private copy while the old server runs.** In that copy,
-rename `[typesafeai]` to `[system_one]`, keep the job switches and
-`excluded_keepers`, and remove `absorb_gate` if present. A server list
-copied from an earlier default file still selects those servers under
-`[system_one]`. Check for it even if you already renamed the table.
+rename `[typesafeai]` and its subtables to `[system_one]`. Keep the Board
+attention, context review and Skill advice settings and `excluded_keepers`.
+Remove `absorb_gate` if present.
+
+Even if you already use `[system_one]`, delete
+`workspace_memory_selection_enabled`, including an explicit `false`.
+Remove the `workspace_memory_selection` entry from `[system_one.routes]`
+if present. Both settings are unsupported. A server list copied from
+an earlier default file still selects those servers under `[system_one]`.
 
 - To use an existing model order, remove the entire destination list and
   set `order` to that order's name in `[system_one]`.
@@ -1034,8 +1041,11 @@ copied from an earlier default file still selects those servers under
 The build supplies no decision server. With neither `order` nor
 `destinations`, only explicit job routes can send.
 
-**Switching to the new build.** If the running server cannot read the
-new table, use this sequence.
+**Switching to the new build.** Resolve pending Codex and ACP approvals
+before replacing the executable. The memory tool definitions change and
+these clients cannot resume an approval in its original conversation if
+the bound tools have changed. If the running server cannot read the new
+table, use this sequence.
 
 1. Before stopping the server, check the private copy with the incoming
    build's `preview-runtime-config` command if its deployment helper offers it.

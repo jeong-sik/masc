@@ -104,7 +104,6 @@ let tag_of_runtime_handler
   | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
-  | Tool_memory_select
   | Tool_memory_retract
   | Tool_memory_write
   | Tool_constitution_write
@@ -178,7 +177,7 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_artifact_draft | Keeper_tool_descriptor.Tool_artifact_publish | Keeper_tool_descriptor.Tool_skill_publish
     | Keeper_tool_descriptor.Tool_skill_update
     | Keeper_tool_descriptor.Tool_workspace_memory_read
-    | Keeper_tool_descriptor.Tool_memory_search | Keeper_tool_descriptor.Tool_memory_select
+    | Keeper_tool_descriptor.Tool_memory_search
     | Keeper_tool_descriptor.Tool_memory_retract | Keeper_tool_descriptor.Tool_memory_write
     | Keeper_tool_descriptor.Tool_constitution_write | Keeper_tool_descriptor.Tool_constitution_read
     | Keeper_tool_descriptor.Tool_constitution_remove | Keeper_tool_descriptor.Tool_wiki_search

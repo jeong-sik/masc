@@ -73,9 +73,9 @@ observation comes first. Search can find omitted facts. A patch walk with
 The surrounding instructions, source notices, Librarian working context,
 World discovery and tool definitions are separate.
 
-A larger digest can include more candidates before search. The historical
-[budget comparison](../rfc/RFC-keeper-memory-lifecycle-keeps-only-paths-that-do-work.md#52-턴마다-붙는-digest-목록)
-measured coverage. It did not measure avoided searches or better decisions.
+A larger digest can include more candidates before search. Measuring
+coverage alone cannot establish how often it avoids a search or improves
+a decision.
 Resuming an existing client session may send only changed rows. Check the
 actual request and model tokenizer before estimating cost. Report cache
 reads separately. See [the recall contract](../spec/12-memory-systems.md#recall-contract).

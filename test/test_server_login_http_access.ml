@@ -5,6 +5,60 @@ module Q = Authz_browser_request
 module R = Login_routes
 module Z = Authz_zone
 
+(* Record a held visit through the capture scope. A different
+   producer using the same counter name may not supply arbitrary columns or
+   label values to the full health response. *)
+let memory_usage_check () =
+  let module Store = Masc.Otel_metric_store in
+  let visits = Keeper_metrics.(to_string MemoryModelVisits) in
+  let tokens = Keeper_metrics.(to_string MemoryModelTokens) in
+  let base = [ "lane", "librarian_memory"; "operation", "read_range" ] in
+  let held =
+    base @ [ "transport", "cli"; "outcome", "held"; "coverage", "not_dispatched" ]
+  in
+  let spent =
+    base @ [ "transport", "http"; "outcome", "output_limit"; "field", "output" ]
+  in
+  let held_before = Store.metric_value_or_zero visits ~labels:held () in
+  let previous = Store.metric_value_or_zero tokens ~labels:spent () in
+  Masc.Memory_lane_usage.observe Read_range (fun () ->
+    Masc.Exact_lane_slot_capture.cli_not_run
+      (Masc.Keeper_lane_cli_oneshot.Held { runtime_id = "private-slot"; until = 40. }));
+  Store.inc_counter tokens ~labels:spent ~delta:17. ();
+  Store.inc_counter visits ~labels:(held @ [ "owner", "private-owner" ]) ();
+  Store.inc_counter tokens
+    ~labels:(base @ [ "transport", "http"; "outcome", "private-outcome"; "field", "output" ]) ();
+  fun reply ->
+    let usage =
+      match member "memory_model_usage" reply with
+      | Some section -> section
+      | None -> Alcotest.fail "full health has no memory model usage"
+    in
+    let check_series key labels expected =
+      let module Json = Yojson.Safe.Util in
+      let rows = usage |> Json.member key |> Json.to_list in
+      let matches row =
+        List.for_all (fun (name, label) -> Json.member name row = `String label) labels
+      in
+      let counts =
+        List.filter_map
+          (fun row -> if matches row then Some (Json.to_number (Json.member "count" row)) else None)
+          rows
+      in
+      Alcotest.(check (list (float 0.))) ("the admin reads the process " ^ key) [ expected ] counts;
+      List.iter (fun row ->
+        let names = List.map fst (Json.to_assoc row) in
+        Alcotest.(check (list string)) "only the declared dimensions of this counter"
+          (List.sort String.compare ("count" :: List.map fst labels))
+          (List.sort String.compare names);
+        Alcotest.(check bool) "a foreign label value stays outside the projection" false
+          (Json.member "outcome" row = `String "private-outcome"))
+        rows
+    in
+    check_series "visits" held (held_before +. 1.);
+    check_series "tokens" spent (previous +. 17.)
+;;
+
 let dashboard_bridge_rbac_and_sse_matrix () =
   with_installation (fun t ->
     Eio.Switch.run (fun sw ->
@@ -1529,7 +1583,14 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
           in
           Alcotest.(check int) ("Admin session POST /mcp/operator: " ^ admin_op_mcp.body) 200 admin_op_mcp.status;
           (* D4: GET /health & GET /health?full=1 RBAC. *)
+          let check_usage = memory_usage_check () in
           let anon_health = send (fresh_browser ()) router ~meth:"GET" ~path:"/health" in
+          Alcotest.(check bool) "anonymous health omits memory usage" true
+            (Option.is_none (member "memory_model_usage" anon_health));
+          let probe = send admin router ~meth:"GET" ~path:"/health" in
+          Alcotest.(check int) "admin probe succeeds" 200 probe.status;
+          Alcotest.(check bool) "the short probe omits memory usage even for admins" true
+            (Option.is_none (member "memory_model_usage" probe));
           Alcotest.(check int) "anonymous GET /health is 200" 200 anon_health.status;
           Alcotest.(check bool)
             "anonymous GET /health carries Multi_account"
@@ -1564,6 +1625,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
             "Admin GET /health?full=1 preserves account_mode Multi_account"
             true
             (contains ~sub:"\"Multi_account\"" full_health.body);
+          check_usage full_health;
           (* D4: Host-affecting route elevations deny Worker and Admin PAT with 403. *)
           List.iter
             (fun (meth, path) ->

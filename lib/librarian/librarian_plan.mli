@@ -12,8 +12,9 @@
     - [Synthesize]: resolves short premise refs ([m1], [m2], ...) to canonical
       memory IDs, constructs a [Derived] fact citing those premises, and
       preserves the premise facts in Memory.
-    - [Molt]: proactively sheds named facts into compacted cold archive as
-      {!Librarian_effects.Molted}.
+    - [Molt]: archives named facts as {!Librarian_effects.Molted} only
+      when making room or running a structural cleanup. An ordinary read
+      leaves this operation out without spending its references.
     - [Promote_to_world]: resolves supporting local fact refs to canonical
       [source_fact_ids] and records a {!Librarian_lifecycle.world_promotion}
       in [effects.promotions] without removing local facts. If any supporting

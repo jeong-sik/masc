@@ -243,7 +243,9 @@ let unread_names toml =
   refused
     "MASC reads no such table. Move its settings before removing it. Decision routes and Keeper \
      exclusions belong in [system_one], accounts in [providers.<account>], model steps in \
-     [runtime.orders.<order>] and custom models in [runtime.services.<service>.models.<model>]."
+     [runtime.orders.<order>] and custom models in [runtime.services.<service>.models.<model>]. \
+     Before renaming a decision table, check the removed options in \
+     docs/INSTALL.md#moving-decision-settings-to-system-one."
     tables
   @ refused "MASC reads no such key. A setting is written in a table" keys
 ;;

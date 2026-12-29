@@ -26,6 +26,8 @@ val to_json : t -> Yojson.Safe.t
 (** Carries a reason when unresolved. When measured, conveys the scope,
     counts, optional first reported request and excluded attempts. A new
     Codex session can include its start reason, a resume its host decisions.
+    A Claude Code turn total can include its input mode, the User blocks
+    of a resume and whether the client reported compaction during the turn.
     An unknown decision never invalidates the separately measured counts. *)
 
 val response_field : t -> string * Yojson.Safe.t

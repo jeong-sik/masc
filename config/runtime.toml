@@ -720,12 +720,11 @@ board_attention = true
 # Only decision servers report confidence. A model order chooses a label
 # and can explicitly request review. Reassess the floor when changing servers.
 board_attention_confidence_floor = 0.3
-# These three jobs send different content. Each requires a separate opt-in,
+# These jobs send different content. Each requires a separate opt-in,
 # even with its own server. Skill applicability includes the turn and tool
 # inputs, with secret values masked.
 context_review = false
 skill_applicability = false
-workspace_memory_selection_enabled = false
 # Exclude these Keepers from every System One job.
 excluded_keepers = []
 
@@ -734,7 +733,6 @@ excluded_keepers = []
 # [system_one.routes]
 # board_attention = "triage"
 # skill_applicability = "triage"
-# workspace_memory_selection = "review"
 # context_review = "review"
 
 [skills]

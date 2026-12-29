@@ -365,6 +365,9 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
       | Some state ->
         Keeper_memory_writer_health.section_json ~config:(Mcp_server.workspace_config state))
   in
+  let memory_model_usage =
+    compute_section ~name:"memory_model_usage" ~timings Memory_lane_usage.health_json
+  in
   let subsystems = Subsystem_health.observations () in
   let subsystem_health =
     compute_section ~name:"subsystem_health" ~timings (fun () ->
@@ -420,6 +423,7 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
     ("keeper_fleet_safety", keeper_fleet_safety);
     ("keeper_identity_drift", keeper_identity_drift_json);
     ("librarian", librarian_json);
+    ("memory_model_usage", memory_model_usage);
     ("publication_recovery_activation", publication_recovery_activation_json);
     ("keeper_reaction_ledger", reaction_ledger_json);
     ("keeper_owner", keeper_owner_json);

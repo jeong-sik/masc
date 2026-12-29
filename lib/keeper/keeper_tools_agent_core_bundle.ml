@@ -46,7 +46,6 @@ let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
   | Keeper_tool_descriptor.Tool_skill_update
   | Keeper_tool_descriptor.Tool_workspace_memory_read
   | Keeper_tool_descriptor.Tool_memory_search
-  | Keeper_tool_descriptor.Tool_memory_select
   | Keeper_tool_descriptor.Tool_memory_retract
   | Keeper_tool_descriptor.Tool_memory_write
   | Keeper_tool_descriptor.Tool_constitution_write
@@ -196,7 +195,6 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_skill_update
   | Keeper_tool_descriptor.Tool_workspace_memory_read
   | Keeper_tool_descriptor.Tool_memory_search
-  | Keeper_tool_descriptor.Tool_memory_select
   | Keeper_tool_descriptor.Tool_memory_retract
   | Keeper_tool_descriptor.Tool_memory_write
   | Keeper_tool_descriptor.Tool_constitution_write

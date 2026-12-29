@@ -70,7 +70,7 @@ type answer_schemas =
   { range : schema  (** [Read_range]: Memory, the working state and units. *)
   ; item_alone : schema
         (** [Read_item_alone]: one item and nothing to name in Memory. *)
-  ; room : schema  (** [Make_room]: Memory and the working state, no unit. *)
+  ; room : schema  (** [Make_room] or [Molt_and_synthesize]: Memory and working state, no unit. *)
   }
 [@@deriving eq, show]
 

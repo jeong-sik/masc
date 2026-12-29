@@ -38,19 +38,6 @@ let save db (fact : world_fact) =
       ]
 ;;
 
-(* Only a fact that anybody may read, and that still stands, can be found. *)
-let save_search_row db (fact : world_fact) =
-  if is_active_lifecycle fact.lifecycle && not (is_private_scope fact.scope)
-  then
-    World_memory_search.replace db ~kind:Fts_world_fact ~target_id:fact.fact_id
-      ~title:
-        (scope_to_string fact.scope
-         ^ ":"
-         ^ Keeper_memory_os_types.category_to_string fact.category)
-      ~body:fact.claim ~facets:fact.facets
-  else World_memory_search.remove db ~kind:Fts_world_fact ~target_id:fact.fact_id
-;;
-
 let says_the_same (stored : world_fact) ~category ~lifecycle (fact : World_memory_write.fact) =
   String.equal stored.claim fact.content.claim
   && stored.category = category
@@ -103,7 +90,7 @@ let put_on ?promotion db ~now ~actor ~fact_id ~category ~lifecycle (fact : World
       }
     in
     let* () = save db written in
-    let* () = save_search_row db written in
+    let* () = World_memory_search.update_fact db written in
     let+ () =
       record db ~kind:Fact_upserted ~previous:stored ~fact:written ~promotion
         ~summary:
@@ -139,7 +126,7 @@ let transition_on db ~now ~actor ~fact_id ~to_lifecycle ~reason =
       { stored with lifecycle; revision = stored.revision + 1; updated_seq = seq }
     in
     let* () = save db written in
-    let* () = save_search_row db written in
+    let* () = World_memory_search.update_fact db written in
     let+ () =
       record db ~kind:Fact_lifecycle_changed ~previous:(Some stored) ~fact:written
         ~promotion:None

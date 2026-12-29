@@ -257,9 +257,14 @@ let keepers_json ~caller ~profile_snapshot ~keeper_names (config : Workspace.con
                   in
                   dt_phase := Time_compat.now () -. t_phase;
                   let now_ts = Time_compat.now () in
+                  let reply =
+                    if words then
+                      Operator_keeper_reply.read ~base_dir:config.base_path ~keeper_name:meta.name
+                    else Keeper_status_runtime.Reply_not_read
+                  in
                   let diagnostic =
                     Keeper_status_runtime.keeper_diagnostic_json
-                      ~meta ~lifecycle:registry_lifecycle ~history_items:[] ~now_ts
+                      ~meta ~lifecycle:registry_lifecycle ~reply ~now_ts
                   in
                   let attention, (_ : Dashboard_projection_read.completeness) =
                     Keeper_status_bridge.attention_of_reading meta reading approval_queue

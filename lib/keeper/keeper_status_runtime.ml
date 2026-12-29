@@ -87,64 +87,28 @@ let keeper_health_to_string = function
   | KH_failing -> "failing"
   | KH_offline -> "offline"
 
-let json_string_opt key json = Json_util.get_string_nonempty json key
-
-let json_float_opt key json = Safe_ops.json_float_opt key json
-
-type reply_delivery_status =
+type reply_observation =
+  | Reply_not_read
+  | Reply_unavailable
   | Reply_never
-  | Reply_awaiting
-  | Reply_delivered
+  | Reply_unlinked
+  | Reply_awaiting of string
+  | Reply_failed of string
+  | Reply_recorded of { request_row : string; reply_row : string; at : float }
 
-let reply_delivery_status_to_string = function
-  | Reply_never -> "never"
-  | Reply_awaiting -> "awaiting_reply"
-  | Reply_delivered -> "delivered"
-
-let keeper_reply_snapshot_of_history (history_items : Yojson.Safe.t list) =
-  let normalize_content item =
-    match json_string_opt "content" item with
-    | Some value -> value
-    | None -> Option.value ~default:"" (json_string_opt "preview" item)
-  in
-  let update_last role ts content ((last_user, last_assistant) as acc) =
-    match Keeper_context_core_message_json.role_of_string_opt (String.lowercase_ascii role) with
-    | Some Agent_core.Types.User ->
-      (Some (ts, content), last_assistant)
-    | Some Agent_core.Types.Assistant ->
-      (last_user, Some (ts, content))
-    | Some (Agent_core.Types.System | Agent_core.Types.Tool) | None -> acc
-  in
-  let last_user, last_assistant =
-    List.fold_left
-      (fun acc item ->
-        match item with
-        | `Assoc _ ->
-            let role = Json_util.get_string item "role" in
-            let ts_unix =
-              match json_float_opt "ts_unix" item with
-              | Some ts when ts > 0.0 -> Some ts
-              | _ -> json_float_opt "timestamp" item
-            in
-            let content = normalize_content item in
-            (match role, ts_unix with
-            | Some role, Some ts -> update_last role ts content acc
-            | _ -> acc)
-        | _ -> acc)
-      (None, None) history_items
-  in
-  let status, ts_json, preview_json =
-    match last_user, last_assistant with
-    | None, None -> (Reply_never, `Null, `Null)
-    | Some (user_ts, _), Some (assistant_ts, preview) when assistant_ts >= user_ts ->
-        (Reply_delivered, `Float assistant_ts, `String preview)
-    | Some _, Some (assistant_ts, preview) ->
-        (Reply_awaiting, `Float assistant_ts, `String preview)
-    | Some _, None -> (Reply_awaiting, `Null, `Null)
-    | None, Some (assistant_ts, preview) ->
-        (Reply_delivered, `Float assistant_ts, `String preview)
-  in
-  (`String (reply_delivery_status_to_string status), ts_json, preview_json)
+let reply_fields reply =
+  let status value = "last_reply_status", `String value in
+  let request id = "last_request_row_id", `String id in
+  match reply with
+  | Reply_not_read -> []
+  | Reply_never -> [ status "never" ]
+  | Reply_unavailable -> [ status "unavailable" ]
+  | Reply_unlinked -> [ status "unlinked" ]
+  | Reply_awaiting id -> [ status "awaiting_reply"; request id ]
+  | Reply_failed id -> [ status "failed"; request id ]
+  | Reply_recorded { request_row; reply_row; at } ->
+    [ status "recorded"; request request_row;
+      "last_reply_row_id", `String reply_row; "last_reply_at", `Float at ]
 
 (* Wire vocabularies shared with the dashboard. Both are closed here so a new
    case cannot reach the wire without the compiler naming every consumer. *)
@@ -313,7 +277,7 @@ let keeper_recoverable = function
 let keeper_diagnostic_json
     ~(meta : keeper_meta)
     ~(lifecycle : Keeper_registry.Lifecycle_reading.t option)
-    ~(history_items : Yojson.Safe.t list)
+    ~reply
     ~(now_ts : float) : Yojson.Safe.t =
   let keepalive_running =
     keepalive_running_of_phase
@@ -324,15 +288,12 @@ let keeper_diagnostic_json
   let quiet_reason = classify_keeper_quiet_reason ~meta ~keepalive_running ~now_ts in
   let health_state = keeper_health_state ~meta ~lifecycle in
   let next_action_path = keeper_next_action_path ~health_state ~quiet_reason in
-  let last_reply_status, last_reply_at, last_reply_preview =
-    keeper_reply_snapshot_of_history history_items
-  in
   (* The deleted workspace-agent projection was the only producer for this
      field. Do not reinterpret the display-oriented proactive reason as an
      error classifier. *)
   let last_error = `Null in
   `Assoc
-    [
+    ([
       ("health_state", `String (keeper_health_to_string health_state));
       ( "quiet_reason",
         Json_encode.string_opt
@@ -341,12 +302,9 @@ let keeper_diagnostic_json
        `String (keeper_next_action_path_to_string next_action_path));
       ("recoverable", `Bool (keeper_recoverable health_state));
       ("summary", `String (keeper_diagnostic_summary ~health_state ~quiet_reason));
-      ("last_reply_status", last_reply_status);
-      ("last_reply_at", last_reply_at);
-      ("last_reply_preview", last_reply_preview);
       ("last_error", last_error);
       ("keepalive_running", `Bool keepalive_running);
-    ]
+    ] @ reply_fields reply)
 
 (** Derive pipeline stage directly from the Keeper lifecycle phase. *)
 let pipeline_stage_of_phase (phase : Keeper_state_machine.phase) : string =

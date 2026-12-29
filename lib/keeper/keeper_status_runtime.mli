@@ -65,10 +65,23 @@ val keepalive_running_of_phase : Keeper_state_machine.phase option -> bool
     [true] exactly in the phase that may execute a turn (Running), [false]
     for every other phase and for a keeper with no registry entry. *)
 
+(** The newest conversation request, in append order. A recorded reply
+    belongs to that request. It says nothing about delivery on a connector.
+    [Reply_not_read] omits private fields. [Reply_unavailable] preserves a
+    failed read, [Reply_unlinked] a transcript with no reliable join. *)
+type reply_observation =
+  | Reply_not_read
+  | Reply_unavailable
+  | Reply_never
+  | Reply_unlinked
+  | Reply_awaiting of string
+  | Reply_failed of string
+  | Reply_recorded of { request_row : string; reply_row : string; at : float }
+
 val keeper_diagnostic_json :
   meta:keeper_meta ->
   lifecycle:Keeper_registry.Lifecycle_reading.t option ->
-  history_items:Yojson.Safe.t list ->
+  reply:reply_observation ->
   now_ts:float ->
   Yojson.Safe.t
 (** [phase] is the keeper's registry phase, [None] when it has no registry

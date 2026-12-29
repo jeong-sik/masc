@@ -97,6 +97,8 @@ export function outputMonitor(t) {
     $("hls-stats").textContent = size(output) + t(" · total ", " · 누적 ") + output.frames + t(" frames", "프레임")
       + t(" · repeated ", " · 반복 ") + output.held_frames
       + (output.frames ? " (" + (100 * output.held_frames / output.frames).toFixed(1) + "%)" : "")
+      + t(" · input cap ", " · 입력 상한 ") + output.input_fps_limit + " fps"
+      + t(" · reductions ", " · 감속 ") + output.input_reductions
       + t(" · late input (now / max) ", " · 입력 지연(현재 / 최대) ")
       + output.encoder_late_ms + " / " + output.max_encoder_late_ms + " ms"
       + t(" · colour bars ", " · 컬러바 ") + output.slate_frames

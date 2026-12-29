@@ -15,7 +15,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from studio_output import Output, Permit, Picture
+from studio_output import STUDIO, Output, Permit, Picture
 from studio_sound import RATE, Soundtrack, reap
 
 if TYPE_CHECKING:
@@ -111,6 +111,8 @@ class Simulcast:
         self.max_cut_wait = 0.0
         self.encoder_late = 0.0
         self.max_encoder_late = 0.0
+        self._lower_input = False
+        self.reductions = 0
         self.silent_blocks = 0
         self.silent_run = 0
         self.max_silent_run = 0
@@ -123,6 +125,12 @@ class Simulcast:
         if self.task is None:
             self.task = asyncio.create_task(self._run())
 
+    @property
+    def input_fps(self) -> int:
+        if self._lower_input and self.state in (State.STARTING, State.LIVE):
+            return STUDIO.fps
+        return self.picture.fps
+
     def report(self) -> dict[str, object]:
         return {
             "state": self.state, "sound": self.sound.state, "frames": self.frames,
@@ -132,6 +140,7 @@ class Simulcast:
             "max_silent_ms": round(1000 * self.max_silent_run / self.picture.fps),
             "max_cut_wait_ms": round(self.max_cut_wait * 1000, 1),
             "encoder_late_ms": round(self.encoder_late * 1000, 1),
+            "input_fps_limit": self.input_fps, "input_reductions": self.reductions,
             "max_encoder_late_ms": round(self.max_encoder_late * 1000, 1),
             "slate_frames": self.slate_frames, "silent_blocks": self.silent_blocks,
             "last_interval": self.last_interval,
@@ -154,7 +163,7 @@ class Simulcast:
             self.peak_dbfs = round(20 * math.log10(max(max(samples), -min(samples)) / 32768), 1)
             self.silent_run = 0
 
-    def _delivered(self, number: int | None, previous: int | None, block: bytes) -> None:
+    def _delivered(self, number: int | None, previous: int | None, block: bytes, late: float) -> None:
         # Count only complete pairs passed to the encoder. A new input
         # means the console submitted another JPEG, even for a still.
         if number is None:
@@ -163,6 +172,17 @@ class Simulcast:
             self.held_frames += 1
         self._meter(block)
         self.frames += 1
+        self.encoder_late = max(0.0, late)
+        self.max_encoder_late = max(self.max_encoder_late, self.encoder_late)
+        # Leave the output clock and PCM untouched. When the write queue
+        # costs half a segment, ask the browser for fewer fresh JPEGs until
+        # the encoder has recovered to within a quarter of a segment.
+        if self._lower_input:
+            if self.encoder_late <= SEGMENT_SECONDS / 4:
+                self._lower_input = False
+        elif self.picture.fps > STUDIO.fps and self.encoder_late >= SEGMENT_SECONDS / 2:
+            self._lower_input = True
+            self.reductions += 1
         length = SEGMENT_SECONDS * self.picture.fps
         if self.frames % length == 0:
             old_held, old_slate, old_silent = self._at_interval
@@ -293,9 +313,7 @@ class Simulcast:
                 await process.stdin.drain()
                 await loop.sock_sendall(sender, block)
                 number = current.number if current else None
-                self._delivered(number, previous, block)
+                self._delivered(number, previous, block, loop.time() - (due + 1 / self.picture.fps))
                 previous = number
-                self.encoder_late = max(0.0, loop.time() - (started + self.frames / self.picture.fps))
-                self.max_encoder_late = max(self.max_encoder_late, self.encoder_late)
                 if self.state == State.STARTING and all((folder / name).is_file() for name in PLAYLISTS):
                     self.state = State.LIVE

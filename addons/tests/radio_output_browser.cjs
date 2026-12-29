@@ -263,6 +263,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     const steady = (await readStatus()).transmission;
     report.delivery = { ...steady, output: { ...steady.output, playlists: undefined } };
     report.jpegByScene = await desk.evaluate(() => window.jpegByScene);
+    assert.equal(steady.output.state, "live", JSON.stringify(report.delivery.output));
     assert(steady.largest_jpeg_bytes > 0 && steady.largest_jpeg_bytes <= steady.jpeg_limit_bytes);
     assert(Math.max(...Object.values(report.jpegByScene)) >= steady.largest_jpeg_bytes);
     const interval = steady.output.last_interval;
@@ -273,7 +274,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert(steady.output.max_silent_ms > 3500, "Console did not detect the interruption");
     assert.equal(steady.viewers, 1);
     const rolled = await desk.request.get(origin + links.tv);
+    assert.equal(rolled.status(), 200);
     const sequence = (await rolled.text()).match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/);
+    assert(sequence, "The live playlist has no media sequence");
     report.mediaSequence = Number(sequence[1]);
     assert(report.mediaSequence > 0);
     assert.equal(await command("revoke"), "revoked");

@@ -929,6 +929,11 @@ MP4 segments. A late frame holds
 the last current picture. The console reports the largest JPEG accepted
 and how late the audio and video inputs reached the encoder relative to
 the end of each frame interval. This does not measure listener latency.
+At one second of encoder lag, the HD profiles temporarily limit new
+JPEG requests to 12 per second. Once the lag falls to half a second
+or less, the original rate resumes. The console displays this limit
+and counts each reduction. The output keeps its frame rate and audio
+clock. Extra repeats still count as held frames.
 On a cut the HLS writer gives the new picture up to one segment (two
 seconds) from observation before falling back to colour bars and silence.
 This wait may use at most half of the time left before the six-second
@@ -962,7 +967,8 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 30 --
 ```
 
 The command copies both live streams to `tv.mp4` and `radio.m4a` without
-re-encoding. It writes sizes, digests, decoded frame counts, measured
+re-encoding. When available, it runs the post-capture decoders with
+lower scheduling priority using nice. It writes sizes, digests, decoded frame counts, measured
 integrated loudness and true peak to `measurement.json`. Null loudness
 denotes a non-finite meter reading. Start and end differences are
 container timestamps. The counters under `while_recording` cover the wall

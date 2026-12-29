@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import time
 from datetime import UTC, datetime
@@ -152,9 +153,14 @@ def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
     return windows
 
 
+# Measurements can overlap live HLS production on the same host.
+# Keep remux and relay time-sensitive, give offline decoders lower priority.
+_ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
+
+
 def measure(file: Path, seconds: int, *, video: bool) -> dict:
     streams = json.loads(subprocess.check_output([
-        "ffprobe", "-loglevel", "error", "-threads", "1", "-count_frames", "-show_entries",
+        *_ANALYSIS, "ffprobe", "-loglevel", "error", "-threads", "1", "-count_frames", "-show_entries",
         "stream=codec_type,codec_name,width,height,sample_rate,channels,start_time,duration,avg_frame_rate,nb_read_frames",
         "-of", "json", str(file),
     ]))["streams"]
@@ -171,7 +177,7 @@ def measure(file: Path, seconds: int, *, video: bool) -> dict:
     # is discarded. No gain changes are written to either recording.
     visual = ["-map", "0:v:0", "-vf", "blackdetect=d=1:pic_th=0.98:pix_th=0.1,freezedetect=n=-60dB:d=2"]
     meter = subprocess.run([
-        "ffmpeg", "-nostdin", "-nostats", "-xerror", "-threads", "1", "-filter_threads", "1", "-i", str(file),
+        *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-threads", "1", "-filter_threads", "1", "-i", str(file),
         "-map", "0:a:0", "-af", "silencedetect=n=-60dB:d=0.5,loudnorm=print_format=json",
         *(visual if video else []), "-f", "null", "-",
     ], check=True, capture_output=True, text=True)

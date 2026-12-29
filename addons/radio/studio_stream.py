@@ -122,7 +122,6 @@ class Transmission:
     async def publish(self, socket: web.WebSocketResponse) -> None:
         next_read = 0.0
         due = time.monotonic()
-        period = 1 / (self.output.picture if self.output else STUDIO).fps
         while not self.ended and not socket.closed:
             started = time.monotonic()
             programme = self.programme
@@ -160,6 +159,7 @@ class Transmission:
             # rounding cannot progressively slow the sender. A late
             # console gets a single new request and no backlog.
             now = time.monotonic()
+            period = 1 / (self.output.input_fps if self.output else STUDIO.fps)
             due = max(now, due + period)
             await asyncio.sleep(due - now)
 

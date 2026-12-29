@@ -15,7 +15,7 @@ from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
 from media_vault import MediaVault
 from models import SegmentKind, TrackSource
 from station_breaks import Rotation, StationBreaks, StationClip
-from studio_hls import CUT_WAIT, Simulcast
+from studio_hls import CUT_WAIT, Simulcast, State
 from studio_output import Output, Permit
 from studio_sound import Cue, Recording, Sound, Speech, _approved, master
 from studio_stream import (
@@ -325,11 +325,12 @@ class LocalStudio(receiver.StationCase):
         self.assertIsNone((await sender.receive_json())["output"])
         self.assertEqual((await self.local.get("/studio/output/main/unknown/tv.m3u8")).status, 404)
 
-    def grant(self, audio: bytes) -> tuple[Output, Permit]:
+    def grant(self, audio: bytes, profile_name: str = "studio") -> tuple[Output, Permit]:
         directory = self.config.data_dir
         assert directory is not None
         profile = directory / "studio-output.toml"
-        profile.write_text(f'[channels.main]\napproved_sha256 = ["{hashlib.sha256(audio).hexdigest()}"]\n')
+        digest = hashlib.sha256(audio).hexdigest()
+        profile.write_text(f'[channels.main]\nprofile = "{profile_name}"\napproved_sha256 = ["{digest}"]\n')
         profile.chmod(0o600)
         output = Output(directory, self.store.audio_dir, "ffmpeg")
         permission = output.permission("main")
@@ -389,19 +390,36 @@ class LocalStudio(receiver.StationCase):
         self.assertIsNone(stream.report()["last_interval"])
         previous = None
         for n, number in enumerate([*range(1, 13), *([12] * 8), *([None] * 4)]):
-            stream._delivered(number, previous, sound if n < 18 else quiet)
+            stream._delivered(number, previous, sound if n < 18 else quiet, 0)
             previous = number
         first = {"seconds": 2, "end_frame": 24, "fresh": 12, "held": 8, "slate": 4, "silent": 6}
         self.assertEqual(stream.report()["last_interval"], first)
         for number in range(13, 37):
             self.assertEqual(stream.report()["last_interval"], first)
-            stream._delivered(number, previous, sound)
+            stream._delivered(number, previous, sound, 0)
             previous = number
         report = stream.report()
         self.assertEqual(report["last_interval"],
                          {"seconds": 2, "end_frame": 48, "fresh": 24, "held": 0, "slate": 0, "silent": 0})
         self.assertEqual((report["held_frames"], report["slate_frames"], report["silent_blocks"]), (8, 4, 6))
         self.assertEqual((report["pcm_peak_dbfs"], report["silent_ms"], report["max_silent_ms"]), (-6.0, 0, 500))
+
+    async def test_input_relief_does_not_retime_the_output_and_releases_a_failed_encoder(self) -> None:
+        output, permit = self.grant(b"local", "full-hd")
+        room = Transmission(lambda: Programme({}, None), self.air.clock)
+        stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                           room.clock, PICTURE_TIMEOUT)
+        stream.state = State.LIVE
+        limits = []
+        for n, delay in enumerate((0, 1.2, .9, .6, .4, .9, 1.1)):
+            stream._delivered(n, n - 1, stream.sound.silence, delay)
+            limits.append(stream.input_fps)
+        self.assertEqual(limits, [30, 12, 12, 12, 30, 30, 12])
+        self.assertEqual(stream.report()["input_reductions"], 2)
+        self.assertEqual(stream.report()["fps"], 30)
+        self.assertEqual(stream.report()["silent_ms"], round(7000 / 30))
+        stream.state = State.FAILED
+        self.assertEqual(stream.input_fps, 30)
 
     async def test_overdue_cut_without_a_picture_can_still_send_silence_and_resume(self) -> None:
         output, permit = self.grant(b"local")

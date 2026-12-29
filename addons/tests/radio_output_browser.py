@@ -18,7 +18,7 @@ from aiohttp.test_utils import TestServer, unused_port
 from hub import BroadcastHub
 from models import SegmentKind, SegmentStatus, TrackSource
 from public_receiver import SCHEDULE_CHECKED, build_receiver
-from radio_link_receivers import compare, exercise
+from radio_link_receivers import ANALYSIS, compare, exercise
 from test_radio_web import MultiChannelWebReceiverTests
 from web import build_app
 
@@ -37,7 +37,8 @@ def calibration(target: Path, frequency: int, *, left_only: bool = False) -> Non
 def pcm(file: Path) -> array:
     samples = array("h")
     samples.frombytes(subprocess.check_output([
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-i", str(file),
+        *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-filter_threads", "1",
+        "-i", str(file),
         "-map", "0:a", "-ar", "48000", "-f", "s16le", "pipe:1",
     ]))
     if sys.byteorder != "little":
@@ -67,9 +68,10 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     # The two colour references come from *received* frames. Crop out all
     # text so a caption-only update cannot masquerade as a scene transition.
     raw = subprocess.check_output([
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-i", str(tv),
+        *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-filter_threads", "1",
+        "-i", str(tv),
         "-an", "-vf", "crop=iw:ih*0.3:0:ih*0.16,scale=16:5,format=rgb24",
-        "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1",
+        "-threads", "1", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1",
     ])
     width = 16 * 5 * 3
     frames = [raw[i:i + width] for i in range(0, len(raw), width)]
@@ -77,7 +79,7 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     assert len(set(frames)) > 1, "The picture never changed"
     # Record the actual presentation times, including any edit list offset.
     stamps = json.loads(subprocess.check_output([
-        "ffprobe", "-v", "error", "-select_streams", "v", "-show_frames",
+        *ANALYSIS, "ffprobe", "-v", "error", "-threads", "1", "-select_streams", "v", "-show_frames",
         "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", str(tv),
     ]))["frames"]
     times = [float(row["best_effort_timestamp_time"]) for row in stamps]

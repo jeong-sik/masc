@@ -318,7 +318,17 @@
     return requestText("Open link", "원곡 보기");
   }
 
+  // The listener's chosen music service can change the item badge on
+  // its own. The source of the station clock has a separate lifetime.
+  function relaySource(active) {
+    const source = $("relay-source");
+    if (!source) return;
+    source.hidden = !active;
+    if (active) source.textContent = requestText("BACKUP", "예비 방송");
+  }
+
   function clearNowPlaying(keepStationCredit = false) {
+    relaySource(false);
     $("np-kind").classList.remove("is-panel", "is-standby", "is-newsroom");
     for (const id of ["np-kind", "np-speaker", "np-title", "np-text", "up-next"]) {
       if (keepStationCredit && (id === "np-kind" || id === "np-title")) continue;
@@ -1136,6 +1146,7 @@
 
     const extLink = $("ext-link");
     const npText = $("np-text");
+    relaySource(data.continuity && data.state === "live" && data.playing);
     const npKindEl = $("np-kind");
     if (npKindEl && npKindEl.classList) {
       npKindEl.classList.remove("is-panel", "is-standby", "is-newsroom");
@@ -1156,10 +1167,7 @@
         track: (seg.track && srcLabelMap[seg.track.source]) || requestText("MUSIC", "노래"),
         spot: speech,
       };
-      // A relay break is still on air. Identify the source alongside
-      // the item, independently of the station's live status.
-      const kind = kindMap[seg.kind] || requestText("LIVE", "방송 중");
-      npKindEl.textContent = data.continuity ? requestText("BACKUP · ", "예비 방송 · ") + kind : kind;
+      npKindEl.textContent = kindMap[seg.kind] || requestText("LIVE", "방송 중");
       if (npKindEl && npKindEl.classList) {
         npKindEl.classList.toggle("is-panel", Boolean(seg.is_panel));
         npKindEl.classList.toggle("is-standby", Boolean(seg.is_standby));
@@ -2332,6 +2340,7 @@
         latestSnapshot = null;
         lastOnAir = null;
         cancelHandover();
+        relaySource(false);
         $("np-title").textContent = "Tuning...";
         $("np-kind").textContent = "";
         $("np-speaker").textContent = "";

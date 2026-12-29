@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import socket
 import subprocess
 import sys
 from difflib import SequenceMatcher
 from pathlib import Path
 
+ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
+
 
 def fingerprints(path: Path) -> tuple[list[str], list[str]]:
     # Hash the decoded pictures and PCM packets. A remux changes container
     # timestamps, possibly also the first AAC packet's decoder history.
     raw = subprocess.check_output([
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1",
+        *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-filter_threads", "1",
         "-i", str(path), "-map", "0:v:0", "-map", "0:a:0", "-threads", "1",
         "-fps_mode:v", "passthrough", "-f", "framehash", "-hash", "sha256", "pipe:1",
     ], text=True)

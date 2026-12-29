@@ -989,7 +989,7 @@ async function runAppTest() {
   [
     "channels", "shows", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
     "live-pill", "live-state", "channel-freq", "show-title", "show-meta",
-    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
+    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "relay-source", "np-kind", "np-speaker", "np-title",
     "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
     "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
     "request-submit", "req-feedback", "req-listener", "req-note",
@@ -1250,7 +1250,9 @@ async function runAppTest() {
   song = { ...makeOnAir("bridge", "Interval"), continuity: true };
   await onAirIntervalFn();
   assert.strictEqual(els.get("live-state").textContent, "ON AIR");
-  assert.ok(els.get("np-kind").textContent.startsWith("BACKUP"), "the item names its source");
+  assert.equal(els.get("relay-source").hidden, false);
+  assert.equal(els.get("relay-source").textContent, "BACKUP");
+  assert.notEqual(els.get("np-kind").textContent, "", "the player still names the kind of item");
   assert.deepStrictEqual([cabinet.live, cabinet.now], [false, -1], "a break names no programme on air");
 
   // A single stale snapshot leaves the deck running. Reopening it would interrupt the same song.
@@ -1258,7 +1260,7 @@ async function runAppTest() {
   song.playing = { id: "song-C", kind: "track", duration: 180, elapsed: 12,
     track: { audio_url: "/track/local:sample01" } };
   await onAirIntervalFn();
-  assert.ok(!els.get("np-kind").textContent.includes("BACKUP"), "the producer is back");
+  assert.equal(els.get("relay-source").hidden, true, "the producer is back");
   const playing = syncCalls.length;
   const stops = stopCalls;
   unavailable = 503;
@@ -2073,7 +2075,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         aid = turn["panel_ask"]["ask_id"]
         render = self.air.dialogue_voice.synthesize
 
-        async def short(speaker, words, **options):
+        async def short(speaker: str, words: str, **options) -> tuple[str | None, float]:
             name, duration = await render(speaker, words, **options)
             return name, 0.52 if words == "아하." else duration
 

@@ -10,11 +10,16 @@ let execution_file ~root:_ ~path =
     && Result.is_ok (Keeper_id.Trace_id.of_string (Filename.basename directory))
   in
   let dir = Filename.dirname path in
-  if String.equal (Filename.basename path) Inventory.wal_name
+  let name = Filename.basename path in
+  if (String.equal name Inventory.wal_name || String.equal name Inventory.authority_name)
      && (call_under Keeper_fs.native_executions_dirname dir
          || (String.equal (Filename.basename dir) Keeper_fs.request_journal_dirname
              && call_under Keeper_fs.request_executions_dirname (Filename.dirname dir)))
-  then M.Journal { authority_name = Inventory.authority_name; fold = Inventory.fold }
+  then M.Journal
+      { wal_name = Inventory.wal_name
+      ; authority_name = Inventory.authority_name
+      ; fold = Inventory.fold
+      }
   else M.Record
 ;;
 

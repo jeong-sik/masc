@@ -1148,7 +1148,8 @@ type tree_file =
   | Private_config
   | Receipt of (string -> bool)
   | Journal of
-      { authority_name : string
+      { wal_name : string
+      ; authority_name : string
       ; fold :
           'a.
           authority:string ->
@@ -1797,22 +1798,37 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
   let scan_source references = function
     | Tree_source root -> scan_directory (references_in_file ~mode ~context) root references
     | Classified_tree_source { root; classify } ->
+      (* Pair names from this traversal. A fresh existence check can see
+         a companion created after the listing and accidentally count a
+         journal whose contents were never visited. *)
+      let module Paths = Set.Make (String) in
+      let pending = ref Paths.empty in
       let read_file ~ownership_root path =
         match classify ~root ~path with
         | Record -> references_in_file ~mode ~context ~ownership_root path
         | Private_config -> Ok Live_reference_set.empty
-        | Journal { authority_name; fold } ->
-          let open Result.Syntax in
-          let authority_path = Filename.concat (Filename.dirname path) authority_name in
-          let* authority = load_record ~ownership_root authority_path in
-          let* wal = load_record ~ownership_root path in
-          let f result ~seq json =
-            let* references = result in
-            references_in_json ~mode ~context ~path ~line:seq references json
-          in
-          (match fold ~authority ~wal ~init:(Ok Live_reference_set.empty) ~f with
-           | Ok result -> result
-           | Error detail -> Error (Durable_source_parse_failed { path; line = 1; detail }))
+        | Journal { wal_name; authority_name; fold } ->
+          let sibling = Filename.concat (Filename.dirname path) in
+          let wal_path = sibling wal_name in
+          let authority_path = sibling authority_name in
+          if not (Paths.mem path !pending)
+          then (
+            let peer = if String.equal path wal_path then authority_path else wal_path in
+            pending := Paths.add peer !pending;
+            Ok Live_reference_set.empty)
+          else (
+            let open Result.Syntax in
+            pending := Paths.remove path !pending;
+            let* authority = load_record ~ownership_root authority_path in
+            let* wal = load_record ~ownership_root wal_path in
+            let f result ~seq json =
+              let* references = result in
+              references_in_json ~mode ~context ~path:wal_path ~line:seq references json
+            in
+            match fold ~authority ~wal ~init:(Ok Live_reference_set.empty) ~f with
+            | Ok result -> result
+            | Error detail ->
+              Error (Durable_source_parse_failed { path = wal_path; line = 1; detail }))
         | Receipt valid ->
           let open Result.Syntax in
           let* bytes = load_record ~ownership_root path in
@@ -1822,7 +1838,12 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
               (Durable_source_parse_failed
                  { path; line = 1; detail = "invalid receipt signature" })
       in
-      scan_directory read_file root references
+      let open Result.Syntax in
+      let* scanned = scan_directory read_file root references in
+      (match Paths.min_elt_opt !pending with
+       | None -> Ok scanned
+       | Some path ->
+         Error (Durable_source_read_failed { path; reason = "missing execution journal file" }))
     | Dated_tree_source { root; is_day_file; is_side_file } ->
       scan_directory
         ~is_foreign:(is_foreign_to_dated_tree ~root ~is_day_file ~is_side_file)

@@ -392,6 +392,19 @@ let test_journals_hold_results () =
       Alcotest.(check int) "only the unrelated result is a candidate" 1 report.candidates;
       let authority dir = Filename.concat dir Inventory.authority_name in
       let wal = Filename.concat keeper Inventory.wal_name in
+      let missing path =
+        let bytes = In_channel.with_open_bin path In_channel.input_all in
+        Sys.remove path;
+        (match S.observe ~base_path ~scope with
+         | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_read_failed error)) ->
+           Alcotest.(check string) "the scan identifies the missing companion" path error.path
+         | _ -> Alcotest.fail "an unpaired journal was counted as empty");
+        Fs_compat.save_file path bytes;
+        Alcotest.(check int) "the restored pair holds its result again"
+          4 (observe_ok ~base_path).live_digests
+      in
+      missing wal;
+      missing (authority keeper);
       let original = In_channel.with_open_bin (authority keeper) In_channel.input_all in
       Fs_compat.save_file (authority keeper)
         (In_channel.with_open_bin (authority trace) In_channel.input_all);

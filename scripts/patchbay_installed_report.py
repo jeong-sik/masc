@@ -123,6 +123,8 @@ def installation(evidence, number, record, source):
         observation('그룹 유휴 조건과 대체 수신자', preset, 'recipe-closed'),
         observation('승인·반려·진척 없는 반려의 분기와 저장본 유지', preset,
                     'recipe-approved', 'recipe-rejected', 'recipe-stopped', 'recipe-no-save'),
+        observation('저장본을 보기로 다시 열고 시험 뒤에도 보기 유지', preset,
+                    'reopened-stored-view', 'recipe-kept-view'),
         observation('패널 입력과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
         observation('자리 이름 편집과 Tab 이동', preset, 'panel-keyboard'),
         observation('연결 부족 경고 해제와 저장본 유지', preset, 'panel-recovery'),

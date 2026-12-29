@@ -303,7 +303,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const target = savedPatchId === null ? null : storedTarget(wiring.savedPatch)
   const viewOnly = target?.block != null
   const shown = useRackMode({
-    shownKey: documentKey,
+    // An address can name the patch before the first read. Its arrival
+    // keeps the same document number, but must choose its own opening mode.
+    shownKey: draft === null ? null : documentKey,
     patch: {
       isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length,
       unsaved: dirty || ruleEntry.pending !== undefined || judgeEntry.pending !== undefined,

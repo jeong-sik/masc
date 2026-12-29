@@ -2,7 +2,7 @@ import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { err } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import { shellToasts } from '../../shell/shell-state'
 import type {
   PatchbayCable,
@@ -79,6 +79,24 @@ describe('보기 and 편집', () => {
   afterEach(async () => {
     if (hiddenModulesByPatch.peek().size === 0) return
     await act(async () => { hiddenModulesByPatch.value = new Map() })
+  })
+
+  it('opens a linked patch in 보기 when the address arrives before its cables', async () => {
+    const snapshot = handoffSnapshot()
+    const transport = { ...makeMockTransport([]), loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    await mountRack(undefined, { requestedPatchId: snapshot.patches[0]!.id, transport })
+    await waitFor(() => expect(onRack('pb-modules-menu-btn')).not.toBeNull())
+    expect(mode()).toBe('view')
+    expect(onRack('pb-add-menu-btn')).toBeNull()
+    await press('pb-modules-menu-btn')
+    await press('pb-module-toggle-keeper:wkbl-front')
+    expect(onRack('pb-direct-keeper-wkbl-front')).toBeNull()
+    await press('pb-module-toggle-keeper:wkbl-front')
+    expect(onRack('pb-direct-keeper-wkbl-front')).not.toBeNull()
+    await press('pb-modules-menu-btn')
+    await startEditing(container)
+    expect(onRack('pb-add-menu-btn')).not.toBeNull()
+    expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
   // 「새 패치」 lived only in the 추가 menu, which 보기 does not draw, so a reader on a saved

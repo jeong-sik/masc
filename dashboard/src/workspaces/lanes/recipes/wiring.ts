@@ -185,7 +185,7 @@ export function compose(options: {
   }
   let verdictSplit: Composition['verdictSplit'] = null
   if (split && address && ports.verdictSource) {
-    const error = add('판정 분기', ports.verdictSource, inJack(address, 'trigger'), null, options.goal)
+    const error = add('검증 결과', ports.verdictSource, inJack(address, 'trigger'), null, options.goal)
     if (error) return refuse(error, 'split')
     verdictSplit = { id: split.id, input: cables[cables.length - 1]! }
   }

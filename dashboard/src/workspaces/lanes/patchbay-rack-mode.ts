@@ -6,8 +6,8 @@ import { defaultRackMode, type RackMode } from './patchbay-rack-scope'
 /** A patch opened for reading keeps its wired ends in sight on the first edit.
  *  A restored draft can have unfinished modules, so it resumes on the full shelves. */
 export function useRackMode(input: {
-  /** Names what is on the rack: the patch, and the preset or walkthrough it is seen in. */
-  readonly shownKey: string
+  /** No document is on the rack until its contents arrive, even for a deep link. */
+  readonly shownKey: string | null
   readonly patch: Parameters<typeof defaultRackMode>[0]
   /** A worked example or a stored patch the server does not let this reader edit. */
   readonly viewOnly: boolean

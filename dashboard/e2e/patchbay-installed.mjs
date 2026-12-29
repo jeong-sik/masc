@@ -164,6 +164,8 @@ async function checkRecipeRoutes(baseline, readback) {
   await id('trial-results').waitFor({ state: 'detached' })
   const after = await readback()
   verify('recipe-no-save', () => assert.deepEqual(after.patches, baseline.patches))
+  const mode = await page.getByTestId('pb-mode-toggle').getAttribute('data-mode')
+  verify('recipe-kept-view', () => assert.equal(mode, 'view'))
 }
 
 async function checkPanels(baseline, readback) {
@@ -343,6 +345,8 @@ try {
     const reopenedPatch = reopened.patches.find(patch => patch.id === stored.id)
     verify('reopened-cables-match-saved', () => assert.deepEqual(reopenedPatch?.cables, stored.cables))
     verify('reopened-patch-disabled', () => assert.equal(reopenedPatch?.enabled, false))
+    const openedMode = await page.getByTestId('pb-mode-toggle').getAttribute('data-mode')
+    verify('reopened-stored-view', () => assert.equal(openedMode, 'view'))
     await capture('reopened', true)
     check = 'write-preset-readback'
     writeFileSync(`${output}/preset-readback.json`, JSON.stringify({ saved, reopened }, null, 2))

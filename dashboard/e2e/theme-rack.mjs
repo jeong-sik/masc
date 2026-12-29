@@ -235,6 +235,33 @@ async function checkWireCaption(page, size, capture, preview = false) {
   }
 }
 
+// A horizontal SVG path has zero geometric height. Check its painted stroke
+// and the name above the banks without asking Playwright to scroll either one.
+export async function checkConnectedWireFocus(wire, shot) {
+  const across = await wire.evaluate(el => el.closest('.pb-connected-scroll').scrollLeft)
+  for (const selected of [true, false]) {
+    await wire.press('Enter')
+    const state = await wire.evaluate(async el => {
+      // The name adds a row above the banks. Let the socket observer remeasure.
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const point = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM())
+      const tag = el.closest('.pb-chassis').querySelector('.pb-connected-caption [data-caption-for]')
+      const bounds = tag?.getBoundingClientRect()
+      const hit = bounds && document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+      return {
+        selected: el.getAttribute('aria-pressed') === 'true',
+        focused: document.activeElement === el,
+        stroke: document.elementFromPoint(point.x, point.y) === el,
+        name: !!tag && tag.dataset.captionFor === el.dataset.pbWire && tag.closest('button').contains(hit),
+        across: el.closest('.pb-connected-scroll').scrollLeft,
+      }
+    })
+    assert.deepEqual(state, { selected, focused: true, stroke: true, name: selected, across },
+      'Keep the focused wire and its name reachable as the run guide folds and reopens')
+    if (selected && shot) await shot()
+  }
+}
+
 // A real Add-on output has four choices. Check the panel's edges, not just the viewport:
 // the last choice used to extend over the margin without making the page itself scroll.
 async function checkOfficeSettings(page, size, capture) {

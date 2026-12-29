@@ -10,7 +10,7 @@ import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 import { checkJudgeNames } from './theme-legibility.mjs'
-import { checkRackThemes, wireContrast } from './theme-rack.mjs'
+import { checkConnectedWireFocus, checkRackThemes, wireContrast } from './theme-rack.mjs'
 
 const keeper = 'dawn'
 const channel = { mappingId: 'C0123456789', name: 'sandbox' }
@@ -550,18 +550,28 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
       assert(visible, 'The last jack row hid the cable name or moved it off the focused wire')
       await deepWire.press('Enter')
     }
-    await pickLastWire()
     // A browser may keep the wire in place on its own when the guide
-    // collapses. Exercise the same keyboard path without that assistance.
+    // collapses. Exercise both layouts with and without that assistance.
     const deck = page.locator('.pb-deck')
-    const previous = await deck.evaluate(el => {
-      const value = el.style.overflowAnchor
-      el.style.overflowAnchor = 'none'
-      return value
-    })
+    const horizontal = page.getByTestId('pb-view-horizontal')
+    const chassis = page.getByTestId('patchbay-chassis')
+    const previous = await deck.evaluate(el => el.style.overflowAnchor)
     try {
-      await reveal(page.getByTestId('patchbay-chassis'))
-      await pickLastWire()
+      for (const disableAnchoring of [false, true]) {
+        if (disableAnchoring) {
+          await deck.evaluate(el => { el.style.overflowAnchor = 'none' })
+          await reveal(chassis)
+        }
+        await pickLastWire()
+        await horizontal.click()
+        await page.getByTestId('pb-connected').waitFor()
+        await deepWire.waitFor({ state: 'attached' })
+        await reveal(chassis)
+        await checkConnectedWireFocus(deepWire,
+          disableAnchoring ? () => capture(page, size + '-rack-connected-keyboard') : null)
+        await horizontal.click()
+        await page.getByTestId('pb-connected').waitFor({ state: 'detached' })
+      }
     } finally {
       await deck.evaluate((el, value) => { el.style.overflowAnchor = value }, previous)
     }

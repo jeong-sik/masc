@@ -433,9 +433,19 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     const active = chassisEl?.ownerDocument.activeElement
     if (!active?.hasAttribute('data-pb-wire') || !chassisEl?.contains(active)) return
     if (selectedCableId !== null && active.getAttribute('data-pb-wire') !== selectedCableId) return
-    chassisEl.querySelector('[data-pb-corridor]')?.scrollIntoView?.({
-      block: 'nearest', inline: 'nearest', behavior: 'instant',
-    })
+    const nearest: ScrollIntoViewOptions = { block: 'nearest', inline: 'nearest', behavior: 'instant' }
+    const corridor = chassisEl.querySelector('[data-pb-corridor]')
+    if (corridor) {
+      corridor.scrollIntoView?.(nearest)
+      return
+    }
+    // Connected columns can put the name in a separate button above both
+    // banks. Reveal it first, then give the focused wire priority on tall racks.
+    if (selectedCableId !== null) {
+      const caption = chassisEl.querySelector('.pb-connected-caption [data-caption-for]')
+      caption?.closest('button')?.scrollIntoView?.(nearest)
+    }
+    active.scrollIntoView?.(nearest)
   }, [chassisEl, selectedCableId])
   const prefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const gap = props.horizontal ? columnGap(layout.sockets) : null

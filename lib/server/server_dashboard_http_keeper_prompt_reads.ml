@@ -195,6 +195,12 @@ let handle_prompt_captures_get state req reqd name =
            reqd))
 ;;
 
+let combined_store_stamp first second () =
+  match latest_store_file_stamp first, latest_store_file_stamp second with
+  | Some a, Some b -> Some (a ^ "\000" ^ b)
+  | None, _ | Some _, None -> None
+;;
+
 let handle_prompt_capture_get state req reqd name =
   handle_turn_get
     state
@@ -208,13 +214,19 @@ let handle_prompt_capture_get state req reqd name =
       Ok
         (fun () ->
           let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
+          let metrics = Keeper_types_support.keeper_metrics_store config keeper in
           Read_cache.read
             prompt_capture_cache
             ~key:(turn_cache_key ~config ~keeper ~turn_ref)
-            ~stamp:(fun () -> latest_store_file_stamp store)
+            ~stamp:(combined_store_stamp store metrics)
+            ~settled:(fun (_, usage) -> Keeper_prompt_client_cache.readable usage)
             (fun () ->
               Keeper_prompt_capture.read_turn ~config ~keeper ~turn_ref
-              |> Result.map (Keeper_prompt_capture.capture_response_to_json ~keeper))))
+              |> Result.map (fun capture ->
+                let client_cache = Keeper_prompt_client_cache.read ~store:metrics ~keeper ~turn_ref in
+                Keeper_prompt_capture.capture_response_to_json ~keeper ~client_cache capture,
+                client_cache))
+          |> Result.map fst))
 ;;
 
 let handle_prompt_diff_get state req reqd name =
@@ -519,15 +531,10 @@ let handle_cache_outcome_get state req reqd name =
           let cost_store =
             Cost_ledger.store_of_base_path ~base_path:config.Workspace.base_path
           in
-          let stamp () =
-            match latest_store_file_stamp pi_store, latest_store_file_stamp cost_store with
-            | Some pi_s, Some cost_s -> Some (pi_s ^ "\000" ^ cost_s)
-            | None, _ | Some _, None -> None
-          in
           Read_cache.read
             cache_outcome_cache
             ~key:(turn_cache_key ~config ~keeper ~turn_ref)
-            ~stamp
+            ~stamp:(combined_store_stamp pi_store cost_store)
             ~settled:cache_outcome_is_settled
             (fun () ->
               Keeper_cache_outcome.read

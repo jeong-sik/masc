@@ -40,7 +40,8 @@ import { KeeperRuntimeTrace } from './keeper-runtime-trace'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import type { Result } from '../../lib/result'
-import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
+import { formatSharePercent } from '../../lib/format-metrics'
+import { TurnCachePanel } from './turn-cache-panel'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
@@ -77,44 +78,8 @@ import {
   computeTurnCacheHit,
   formatTurnCacheHitChipLabel,
   formatTurnCacheHitTooltip,
-  measuredCacheCounts,
   turnCacheHitPillTone,
 } from './turn-cache-hit'
-
-export type PromptCacheSegments = {
-  readonly cacheHitPct: number | null
-} & ({
-  readonly total: number
-  readonly cacheRead: number
-  readonly cacheCreate: number
-  readonly uncachedInput: number
-  readonly output: number
-} | {
-  readonly total: null
-  readonly cacheRead: number | null
-  readonly cacheCreate: number | null
-  readonly uncachedInput: number | null
-  readonly output: number | null
-})
-
-export function computePromptCacheSegments(record: TurnRecordEntry | null): PromptCacheSegments {
-  if (!record) {
-    return { cacheRead: null, cacheCreate: null, uncachedInput: null, output: null, total: null, cacheHitPct: null }
-  }
-  const cacheRead = record.cache_read_input_tokens ?? null
-  const cacheCreate = record.cache_creation_input_tokens ?? null
-  const counts = measuredCacheCounts(record)
-  const output = record.output_tokens ?? null
-  // Input usage can be divided into cache read, cache creation and uncached
-  // tokens only when every operand was reported and the record is request scoped.
-  if (counts?.scope !== 'per_request' || counts.cacheCreate === null) {
-    return { cacheRead, cacheCreate, uncachedInput: null, output, total: null, cacheHitPct: null }
-  }
-  const uncachedInput = counts.inputTokens - counts.cacheRead - counts.cacheCreate
-  const parts = { cacheRead: counts.cacheRead, cacheCreate: counts.cacheCreate, uncachedInput, cacheHitPct: counts.hitPct }
-  if (output === null) return { ...parts, output, total: null }
-  return { ...parts, output, total: counts.inputTokens + output }
-}
 
 /**
  * Why a value is not there: its read is under way, or it has failed. The reads of a tab start and end together, so
@@ -610,7 +575,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const selectedTurnRecord = turnRecords.find(r => r.turn_ref === effectiveTurnRef) ?? retainedTurn
   const showSelectedTurnPlaceholder = selectedTurnRef !== null
     && !selectableTurns.some(({ turnRef }) => turnRef === selectedTurnRef)
-  const cacheSegs = useMemo(() => computePromptCacheSegments(selectedTurnRecord), [selectedTurnRecord])
   const promptResult = lastPrompt?.turnRef === effectiveTurnRef ? lastPrompt.result : null
   const visiblePrompt = promptResult?.ok ? promptResult.value : null
   // Until the index is read nobody knows which turns have a capture, and an older index does not know a newer turn.
@@ -692,13 +656,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     : checkpoints
       ? `${checkpoints.current_status}${checkpoints.current_error ? ` (${checkpoints.current_error})` : ''}`
       : countText(contextUnread)
-  const cacheBarKnown = cacheSegs.total !== null
-  const cacheW = cacheBarKnown && cacheSegs.total > 0 ? cacheSegs.total : 1
-  const segReadW = cacheBarKnown ? (cacheSegs.cacheRead / cacheW) * 100 : 0
-  const segCreateW = cacheBarKnown ? (cacheSegs.cacheCreate / cacheW) * 100 : 0
-  const segUncachedW = cacheBarKnown ? (cacheSegs.uncachedInput / cacheW) * 100 : 0
-  const segOutputW = cacheBarKnown ? (cacheSegs.output / cacheW) * 100 : 0
-
   const tracePane = canTokenReadDebug && selectedTurnRecord?.keeper === keeperName
     && selectedTurnRecord.turn_ref === effectiveTurnRef
     ? html`<${KeeperRuntimeTrace}
@@ -903,10 +860,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                     <span className="kp-pill" data-tone=${cacheHitChart.avgHitPct !== null ? turnCacheHitPillTone(cacheHitChart.avgHitPct) : 'muted'}>
                       ${cacheHitChart.avgHitPct !== null
                         ? cacheHitChart.scopeKind === 'mixed'
-                          ? `토큰 가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 혼합 범위)`
+                          ? `토큰 가중 평균 ${formatSharePercent(cacheHitChart.avgHitPct)} (${cacheHitChart.sampleCount}턴 · 혼합 범위)`
                           : cacheHitChart.scopeKind === 'turn_total'
-                            ? `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 턴 합산)`
-                            : `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 요청 기준)`
+                            ? `가중 평균 ${formatSharePercent(cacheHitChart.avgHitPct)} (${cacheHitChart.sampleCount}턴 · 턴 합산)`
+                            : `가중 평균 ${formatSharePercent(cacheHitChart.avgHitPct)} (${cacheHitChart.sampleCount}턴 · 마지막 요청 기준)`
                         : turns ? '캐시 데이터 없음' : UNREAD_TEXT[contextUnread]}
                     </span>
                   `}
@@ -917,57 +874,17 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   emptyLabel=${turns ? '턴별 캐시 히트 데이터 없음' : UNREAD_TEXT[contextUnread]}
                 />
 
-                <!-- 4-segment Prompt Cache SVG stacked bar (zero inline style) -->
-                ${(() => {
-                  const selectedTurnHit = computeTurnCacheHit(selectedTurnRecord)
-                  const headerHitPct = cacheSegs.cacheHitPct ?? selectedTurnHit?.hitPct ?? null
-                  return html`
-                    <div className="kp-card">
-                      <div className="kp-card-head">
-                        <h3>프롬프트 캐시 (4구간)${selectedTurnRecord ? ` · #${selectedTurnRecord.absolute_turn}` : ''}</h3>
-                        <span
-                          className="kp-pill"
-                          data-tone=${headerHitPct !== null ? turnCacheHitPillTone(headerHitPct) : 'muted'}
-                          title=${selectedTurnHit ? formatTurnCacheHitTooltip(selectedTurnHit) : undefined}
-                        >
-                          ${headerHitPct !== null
-                            ? `Hit ${headerHitPct}%${cacheSegs.cacheHitPct === null && selectedTurnHit?.scope === 'turn_total' ? ' · 턴' : ''}`
-                            : 'Hit 미상'}
-                        </span>
+                ${selectedTurnRecord
+                  ? html`
+                      <div className="kp-card">
+                        <div className="kp-card-head">
+                          <h3>입력 토큰 · #${selectedTurnRecord.absolute_turn}</h3>
+                          <span className="kp-roster-sub">출력 ${selectedTurnRecord.output_tokens?.toLocaleString('en-US') ?? '미상'} tok</span>
+                        </div>
+                        <${TurnCachePanel} record=${selectedTurnRecord} clientCache=${visiblePrompt?.client_cache} />
                       </div>
-                      <div className="kp-roster-sub">사용량 범위: ${USAGE_SCOPE_LABELS[selectedTurnRecord?.usage_scope ?? 'unavailable']}</div>
-                      ${effectiveTurnRef !== null && selectedTurnRecord === null
-                        ? html`<div className="kp-empty" role="status">${exactStatus}</div>`
-                        : cacheBarKnown
-                        ? html`<svg className="kp-svg-bar" viewBox="0 0 100 12" preserveAspectRatio="none" aria-label="프롬프트 캐시 4구간 막대">
-                        <rect x="0" y="0" width="100" height="12" className="kp-seg-bg" />
-                        <rect x="0" y="0" width=${segReadW} height="12" className="kp-seg-cache-read" />
-                        <rect x=${segReadW} y="0" width=${segCreateW} height="12" className="kp-seg-cache-create" />
-                        <rect x=${segReadW + segCreateW} y="0" width=${segUncachedW} height="12" className="kp-seg-uncached" />
-                        <rect x=${segReadW + segCreateW + segUncachedW} y="0" width=${segOutputW} height="12" className="kp-seg-output" />
-                      </svg>`
-                        : html`<div className="kp-empty" role="status">4구간 막대에는 한 요청에서 측정한 입력·출력과 캐시 읽기·쓰기 값이 모두 필요합니다.</div>`}
-                      <div className="kp-grid-2">
-                        <div className="kp-kv-box">
-                          <span className="kp-kv-k">캐시 읽기</span>
-                          <span className="kp-kv-v">${cacheSegs.cacheRead?.toLocaleString('en-US') ?? '미상'}</span>
-                        </div>
-                        <div className="kp-kv-box">
-                          <span className="kp-kv-k">캐시 쓰기</span>
-                          <span className="kp-kv-v">${cacheSegs.cacheCreate?.toLocaleString('en-US') ?? '미상'}</span>
-                        </div>
-                        <div className="kp-kv-box">
-                          <span className="kp-kv-k">미캐시 입력</span>
-                          <span className="kp-kv-v">${cacheSegs.uncachedInput?.toLocaleString('en-US') ?? '미상'}</span>
-                        </div>
-                        <div className="kp-kv-box">
-                          <span className="kp-kv-k">출력</span>
-                          <span className="kp-kv-v">${cacheSegs.output?.toLocaleString('en-US') ?? '미상'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  `
-                })()}
+                    `
+                  : effectiveTurnRef !== null && html`<div className="kp-empty" role="status">${exactStatus}</div>`}
               `}
 
           <div className="kp-card">

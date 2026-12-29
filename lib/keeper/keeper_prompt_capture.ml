@@ -723,32 +723,35 @@ let list_recent ~config ~keeper ~limit =
   else (
     let limit = Int.max 1 limit in
     let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
-    match Dated_jsonl.read_recent_result store limit with
+    (* A retry writes another preparation under the same turn reference.
+       Count distinct captures as we walk, not lines before deduplication.
+       The reverse reader stops as soon as the page is full. *)
+    let seen = ref String_set.empty in
+    let entries_rev = ref [] in
+    let remaining = ref limit in
+    let skipped = ref 0 in
+    let visit entry =
+      (match row_of_recent_entry entry with
+       | Error _ -> incr skipped
+       | Ok row when not (String.equal row.row_keeper keeper) -> incr skipped
+       | Ok row ->
+         let key = Ids.Turn_ref.to_string row.row_turn_ref in
+         if not (String_set.mem key !seen) then (
+           seen := String_set.add key !seen;
+           match index_entry_of_row row with
+           | Error _ -> incr skipped
+           | Ok index_entry ->
+             entries_rev := index_entry :: !entries_rev;
+             decr remaining));
+      if !remaining = 0 then Some () else None
+    in
+    match Dated_jsonl.find_latest_entry_result store visit with
     | Error error -> Error (Store_read_failed error)
-    | Ok rows_oldest_first ->
-      let entries_rev, _, skipped =
-        List.fold_left
-          (fun (acc, seen, skipped) entry ->
-             match row_of_recent_entry entry with
-             | Error _ -> acc, seen, skipped + 1
-             | Ok row when not (String.equal row.row_keeper keeper) ->
-               acc, seen, skipped + 1
-             | Ok row ->
-               let key = Ids.Turn_ref.to_string row.row_turn_ref in
-               if String_set.mem key seen
-               then acc, seen, skipped
-               else
-                 (match index_entry_of_row row with
-                  | Ok index_entry ->
-                    index_entry :: acc, String_set.add key seen, skipped
-                  | Error _ -> acc, seen, skipped + 1))
-          ([], String_set.empty, 0)
-          (List.rev rows_oldest_first)
-      in
+    | Ok _ ->
       Ok
         { ip_keeper = keeper
-        ; ip_entries = List.rev entries_rev
-        ; ip_skipped_rows = skipped
+        ; ip_entries = List.rev !entries_rev
+        ; ip_skipped_rows = !skipped
         })
 ;;
 
@@ -1002,7 +1005,7 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
 
 (* --- Public JSON Projections --- *)
 
-let capture_response_to_json ~keeper capture =
+let capture_response_to_json ~keeper ~client_cache capture =
   let turn_ref =
     Ids.Turn_ref.make ~trace_id:capture.trace_id ~absolute_turn:capture.absolute_turn
   in
@@ -1024,6 +1027,7 @@ let capture_response_to_json ~keeper capture =
     ; "trace_id", `String capture.trace_id
     ; "absolute_turn", `Int capture.absolute_turn
     ; "captured_at", `Float capture.captured_at
+    ; "client_cache", Keeper_prompt_client_cache.to_json client_cache
     ; "blocks", `List (List.map rich_block_to_json capture.blocks)
     ; ( "assembled"
       , match capture.assembled with

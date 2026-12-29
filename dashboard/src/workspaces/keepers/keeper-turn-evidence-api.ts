@@ -46,7 +46,7 @@ export function fetchKeeperTurnRecordsApi(keeper: string, limit = 60): Promise<R
       // writes, with its usage scope and input provenance.
       decode: (raw) => {
         const decoded = decodeTurnRecordsResponse(raw)
-        if (!decoded) throw new Error('유효하지 않은 keeper turn record payload')
+        if (!decoded || decoded.keeper !== keeper) throw new Error('유효하지 않은 keeper turn record payload')
         return decoded
       },
     },

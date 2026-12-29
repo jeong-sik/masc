@@ -281,7 +281,8 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     windowFailed = true
     fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #11'))
-    await view.findByText('Hit 미상')
+    await waitFor(() => expect(lookups).toContain('trace-cmp#11'))
+    expect(view.queryByTestId('keeper-cache-panel')).toBeNull()
     expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#11'])
     expect(view.container.textContent).not.toContain('Hit 35%')
     expect(view.container.textContent).not.toContain('Hit 80%')

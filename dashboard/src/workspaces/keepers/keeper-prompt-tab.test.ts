@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -277,9 +279,32 @@ function emptyTurnRecords() {
   }
 }
 
+function measuredTurns() {
+  const writerRow = JSON.parse(readFileSync(
+    resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',
+  ).split('\n')[0]!) as Record<string, unknown>
+  const entries = [7, 6].map(turn => ({
+    diff_vs_prev: null,
+    record: {
+      ...writerRow, keeper: 'albini', trace_id: 'trace-one', absolute_turn: turn,
+      turn_ref: `trace-one#${turn}`, ts: 1_800_000_000 + turn,
+      runtime_profile: 'runtime-a', usage_scope: 'per_request', input_provenance: 'measured_request',
+      input_tokens: 187_087, output_tokens: 294, cache_read_input_tokens: turn === 7 ? 186_601 : 0,
+      cache_creation_input_tokens: turn === 7 ? 0 : undefined,
+      // The last request carried no recall. The first-round capture did.
+      blocks: [],
+    },
+  }))
+  const ts = entries[0]!.record.ts
+  return {
+    ...emptyTurnRecords(), count: entries.length, entries, health: 'ok', stale_reason: null,
+    latest_ts_unix: ts, latest_ts_iso: new Date(ts * 1000).toISOString().replace('.000Z', 'Z'), latest_age_s: 0,
+  }
+}
+
 interface Answers {
   readonly index?: (url: string) => Response | Promise<Response>
-  readonly capture7?: () => Response
+  readonly capture7?: () => Response | Promise<Response>
   readonly capture6?: () => Response
   readonly diff?: () => Response
   readonly providerInput?: (url: string) => Response
@@ -341,6 +366,78 @@ describe('Keeper → Prompt Time-Machine', () => {
     el!.click()
   }
   const textOf = (testid: string) => container.querySelector(`[data-testid="${testid}"]`)?.textContent ?? ''
+
+  it('keeps first-round blocks, the final request and the resolved client delta separate while scrubbing', async () => {
+    let complete!: (value: Response) => void
+    const pending = new Promise<Response>(resolve => { complete = resolve })
+    const turns = measuredTurns()
+    const server = serve({ turnRecords: () => jsonResponse(turns), capture7: () => pending })
+    mount()
+    const meter = () => container.querySelector<SVGSVGElement>('[role="meter"]')
+    const client = () => container.querySelector<HTMLDataElement>('[data-testid="keeper-cache-panel"] data')
+    await vi.waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('186601'))
+    expect(meter()?.getAttribute('aria-valuemax')).toBe('187087')
+    expect(meter()?.getAttribute('aria-valuetext')).toContain('99.74%')
+    expect(textOf('keeper-prompt-turn-cache-hit')).toContain('99.74%')
+    expect(textOf('keeper-cache-panel')).toContain('486')
+    // The bar and label must both use the inclusive input count, excluding output.
+    const rects = [...meter()!.querySelectorAll('rect')]
+    expect(rects.reduce((sum, part) => sum + Number(part.getAttribute('width')), 0)).toBe(187_087)
+    expect(textOf('keeper-prompt-context-strip')).toContain('14 B')
+    expect(client()).toBeNull()
+    complete(jsonResponse(capture7({
+      client_cache: {
+        state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a',
+        input_tokens: 3_077_585, cache_read_input_tokens: 3_049_233,
+      },
+    })))
+    await vi.waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
+    expect(meter()?.getAttribute('aria-valuenow')).toBe('186601')
+
+    click('[data-turn-ref="trace-one#6"]')
+    await vi.waitFor(() => expect(meter()?.getAttribute('aria-valuenow')).toBe('0'))
+    expect(client()).toBeNull()
+    expect(textOf('keeper-prompt-context-strip')).not.toContain('14 B')
+    click('[data-turn-ref="trace-one#7"]')
+    await vi.waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
+    expect(server.count(CAPTURE_7)).toBe(1)
+  })
+
+  it('does not combine a superseded capture with a retry', async () => {
+    serve({
+      turnRecords: () => jsonResponse(measuredTurns()),
+      capture7: () => jsonResponse(capture7({ captured_at: capture7().captured_at + 1 })),
+    })
+    mount()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
+      expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('186601')
+    })
+    expect(container.querySelector('[data-testid="keeper-prompt-block"]')).toBeNull()
+  })
+
+  it('rejects a comparison from another trace and a client measurement from a different runtime', async () => {
+    const server = serve({
+      turnRecords: () => jsonResponse(measuredTurns()),
+      capture7: () => jsonResponse(capture7({
+        client_cache: {
+          state: 'measured', scope: 'client_turn', runtime_id: 'runtime-b',
+          input_tokens: 50, cache_read_input_tokens: 50,
+        },
+      })),
+      diff: () => jsonResponse({ ...diff6To7, to_turn_ref: 'other#7' }),
+    })
+    mount()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="meter"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-testid="keeper-cache-panel"] data')).toBeNull()
+    click('[data-view="diff"]')
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(server.count(DIFF_6_7)).toBe(1)
+    expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).toBeNull()
+  })
 
   it('lists blocks in assembly order, lets operators scrub historical turns, and filters memory blocks', async () => {
     const server = serve()

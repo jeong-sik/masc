@@ -113,7 +113,7 @@
   min-height: 0;
 }
 
-/* SVG Waterfall & 4-segment Cache Bar */
+/* SVG Waterfall */
 .kp-svg-bar {
   width: 100%;
   height: 16px;
@@ -122,10 +122,6 @@
   overflow: hidden;
 }
 
-.kp-seg-cache-read { fill: var(--ok); }
-.kp-seg-cache-create { fill: var(--brass-1); }
-.kp-seg-uncached { fill: var(--info); }
-.kp-seg-output { fill: var(--stalled); }
 .kp-seg-bg { fill: var(--bg-3); }
 .kp-gantt-total { fill: var(--info); }
 .kp-gantt-ttfrc { fill: var(--brass-1); }

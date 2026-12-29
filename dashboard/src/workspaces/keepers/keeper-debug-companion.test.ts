@@ -8,7 +8,7 @@ import { authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
-import { buildContextFillSeries, computePromptCacheSegments } from './keeper-debug-companion'
+import { buildContextFillSeries } from './keeper-debug-companion'
 import { buildTurnCacheHitSeries } from './turn-cache-hit'
 import { KeeperChatTab } from './keeper-chat-tab'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
@@ -17,7 +17,7 @@ import { makeRosterKeeper, queuedOperations, setUpKeeperScreens } from './keeper
 describe('the debug companion', () => {
   setUpKeeperScreens()
 
-  it('computes the request cache bar and compares only adjacent compatible context readings', () => {
+  it('compares only adjacent compatible context readings', () => {
     const sampleRecord: TurnRecordEntry = {
       request_observations: [],
       execution_ids: [],
@@ -43,68 +43,6 @@ describe('the debug companion', () => {
       blocks: [],
       raw_trace_run_ref: null,
     }
-    const segs = computePromptCacheSegments(sampleRecord)
-    expect(segs.cacheRead).toBe(70_000)
-    expect(segs.cacheCreate).toBe(10_000)
-    expect(segs.uncachedInput).toBe(20_000)
-    expect(segs.output).toBe(5_000)
-    expect(segs.cacheHitPct).toBe(70)
-
-    const missingCache = computePromptCacheSegments({
-      ...sampleRecord,
-      cache_read_input_tokens: undefined,
-      cache_creation_input_tokens: undefined,
-    })
-    expect(missingCache).toEqual({
-      cacheRead: null,
-      cacheCreate: null,
-      uncachedInput: null,
-      output: 5_000,
-      total: null,
-      cacheHitPct: null,
-    })
-
-    const partialCache = computePromptCacheSegments({
-      ...sampleRecord,
-      cache_creation_input_tokens: undefined,
-    })
-    expect(partialCache.cacheRead).toBe(70_000)
-    expect(partialCache.cacheCreate).toBeNull()
-    expect(partialCache.uncachedInput).toBeNull()
-    expect(partialCache.cacheHitPct).toBeNull()
-
-    for (const input_provenance of ['context_estimate', 'agent_held_context', undefined] as const) {
-      const segments = computePromptCacheSegments({ ...sampleRecord, input_provenance })
-      // Older records remain inspectable even when no denominator is proven.
-      expect(segments).toEqual({
-        cacheRead: 70_000,
-        cacheCreate: 10_000,
-        uncachedInput: null,
-        output: 5_000,
-        total: null,
-        cacheHitPct: null,
-      })
-    }
-
-    for (const usage_scope of ['turn_total', 'conversation_cumulative', 'unavailable'] as const) {
-      const scoped = computePromptCacheSegments({ ...sampleRecord, usage_scope })
-      expect(scoped.cacheRead).toBe(70_000)
-      expect(scoped.cacheCreate).toBe(10_000)
-      expect(scoped.uncachedInput).toBeNull()
-      expect(scoped.cacheHitPct).toBeNull()
-      expect(scoped.total).toBeNull()
-    }
-
-    expect(computePromptCacheSegments({ ...sampleRecord, input_tokens: undefined }).cacheHitPct).toBeNull()
-    expect(computePromptCacheSegments({ ...sampleRecord, input_tokens: 70_000 }).uncachedInput).toBeNull()
-    expect(computePromptCacheSegments({
-      ...sampleRecord,
-      input_tokens: 0,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-      output_tokens: 0,
-    })).toEqual({ cacheRead: 0, cacheCreate: 0, uncachedInput: 0, output: 0, total: 0, cacheHitPct: null })
-
     // input_tokens (100k) already includes cached tokens (70k + 10k) — must NOT double-count to 180k (90%)!
     const series = buildContextFillSeries([
       { ...sampleRecord, absolute_turn: 1, ts: 100, input_tokens: 100_000, cache_read_input_tokens: 70_000, cache_creation_input_tokens: 10_000 },
@@ -567,7 +505,7 @@ describe('the debug companion', () => {
     await waitFor(() => {
       expect(exactTurnReads).toEqual(['trace#1'])
       expect((chat.getByTestId('companion-turn-select') as HTMLSelectElement).value).toBe('trace#1')
-      expect(chat.container.textContent).toContain('프롬프트 캐시 (4구간) · #1')
+      expect(chat.getByTestId('keeper-cache-panel').dataset.turnRef).toBe('trace#1')
     })
     chat.unmount()
 
@@ -731,7 +669,7 @@ describe('the debug companion', () => {
     await waitFor(() => {
       const pills = [...chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')]
       expect(pills).toHaveLength(2)
-      expect(pills[0]!.textContent?.trim()).toBe('Cache 85%')
+      expect(pills[0]!.textContent).toContain('85%')
       expect(pills[0]!.getAttribute('aria-label')).toContain('85%')
       expect(pills[0]!.querySelector('.kp-pill')?.getAttribute('data-tone')).toBe('ok')
       expect(pills[1]!.textContent?.trim()).toBe('Cache 60% · 턴')
@@ -743,7 +681,9 @@ describe('the debug companion', () => {
     const contextTab = await chat.findByRole('tab', { name: '컨텍스트' })
     await waitFor(() => {
       expect(contextTab.getAttribute('aria-selected')).toBe('true')
-      expect(chat.container.textContent).toContain('프롬프트 캐시 (4구간) · #1')
+      const meter = within(chat.getByTestId('keeper-cache-panel')).getByRole('meter')
+      expect(Number(meter.getAttribute('aria-valuenow'))).toBe(85_000)
+      expect(Number(meter.getAttribute('aria-valuemax'))).toBe(100_000)
     })
     expect(requestedEndpoints).toContain(`/api/v1/keepers/${encodeURIComponent(keeper.name)}/turn-records?turn_ref=trace-c%231`)
     expect(requestedEndpoints.some((u) => u.includes('/tool-calls') || u.includes('/raw-traces'))).toBe(false)
@@ -765,13 +705,13 @@ describe('the debug companion', () => {
     fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
     await waitFor(() => {
       expect(workerChat.getByRole('tab', { name: '컨텍스트' }).getAttribute('aria-selected')).toBe('true')
-      expect(workerChat.container.textContent).toContain('프롬프트 캐시 (4구간) · #1')
+      expect(workerChat.getByTestId('keeper-cache-panel').dataset.turnRef).toBe('trace-c#1')
     })
     oldestRetained = false
     fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
     await waitFor(() => {
       expect(workerChat.container.textContent).toContain('선택한 턴 기록이 없습니다')
-      expect(workerChat.container.textContent).not.toContain('프롬프트 캐시 (4구간) · #')
+      expect(workerChat.queryByTestId('keeper-cache-panel')).toBeNull()
     })
     workerChat.unmount()
   })

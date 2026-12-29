@@ -67,6 +67,12 @@ export function fetchKeeperPromptDiffApi(
   const qs = `from=${encodeURIComponent(fromTurnRef)}&to=${encodeURIComponent(toTurnRef)}`
   return apiGet<PromptDiff>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/prompt-diff?${qs}`,
-    { signal, decode: decodePromptDiff },
+    { signal, decode: raw => {
+      const diff = decodePromptDiff(raw)
+      if (diff.keeper !== keeper || diff.from_turn_ref !== fromTurnRef || diff.to_turn_ref !== toTurnRef) {
+        throw new Error('요청한 Keeper와 비교할 턴이 일치하지 않습니다.')
+      }
+      return diff
+    } },
   )
 }

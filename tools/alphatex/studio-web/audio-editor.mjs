@@ -1,4 +1,4 @@
-import { keyName } from './piano-roll.mjs'
+import { keyName, movedPointer } from './piano-roll.mjs'
 import { writeLabel } from './studio-labels.mjs'
 
 const clock = (seconds) => {
@@ -125,7 +125,7 @@ export function audioEditor(host, palette, actions) {
     el.band.style.right = (1 - clamp(end, 0, 1)) * 100 + '%'
     for (const [edge, at] of [[el.left, start], [el.right, end]]) {
       edge.hidden = at < 0 || at > 1
-      if (!edge.hidden) edge.style.left = at * 100 + '%'
+      if (!edge.hidden) edge.style.setProperty('--edge', at * 100 + '%')
     }
     el.from.value = selection.startFrame
     el.to.value = selection.endFrame
@@ -181,9 +181,12 @@ export function audioEditor(host, palette, actions) {
     const hit = span() * 7 / box.width
     const left = Math.abs(frame - selection.startFrame), right = Math.abs(frame - selection.endFrame)
     const anchor = Math.min(left, right) > hit ? frame : left < right ? selection.endFrame : selection.startFrame
-    drag = { id: event.pointerId, box, anchor, original: selection, from: frame, shift: event.shiftKey }
+    drag = { id: event.pointerId, box, anchor, original: selection, from: frame, shift: event.shiftKey, down: event.clientX }
   }
   function move(current, x) {
+    // A click gives the waveform keyboard focus without replacing the
+    // current range by a single frame or nudging the nearest edge.
+    if (current.previous === undefined && !movedPointer(current.down, 0, x, 0)) return
     const frame = frameAt(x, current.box)
     if (current.previous === frame) return
     current.previous = frame
@@ -428,7 +431,7 @@ export function audioEditor(host, palette, actions) {
       el.redo.disabled = locked || !canRedo
       fields()
     },
-    viewport: () => ({ selection, visible }),
+    viewport: () => ({ selection: drag?.original ?? selection, visible }),
     restore(state) {
       if (state?.selection) selection = state.selection
       if (state?.visible) void showRange(state.visible)

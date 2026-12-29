@@ -32,6 +32,7 @@ describe('Music Studio workspace', () => {
 
   it('slides and trims a sample precisely, restoring the range when pointer capture is lost', async () => {
     const song = clip('sample')
+    const remember = vi.fn()
     song.audio.frames = song.audio.edit.endFrame = 80000
     const command = vi.fn(async (request: { op: string; audioEdit?: typeof song.audio.edit }) => {
       switch (request.op) {
@@ -45,7 +46,7 @@ describe('Music Studio workspace', () => {
     const host = document.createElement('div')
     document.body.append(host)
     unmount = mountStudio(host, { command, createPlayer, project: song.id, signal: new AbortController().signal,
-      recordDiagnostic: async () => {}, recall: () => undefined, remember: vi.fn() })
+      recordDiagnostic: async () => {}, recall: () => undefined, remember })
     const field = (name: string) => host.querySelector<HTMLInputElement>('[data-a=' + name + ']')!
     await vi.waitFor(() => expect(field('from')?.valueAsNumber).toBe(0))
     const canvas = host.querySelector<HTMLCanvasElement>('[data-a=canvas]')!
@@ -59,6 +60,11 @@ describe('Music Studio workspace', () => {
     pointer('pointerdown', 100)
     pointer('pointermove', 300)
     pointer('pointerup', 400)
+    expect(selection()).toEqual([10000, 40000])
+    pointer('pointerdown', 200)
+    pointer('pointerup', 200)
+    pointer('pointerdown', 398)
+    pointer('pointerup', 399)
     expect(selection()).toEqual([10000, 40000])
     pointer('pointerdown', 200, true)
     pointer('pointermove', 650)
@@ -90,6 +96,14 @@ describe('Music Studio workspace', () => {
     await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
       op: 'save', audioEdit: { ...song.audio.edit, startFrame: 49999, endFrame: 79998 },
     })))
+    await vi.waitFor(() => expect(field('reset').disabled).toBe(false))
+    key('z')
+    pointer('pointerdown', 100)
+    pointer('pointermove', 300)
+    await vi.waitFor(() => expect(selection()).toEqual([10000, 30000]))
+    unmount!()
+    unmount = undefined
+    expect(remember.mock.calls.at(-1)?.[1]?.viewport.selection).toEqual({ startFrame: 49999, endFrame: 79998 })
   })
 
   it('grants and revokes access on the selected song and discards a late list from another song', async () => {

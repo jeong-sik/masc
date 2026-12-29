@@ -64,7 +64,7 @@ func inputList(_ owner:MidiInput,_ packets:[[UInt32]],protocolID:MIDIProtocolID 
  let raw=UnsafeMutableRawPointer.allocate(byteCount:size,alignment:MemoryLayout<MIDIEventList>.alignment);defer{raw.deallocate()}
  let list=raw.assumingMemoryBound(to:MIDIEventList.self);var last=MIDIEventListInit(list,protocolID)
  for(index,words)in packets.enumerated(){last=words.withUnsafeBufferPointer{MIDIEventListAdd(list,size,last,UInt64(index),$0.count,$0.baseAddress!)}}
- owner.receive(UnsafePointer(list),context:UnsafeMutableRawPointer(bitPattern:UInt(owner.endpoint)))
+ owner.receive(MidiDelivery(UnsafePointer(list),UnsafeMutableRawPointer(bitPattern:UInt(owner.source.endpoint))))
 }
 func input(_ owner:MidiInput,_ words:[UInt32],protocolID:MIDIProtocolID = ._2_0) {inputList(owner,[words],protocolID:protocolID)}
 // A test watchdog bounds a failed owned-lifecycle observation, not product life.
@@ -75,9 +75,9 @@ func pump(_ done:()->Bool) {
 @main enum Decisions {
  static func main() throws {
   var client=MIDIClientRef(),source=MIDIEndpointRef(),uid:Int32=0
-  try inputChecked(MIDIClientCreateWithBlock("MASC input bounds fixture" as CFString,&client,{_ in}),"fixture client")
-  try inputChecked(MIDISourceCreateWithProtocol(client,UUID().uuidString as CFString,._2_0,&source),"fixture source")
-  try inputChecked(MIDIObjectGetIntegerProperty(source,kMIDIPropertyUniqueID,&uid),"fixture identity")
+  try checked(MIDIClientCreateWithBlock("MASC input bounds fixture" as CFString,&client,{_ in}),"fixture client")
+  try checked(MIDISourceCreateWithProtocol(client,UUID().uuidString as CFString,._2_0,&source),"fixture source")
+  try checked(MIDIObjectGetIntegerProperty(source,kMIDIPropertyUniqueID,&uid),"fixture identity")
   defer{MIDIEndpointDispose(source);MIDIClientDispose(client)}
   let words=Array(repeating:UInt32(0),count:8192)
   do {

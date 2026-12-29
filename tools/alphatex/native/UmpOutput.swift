@@ -1,14 +1,4 @@
 import Foundation
-import CoreMIDI
-
-enum UmpNativeProtocol: Int32 { case midi1 = 1, midi2 = 2 }
-func umpNativeProtocol(_ uid: String) throws -> UmpNativeProtocol {
-    let destination = try selectedDestination(uid: uid)
-    var value: Int32 = 0
-    try checked(MIDIObjectGetIntegerProperty(destination.endpoint, kMIDIPropertyProtocolID, &value), "read MIDI destination protocol")
-    guard let result = UmpNativeProtocol(rawValue: value) else { throw MidiFailure("unknown MIDI destination protocol") }
-    return result
-}
 
 // UMP v1.1.2 Appendix D.1.3: canonical min-center-max upscaling. An inverse
 // is admitted only when every bit agrees; arbitrary precision is never rounded.
@@ -123,7 +113,7 @@ final class UmpOutput {
     var closed = false
     var onFailure: ((Error) -> Void)?
     var footprint = UmpFootprint()
-    var port = MIDIPortRef() // the process output once prepared; 0 before prepare and after a failed prepare
+    var port: MidiPort = 0 // the process output once prepared; 0 before prepare and after a failed prepare
     var selected: [String: Destination] = [:]
     var nativeProtocols: [String: UmpNativeProtocol] = [:]
     let compatibleEvents: [UmpEvent]?
@@ -186,9 +176,9 @@ final class UmpOutput {
     func checkDestinations() throws {
         for destination in selected.values {
             try checkPinnedDestination(destination)
-            var protocolID: Int32 = 0
-            try checked(MIDIObjectGetIntegerProperty(destination.endpoint, kMIDIPropertyProtocolID, &protocolID), "read selected UMP protocol")
-            guard protocolID == nativeProtocols[String(destination.uid)]?.rawValue else { throw MidiFailure("selected capture output changed its native MIDI protocol") }
+            guard try MidiDriver.nativeProtocol(destination.endpoint) == nativeProtocols[String(destination.uid)] else {
+                throw MidiFailure("selected capture output changed its native MIDI protocol")
+            }
         }
     }
     func send(_ words: [UInt32], source: String) throws {
@@ -196,17 +186,7 @@ final class UmpOutput {
         try checkPinnedDestination(destination)
         guard let wire = nativeProtocols[String(destination.uid)], try umpNativeProtocol(String(destination.uid)) == wire else { throw MidiFailure("captured output protocol changed before send") }
         let payload = try wire == .midi1 ? umpMidi1Words(words) : words
-        let capacity = MemoryLayout<MIDIEventList>.size
-        let storage = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: MemoryLayout<MIDIEventList>.alignment)
-        defer { storage.deallocate() }
-        let list = storage.assumingMemoryBound(to: MIDIEventList.self), packet = MIDIEventListInit(list, wire == .midi1 ? ._1_0 : ._2_0)
-        try payload.withUnsafeBufferPointer { buffer in
-            // CoreMIDI returns null when the list is full, but declares the pointer nonnull.
-            let added = MIDIEventListAdd(list, capacity, packet, 0, buffer.count, buffer.baseAddress!)
-            guard UInt(bitPattern: added) != 0 else { throw MidiFailure("UMP event list cannot hold a complete message") }
-            // Only due events are submitted: no future CoreMIDI work survives stop.
-            try checked(MIDISendEventList(port, destination.endpoint, list), "send captured UMP")
-        }
+        try MidiDriver.send(payload, wire: wire, port: port, to: destination.endpoint)
     }
     func apply(_ event: UmpEvent) throws {
         footprint.observe(UmpMessage(event, metadata: metadata))

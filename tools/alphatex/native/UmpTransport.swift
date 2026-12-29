@@ -1,5 +1,4 @@
 import Foundation
-import CoreMIDI
 
 // Both native MIDI owners run on the audio owner's main lifecycle. Their
 // source/state models remain distinct; the output owns faithful wire projection.

@@ -1,5 +1,4 @@
 import Foundation
-import CoreMIDI
 
 @main enum LiveMidiMain {
     struct Command: Decodable {
@@ -35,32 +34,22 @@ import CoreMIDI
                 } catch { diagnostic(error); exit(1) }
                 exit(error == nil ? 0 : 1)
             }
-            var signals: [DispatchSourceSignal] = []
-            for sig in [SIGINT, SIGTERM, SIGHUP] {
-                signal(sig, SIG_IGN)
-                let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-                source.setEventHandler { owner.stop() }; source.resume(); signals.append(source)
-            }
+            let signals = onStopSignals { owner.stop() }
             do { try owner.start() } catch { owner.stop(error: error) }
-            DispatchQueue.global().async {
-                while let line = readLine() {
-                    DispatchQueue.main.async {
-                        do {
-                            let command = try JSONDecoder().decode(Command.self, from: Data(line.utf8))
-                            switch command.kind {
-                            case .stop: owner.stop()
-                            case .status:
-                                guard owner.state == .running else { return }
-                                try emit(owner.snapshot("monitoring"))
-                            case .set:
-                                guard owner.state == .running else { return }
-                                try owner.set(routes: command.routes ?? [], reserved: command.reserved)
-                            }
-                        } catch { owner.stop(error: error) }
+            readCommands { line in
+                do {
+                    let command = try JSONDecoder().decode(Command.self, from: Data(line.utf8))
+                    switch command.kind {
+                    case .stop: owner.stop()
+                    case .status:
+                        guard owner.state == .running else { return }
+                        try emit(owner.snapshot("monitoring"))
+                    case .set:
+                        guard owner.state == .running else { return }
+                        try owner.set(routes: command.routes ?? [], reserved: command.reserved)
                     }
-                }
-                DispatchQueue.main.async { owner.stop() }
-            }
+                } catch { owner.stop(error: error) }
+            } end: { owner.stop() }
             withExtendedLifetime((owner, signals)) { RunLoop.main.run() }
         } catch {
             try? emit(["kind": "error", "message": String(describing: error)]); exit(1)

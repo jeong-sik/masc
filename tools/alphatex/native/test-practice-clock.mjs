@@ -1,10 +1,10 @@
 // Exercise production rational pulse streaming after far seeks and through
 // source-sample rounding; no terminal text or layout expectations.
-import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { sourcePaths } from '../native-programs.mjs'
+import { runSwift } from '../test/helpers/swift-harness.mjs'
 const directory = await mkdtemp(join(tmpdir(), 'masc-practice-clock-'))
 try {
   const main = join(directory, 'main.swift'), binary = join(directory, 'probe')
@@ -43,9 +43,5 @@ for fraction in [("0","1"),("01","1"),("2","2"),("1","1000000000"),(String(UInt1
 }
 print("PRACTICE_CLOCK_PASS absolute rational beats, bar accents, partial buffers, far seek, final sample, sample-resolution and overflow rejection")
 `)
-  const sources = ['CaptureAudioClock.swift', 'PulseAudioClock.swift'].map(file => new URL(file, import.meta.url).pathname)
-  let result = spawnSync('xcrun', ['swiftc', main, ...sources, '-module-cache-path', join(directory, 'modules'), '-o', binary], { encoding: 'utf8' })
-  assert.equal(result.status, 0, result.stderr)
-  result = spawnSync(binary, [], { encoding: 'utf8' }); assert.equal(result.status, 0, result.stderr)
-  console.log(result.stdout.trim())
+  console.log(runSwift([main, ...sourcePaths(['CaptureAudioClock', 'PulseAudioClock'])], binary))
 } finally { await rm(directory, { recursive: true, force: true }) }

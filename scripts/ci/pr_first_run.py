@@ -100,6 +100,9 @@ def selected_suites(selection: Job) -> bool:
     return passed_step(selection, "Check for duplicate optional tests")
 
 
+ALPHATEX_JOBS = ("Compile and run the alphatex native harnesses", "Run the alphatex harnesses without devices on Linux")
+
+
 def covered_by(run: Run, jobs: list[Job], name: str) -> str | None:
     job = single_job(jobs, name)
     if job is None:
@@ -153,11 +156,13 @@ def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, 
         return Coverage()
     peer, records = comparison.run, comparison.records
     # An ordinary PR can omit Swift probes. Only the full stack job can
-    # cover another stack event, even for the very same checkout.
+    # cover another stack event, even for the very same checkout. The probes run
+    # on macOS and Linux, and one system does not speak for the other.
+    swift = [covered_by(peer, records, f"alphatex-stack / {name}") for name in ALPHATEX_JOBS]
     return Coverage(
         ocaml=covered_by(peer, records, comparison.suite) if selected_suites(comparison.selection) else None,
         dashboard=covered_by(peer, records, "dashboard"),
-        alphatex=covered_by(peer, records, "alphatex-stack / Compile and run the alphatex native harnesses"),
+        alphatex=swift[0] if all(swift) else None,
         design_engine=covered_by(peer, records, "design-engine"),
         # A skipped workflow call has only the caller name, "binary-free".
         binary_free=covered_by(peer, records, "binary-free / python assertions without a built binary"),

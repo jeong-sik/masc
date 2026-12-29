@@ -1675,7 +1675,7 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     match
       Masc.World_memory_facts.put ~base_path ~now:1.0 ~actor:"curator" ~fact_id ~claim
         ~category:Types.Fact ~facets:[] ~scope:"workspace"
-        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
+        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [ Types.memory_id_of_claim claim ] })
         ~lifecycle:Canonical
     with
     | Ok (_ : WM_types.world_fact) -> fact_id
@@ -1763,17 +1763,18 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     ; index_tells ~keeper_name:"personal" fleets, index_tells ~keeper_name:"personal" own
     ];
   (* A contradiction names two facts, so it is for who may read both. *)
+  let memory ~keeper_name args =
+    let answer =
+      Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
+    in
+    match answer.disposition with
+    | Tool_result.Completed () ->
+      Yojson.Safe.from_string answer.raw_output |> Yojson.Safe.Util.member "workspace_memory"
+    | Tool_result.Deferred () | Tool_result.Failed _ -> fail answer.raw_output
+  in
   let conflicts ~keeper_name =
     let open Yojson.Safe.Util in
-    let memory args =
-      let answer =
-        Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
-      in
-      match answer.disposition with
-      | Tool_result.Completed () ->
-        Yojson.Safe.from_string answer.raw_output |> member "workspace_memory"
-      | Tool_result.Deferred () | Tool_result.Failed _ -> fail answer.raw_output
-    in
+    let memory = memory ~keeper_name in
     let ends row =
       row |> member "from_fact_id" |> to_string, row |> member "to_fact_id" |> to_string
     in
@@ -1819,7 +1820,44 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     (fun query ->
        check bool (query ^ " finds the Keeper's own fact among the fleet's") true
          (tells ~keeper_name:"personal" [ "query", `String query ] own))
-    [ "Gantry"; "Gantry at" ]
+    [ "Gantry"; "Gantry at" ];
+  (* A readable World row can have a Curator classification shared with a
+     hidden Keeper. Neither the search page nor the detail may disclose it. *)
+  let module Ledger = Masc.Workspace_memory_ledger in
+  let source keeper_id claim : Ledger.pending_fact =
+    { fact = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
+  in
+  let subject = source "personal" own in
+  let compare_with peer =
+    let ledger =
+      Ledger.apply Ledger.empty ~selected:[ subject; peer ]
+        [ { fact = subject.fact; decision = Ledger.Create_conflict "Gate times differ" }
+        ; { fact = peer.fact; decision = Ledger.Join_new_conflict subject.fact }
+        ]
+    in
+    match ledger with
+    | Error err -> fail (Ledger.apply_error_to_string err)
+    | Ok ledger ->
+      (match Ledger.save ~base_path ledger with
+       | Ok () -> ()
+       | Error detail -> fail detail)
+  in
+  let classifications () =
+    let open Yojson.Safe.Util in
+    let read = memory ~keeper_name:"personal" in
+    let detail = read [ "id", `String own_id ] in
+    let hit =
+      read [ "query", `String "Gantry" ] |> member "matches" |> to_list
+      |> List.find (fun row -> row |> member "target_id" |> to_string = own_id)
+    in
+    List.map (fun row -> row |> member "curator_sources" |> to_string) [ hit; detail ]
+  in
+  compare_with (source "personal" "Gantry opens at noon.");
+  check (list string) "visible disagreement reaches both reads"
+    [ "in_conflict"; "in_conflict" ] (classifications ());
+  compare_with (source "fleet-scribe" fleets);
+  check (list string) "a hidden peer gives neither read a hint of the disagreement"
+    [ "unresolved"; "unresolved" ] (classifications ())
 ;;
 
 (* Adding and retracting unreadable facts, edges, unreadable index entries, and

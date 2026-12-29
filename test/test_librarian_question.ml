@@ -638,15 +638,23 @@ let world_preview_bounds_and_identity () =
   let before, _ = made ~world_index:small ~shows (units ()) in
   let after, text = made ~world_index:changed ~shows (units ()) in
   let prefix = "world_index: " in
-  let line = List.find (String.starts_with ~prefix) (String.split_on_char '\n' text) in
-  let decoded =
+  let preview text =
+    let line = List.find (String.starts_with ~prefix) (String.split_on_char '\n' text) in
+    check bool "the line fits with JSON escaping and its final newline" true
+      (String.length line + 1 <= Index.max_bytes);
     String.sub line (String.length prefix) (String.length line - String.length prefix)
     |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_string
   in
-  check bool "the final line fits with escaping and its terminating newline" true
-    (String.length line + 1 <= Index.max_bytes
-     && String_util.contains_substring decoded latest
+  let decoded = preview text in
+  check bool "the last complete row survives without the earlier one" true
+    (String_util.contains_substring decoded latest
      && not (String_util.contains_substring decoded older));
+  let huge = String.make Masc.World_memory_types.max_claim_bytes '"' in
+  let _, whole = made ~world_index:(world_index [ huge ]) ~shows (units ()) in
+  let omitted = preview whole in
+  check bool "when no row fits, the omission is explicit and no partial claim escapes" true
+    (not (String.contains omitted '"')
+     && String_util.contains_substring omitted "(+1 ");
   check bool "a reply for the earlier World view is rejected" true
     (Answer.of_json ~asked:after.id (answer before) = Error Answer.Echo_mismatch);
   let other = world_index ~scope:(Masc.World_memory_types.Shared "release") [ older ] in

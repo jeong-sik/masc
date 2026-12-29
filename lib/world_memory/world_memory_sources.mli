@@ -34,4 +34,6 @@ val index
   -> (keeper_id:string -> string -> 'a option) * t
 (** Like [of_ledger], retaining each supplied row for source lookup.
     The rows must be the given ledger's dispositions, optionally enriched
-    with the source state visible to its reader. *)
+    with the source state visible to its reader. Both paths use the same
+    claim membership for {!alignment} and {!proposed_claim}. A missing
+    claim cannot be counted as a classified source. *)

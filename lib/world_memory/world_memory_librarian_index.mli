@@ -9,7 +9,7 @@ type t = private
 
 val max_bytes : int
 (** Bound on [question_line], including the label, JSON escaping, untrusted
-    notice, header, omission count, resource summary and final newline. *)
+    notice, header, omission count, resource counts and final newline. *)
 
 val of_visible : World_memory_snapshot.visible -> t option
 (** The readable canonical facts and resource counts. [None] when both are

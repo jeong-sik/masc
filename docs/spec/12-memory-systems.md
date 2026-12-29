@@ -427,6 +427,11 @@ list. Edges are read separately.
 The Curator file uses strict atomic replacement and schema decoding. A
 missing file is a separate discovery state.
 
+The dashboard can compare a current World revision to its sources through
+`worldProposal`. Its reader and the Keeper use the same Curator membership
+index. The dashboard can display the reader's enriched member rows. Keeper
+responses expose only the source states and classification for a fact.
+
 Opening a World fact or getting it in a search page reports `source_states`.
 The host first obtains the visible World revision. It then consults the
 ordinary snapshots and departure history of the proposers on that page,

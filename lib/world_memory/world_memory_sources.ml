@@ -29,7 +29,7 @@ type t =
 let claims t = t.claims
 let shared_claim t = t.shared_claim
 
-let of_ledger ledger =
+let index ledger ~fact ~disposition rows =
   let claims = Hashtbl.create 1024 in
   List.iter
     (fun (provenance : Ledger.claim_provenance) ->
@@ -41,13 +41,20 @@ let of_ledger ledger =
        Hashtbl.replace claims provenance.claim_id { claim_id = provenance.claim_id; corroborated })
     (Ledger.all_claim_provenance ledger);
   let by_source = Hashtbl.create 1024 in
-  List.iter (fun (fact, disposition) ->
-    match fact with
+  List.iter (fun row ->
+    match fact row with
     | Ledger.Ordinary { keeper_id; claim_sha256 } ->
       let id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
-      Hashtbl.replace by_source (keeper_id, id) disposition
-    | Ledger.Source_bound _ -> ()) (Ledger.dispositions ledger);
-  let lookup ~keeper_id source = Hashtbl.find_opt by_source (keeper_id, source) in
+      Hashtbl.replace by_source (keeper_id, id) row
+    | Ledger.Source_bound _ -> ()) rows;
+  let find ~keeper_id source = Hashtbl.find_opt by_source (keeper_id, source) in
+  let lookup ~keeper_id source =
+    Option.bind (find ~keeper_id source) (fun row ->
+      match disposition row with
+      | Ledger.Claim_member id when not (Hashtbl.mem claims id) -> None
+      | (Ledger.Claim_member _ | Ledger.Conflict_member _ | Ledger.Excluded _) as member ->
+        Some member)
+  in
   let shared_claim ~keeper_id ~source_fact_ids =
     let resolve source =
       match lookup ~keeper_id source with
@@ -57,7 +64,11 @@ let of_ledger ledger =
     common_claim ~resolve source_fact_ids
   in
   let claims = Hashtbl.fold (fun _ claim acc -> claim :: acc) claims [] in
-  { claims; shared_claim; lookup }
+  find, { claims; shared_claim; lookup }
+;;
+
+let of_ledger ledger =
+  snd (index ledger ~fact:fst ~disposition:snd (Ledger.dispositions ledger))
 ;;
 
 type alignment = One_claim | Multiple_claims | In_conflict | Unresolved

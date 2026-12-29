@@ -21,6 +21,13 @@
   scrollbar-gutter: stable;
 }
 
+/* Use the browser's scrollbar when comparing drawings. In WebKit the
+   custom one can shift them as the editor opens. Its width must not
+   depend on panning, which itself depends on the available width. */
+.db-stage[data-comparing] {
+  scrollbar-width: thin;
+}
+
 /* One draft at a time: the next one is a swipe away, at the same place of its page. */
 .db-stage[data-one] {
   overflow-x: auto;

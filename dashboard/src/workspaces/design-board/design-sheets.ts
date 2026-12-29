@@ -1,6 +1,6 @@
 /** Drafts of one design on the stage, in one frame at a time. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Board } from './design-board'
 import { frameLike, framesOf, shotOf, type Frame, type Lot } from './design-frames'
 import type { DraftPage } from './design-pictures'
@@ -32,7 +32,8 @@ export function useSheets(
   const frame = shown?.name ?? ''
   const known = board.store.design(lot.design).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
-  const pinning = usePinning(board, lot, frame)
+  const stage = useRef<HTMLDivElement>(null)
+  const pinning = usePinning(board, lot, frame, stage)
   const beforeOf = (draft: number): Sheet['before'] => {
     const from = drafts.find(({ n }) => n === draft)?.from
     const before = drafts.find(({ n }) => n === from)
@@ -62,7 +63,7 @@ export function useSheets(
 
   const tall = Math.max(1, ...shots.map(shot => shot.height))
   const front = chosen !== null && reference ? chosen + 1 : chosen
-  const stand = useStand({ count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
+  const stand = useStand({ stage, count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
 
   // Start with the visible sheets, then the thumbnails for this frame.
   // Other sizes wait for a frame change.

@@ -57,7 +57,8 @@ it('brings back what was under the pointer at the first turn, whatever became of
   })
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => room)
   function Stage() {
-    const stand = useStand({ count: 1, page: 1000, tall: 2000, chosen: null })
+    const stage = useRef<HTMLDivElement>(null)
+    const stand = useStand({ stage, count: 1, page: 1000, tall: 2000, chosen: null })
     usePinch(stand)
     scale = stand.scale
     return html`

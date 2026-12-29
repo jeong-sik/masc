@@ -181,17 +181,20 @@ let test_searches_reach_sources_by_identity () =
                     "alternatives", `List []; "keeper", `String "pilot"]]];
   let reference = run ~pending:[dock] (Request.Planned (Search.originals [dock])) in
   let frame = String.length reference.rendered_prompt in
-  let without_expansion render_search =
-    let batch, step = get (Request.next ~plans:Ledger.Fact_map.empty ~render_search ~render
-        ~ledger:Ledger.empty ~current:inventory ~pending:[dock] ~frame
-        ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame) in
-    Alcotest.(check bool) "the available words still reach classification" true
-      (step = Request.Classify && neighbors batch = [[literal]]);
-    Alcotest.check json "the classifier can tell expansion was unavailable" (`Bool true)
-      (member "new_facts" batch.input |> to_list |> List.hd |> member "expansion_unavailable")
+  let ask render_search =
+    get (Request.next ~plans:Ledger.Fact_map.empty ~render_search ~render
+         ~ledger:Ledger.empty ~current:inventory ~pending:[dock] ~window_tokens:(Some frame)
+         ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame)
   in
-  without_expansion (fun _ -> Error "operator template unavailable");
-  without_expansion (fun _ -> Ok (String.make (frame + 1) 'x'))
+  let batch, step = ask (fun _ -> Error "operator template unavailable") in
+  Alcotest.(check bool) "the available words still reach classification" true
+    (step = Request.Classify && neighbors batch = [[literal]]);
+  Alcotest.check json "the classifier can tell expansion was unavailable" (`Bool true)
+    (member "new_facts" batch.input |> to_list |> List.hd |> member "expansion_unavailable");
+  let prompt = String.make (frame + 1) 'x' in
+  let batch, step = ask (fun _ -> Ok prompt) in
+  Alcotest.(check bool) "only Exact can refuse the last search subject for token capacity" true
+    (batch.selected = [dock] && step = Request.Plan_search prompt)
 
 (* Both subjects outrank the old source by input order. If either uses the
    one available result to rediscover the other, the classifier cannot see
@@ -203,22 +206,22 @@ let test_selected_do_not_consume_search_depth () =
       | Ok plans -> plans
       | Error reason -> Alcotest.fail reason
     in
-    let classify size frame =
+    let classify size window_tokens =
       let batch, step = get (Request.next ~plans ~render_search:render ~render ~ledger
-          ~current:[first; second; third] ~pending ~size ~frame
+          ~current:[first; second; third] ~pending ~size ~window_tokens
           ~previous_claims:Ledger.Fact_map.empty) in
       Alcotest.(check bool) "reuses the plan across cuts" true (step = Request.Classify);
       batch
     in
-    let both = classify Request.Fill_frame max_int in
+    let both = classify Request.Fill_frame None in
     let neighbors batch = List.map (fun (row : Request.row) -> row.neighbors) batch.Request.rows in
     Alcotest.(check bool) "same wording at a different source remains eligible" true
       (neighbors both = [[third]; for_second]);
     Alcotest.(check int) "one additional source for the classifier" 1 (Request.other_sources both);
-    let smaller = classify (Request.Up_to 1) max_int in
+    let smaller = classify (Request.Up_to 1) None in
     Alcotest.(check bool) "the other subject becomes a peer after a lane split" true
       (smaller.selected = [first] && neighbors smaller = [[second]]);
-    let cut = classify (Request.Up_to 2) (String.length smaller.rendered_prompt) in
+    let cut = classify (Request.Up_to 2) (Some (String.length smaller.rendered_prompt)) in
     Alcotest.(check bool) "a frame split restores the excluded peer" true
       (cut.selected = [first] && neighbors cut = [[second]]);
     Alcotest.(check int) "the changed prefix reuses the table" 1 cut.index_stats.index_builds;
@@ -336,6 +339,17 @@ let test_a_revised_fact_names_its_previous_claims () =
   Alcotest.check json "the revised fact names its previous claim" (`List [ `String local_claim ])
     (member "previous_claims" (row_of changed));
   Alcotest.check json "another fact names none" (`List []) (member "previous_claims" (row_of second));
+  let smallest, step = get (Request.next ~plans:(Search.originals [changed; second])
+      ~render_search:render ~render ~ledger ~current ~pending:[changed; second]
+      ~window_tokens:(Some (String.length changed.claim)) ~previous_claims ~size:(Request.Up_to 2)) in
+  Alcotest.(check bool) "ranked context can shrink without dropping the revised source or its support" true
+    (step = Request.Classify && smallest.selected = [changed]
+     && match smallest.rows with
+        | [row] -> row.neighbors = [] && row.omitted_neighbors > 0 && row.expansion_unavailable
+                   && row.previous_claims = ["c-unrelated"]
+        | [] | _ :: _ :: _ -> false);
+  Alcotest.(check (list string)) "the minimum keeps the accepted previous claim reference"
+    ["c-unrelated"] (List.map snd (Request.claim_ids smallest));
   let answer = `Assoc ["decisions", `List
     [ `Assoc ["fact_id", `String (local_id batch changed); "kind", `String "join_claim"; "value", `String local_claim]
     ; `Assoc ["fact_id", `String (local_id batch second); "kind", `String "exclude"; "value", `String "out of scope"] ]] in
@@ -399,8 +413,8 @@ let test_first_batch_fills_the_frame_with_the_oldest_facts () =
   Alcotest.(check int) "a frame that holds every fact takes them all" 40
     (List.length (get (within (40 * per_fact))).selected);
   (match within (per_fact - 1) with
-   | Error (Request.Exceeds_frame { fact; bytes; frame }) ->
-     Alcotest.(check bool) "the refusal names the oldest fact" true (fact = (List.hd facts).fact);
+   | Error (Request.Exceeds_frame { minimum; bytes; frame }) ->
+     Alcotest.(check bool) "the refusal keeps the oldest fact" true (minimum.selected = List.take 1 facts);
      Alcotest.(check (pair int int)) "with its measured size and the frame" (per_fact, per_fact - 1) (bytes, frame)
    | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Invalid_size _) ->
@@ -433,9 +447,9 @@ let test_next_batch_takes_at_most_the_answered_size () =
   Alcotest.(check int) "an answered size above the backlog takes the backlog" 40
     (List.length (get (within (Request.Up_to 100) every_fact)).selected);
   (match within (Request.Up_to 4) (per_fact - 1) with
-   | Error (Request.Exceeds_frame { fact; _ }) ->
+   | Error (Request.Exceeds_frame { minimum; _ }) ->
      Alcotest.(check bool) "the frame still refuses an oldest fact it cannot hold" true
-       (fact = (List.hd facts).fact)
+       (minimum.selected = List.take 1 facts)
    | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Invalid_size _) ->
      Alcotest.fail "an answered size bypassed the frame");
@@ -468,9 +482,13 @@ let test_single_fact_with_oversized_neighbors_trims_neighbor_prefix () =
        (member "new_facts" batch.input |> to_list |> List.hd |> member "omitted_neighbors")
    | _ -> Alcotest.fail "expected a single-row trimmed batch");
   (match prepare 90 with
-   | Error (Request.Exceeds_frame { fact; bytes; frame }) ->
+   | Error (Request.Exceeds_frame { minimum; bytes; frame }) ->
      Alcotest.(check bool) "names the oldest fact when zero neighbors still overflow" true
-       (fact = (List.hd facts).fact);
+       (minimum.selected = List.take 1 facts);
+     Alcotest.(check int) "the minimum did not lose the lookup receipt" 1 minimum.index_stats.index_builds;
+     Alcotest.(check int) "the minimum has no optional context" 0 (Request.other_sources minimum);
+     Alcotest.check json "all retrieved sources are reported as omitted" (`Int 5)
+       (member "new_facts" minimum.input |> to_list |> List.hd |> member "omitted_neighbors");
      Alcotest.(check int) "reports the requested frame" 90 frame;
      Alcotest.(check int) "reports measured zero-neighbor size" 100 bytes
    | Ok _ | Error (Request.Render_failed _ | Index_unavailable _ | Invalid_batch _

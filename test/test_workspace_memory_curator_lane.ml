@@ -136,6 +136,11 @@ let user_content body =
     (fun msg ->
        match member "role" msg, member "content" msg with
        | `String "user", `String content -> Some content
+       | `String "user", `List blocks ->
+         List.find_map (fun block ->
+           match member "type" block, member "text" block with
+           | `String "text", `String content -> Some content
+           | _ -> None) blocks
        | _ -> None)
     messages
   |> Option.value ~default:""
@@ -749,6 +754,83 @@ let test_in_process_pipeline_and_mcp_resources () =
         check int "world-memory/log page2 returns next change" 1 (List.length p2_changes);
         let p2_seq = List.hd p2_changes |> member "seq" |> Yojson.Safe.Util.to_int in
         check bool "page2 advances strictly past cursor1" true (p2_seq > cursor1))))
+;;
+
+(* Both statements have the same byte length and individually exceed the
+   packing target. The first measurement either refuses input by one token
+   or is unreadable. Only the latter may return on a tick. *)
+let test_singleton_admission ~unavailable () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let module Exact = Agent_core.Exact_output in
+  let module Budget = Llm_provider.Input_budget in
+  let slot = "measured-curator" in
+  let input_limit = Atomic.make None in
+  let count n = `OK, Yojson.Safe.to_string (`Assoc ["input_tokens", `Int n]) in
+  let reply index body =
+    let limit = Option.get (Atomic.get input_limit) in
+    match Curator.Status.read ~base_path with
+    | Ok (Some { activity = Walking_lane { stage = Measuring_input id; _ }; _ }) when id = slot ->
+      if index = 0 && unavailable then `OK, "{}"
+      else count (if index = 0 then limit + 1 else limit)
+    | Ok (Some { activity = Walking_lane { stage = Dispatching_http id; _ }; _ }) when id = slot ->
+      let input = classification_input (user_content body) in
+      let subject = member "new_facts" input |> Yojson.Safe.Util.to_list |> List.hd in
+      let value = Printf.sprintf "accepted %d" index in
+      let decision = `Assoc ["fact_id", member "id" subject; "kind", `String "create_claim"; "value", `String value] in
+      let text = Yojson.Safe.to_string (`Assoc ["decisions", `List [decision]]) in
+      `OK, Yojson.Safe.to_string (`Assoc [
+        "id", `String "curator-answer"; "type", `String "message"; "role", `String "assistant";
+        "model", `String slot; "stop_reason", `String "end_turn";
+        "content", `List [`Assoc ["type", `String "text"; "text", `String text]];
+        "usage", `Assoc ["input_tokens", `Int limit; "output_tokens", `Int 1]])
+    | _ -> fail "no current candidate at the measurement or generation endpoint"
+  in
+  let server = F.start_server ~sw ~net ~clock (F.Reply_with reply) in
+  let catalog = F.resolver_snapshot ~requires_token_measurement:true ~source:base_path
+      [{ F.id = slot; base_url = server.base_url }] in
+  let target = Result.get_ok (Exact.admit_target_ref catalog slot) in
+  let target = Exact.admitted_target_with_max_tokens target F.fixture_max_output_tokens in
+  let budget = Result.get_ok (Budget.resolve (Exact.projection_target target).config) in
+  Atomic.set input_limit (Some (Budget.to_int budget.max_input_tokens));
+  let observation : Runtime_exact_output_registry.runtime_observation =
+    { candidate = Runtime_candidate_backpressure.create_candidate ~binding:(Http_binding_unavailable slot)
+    ; quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:slot None
+    ; window = Some budget.max_context_tokens }
+  in
+  ignore (F.publish_registry ~runtime_observations:[slot, observation] ~lane_id:curator_lane_id
+    ~slot_ids:[slot] catalog);
+  let keeper_id = "station" in
+  let word = "측정" in
+  let subject = String.concat "" (List.init (budget.max_context_tokens / String.length word) (fun _ -> word)) in
+  let facts = [subject ^ " 오늘"; subject ^ " 내일"] in
+  let identity claim =
+    Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }
+  in
+  commit_facts ~base_path ~keeper_id facts;
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    let measure = "/v1/messages/count_tokens" and generate = "/v1/messages" in
+    check (list string) "only the admitted subject reaches generation"
+      [measure; measure; generate] (F.request_paths server);
+    let first, second = match List.map selected_claims (F.request_bodies server) with
+      | [[first]; [second]; [sent]] when second = sent -> first, second
+      | _ -> fail "expected independent measurements and the second full subject"
+    in
+    check bool "neither subject was truncated, duplicated or replaced" true
+      (List.sort String.compare [first; second] = List.sort String.compare facts);
+    let ledger = get (Ledger.load ~base_path) in
+    check bool "no decision for the unadmitted input" true
+      (Option.is_none (Ledger.disposition ledger (identity first)));
+    check bool "the second fact was classified in the same pass" true
+      (Option.is_some (Ledger.disposition ledger (identity second)));
+    let state = snapshot base_path in
+    check bool "only a measured rejection sets a fact aside" true
+      (state.set_aside = if unavailable then [] else [identity first]);
+    check bool "only the missing measurement needs a retry" unavailable state.observation_retry;
+    if unavailable then (
+      tick ~clock base_path;
+      check (list string) "one measurement and generation after recovery"
+        [measure; measure; generate; measure; generate] (F.request_paths server);
+      check int "both independent decisions reached the ledger" 2 (claim_count base_path))
 ;;
 
 (* A size refusal narrows the batch, and the size it came down to is kept:
@@ -1482,6 +1564,10 @@ let () =
             test_output_limit_narrows_classification_batch
         ; test_case "a search across languages feeds a split classification" `Quick
             test_cross_language_search_before_classification
+        ; test_case "only a measured token excess can set aside a large subject" `Quick
+            (test_singleton_admission ~unavailable:false)
+        ; test_case "a lost measurement keeps the large subject for the tick" `Quick
+            (test_singleton_admission ~unavailable:true)
         ; test_case "search reset, refusal and recovery leave classification independent" `Quick
             test_search_reset_and_retry
         ; test_case "a source committed during search replaces the old subject before assignment" `Quick

@@ -369,9 +369,20 @@ The classifier sees the stored statements and their ledger memberships.
 `omitted_neighbors` counts retrieved sources left out to fit the frame.
 Zero does not imply complete recall.
 
+The largest declared lane window guides how many subjects and optional
+neighbors to pack. The host stops adding context at that target in
+rendered UTF-8 bytes. A byte count cannot decide token admission. When
+one subject with no neighbors exceeds this target, both planning and
+classification can still submit the full subject to Exact. Prior claim
+links and the count of omitted neighbors stay with the classification.
+The normal slot checks apply, including token measurement where required,
+output reservation and the provider's own refusal. Failed measurement
+alone cannot set the subject aside. A caller imposing a hard byte frame
+still receives a refusal from `Workspace_memory_request.prepare`.
+
 Only a complete plan for the requested IDs can expand the search. If the
-search template is unavailable, cannot fit even one subject or the lane
-cannot supply a valid plan, the host looks up the original at the standard
+search template is unavailable or the lane cannot supply a valid plan,
+the host looks up the original at the standard
 Keeper page depth. It marks `expansion_unavailable` for the classifier.
 An intentional empty list of alternatives does not set this flag. The
 dashboard reports fallback subjects and omitted references during the

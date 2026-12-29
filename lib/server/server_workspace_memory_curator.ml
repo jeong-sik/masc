@@ -702,18 +702,12 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
         Ok pass
       | Error err -> Error (Deciding, Narrowing.error_to_string err))
   in
-  (* A request is bounded by the largest input window the lane's slots
-     declare, measured in bytes of the rendered prompt: a token spans at
-     least one byte, so a prompt within the window in bytes is within it in
-     tokens. Preparation ranks neighbors only until the batch fills that
-     frame, so the first ask after a backlog does not wait for every pending
-     fact to be ranked. A slot whose window is smaller refuses by size and
-     the narrowing halves the batch, as for any size refusal. A lane none of
-     whose slots declares a window bounds nothing. *)
-  let frame =
+  (* Bound the work spent packing a backlog. Admission belongs to the
+     actual slot, including its measurement and output reservation. *)
+  let window_tokens =
     match List.filter_map Slots.window slots with
-    | [] -> max_int
-    | window :: windows -> List.fold_left max window windows
+    | [] -> None
+    | window :: windows -> Some (List.fold_left max window windows)
   in
   (* A singleton can veto slots still available to the next group.
      A walk covers only the slots that request could actually use. *)
@@ -753,7 +747,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
            ~previous_claims:reconciliation.previous_claims
            ~pending
            ~size:request.size
-           ~frame
+           ~window_tokens
        with
        | Error err -> Error (Preparing, Request.error_to_string err)
        | Ok None -> Error (Preparing, "the request named no pending fact")

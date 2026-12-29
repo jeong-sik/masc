@@ -137,9 +137,10 @@ let linked rows row =
   | None -> true
   | Some n ->
     valid rows n
-    && (match row.kind, rows.(n - 1).kind with
-        | Turn, Task | Task, Goal -> true
-        | _ -> false)
+    && (match row.kind with
+        | Turn -> rows.(n - 1).kind = Task
+        | Task -> rows.(n - 1).kind = Goal
+        | Goal | Memory | Board | Candle -> false)
 ;;
 
 (* Counts describe the input to this question, never the whole installation.
@@ -183,7 +184,8 @@ let read body =
     match focus, compare_to, rows with
     | None, None, _ -> Ok []
     | Some n, None, _ when valid rows n -> Ok [ n ]
-    | Some 1, Some 2, [| { kind = Memory; _ }; { kind = Memory; _ } |] -> Ok [ 1; 2 ]
+    | Some 1, Some 2, [| first; second |] when first.kind = Memory && second.kind = Memory ->
+      Ok [ 1; 2 ]
     | _ -> Error "the focus or comparison does not match the records"
   in
   if Array.length rows = 0 || not (Array.for_all (linked rows) rows)

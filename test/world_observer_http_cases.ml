@@ -76,8 +76,10 @@ let run ~serve ~configure ~ask =
     ; scene [ row ~next:2 "turn" "waiting" "dawn"; memory 8 ]
     ; scene [ row ~next:2 "task" "done" "work" ]
     ];
-  Masc_test_deps.with_process_env "MASC_MAX_BODY_BYTES" (Some "128")
-    (fun () -> ignore (request 413 (scene ~question:(`String (String.make 140 'q')) [ board ]) []));
+  let limit = Env_config_runtime.Transport.max_body_bytes_env in
+  Masc_test_deps.with_process_env limit None (fun () ->
+    Masc_test_deps.with_saved_value limit (string_of_int (String.length pinned - 1)) (fun () ->
+      ignore (request 413 pinned [])));
   let long =
     Yojson.Safe.to_string
       (`Assoc [ "password", `String ("synthetic-private" ^ String.make 800 'x'); "topic", `String "open-topic" ])
@@ -165,6 +167,9 @@ let run ~serve ~configure ~ask =
      check (list int) "rest of the catalog" [ 3; 4 ] (numbers "catalog" right)
    | _ -> fail "the refused input was not split");
   ignore (request 503 pages [ too_large; too_large; select [ 3 ]; select [ 3 ] ]);
+  (* A valid selection on the left must never become a partial answer if
+     the other page fails, even when it names positions from the left. *)
+  ignore (request 503 pages [ too_large; too_large; select [ 2 ]; select [ 1 ]; select [ 1 ] ]);
   ignore (request 413 (scene [ board ]) [ too_large; too_large ]);
   ignore (request 413 pages [ select [ 1 ]; too_large; too_large ])
 ;;

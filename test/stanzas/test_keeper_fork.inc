@@ -41,7 +41,7 @@
 (library
  (name keeper_fork_evidence_trial)
  (modules keeper_fork_evidence_trial)
- (libraries keeper_fork_workload masc.keeper_fork masc.json_field eio eio.unix yojson mtime mtime.clock))
+ (libraries keeper_fork_workload masc.keeper_fork masc.json_field eio eio.unix unix yojson mtime mtime.clock))
 
 (test
  (name test_keeper_fork_gateway)
@@ -92,7 +92,7 @@
 (test
  (name test_keeper_fork_workload)
  (modules test_keeper_fork_workload)
- (libraries keeper_fork_workload keeper_fork_evidence_trial masc.keeper_fork masc.keeper_scheduling_laws eio_main alcotest yojson))
+ (libraries keeper_fork_workload keeper_fork_evidence_trial masc.keeper_fork masc.keeper_scheduling_laws eio eio_main alcotest yojson))
 
 (test
  (name test_keeper_fork_reply)

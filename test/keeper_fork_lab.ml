@@ -12,8 +12,12 @@ let runtime_id = "lab.local-fork"
 
 let require = function Ok x -> x | Error why -> failwith why
 
-let configure_runtime ~base_path ~port ~max_output_tokens =
+let configure_runtime ~base_path ~port ~request_max_tokens =
   if port < 1 || port > 65535 then invalid_arg "invalid loopback port";
+  let max_output_tokens = Option.value request_max_tokens ~default:64 in
+  let request_limit = match request_max_tokens with
+    | None -> ""
+    | Some limit -> Printf.sprintf ", max-tokens = %d" limit in
   let catalog =
     Printf.sprintf {|[[models]]
 model_id="local-fork"
@@ -37,16 +41,16 @@ protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
 max-concurrent = 4
 [runtime.orders.main]
-steps = [{ service = "lab", model = "local-fork" }]
+steps = [{ service = "lab", model = "local-fork"%s }]
 [runtime.services.lab.models.local-fork]
 max-context = 4096
 tools-support = true
 streaming = false
-|} port);
+|} port request_limit);
   (match Runtime.init_default ~config_path:path with Ok () -> () | Error why -> failwith why)
 ;;
 
-let runtime ~base_path ~port = configure_runtime ~base_path ~port ~max_output_tokens:64
+let runtime ~base_path ~port = configure_runtime ~base_path ~port ~request_max_tokens:None
 
 type t =
   { base_path:string; config:Workspace.config; uid:Keeper_id.Uid.t

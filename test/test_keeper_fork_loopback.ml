@@ -101,6 +101,7 @@ let with_evidence_output ~env ~config_dir ~case ~blind_output ~max_output_tokens
       question ~subject:prepared.subject ~context:prepared.context prepared in
     {source=`Loopback;question;compute=compute ~config_dir;correct=None} in
   let new_candidate_id () = Random_id.prefixed ~prefix:"candidate-" ~bytes:16 in
+  let run_id = Random_id.prefixed ~prefix:"fork-evidence-" ~bytes:16 in
   let write output json =
     Yojson.Safe.to_channel output json;
     Out_channel.output_char output '\n';
@@ -108,8 +109,8 @@ let with_evidence_output ~env ~config_dir ~case ~blind_output ~max_output_tokens
   let record observation =
     match observation with
     | `Assoc fields ->
-      write stdout (`Assoc (["loopback_runtime", `String Keeper_fork_lab.runtime_id;
-                            "max_output_tokens", `Int max_output_tokens] @ fields))
+      write stdout (`Assoc (["run_id", `String run_id; "loopback_runtime", `String Keeper_fork_lab.runtime_id;
+                            "requested_max_output_tokens", `Int max_output_tokens] @ fields))
     | _ -> failwith "expected a trial observation object" in
   let output = Out_channel.open_gen [Open_wronly; Open_creat; Open_excl; Open_binary]
       0o600 blind_output in
@@ -152,7 +153,10 @@ let () =
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1 |> require;
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Prompt_defaults.init ();
-  Keeper_fork_lab.configure_runtime ~base_path ~port ~max_output_tokens;
+  let request_max_tokens = match run with
+    | Evidence _ -> Some max_output_tokens
+    | Series _ | Comparison _ -> None in
+  Keeper_fork_lab.configure_runtime ~base_path ~port ~request_max_tokens;
   let config_dir = Filename.concat base_path "settings" in
   Fs_compat.mkdir_p config_dir;
   match run with

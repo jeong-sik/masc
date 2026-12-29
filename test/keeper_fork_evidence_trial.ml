@@ -81,12 +81,17 @@ let delivery_json (stage, accepted_ms, (delivery : delivery)) =
         "parent_intake_ms", `Float accepted_ms] @ outcome)
 ;;
 
-type outcome = Complete of (string * string) list | Failed_request | Timed_out
+type outcome =
+  | Complete of (string * string) list
+  | Failed_request
+  | Timed_out
+  | Harness_error of string
 
 let status = function
   | Complete _ -> "awaiting-blind-score"
   | Failed_request -> "failed"
   | Timed_out -> "timed-out"
+  | Harness_error _ -> "harness-error"
 ;;
 
 let run env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
@@ -150,27 +155,33 @@ let run env ~case ~trial ~new_candidate_id ~worker ~record ~blind =
         | Single_request -> single ()
         | Serial_forks -> staged Serial [] case.stages
         | Independent_forks -> staged Independent [] case.stages)
-      with Eio.Time.Timeout -> Timed_out in
+      with
+      | Eio.Time.Timeout -> Timed_out
+      | (Failure _ | Unix.Unix_error _ | Sys_error _ | Eio.Io _) as error ->
+        Harness_error (Printexc.to_string error) in
     let last_parent_ms = match !observed with
       | [] -> None | (_, ms, _) :: _ -> Some ms in
     let candidate = match outcome with
       | Complete answers ->
         Some (id, obj ["case_id", str case.id; "candidate_id", str id;
                        "text", str (String.concat "\n\n" (List.map snd answers))])
-      | Failed_request | Timed_out -> None in
-    record (obj ["case_id", str case.id; "manifest_json_sha256", str case.digest;
-                 "trial", int trial; "position", int position; "mode", str (mode_name mode);
-                 "status", str (status outcome); "planned_requests", int (match mode with
-                       | Single_request -> 1 | Serial_forks | Independent_forks -> fork_jobs);
-                 "budget_ms", `Float (deadline *. 1000.); "run_elapsed_ms", `Float (elapsed_ms ());
-                 "last_parent_intake_ms", optional (fun value -> `Float value) last_parent_ms;
-                 "candidate_id", optional (fun (id, _) -> str id) candidate;
-                 "deliveries", list delivery_json (List.rev !observed)]);
-    candidate
+      | Failed_request | Timed_out | Harness_error _ -> None in
+    let error_fields = match outcome with
+      | Harness_error detail -> ["harness_error", str detail]
+      | Complete _ | Failed_request | Timed_out -> [] in
+    let observation = obj (["case_id", str case.id; "manifest_json_sha256", str case.digest;
+                            "trial", int trial; "position", int position; "mode", str (mode_name mode);
+                            "status", str (status outcome); "planned_requests", int (match mode with
+                                  | Single_request -> 1 | Serial_forks | Independent_forks -> fork_jobs);
+                            "budget_ms", `Float (deadline *. 1000.); "run_elapsed_ms", `Float (elapsed_ms ());
+                            "last_parent_intake_ms", optional (fun value -> `Float value) last_parent_ms;
+                            "candidate_id", optional (fun (id, _) -> str id) candidate;
+                            "deliveries", list delivery_json (List.rev !observed)] @ error_fields) in
+    observation, candidate
   in
-  comparison_order ~trial
-  |> List.mapi (fun i mode -> candidate (i + 1) mode)
-  |> List.filter_map Fun.id
+  let arms = List.mapi (fun i mode -> candidate (i + 1) mode) (comparison_order ~trial) in
+  List.filter_map snd arms
   |> List.sort (fun (left, _) (right, _) -> String.compare left right)
-  |> List.iter (fun (_, json) -> blind json)
+  |> List.iter (fun (_, json) -> blind json);
+  List.iter (fun (observation, _) -> record observation) arms
 ;;

@@ -87,8 +87,11 @@ let compared_batches () =
    | _ -> Alcotest.fail "the trial did not record all three configurations in order")
 ;;
 
-let evidence_case ~fail_branch =
+type fixture_mode = Healthy | Refusal | Harness_failure
+
+let evidence_case mode =
   Eio_main.run @@ fun env ->
+  let fail_branch = mode = Refusal in
   let case = Yojson.Safe.from_string {|
     {"case_id":"revision","goal":"Report the corrected count.","stages":[
       {"id":"draft","instruction":"Extract the recorded count.","sources":[
@@ -133,28 +136,42 @@ let evidence_case ~fail_branch =
          draft "13"
        | _ -> Alcotest.fail "unexpected source")
     | _ -> Alcotest.fail "single request changed the stage layout" in
-  let worker question = {source=`Fixture; question; compute; correct=None} in
+  let waves = ref 0 in
+  let worker question =
+    incr waves;
+    if mode = Harness_failure && !waves = 2 then failwith "fixture setup failed";
+    {source=`Fixture; question; compute; correct=None} in
   let ids = ref ["opaque-z"; "opaque-b"; "opaque-a"] in
   let new_candidate_id () =
     match !ids with
     | id :: rest -> ids := rest; id
     | [] -> Alcotest.fail "too many arms" in
   let records = ref [] and blind = ref [] in
+  let record row =
+    (match field row "candidate_id" with
+     | `Null -> ()
+     | `String id ->
+       if not (List.exists (fun candidate -> string candidate "candidate_id" = id) !blind)
+       then Alcotest.fail "an observation names a candidate absent from the grader file"
+     | _ -> Alcotest.fail "unexpected candidate ID");
+    records := row :: !records in
   Keeper_fork_evidence_trial.run env ~case ~trial:1 ~new_candidate_id ~worker
-    ~record:(fun row -> records := row :: !records) ~blind:(fun row -> blind := row :: !blind);
+    ~record ~blind:(fun row -> blind := row :: !blind);
   let records = List.rev !records and blind = List.rev !blind in
   let deliveries = List.concat_map (fun row -> elements row "deliveries") records in
   let receipts = List.map (fun row -> string row "parent_queue_receipt") deliveries in
-  let count = if fail_branch then 5 else 7 in
+  let count, statuses, candidate_ids = match mode with
+    | Healthy -> 7, List.init 3 (fun _ -> "awaiting-blind-score"), ["opaque-a"; "opaque-b"; "opaque-z"]
+    | Refusal -> 5, ["awaiting-blind-score"; "failed"; "failed"], ["opaque-z"]
+    | Harness_failure -> 4, ["awaiting-blind-score"; "harness-error"; "awaiting-blind-score"],
+      ["opaque-a"; "opaque-z"] in
   Alcotest.(check int) "every finished request reached the parent queue" count (List.length receipts);
   Alcotest.(check int) "different requests have different receipts" count
     (List.length (List.sort_uniq String.compare receipts));
-  sample "arm scores are pending and failures remain visible"
-    (if fail_branch then ["awaiting-blind-score"; "failed"; "failed"]
-     else List.init 3 (fun _ -> "awaiting-blind-score"))
+  sample "arm scores are pending and failures remain visible" statuses
     (List.map (fun row -> string row "status") records);
   sample "failed arms are absent and opaque order hides arm position"
-    (if fail_branch then ["opaque-z"] else ["opaque-a"; "opaque-b"; "opaque-z"])
+    candidate_ids
     (List.map (fun row -> string row "candidate_id") blind);
   List.iter (fun row ->
     text "the final answer alone is available for review" "13" (string row "text");
@@ -167,7 +184,8 @@ let () =
   Alcotest.run "fork metrics" ["outcomes",[
     Alcotest.test_case "durable settlement and answer quality" `Quick mixed;
     Alcotest.test_case "matched modes grade all joined evidence" `Quick compared_batches;
-    Alcotest.test_case "correction sees committed prior answers" `Quick (fun () -> evidence_case ~fail_branch:false);
-    Alcotest.test_case "failed branch cannot advance or enter blind scoring" `Quick
-      (fun () -> evidence_case ~fail_branch:true)]]
+    Alcotest.test_case "correction sees committed prior answers" `Quick (fun () -> evidence_case Healthy);
+    Alcotest.test_case "failed branch cannot advance or enter blind scoring" `Quick (fun () -> evidence_case Refusal);
+    Alcotest.test_case "harness failure preserves other arms and their candidates" `Quick
+      (fun () -> evidence_case Harness_failure)]]
 ;;

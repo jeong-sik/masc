@@ -1,6 +1,8 @@
 (** Run the same frozen evidence case as a single request, serial Forks and
     independent Forks. Each later stage starts after the previous answers
-    reach the durable parent queue. Blind candidates contain no run metadata. *)
+    reach the durable parent queue. Use a single final source for synthesis, or
+    multiple final sources for independent contributions joined in source order.
+    Blind candidates contain no run metadata. *)
 type t
 
 val of_json : Yojson.Safe.t -> (t, string) result
@@ -14,6 +16,7 @@ val run :
   record:(Yojson.Safe.t -> unit) ->
   blind:(Yojson.Safe.t -> unit) ->
   unit
-(** [record] receives one observation per arm, including incomplete arms.
-    [blind] receives only complete candidates, ordered by their opaque IDs
-    after all three arms finish. Use unrelated random IDs. *)
+(** After all arms finish, [blind] receives complete candidates ordered by their
+    opaque IDs. Then [record] receives one observation per arm, including
+    incomplete arms. Use unrelated random IDs. A failed output write leaves a
+    partial group that callers can detect by its missing observation rows. *)

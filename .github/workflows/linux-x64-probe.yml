@@ -652,7 +652,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
           ffmpeg -version > "$RUNNER_TEMP/proof/environment.txt"
-      - name: Compare decoded samples at five start points on each of three live stations
+      - name: Compare decoded samples and source access units at nine live start points
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/rolling.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"

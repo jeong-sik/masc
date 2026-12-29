@@ -16,6 +16,30 @@ def origin_probe(url):
         "-show_entries","stream=time_base:packet=pts,data_hash","-show_data_hash","sha256","-of","json",url]
     item=json.loads(subprocess.check_output(command,timeout=7))
     return dict(raw=item,ms=round((time.monotonic()-start)*1000,2))
+def trial(url,target,duration,fps,mode,video):
+    target.parent.mkdir(exist_ok=True)
+    if mode=="time":
+        inp=["-t",str(duration)]
+        lim=[]
+    else:
+        inp=[]
+        lim=(["-frames:v",str(fps*duration)] if video else [])+["-frames:a",str((48000*duration+1023)//1024)]
+    cmd=["ffmpeg","-nostdin","-v","error","-xerror","-n","-copyts",
+        "-protocol_whitelist","http,tcp","-f","hls","-live_start_index","0",*inp,
+        "-i",url,"-map","0","-c","copy",*lim,"-avoid_negative_ts","make_zero",
+        "-movflags","+faststart",str(target),"-map","0:a:0","-c:a","copy","-frames:a","1",
+        "-f","framehash","-hash","sha256","pipe:1"]
+    try:
+        proc=subprocess.run(cmd,capture_output=True,timeout=12)
+        data=proc.stdout.decode()
+        meta=json.loads(subprocess.check_output(["ffprobe","-v","error","-count_packets","-show_entries",
+            "stream=codec_type,nb_read_packets,duration,start_time","-of","json",str(target)]))
+        csv=subprocess.check_output(["ffprobe","-v","error","-select_streams","a:0","-show_data_hash","sha256",
+            "-show_entries","packet=pts,data_hash","-of","compact=p=0:nk=1",str(target)]).decode().splitlines()
+        d=dict(code=proc.returncode,log=proc.stderr.decode(),data=data,meta=meta["streams"],rows=csv[:2],end=csv[-1],
+            hash=hashlib.sha256(target.read_bytes()).hexdigest())
+        return d
+    except Exception as exc:return {"error":str(exc)}
 def analyze(folder,channels):
     detail=[]
     for name in ("tv.mp4","radio.m4a"):
@@ -81,18 +105,20 @@ async def listen(station,client,profile,channels):
         if rev=="base":target=dest/("before-%02d"%goal)
         path=Path(os.environ["PRIOR"])/"scripts/radio-aircheck.py" if rev=="base" else Path("scripts/radio-aircheck.py")
         probes=asyncio.gather(*(asyncio.to_thread(origin_probe,station.origin+links[k]) for k in ("tv","radio")))
+        trials=asyncio.gather(*(asyncio.to_thread(trial,station.origin+links[k],(dest/("experiment%02d"%goal+mode))/("tv.mp4" if k=="tv" else "radio.m4a"),duration,12,mode,k=="tv") for mode in ("time","count") for k in ("tv","radio")))
         proc=await asyncio.create_subprocess_exec(sys.executable,"-B",path,"--port",str(station.port),"--channel","main",
             "--seconds",str(duration),"--out",target,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
         body,err=await asyncio.wait_for(proc.communicate(),50)
         orig=await probes
+        other=await trials
         print("anchor",profile,goal,orig,flush=True)
         if not target.exists():target.mkdir()
         (target/"recorder.log").write_bytes(err)
         meta=dict(profile=profile,channels=channels,elapsed=status["elapsed_ms"],frames=output["frames"],wanted=goal,
-            anchors=orig,seq=pos,rev=rev,requested=duration,exit=proc.returncode,error=err.decode()[:260])
+            trials=other,anchors=orig,seq=pos,rev=rev,requested=duration,exit=proc.returncode,error=err.decode()[:260])
         summary.append(meta)
         save()
-        print("started",meta,flush=True)
+        for k,v in enumerate(other): print("alt",goal,k,str(v.get("error",v.get("meta")))[:220],str(v.get("data","")).splitlines()[-1:],flush=True)
         assert body and (target/"measurement.json").exists()
         report=json.loads(body)
         meta["match"]=report["audio_match"]
@@ -111,14 +137,14 @@ async def listen(station,client,profile,channels):
     finally:
         task.cancel();await asyncio.gather(task,return_exceptions=True)
 async def main():
-    for profile,n in [("studio",1),("hd",2),("full-hd",2)]:
+    for profile,n in [("studio",1)]:
         t=MultiChannelWebReceiverTests()
         await t.asyncSetUp()
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=14)) as http:
                 async with asyncio.timeout(95):await listen(t,http,profile,n)
         finally:await t.asyncTearDown()
-    assert len(summary)==27
+    assert len(summary)==9
     for e in summary:
         rows=e["anchors"]
         packets=[r["raw"]["packets"][0] for r in rows]

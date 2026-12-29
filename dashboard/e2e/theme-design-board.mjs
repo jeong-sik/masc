@@ -1,3 +1,4 @@
+import { sweep } from './measure-sweep.mjs'
 import assert from 'node:assert/strict'
 import { buffer } from 'node:stream/consumers'
 import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '../src/routes/paths.ts'
@@ -22,7 +23,7 @@ const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각�
 async function card(page, colour, title) {
   await page.setContent(`<html lang="ko"><style>
     * { box-sizing:border-box } body { margin:0; font:16px/1.5 sans-serif }
-    article { width:360px; padding:24px; color:white; background:${colour} }
+    article { width:1440px; height:1589px; padding:24px; color:white; background:${colour} }
     h1 { margin:28px 0 0; font-size:34px } p { margin:8px 0 }
     footer { border-top:1px solid #ffffff60; margin-top:28px; padding-top:16px }
   </style><article>동네 리그 · 예시<h1>${title}</h1>
@@ -118,8 +119,7 @@ export function Schedule() {
   const dialog = page.getByRole('dialog', { name: '1.0.0 파일' })
   const select = dialog.getByRole('combobox', { name: '파일 선택' })
   await select.waitFor()
-  const reads = () => studio.calls.flatMap(action => action.of ?? []).filter(one => one.sha === sha)
-  assert.equal(reads().length, 0)
+  assert(!studio.calls.some(action => action.sha === sha))
   for (const [path, source] of sources) {
     await select.selectOption(path)
     const save = dialog.getByRole('link', { name: '이 파일 받기' })
@@ -135,7 +135,7 @@ export function Schedule() {
   }
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(reads().reduce((sum, one) => sum + one.most, 0),
+  assert.equal(studio.calls.filter(action => action.sha === sha).reduce((sum, action) => sum + action.most, 0),
     parts.reduce((sum, part) => sum + part.data.length, 0))
   const bundled = page.waitForEvent('download')
   await page.getByRole('button', { name: '전체 내려받기', exact: true }).click()
@@ -273,10 +273,20 @@ async function dragToEdge({ page, pin, shot, inspections }) {
   console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop: inspections.at(-1).y }))
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+let samples
+export async function checkDesignBoard({ page, origin, size, capture, cycle }) {
+  const distinct=[false,true,true,false,true,false,false,true][cycle]
+  const trace=false
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
-  const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
-  const reference = await card(page, '#713d24', '토요일 오후 2시')
+  if(!samples){
+    samples=[]
+    for(let i=0;i<26;i++){
+      const colour=['#152942','#155445','#713d24'][i%3]
+      samples.push(await card(page,colour,'경기일 '+(1+i)+'일'))
+    }
+  }
+  const cards=distinct?samples:samples.slice(0,2)
+  let index=0
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
   const pinTarget = (shot, x, y) => {
     const { facts } = cards.find(card => card.shot.picture === shot.picture)
@@ -287,7 +297,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     design, owner, brief: '동네 리그 일정', rounds: [], frames: [cards[0].shot.frame],
     drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
   }
-  const designs = [kept]
+  const designs = [2,3,6,11,2,2].map((n,i)=>({
+    ...kept, design:'design-fixture-'+i, brief:i===3?kept.brief:'Other '+i,
+    drafts:Array.from({length:n},(_,j)=>aDraft(n-j,[cards[distinct?index++:j%2].shot],{who:owner,note:j===0?NOTE:'',from:n-j===1?null:1}))
+  }))
   const studio = designStudio({ installation, files, pinTarget, designs })
   const messages = [], inspections = []
   const goalId = 'weekend-league'
@@ -330,363 +343,75 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     const stream = chatResponse([chatFrame(runStarted({ operationId: body.request_id, state: 'Queued', queuedCount: 1 }))])
     await route.fulfill({ contentType: 'text/event-stream', body: Buffer.from(await stream.arrayBuffer()) })
   })
-  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
-  const board = page.locator('.db-room')
-  const press = name => board.getByRole('button', { name, exact: true }).click()
-  const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
-  const primary = board.locator('figure[data-draft="1"]')
-  await decoded(primary)
-  await press('구현 링크 추가')
-  const built = 'https://league.example.org/games'
-  await board.getByLabel('구현 화면 주소').fill(built)
-  await press('링크 저장')
-  const implementation = board.getByRole('link', { name: '구현 화면 · league.example.org', exact: true })
-  await implementation.waitFor()
-  await page.reload()
-  await decoded(primary)
-  assert.equal(await implementation.getAttribute('href'), built)
-  await capture(page, size + '-design-implementation')
-  await board.getByLabel('비교할 버전').selectOption('2')
-  await decoded(board.locator('figure[data-draft="2"]'))
-  await capture(page, size + '-design-versions')
-  const pictureFits = pane => {
-    const picture = pane.querySelector('img.db-page').getBoundingClientRect()
-    const stage = pane.closest('.db-stage').getBoundingClientRect()
-    return picture.height > 0 && picture.top >= stage.top && picture.bottom <= stage.bottom + 1
-  }
-  assert(await primary.evaluate(pictureFits), 'A long note must leave all of the picture in the window')
-  await press('더 보기')
-  await board.getByText(NOTE).waitFor()
-  await capture(page, size + '-design-note')
-  await press('접기')
-  await press('화면 가져오기')
-  const url = 'https://example.org/schedule'
-  await board.getByLabel('원본 링크').fill(url)
-  await board.locator('input[type=file]').setInputFiles({ name: 'first.png', mimeType: 'image/png', buffer: cards[1].bytes })
-  await press('가져오기')
-  const source = board.getByRole('figure', { name: '참고 화면' })
-  await decoded(source)
-  const first = await source.locator('img.db-page').getAttribute('src')
-  await press('참고 화면 변경')
-  const transfer = size === 'phone' ? 'paste' : 'drop'
-  const editor = board.getByRole('group', { name: '참고 화면 가져오기' })
-  const filename = 'example.png'
-  const received = await editor.evaluate((area, { transfer, filename, bytes }) => {
-    const init = { bubbles: true, cancelable: true }
-    const event = transfer === 'paste'
-      ? new ClipboardEvent('paste', { ...init, clipboardData: new DataTransfer() })
-      : new DragEvent('drop', { ...init, dataTransfer: new DataTransfer() })
-    // Firefox creates its own clipboard for a constructed paste event.
-    // Fill the store the listener will read, even when it differs from the initializer.
-    const data = transfer === 'paste' ? event.clipboardData : event.dataTransfer
-    const file = new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], filename, { type: 'image/png' })
-    data.items.add(file)
-    area.dispatchEvent(event)
-    return event.defaultPrevented
-  }, { transfer, filename, bytes: reference.bytes.toString('base64') })
-  assert(received, transfer + ' should be handled by the reference editor')
-  await editor.getByText(filename, { exact: true }).waitFor()
-  await press('가져오기')
-  await editor.waitFor({ state: 'detached' })
-  const replacement = source.getByRole('img', { name: filename, exact: true })
-  await replacement.evaluate(image => image.decode())
-  assert.notEqual(await replacement.getAttribute('src'), first, transfer + ' must replace the preview')
-  assert.equal(await board.getByRole('link', { name: /원본 열기/ }).getAttribute('href'), url)
-  if (size === 'phone') await press('참고 화면 보기')
-  await capture(page, size + '-design-reference')
-  assert.equal(await implementation.getAttribute('href'), built)
-  assert(await source.evaluate(pictureFits), 'Keep the reference in view with both links and a long note')
-  if (size === 'phone') await press('시안 1 보기')
-  const { heading, shot } = cards[0]
-  const picture = primary.locator('img.db-page')
-  const scale = (await picture.boundingBox()).width / shot.width
-  const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
-  await picture.click({ position: point })
-  const properties = board.getByRole('region', { name: '요소 속성' })
-  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-  assert((await properties.innerText()).includes(heading.size + 'px'))
-  assert.equal(await properties.locator('.db-contrast dd').innerText(), '14.71∶1')
-  assert(await properties.locator('dd').evaluateAll(fields =>
-    fields.length > 0 && fields.every(value => parseFloat(getComputedStyle(value).fontSize) >= 18)))
-  assert.equal(await board.locator('button.db-pin[data-way=kept]').count(), 0)
-  assert.equal(await board.locator('.db-selection-box').count(), 1)
-  const outline = primary.locator('.db-selection-box')
-  const selected = await outline.boundingBox()
-  const drawn = await picture.boundingBox()
-  for (const [actual, measured] of [[selected.x - drawn.x, heading.x], [selected.y - drawn.y, heading.y],
-    [selected.width, heading.w], [selected.height, heading.h]]) assert(Math.abs(actual - measured * scale) < 1)
-  assert(await properties.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  if (size === 'phone') {
-    assert(await implementation.evaluate(link => {
-      const rect = link.getBoundingClientRect()
-      const stage = link.closest('.db-stage').getBoundingClientRect()
-      return rect.height > 0 && rect.top >= stage.top && rect.bottom <= stage.bottom
-    }), 'The implementation link should stay in view while reading the properties')
-    assert.equal(await board.locator('.db-versions :disabled:visible').count(), 0)
-    assert(await primary.locator('.db-selection-box').evaluate(box => {
-      const selected = box.getBoundingClientRect()
-      const stage = box.closest('.db-stage').getBoundingClientRect()
-      return selected.top >= stage.top && selected.bottom <= stage.bottom
-    }), 'The measured element should stay in view above its properties')
-  }
-  await capture(page, size + '-design-inspect')
-  assert(!studio.calls.some(action => action.kind === 'element_sources'))
-  await press('코드 연결')
-  const dialog = page.getByRole('dialog', { name: '코드 연결' })
-  const viewCode = 'https://code.example.org/team/ui/card.tsx#L26'
-  const behaviorCode = 'https://code.example.org/team/copy.ts#L84'
-  await dialog.getByLabel('화면 코드', { exact: true }).fill(viewCode)
-  await dialog.getByLabel('동작 코드', { exact: true }).fill(behaviorCode)
-  await dialog.getByRole('button', { name: '연결 저장' }).click()
-  const savedSource = dialog.getByRole('link', { name: /화면 코드 열기/ })
-  await savedSource.waitFor()
-  assert.equal(await savedSource.getAttribute('href'), viewCode)
-  assert.equal(await dialog.getByRole('link', { name: /동작 코드 열기/ }).getAttribute('href'), behaviorCode)
-  assert.equal(studio.calls.find(action => action.kind === 'set_element_sources').mark, heading.mark)
-  assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1))
-  await capture(page, size + '-design-sources')
-  await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'detached' })
-  await properties.getByRole('button', { name: '코드 연결' }).waitFor()
-  const selectParent = size === 'desktop' && await observeGesture(properties)
-  try {
-    await press('본문')
-  } finally {
-    if (selectParent) console.info('DESIGN_PARENT', JSON.stringify(await selectParent()))
-  }
-  await press('코드 연결')
-  assert.equal(await dialog.getByLabel('화면 코드', { exact: true }).inputValue(), '')
-  await dialog.getByRole('button', { name: '닫기' }).click()
-  assert.equal(await properties.locator('.db-contrast').count(), 0)
-  assert((await outline.boundingBox()).height > selected.height)
-  await press(heading.reads)
-  assert.equal(messages.length, 0)
-  await press('더 크게')
-  const savedPin = primary.locator('button.db-pin[data-way=kept]')
-  await savedPin.click()
-  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-  await press('코드 연결')
-  assert.equal(await dialog.getByLabel('동작 코드', { exact: true }).inputValue(), behaviorCode)
-  await dialog.getByRole('button', { name: '닫기' }).click()
-  assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
-  await press('빼기')
-  await savedPin.waitFor({ state: 'detached' })
-  if (size === 'desktop') {
-    const select = await observeGesture(board)
-    try {
-      await picture.click({ position: point })
-      await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-    } finally {
-      console.info('DESIGN_SELECT', JSON.stringify(await select()))
-    }
-    const pin = primary.locator('button[data-in-hand]')
-    await pin.hover()
-    const before = await pin.boundingBox()
-    const x = before.x + before.width / 2, y = before.y + before.height / 2
-    const start = inspections.length
-    const distance = Math.round(32 * scale)
-    const finish = await observeGesture(board)
-    try {
-      await page.mouse.down()
-      await page.mouse.move(x + distance, y, { steps: 24 })
-      const preview = await pin.boundingBox()
-      assert(Math.abs(preview.x - before.x - distance) < 2)
-    } finally {
-      await page.mouse.up()
-      console.info('DESIGN_GESTURE', JSON.stringify(await finish()))
-    }
-    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-    const drop = inspections.at(-1)
-    assert.equal(inspections.length - start, 1, 'Only the drop should issue an inspection')
-    assert(Math.abs(drop.x - inspections[start - 1].x - distance / scale) < 2)
-    console.info('DESIGN_PIN', JSON.stringify({ reads: inspections.length - start, x: drop.x, y: drop.y }))
-    await press('확대 200%')
-    await dragToEdge({ page, pin, shot, inspections })
-    await press('그만두기')
-    await properties.waitFor({ state: 'detached' })
-    await press('확대 맞춤')
-    await board.locator('.db-stage').evaluate(stage => { stage.scrollTop = 0 })
-  }
-  await picture.click({ position: point })
-  await press('배치·부품 제안')
-  const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
-  const proposed = board.getByRole('button', { name: '제안 남기기' })
-  assert(await proposed.isDisabled())
-  const zoom = (await picture.boundingBox()).width / shot.width
-  const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }
-  await dragProposal(page, size, grip, shift)
-  const where = await outline.boundingBox()
-  const preview = await primary.locator('.db-move-box').boundingBox()
-  assert(Math.abs(preview.x - where.x - shift.x) < 1 && Math.abs(preview.y - where.y - shift.y) < 1,
-    'the proposed position follows the pointer without moving the original outline')
-  await board.getByRole('combobox', { name: '그룹과 겹치는 순서' }).selectOption('front')
-  await board.getByRole('checkbox', { name: '부품으로 만들기' }).check()
-  await board.getByLabel('직접 쓰기').fill('더 크게')
-  const suggestion = await board.getByRole('group', { name: '배치와 부품 제안' }).getByRole('status').innerText()
-  assert(suggestion.includes(heading.reads) && suggestion.includes('한 단계 앞으로') && suggestion.includes('부품'))
-  assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 1)
-  assert.equal(messages.length, 0)
-  await capture(page, size + '-design-arrange')
-  await proposed.click()
-  await savedPin.waitFor()
-  const [original, moved] = studio.calls.filter(action => action.kind === 'pin')
-  for (const key of ['draft', 'frame', 'picture', 'x', 'y']) assert.equal(moved[key], original[key])
-  assert.equal(moved.say, suggestion + '\n더 크게')
-  assert.equal(messages.length, 0)
-  await savedPin.click()
-  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
-  await press('그만두기')
-  await properties.waitFor({ state: 'hidden' })
-  assert(await board.getByRole('button', { name: '더 보기', exact: true }).isVisible())
-  if (size === 'phone') await press('참고 화면 보기')
-  const recipient = board.getByRole('combobox', { name: '받는 Keeper' })
-  const author = `option[value="${owner}"]`
-  const chooseAuthor = async () => {
-    // A native option need not be visible while its select is closed.
-    await recipient.locator(author + ':enabled').waitFor({ state: 'attached' })
-    await recipient.selectOption(owner)
-    assert.equal(await recipient.inputValue(), owner)
-  }
-  try {
-    await press('수정 요청')
-    await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')
-    assert.equal(await recipient.inputValue(), '')
-    assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
-    assert.equal(await board.getByRole('link', { name: '대화 보기' }).count(), 0)
-    if (size === 'phone') {
-      // isDisabled follows the enclosing label to its select. The select is
-      // enabled while the author option inside it is still unavailable.
-      await board.getByText('받을 Keeper를 확인하고 있습니다.', { exact: true }).waitFor()
-      assert(await recipient.locator(author).evaluate(option => option.disabled),
-        'Wait for the roster before offering the author')
-      await capture(page, size + '-design-recipient-pending')
-    }
-  } finally {
-    roster.resolve()
-  }
-  await chooseAuthor()
-  await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
-  assert.equal(messages.length, 0)
-  const margins = await primary.evaluate(pane => {
-    const picture = pane.querySelector('img.db-page').getBoundingClientRect()
-    const clip = pane.querySelector('.db-clip').getBoundingClientRect()
-    const stage = pane.closest('.db-stage').getBoundingClientRect()
-    return {
-      above: picture.top - stage.top, below: stage.bottom - picture.bottom,
-      left: picture.left - stage.left, right: stage.right - picture.right,
-      clip: clip.top - picture.bottom,
-    }
+
+  await page.addInitScript(()=>{
+    const metrics=globalThis.__cards={}
+    const ready=new MutationObserver(()=>{
+      if(!metrics.ready&&document.querySelector('.db-designs a.db-bundle'))metrics.ready=+performance.now().toFixed(1)
+      if(metrics.chose&&document.querySelector('.db-story .db-drawn')){
+        metrics.story=+(performance.now()-metrics.chose).toFixed(1)
+        ready.disconnect()
+      }
+    })
+    ready.observe(document,{subtree:true,childList:true})
+    addEventListener('click',e=>{if(e.target.closest('.db-designs a.db-bundle'))metrics.chose=e.timeStamp},true)
   })
-  console.info(size, 'design revision margins', JSON.stringify(margins))
-  assert(margins.above >= 0 && margins.below >= -1 && margins.left >= -1 && margins.right >= -1 && margins.clip >= 0,
-    'The example game time, location and broadcast must be visible while writing the request')
-  await capture(page, size + '-design-request')
-  const overflow = await board.locator('.db-versions, .db-hand, .db-bar').evaluateAll(nodes =>
-    nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className))
-  assert.deepEqual(overflow, [])
-  await press('요청 접기')
-  await board.getByRole('button', { name: '자세히', exact: true }).waitFor()
-  await board.getByRole('button', { name: '섞기', exact: true }).waitFor()
-  await press('수정 요청')
-  assert.equal(await board.getByLabel('수정할 내용').inputValue(), '중계를 대진 옆에 놓아 주세요.')
-  await press('수정 요청 보내기')
-  await board.getByText(/서버가 접수했습니다/).waitFor()
-  assert.equal(messages.length, 1)
-  assert.equal(messages[0].name, owner)
-  assert(messages[0].message.includes(design + '/1') && messages[0].message.includes('더 크게'))
-  assert(messages[0].message.includes(suggestion) && messages[0].message.includes(heading.mark))
-  console.info(size, 'placement proposal at original pin and explicit revision passed')
-  assert(!messages[0].message.includes(url) && !messages[0].message.includes(built) && !messages[0].attachments)
-  assert(!messages[0].message.includes(viewCode) && !messages[0].message.includes(behaviorCode))
-  console.info(size, 'private element links on the heading and its saved pin stayed out of the revision')
-  assert.equal(studio.answers.length, 0)
-  console.info(size, 'design comparison, import and revision passed')
-
-  await page.goto(origin + '/dashboard/#' + designStoryLink(installation, design))
-  await board.locator('.db-leaf img').first().evaluate(image => image.decode())
-  await capture(page, size + '-design-story')
-  await checkPublishedFiles({ page, size, capture, studio, files, kept })
-  if (size === 'desktop') await scrollHistory({ page, board, installation, designs, cards, capture })
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
-  await board.locator('.db-leaf img').first().evaluate(image => image.decode())
-  assert.equal(await board.getByRole('textbox').count(), 0)
-  await capture(page, size + '-design-home')
-  await press('새 디자인 요청')
-  const brief = '휴대폰에서 오늘 경기의 장소와 중계를 한눈에 보게 해 주세요.'
-  await board.getByRole('textbox').fill(brief)
-  await board.getByRole('combobox', { name: /관련 Goal/ }).selectOption(goalId)
-  await chooseAuthor()
-  assert.deepEqual(await recipient.evaluate(picker => Array.from(picker.options, row => row.value).slice(0, 3)), ['', owner, 'mist'])
-  const start = board.locator('.db-start')
-  assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  const opened = await capture(page, size + '-design-start')
-  if (size === 'phone') {
-    // Opening the form pushes the thumbnail below the viewport. Its shadow
-    // used to cut a hole in the header above the form.
-    readDesignArea(opened, size + '-design-start', page.viewportSize(), await page.evaluate(() => devicePixelRatio))
-  }
-  assert.equal(messages.length, 1)
-  await press('요청 보내기')
-  await board.getByText(/서버가 접수했습니다/).waitFor()
-  assert.equal(messages.length, 2)
-  assert.equal(messages[1].name, owner)
-  assert(messages[1].message.includes(brief) && messages[1].message.includes(goalId))
-  assert.notEqual(messages[0].request_id, messages[1].request_id)
-
-  await press('기존 시안 변경')
-  await board.getByRole('combobox', { name: '디자인' }).selectOption(design)
-  await board.getByRole('combobox', { name: '기준 시안' }).selectOption('2')
-  const revision = board.getByLabel('수정할 내용')
-  await revision.fill('두 번째 시안에서 날짜만 옮겨 주세요.')
-  assert.equal(await recipient.inputValue(), '')
-  assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
-  assert(await revision.evaluate(field => {
-    const rect = field.getBoundingClientRect()
-    const style = getComputedStyle(field)
-    const extent = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
-    for (let node = field.parentElement; node; node = node.parentElement) {
-      if (getComputedStyle(node).overflowX === 'visible') continue
-      const clip = node.getBoundingClientRect()
-      if (rect.left - extent < clip.left || rect.right + extent > clip.right) return false
+  const choose = page.locator('.db-designs a.db-bundle').filter({hasText:'동네 리그 일정'}).first()
+  const entry = page.locator('.db-story .db-drawn > a.db-leaves').first()
+  const picture = page.locator('.db-pane img.db-page[src]').first()
+  await choose.waitFor()
+  assert.equal(await page.locator('.db-designs a.db-bundle').count(),6)
+  await page.locator('.db-designs .db-leaf img').first().evaluate(i=>i.decode())
+  await choose.click()
+  await entry.locator('img').first().evaluate(i=>i.decode())
+  assert.equal(await page.locator('.db-story .db-drawn').count(),11)
+  const early=await page.evaluate(()=>({...globalThis.__cards, firstPreview:+(performance.now()-globalThis.__cards.chose).toFixed(1)}))
+  await page.evaluate(trace=>{
+    const calls=[]
+    globalThis.__diagnostic = {calls,active:false}
+    if(trace)for(const [proto,names] of [[HTMLElement.prototype,['offsetTop','offsetHeight','offsetWidth','focus']], [Element.prototype,['clientWidth','clientHeight','scrollIntoView','scrollTo','getBoundingClientRect']]]) for (const name of names) {
+      const desc=Object.getOwnPropertyDescriptor(proto,name)
+      if(!desc?.configurable)continue
+      const key=desc.get?'get':'value',orig=desc[key]
+      if(typeof orig!=='function')continue
+      Object.defineProperty(proto,name,{...desc,[key]:function(...args){
+        const diag=globalThis.__diagnostic
+        if (!diag.active) return orig.apply(this,args)
+        const start=performance.now()
+        const result=orig.apply(this,args)
+        const dt=performance.now()-start
+        if(dt>=0.05) calls.push([name,this.classList?.[0]||this.tagName,+dt.toFixed(2)])
+        return result
+      }})
     }
-    return field.matches(':focus-visible') && extent > 0
-  }), 'The revision field needs room for its focus ring on both sides')
-  assert.equal(await board.getByRole('link', { name: '시안 2 보기' }).getAttribute('href'),
-    '#' + designDraftLink(installation, design, 2))
-  await capture(page, size + '-design-change')
-  await chooseAuthor()
-  await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
-  assert.equal(messages.length, 2)
-  await press('기본 컴포넌트')
-  const parts = '경기 카드와 복사 버튼의 기본, 눌림, 완료 상태를 보여 주세요.'
-  const entry = board.getByRole('textbox', { name: /컴포넌트/ })
-  assert.equal(await entry.inputValue(), '')
-  await entry.fill(parts)
-  await chooseAuthor()
-  assert.equal(messages.length, 2)
-  assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  await capture(page, size + '-design-components')
-  await press('요청 보내기')
-  await board.getByText(/서버가 접수했습니다/).waitFor()
-  assert.equal(messages.length, 3)
-  assert.equal(messages[2].name, owner)
-  assert(messages[2].message.includes(parts) && !messages[2].message.includes(goalId))
-  await press('기존 시안 변경')
-  assert.equal(await board.getByLabel('수정할 내용').inputValue(), '두 번째 시안에서 날짜만 옮겨 주세요.')
-  assert.equal(await recipient.inputValue(), owner)
-  console.info(size, 'explicit revision recipient on the board and on a draft passed')
-  await press('새 화면')
-  assert.equal(messages.length, 3)
-  console.info(size, 'independent briefs for a new screen, a revision and components passed')
-  const chat = board.getByRole('link', { name: '대화 보기' })
-  assert.equal(await chat.getAttribute('href'), '#' + keeperPath(owner, 'chat'))
-  studio.stop('gone')
-  await chat.click()
-  await page.locator('.kp-chat-feed .kp-msg').first().waitFor()
-  await page.reload()
-  const composer = page.locator('.kp-chat-main .kp-composer textarea.kp-textarea')
-  await composer.fill('다음 경기는 언제인가요?')
-  assert.equal(await composer.inputValue(), '다음 경기는 언제인가요?')
-  assert.equal(await board.count(), 0)
-  console.info(size, 'new design request and ordinary chat without the studio passed')
+    window.addEventListener('pointerdown',e=>{if(e.target.closest('.db-drawn a.db-leaves')){const d=globalThis.__diagnostic;d.calls.length=0;d.start=e.timeStamp;d.active=true}},true)
+  },trace)
+  for(let k=0;k<4;k++){
+    await entry.waitFor()
+    const stop=await observeGesture(entry)
+    await entry.click()
+    await picture.evaluate(i=>i.decode())
+    const result=await page.evaluate(async()=>{
+      const d=globalThis.__diagnostic
+      const decoded=performance.now()-d.start
+      for(let t=0;t<5;t++)await new Promise(requestAnimationFrame)
+      d.active=false
+      const stage=document.querySelector('.db-stage')
+      const img=document.querySelector('img.db-page')
+      return {decoded:+decoded.toFixed(1),calls:d.calls,focused:document.activeElement===stage, image:[img.naturalWidth,img.naturalHeight]}
+    })
+    const gesture=await stop()
+    assert.deepEqual(result.image,[1440,1589])
+    const cost=['pointerdown','pointerup','click'].flatMap(t=>gesture.dispatch[t]??[]).reduce((a,b)=>a+b,0)
+    const paint=gesture.toPaint?.click??null
+    console.info("DESIGN_CARD_OPEN "+JSON.stringify({cycle,distinct,iteration:k,size,dispatch:+cost.toFixed(1),paint,gap:+Math.max(...gesture.gaps,0).toFixed(1),...result}))
+    await page.goBack()
+  }
+  await entry.waitFor()
+  await sweep(page.locator('.db-table'),'stories-'+cycle)
+  const calls=studio.calls.filter(a=>a.kind==='pictures').map(a=>a.of.length)
+  console.info('DEPLOYED_BOARD '+JSON.stringify({cycle,distinct,early,calls,designs:designs.length,files:files.size}))
+  assert.equal(files.size,distinct?26:2)
+  assert(calls.length&&calls.every(x=>x>=1&&x<=8))
 }

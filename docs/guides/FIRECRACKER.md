@@ -49,8 +49,10 @@ Firecracker를 실행하는 경우에 해당한다.
 
 ### Mac에서 관리 워커 제거
 
-MASC 서버와 이 워커를 사용하는 Keeper 세션을 중지하고 필요한 작업
-데이터를 백업한다. `.masc/ssh/firecracker/worker.json`에서 이 작업 공간의
+먼저 `masc setup --base-path "$base" --workspace-pool off`를 실행해 다음
+설치에서도 자동 준비를 끈다. 이 연결을 쓰는 Keeper를 다른 환경으로 옮기고,
+MASC 서버와 워커 세션을 중지한 뒤 필요한 작업 데이터를 백업한다.
+`.masc/ssh/firecracker/worker.json`에서 이 작업 공간의
 `base`와 `name`을 확인한다. `limactl list`에서 해당 `masc-fc-…`
 인스턴스를 대조한 후, 정확한 이름을 넣어 `limactl stop NAME`과
 `limactl delete NAME`을 실행한다. 삭제하면 VM에 있는 Keeper 작업 디스크와

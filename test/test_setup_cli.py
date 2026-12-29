@@ -421,6 +421,8 @@ default_for_new_keepers = true
                                 'sandbox_image = "base"\nnetwork_mode = "none"\ninstructions = "Review files."\n')
             unchanged = existing.read_bytes()
             self.assertEqual(json.loads(pool('status'))['default_endpoint'], 'masc-firecracker')
+            # This worker predates the workspace-level opt-out marker.
+            (base / '.masc/workspace-pool.disabled').unlink()
             pool('off')
             disabled = runtime.read_bytes()
             pool('auto')
@@ -429,6 +431,12 @@ default_for_new_keepers = true
             self.assertTrue(result['managed'])
             self.assertTrue(result['automatic_disabled'])
             self.assertEqual(runtime.read_bytes(), disabled)
+            runtime.write_bytes(old)
+            pool('auto')
+            result = json.loads(pool('status'))
+            self.assertFalse(result['managed'])
+            self.assertTrue(result['automatic_disabled'])
+            self.assertEqual(runtime.read_bytes(), old)
             self.assertEqual(existing.read_bytes(), unchanged)
             self.assertFalse((base / '.masc/ssh/firecracker/worker.json').exists())
 

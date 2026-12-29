@@ -62,12 +62,11 @@ let current (fact : Masc.World_memory_types.world_fact) =
   `Assoc [ "kind", `String "memory"; "fact_id", `String fact.fact_id; "revision", `Int fact.revision ]
 ;;
 
-type scenario = Admission | Selection | Memory | Progress
+type scenario = Admission | Selection | Memory | Progress | Waiting | Expiry of (unit -> unit)
 
-(* Hold the one seat of the published order, including both model
-   candidates. End the client at the flush of its waiting frame.
-   Cancellation has to remove its waiter while the seat is still held. *)
-let disconnect_while_waiting ~stream body =
+(* Both model candidates use this seat. Observe the real scheduler while
+   another caller owns it, including while the client is still connected. *)
+let with_seat test =
   let module Slots = Masc.Exact_lane_slots in
   let module Admission = Llm_provider.Provider_admission in
   let order = Runtime_order_slots.resolve ~order:None |> Result.get_ok in
@@ -86,7 +85,17 @@ let disconnect_while_waiting ~stream body =
       in
       await ())
   in
-  Admission.with_admission ~config (fun () ->
+  let hold use =
+    Admission.with_admission ~config (fun () ->
+      use ();
+      check int "the other request still has its permit" 1 (usage ()).active)
+  in
+  test ~hold ~queued;
+  check int "all permits returned" 0 (usage ()).active
+;;
+
+let disconnect_while_waiting ~stream body =
+  with_seat (fun ~hold ~queued -> hold (fun () ->
     let closing = ref false in
     let on_frame name payload =
       check (option string) "no terminal frame while the only seat is held" (Some "progress") name;
@@ -97,9 +106,40 @@ let disconnect_while_waiting ~stream body =
     in
     stream ~disconnect:(fun () -> !closing) ~on_frame body;
     check bool "closed while the request was queued" true !closing;
-    queued 0;
-    check int "the other request still has its permit" 1 (usage ()).active);
-  check int "only the original holder can return that permit" 0 (usage ()).active
+    queued 0))
+;;
+
+(* Do not yield the permit to a stale question. For an unrelated write
+   the caller does hand it back and the same question must finish. *)
+let while_waiting ~stream ~change ~expect body =
+  with_seat (fun ~hold ~queued ->
+    let held, occupy = Eio.Promise.create () and finished, release = Eio.Promise.create () in
+    let changed = ref false and terminal = ref None in
+    let on_frame event payload =
+      check bool "no frame after the terminal result" true (Option.is_none !terminal);
+      match event with
+      | Some "progress" ->
+        if field "activity" payload = "waiting" then (
+          queued 1;
+          check bool "one wait for the original question" false !changed;
+          changed := true;
+          change ();
+          if expect = `Answer then Eio.Promise.resolve release ())
+      | Some "refused" ->
+        check int "re-read the scene before asking again" 409 Json.(member "status" payload |> to_int);
+        terminal := Some `Refused
+      | Some "answer" -> terminal := Some `Answer
+      | Some _ | None -> fail "unexpected frame while waiting"
+    in
+    Eio.Fiber.both
+      (fun () -> hold (fun () -> Eio.Promise.resolve occupy (); Eio.Promise.await finished))
+      (fun () ->
+        Eio.Promise.await held;
+        stream ~disconnect:(fun () -> false) ~on_frame body;
+        check bool "change took place in the queue" true !changed;
+        check bool "outcome agrees with the question's new scope" true (!terminal = Some expect);
+        queued 0;
+        if expect = `Refused then Eio.Promise.resolve release ()))
 ;;
 
 let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~ask ~stream =
@@ -135,7 +175,43 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
   let board = row "board" "public" "광장" in
   let compare first second = scene ~focus:(`Int 1) ~compare_to:second [ first; memory 8 ] in
   let pinned = scene ~focus:(`Int 2) [ board; memory 8 ] in
+  let add_shared_keeper () =
+    let keeper = "harbour-guide" and id = "keeper-guide" in
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:id ~engine_name:keeper;
+    let keeper_id = Authz_types.Keeper_id.of_string id |> Result.get_ok in
+    let share readers =
+      match Authz_keeper.set_readers fx.zone ~user_id:fx.worker_user_id ~keeper_id readers with
+      | Ok () -> ()
+      | Error error -> fail (Authz_keeper.error_detail error)
+    in
+    share Authz_keeper_event.Shared_pool;
+    put ~keeper "wf-lantern" "새 등불을 켰습니다", (fun () -> share Authz_keeper_event.Owner_only)
+  in
   match scenario with
+  | Expiry expire ->
+    while_waiting ~stream ~change:expire ~expect:`Refused (scene ~focus:(`Int 1) [board]);
+    check int "the expired session sent nothing" 0 (List.length !calls)
+  | Waiting ->
+    let focus fact = scene ~focus:(`Int 1) [current fact] in
+    let reading = focus versions.(7) in
+    let unrelated () = ignore (put "wf-other" "다른 항구") in
+    remaining := [narrate "항구" [1]; supported];
+    while_waiting ~stream ~change:unrelated ~expect:`Answer reading;
+    check int "unrelated write allowed narration and review" 2 (List.length !calls);
+    calls := [];
+    let revise () = ignore (put "wf-harbor" "항구가 닫혔습니다") in
+    while_waiting ~stream ~change:revise ~expect:`Refused reading;
+    let source, revoke = add_shared_keeper () in
+    while_waiting ~stream ~change:revoke ~expect:`Refused (focus source);
+    let sign_out () =
+      let session = Authz_browser_session.Cookie.session_id fx.admin_session in
+      match Authz_browser_session.sign_out fx.zone ~user_id:fx.admin_user_id session with
+      | Ok () -> ()
+      | Error error -> fail (Authz_write.error_detail error)
+    in
+    while_waiting ~stream ~change:sign_out ~expect:`Refused (scene ~focus:(`Int 1) [board]);
+    check int "none of the retired questions reached a model" 0 (List.length !calls)
   | Progress ->
     disconnect_while_waiting ~stream pinned;
     check int "no provider call on disconnect" 0 (List.length !calls);
@@ -183,18 +259,8 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
       (String_util.contains_substring (Yojson.Safe.to_string refusal) "미공개 초안");
     (* Only the source's readership changes. The administrator still
        owns the HTTP stream and the reviewer still returns support. *)
-    let keeper = "harbour-guide" and id = "keeper-guide" in
-    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
-      ~keeper_id:id ~engine_name:keeper;
-    let keeper_id = Authz_types.Keeper_id.of_string id |> Result.get_ok in
-    let share readers =
-      match Authz_keeper.set_readers fx.zone ~user_id:fx.worker_user_id ~keeper_id readers with
-      | Ok () -> ()
-      | Error error -> fail (Authz_keeper.error_detail error)
-    in
-    share Authz_keeper_event.Shared_pool;
-    let source = put ~keeper "wf-lantern" "새 등불을 켰습니다" in
-    let before_reply stage = if stage = "review" then share Authz_keeper_event.Owner_only in
+    let source, revoke = add_shared_keeper () in
+    let before_reply stage = if stage = "review" then revoke () in
     let stages, (kind, refusal) = run ~before_reply (scene ~focus:(`Int 1) [ current source ])
         [ narrate "검토받은 비공개 답" [1]; supported ] in
     check (list string) "revoked only after starting review" ["narrate"; "review"] stages;

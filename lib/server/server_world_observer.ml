@@ -69,10 +69,9 @@ let refused_size passed =
 
 type error = Too_large | Refused of Refusal.t
 
-let stopped (stop : (_, Refusal.t, Slots.no_wait_end) Slots.stop) =
+let stopped (stop : (_, Refusal.t, Refusal.t) Slots.stop) =
   match stop with
-  | Wait_ended _ -> .
-  | Record_failed refusal -> Some refusal
+  | Wait_ended refusal | Record_failed refusal -> Some refusal
   | Http_unstartable _ | Http_stopped { error = Exact.Flow_semantic_candidates_exhausted _; _ } ->
     None
   | Http_stopped { error = Exact.Flow_execution_terminal { cause; _ }; _ } ->
@@ -87,13 +86,24 @@ let stopped (stop : (_, Refusal.t, Slots.no_wait_end) Slots.stop) =
 
 type activity = Choosing | Waiting | Measuring | Requesting
 
-let call ~net ~clock ~base_path ~slots ~check ~report (step : _ Evidence.step) =
+let call ~net ~clock ~base_path ~slots ~check ~await_stop ~report (step : _ Evidence.step) =
   Eio.Fiber.check ();
   let report = report step.stage in
   report Choosing;
+  (* A permit won concurrently with a stop still reaches the preflight.
+     Keep the withdrawal even if the source becomes readable again. *)
+  let retired = ref None in
+  let await_stop () =
+    let refusal = await_stop () in
+    retired := Some refusal;
+    refusal
+  in
   let start activity =
-    let+ () = check () in
-    report activity
+    match !retired with
+    | Some refusal -> Error refusal
+    | None ->
+      let+ () = check () in
+      report activity
   in
   let* system =
     Prompt_registry.render_prompt_template step.prompt []
@@ -110,6 +120,7 @@ let call ~net ~clock ~base_path ~slots ~check ~report (step : _ Evidence.step) =
   match
     Slots.walk
       ~codex_tools:`None
+      ~await_stop
       ~on_wait:(fun _ -> report Waiting)
       ~net ~clock ~base_dir:base_path
       ~admission_class:(Standalone_lane.admission_class_of_caller Standalone_lane.Keeper_work)
@@ -152,9 +163,10 @@ let call ~net ~clock ~base_path ~slots ~check ~report (step : _ Evidence.step) =
        Error (Refused (unavailable "이 장면의 근거를 인용한 해설을 받지 못했습니다.")))
 ;;
 
-let observe ~base_path ~net ~clock ~slots ~check ~report scene =
+let observe ~base_path ~net ~clock ~slots ~check ~await_stop ~report scene =
   let ask (step : _ Evidence.step) =
-    call ~net ~clock ~base_path ~slots ~check:(fun () -> check step.coverage) ~report step in
+    call ~net ~clock ~base_path ~slots ~check:(fun () -> check step.coverage)
+      ~await_stop:(await_stop step.coverage) ~report step in
   let rec choose page =
     match ask (Evidence.select scene page) with
     | Ok (runtime, ns) -> Ok ([ runtime ], ns)
@@ -191,31 +203,84 @@ let observe ~base_path ~net ~clock ~slots ~check ~report scene =
 let invalid _ = Refusal.make Refusal.Code.Invalid_request "장면과 질문을 확인해 주세요."
 let changed () = withheld "선택한 기억이 달라졌거나 확인되지 않습니다. 다시 읽은 뒤 질문해 주세요."
 
-let with_memory ~(caller : Auth_gate.authenticated) read =
+let no_access () = withheld "해설을 요청할 권한을 확인할 수 없습니다."
+
+let admitted (caller : Auth_gate.authenticated) =
   Eio.Fiber.check ();
   match Access.active_binding_state ~permission:Masc_domain.CanAdmin caller.binding with
-  | None -> Error (withheld "해설을 요청할 권한을 확인할 수 없습니다.")
-  | Some state ->
-    let reads_keeper keeper = Access.can_read_keeper_private ~state caller ~keeper in
-    read ~reads_keeper
-    |> Result.map_error (function
-      | Ledger.Invalid -> invalid ()
-      | Changed -> changed ()
-      | Unavailable -> unavailable "공유 기억을 읽을 수 없습니다.")
+  | None -> Error (no_access ())
+  | Some state -> Ok state
+;;
+
+let read_memory ~state ~caller read =
+  let reads_keeper keeper = Access.can_read_keeper_private ~state caller ~keeper in
+  read ~reads_keeper
+  |> Result.map_error (function
+    | Ledger.Invalid -> invalid ()
+    | Changed -> changed ()
+    | Unavailable -> unavailable "공유 기억을 읽을 수 없습니다.")
+;;
+
+(* The queue can outlive a session, or a fact can change while all models
+   are busy. Subscribe before re-reading. A publication is a reason to
+   check, never a verdict. In particular, signing in elsewhere need not
+   reload an entire history. The zone and database writers only signal. *)
+let await_stop ~base_path ~clock ~caller ~uses_memory ~recheck coverage () =
+  let change = Change_signal.create () in
+  let dirty = Atomic.make uses_memory in
+  let notify () = Change_signal.announce change in
+  let memory () = Atomic.set dirty true; notify () in
+  let unwatch_auth = Authz_zone.subscribe (fun publication ->
+    if uses_memory && Personal_keepers_view.affects_readers publication then memory ()
+    else notify ()) in
+  let unwatch_memory =
+    if uses_memory then World_memory_db.subscribe_commits ~base_path memory else ignore
+  in
+  Fun.protect ~finally:(fun () -> unwatch_auth (); unwatch_memory ()) (fun () ->
+    let inspect () =
+      (* Take this flag before the authorization snapshot. A publication
+         concurrent with either read must still require a fresh snapshot. *)
+      let reload = Atomic.exchange dirty false in
+      let* state = admitted caller in
+      let* () = if reload then recheck ~state coverage else Ok () in
+      Ok (Access.multi_account_binding_expires_at ~state caller.binding)
+    in
+    let rec wait () =
+      match inspect () with
+      | Error refusal -> refusal
+      | Ok None -> Change_signal.await change; wait ()
+      | Ok (Some expiry) ->
+        (* Use the authorization clock, including when it differs from the
+           process clock. A timer only wakes us to consult the zone again. *)
+        match Runtime_account_access.current_multi_account_zone () with
+        | None -> no_access ()
+        | Some (_, now_ms) ->
+          let remaining = expiry -. (float_of_int (now_ms ()) /. 1000.) in
+          if remaining > 0. then
+            Eio.Fiber.first (fun () -> Change_signal.await change)
+              (fun () -> Eio.Time.sleep clock remaining);
+          wait ()
+    in
+    wait ())
 ;;
 
 let answer ~base_path ~caller ?(report = fun _ _ -> ()) body =
   let* request = Evidence.read body |> Result.map_error invalid in
   let references = Evidence.references request in
   let focus = Evidence.focus request in
-  let* ledger = with_memory ~caller (fun ~reads_keeper ->
+  let* state = admitted caller in
+  let* ledger = read_memory ~state ~caller (fun ~reads_keeper ->
     Ledger.read ~base_path ~reads_keeper ~focus ~period:(Evidence.period request) references) in
   let* scene = Evidence.prepare request ledger |> Result.map_error invalid in
   (* A model can wait for a seat, retry on another provider or finish after
      access was withdrawn. Never replace an old question's evidence in place. *)
-  let check coverage =
-    with_memory ~caller (fun ~reads_keeper ->
+  let recheck ~state coverage =
+    read_memory ~state ~caller (fun ~reads_keeper ->
       Ledger.recheck ~base_path ~reads_keeper ~focus references ledger coverage)
+  in
+  let check coverage =
+    let* state = admitted caller in
+    recheck ~state coverage
   in
   let* order =
     Runtime_order_slots.resolve ~order:None
@@ -225,7 +290,9 @@ let answer ~base_path ~caller ?(report = fun _ _ -> ()) body =
   | [], _, _ -> Error (unavailable "기본 모델 순서에 내부 작업을 받을 모델이 없습니다.")
   | _ :: _, None, _ | _ :: _, _, None -> Error (unavailable "모델 호출을 준비하고 있습니다.")
   | (_ :: _ as slots), Some net, Some clock ->
-    observe ~base_path ~net ~clock ~slots ~check ~report scene
+    let uses_memory = not (List.is_empty references) || Option.is_some (Evidence.period request) in
+    let await_stop = await_stop ~base_path ~clock ~caller ~uses_memory ~recheck in
+    observe ~base_path ~net ~clock ~slots ~check ~await_stop ~report scene
     |> Result.map_error (function
       | Refused refusal -> refusal
       | Too_large ->

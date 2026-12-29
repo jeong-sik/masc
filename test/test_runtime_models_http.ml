@@ -173,7 +173,7 @@ let serving ~sw ~net answer =
 
 let with_variable name value = Masc_test_deps.with_process_env name (Some value)
 
-let with_route use =
+let with_route ?now_ms use =
   Adopted_workspace.with_adopted None
   @@ fun () ->
   let base_path = Filename.temp_dir "runtime-models-http" "" in
@@ -200,7 +200,7 @@ let with_route use =
        Eio_context.set_env env;
        Eio_context.set_clock (Eio.Stdenv.clock env);
        Eio_context.set_mono_clock (Eio.Stdenv.mono_clock env);
-       Masc_test_rbac_fixture.with_fixture ~base_path
+       Masc_test_rbac_fixture.with_fixture ?now_ms ~base_path
        @@ fun fx ->
        Eio.Switch.run
        @@ fun sw ->
@@ -267,10 +267,10 @@ let test_who_may_change_them () =
       ])
 ;;
 
-let test_observer scenario () =
+let test_observer ?now_ms ?clock scenario () =
   with_variable "OPENROUTER_API_KEY" "synthetic-loopback"
   @@ fun () ->
-  with_route (fun { fx; post; events; write; serve; on_disk; base_path; _ } ->
+  with_route ?now_ms (fun { fx; post; events; write; serve; on_disk; base_path; _ } ->
     Masc_test_rbac_fixture.register_operator_keeper fx "writer";
     let prompts = Masc_test_deps.source_path "config/prompts" in
     Prompt_registry.set_markdown_dir prompts;
@@ -314,8 +314,23 @@ steps = [
     let saved = ref None in
     World_observer_http_cases.run scenario ~fx ~base_path ~serve ~ask ~stream ~configure:(fun endpoint ->
       configure endpoint;
+      Option.iter Eio_context.set_clock clock;
       saved := Some (on_disk ()));
     check (option string) "observation leaves the model order alone" !saved (Some (on_disk ())))
+;;
+
+let test_observer_expiry () =
+  (* Advance only the observer and authorization clocks. The mounted
+     HTTP route and its test deadline keep using the host clock. *)
+  let clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time clock 0.;
+  let now_ms () =
+    Masc_test_rbac_fixture.default_now_ms + int_of_float (Eio.Time.now clock *. 1000.)
+  in
+  let expire () =
+    Eio_mock.Clock.set_time clock (float_of_int Authz_session_state.lifetime_ms /. 1000.)
+  in
+  test_observer ~now_ms ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) (Expiry expire) ()
 ;;
 
 let test_a_save_answers_with_the_way_back () =
@@ -1025,6 +1040,8 @@ let () =
     [ "world",
       [ test_case "reject invalid observations before dispatch" `Quick (test_observer Admission)
       ; test_case "deliver the World stage before each provider answers" `Quick (test_observer Progress)
+      ; test_case "retire a queued question only if the change affects it" `Quick (test_observer Waiting)
+      ; test_case "expire a queued session without a write" `Quick test_observer_expiry
       ; test_case "select, cite and review the offered records" `Quick (test_observer Selection)
       ; test_case "reread memory rights, versions and conflicts between calls" `Quick (test_observer Memory)
       ]

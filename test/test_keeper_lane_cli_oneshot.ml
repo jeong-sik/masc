@@ -102,7 +102,7 @@ let unreachable_runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_promp
    order: a held slot as [Held], a failed visit as the client's failure.
    The fixtures' accounts publish seats and no answer is rejected, so a slot
    passed any other way fails the test. *)
-let walk_slots ?runner ~env ~base_dir runtime_ids =
+let walk_slots ?runner ?codex_tools ~env ~base_dir runtime_ids =
   let proceed _ : (unit, string) result = Ok () in
   let as_failure = function
     | Walk.Held { slot; until } -> Cli_oneshot.Held { runtime_id = Slots.id slot; until }
@@ -119,7 +119,7 @@ let walk_slots ?runner ~env ~base_dir runtime_ids =
     | Walk.Seats_full slot -> failf "%s was passed for its seats" (Slots.id slot)
   in
   match
-    Slots.walk ?runner ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_dir
+    Slots.walk ?runner ?codex_tools ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_dir
       ~admission_class:Llm_provider.Admission_class.Standard ~messages:[] ~requirement
       ~cli_request:(Some { Slots.system_prompt = ""; prompt = "Judge this." })
       ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
@@ -511,7 +511,7 @@ let codex_script ~marker ~terminal =
     ; reply
         {|{"id":2,"result":{"account":{"type":"chatgpt","email":"fixture@example.test","planType":"pro"},"requiresOpenaiAuth":true}}|}
     ; "IFS= read -r request"
-    ; reply {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture"}}|}
+    ; reply {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture","isolatedDynamicTools":true}}|}
     ; "IFS= read -r request"
     ; reply {|{"id":4,"result":{"turn":{"id":"turn-1"}}}|}
     ; reply terminal
@@ -909,7 +909,11 @@ let test_real_rate_is_candidate_only_across_walks () =
     Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate:runtime.candidate_backpressure;
     write_file ~path:codex_cli ~perm:0o700
       (codex_script ~marker ~terminal:(codex_error_terminal "serverOverloaded"));
-    ignore (walk_real ~env ~dir [c]);
+    (match walk_slots ~codex_tools:`None ~env ~base_dir:dir [c] with
+     | None, [Cli_oneshot.Execution_failed
+         { cause = Masc.Fusion_official_client.Codex_failure
+             (Runtime_codex_error.Turn_failed { codex_error_info = Some Server_overloaded; _ }); _ }] -> ()
+     | _ -> fail "the isolated client must reach the turn and report overload");
     check bool "overload creates no ownerless failure or rate" true
       (Option.is_none (candidate_state runtime));
     let recorder = Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"existing-walk" in

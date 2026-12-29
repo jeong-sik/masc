@@ -156,7 +156,7 @@ let answer ~base_path body =
     in
     (match
        Slots.walk
-         ~runner:(Keeper_lane_cli_oneshot.isolated_runner ~base_dir:base_path)
+         ~codex_tools:`None
          ~net
          ~clock
          ~base_dir:base_path

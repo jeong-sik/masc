@@ -213,7 +213,6 @@ let official_runner ~codex_tools ~base_dir ~images : runner =
 ;;
 
 let default_runner = official_runner ~codex_tools:`Default
-let isolated_runner ~base_dir = official_runner ~codex_tools:`None ~base_dir ~images:[]
 
 let prompt_with_schema ~requirement ~prompt =
   prompt ^ "\n\n" ^ Exact_output.schema_instruction_text requirement

@@ -13,6 +13,7 @@
 import { graphql, useFragment } from 'react-relay'
 import { recycleNodesInto } from 'relay-runtime'
 import { createPreloadableLazy } from '../../lib/lazy-component'
+import type { MemoryTabDiff_query$key } from '../../__generated__/MemoryTabDiff_query.graphql'
 import type { LiveWorldProps } from './world-live/use-scene'
 import type {
   MemoryTabWorldMemoryQuery,
@@ -524,7 +525,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const diffRead = worldMemoryDiffReads[activeWin]
   const diffOpening = useStoreRead(diffRead)
   const diffRoot = answerRoot(diffRead, diffOpening)
-  const diff = useFragment(diffFragment, diffRoot)?.worldMemoryDiff.diff ?? null
+  const diffKey: MemoryTabDiff_query$key | null = diffRoot
+  const diff = useFragment(diffFragment, diffKey)?.worldMemoryDiff.diff ?? null
   const historyStatus = worldMemoryHistoryStatus(diffOpening)
   const diffObs = resourceCache.observeKeepingLastValue<StoreReadReceipt>(diffRead.key).value
   const diffLate = useLateRead(diffObs, activeWin)

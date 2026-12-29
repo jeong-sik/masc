@@ -248,6 +248,7 @@ let unservable ~runtime_id runtime =
 
 let visit_cli
       ?runner
+      ~codex_tools
       ~cli_images
       ~base_dir
       ~requirement
@@ -278,7 +279,8 @@ let visit_cli
           let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
           let result =
              Exact_lane_slot_capture.run_selected_cli
-               ~runner:(Option.value runner ~default:(Oneshot.default_runner ~base_dir ~images:cli_images))
+               ~runner:(Option.value runner
+                 ~default:(Oneshot.official_runner ~codex_tools ~base_dir ~images:cli_images))
                ~base_dir
                ~runtime
                ~system_prompt
@@ -336,6 +338,7 @@ let record_pass = function
 
 let walk
       ?runner
+      ?(codex_tools = `Default)
       ?(cli_images = [])
       ?await_stop
       ~net
@@ -397,6 +400,7 @@ let walk
         | Cli_slot { runtime_id; runtime } ->
           visit_cli
             ?runner
+            ~codex_tools
             ~cli_images
             ~base_dir
             ~requirement

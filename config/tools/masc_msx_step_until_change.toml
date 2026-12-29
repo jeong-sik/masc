@@ -1,12 +1,13 @@
 name = "masc_msx_step_until_change"
 domain = "play"
 description = """
-Advance MSX until the screen settles, without holding a key.
+Advance MSX without a key until the coarse screen view settles or the budget ends.
 
-Samples every 6 frames; two near-equal coarse views stop it (cursor blink ignored).
-Returns masc_msx_screen observation plus frames_run, changed versus the start,
-and stable (false at max_frames). A settled unchanged screen may await a key.
-Use for title/fade/level intros instead of repeated step and screen calls."""
+changed compares the initial and final RGB frames and dimensions. saw_change
+includes a sampled change that reverted. Between-sample changes can be missed.
+differing_cells compares the initial and final coarse views (null on resize).
+stable means enough full intervals stayed within tolerance, even at max_frames.
+Returns an observation, frames_run, samples, stable_run and the sampling policy."""
 
 defer_loading = true
 
@@ -16,3 +17,27 @@ type = "integer"
 minimum = 1
 maximum = 300
 default = 300
+
+[[params]]
+name = "sample_interval_frames"
+type = "integer"
+description = "Frames between comparisons. A shorter final interval still records a change."
+minimum = 1
+maximum = 300
+default = 6
+
+[[params]]
+name = "stable_samples"
+type = "integer"
+description = "Consecutive full intervals within tolerance required to stop."
+minimum = 1
+maximum = 300
+default = 2
+
+[[params]]
+name = "cell_threshold"
+type = "integer"
+description = "Maximum differing cells per interval for stability in the 64 by 24 view."
+minimum = 0
+maximum = 1536
+default = 8

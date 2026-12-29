@@ -1,55 +1,113 @@
-(* 화면 변화 판정의 순수 코어 — 머신도 ROM 도 없는 CI 테스트로 증명한다
-   (절약 도구의 판별 근거는 재현 가능해야 한다). 지문은 screen_view 의
-   아스키 문자열 그대로: 셀 차이 개수로 "같은 화면인가"를 정량화한다.
-   깜빡이는 커서 한두 줄의 차이는 진행이 아니므로 임계 이하는 같은
-   화면으로 본다. *)
-
 type config = {
-  interval : int;  (** frames between fingerprints *)
-  stable_needed : int;  (** consecutive equal fingerprints that mean "settled" *)
-  cell_threshold : int;  (** differing cells at or below this count as "equal" *)
+  sample_interval_frames : int;
+  stable_samples : int;
+  cell_threshold : int;
 }
 
-(* 6 프레임(0.1 s) 간격, 2 회 연속 안정(0.2 s 정지), 커서·반전 수준의
-   8 셀까지는 같은 화면 — 삼국지2 타이틀과 메시지창에서 잰 값이다. *)
-let default = { interval = 6; stable_needed = 2; cell_threshold = 8 }
+(* A coarse text picture of the frame, so a keeper with no vision runtime can
+   still recognise the screen (a title, a menu, a map) in any mode. Each cell is
+   the average luminance of the pixels under it, mapped to a ramp. Not a
+   replacement for [screen_text] -- that reads a text-mode name table and is
+   exact when the pattern set is a font; [screen_view] works in every mode,
+   including the bitmap modes where the name table is not characters. *)
+let screen_view_cols = 64
+let screen_view_rows = 24
+let screen_view_ramp = " .:-=+*#%@"
 
-(* 두 지문에서 다른 셀 수. 길이가 다르면 아예 다른 화면이다. *)
-let differing_cells a b =
-  if String.length a <> String.length b then max_int
-  else begin
-    let n = ref 0 in
-    String.iteri (fun i c -> if c <> b.[i] then incr n) a;
-    !n
+let ascii_view rgb ~w ~h =
+  begin
+    let ramp = screen_view_ramp in
+    let levels = String.length ramp in
+    let cols = screen_view_cols and rows = screen_view_rows in
+    let buf = Buffer.create (rows * (cols + 1)) in
+    for ry = 0 to rows - 1 do
+      let y0 = ry * h / rows and y1 = (ry + 1) * h / rows in
+      for cx = 0 to cols - 1 do
+        let x0 = cx * w / cols and x1 = (cx + 1) * w / cols in
+        let sum = ref 0 and n = ref 0 in
+        for y = y0 to max y0 (y1 - 1) do
+          for x = x0 to max x0 (x1 - 1) do
+            let i = ((y * w) + x) * 3 in
+            let r = Char.code rgb.[i]
+            and g = Char.code rgb.[i + 1]
+            and b = Char.code rgb.[i + 2] in
+            sum := !sum + (((r * 30) + (g * 59) + (b * 11)) / 100);
+            incr n
+          done
+        done;
+        let lum = if !n = 0 then 0 else !sum / !n in
+        Buffer.add_char buf ramp.[lum * (levels - 1) / 255]
+      done;
+      Buffer.add_char buf '\n'
+    done;
+    Buffer.contents buf
   end
 ;;
 
-type fold = { last : string; stable_run : int; saw_change : bool }
+let max_cells = screen_view_cols * screen_view_rows
 
-let initial fingerprint = { last = fingerprint; stable_run = 0; saw_change = false }
+type sample = { width : int; height : int; rgb : string; view : string }
 
-(* 직전 지문과의 셀 차이만 본다: 임계 초과는 이동(안정 리셋), 이하는
-   같은 화면(안정 +1). 이동했음은 saw_change 로 남긴다 — 시작 화면으로
-   도로 돌아온 플래시가 "정지"로 위장되지 않게 changed 는 시작-끝
-   비교로 따로 판정한다. *)
-let feed config state fingerprint =
-  if differing_cells state.last fingerprint > config.cell_threshold then
-    { last = fingerprint; stable_run = 0; saw_change = true }
-  else { state with last = fingerprint; stable_run = state.stable_run + 1 }
+let sample ~width ~height ~rgb =
+  let bytes = String.length rgb in
+  if width <= 0 || height <= 0 || bytes mod 3 <> 0
+     || bytes / 3 mod width <> 0 || bytes / 3 / width <> height
+  then Error "Incomplete MSX RGB frame"
+  else Ok { width; height; rgb; view = ascii_view rgb ~w:width ~h:height }
 ;;
 
-let settled config state = state.stable_run >= config.stable_needed
+let view s = s.view
 
-(* 시작 지문과 마지막 지문이 다르면 변화. saw_change 는 판정에 넣지
-   않는다 — 갔다 돌아온 화면은 "그대로"이고, 그 사실이 키 대기 장면
-   후보 판별의 핵심이다. *)
-let changed config start_fingerprint state =
-  differing_cells start_fingerprint state.last > config.cell_threshold
+let same_size a b = a.width = b.width && a.height = b.height
+
+let differing_cells a b =
+  if not (same_size a b) then None
+  else if String.equal a.view b.view then Some 0
+  else begin
+    let n = ref 0 in
+    String.iteri (fun i c -> if c <> b.view.[i] then incr n) a.view;
+    Some !n
+  end
 ;;
 
-let replay config fingerprints =
-  match fingerprints with
-  | [] -> invalid_arg "screen_change.replay: needs the start fingerprint"
-  | first :: rest ->
-      List.fold_left (feed config) (initial first) rest
+type report = {
+  policy : config;
+  frames_run : int;
+  samples : int;
+  changed : bool;
+  saw_change : bool;
+  differing_cells : int option;
+  stable_run : int;
+  stable : bool;
+}
+
+type fold = { start : sample; last : sample; report : report }
+
+let initial policy start =
+  { start; last = start
+  ; report =
+      { policy; frames_run = 0; samples = 0; changed = false; saw_change = false
+      ; differing_cells = Some 0; stable_run = 0; stable = false }
+  }
 ;;
+
+let feed { start; last; report = r } ~frames next =
+  let policy = r.policy in
+  let changed = not (same_size start next && String.equal start.rgb next.rgb) in
+  let stable_run =
+    match differing_cells last next with
+    | Some n when n <= policy.cell_threshold ->
+        if frames = policy.sample_interval_frames then r.stable_run + 1
+        else r.stable_run
+    | Some _ | None -> 0
+  in
+  { start; last = next
+  ; report =
+      { policy; frames_run = r.frames_run + frames; samples = r.samples + 1
+      ; changed; saw_change = r.saw_change || changed
+      ; differing_cells = differing_cells start next
+      ; stable_run; stable = stable_run >= policy.stable_samples }
+  }
+;;
+
+let report state = state.report

@@ -44,7 +44,8 @@ let test_off_retains () = with_machine @@ fun directory ->
   off ();
   rejected "load" (Msx_lane.For_testing.load_bare_machine ~ledger_dir:directory);
   rejected "step" (Msx_lane.step ~frames:1);
-  rejected "settle" (Msx_lane.step_until_change ~max_frames:1);
+  rejected "settle" (Msx_lane.step_until_change ~max_frames:1
+    ~config:{ sample_interval_frames = 1; stable_samples = 1; cell_threshold = 0 });
   rejected "HTTP tick owner" (Msx_lane.step_frame ~frames:1);
   rejected "press" (Msx_lane.press ~who:"fixture" ~keys:[Msx.Space] ~hold_frames:1 ~step_frames:1 ~sequence:false);
   rejected "restore" (Msx_lane.restore ~path:(Filename.concat directory "absent") ~ledger_dir:directory);

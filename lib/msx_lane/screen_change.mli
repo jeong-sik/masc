@@ -1,34 +1,38 @@
-(** Pure core of the "advance until the screen settles" judgement. No machine,
-    no ROM: the lane feeds it fingerprint strings (the coarse screen view) and
-    reads back whether the screen is moving and when it has settled. *)
+(** Compare sampled RGB frames exactly. Only the stop policy uses the
+    coarse text view, which can hide a pixel change. *)
 
 type config = {
-  interval : int;  (** frames between fingerprints *)
-  stable_needed : int;  (** consecutive equal fingerprints that mean "settled" *)
-  cell_threshold : int;  (** differing cells at or below this count as "equal" *)
+  sample_interval_frames : int;
+  stable_samples : int;
+  cell_threshold : int;
 }
 
-val default : config
+val max_cells : int
+(** Number of cells in a coarse view, excluding line separators. *)
 
-(** Cells that differ between two fingerprints. Fingerprints of different
-    lengths are different screens entirely. *)
-val differing_cells : string -> string -> int
+type sample
 
-(** Folding state while the lane steps. *)
-type fold = { last : string; stable_run : int; saw_change : bool }
+val sample : width:int -> height:int -> rgb:string -> (sample, string) result
+(** A complete RGB frame and the coarse view derived from the same pixels. *)
 
-val initial : string -> fold
+val view : sample -> string
 
-(** Feed the next fingerprint: a difference above the threshold resets the
-    stable run and marks movement; an equal-or-near-equal one grows it. *)
-val feed : config -> fold -> string -> fold
+type report = {
+  policy : config;
+  frames_run : int;
+  samples : int;  (** post-start samples, including a final partial interval *)
+  changed : bool;  (** final dimensions or RGB bytes differ from the start *)
+  saw_change : bool;  (** at least one sample differed, even if it reverted *)
+  differing_cells : int option;  (** start to end, absent across a resize *)
+  stable_run : int;  (** consecutive full intervals within the tolerance *)
+  stable : bool;  (** the stop criterion was met, possibly exactly at the cap *)
+}
 
-(** Whether the fold has settled — the stop condition for the lane's loop. *)
-val settled : config -> fold -> bool
+type fold
 
-(** Whether the screen ended up different from where the run started. False
-    with a settled screen is the "this scene waits for a key" signal. *)
-val changed : config -> string -> fold -> bool
+val initial : config -> sample -> fold
+val feed : fold -> frames:int -> sample -> fold
+(** Feed the next sample after advancing [frames]. A short last interval
+    records actual differences but cannot establish another stable interval. *)
 
-(** Replay a whole fingerprint list through [feed] — the test surface. *)
-val replay : config -> string list -> fold
+val report : fold -> report

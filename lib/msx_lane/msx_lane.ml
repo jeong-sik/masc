@@ -328,47 +328,6 @@ let sprites_of m (mode : Msx.display_mode) =
     go 0 []
 ;;
 
-(* A coarse text picture of the frame, so a keeper with no vision runtime can
-   still recognise the screen (a title, a menu, a map) in any mode. Each cell is
-   the average luminance of the pixels under it, mapped to a ramp. Not a
-   replacement for [screen_text] -- that reads a text-mode name table and is
-   exact when the pattern set is a font; [screen_view] works in every mode,
-   including the bitmap modes where the name table is not characters. *)
-let screen_view_cols = 64
-let screen_view_rows = 24
-let screen_view_ramp = " .:-=+*#%@"
-
-let ascii_view rgb ~w ~h =
-  if w <= 0 || h <= 0 || String.length rgb < w * h * 3 then ""
-  else begin
-    let ramp = screen_view_ramp in
-    let levels = String.length ramp in
-    let cols = screen_view_cols and rows = screen_view_rows in
-    let buf = Buffer.create (rows * (cols + 1)) in
-    for ry = 0 to rows - 1 do
-      let y0 = ry * h / rows and y1 = (ry + 1) * h / rows in
-      for cx = 0 to cols - 1 do
-        let x0 = cx * w / cols and x1 = (cx + 1) * w / cols in
-        let sum = ref 0 and n = ref 0 in
-        for y = y0 to max y0 (y1 - 1) do
-          for x = x0 to max x0 (x1 - 1) do
-            let i = ((y * w) + x) * 3 in
-            let r = Char.code rgb.[i]
-            and g = Char.code rgb.[i + 1]
-            and b = Char.code rgb.[i + 2] in
-            sum := !sum + (((r * 30) + (g * 59) + (b * 11)) / 100);
-            incr n
-          done
-        done;
-        let lum = if !n = 0 then 0 else !sum / !n in
-        Buffer.add_char buf ramp.[lum * (levels - 1) / 255]
-      done;
-      Buffer.add_char buf '\n'
-    done;
-    Buffer.contents buf
-  end
-;;
-
 let rendered_pixels st =
   match st.pixels with
   | Some pixels -> pixels
@@ -377,6 +336,11 @@ let rendered_pixels st =
       let pixels = width, height, Msx.frame_rgb st.m in
       st.pixels <- Some pixels;
       pixels
+
+let sample_screen st =
+  let width, height, rgb = rendered_pixels st in
+  Screen_change.sample ~width ~height ~rgb
+;;
 
 (* Bitmap modes draw their screens into pixels; the name table underneath is
    leftover noise, not what the game drew. Sending it anyway cost ~2 KB per
@@ -415,8 +379,9 @@ let observe st =
   ; disk = st.disk
   ; sound_cartridge = sound_cartridge_of_machine st.m
   ; screen_view =
-      (let w, h, rgb = rendered_pixels st in
-       ascii_view rgb ~w ~h)
+      (match sample_screen st with
+       | Ok sample -> Screen_change.view sample
+       | Error _ -> "")
   }
 ;;
 
@@ -846,45 +811,32 @@ let step ~frames =
       Ok (observe st))
 ;;
 
-type until_change = {
-  frames_run : int;
-      (** frames actually advanced — less than the budget when it settled early *)
-  changed : bool;
-      (** the screen ended up different from the start; false with a settled
-          screen is the "this scene waits for a key" signal *)
-  stable : bool;
-      (** stopped because the screen settled; false means the budget ran out *)
-}
-
-(* 화면이 스스로 멈출 때까지 논다 — "n 프레임" 대신 "장면이 안착할 때까지"를
-   한 번의 호출로. 지문은 screen_view 그대로고 판정은 순수 코어(Screen_change)
-   가 한다: 키퍼는 큰 관찰 없이도 변화·정지·키 대기 후보를 알 수 있다. *)
-let step_until_change ~max_frames =
+let step_until_change ~(config : Screen_change.config) ~max_frames =
   let* () = require_activity () in
-  with_machine (fun st ->
-    match check_frames ~what:"max_frames" max_frames with
-    | Error e -> Error e
-    | Ok () ->
-      let cfg = Screen_change.default in
-      let start = observe st in
-      let base = start.screen_view in
-      let state = ref (Screen_change.initial base) in
-      let frames_run = ref 0 in
-      let stopped = ref false in
-      while not !stopped && !frames_run < max_frames do
-        let chunk = min cfg.interval (max_frames - !frames_run) in
-        advance st chunk;
-        frames_run := !frames_run + chunk;
-        let view = (observe st).screen_view in
-        state := Screen_change.feed cfg !state view;
-        stopped := Screen_change.settled cfg !state
-      done;
-      Ok
-        ( observe st
-        , { frames_run = !frames_run
-          ; changed = Screen_change.changed cfg base !state
-          ; stable = !stopped
-          } ))
+  let* () = check_frames ~what:"max_frames" max_frames in
+  let* () = check_frames ~what:"sample_interval_frames" config.sample_interval_frames in
+  let* () = check_frames ~what:"stable_samples" config.stable_samples in
+  if config.cell_threshold < 0 || config.cell_threshold > Screen_change.max_cells then
+    Error (Invalid_request (Printf.sprintf "cell_threshold must be 0..%d, got %d"
+      Screen_change.max_cells config.cell_threshold))
+  else
+    with_machine (fun st ->
+      let rec run state =
+        let r = Screen_change.report state in
+        if r.stable || r.frames_run = max_frames then Ok (observe st, r)
+        else begin
+          let frames = min config.sample_interval_frames (max_frames - r.frames_run) in
+          advance st frames;
+          match sample_screen st with
+          | Error reason ->
+            Error (Effect_unknown (Printf.sprintf "%s after %d frames"
+              reason (r.frames_run + frames)))
+          | Ok sample -> run (Screen_change.feed state ~frames sample)
+        end
+      in
+      match sample_screen st with
+      | Error reason -> Error (Unreadable reason)
+      | Ok start -> run (Screen_change.initial config start))
 ;;
 
 (* One deed of a press, as the proved rules list them

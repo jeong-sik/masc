@@ -343,7 +343,7 @@ describe('Keeper creation asks where its commands run', () => {
     const { view, create, onCreated, enterRole, chooseDocker } = form()
     const selected = await view.findByRole('combobox', { name: '원격 SSH 연결' }) as HTMLSelectElement
     expect(selected.value).toBe('pool')
-    expect(view.getByText(/Firecracker 기본 작업 공간/)).toBeTruthy()
+    expect(view.getByText(/Firecracker 작업 공간/)).toBeTruthy()
     enterRole()
     if (choice === 'override') await chooseDocker()
     create()
@@ -354,7 +354,9 @@ describe('Keeper creation asks where its commands run', () => {
   })
 
   it.each(['line', 'list'])('asks remote SSH for its endpoint (%s) and sends no image', async (source) => {
-    const connection = source === 'list' ? field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'build'] }, null) : endpoint
+    const connection = source === 'list'
+      ? { ...field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'build'] }, null), workspace_pools: ['build'] }
+      : endpoint
     schema([instructions, profile, image, connection, backend])
     const { view, create, onCreated, enterRole } = form()
     const picker = await view.findByRole('combobox', { name: '실행 환경' })
@@ -369,7 +371,10 @@ describe('Keeper creation asks where its commands run', () => {
     if (source === 'list') {
       const pick = view.getByRole('combobox', { name: '원격 SSH 연결' }) as HTMLSelectElement
       expect(pick.value).toBe('')
+      fireEvent.change(pick, { target: { value: 'build' } })
+      expect(view.getByText(/게스트에서 인터넷에 연결할 수 없습니다/)).toBeTruthy()
       fireEvent.change(pick, { target: { value: 'lab' } })
+      expect(view.queryByText(/게스트에서 인터넷에 연결할 수 없습니다/)).toBeNull()
     } else {
       fireEvent.input(view.getByLabelText('원격 SSH 연결'), { target: { value: 'lab' } })
     }

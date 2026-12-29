@@ -118,6 +118,9 @@ type field_spec =
   ; full_key : string
   ; env : env_binding option
   ; kind : Shared_types.Config_field_kind.t
+  ; workspace_pools : string list
+    (** For [keeper.remote_endpoint], the endpoint choices that start an
+        offline per-Keeper Firecracker workspace, whether default or manual. *)
   ; current_value : field_value
   ; default_value : field_value
   ; provenance : provenance

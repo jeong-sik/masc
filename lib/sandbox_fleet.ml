@@ -406,7 +406,7 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?
               ; sp_reachability = reachability
               ; sp_shim_probe =
                   shim_probe_of_remote
-                    (Keeper_sandbox_remote.openssh_probe ~base_path openssh)
+                    (Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers openssh)
               ; sp_accounts =
                   [ { sa_unix_user = ep.user
                     ; sa_active_sessions = None

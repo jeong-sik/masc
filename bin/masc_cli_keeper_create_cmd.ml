@@ -326,10 +326,11 @@ let post_declaration ~base_path ~host ~port (request : Masc_cli_keeper_create.re
     code
 
 let run base_path host port flags_result edit create_only =
-  let create_only =
-    create_only || (not edit && Result.fold ~ok:Masc_cli_keeper_create.workspace_default_requested
-      ~error:(fun _ -> false) flags_result)
+  let implicit_pool =
+    not edit && Result.fold ~ok:Masc_cli_keeper_create.workspace_default_requested
+      ~error:(fun _ -> false) flags_result
   in
+  let create_only = create_only || implicit_pool in
   let declaration_result =
     match edit, flags_result with
     | true, Ok flags when not (flags_are_absent flags) ->
@@ -353,8 +354,12 @@ let run base_path host port flags_result edit create_only =
       prerr_endline (Keeper_config.invalid_name_error keeper_name);
       prerr_endline "Nothing was created.";
       2)
-    else
-      post_declaration ~base_path ~host ~port request
+    else (
+      if implicit_pool then
+        prerr_endline
+          "Requesting the default Firecracker workspace. Files persist when the VM stops. \
+           The guest has no internet access.";
+      post_declaration ~base_path ~host ~port request)
 
 let cmd =
   let doc = "Create a Keeper from the command line." in

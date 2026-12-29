@@ -328,6 +328,7 @@ type field_spec =
   ; full_key : string
   ; env : env_binding option
   ; kind : Config_field_kind.t
+  ; workspace_pools : string list
   ; current_value : field_value
   ; default_value : field_value
   ; provenance : provenance
@@ -830,6 +831,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ; provenance
          ; value_state = file_value_state full_key shipped
          ; shipped_value = Option.map (toml_value_to_field_value ~secret) shipped
+         ; workspace_pools = []
          ; reload_scope
          ; secret
          ; writable
@@ -1383,7 +1385,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
     then Prov_keeper
     else Prov_default
   in
-  let field ~cat ~kind ?(writable = true) ?(default_value = Val_null) ~description toml_key =
+  let field ~cat ~kind ?(workspace_pools = []) ?(writable = true) ?(default_value = Val_null) ~description toml_key =
     let table, key = Keeper_toml_key.table_and_key toml_key in
     let full_key = Keeper_toml_key.full_name toml_key in
     let written = lookup full_key in
@@ -1406,6 +1408,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ; provenance = prov_of full_key
         ; value_state = (if Option.is_some written then Written_unshipped else Inherited)
         ; shipped_value = None
+        ; workspace_pools
         ; reload_scope = Keeper_toml_key.reload_scope toml_key
         ; secret = false
         ; writable
@@ -1436,6 +1439,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
       ; provenance = prov
       ; value_state = (if written then Written_unshipped else Inherited)
       ; shipped_value = None
+      ; workspace_pools = []
       ; reload_scope = Next_turn
       ; secret = false
       ; writable = Option.is_none order_problem
@@ -1531,7 +1535,16 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ~kind:(whole_number ~min_inclusive:1 Shared_types.Number_unit.Count)
         ~description:"MicroVM guest CPU count. Unset uses the workspace default"
     | Remote_endpoint ->
-      field key ~cat:Cat_sandbox_infra ~kind:endpoint_kind
+      let workspace_pools =
+        match runtime with
+        | Ok (Some cfg) ->
+          List.filter_map (fun (ep : Exec_ssh_endpoint.t) ->
+            match ep.channel with
+            | Shell -> None
+            | Firecracker_pool _ -> Some ep.name) cfg.exec_ssh_endpoints
+        | Ok None | Error _ -> []
+      in
+      field key ~cat:Cat_sandbox_infra ~kind:endpoint_kind ~workspace_pools
         ~default_value:(match creation_pool with Some endpoint -> Val_string endpoint.name | None -> Val_null)
         ~description:"Named SSH endpoint from runtime.toml [exec.ssh.endpoints.<name>]"
     | Observation_run ->
@@ -1741,6 +1754,7 @@ let group_schema ~base_path ~id =
       ; provenance = if present full_key then Prov_project else Prov_default
       ; value_state = (if present full_key then Written_unshipped else Inherited)
       ; shipped_value = None
+      ; workspace_pools = []
       ; reload_scope = Next_turn
       ; secret = false
       ; writable
@@ -1886,6 +1900,9 @@ let field_spec_to_json (f : field_spec) =
        ; "problem", Json_encode.string_opt f.problem
        ]
      @ Config_field_kind.wire_members f.kind
+     @ (match f.workspace_pools with
+        | [] -> []
+        | names -> [ "workspace_pools", `List (List.map (fun name -> `String name) names) ])
      @ network_members
      @ entity_members)
 ;;

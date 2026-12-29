@@ -421,8 +421,10 @@ val report_openssh : keeper_name:string -> base_path:string -> openssh -> lane_r
     those its connection was opened with, and replaced ones open a new
     connection; cached observations never authorize one. *)
 
-val openssh_probe : base_path:string -> openssh -> probe_report
-(** The probe {!report_openssh} reads, for a reader that names no Keeper. *)
+val openssh_probe : base_path:string -> assigned_keepers:string list -> openssh -> probe_report
+(** The endpoint's cached probe. A Firecracker pool has one per Keeper, so
+    report the most recent success or failure among current assignments.
+    Reading it never opens a connection or wakes a VM. *)
 
 val report : t -> lane_report
 (** The endpoint's shared probe and this runner's Keeper-specific last dispatch. *)

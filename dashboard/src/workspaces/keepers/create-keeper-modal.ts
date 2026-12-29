@@ -463,10 +463,11 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                     <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>
                     ${renderSandboxEditor(fields.profile, `${id}-sandbox`, profileValue, busy, updateProfile)}
                   </div>
-                  ${shown.endpoint && endpointValue && endpointValue === fields.endpoint?.default_value && html`
+                  ${shown.endpoint && endpointValue && (fields.endpoint?.workspace_pools?.includes(endpointValue)
+                    || endpointValue === fields.endpoint?.default_value) && html`
                     <p className="kp-roster-sub">${say(
-                      'Firecracker 기본 작업 공간입니다. VM은 필요할 때 켜지고 유휴 상태가 되면 꺼집니다. 파일은 유지되며 게스트에서 인터넷에 연결할 수 없습니다.',
-                      'The default Firecracker VM starts on demand and stops when idle. Its files persist. The guest has no internet access.',
+                      'Firecracker 작업 공간입니다. VM은 필요할 때 켜지고 유휴 상태가 되면 꺼집니다. 파일은 유지되며 게스트에서 인터넷에 연결할 수 없습니다.',
+                      'The Firecracker VM starts on demand and stops when idle. Its files persist. The guest has no internet access.',
                     )}</p>
                   `}
                   ${shown.image && fields.image && html`

@@ -195,7 +195,8 @@ type shared_state =
   ; last_dispatches : (string * dispatch_record) list Atomic.t
     (* Each Keeper's most recent dispatch, under the Keeper's name. *)
   ; ssh_connection : Keeper_ssh_connection.t option Atomic.t
-    (* The one connection that every request to an OpenSSH endpoint uses.
+    (* The connection for this SSH principal. A conventional shell shares
+       one across the endpoint. Each pool Keeper has its own.
        [None] until the first of them, and always on another transport. *)
   ; ssh_probe_session : Eio.Semaphore.t
     (* One [--probe] at a time on that connection. A probe whose caller has
@@ -225,13 +226,23 @@ let openssh_identity ~base_path (o : openssh) : endpoint_identity =
   o.endpoint.connect_timeout_sec, o.endpoint.max_concurrent_sessions
 ;;
 
-let shared_state ((_, _, _, _, _, max_concurrent_sessions) as identity : endpoint_identity) =
-  Stdlib.Mutex.protect shared_states_mu (fun () ->
+let shared_state identity =
+  let rec find_or_create ((base_path, transport, _, _, _, max_concurrent_sessions) as identity : endpoint_identity) =
     match Hashtbl.find_opt shared_states identity with
     | Some state -> state
     | None ->
+      let semaphore =
+        match transport with
+        | Openssh ({ workspace_keeper = Some _; _ } as o) ->
+          (* The VM and the SSH master belong to one Keeper. The configured
+             concurrent request limit still belongs to the whole endpoint. *)
+          let pool = openssh_identity ~base_path { o with workspace_keeper = None } in
+          (find_or_create pool).semaphore
+        | Openssh { workspace_keeper = None; _ } | Microvm _ | Docker_exec _ ->
+          Eio.Semaphore.make max_concurrent_sessions
+      in
       let state =
-        { semaphore = Eio.Semaphore.make max_concurrent_sessions
+        { semaphore
         ; probe_lock = Cross_context_mutex.create ()
         ; probe_completion = Atomic.make None
         ; probe_requests = Atomic.make 0
@@ -245,7 +256,9 @@ let shared_state ((_, _, _, _, _, max_concurrent_sessions) as identity : endpoin
         }
       in
       Hashtbl.add shared_states identity state;
-      state)
+      state
+  in
+  Stdlib.Mutex.protect shared_states_mu (fun () -> find_or_create identity)
 ;;
 
 (* Whose requests an endpoint value sends. A Keeper's lane carries that
@@ -1408,10 +1421,24 @@ let report_openssh ~keeper_name ~base_path (o : openssh) =
     ; probe = Probe_not_asked; last_dispatch = None }
 ;;
 
-let openssh_probe ~base_path (o : openssh) =
-  match observed_openssh ~base_path o with
-  | Some shared -> latest_probe shared
-  | None -> Probe_not_asked
+let openssh_probe ~base_path ~assigned_keepers (o : openssh) =
+  let observed ssh =
+    match observed_openssh ~base_path ssh with
+    | Some shared -> latest_probe shared
+    | None -> Probe_not_asked
+  in
+  match o.endpoint.channel with
+  | Shell -> observed o
+  | Firecracker_pool _ ->
+    let time = function
+      | Probe_not_asked -> None
+      | Probe_answered { observed_at; _ } -> Some observed_at
+      | Probe_failed { at; _ } -> Some at
+    in
+    List.fold_left (fun newest keeper_name ->
+      let candidate = observed (bind_workspace ~keeper_name o) in
+      if Option.compare Float.compare (time candidate) (time newest) > 0
+      then candidate else newest) Probe_not_asked assigned_keepers
 ;;
 
 (* Whether to ask this endpoint's shim for the acceptance frame: only a shim

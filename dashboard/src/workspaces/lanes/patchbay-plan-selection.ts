@@ -5,11 +5,12 @@ import { html } from '../../lib/html'
 import { useLatestRead } from '../../lib/use-request'
 import { accessLost, type ApiError } from '../../core/transport'
 import type { PatchPlanner, PlanSample } from '../../api/patchbay-plan-wire'
-import { describeCableFlow, parseOutJack, renderPatchToml, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { describeCableFlow, renderPatchToml, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { GoalItem } from '../work/types'
 import { readCheckedSelection, selectedDraft, type CheckedPlan, type CheckedSelection } from './patchbay-plan'
 import { ConnectionChanges } from './patchbay-plan-diff'
+import { trialInput } from './patchbay-trial-input'
 import { outcomes } from './patchbay-trial-outcomes'
 
 interface SelectionProps {
@@ -41,8 +42,9 @@ function TrialResult({ checked, groups }: {
   return html`
     <section className="pb-plan-trial" aria-label="가상 사건 결과">
       <strong>${shortJackLabel(sample.from, groups)} · 시험 결과</strong>
-      ${(sample.actor || sample.goalId) && html`
-        <p>${[sample.actor && 'Keeper ' + sample.actor, sample.goalId && 'Goal ' + sample.goalId].filter(Boolean).join(' · ')}</p>
+      ${(sample.actor || sample.producer || sample.goalId) && html`
+        <p>${[sample.actor && 'Keeper ' + sample.actor, sample.producer && '작업한 Keeper ' + sample.producer,
+          sample.goalId && 'Goal ' + sample.goalId].filter(Boolean).join(' · ')}</p>
       `}
       ${sample.effects.length === 0 ? html`<p>이 조건에서 전달될 연결이 없습니다.</p>` : html`
         <ul>
@@ -69,7 +71,7 @@ export function PlanSelection(props: SelectionProps) {
   const { plan, keepers, goals, groups, problem } = props
   const [selected, select] = useState(() => new Set(plan.sources.keys()))
   const [from, pick] = useState('')
-  const [actor, setActor] = useState('')
+  const [keeper, setKeeper] = useState('')
   const [goal, setGoal] = useState('')
   const [step, move] = useState<Step>({ page: 'choose' })
   const checked = step.page === 'result' ? step.checked : null
@@ -93,11 +95,10 @@ export function PlanSelection(props: SelectionProps) {
   const direct = new Set<string>(step.page === 'trial' ? step.selection.patch.cables.map(c => c.fromJack) : [])
   const chosen = trial ? plan.examples.find(choice => choice.from === from) : undefined
   const context = chosen?.context
-  const owner = parseOutJack(from)?.owner
-  const workspaceVerdict = owner?.kind === 'domain' && owner.source === 'verifier'
+  const { owner, workspaceVerdict, note, sampleFor } = trialInput(from)
   const worker = context === 'work' ? owner : null
   const fixed = worker?.kind === 'keeper' ? worker.name : null
-  const performer = fixed ?? actor
+  const performer = fixed ?? keeper
   const requiredActor = context === 'check' || context === 'member' || context === 'work'
   const complete = !trial || (!!chosen && (performer ? keepers.includes(performer) : !requiredActor)
     && (goal ? goals.some(g => g.id === goal) : context !== 'goal'))
@@ -136,7 +137,7 @@ export function PlanSelection(props: SelectionProps) {
   const check = () => {
     if (locked || !selected.size || !complete || step.page === 'result') return
     const selection = (step.page === 'trial' ? step.selection : selectedDraft(plan, selected)).patch
-    const sample: PlanSample | null = chosen ? { from: chosen.from, actor: performer || null, goalId: goal || null } : null
+    const sample = chosen ? sampleFor(performer, goal) : null
     report(null)
     const fail = (cause: ApiError | string) => {
       if (typeof cause === 'string') report(cause)
@@ -197,7 +198,7 @@ export function PlanSelection(props: SelectionProps) {
         <section className="pb-plan-trial" aria-label="가상 사건">
           <label>시험할 사건
             <select disabled=${locked} value=${from} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
-              report(null); pick(e.currentTarget.value); setActor(''); setGoal('')
+              report(null); pick(e.currentTarget.value); setKeeper(''); setGoal('')
             }}>
               <option value="">사건을 선택하세요</option>
               ${plan.examples.map(example => html`<option key=${example.from} value=${example.from}>
@@ -209,9 +210,9 @@ export function PlanSelection(props: SelectionProps) {
             <div className="pb-plan-trial-fields">
               ${fixed ? html`<p>작업한 Keeper · ${fixed}</p>` : (context === 'task' || requiredActor) && html`
                 <label>${context === 'check' ? '검사를 시작한 Keeper' : context === 'member' ? '사건을 보낸 그룹 멤버'
-                  : context === 'work' ? '작업한 Keeper' : workspaceVerdict ? '판정한 Keeper' : '행위자'}
-                  <select disabled=${locked} value=${actor}
-                    onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setActor(e.currentTarget.value) }}>
+                  : context === 'work' || workspaceVerdict ? '작업한 Keeper' : '행위자'}
+                  <select disabled=${locked} value=${keeper}
+                    onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setKeeper(e.currentTarget.value) }}>
                     <option value="">${requiredActor ? 'Keeper 선택' : 'Keeper 지정 안 함'}</option>
                     ${keepers.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
                   </select>
@@ -228,12 +229,12 @@ export function PlanSelection(props: SelectionProps) {
               `}
             </div>
           `}
-          ${workspaceVerdict && html`<p className="pb-plan-note">작업한 Keeper를 지정하지 않은 예시입니다. 개인이나 그룹의 작업에 연결된 판정 출력은 제외됩니다.</p>`}
+          ${note && html`<p className="pb-plan-note">${note}</p>`}
           ${chosen && !direct.has(chosen.from) && html`
             <p className="pb-plan-note">이 출력의 직접 연결은 뺐습니다. 같은 사건을 받는 다른 연결도 확인합니다.</p>
           `}
         </section>
-        <p className="pb-plan-note">이 초안만 켠 상태에서 담당자와 전달 기록이 없는 새 사건 한 건을 시험합니다.</p>
+        <p className="pb-plan-note">이 초안만 켠 상태에서 전달 기록이 없는 새 사건 한 건을 시험합니다.</p>
         <details className="pb-plan-missing">
           <summary>선택한 변경 보기</summary>
           <${ConnectionChanges} before=${plan.base} ...${step.selection} groups=${groups} />

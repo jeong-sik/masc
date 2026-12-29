@@ -222,6 +222,32 @@ describe('planning a patch', () => {
       expect(props.apply).not.toHaveBeenCalled()
     })
 
+  it('sends a workspace verdict producer without making that Keeper the reviewer', async () => {
+    const from = outJack('domain:verifier', 'verdict_approved')
+    const patch = { ...saved, cables: [{ ...cable, fromJack: from }] }
+    const edit: Proposal = { ...proposal, toml: renderPatchToml(patch), examples: [{ from, context: 'task' }] }
+    const props = inputs(async () => ok(edit))
+    const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
+      ...edit, sample: request.sample && { ...request.sample, effects: [{ kind: 'wake' as const, cables: [cable.id] }] },
+    }))
+    const view = render(h(PatchPlanAction, {
+      ...props, planner: { ...props.planner, review }, view: async () => ok({ kind: 'viewed' as const, patch }),
+    }))
+    await begin(view)
+    const click = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
+    click(/계획 대조/)
+    click('사건 시험')
+    fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: from } })
+    fireEvent.change(view.getByLabelText('작업한 Keeper'), { target: { value: 'review' } })
+    await act(async () => { click('시험하기') })
+    expect(review.mock.calls[0]?.[1].sample).toEqual({ from, actor: null, producer: 'review', goalId: null })
+    expect(view.getByRole('region', { name: '가상 사건 결과' })).toBeTruthy()
+    click('다른 사건')
+    fireEvent.change(view.getByLabelText('작업한 Keeper'), { target: { value: '' } })
+    await act(async () => { click('시험하기') })
+    expect(review.mock.calls[1]?.[1].sample).toEqual({ from, actor: null, goalId: null })
+  })
+
   it('keeps conditions when repeating a trial but never sends them in a plain check', async () => {
     const props = inputs()
     const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({

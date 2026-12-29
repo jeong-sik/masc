@@ -46,7 +46,7 @@ export interface PlanExample {
 export interface PlanSample {
   readonly from: string
   readonly actor: string | null
-  /** On workspace verdicts this person's work was judged by the actor. */
+  /** The optional submitter of work on a workspace verdict. Its actor stays null. */
   readonly producer?: string
   readonly goalId: string | null
 }

@@ -3,7 +3,7 @@ rfc: "amendment-librarian-multi-category-facets-and-temporal-scope"
 title: "RFC #53148 개정 제안 — 교차 카테고리 Merge 의 다중 facets 와 wall-clock 만료 없는 인과적 temporal_scope"
 status: Draft (Deferred atop L6)
 created: 2026-11-19
-updated: 2026-11-19
+updated: 2026-12-29
 author: worker-d
 supersedes: []
 superseded_by: null
@@ -49,18 +49,25 @@ related: []
 
 현재 L6 (`main`) 의 `Librarian_answer.new_fact` 와 `Keeper_memory_os_types.fact` 에는 `category` 가 **단일 필드**로만 존재하므로, 교차 카테고리 병합 후에는 검색/회수 계층에서 보조 카테고리 색인(`preference` 등)이 문장 텍스트 안에만 남고 타입 필드로는 사라진다. 또한 기억 자체가 `Standing` 인지 `Bounded` 인지 구조화된 표시가 없어, 프롬프트 지침에만 의존해야 한다. 아래 두 개정안은 L6 위에 이 두 구조를 타입으로 추가한다.
 
-### 1.3 문헌·운영 실측 근거 (`librarian.ask.md` 설계 규칙의 실증 출처)
+### 1.3 문헌에서 확인한 위험과 현재 적용 범위
 
-`config/prompts/librarian.ask.md` 의 각 규칙은 다음 측정치에 직접 대응한다:
+`config/prompts/librarian.ask.md`는 모델에게 아래 기준으로 제안하도록 요청한다.
+호스트가 참조와 구조를 검사해도, 발언이 독립된 증거인지 또는 시제가
+보존됐는지까지 판정하지는 않는다. 이 RFC의 일반 기억 `facets`와
+`temporal_scope`는 여전히 제안이다. World Memory의 색인용 `facets`와 구분한다.
 
-| 출처 / 이슈 | 측정 결과 | `librarian.ask.md` 반영 규칙 |
+| 출처 | 확인한 범위 | MASC에서 확인할 동작 |
 |---|---|---|
-| **`Mem0 #4573`** (`mem0ai/mem0#4573`, `Claude Code #70525`) | 운영 감사 **10,134건 중 97.8%** 쓰레기(`"User prefers Vim"` 808개) — 회수 기억이 에이전트 출력에 실려 새 관측으로 재추출됨 | **`seen` 자기 말 되풀이 제외**: Keeper 가 기존 Memory 나 `working_state` 를 자기 발언에서 되풀이한 것은 `seen`·`add` 근거에서 배제하고 외부 사용자·자극·도구·Board 확인만 인정 |
-| **MASC 운영/`2026-11-16 §0`** | 글 재작성 pointing 시 **18/27건**이 1~19자 차이; 운영 Memory **3,584개 모두 `last_seen == first_seen`** | **`seen` 전용 ref 지목**: 문장 재복사(`add`) 대신 `{"op":"seen","ref":"m5","from":["u1"]}` 로 `last_seen`·`sources` 만 갱신 |
-| **`arXiv 2609.36457`** | 병합 시 진행형(progressive aspect)이 단순 현재로 납작해짐 (**381쌍 중 210쌍**, 반대 0쌍) | **`merge` 시제·진행형 보존**: 진행 중인 상태를 무시간 일반 현재로 깎지 않음 |
-| **`arXiv 2608.11775`** | 일반 요약은 시간 표현을 **3.05%** 만 보존 | **상대 날짜 절대화 + 숫자/날짜/한정어 분리**: RFC `§5.5` 닫힌 시각(「지금」= 마지막 단위 닫힌 시각) 기준 절대 날짜화, 숫자·날짜·한정어 상이 시 `merge` 금지 |
-| **`Graphiti #1728`** (`getzep/graphiti#1728`) | 그래프 전체 모순 탐색 시 fact **41%** 에 `invalid_at` 부여(수동 확인 **4건 중 3건**이 곁다리); 코드 주석 `"soft deadlines are not invalid_at"` | **표적 모순 해소 + `no_wall_clock_death`**: 직접 상충하는 같은 대상만 `revise`, 곁다리 fact 보존; soft deadline/쓸 날 경과만으로 자동 `drop` 금지 |
-| **`code-reviewer` (`0/925`) / 다른 Keeper 하나 (`0/551`) + `arXiv 2608.22752`** | Keeper 프롬프트에 Memory 본문 미주입·검색 0회(`code-reviewer` 72h 925턴 0회, 다른 Keeper 551턴 0회); compaction 후 규칙 잔존 **1회 53% → 5회 10%** (**47%–90% 소실**) | **`working_state` 다리 + 제약 이중 보존**: `working_state` 에 `mN` 번호 대신 실제 `claim` 전문 전달, 유효 제약은 `working_state` 와 Memory fact 양쪽에 함께 유지 |
+| [Mem0 #4573](https://github.com/mem0ai/mem0/issues/4573) | 한 운영자가 10,134건 중 97.8%를 쓸모없다고 분류했다. [Claude Code #70525](https://github.com/anthropics/claude-code/issues/70525)는 도구 출력에 대한 해석이 자동 기억으로 강화됐다는 별개 사례다. | Keeper가 자기 기억을 인용한 것만으로 `add`나 `seen`을 제안하지 않도록 한다. 외부 근거를 확인한다. |
+| 이 RFC 작성 당시의 MASC 관측 | 27건 중 18건의 문장이 1~19자 달랐고, 한 시점의 3,584건 모두 `last_seen == first_seen`이었다는 기록이다. 원자료로 재검증하지 않았다. | 같은 관측은 `seen`으로 기존 참조를 가리킨다. 글자 수로 동일성을 결정하지 않는다. |
+| [Memory Consolidation Flattens the Temporal Shape of User Facts](https://arxiv.org/abs/2609.36457) | 원문의 대조 381쌍 중 210쌍에서 진행형만 일반 현재로 바뀌었고 역방향은 0쌍이었다. 읽는 모델에 따라 후속 해석은 달랐다. | `merge`할 때 진행 중인 상태와 지속적인 선호를 구분한다. |
+| [The Sleeping Agent](https://arxiv.org/abs/2608.11775) | LoCoMo의 해당 요약 실험에서 시간 표현 보존율은 3.05%였고 지시문을 바꾸자 62.39%가 됐다. | 단위의 닫힌 시각을 기준으로 상대 날짜를 풀고, 서로 다른 날짜와 한정어를 유지한다. MASC에서도 같은 효과가 나는지는 따로 재야 한다. |
+| [Graphiti #1728](https://github.com/getzep/graphiti/issues/1728) | 한 그래프의 약 3,950건 중 1,616건에 `invalid_at`이 있었다. 수동으로 살핀 4건 중 3건은 관련 없는 변경이었다. 전체 오판율은 알 수 없다. | 같은 대상에 직접 상충하는 주장을 `revise`한다. 기한이 지났다는 이유만으로 지우지 않는다. |
+| [The Compaction Cliff](https://arxiv.org/abs/2608.22752) | Claude Code의 `/compact` 지시문과 Sonnet 4.6을 사용한 조건에서 안전 규칙 보존율은 압축 1회에 53%, 5회에 10%였다. | `working_state`와 현재 제약을 보존할 때의 근거다. 두 곳에 기록했을 때의 MASC 판단 개선량은 측정하지 않았다. |
+
+당시 두 Keeper에서 기록한 검색 0/925턴과 0/551턴은 과거 관찰이다.
+현재 일반 기억은 검색을 호출하지 않은 턴에도 들어갈 수 있다.
+[회상 경로와 전달 증거](../spec/12-memory-systems.md#recall-contract)를 따른다.
 
 ---
 

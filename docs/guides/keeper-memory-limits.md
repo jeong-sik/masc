@@ -64,16 +64,21 @@ counts are maintained by the single-writer Librarian store (`Librarian_writer` /
 
 ## Facts a turn is given
 
-`[memory_os] digest_max_bytes` in runtime.toml is the most bytes of its own
-facts a Keeper turn is given. The default, 32,768 bytes (32 KiB), is in the
-runtime.toml the build carries. A value that is not a positive integer is
-refused when the file loads. The fact seen last comes first. One line counts
-the facts left out, and `keeper_memory_search` finds them. A patch walk with
-`memory = "digest"` is given a block of the same bound.
+`[memory_os] digest_max_bytes` is a positive integer in runtime.toml.
+The default target is 32,768 bytes (32 KiB) for the ordinary digest.
+It includes the header, whole facts with IDs and the omission count.
+Very small values rise to fit the header and overflow reserve. The last
+observation comes first. Search can find omitted facts. A patch walk with
+`memory = "digest"` uses this target for XML-escaped claims without IDs.
+The surrounding instructions, source notices, Librarian working context,
+World discovery and tool definitions are separate.
 
-A larger value saves searches and makes every request of the Keeper longer.
-runtime.toml holds the counts behind the default. A runtime with a small context
-window pays more for the same block: 32 KiB is about 12,000 tokens.
+A larger digest can include more candidates before search. The historical
+[budget comparison](../rfc/RFC-keeper-memory-lifecycle-keeps-only-paths-that-do-work.md#52-턴마다-붙는-digest-목록)
+measured coverage. It did not measure avoided searches or better decisions.
+Resuming an existing client session may send only changed rows. Check the
+actual request and model tokenizer before estimating cost. Report cache
+reads separately. See [the recall contract](../spec/12-memory-systems.md#recall-contract).
 
 ## Explicit memory writes
 

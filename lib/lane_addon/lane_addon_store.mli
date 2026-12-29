@@ -124,6 +124,9 @@ val tool_request_bodies_directory : string
     records name by digest. *)
 val binding_path : string -> string
 (** One instance's binding record, relative to {!root}. *)
+val binding_file_id : path:string -> Yojson.Safe.t -> (string, string) result
+(** The one nonblank instance id matching this filename. Check it before
+    attributing a damaged record or accepting a detached history. No I/O. *)
 val observation_dir : string -> string
 (** One instance's observation directory, relative to {!root}. *)
 type instance_folder = Observation_folder of string | Action_folder of string

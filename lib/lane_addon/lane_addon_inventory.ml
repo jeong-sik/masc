@@ -80,17 +80,13 @@ let without_live ~held reading =
    [recovering] names the instances this process is still cleaning up; it only
    changes the projected phase, never whether a record is read, so it is asked
    of the decoded record and not of the decoder. *)
-let retained_inventory_instance path json
+let retained_inventory_instance json
   : (recovering:(string -> bool) -> inventory_instance, Lane_addon_retained_binding.retained_fault_reason) result =
   let invalid result = Result.map_error (fun detail -> Lane_addon_retained_binding.Record_invalid detail) result in
   let* () = invalid (unique_json json) in
   let* _, _, fields = invalid (Lane_addon_store.binding_sequence json) in
   let* _visibility = Lane_addon_retained_binding.read_authority fields in
   let* instance_id = invalid (Lane_addon_json.text fields "instance_id") in
-  let* () = match path with
-    | None -> Ok () (* In-process cleanup owns this already-admitted record. *)
-    | Some path when Filename.basename path = Agent_core_sha256.hex instance_id ^ ".json" -> Ok ()
-    | Some _ -> invalid (Error "binding filename does not match its instance identity") in
   let* incarnation = invalid (Lane_addon_json.text fields "incarnation") in
   let* () = if incarnation=instance_id then Ok ()
     else invalid (Error "retained incarnation does not match its instance identity") in
@@ -122,11 +118,30 @@ let retained_inventory_instance path json
           Lifecycle.Failed (Lifecycle.failed Lifecycle.Previous_process) in
     {instance_id;incarnation;run_id;package_id;title;package_revision;ui_category;
       configuration;presence=Retained;phase=Lifecycle.project state})
+let decode_record ~path json =
+  Result.map_error (fun reason ->
+    let owner, terminal = match json with
+      | `Assoc fields ->
+          let owner = Lane_addon_retained_binding.owner_of_fields fields in
+          owner, Lane_addon_retained_binding.owner_is_terminal owner fields
+      | _ -> Lane_addon_retained_binding.Owner_unreadable, false in
+    { issue_path = path; issue_owner = owner; issue_terminal = terminal; issue_reason = reason })
+    (retained_inventory_instance json)
+
+(* A file with a conflicting name cannot borrow either the exemption for
+   detached history or the in-process recovery of the instance it names. *)
+let decode_file ~path json =
+  match Lane_addon_store.binding_file_id ~path json with
+  | Ok id -> Some id, decode_record ~path json
+  | Error detail ->
+      None, Error { issue_path = path; issue_owner = Lane_addon_retained_binding.Owner_unreadable;
+        issue_terminal = false; issue_reason = Lane_addon_retained_binding.Record_invalid detail }
+
 let check_inventory_record ~path json =
-  match retained_inventory_instance (Some path) json, json with
-  | Ok _, _ -> Ok ()
-  | Error _, `Assoc fields when Lane_addon_retained_binding.owner_is_terminal (Lane_addon_retained_binding.owner_of_fields fields) fields -> Ok ()
-  | Error reason, _ -> Error (Lane_addon_retained_binding.retained_fault_message reason)
+  match snd (decode_file ~path json) with
+  | Ok _ -> Ok ()
+  | Error issue when issue.issue_terminal -> Ok ()
+  | Error issue -> Error (Lane_addon_retained_binding.retained_fault_message issue.issue_reason)
 let live_instance (e : Lane_addon_instance.entry) =
   { instance_id=e.Lane_addon_instance.instance_id; incarnation=e.Lane_addon_instance.instance_id; run_id=e.Lane_addon_instance.run_id;
     package_id=e.Lane_addon_instance.package.id; title=e.Lane_addon_instance.package.title; package_revision=e.Lane_addon_instance.package.revision;
@@ -167,21 +182,11 @@ let asked_jobs ~config = from_declarations ~config asked_in
    ([Lane_addon_application.observe]). What this process holds, its live
    workers and its cleanups, is then laid over the rest on the owner domain. *)
 let inventory_at_root ~root =
-  let decode path json =
-    Result.map_error (fun reason ->
-      let owner, terminal = match json with
-        | `Assoc fields -> let owner = Lane_addon_retained_binding.owner_of_fields fields in owner, Lane_addon_retained_binding.owner_is_terminal owner fields
-        | _ -> Lane_addon_retained_binding.Owner_unreadable, false in
-      { issue_path = Option.value ~default:root path; issue_owner = owner;
-        issue_terminal = terminal; issue_reason = reason })
-      (retained_inventory_instance path json) in
   let stored, decoded = Lane_addon_instance.offload (fun () ->
     let stored = Lane_addon_store.binding_inventory ~root in
     stored, List.filter_map (fun (path,json) ->
-      let named = match json with
-        | `Assoc fields -> Result.to_option (Lane_addon_json.text fields "instance_id")
-        | _ -> None in
-      match decode (Some path) json with
+      let named, record = decode_file ~path json in
+      match record with
       | Ok instance when (instance ~recovering:(Fun.const false)).phase = Detached -> None
       | (Ok _ | Error _) as record -> Some (named, record)) stored.records) in
   let manager = Hashtbl.find_opt Lane_addon_instance.managers root in
@@ -192,7 +197,7 @@ let inventory_at_root ~root =
   let recovering instance_id = Option.exists (fun m -> Hashtbl.mem m.Lane_addon_instance.recovering instance_id) manager in
   let pending = match manager with
     | None -> []
-    | Some m -> List.map (decode None) (recovery_bindings m) in
+    | Some m -> List.map (decode_record ~path:root) (recovery_bindings m) in
   let stored_issues = List.map (fun (path, detail) ->
     { issue_path = path; issue_owner = Lane_addon_retained_binding.Owner_unreadable; issue_terminal = false;
       issue_reason = Lane_addon_retained_binding.Store_unreadable detail }) stored.issues in

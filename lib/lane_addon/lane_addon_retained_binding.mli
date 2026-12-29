@@ -18,12 +18,18 @@ val authorize_retained_read
 
 type configuration_owner = { id : string; source_path : string; revision : string }
 
+val subscription_identity :
+  Yojson.Safe.t -> (string * (string * string) option, string) result
+(** Instance and optional subscription address (run id, installation id).
+    A manual binding has no declaration. A malformed address cannot exclude
+    the presence of a second producer, even in an older record. *)
+
 val check_retained_binding : Yojson.Safe.t -> (unit, string) result
 (** The reading configuration application, Inspect, Slice and restart recovery
     make of one retained binding record, judged as configuration application
-    judges a fault. A record that names its declaration and is detached is [Ok] even
-    when it does not parse: no declaration waits on it and its fields stay
-    evidence. A per-instance read of that one instance (Inspect by id, Observe,
+    judges a fault. A detached record with an unambiguous instance and
+    subscription address can keep older metadata as evidence without holding
+    its declaration. A per-instance read of that one instance (Inspect by id, Observe,
     Detach, the evidence freeze) still refuses it. Reads and writes nothing. *)
 
 type retained_fault_reason =

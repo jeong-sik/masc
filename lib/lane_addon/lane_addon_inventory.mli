@@ -30,9 +30,9 @@ type inventory_instance = {
 }
 
 val check_inventory_record : path:string -> Yojson.Safe.t -> (unit, string) result
-(** The record decoder the operator's Inspect applies to the retained binding file at
-    [path], including its filename identity, with the same exemption for a
-    detached record that names its declaration. Reads and writes nothing. *)
+(** The record decoder the operator's Inspect applies at [path]. Even a
+    detached record that names its declaration must identify its file
+    before it qualifies for the history exemption. Reads and writes nothing. *)
 
 val live_instances : config:Workspace.config -> inventory_instance list
 (** The instances this process holds, by instance id. Reads memory only: no

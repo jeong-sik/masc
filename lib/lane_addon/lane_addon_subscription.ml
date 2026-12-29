@@ -309,33 +309,14 @@ module Producers = struct
     installations = Hashtbl.create 16;
     unavailable = Hashtbl.create 0;
   }
-  let unattributed = "a retained binding could not be attributed to one installation"
-
-  (* A manual worker has no subscription address. A malformed declaration
-     could be a second producer, so never drop it as though it were manual.
-     Only identity fields need to be unique to locate a damaged record. *)
-  let identify value =
-    let* fields = object_ value in
-    let identity = List.filter (function
-      | ("instance_id" | "run_id" | "configuration"), _ -> true
-      | _ -> false) fields in
-    let* () = Lane_addon_json.unique identity in
-    let* instance = Lane_addon_json.text identity "instance_id" in
-    match List.assoc_opt "configuration" identity with
-    | None | Some `Null -> Ok (instance, None)
-    | Some owner ->
-        let* run = Lane_addon_json.text identity "run_id" in
-        let* owner = object_ owner in
-        let ids = List.filter (fun (key, _) -> String.equal key "id") owner in
-        let* () = Lane_addon_json.unique ids in
-        let* id = Lane_addon_json.text ids "id" in
-        Ok (instance, Some (run, id))
+  let unattributed =
+    "A retained binding could not be attributed to one installation. Ask the operator to check configuration.issues in masc_lane_inspect."
 
   let load store =
     let* reading = Store.read_bindings store in
     let index = empty () in
     let* () = Masc_result_list.iter (fun value ->
-      let* instance, address = identify value |> Result.map_error (fun _ -> unattributed) in
+      let* instance, address = Lane_addon_retained_binding.subscription_identity value |> Result.map_error (fun _ -> unattributed) in
       Hashtbl.add index.instances instance value;
       Option.iter (fun key -> Hashtbl.add index.installations key instance) address;
       Ok ()) reading.readable in
@@ -344,7 +325,7 @@ module Producers = struct
          must also be identifiable before we can isolate a bad sequence. *)
       let located =
         let* value = Option.to_result ~none:issue.detail issue.contents in
-        let* id, address = identify value in
+        let* id, address = Lane_addon_retained_binding.subscription_identity value in
         let* key = Option.to_result ~none:issue.detail address in
         Ok (key, id, value) in
       match located with

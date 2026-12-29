@@ -793,8 +793,9 @@ type system_one =
   ; routes : (system_one_job * system_one_route) list
   ; board_attention : bool
   ; board_attention_confidence_floor : float
-      (** Below this confidence the [board_attention_exact] lane judges the
-          candidate. An uncertain answer always needs the full judgment. *)
+      (** Below this server confidence, [board_attention_exact] judges the
+          candidate. Uncertainty and positive decisions on unaddressed
+          comments always require a full judgment. *)
   ; context_review : bool
   ; skill_applicability : bool
   ; workspace_memory_selection_enabled : bool

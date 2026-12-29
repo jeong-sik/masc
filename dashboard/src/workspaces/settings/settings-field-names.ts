@@ -108,7 +108,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'system_one.order': ['기본 판정 모델 순서', '모델 화면에 등록한 순서의 이름입니다. 그 순서에 포함된 계정과 모델만 씁니다. 기본 판정 서버 목록과 함께 설정할 수 없습니다.'],
   'system_one.destinations': ['기본 판정 서버', '주소, 모델, 키를 읽을 환경변수 이름을 적습니다. 기본 판정 모델 순서와 함께 설정할 수 없습니다.'],
   'system_one.board_attention': ['새 글을 볼 Keeper 고르기', '새 글이나 댓글과 Keeper의 관심사가 관련 있는지 묻습니다. 끄면 보드 판정 모델이 직접 고릅니다.'],
-  'system_one.board_attention_confidence_floor': ['답을 그대로 쓸 최소 신뢰도', '0부터 1까지입니다. 판정 서버의 신뢰도가 낮거나 판단을 보류하면 정밀 판정 모델이 다시 검토합니다. 일반 모델 순서는 신뢰도를 쓰지 않습니다.'],
+  'system_one.board_attention_confidence_floor': ['답을 그대로 쓸 최소 신뢰도', '0부터 1까지입니다. 판정 서버의 신뢰도가 낮거나 판단을 보류하면 정밀 판정 모델이 다시 검토합니다. 일반 모델 순서는 신뢰도를 쓰지 않습니다. 담당자가 정해지지 않은 댓글을 관련 있다고 고르면 항상 정밀 판정을 거칩니다.'],
   'system_one.context_review': ['하던 일 메모가 처음 부탁과 맞는지 묻기', '받은 부탁과 하던 일 메모를 선택한 모델이나 판정 서버에 보냅니다.'],
   'system_one.skill_applicability': ['스킬이 지금 일에 맞는지 묻기', 'Keeper가 읽은 스킬과 그 턴의 대화, 앞서 부른 도구의 입력을 보냅니다. 시크릿은 가립니다.'],
   'system_one.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 보냅니다.'],

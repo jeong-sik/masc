@@ -1069,7 +1069,9 @@ the review is skipped. If a target has already refused the review, withdrawing
 the reserve keeps the failure and the proposed summary stays on hold.
 
 **Full Board review.** `[runtime.exact_output_lanes.board_attention_exact]`
-sets the review steps independently. An uncertain choice, an unavailable
+sets the review steps independently. When a comment has no addressee,
+a positive first decision always needs a full judgment before delivery.
+This applies to model orders and decision servers. An uncertain choice, an unavailable
 first judgment or a server confidence below `board_attention_confidence_floor`
 (default `0.3`) sends the item for full judgment. A model order supplies no
 probability, so its explicit decision needs no confidence threshold. The

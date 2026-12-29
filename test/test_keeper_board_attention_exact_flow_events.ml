@@ -334,18 +334,19 @@ let discovery_comment name =
   ; candidate_id = Candidate.candidate_id_of_signal ~keeper_name:c.keeper_name signal }
 ;;
 
+let unrelated_comment_output ~candidate_id =
+  `Assoc ["verdicts", `List [`Assoc
+    [ "candidate_id", `String candidate_id
+    ; "decision", `String "not_relevant"
+    ; "rationale", `String "Another team is checking its own runtime." ]]]
+;;
+
 let test_comment_requires_a_confirmed_positive () =
-  let answer ~candidate_id =
-    `Assoc ["verdicts", `List [`Assoc
-      [ "candidate_id", `String candidate_id
-      ; "decision", `String "not_relevant"
-      ; "rationale", `String "Another team is checking its own runtime." ]]]
-  in
   let reviewed =
     execute_behind_jev ~name:"board-comment-review" ~make_candidate:discovery_comment
       ~jev_choice:"relevant" ~jev_confidence:0.35
       ~jev_probabilities:["relevant", 0.57; "not_relevant", 0.41; "uncertain", 0.02]
-      ~answer ()
+      ~answer:unrelated_comment_output ()
   in
   check_terminal_jev "discovery" ~answer:"comment_review" ~rejudged:(Some "not_relevant") reviewed;
   check_terminal_provenance "discovery" reviewed (expected_jev_provenance reviewed);
@@ -1338,9 +1339,11 @@ let test_model_order_decides_without_a_decision_server () =
   let reserve = Fixture.start_server ~sw ~net ~clock
       (Fixture.Reply_with (fun _ _ -> `OK, !response)) in
   let full_candidate = candidate "order-needs-review" in
+  let comment = discovery_comment "order-comment-review" in
   let full = Fixture.start_server ~sw ~net ~clock
-      (Fixture.Reply (Fixture.openai_response
-        (judgment_output ~candidate_id:full_candidate.candidate_id))) in
+      (Fixture.Replies
+         [ Fixture.openai_response (judgment_output ~candidate_id:full_candidate.candidate_id)
+         ; Fixture.openai_response (unrelated_comment_output ~candidate_id:comment.candidate_id) ]) in
   let config_path = Filename.concat base_path "runtime.toml" in
   let account name endpoint = Printf.sprintf {|
 [providers.%s]
@@ -1435,6 +1438,17 @@ context_review = "review"
    | Some (Ok [ visit ]) ->
      Alcotest.(check string) "only the full judgment ran on the Board lane" full_id visit.slot_id
    | _ -> Alcotest.fail "the Board lane mixed first decisions into its own observations");
+  response := respond "relevant";
+  let since_comment = last_log_seq () in
+  let confirmed = execute comment in
+  (match confirmed.source, confirmed.verdict.decision with
+   | Candidate.Exact_attempt _, Judgment.Not_relevant ->
+     Alcotest.(check int) "a positive discovery comment went to full review" 2 (Fixture.post_count full)
+   | _ -> Alcotest.fail "the first model alone would have woken a reader for an unrelated comment");
+  (match terminal_jev_entries ~since_seq:since_comment ~candidate_id:comment.candidate_id with
+   | [ entry ] when json_string_field "answer" entry = Some "comment_review"
+                    && json_field "confidence" entry = Some `Null -> ()
+   | _ -> Alcotest.fail "the order's comment review lost its reason or invented confidence");
   let destinations =
     match System_one_config.for_keeper (System_one_config.current ()) Board_attention
             ~keeper_id:item.keeper_name with

@@ -565,23 +565,24 @@ let read_current ~base_path =
     | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
       Error (ledger_path ^ ": not a regular file")
 
-let observe_world_memory ~base_path =
+let observe_world_memory ~reads_keeper ~base_path =
   match io (fun () -> require_base ~base_path) with
   | Error detail -> Unavailable detail
   | Ok () ->
-    (* Read both counts, the digest and the briefing text in the same BEGIN
-       DEFERRED transaction. *)
+    (* A committed digest covers the entire workspace and can precede the
+       latest write. The read tool renders the reader's snapshot on demand. *)
     (match World_memory_snapshot.read ~base_path () with
      | Ok snapshot ->
-       let facts =
-         World_memory_snapshot.shared_facts ~reads_keeper:(Fun.const true) snapshot.facts
+       let visible =
+         World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
        in
+       let facts = visible.visible_facts in
        let claim_count = List.length facts in
        let conflict_count =
          List.length (World_memory_view.contradictions ~facts snapshot.edges)
        in
        let ledger_sha256, briefing =
-         match snapshot.digest with
+         match World_memory_digest.of_visible visible with
          | Some d -> d.digest_sha256, Some d.rendered
          | None -> Agent_core_sha256.hex "world_memory_empty", None
        in
@@ -595,11 +596,12 @@ let observe_world_memory ~base_path =
      | Error err -> Unavailable (World_memory_db.error_to_string err))
 ;;
 
-let observe_curator ~base_path =
+let observe_curator_with ~project ~base_path =
   try
     match read_current ~base_path with
      | Error detail -> Unavailable detail
      | Ok ledger ->
+       let ledger = project ledger in
        let ledger_sha256 = sha256 ledger in
        Available { ledger_sha256; claim_count = List.length (claims ledger);
                    conflict_count = List.length (conflicts ledger);
@@ -613,6 +615,8 @@ let observe_curator ~base_path =
   | Unix.Unix_error (error, fn, arg) ->
     Unavailable (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message error))
 
+let observe_curator ~base_path = observe_curator_with ~project:Fun.id ~base_path
+
 type read_source = World_database | Curator_ledger
 
 let read_source ~base_path =
@@ -621,10 +625,10 @@ let read_source ~base_path =
   | Absent -> Ok Curator_ledger
   | Unreadable detail -> Error (World_memory_db.error_to_string (Db_unavailable detail))
 
-let observe ~base_path =
+let observe ~reads_keeper ~base_path =
   match read_source ~base_path with
-  | Ok World_database -> observe_world_memory ~base_path
-  | Ok Curator_ledger -> observe_curator ~base_path
+  | Ok World_database -> observe_world_memory ~reads_keeper ~base_path
+  | Ok Curator_ledger -> observe_curator_with ~project:(for_reader ~reads_keeper) ~base_path
   | Error detail -> Unavailable detail
 
 (* Reconciliation *)

@@ -19,7 +19,8 @@ let observe ?preview ?keeper_uid ~(config : Workspace.config) ~keeper_name () =
         Keeper_turn_preview.with_preparation_result ~writer:preview ~turn_ref
           ~phase:Keeper_turn_preview.Workspace_memory_preparation (fun () ->
             let observed = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              Workspace_memory_ledger.observe ~base_path:config.base_path) in
+              Workspace_memory_ledger.observe ~base_path:config.base_path
+                ~reads_keeper:(Keeper_access.reads_in_turn_of keeper_name)) in
             match observed with
             | Workspace_memory_ledger.Unavailable _ -> Error observed
             | Missing | Available _ -> Ok observed)
@@ -60,7 +61,7 @@ let observe ?preview ?keeper_uid ~(config : Workspace.config) ~keeper_name () =
        | Workspace_memory_ledger.Unavailable detail ->
          Log.Keeper.warn "workspace memory discovery unavailable keeper=%s: %s" keeper_name detail
        | Missing | Available _ -> ());
-      Keeper_workspace_memory_observation_metrics.record workspace_memory;
+      Keeper_workspace_memory_observation_metrics.record ~keeper_name workspace_memory;
       (match wiki_contents with
        | Keeper_wiki_contents.Unlisted detail ->
          Log.Keeper.warn "wiki listing unavailable keeper=%s: %s" keeper_name detail

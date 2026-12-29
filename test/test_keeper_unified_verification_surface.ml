@@ -1707,7 +1707,7 @@ let test_workspace_memory_discovery_is_ephemeral () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
   let require = function Ok value -> value | Error detail -> fail detail in
   Masc.Workspace_memory_ledger.save ~base_path Masc.Workspace_memory_ledger.empty |> require;
-  let workspace_memory = Masc.Workspace_memory_ledger.observe ~base_path in
+  let workspace_memory = Masc.Workspace_memory_ledger.observe ~reads_keeper:(Fun.const true) ~base_path in
   let ledger_sha256 = match workspace_memory with
     | Masc.Workspace_memory_ledger.Available row -> row.ledger_sha256
     | _ -> fail "saved ledger is unavailable" in

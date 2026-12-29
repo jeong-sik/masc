@@ -91,8 +91,9 @@ let readable_ids ~reads_keeper db =
   in
   let* facts = World_memory_rows.facts ~include_inactive:false db in
   let+ entries = World_memory_rows.index db in
-  let facts = World_memory_snapshot.shared_facts ~reads_keeper facts in
-  let entries = List.filter (index_entry_readable ~reads_keeper ~facts) entries in
+  let { World_memory_snapshot.visible_facts = facts; visible_entries = entries } =
+    World_memory_snapshot.visible ~reads_keeper ~facts ~entries
+  in
   let facts = ids (fun (fact : world_fact) -> fact.fact_id) facts
   and entries = ids (fun (entry : index_entry) -> entry.entry_id) entries in
   fun (hit : search_hit) ->

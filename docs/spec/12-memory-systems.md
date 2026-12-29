@@ -15,6 +15,7 @@ side derives memory from a model-authored state envelope.
 | agent core checkpoint/context | agent core | active transcript and restartable agent context |
 | Memory OS current snapshot | MASC | supported current claims from librarian updates and direct writes, minus exact retractions |
 | Shared Wiki (`.masc/wiki/`) | MASC | workspace-wide Markdown pages, revision log, and structural lint surface |
+| World Memory (`.masc/world_memory.db`) | MASC | shared claims, proposals, relations and indexed resources visible to the reader |
 | Workspace Memory Ledger (`.masc/workspace-memory/ledger.json`) | MASC | which Keepers' facts state one claim or conflict, as the curator classified them |
 | Tool/history logs | MASC | observable evidence and recall source |
 
@@ -329,6 +330,19 @@ If a new fact disagrees with a previously classified neighbour, the model
 can join a visible conflict or form one from selected sources. It cannot
 move an unselected neighbour out of its existing group. Separate claims
 may therefore retain a disagreement without a recorded conflict relation.
+
+Direct and autonomous turns use the same reader as
+`keeper_workspace_memory_read`. With a World database, discovery reports the
+visible active facts, contradictions between those facts and the availability
+of their briefing. The digest is computed from those facts and the visible
+index in one snapshot. A stored workspace-wide digest may cover different
+records or predate the last write. The two discovery gauges carry the
+observing `keeper` label. Briefing bytes measure what could be read.
+
+Only an absent database selects the Curator ledger. Its claims, conflict
+groups and classifications are filtered for this reader before hashing and
+counting. A blocked or unreadable database reports unavailable. A Curator
+conflict group and a World contradiction edge are separate records.
 
 The file uses strict atomic replacement and strict schema decoding. Malformed
 state is an error; a missing file reads as empty.

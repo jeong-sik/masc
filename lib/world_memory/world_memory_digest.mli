@@ -25,6 +25,9 @@ val within : bytes:int -> rest:string -> string list -> string list
 (** The first lines that fit, then one line that says how many are left out.
     [rest] names what the lines are. *)
 
+val of_visible : World_memory_snapshot.visible -> world_digest option
+(** Render the same visible rows that inventory and discovery counted. *)
+
 val for_reader
   :  reads_keeper:(string -> bool)
   -> World_memory_snapshot.t

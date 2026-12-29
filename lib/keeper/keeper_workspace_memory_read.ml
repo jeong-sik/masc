@@ -33,19 +33,18 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   in
   let with_snapshot project =
     match World_memory_snapshot.read ~base_path () with
-    | Ok snapshot -> ok_data (project snapshot)
+    | Ok snapshot ->
+      let visible =
+        World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
+      in
+      ok_data (project visible snapshot.edges)
     | Error e -> err_of e
-  in
-  let entries ~facts (snapshot : World_memory_snapshot.t) =
-    List.filter
-      (World_memory_types.index_entry_readable ~reads_keeper ~facts)
-      snapshot.entries
   in
   match selection with
   | Inventory ->
-    with_snapshot (fun (snapshot : World_memory_snapshot.t) ->
-      let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
-      let conflicts = World_memory_view.contradictions ~facts snapshot.edges in
+    with_snapshot (fun visible edges ->
+      let facts = visible.visible_facts in
+      let conflicts = World_memory_view.contradictions ~facts edges in
       let canonical_count =
         List.fold_left
           (fun n (f : World_memory_types.world_fact) -> if f.lifecycle = Canonical then n + 1 else n)
@@ -56,15 +55,15 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
         ; "fact_count", `Int (List.length facts)
         ; "canonical_count", `Int canonical_count
         ; "conflict_count", `Int (List.length conflicts)
-        ; "index_count", `Int (List.length (entries ~facts snapshot))
+        ; "index_count", `Int (List.length visible.visible_entries)
         ; ( "digest"
           , Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json
-              (World_memory_digest.for_reader ~reads_keeper snapshot) )
+              (World_memory_digest.of_visible visible) )
         ])
   | Index ->
-    with_snapshot (fun (snapshot : World_memory_snapshot.t) ->
-      let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
-      let conflicts = World_memory_view.contradictions ~facts snapshot.edges in
+    with_snapshot (fun visible edges ->
+      let facts = visible.visible_facts in
+      let conflicts = World_memory_view.contradictions ~facts edges in
       let endpoints (edge : World_memory_types.world_edge) =
         `Assoc
           [ "from_fact_id", `String edge.from_fact_id; "to_fact_id", `String edge.to_fact_id ]
@@ -75,12 +74,12 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
         ; "conflicts", `List (List.map endpoints conflicts)
         ; ( "index"
           , `List
-              (List.map World_memory_types.index_entry_to_json (entries ~facts snapshot)) )
+              (List.map World_memory_types.index_entry_to_json visible.visible_entries) )
         ])
   | Briefing ->
-    with_snapshot (fun (snapshot : World_memory_snapshot.t) ->
+    with_snapshot (fun visible _edges ->
       let status, briefing =
-        match World_memory_digest.for_reader ~reads_keeper snapshot with
+        match World_memory_digest.of_visible visible with
         | None -> "pending", `Null
         | Some digest -> "available", World_memory_types.world_digest_to_json digest
       in

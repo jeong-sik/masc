@@ -886,14 +886,14 @@ let test_direct_turn_discovers_published_workspace_memory () =
   let require = function Ok value -> value | Error detail -> fail detail in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Ledger.save ~base_path Ledger.empty |> require;
-    let ledger_sha256 = match Ledger.observe ~base_path with
+    let ledger_sha256 = match Ledger.observe ~reads_keeper:(Fun.const true) ~base_path with
       | Ledger.Available row -> row.ledger_sha256
       | _ -> fail "saved ledger is unavailable" in
     let render () = render_direct_context
       ~workspace_memory_access:(Some (direct_shared_reader ()))
       ~wiki_contents:Masc.Keeper_wiki_contents.Off
       ~lane_updates:(Ok (`List []))
-      ~workspace_memory:(Ledger.observe ~base_path)
+      ~workspace_memory:(Ledger.observe ~reads_keeper:(Fun.const true) ~base_path)
       ~current_task:Inputs.No_current_task
       ~approval_authority_text:"" ~recent_direct_conversation_text:"owner conversation"
       ~telemetry_feedback_text:"" ~turn_instructions_text:"" in
@@ -902,7 +902,7 @@ let test_direct_turn_discovers_published_workspace_memory () =
       (contains ~needle direct))
       [ledger_sha256; "keeper_workspace_memory_read"; "model_classified"; "not_performed";
        "owner conversation"];
-    let shared = Prompt.format_workspace_memory_observation ~access:(direct_shared_reader ()) (Ledger.observe ~base_path)
+    let shared = Prompt.format_workspace_memory_observation ~access:(direct_shared_reader ()) (Ledger.observe ~reads_keeper:(Fun.const true) ~base_path)
       |> Option.get in
     check bool "direct reply uses the same shared publication renderer" true
       (contains ~needle:shared direct);

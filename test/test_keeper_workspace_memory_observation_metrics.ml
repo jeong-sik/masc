@@ -16,29 +16,30 @@ let available ~claim_count briefing =
     ; briefing
     }
 
-(* Both gauges are workspace values, so each is one unlabeled series. *)
-let briefing_bytes () = Store.get_metric_value briefing_name ()
-let claims () = Store.get_metric_value claims_name ()
+let labels = [ "keeper", "reader" ]
+let briefing_bytes () = Store.get_metric_value briefing_name ~labels ()
+let claims () = Store.get_metric_value claims_name ~labels ()
 let bytes_of text = Some (Float.of_int (String.length text))
 
 let test_records_bytes_and_claims () =
   let text = "the claims the World digest lists" in
-  Observe_metrics.record (available ~claim_count:3 (Some text));
+  Observe_metrics.record ~keeper_name:"reader" (available ~claim_count:3 (Some text));
+  Observe_metrics.record ~keeper_name:"another" (available ~claim_count:1 (Some "other"));
   check (option (float 0.0)) "the briefing's bytes are recorded" (bytes_of text) (briefing_bytes ());
   check (option (float 0.0)) "claim count recorded alongside" (Some 3.0) (claims ())
 
 let test_unmeasured_briefing_keeps_last_size () =
   let text = "last body that was measured" in
-  Observe_metrics.record (available ~claim_count:2 (Some text));
-  Observe_metrics.record (available ~claim_count:7 None);
+  Observe_metrics.record ~keeper_name:"reader" (available ~claim_count:2 (Some text));
+  Observe_metrics.record ~keeper_name:"reader" (available ~claim_count:7 None);
   check (option (float 0.0)) "no briefing records no size" (bytes_of text) (briefing_bytes ());
   check (option (float 0.0)) "the claim count still follows the ledger" (Some 7.0) (claims ())
 
 let test_missing_ledger_records_nothing () =
   let text = "body before the ledger went away" in
-  Observe_metrics.record (available ~claim_count:5 (Some text));
-  Observe_metrics.record Ledger.Missing;
-  Observe_metrics.record (Ledger.Unavailable "ledger.json: denied");
+  Observe_metrics.record ~keeper_name:"reader" (available ~claim_count:5 (Some text));
+  Observe_metrics.record ~keeper_name:"reader" Ledger.Missing;
+  Observe_metrics.record ~keeper_name:"reader" (Ledger.Unavailable "ledger.json: denied");
   check (option (float 0.0)) "missing ledger leaves the briefing size" (bytes_of text) (briefing_bytes ());
   check (option (float 0.0)) "missing ledger leaves the claim count" (Some 5.0) (claims ())
 

@@ -27,6 +27,16 @@ val shared_facts : reads_keeper:(string -> bool) -> world_fact list -> world_fac
 (** The active facts of no private scope that this reader gets
     ({!World_memory_types.fact_readable}). *)
 
+type visible = private
+  { visible_facts : world_fact list
+  ; visible_entries : index_entry list
+  }
+
+val visible :
+  reads_keeper:(string -> bool) -> facts:world_fact list -> entries:index_entry list -> visible
+(** The facts and index entries for one reader. An entry pointing at a fact
+    is checked against exactly the facts that survived this read. *)
+
 val read_fact_with_edges
   :  ?include_inactive:bool
   -> reads_fact:(world_fact -> bool)

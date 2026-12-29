@@ -2661,36 +2661,12 @@ jobs:
           compression-level: 0
           if-no-files-found: warn
 
-      - name: Inspect the SRT sender and receiver at their original resolution
+      - name: Inspect the SRT and RTMP receivers at their original resolution
         if: ${{ success() && hashFiles('scripts/radio-check-receiver.py') != '' }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          mkdir native
-          cp proof/source.txt native/
-          if ! jq -e '.srt.reference_requested' proof/transports.json; then
-            echo 'Insufficient temporary space for a second two-hour MP4. No original resolution measurement.' > native/skipped.txt
-            exit 0
-          fi
-          cp source-srt/sent.json native/
-          start=$(date +%s)
-          /usr/bin/time -v -o native/resource.log timeout 9900 python3 -B "$GITHUB_WORKSPACE/scripts/radio-check-receiver.py" \
-            --reference source-srt --received srt.mp4 > native/check.json
-          echo "$(($(date +%s)-start))" > native/duration.txt
-          python3 - <<'PY'
-          import json
-          def get(name):
-              with open(name) as f:return json.load(f)
-          stream=get("proof/transports.json")["srt"]
-          data=get("native/check.json")
-          row,=data["receivers"]
-          assert data["verified"] and row["verified"]
-          assert stream["result"]["reference_sha256"]==get("native/sent.json")["sent"]["sha256"]==data["reference"]["sha256"]
-          assert stream["mp4_sha256"]==row["sha256"]
-          assert row["video"]["matched_in_order"]==stream["video"]["count"]==stream["seconds"]*30
-          assert row["audio"]["matched_in_order"]==stream["aac"]["count"]==stream["seconds"]*48000//1024
-          print("SRT end-to-end file verification",data)
-          PY
+          python3 -u -B "$GITHUB_WORKSPACE/driver/scripts/ci/radio_endurance/verify_pair.py" "$GITHUB_WORKSPACE/scripts/radio-check-receiver.py"
       - name: Save full resolution comparison results
         if: ${{ !cancelled() && hashFiles('scripts/radio-check-receiver.py') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

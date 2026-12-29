@@ -1,10 +1,11 @@
 import { graphql } from 'relay-runtime'
 import type { WorldConstitutionQuery } from '../../../__generated__/WorldConstitutionQuery.graphql'
+import type { WorldConstitution_post$data } from '../../../__generated__/WorldConstitution_post.graphql'
 import type { WorldConstitutionDebateQuery } from '../../../__generated__/WorldConstitutionDebateQuery.graphql'
 import type { WorldConstitutionSeatQuery } from '../../../__generated__/WorldConstitutionSeatQuery.graphql'
 import { fetchRelaySnapshot } from '../../../core/relay-environment'
-import { decodeFailed } from '../../../core/transport'
-import { err, ok } from '../../../lib/result'
+import { decodeFailed, type ApiError } from '../../../core/transport'
+import { err, ok, type Result } from '../../../lib/result'
 import { entityPath, ROUTE } from '../../../routes/paths'
 import { BOARD_COMMENT_PAGE } from '../board/board-filters'
 
@@ -160,7 +161,16 @@ export async function readBook(signal: AbortSignal) {
   return result.ok ? indexBook(result.value.worldConstitution) : result
 }
 
-export async function readDebate(id: string, signal: AbortSignal) {
+type Post = Omit<WorldConstitution_post$data, ' $fragmentType'>
+type Source = NonNullable<WorldConstitutionDebateQuery['response']['node']>
+
+export interface Discussion {
+  readonly post: Post
+  readonly cited: NonNullable<Source['sourceComment']> | null
+  readonly comments: ReadonlyArray<Post['comments']['edges'][number]['node']>
+}
+
+export async function readDebate(id: string, signal: AbortSignal): Promise<Result<Discussion | null, ApiError>> {
   const result = await fetchRelaySnapshot<WorldConstitutionDebateQuery>(
     debate, { id, count: BOARD_COMMENT_PAGE }, { signal, noStore: true })
   if (!result.ok) return result
@@ -172,8 +182,6 @@ export async function readDebate(id: string, signal: AbortSignal) {
     .filter(comment => comment.commentId !== cited?.commentId)
   return ok({ post, cited, comments })
 }
-
-export type Discussion = NonNullable<Extract<Awaited<ReturnType<typeof readDebate>>, { ok: true }>['value']>
 
 export async function readSeat(name: string, signal: AbortSignal) {
   const result = await fetchRelaySnapshot<WorldConstitutionSeatQuery>(seat, { name }, { signal, noStore: true })

@@ -79,8 +79,10 @@ afterEach(() => {
 
 it('resolves the exact cited comment, links the prior edition and reads current Candle only for the selected seat', async () => {
   const { board, state } = fixture()
-  read()
+  read(`${ROUTE.knowledgeConstitution}?picture=metro`)
   const cited = await screen.findByRole('link', { name: /dew/ })
+  const binding = screen.getByRole<HTMLSelectElement>('combobox', { name: '헌법 장정' })
+  expect(binding.value).toBe('metro')
   expect(screen.getByRole('button', { name: /harbor-watch/ })).toBeTruthy()
   expect(cited.getAttribute('href')).toBe(`#/knowledge/board/${postId}?comment=${commentId}`)
   expect(board.faults).toEqual([])
@@ -95,7 +97,7 @@ it('resolves the exact cited comment, links the prior edition and reads current 
   expect(profile.getAttribute('href')).toBe('#/keepers/cloud/portrait-candle')
   expect(seat.textContent).toContain('9,007,199,254,740,993.001')
   expect(state.seats).toEqual(['cloud'])
-  fireEvent.change(screen.getByRole('combobox', { name: '헌법 장정' }), { target: { value: 'ink' } })
+  fireEvent.change(binding, { target: { value: 'ink' } })
   expect(profile.isConnected).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: /dew/ }))
   const notes = within(screen.getByRole('region', { name: /dew/ }))
@@ -104,6 +106,7 @@ it('resolves the exact cited comment, links the prior edition and reads current 
   fireEvent.click(screen.getByRole('button', { name: '다음 조항' }))
   expect(currentRoute.value.entityId).toBe(articleId)
   expect(currentRoute.value.query.record).toBe('5')
+  expect(binding.value).toBe('ink')
   expect(cited.isConnected).toBe(false)
   expect(profile.isConnected).toBe(false)
   fireEvent.keyDown(screen.getByRole('article'), { key: 'ArrowLeft' })

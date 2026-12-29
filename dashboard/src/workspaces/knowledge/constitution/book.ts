@@ -154,7 +154,7 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
 function Volume(props: Navigation) {
   const [result, refresh] = useSnapshot<Book>(readBook)
   useEffect(() => subscribeObserverResync(refresh), [refresh])
-  const [override, choose] = useState<PictureId | null>(null)
+  const [override, choose] = useState(() => pictureId(props.route.query.picture))
   const { artwork } = pictureChoice(override)
   useDisplayedPicture(artwork)
   return html`<div className="kn-scroll-body cb-root" data-illustration=${artwork ?? undefined} data-motion=${!reducedMotion.value}>

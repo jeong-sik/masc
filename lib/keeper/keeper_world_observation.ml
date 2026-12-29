@@ -1114,7 +1114,7 @@ let received_webhook ~base_path ~keeper_name (event : Keeper_event_queue.patchba
           outsider's words (a call, a text message), so an unknown writer
           stands beside the output it arrived at. The others arrive from a
           service outside, and their bodies stay behind the tool: the Librarian
-          and memory selection read the turn input whole. *)
+          reads the turn input whole. *)
        | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
        | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> None)
     | Error unread ->

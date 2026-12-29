@@ -22,6 +22,16 @@ val edges
 (** Every edge, or the ones that begin or end at one fact, oldest first. *)
 
 val index : Sqlite3.db -> (index_entry list, World_memory_db.error) result
+
+type index_inventory = private
+  { shared_facts : world_fact list
+  ; resources : index_entry list
+  }
+
+val index_inventory : Sqlite3.db -> (index_inventory, World_memory_db.error) result
+(** All active shared facts and the complete resource index in this transaction.
+    Used to rebuild derived tables. Never a single reader's projection. *)
+
 val latest_digest : Sqlite3.db -> (world_digest option, World_memory_db.error) result
 
 val known

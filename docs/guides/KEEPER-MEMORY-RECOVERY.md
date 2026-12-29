@@ -42,6 +42,21 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 
 `available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. 대시보드에서는 공유 기억 화면의 「기억 정리」(`#/knowledge/memory?section=writers`)에 Keeper마다 단추로 나온다. Keeper 하나만 볼 때는 그 Keeper의 기억 탭에서 「자세히 보기」를 누르면 같은 단추가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
 
+## 답변의 기억 근거가 열리지 않을 때
+
+개별 근거 조회의 404 응답에서는 기록이 없는 경우와 대조에 실패한 경우를
+구분할 수 없다. 대시보드의 디버그 로그에서 `keeper_reply_memory_evidence`의
+`stage`를 확인한다. 이 진단에는 검색어, 기억 본문, 소유자와 답변 ID를 남기지 않는다.
+
+- `capture_binding`, `context_carrier`는 입력 기록과 답변 또는 요약의 연결을 확인할 수 없는 경우다.
+- `tool_owner`, `inline_result`, `wire_omission`은 각각 호출자 연결, 반환 본문, 직렬화에서 확인된 누락을 가리킨다.
+- `search_page`, `search_row`는 원래 일반 검색의 인자·페이지 또는 주장과 판본을 대조하지 못한 경우다.
+- `missing_receipt`, `receipt_kind`는 해당 영수증을 찾지 못했거나 검색어·탐색 방식이 다른 경우다.
+- `world_result`, `world_member`, `world_source`는 공유 기억 결과, 해당 사실의 포함 여부, 열람 가능한 원본 순으로 확인한다.
+
+오늘의 검색으로 예전 답변에 실린 판본을 추정하지 않는다. 저장소가 응답하지
+않거나 기록이 손상된 경우에는 별도로 503이 올 수 있다.
+
 ## 관측 범위와 배포
 
 Memory writer의 상태와 할 수 있는 조치는 `/health?full=1`의 `librarian` 섹션(`available_acts`)과
@@ -322,7 +337,7 @@ GraphQL `keeperMemoryDiff`의 `totalFactsNow`와 `worldMemoryDiff`의
 
 ## Memory 검색과 공유 원장의 결과가 다른 경우
 
-`keeper_memory_search`와 `keeper_memory_select`가 반환한
+`keeper_memory_search`가 반환한
 `memory_writer.state`를 먼저 확인한다. 조회 자체는 새 Writer를 시작하지 않는다.
 
 | 관측값 | 확인할 내용 |

@@ -80,6 +80,7 @@ let why_text : Effects.why_not -> string = function
   | Source_reserved_for_personal_memory -> "source reserved for personal memory"
   | Removed_during_flight { seq } -> Printf.sprintf "removed during flight at %d" seq
   | Not_valid_alone -> "not valid alone"
+  | Not_valid_in_range -> "not valid in range"
   | Not_valid_in_room -> "not valid in room"
   | Successor_unsupported -> "successor unsupported"
   | Promotion_refused -> "promotion refused"
@@ -391,6 +392,18 @@ let test_room () =
     (not_applied result);
   check (list string) "the merge and the drop apply" [ merged ] (claims result.facts);
   check bool "the working state is the answer's" true (result.working_state = Plan.Replaced "")
+;;
+
+let test_archive_when_making_room () =
+  let shown : Plan.shown = Room { memory = names_of memory } in
+  let result = plan ~shown [ Molt { refs = [ "m2" ]; reason = "already resolved" } ] in
+  check (list string) "the archived fact leaves current memory"
+    [ port.claim; probe.claim ] (claims result.facts);
+  match result.effects.removed, result.effects.not_applied with
+  | [ fact, Effects.Molted { reason } ], [] ->
+    check string "only the named original" (id owner) (id fact);
+    check string "recorded reason" "already resolved" reason
+  | _ -> fail "making room must preserve a molt as an archive event"
 ;;
 
 let test_working_state_passes_through () =
@@ -1015,6 +1028,7 @@ let () =
         ; test_case "materialized id conflicts" `Quick test_materialized_conflict
         ; test_case "an answer that saw no Memory" `Quick test_alone
         ; test_case "an answer that saw Memory and no unit" `Quick test_room
+        ; test_case "archive to make room" `Quick test_archive_when_making_room
         ; test_case "working state" `Quick test_working_state_passes_through
         ; test_case "a seen is screened as a named op" `Quick test_seen_is_screened
         ] )

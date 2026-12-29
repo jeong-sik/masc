@@ -109,3 +109,13 @@ let prompt_blocks t blocks =
 let matches_outside t ~issued message =
   String.equal t.issued issued && Option.exists (( = ) message) t.outside
 ;;
+
+let is_outside_carrier (message : Types.message) =
+  message.origin = Outside_context && message.role = User
+  && message.name = None && message.tool_call_id = None
+  && Option.is_some (single_text message.content)
+  && match message.metadata with
+     | [] -> true
+     | [ name, `String value ] -> String.equal name key && Result.is_ok (Agent_core_sha256.of_hex value)
+     | _ -> false
+;;

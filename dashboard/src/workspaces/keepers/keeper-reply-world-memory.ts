@@ -1,7 +1,8 @@
 import { html } from '../../lib/html'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { decodeCapturedWorldFactVersion, type AutomaticWorldRecall, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
-import { isRecord } from '../../lib/type-guards'
+import { isCount, isRecord } from '../../lib/type-guards'
+import { parseUniqueJson } from '../../lib/json-unique'
 import { apiGet } from '../../core/transport'
 import { useMemoryDisclosure, type CapturedReply, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import { WorldFactActions } from './keeper-reply-world-history'
@@ -16,10 +17,11 @@ const SELECTION_LABELS = {
 } as const
 
 type SelectionUse = keyof typeof SELECTION_LABELS
-type AutomaticWorldFact = CapturedWorldFact & { readonly selectionUse: SelectionUse | undefined }
+type RecordedWorldFact = CapturedWorldFact & { readonly selectionUse: SelectionUse | undefined }
 
 const WORLD_MEMORY_LABEL = '답변 당시 공유 기억'
 const WORLD_RECALL_LABEL = '답변에 자동 포함된 공유 기억'
+const WORLD_SEARCH_LABEL = '공유 기억 검색 결과 대조'
 
 function decodeWorldFact(value: unknown): CapturedWorldFact | null {
   if (!isRecord(value) || typeof value.claim !== 'string' || !value.claim.trim()) return null
@@ -52,17 +54,70 @@ export function capturedWorldFact(block: Record<string, unknown>, toolText: unkn
   return mirror !== null && visible.claim === mirror.claim && sameWorldVersion(visible, mirror) ? visible : null
 }
 
+export interface CapturedWorldPage {
+  readonly query: string
+  readonly allTermsCount: number | null
+  readonly facts: readonly (CapturedWorldFact & { readonly position: number })[]
+}
+
+// Only offer a comparison here. The server checks the actual assistant call
+// and matching page before returning any history coordinates.
+export function capturedWorldPage(
+  block: Record<string, unknown>, payload: unknown, toolCallId: string,
+): CapturedWorldPage | null {
+  if (block.is_error !== false || !toolCallId.trim() || block.tool_use_id !== toolCallId
+    || block.content_blocks != null || typeof block.content !== 'string'
+    || !isRecord(payload) || payload.ok !== true || payload.backend !== 'sqlite_wal_mvcc'
+    || !isRecord(payload.workspace_memory)) return null
+  const page = payload.workspace_memory
+  if (page.status !== 'available' || typeof page.query !== 'string' || !page.query.trim()
+    || !Array.isArray(page.matches) || !isCount(page.total_matches)
+    || page.matches.length > page.total_matches || page.truncated !== (page.matches.length < page.total_matches)) return null
+  const all = page.all_terms_count
+  if (all !== null && !isCount(all)) return null
+  if (page.query_truncated !== (all === null) || (all !== null && all > page.total_matches)) return null
+  try {
+    const exact = parseUniqueJson(block.content)
+    if (block.tool_result_json != null && JSON.stringify(exact) !== JSON.stringify(block.tool_result_json)) return null
+  } catch {
+    return null
+  }
+
+  const facts: Array<CapturedWorldPage['facts'][number]> = []
+  const seen = new Set<string>()
+  for (const [position, hit] of page.matches.entries()) {
+    if (!isRecord(hit)) return null
+    if (hit.entry_type !== 'world_fact') continue
+    if (hit.lifecycle !== 'working' && hit.lifecycle !== 'consolidated' && hit.lifecycle !== 'canonical') return null
+    const fact = decodeWorldFact({
+      fact_id: hit.target_id, claim: hit.body, revision: hit.revision, updated_seq: hit.updated_seq,
+    })
+    if (fact === null || seen.has(fact.factId)) return null
+    seen.add(fact.factId)
+    facts.push({ ...fact, position })
+  }
+  return facts.length === 0 ? null : { query: page.query, facts, allTermsCount: all }
+}
+
+function matchLabel(page: CapturedWorldPage, index: number): string {
+  const hit = page.facts[index]
+  if (hit === undefined || page.allTermsCount === null) return '검색어가 잘려 전체 일치 여부 미확인'
+  return hit.position < page.allTermsCount ? '제목·본문·분류에서 모든 검색어 일치' : '검색어 일부 일치'
+}
+
 type ReplyLocation = Pick<CapturedReply, 'keeper' | 'turnRef' | 'replyId'>
 type WorldSource =
   | { readonly kind: 'lookup'; readonly index: number; readonly expected: CapturedWorldFact }
   | { readonly kind: 'recall'; readonly index: number; readonly facts: readonly CapturedWorldFactVersion[] }
+  | ({ readonly kind: 'search'; readonly index: number } & CapturedWorldPage)
 
 type WorldEvidence =
   | { readonly kind: 'lookup'; readonly fact: CapturedWorldFact }
-  | { readonly kind: 'recall'; readonly facts: readonly AutomaticWorldFact[] }
+  | { readonly kind: 'recall' | 'search'; readonly facts: readonly RecordedWorldFact[] }
 
 type WorldRead =
   | { readonly kind: 'loading' }
+  | { readonly kind: 'refused_search' }
   | { readonly kind: 'unavailable'; readonly retryable: boolean }
   | { readonly kind: 'ready'; readonly evidence: WorldEvidence }
 
@@ -75,16 +130,26 @@ function decodeEvidence(raw: unknown, turnRef: string, replyId: string | undefin
       || !sameWorldVersion(source.expected, fact)) throw mismatch()
     return { kind: 'lookup', fact }
   }
+  if (source.kind === 'search' && (raw.query !== source.query || raw.all_terms_count !== source.allTermsCount)) {
+    throw mismatch()
+  }
   const facts = raw.facts
-  if (raw.schema !== 'masc.reply-automatic-world-recall.v1' || !Array.isArray(facts)
+  const schema = source.kind === 'search' ? 'masc.reply-world-search.v1' : 'masc.reply-automatic-world-recall.v1'
+  if (raw.schema !== schema || !Array.isArray(facts)
     || facts.length !== source.facts.length) throw mismatch()
   return {
-    kind: 'recall',
+    kind: source.kind,
     facts: source.facts.map((expected, index) => {
       const rawFact: unknown = facts[index]
       if (!isRecord(rawFact)) throw mismatch()
       const fact = decodeWorldFact(rawFact)
       if (fact === null || !sameWorldVersion(expected, fact)) throw mismatch()
+      if (source.kind === 'search') {
+        const hit = source.facts[index]
+        if (rawFact.selection_use !== undefined || hit === undefined ||
+          hit.claim !== fact.claim || hit.position !== rawFact.position) throw mismatch()
+        return { ...fact, selectionUse: undefined }
+      }
       const use = rawFact.selection_use
       if (use !== undefined && use !== 'current_decision' && use !== 'comparison') throw mismatch()
       return { ...fact, selectionUse: use }
@@ -113,7 +178,7 @@ function WorldFactText({ fact, endpoint, turnRef, replyId, index, selectionUse }
 function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation & { readonly source: WorldSource }) {
   const [read, setRead] = useState<WorldRead>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
-  const origin = source.kind === 'lookup' ? 'world_fact' : 'world_recall'
+  const origin = { lookup: 'world_fact', search: 'world_search', recall: 'world_recall' }[source.kind]
   const query = new URLSearchParams({ origin, turn_ref: turnRef, index: String(source.index) })
   if (replyId !== undefined) query.set('reply_id', replyId)
   const endpoint = `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/memory-formation?${query}`
@@ -125,7 +190,9 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
       decode: raw => decodeEvidence(raw, turnRef, replyId, source),
     }).then((result) => {
       if (controller.signal.aborted) return
-      setRead(result.ok ? { kind: 'ready', evidence: result.value } : { kind: 'unavailable', retryable: result.error.retryable })
+      if (result.ok) setRead({ kind: 'ready', evidence: result.value })
+      else if (source.kind === 'search' && result.error.status === 400) setRead({ kind: 'refused_search' })
+      else setRead({ kind: 'unavailable', retryable: result.error.retryable })
     })
     return () => controller.abort()
   }, [endpoint, turnRef, replyId, source, attempt])
@@ -133,6 +200,12 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
   switch (read.kind) {
     case 'loading':
       return html`<p className="kpt-formation-note" role="status">공유 기억 기록을 확인하는 중…</p>`
+    case 'refused_search':
+      return html`
+        <p className="kpt-formation-note" role="alert">
+          서버가 검색 결과 대조 요청을 거절했습니다. 서버와 대시보드가 같은 버전인지 확인하세요.
+        </p>
+      `
     case 'unavailable':
       return html`
         <p className="kpt-formation-note" role="status">답변 당시 기록을 확인할 수 없습니다.</p>
@@ -150,9 +223,14 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
       `
       return html`
         <div className="kpt-input-memory">
-          <ul className="kpt-input-memory-matches" role="list" aria-label="자동으로 포함된 공유 기억">
-            ${evidence.facts.map(fact => html`
+          ${source.kind === 'search' && html`
+            <p className="kpt-formation-note">“${source.query}” 검색에서 입력에 실린 공유 기억입니다. 판단에 사용했는지는 알 수 없습니다.</p>
+          `}
+          <ul className="kpt-input-memory-matches" role="list"
+            aria-label=${source.kind === 'search' ? '검색으로 받은 공유 기억' : '자동으로 포함된 공유 기억'}>
+            ${evidence.facts.map((fact, position) => html`
               <li key=${fact.factId} className="kpt-world-evidence">
+                ${source.kind === 'search' && html`<div className="kpt-input-memory-label">${matchLabel(source, position)}</div>`}
                 <${WorldFactText} fact=${fact} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${source.index}
                   selectionUse=${fact.selectionUse} />
               </li>
@@ -170,7 +248,7 @@ function WorldEvidenceDisclosure({ keeper, turnRef, replyId, source, openRequest
 }) {
   const regionId = useId()
   const { trigger, open, toggle } = useMemoryDisclosure(openRequest)
-  const label = source.kind === 'lookup' ? WORLD_MEMORY_LABEL : WORLD_RECALL_LABEL
+  const label = { lookup: WORLD_MEMORY_LABEL, search: WORLD_SEARCH_LABEL, recall: WORLD_RECALL_LABEL }[source.kind]
   return html`
     <div className="kpt-world-evidence-disclosure">
       <button ref=${trigger} type="button" className="btn-ghost kpt-formation-trigger"
@@ -192,6 +270,14 @@ export function KeeperReplyWorldMemory({ keeper, turnRef, replyId, index, expect
     () => ({ kind: 'lookup', index, expected: { factId, claim, revision, updatedSeq } }),
     [index, factId, claim, revision, updatedSeq],
   )
+  return html`<${WorldEvidenceDisclosure} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} />`
+}
+
+export function KeeperReplyWorldSearch({ keeper, turnRef, replyId, index, page }: ReplyLocation & {
+  readonly index: number
+  readonly page: CapturedWorldPage
+}) {
+  const source = useMemo<WorldSource>(() => ({ kind: 'search', index, ...page }), [index, page])
   return html`<${WorldEvidenceDisclosure} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} />`
 }
 

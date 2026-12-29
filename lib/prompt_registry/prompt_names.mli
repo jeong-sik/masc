@@ -138,13 +138,6 @@ val librarian_working_context : string
     [working_contexts_rule] variable of [librarian.working_context]. *)
 val librarian_working_contexts_rule : string
 
-val keeper_memory_selection : string
-val keeper_memory_selection_candidate : string
-val keeper_memory_selection_request_context : string
-val keeper_memory_selection_current_decision : string
-val keeper_memory_selection_comparison : string
-val keeper_memory_selection_inspect_source : string
-val keeper_memory_selection_not_needed : string
 val workspace_memory_curator : string
 val workspace_memory_search : string
 
@@ -282,7 +275,6 @@ val keeper_context_approval_authority_state_complete : string
 val keeper_context_approval_authority_state_partial : string
 val keeper_context_approval_authority_state_unavailable : string
 val keeper_context_approval_authority_footer : string
-(** Current-memory selection. *)
 
 (** {1 keeper.world.* — unified turn frame section prose}
 
@@ -613,7 +605,6 @@ val keeper_context_workspace_memory_retrieval_direct : string
 val keeper_context_workspace_memory_retrieval_discoverable : string
 val keeper_context_workspace_memory_retrieval_unavailable : string
 val keeper_context_workspace_memory_retrieval_preview : string
-val keeper_context_workspace_memory_host_selected : string
 val keeper_context_workspace_memory_unavailable : string
 val keeper_context_workspace_memory_briefing_current : string
 val keeper_context_workspace_memory_briefing_pending : string

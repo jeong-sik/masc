@@ -1660,9 +1660,7 @@ let test_fork_history_reprojection () =
       ~shrink_admits_history:(fun ~capacity:_ -> false)
       ~on_shrink_retry:(fun ~shrink_attempt:_ ~previous_capacity:_ ~capacity:_ ->
         fail "the conversation history must remain intact")
-      ~on_memory_capacity_refusal:(fun ~refusal:_ ->
-        if Access.omit_previous history then Ok Masc.Keeper_memory_delivery_reprojection.Reprojected
-        else Ok Masc.Keeper_memory_delivery_reprojection.Unchanged)
+      ~on_memory_capacity_refusal:(Masc.Keeper_run_tools_hooks.on_fork_capacity_refusal history)
       ~attempt () in
   check bool "no retry without authority" true (Result.is_error (run false));
   check int "one rejected request" 1 !attempts;

@@ -206,6 +206,33 @@ let test_a_run_capture_records_each_unknown_runtime_as_not_run () =
          observations)
 ;;
 
+let test_memory_capture_unwinds () =
+  Eio_main.run
+  @@ fun env ->
+  let labels =
+    [ "lane", "librarian_memory"; "operation", "make_room"; "transport", "cli"
+    ; "outcome", "failed"; "coverage", "not_dispatched" ]
+  in
+  let visits () =
+    Otel_metric_store.metric_value_or_zero Keeper_metrics.(to_string MemoryModelVisits) ~labels ()
+  in
+  let tokens () = Otel_metric_store.metric_total Keeper_metrics.(to_string MemoryModelTokens) in
+  let before, reported = visits (), tokens () in
+  let visit () = walk_counting env [ unknown_runtime "ghost.a"; unknown_runtime "ghost.b" ] in
+  let exception Stop in
+  let stop () =
+    let _, ran = visit () in
+    check int "no client started" 0 ran;
+    raise Stop
+  in
+  check_raises "the producer's exception reaches its caller" Stop
+    (fun () -> Memory_lane_usage.observe Make_room stop);
+  check (float 0.) "both observed skips survive" 2. (visits () -. before);
+  check (float 0.) "no usage was invented" reported (tokens ());
+  let _, _ = visit () in
+  check (float 0.) "the next walk is outside memory" 2. (visits () -. before)
+;;
+
 (* A slot whose own declaration cannot start a flow is a failed visit, not a
    stop: RFC section 3.3 Q1 stops the walk only for masc's own failure. *)
 let test_a_slot_its_own_declaration_cannot_start_does_not_stop_the_walk () =
@@ -288,6 +315,8 @@ let () =
             "a run capture records each unknown runtime as not run"
             `Quick
             test_a_run_capture_records_each_unknown_runtime_as_not_run
+        ; test_case "a memory walk records skips and preserves exceptions" `Quick
+            test_memory_capture_unwinds
         ] )
     ]
 ;;

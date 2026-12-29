@@ -117,6 +117,18 @@ let index db =
        })
 ;;
 
+type index_inventory =
+  { shared_facts : world_fact list
+  ; resources : index_entry list
+  }
+
+let index_inventory db =
+  let* active = facts ~include_inactive:false db in
+  let+ resources = index db in
+  let shared_facts = List.filter is_indexable_fact active in
+  { shared_facts; resources }
+;;
+
 let latest_digest db =
   Sql.first db ~operation:"read the latest digest"
     "SELECT digest_revision, digest_sha256, fact_count, canonical_count, wiki_count, \

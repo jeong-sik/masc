@@ -256,7 +256,6 @@ let test_checkpoint_compaction_and_digest_and_fts () =
   in
   let rendered_recall =
     Recall.render_demand_notice
-      ~memory_select_route:Unavailable
       ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id ~observed
   in

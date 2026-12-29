@@ -85,6 +85,9 @@ val cli_observation_of_yojson : Yojson.Safe.t -> (cli_observation,string) result
 val of_cli_observation : cli_observation -> t
 val cli_input_answer : cli_observation -> input_answer
 val cli_observation_slot : cli_observation -> string
+val cli_domain_rejected : cli_observation -> bool
+(** The client returned JSON and the lane declined its contents.
+    A syntax error or a runner failure does not count as a domain rejection. *)
 val cli_was_dispatched : cli_observation -> bool
 (** The original per-slot runner observes dispatch before native execution or
     output validation, but never for an unresolved/non-official runtime or a

@@ -81,9 +81,9 @@ val author_of_layer : layer_id -> author
 type unattributed =
   | World_frame | Host_workspace_recall | Connector_personal_memory
   | Direct_turn
-      (** A direct turn's host observations: the memory and wiki routes, the
-          Lane references and the approval authority. Always present on a
-          direct turn, empty when it observed none. *)
+      (** A direct turn's wiki route, Lane references and approval authority.
+          Present even when empty. [Workspace_memory] identifies the shared
+          memory notice separately on both direct and autonomous turns. *)
   | Direct_task  (** The Task a direct turn holds, as its observation renders it. *)
   | Direct_conversation
       (** The recent conversation a dashboard direct turn shows
@@ -156,6 +156,9 @@ val partition_source : source -> rendered -> rendered * rendered
 val partition_by_author : rendered -> rendered * rendered
 (** Split a rendered world state into [(host_state, outside_text)] using
     {!author_of_layer}, preserving source order and exact bytes on each side. *)
+val append_layer : rendered -> layer_id -> string -> rendered
+(** Append a layer in a direct turn's render order. Its span covers exactly
+    the bytes supplied, just as in {!assemble}. *)
 val append_unattributed : rendered -> unattributed -> string -> rendered
 val prepend_unattributed : unattributed -> string -> rendered -> rendered
 val prepend_prepared_unattributed : unattributed -> prepared_content -> rendered -> rendered

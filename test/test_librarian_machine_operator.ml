@@ -23,7 +23,7 @@ let not_applied_text (number, (why : Effects.why_not), (_ : Answer.new_fact opti
   match why with
   | Removed_during_flight { seq } -> Printf.sprintf "op %d: removed by commit %d" number seq
   | Unknown_ref | Ref_used_twice | Source_outside_question | Source_reserved_for_personal_memory
-  | Not_valid_alone | Not_valid_in_room
+  | Not_valid_alone | Not_valid_in_range | Not_valid_in_room
   | Successor_unsupported | Promotion_refused
   | Refused_by_world_memory { reason = (_ : string) } | Too_many_promotions ->
     Printf.sprintf "op %d: another reason" number
@@ -103,6 +103,48 @@ let test_write_while_asking () =
   check (list string) "its ops on that fact are left out"
     [ "op 0: removed by commit 2"; "op 1: removed by commit 2" ]
     (List.map not_applied_text (last_commit value).effects.not_applied)
+;;
+
+let test_read_keeps_revision_when_archive_is_refused () =
+  let place, value = holding_port () in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree place.memory_dir;
+      Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  close_turn place ~from:0 ~until:64;
+  let asking =
+    Machine.decide place value ~at:205.0 (Declaration_changed (Some (declared [ fast ])))
+  in
+  let q = question place asking in
+  let replacement = "the port is 9000" in
+  let proposed : Answer.t =
+    { question = q.id
+    ; working_state = Keep
+    ; ops =
+        [ Molt { refs = [ "m1" ]; reason = "make room" }
+        ; Revise { ref_ = "m1"; into = stated replacement }
+        ]
+    }
+  in
+  let reply =
+    match Answer.of_json ~asked:q.id (Answer.to_json proposed) with
+    | Ok result -> answered q result.ops
+    | Error _ -> fail "an out-of-mode op must not discard the rest of a decoded answer"
+  in
+  let committed = Machine.decide place asking ~at:300.0 (ended asking 1 reply) in
+  let verify state =
+    let effects = (last_commit state).effects in
+    (match effects.not_applied, effects.removed with
+     | [ 0, Effects.Not_valid_in_range, None ], [ before, Effects.Revised_into next ] ->
+       check string "the refused archive did not spend the name" port before.claim;
+       check string "the successor is the revision" (Types.memory_id_of_claim replacement) next
+     | _ -> fail "expected only an archive refusal and an applied revision");
+    check (list string) "only the revision is current" [ replacement ]
+      (List.map (fun (fact : Types.fact) -> fact.claim) (Store.memory (open_store state)).facts)
+  in
+  verify committed;
+  verify (booted place ~at:301.0)
 ;;
 
 let test_removed_and_restored_while_asking () =
@@ -752,6 +794,8 @@ let suites =
   [ ( "write"
     , [ test_case "when idle" `Quick test_write_when_idle
       ; test_case "while asking" `Quick test_write_while_asking
+      ; test_case "read refuses archive but commits the revision across restart" `Quick
+          test_read_keeps_revision_when_archive_is_refused
       ; test_case "repeated removals during one ask" `Quick test_removed_and_restored_while_asking
       ; test_case "when stopped" `Quick test_write_when_stopped
       ; test_case "an attempted append is distinct from a stopped store" `Quick

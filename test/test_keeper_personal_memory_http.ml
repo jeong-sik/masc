@@ -1561,25 +1561,19 @@ let test_reply_memory_formation () =
   let tool_result =
     Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:payload ()
   in
-  let store_capture turn ~result ~name ~reply_request_node_id =
+  let input = `Assoc [ "query", `String "ordinary port"; "source", `String "current" ] in
+  let store_capture ?(input = input) ?(wire = wire) turn ~result ~name ~reply_request_node_id =
     let assistant =
-      Message.make_message ~role:Assistant
-        [ ToolUse
-            { id = tool_use_id; name
-            ; input = `Assoc [ "query", `String "ordinary port"; "source", `String "current" ]
-            }
-        ]
-    in
+      Message.make_message ~role:Assistant [ ToolUse { id = tool_use_id; name; input } ] in
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
       ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
       ~automatic_memory_digest:None
-      ~automatic_world_recall:None
       ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[]
   in
   let exact_reply = Some "native-request-node" in
   ignore (store_capture 1 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:exact_reply);
   ignore (store_capture 2 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:None);
-  ignore (store_capture 3 ~result:tool_result ~name:"keeper_memory_select" ~reply_request_node_id:exact_reply);
+  ignore (store_capture 3 ~result:tool_result ~name:"keeper_memory_write" ~reply_request_node_id:exact_reply);
   ignore (store_capture 4 ~result:(Message.user_msg payload_text) ~name:memory_tool_name
     ~reply_request_node_id:exact_reply);
   let json_only =
@@ -1593,13 +1587,59 @@ let test_reply_memory_formation () =
     | _ -> fail "expected one tool result in the fixture"
   in
   ignore (store_capture 6 ~result:structured_result ~name:memory_tool_name ~reply_request_node_id:exact_reply);
-  let path ?(index = "2") ?(version = fact_version) turn =
+  let replace key value obj =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc obj)) in
+  (* [tool_result_msg] parses JSON back out of the content when no
+     mirror is supplied. This case must reach the inline text reader. *)
+  let plain json =
+    Message.make_message ~role:Tool ~tool_call_id:tool_use_id
+      [ ToolResult { tool_use_id; content = Yojson.Safe.to_string json
+                   ; outcome = Tool_succeeded; json = None; content_blocks = None } ] in
+  let wrong_owner = { tool_result with tool_call_id = Some "another-owner" } in
+  let mixed = { tool_result with content = tool_result.content @ [ Text "different result" ] } in
+  let claim_row = Yojson.Safe.Util.(payload |> member "matches" |> to_list |> List.hd) in
+  let forged = replace "matches" (`List [replace "text" (`String "a different claim") claim_row]) payload in
+  let mirror = Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:forged () in
+  let duplicate_payload = `Assoc (("query", `String "a second query") :: Yojson.Safe.Util.to_assoc payload) in
+  let duplicate_message = plain duplicate_payload in
+  let wire_with rows =
+    { wire with message_rows = Some { input_message_count = 2; source_indices_by_wire_row = rows } }
+  in
+  let capture ?input ?wire turn result =
+    ignore (store_capture ?input ?wire turn ~result ~name:memory_tool_name ~reply_request_node_id:exact_reply)
+  in
+  capture 7 wrong_owner;
+  capture 8 mixed;
+  capture 9 mirror;
+  capture 10 duplicate_message;
+  capture 11 (plain forged);
+  capture 12 ~input:(replace "query" (`String "other port") input) tool_result;
+  capture 13 ~input:(replace "source" (`String "history") input) tool_result;
+  capture 14 ~wire:(wire_with [[0]]) tool_result;
+  capture 15 ~wire:(wire_with [[1]]) tool_result;
+  capture 16 ~wire:(wire_with [[0]; [1]])
+    ~input:(`Assoc ["query", `String "  ordinary port "]) (plain payload);
+  let query value obj = replace "query" (`String value) obj in
+  capture 17 ~input:(query "different query" input) (plain (query "different query" payload));
+  capture 18 ~input:(query "" input) (plain (query "" payload));
+  let historical obj = replace "source" (`String "history") obj in
+  capture 19 ~input:(historical input) (plain (historical payload));
+  let page_input =
+    let cursor = Keeper_memory_search_request.current_page_cursor ~revision:"recorded-revision" ~offset:1 in
+    replace "cursor" (`String cursor) input in
+  let page revision offset =
+    replace "revision" (`String revision) payload
+    |> replace "selection_evidence" (`Assoc ["page_offset", `Int offset]) |> plain in
+  capture 20 ~input:page_input (page "other-revision" 1);
+  capture 21 ~input:page_input (page "recorded-revision" 2);
+  capture 22 ~input:page_input (page "recorded-revision" 1);
+  let path ?(index = "2") ?(version = fact_version) ?(receipt_id = retrieval_id) turn =
     let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
     Uri.with_query'
       (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/memory-formation"))
       [ "turn_ref", Ids.Turn_ref.to_string turn_ref
       ; "index", index
-      ; "retrieval_id", retrieval_id
+      ; "retrieval_id", receipt_id
       ; "memory_id", memory_id
       ; "fact_version", version
       ]
@@ -1640,7 +1680,16 @@ let test_reply_memory_formation () =
     check bool label false (List.mem_assoc evidence_field fields))
     [ 2, tool_result, "an unbound reply has no search-call evidence"
     ; 3, tool_result, "another tool emitting the same bytes has no search-call evidence"
+    ; 5, json_only, "a mirror alone is not a search result"
     ; 6, structured_result, "a structured tool result has no plain-search evidence"
+    ; 7, wrong_owner, "envelope and result have different owners"
+    ; 8, mixed, "a second block cannot ride on an inline result"
+    ; 9, mirror, "the structured claim contradicts the visible claim"
+    ; 10, duplicate_message, "the visible payload has two queries"
+    ; 12, tool_result, "the assistant asked a different question"
+    ; 13, tool_result, "the assistant chose another scope"
+    ; 14, tool_result, "the serializer omitted the result"
+    ; 15, tool_result, "the serializer omitted the owning call"
     ];
   ignore (expect "reply evidence preserves private part access" worker (part_path ~reply_evidence:true 1) 403 : string);
   ignore (expect "anonymous" [] (path 1) 401 : string);
@@ -1649,12 +1698,12 @@ let test_reply_memory_formation () =
             (path 1 ^ "&expected_base_path=%2Felsewhere&expected_masc_root=%2Felsewhere") 409 : string);
   ignore (expect "duplicate input" admin (path 1 ^ "&index=2") 400 : string);
   ignore (expect "invalid part" admin (path ~index:"-1" 1) 400 : string);
-  ignore (expect "captured result without receipt" admin (path 1) 404 : string);
+  let missing = expect "captured result without receipt" admin (path 1) 404 |> json_body in
   let receipt : Events.event =
     { recorded_at = snapshot.updated_at
     ; memory_id
     ; trace_id = "earlier-memory-search"
-    ; kind = Retrieved { query = "private lookup terms" }
+    ; kind = Retrieved { query = "ordinary port" }
     ; observed_version = Some
         { retrieval_id; fact_version; snapshot_revision = snapshot.revision
         ; snapshot_updated_at = snapshot.updated_at; snapshot_sha256 = Some digest }
@@ -1670,10 +1719,35 @@ let test_reply_memory_formation () =
   ignore (expect "structured mirror diverges from the wire content" admin (path 5) 404 : string);
   ignore (expect "assistant is not the captured tool result" admin (path ~index:"1" 1) 404 : string);
   ignore (expect "another version" admin (path ~version:("sha256:" ^ String.make 64 'b') 1) 404 : string);
+  List.iter (fun (turn, label) ->
+    let refused = expect label admin (path turn) 404 |> json_body in
+    check bool "diagnostic details stay private" true (Yojson.Safe.equal missing refused))
+    [ 6, "structured blocks"; 7, "wrong owner"; 8, "extra block"; 9, "contradictory claim"
+    ; 10, "duplicate field"; 11, "correct IDs on another claim"; 12, "wrong query"; 13, "wrong scope"
+    ; 14, "omitted result"; 15, "omitted call"; 17, "receipt records another query"
+    ; 18, "browse cannot borrow a query receipt"; 19, "history cannot attest a current claim"
+    ; 20, "another revision"; 21, "another page" ];
+  ignore (expect "default source, trimmed query and no mirror" admin (path 16) 200 : string);
+  ignore (expect "same revision and page" admin (path 22) 200 : string);
+  let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "trace_id", `String "search-before-this-reply"])) in
+  let actual_search turn args =
+    let text = Keeper_tool_memory_runtime.keeper_memory_search_json ~config ~meta
+        ~ctx_work:(Keeper_context_runtime.create ~eio:false ~system_prompt:"") ~args in
+    let result = Yojson.Safe.from_string text in
+    let receipt_id = Yojson.Safe.Util.(result |> member "retrieval_id" |> to_string) in
+    capture turn ~input:args (Message.tool_result_msg ~tool_use_id ~content:text ~json:result ());
+    ignore (expect "real search sidecar resolves on a later request" admin (path ~receipt_id turn) 200 : string)
+  in
+  actual_search 23 (`Assoc ["query", `String " "]);
+  actual_search 24 (`Assoc ["query", `String " 8935 "; "source", `String " ALL "]);
+  capture 25 (Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:duplicate_payload ());
+  ignore (expect "duplicate fields in the stored mirror make the artifact unreadable"
+            admin (path 25) 503 : string);
   let exact = expect "exact reply evidence" admin (path 1) 200 in
   check bool "private response cannot be cached" true
     (contains ~needle:"cache-control: no-store" (String.lowercase_ascii exact));
-  check bool "search text stays private" false (contains ~needle:"private lookup terms" exact);
+  check bool "search text stays private" false (contains ~needle:"ordinary port" exact);
   let expected =
     `Assoc
       [ "schema", `String "masc.reply-memory-formation.v1"
@@ -1717,7 +1791,7 @@ let test_reply_memory_formation () =
   let exact_path id = path 1 ^ "&reply_id=" ^ Uri.pct_encode id in
   ignore (expect "unknown reply never falls back to the otherwise valid turn" admin
             (exact_path "unknown-assistant") 404 : string);
-  let newer_reply = save_reply "newer-answer" "keeper_memory_select" in
+  let newer_reply = save_reply "newer-answer" "keeper_memory_write" in
   ignore (expect "later capture has no verified search" admin (exact_path newer_reply) 404 : string);
   ignore (expect "misdirected turn cannot use the selected reply" admin
             (path 2 ^ "&reply_id=" ^ Uri.pct_encode older_reply) 404 : string);
@@ -1761,7 +1835,7 @@ let test_automatic_reply_memory_formation () =
   in
   let snapshot = current () in
   let observed = Keeper_recall_artifact.observe_current ~config ~keeper_id:keeper_name ~kind:Memory_os in
-  let rendered = Recall.render_demand_notice ~memory_select_route:Unavailable
+  let rendered = Recall.render_demand_notice
       ~memory_search_route:Direct ~config ~keepers_dir ~keeper_id:keeper_name ~observed in
   let proof =
     match rendered.ordinary_digest with
@@ -1788,15 +1862,29 @@ let test_automatic_reply_memory_formation () =
     ; message_rows = None
     }
   in
-  let store turn ~automatic_memory_digest ~reply_request_node_id ~system_prompt =
+  let store ?(messages = messages) turn ~automatic_memory_digest ~reply_request_node_id ~system_prompt =
     ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest
-      ~automatic_world_recall:None
       ~system_prompt ~messages ~tools:[])
   in
   let reply = Some "native-automatic-reply-node" in
   let system_prompt = "fixture system prompt" in
   let digest = bind proof in
+  let module Layers = Keeper_context_layers in
+  let partition = Layers.assemble_prepared ~content_of:(function
+    | Fleet_messages ->
+      Some (Layers.prepare_rows ~head:"fleet\n" ~rows:[ "[a] fleet: actual notice\n" ] ~tail:"\n")
+    | _ -> None) in
+  let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:(Some partition)
+      ~existing_extra_system_context:None
+      ~blocks:[ Memory_os_recall, rendered.text; Dynamic_context, Layers.text partition ] in
+  let outside_text = Option.get (snd (Keeper_context_assembly.split_outside_context assembly)) in
+  let fresh = {user with origin = Outside_context; content = [Text outside_text]} in
+  let fleet_messages, fleet_context = Keeper_fleet_context.project ~assembly [user; fresh] in
+  check bool "a real fleet stamp was issued" true
+    (Option.is_some fleet_context && (List.nth fleet_messages 1).metadata <> []);
+  let stamped = Snapshot.bind_ordinary_digest ?fleet_context ~outside_text proof fleet_messages in
+  check bool "the issuer's actual projection can be bound" true (Option.is_some stamped);
   (* The original request was projected before compaction and its capture
      completes afterward, as when the provider is still running. *)
   supersede_fixture_memory config ~name:keeper_name ~old:(Types.memory_id_of_claim ordinary_claim)
@@ -1817,6 +1905,10 @@ let test_automatic_reply_memory_formation () =
     | [] -> fail "automatic digest has no facts"
   in
   store 5 ~automatic_memory_digest:(bind wrong_proof) ~reply_request_node_id:reply ~system_prompt;
+  (* A single trace appends in turn order. Its reader stops at the
+     first older turn, even when looking for a later stamped input. *)
+  store ~messages:fleet_messages 6 ~automatic_memory_digest:stamped ~reply_request_node_id:reply ~system_prompt;
+  store ~messages:[user; fresh] 7 ~automatic_memory_digest:stamped ~reply_request_node_id:reply ~system_prompt;
   let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
   let path ?(index = "2") turn =
     Uri.with_query'
@@ -1862,6 +1954,10 @@ let test_automatic_reply_memory_formation () =
       ; "part_index", `Int index; "snapshot_revision", `Int snapshot.revision
       ; "facts", `List facts ]
   in
+  let stamped = expect "the issuer's fleet stamp preserves ordinary evidence" admin (path 6) 200 in
+  check bool "a stamped context resolves the same ordinary facts" true
+    (Yojson.Safe.equal (expected 6 2 facts) (json_body stamped));
+  ignore (expect "another carrier cannot reuse the issuer's proof" admin (path 7) 404 : string);
   let raw = expect "exact automatic capture" admin (path 1) 200 in
   check bool "private response cannot be cached" true
     (contains ~needle:"cache-control: no-store" (String.lowercase_ascii raw));
@@ -1924,11 +2020,10 @@ let test_world_fact_reply_evidence () =
     ; message_rows = None
     }
   in
-  let store turn ?(bound = true) calls result =
+  let store turn ?(bound = true) ?(wire = wire) calls result =
     let reply_request_node_id = if bound then Some "native-world-fact-reply-node" else None in
     ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
-      ~automatic_world_recall:None
       ~system_prompt:"fixture system prompt"
       ~messages:[ Message.make_message ~role:Assistant calls; result ] ~tools:[])
   in
@@ -1960,6 +2055,39 @@ let test_world_fact_reply_evidence () =
   let failed = Message.Tool_failed { failure_kind = Message.Reported_tool_error; error_class = None } in
   store 10 calls (make_result ~outcome:failed ~json:payload execution.raw_output);
   store 11 calls (make_result ~result_id:"another-tool-call" ~json:payload execution.raw_output);
+  store 12 ~wire:{wire with message_rows = Some
+      {input_message_count = 2; source_indices_by_wire_row = [[0]]}} calls result;
+  (* A real mixed page, including a resource and a fact. The revision
+     changes after this request. Its historical evidence must stay put. *)
+  let entry : World_memory_index.input =
+    {entry_id = "wiki:service"; kind = Wiki_page; title = "service guide"
+    ; uri = "masc://wiki/service"; summary = "manual"; facets = []; sha256 = None} in
+  ignore (require_ok World_memory_db.error_to_string
+    (World_memory_index.put ~base_path ~now:100.5 ~actor:keeper_name entry));
+  let search = `Assoc ["query", `String "service"] in
+  let answer = Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:search in
+  let page = Yojson.Safe.from_string answer.raw_output in
+  let page_result = make_result ~json:page answer.raw_output in
+  let search_calls = [tool_call search] in
+  store 13 search_calls page_result;
+  store 14 [tool_call (`Assoc ["query", `String "other"])] page_result;
+  store 15 [tool_call ~name:"keeper_memory_search" search] page_result;
+  store 16 ~bound:false search_calls page_result;
+  let memory = Yojson.Safe.Util.member "workspace_memory" page in
+  let rows = Yojson.Safe.Util.(memory |> member "matches" |> to_list) in
+  let is_fact row = Yojson.Safe.Util.member "entry_type" row = `String "world_fact" in
+  let hit = List.find is_fact rows in
+  check int "one resource and one visible fact" 2 (List.length rows);
+  let modify key value obj =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc obj)) in
+  let page_with rows =
+    let edited = modify "workspace_memory" (modify "matches" (`List rows) memory) page in
+    make_result (Yojson.Safe.to_string edited) in
+  let change_fact next = page_with (List.map (fun row -> if is_fact row then next else row) rows) in
+  store 17 search_calls (page_with [hit; hit]);
+  store 18 search_calls (change_fact (`Assoc (List.remove_assoc "updated_seq" (Yojson.Safe.Util.to_assoc hit))));
+  store 19 search_calls (change_fact (modify "target_id" (`String "wf-malformed") hit));
+  store 20 search_calls (change_fact (modify "lifecycle" (`String "molted") hit));
   let corrected = "publish the new service at six" in
   let next =
     require_ok World_memory_db.error_to_string
@@ -1976,10 +2104,10 @@ let test_world_fact_reply_evidence () =
   check bool "the world fact advanced since the capture" true
     (latest.revision > fact.revision && latest.updated_seq > fact.updated_seq);
   let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
-  let path ?(index = "2") turn =
+  let path ?(index = "2") ?(origin = "world_fact") turn =
     Uri.with_query'
       (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/memory-formation"))
-      [ "origin", "world_fact"; "turn_ref", Ids.Turn_ref.to_string (turn_ref turn); "index", index ]
+      [ "origin", origin; "turn_ref", Ids.Turn_ref.to_string (turn_ref turn); "index", index ]
     |> Uri.to_string
   in
   let expect label headers path expected =
@@ -1996,7 +2124,7 @@ let test_world_fact_reply_evidence () =
   List.iter (fun (turn, label) -> ignore (expect label admin (path turn) 404 : string))
     [ 2, "request did not generate the reply"; 3, "different tool"; 4, "different by-ID argument"
     ; 5, "raw and mirrored revisions differ"; 6, "ambiguous call ID"; 7, "duplicate payload field"
-    ; 10, "failed tool result"; 11, "different result envelope call ID" ];
+    ; 10, "failed tool result"; 11, "different result envelope call ID"; 12, "omitted World result" ];
   ignore (expect "duplicate mirror field" admin (path 9) 503 : string);
   let exact turn =
     `Assoc
@@ -2012,6 +2140,29 @@ let test_world_fact_reply_evidence () =
     let raw = expect "exact captured world fact" admin (path turn) 200 in
     check bool "the historical world revision alone is returned" true
       (Yojson.Safe.equal (exact turn) (json_body raw))) [ 1; 8 ];
+  let searched turn = path ~origin:"world_search" turn in
+  ignore (expect "worker cannot open another Keeper's result page" worker (searched 13) 403 : string);
+  ignore (expect "an explicit page is not a by-ID read" admin (path 13) 404 : string);
+  List.iter (fun (turn, label) -> ignore (expect label admin (searched turn) 404 : string))
+    [ 1, "a by-ID lookup cannot stand in for a page"; 14, "a different search"
+    ; 15, "another tool"; 16, "unbound result"; 17, "duplicate fact"; 18, "no recorded sequence"
+    ; 19, "malformed identity"; 20, "inactive record" ];
+  let captured = expect "a verified mixed page" admin (searched 13) 200 |> json_body in
+  let module Json = Yojson.Safe.Util in
+  check bool "only the returned World fact and its original version are available" true
+    (Yojson.Safe.equal captured
+       (`Assoc [ "schema", `String "masc.reply-world-search.v1"
+               ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 13)
+               ; "index", `Int 2; "query", `String "service"; "all_terms_count", `Int 2
+               ; "facts", `List [modify "position" (`Int (Option.get (List.find_index is_fact rows)))
+                                   (Json.member "fact" (exact 13))] ]));
+  let page_history id = searched 13 ^ "&view=history&fact_id=" ^ id in
+  ignore (expect "an unrelated ID cannot open history" admin (page_history mismatched_id) 404 : string);
+  let sequence = expect "search proves its exact history after retirement" admin
+      (page_history fact_id) 200 |> json_body in
+  check int "the historical search retained its sequence" fact.updated_seq
+    (Json.member "updated_seq" sequence |> Json.to_int);
+  check string "the ledger verifies that captured version" "complete" (Json.member "status" sequence |> Json.to_string);
   let history turn id = path turn ^ "&view=history&fact_id=" ^ id in
   ignore (expect "history requires a captured fact ID" admin (path 1 ^ "&view=history") 400 : string);
   ignore (expect "history cannot override the captured revision" admin
@@ -2056,24 +2207,39 @@ let test_automatic_world_recall () =
   let config = Workspace.default_config base_path in
   let trace_id = "automatic-world-recall-fixture" in
   let claim = "Retained rotor tolerance is 8397 microseconds" in
-  let fact : Keeper_workspace_memory_host_recall.delivered_fact =
+  let fact : Snapshot.captured_world_fact =
     { fact_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim
     ; claim; revision = 2; updated_seq = 3
-    ; selection_use = Some Keeper_workspace_memory_selection.For_current_decision } in
+    ; selection_use = Some Snapshot.For_current_decision } in
   let wire : Llm_provider.Request_wire_observer.observation =
     { phase = Pre_dispatch_serialization; capture_id = Some "world-recall-capture"
     ; provider = "openai-compatible"; model = "fixture"; http_codec = "chat"
     ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c'
     ; message_rows = None } in
-  let write turn (fact : Keeper_workspace_memory_host_recall.delivered_fact) reply_request_node_id =
+  let write turn (fact : Snapshot.captured_world_fact) reply_request_node_id =
     let system_text = "Host state with the captured selection. " ^ fact.claim in
     let message = Agent_core.Agent_turn.make_system_context_message system_text in
     let caller = Agent_core.Types.text_message User "Read the rotor tolerance" in
     let messages = [ caller; message ] in
-    let recall = Snapshot.bind_world_recall ~system_text [ fact ] messages in
-    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
-      ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
-      ~automatic_world_recall:recall ~system_prompt:"fixture system" ~messages ~tools:[])
+    (* Store the actual payloads under a distinct trace, then replay the
+       historical v4 metadata for the requested turn. *)
+    let payload_trace =
+      if Option.is_some reply_request_node_id then "archived-world-payload" else trace_id in
+    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id:payload_trace
+      ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
+      ~automatic_memory_digest:None ~system_prompt:"fixture system" ~messages ~tools:[]);
+    if Option.is_some reply_request_node_id then (
+      let turn_ref = Ids.Turn_ref.make ~trace_id:payload_trace ~absolute_turn:turn in
+      let payload = require_ok Snapshot.read_error_to_string
+          (Snapshot.read_manifest ~config ~keeper:keeper_name ~turn_ref) in
+      let archived : Snapshot.t =
+        { payload.mf_snapshot with trace_id; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn
+        ; reply_capture_id = None
+        ; automatic_world_recall = Some {world_message_index = 1; world_facts = [fact]} }
+      in
+      Dated_jsonl.append
+        (Keeper_types_support.keeper_provider_input_store config keeper_name)
+        (Snapshot.to_json archived))
   in
   write 6 { fact with selection_use = None } (Some "native-world-recall-no-use");
   write 7 fact (Some "native-world-recall-reply");
@@ -2185,7 +2351,7 @@ let test_automatic_world_recall () =
   in
   let open Yojson.Safe.Util in
   let timeline = read_history 9 in
-  check string "a real automatic selection has complete history" "complete"
+  check string "archived World recall has complete history" "complete"
     (timeline |> member "status" |> to_string);
   check bool "World history keeps the local source claim private" false
     (contains ~needle:source_claim (Yojson.Safe.to_string timeline));
@@ -2314,7 +2480,7 @@ let test_exact_reply_request_evidence () =
     match Keeper_provider_input_snapshot.write_best_effort ~config ~keeper:keeper_name
             ~trace_id ~absolute_turn ~runtime_profile:"local" ~wire
             ~reply_request_node_id:(Some node) ~automatic_memory_digest:None
-            ~automatic_world_recall:None ~system_prompt:("system for " ^ node) ~messages ~tools:[] with
+            ~system_prompt:("system for " ^ node) ~messages ~tools:[] with
     | Some id -> id
     | None -> fail "bound capture fixture was not saved"
   in

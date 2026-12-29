@@ -291,6 +291,10 @@ let private_scope_owner = function
 
 let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
+let is_indexable_fact (fact : world_fact) =
+  is_active_lifecycle fact.lifecycle && not (is_private_scope fact.scope)
+;;
+
 (* 0 is the lifecycle a fact is most trusted in. *)
 let lifecycle_rank = function
   | Canonical -> 0
@@ -301,7 +305,15 @@ let lifecycle_rank = function
 ;;
 
 let stronger_lifecycle a b = if lifecycle_rank b < lifecycle_rank a then b else a
-let is_world_fact_id id = String.starts_with ~prefix:"wf-" id
+let fact_prefix = "wf-"
+let fact_digits = 24
+
+let is_world_fact_id id =
+  let start = String.length fact_prefix in
+  String.length id = start + fact_digits && String.starts_with ~prefix:fact_prefix id
+  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
+       (String.sub id start fact_digits)
+;;
 
 let fact_readable ~reads_keeper (fact : world_fact) =
   List.for_all reads_keeper (keepers_of_provenance fact.provenance)
@@ -371,7 +383,7 @@ let validate_claim raw =
 
 let fact_id fields =
   let hex = Agent_core_sha256.hex (Yojson.Safe.to_string (`List fields)) in
-  "wf-" ^ String.sub hex 0 24
+  fact_prefix ^ String.sub hex 0 fact_digits
 ;;
 
 let fact_id_of_claim ~scope ~claim =
@@ -707,6 +719,5 @@ let search_hit_fields (h : search_hit) =
   ; "target_id", `String h.target_id
   ; "title", `String h.title
   ; "body", `String h.body
-  ; "score", `Float h.score
   ]
 ;;

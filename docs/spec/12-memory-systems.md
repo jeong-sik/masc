@@ -33,9 +33,9 @@ again from that line (`Librarian_store`).
 
 World observations are rendered as typed layers by `Keeper_context_layers`.
 The renderer keeps an immutable text value with ordered raw UTF-8 spans and
-SHA-256 digests. The world-frame prefix, direct-turn context, unprojected input,
-and appended host workspace recall are explicitly unattributed; a heading or
-similar sentence does not assign them to a world layer. Each layer is rendered
+SHA-256 digests. The world-frame prefix, direct-turn context and unprojected input
+are explicitly unattributed. A heading or similar sentence cannot assign
+them to a world layer. Each layer is rendered
 once for that value. Projection for the actual offered tools produces a new
 value instead of reusing the preliminary observation's partition.
 
@@ -52,6 +52,19 @@ Dynamic_context span inside an omitted-held carrier describes locally omitted
 input, not bytes delivered on that request. Tool history, server acceptance,
 remote retention and remote ejection are outside this proof. The partition
 does not change layer relevance or independently omit individual world layers.
+
+Both direct and autonomous turns place the shared memory discovery notice
+in `Workspace_memory`. The direct renderer puts the leading separator in
+`World_frame` so the session can match the exact same notice in either
+direction. The notice contains only host observations and the reader route.
+The wiki route, Lane references and approval observation stay in `Direct_turn`.
+The recent conversation has its own outside-text span.
+
+An official client can reuse an acknowledged copy of that layer until
+the rendered observation or lookup route changes. Without a matching
+receipt, including after a reset, it sends the current notice. A turn
+without the layer retires its receipt when the partition is known. A
+retained notice grants no access to the underlying claims.
 
 ## Write Contract
 
@@ -85,9 +98,17 @@ label. The authenticated owner/operator is a role when no external actor
 identity exists. The librarian may retain an explicitly stated preference,
 stable responsibility, ongoing commitment, or jointly validated history, but
 must not infer a personality, sensitive trait, or motive from an isolated
-exchange. A changed relationship is two explicit operations: retract the
-superseded claim by exact identity with a durable reason, then write the
-corrected claim.
+exchange. To correct an ordinary current claim, including a relationship
+claim, pass its exact `memory_id` as `supersedes` to `keeper_memory_write`.
+The writer commits the removal and successor together. Use a retraction
+with a durable reason to withdraw a claim without replacing it.
+
+An absent target writes nothing. If the successor is current the answer
+is `already_superseded`. If neither is held the writer refuses with
+`supersedes_not_current`, including when both IDs name the same missing
+claim. Only a held ordinary claim can give `supersedes_self`. Recheck
+current Memory before retrying a correction. An earlier receipt can identify a
+claim even after that claim or its supporting evidence has changed.
 
 Speaker provenance reaches the Librarian through the rows of the
 producer-owned durable stores that a turn-log unit names
@@ -142,15 +163,14 @@ context from the Librarian and shared memory discovery have separate paths.
 
 | Retrieval available on this request | Ordinary recall when enabled |
 |---|---|
-| Direct or loadable search or admitted selection | Current ordinary digest, file-store status, invalidations and the actual lookup route |
+| Direct or loadable search | Current ordinary digest, file-store status, invalidations and the actual lookup route |
 | Only an artifact reader | Revalidate file claims and retain a paged snapshot when there are facts to publish |
 | None | Current ordinary digest and an explicit notice of unavailable retrieval |
 
-Before offering `keeper_memory_select`, MASC calls `System_one_config.for_keeper`
-for `Workspace_memory_selection`. The job must be enabled, the Keeper must
-have access and its [configured model order or decision servers](../RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
-must be available. The call checks policy again. `keeper_tool_search` counts as a route only
-when offered with a live loader and the requested deferred tool.
+`Keeper_request_tool_access.route` resolves each tool on this request.
+`keeper_tool_search` counts as a route only when offered with a live loader
+and the requested deferred tool. The responding Keeper decides which
+evidence applies. Recall preparation makes no model call.
 A changed file can invalidate stored claims during lookup. Pending
 invalidation receipts retire after the turn settles.
 
@@ -171,11 +191,42 @@ partial resume, the notice gives the common `sha256:` once and lists the
 first 12 hex digits of each held ID. When a short name is ambiguous among
 the previous and current rows, it lists all 64 digits. Lookups and writes
 still require exact IDs. A reset or changed row needs its complete text.
-The native provider path can attach `automatic_memory_digest` and
-`automatic_world_recall` evidence to a recorded request. Compare the
-actual request, message index and ordered identities for that turn before
-counting delivery. Missing evidence leaves delivery unknown. Neither a
+The native provider path can attach `automatic_memory_digest` to a
+reply-bound request. A stored `automatic_world_recall` records the World
+facts captured with that particular reply. Its claims and versions remain
+historical evidence. Compare the actual request, message index and ordered
+identities for that turn before counting delivery. Missing evidence leaves delivery unknown. Neither a
 capture nor a retrieval proves that the model relied on it.
+
+The private reply reader binds each inline tool result to one successful
+call in the same captured exchange. The outer and inner call IDs must
+agree. Duplicate JSON fields, a contradictory structured copy, an extra
+result block or a known omission in the serializer's message rows prevent
+attribution. Merged rows can carry multiple occurrences. Where ancestry
+is unavailable the evidence describes the captured request only. A Fleet
+stamp on a verified Outside context preserves its ordinary digest.
+
+For ordinary formation the reader uses the live search argument decoder.
+The returned scope, normalized query, page and count must agree with that
+call. Only `current` or `all` can return an ordinary current claim. Its
+text must identify the requested `memory_id`, with exactly one such row
+and the requested `fact_version`. A unique retrieval receipt for the same
+Keeper must record that version and the same query or browse. A later
+reply can contain that earlier exchange. Reading it cannot establish that
+the claim is still current.
+
+A World by-ID read binds the ID, public revision and change sequence to the
+captured response. For a World search use `origin=world_search` at the same
+private `provider-input/memory-formation` endpoint. It verifies the original
+query and returns the ordered World facts with their zero-based positions
+on that page. `all_terms_count` counts all visible hits matching every term,
+including resources. The complete matches precede partial matches. A null
+count means the query was shortened and full coverage is unknown.
+The optional `reply_id` selects a specific reply within the turn.
+Only those facts can open `view=history` or an authorized `view=source`.
+A resource has no World fact coordinates. An absent sequence, repeated fact
+or mismatched result leaves the raw input readable without a verified link.
+No reader infers the original version from today's record or a timestamp.
 
 `keeper_memory_search` requires a string query. A deliberately blank query
 browses durable stores. An invalid query, source, limit or cursor shape
@@ -193,7 +244,9 @@ For each such match `Fts5_query` uses the inverse document frequency from
 [SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function) for one
 occurrence in an average-length document. Repeating a word in the document
 does not increase this contribution. World search counts its short-term
-frequencies over the reader's visible rows before pagination. Keeper search
+frequencies over distinct visible indexed documents before pagination.
+A duplicate of a match or a miss counts once. The trigram ranking still
+uses SQLite's index-wide statistics. Keeper search
 counts them over the indexed claims. If ranking fails, a partial scan keeps store order within each group
 and indicates incomplete coverage. For current results the ordered
 `selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,
@@ -279,7 +332,30 @@ cleanup and corrections) go through the same single writer. Unmentioned facts ar
 subject to derivation support; derived facts whose premises disappear are
 removed as `Support_lost` and recorded in `change.invalidated`. No priority
 score, recency rule, or silent eviction heuristic decides which memories
-survive; structural growth triggers proactive `Molt_and_synthesize` rounds.
+survive. Context compaction and memory growth can trigger a
+`Molt_and_synthesize` round.
+
+`Librarian_answer` uses the same permissions for the response schema
+and commit planning. A range read may add observations, confirm, correct,
+combine, retire, synthesize and propose shared facts. Only `Make_room`
+and `Molt_and_synthesize` may archive facts with `molt`. If a decoded
+range answer requests that operation, the writer records
+`not_valid_in_range` for it. Its references remain available to the
+other operations in that answer. A single item shown without Memory
+permits only `add` and `remember_personal`, with no working-state update.
+
+An earlier build cannot decode `not_valid_in_range`. If the last complete
+journal row contains that reason, the earlier writer stops at boot with
+`Log_unreadable` for that Keeper. Before a downgrade, check that a
+compatible journal and its matching snapshot are recoverable together.
+Do not truncate a committed row to make the reader start.
+
+| Ordinary fact after the commit | Recorded change | Where to find it |
+|---|---|---|
+| Current | Added or observed again | Current snapshot and current search |
+| Replaced | Revised, superseded or merged | The earlier claim and successor in absorbed history |
+| Retired | Dropped, retracted or unsupported | Removal in the journal or its archive |
+| Archived for space | Molted | Original and reason in the journal or its archive |
 
 ## Committed revision lineage
 
@@ -309,6 +385,46 @@ Keeper and turn reference. The World reader groups public changes by memory
 identity. A recorded support gain or loss counts as a change to an existing
 claim. An initial creation appears under recent activity. Dive opens the
 existing relationship views.
+
+## Background model usage
+
+`Memory_lane_usage` counts the Exact slot observations made inside each
+memory producer's walk. The server publishes these process counters through
+its existing OpenTelemetry metric source. Read labelled deltas for the same
+process lifetime. Restarts reset the counters. Export requires a configured
+collector. An absent series or a startup zero without labels says nothing
+about usage.
+
+| Lane | Operation |
+| --- | --- |
+| `librarian_memory` | `read_range`, `read_item_alone`, `make_room`, `molt` |
+| `workspace_memory_curator` | `plan_search`, `classify` |
+
+Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
+`outcome` (`accepted`, `rejected` for domain validation, `not_admitted`,
+`failed` or `unresolved`). An accepted response can still lose a race to
+commit. When a CLI returns valid JSON that the lane declines, the outcome
+is `rejected`. Invalid JSON counts as `failed`. A narrower batch or a
+second candidate can incur its own cost.
+
+- `masc_keeper_memory_model_visits_total` adds `coverage`. For the observed
+  dispatches, compare `reported` to the sum of `reported` and `unreported`.
+  Track `not_dispatched` separately. A CLI dispatch means the local client
+  was invoked. Its remote usage is unknown. Slots filtered before a walk
+  contribute no observation. Even within a walk, the capture records a
+  full HTTP slot and a held CLI slot, but omits held HTTP slots, full CLI
+  slots, clients with unpublished seats and invalid HTTP declarations that
+  never enter a flow. Do not compare `not_dispatched` rates across transports.
+- `masc_keeper_memory_model_tokens_total` adds `field`. It counts only
+  decoded usage, including usage from semantically rejected answers. Read
+  `input`, `output`, `cache_read` and `cache_creation` separately. Providers
+  can include cached tokens in input. Missing reports contribute no sample.
+  An individual field missing from a decoded report may normalize to zero.
+
+These best-effort counters measure neither the Keeper turn prompt nor the
+separate working-context Librarian. They carry no prompt, query, identity
+of a Keeper or account, route, or price. They cannot attribute spend to a
+Task or establish that an agent made a better decision.
 
 ## Shared Wiki System
 
@@ -522,12 +638,11 @@ or a ledger write. A visit already started still checks its authority
 before publication. An unrelated store change queues a later read and
 leaves the current request in place.
 
-On full surfaces that cannot call or load the shared reader, host
-selection can supply evidence when the same selection policy admits
-the Keeper. With selection disabled or the Keeper excluded, it skips
-candidate loading and adds no selected facts. A normal discovery notice
-names the store, readable claims, conflicts, snapshot identity and lookup
-route. The number of Curator classifications is available in its inventory.
+The discovery notice names the store, visible counts of claims and
+conflicts, snapshot identity and lookup route. It includes no claim bodies.
+When the shared reader is neither offered nor loadable, the notice reports
+the limitation. It never triggers a separate evaluation or evidence lookup.
+The Curator inventory lists the number of classifications.
 World proposals are never counted as Curator classifications. Its briefing body
 is available on demand via `view=briefing`. World Memory lists visible
 facts by lifecycle and latest write within a lifecycle. A `Canonical`
@@ -540,6 +655,14 @@ The 4 KiB limit covers the entire `world_index:` line, including the
 untrusted notice, JSON escaping and final newline. The exact line is
 part of the question ID. An isolated item lacks that index. Omission
 from this preview cannot establish novelty or corroborate a proposal.
+
+The Librarian puts conditions and exceptions in the promoted `claim`.
+If it cannot distinguish what happened from a conditional recommendation,
+it should omit the proposal. For example, a check might always run one
+suite, with additional tests recommended when another suite changes.
+Reporting that the check runs every suite would change the rule.
+The planner validates source references and the permitted scope. It
+cannot establish that the wording preserves this distinction.
 
 The next Keeper turn may receive all, part or none of its ordinary
 memory. The Librarian carries forward the scope, timing and evidence
@@ -588,6 +711,10 @@ another Keeper's source IDs, texts or the number of sources.
 A fact can have several states. None authorizes an action or a lifecycle
 change. Discovery, index and briefing do not read these source stores.
 Use the returned revision to detect changes between search and detail.
+Two distinct hits can share the same original. Counting them as independent
+evidence can exaggerate support even if both report `exact_current`.
+Before citing a rule, check the governing source for that version, including
+its scope and exceptions. If the original is inaccessible, disclose the gap.
 
 When a World page names ordinary sources, a single separate read of the
 Curator ledger supplies `curator_sources` for the page. The host applies
@@ -599,6 +726,39 @@ hidden, excluded or unreadable classifications otherwise give `unresolved`.
 No group IDs or Curator text are included. A Curator conflict does not
 create a World edge or change its conflict count. The Curator, original
 stores and World revision can change independently between observations.
+
+An explicit `keeper_workspace_memory_read` uses one set of reader decisions
+across the chosen store, source observations and Curator classifications.
+Before returning, it checks the consulted permissions again. If it cannot
+confirm them, the read fails without returning the page or its counts.
+This does not freeze the source stores or confer authority to act.
+
+A World search hit names its `target_id`. A fact hit also includes
+`revision` and `updated_seq`.
+The rank orders results within the search engine. The response omits
+the raw corpus score. The search index and its visible records are read
+in one transaction. If the kind, title, body or facets of a visible search
+row disagree with the record, the read fails. A resource replacing an
+earlier kind under one ID retires the previous search row. A World fact
+with the same ID occupies a separate namespace. Before the next refresh,
+identical copies of a document count once and take one place in the page.
+Each matching copy still has to agree with the visible record.
+
+The Curator index refresh, queued at server startup, reconciles the FTS
+table inside its write transaction. It uses the complete shared inventory
+read for the digest. It retains one matching copy, removes obsolete copies
+and restores missing rows, including entries kept because their source
+could not be opened. A repair alone consumes no fact revision, digest
+revision or change sequence. Keeper searches never run this repair.
+
+For a mismatch or unknown search kind, look up `world_memory_fts rowid=`
+in the server log. The number locates the affected SQLite row in that
+database before another write. It is not a durable document ID. The tool
+error omits the row number and the stored value. A matching stale row
+can keep failing searches until the next successful index refresh. An
+unknown kind aborts the entire refresh, including Wiki and artifact updates.
+Use a build that understands the stored kinds before the next startup
+refresh. Do not delete rows or rewrite the source facts to bypass this check.
 
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and

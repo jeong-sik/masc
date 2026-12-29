@@ -1260,7 +1260,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     (* A resume file only takes effect once the conversation is compacted and
        the client records a new prompt. It keeps out what the resume prompt
        carries, so that record never holds a stale copy of it. *)
-    let prompt, held_context, system_file_messages =
+    let prompt, held_context, system_file_messages, delivery_mode =
       match session_mode with
       | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved ->
         (* Encoding a long conversation is CPU work over immutable messages.
@@ -1278,7 +1278,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ( prompt
         , Host.start_held_context ~turn_observation:prepared.turn_observation
             ?composed_context prepared.messages
-        , system_messages )
+        , system_messages
+        , if session_mode = Runtime_claude_turn.Start then Runtime_prompt_delivery.Start
+          else Runtime_prompt_delivery.Start_unsaved )
       | Runtime_claude_turn.Resume { session_id } ->
         let goal =
           Keeper_turn_bridge.prepend_resume_handoff
@@ -1310,7 +1312,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               | Agent_core.Types.Tool -> None)
               prepared.messages)
         in
-        delivery.prompt, delivery.held_context, system_messages
+        delivery.prompt, delivery.held_context, system_messages,
+        Runtime_prompt_delivery.Resume delivery.block_actions
     in
     let context_frontier : Session_store.context_frontier =
       {message_count=List.length snapshot_messages;
@@ -1505,7 +1508,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         | None -> Ok ()
         | Some detail -> Error (internal_error detail)
       in
-      Finish.completed finish ~source:"claude_code"
+      let client_session =
+        Runtime_observation.Claude_code_session { mode = delivery_mode; compacted = !compacted }
+      in
+      Finish.completed ~client_session finish ~source:"claude_code"
         ~settle:(fun () -> settle_session ~session_id:turn.session_id ~turn_id:turn.turn_id)
         (answer_of_turn turn)
     in

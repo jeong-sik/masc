@@ -57,12 +57,9 @@ let redacted_runtime_observation_to_json
     ; "attempt_details_source", `String obs.attempt_details_source
     ]
   in
-  match obs.codex_session with
+  match obs.client_session with
   | None -> `Assoc fields
-  | Some (Codex_start reason) ->
-    `Assoc (("codex_start", `String (Runtime_observation.codex_start_to_string reason)) :: fields)
-  | Some (Codex_resume delivery) ->
-    `Assoc (("codex_resume", Runtime_prompt_delivery.to_json delivery) :: fields)
+  | Some session -> `Assoc (Runtime_observation.client_session_field session :: fields)
 ;;
 
 let tool_surface_json (result : Keeper_agent_run.run_result option) =

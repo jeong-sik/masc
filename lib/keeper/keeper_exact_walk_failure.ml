@@ -369,6 +369,11 @@ let cli_observation (failure : Keeper_lane_cli_oneshot.failure) = match failure 
 
 let cli_invalid_domain_answer ~runtime_id = {runtime_id;cause=Invalid_domain_answer}
 let cli_observation_slot observation = observation.runtime_id
+let cli_domain_rejected observation = match observation.cause with
+  | Invalid_domain_answer -> true
+  | Unknown_runtime | Not_official | Held _ | Invalid_json_answer
+  | Codex_context_refused _ | Claude_context_refused _ | Codex_measured_input_refused _
+  | Native_failed (Codex | Claude | Claude_admission | Antigravity | Host) -> false
 let cli_was_dispatched observation = match observation.cause with
   | Unknown_runtime | Not_official | Held _ -> false
   | Invalid_json_answer | Invalid_domain_answer | Codex_context_refused _

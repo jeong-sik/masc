@@ -444,7 +444,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_file_list", Own_keepers, keeper_shard_read);
     ("keeper_workspace_memory_read", Carries_keepers, keeper_shard_read);
     ("keeper_memory_search", Own_keepers, keeper_shard_read);
-    ("keeper_memory_select", Own_keepers, keeper_shard_read);
     ("keeper_memory_retract", Own_keepers, keeper_shard_write);
     ("keeper_memory_write", Own_keepers, keeper_shard_write);
     ("keeper_constitution_write", No_keeper, keeper_shard_write);

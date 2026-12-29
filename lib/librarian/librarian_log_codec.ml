@@ -287,6 +287,7 @@ type why_kind =
   | Kind_source_reserved_for_personal_memory
   | Kind_removed_during_flight
   | Kind_not_valid_alone
+  | Kind_not_valid_in_range
   | Kind_not_valid_in_room
   | Kind_successor_unsupported
   | Kind_promotion_refused
@@ -300,6 +301,7 @@ let why_kind_of : Effects.why_not -> why_kind = function
   | Source_reserved_for_personal_memory -> Kind_source_reserved_for_personal_memory
   | Removed_during_flight { seq = (_ : int) } -> Kind_removed_during_flight
   | Not_valid_alone -> Kind_not_valid_alone
+  | Not_valid_in_range -> Kind_not_valid_in_range
   | Not_valid_in_room -> Kind_not_valid_in_room
   | Successor_unsupported -> Kind_successor_unsupported
   | Promotion_refused -> Kind_promotion_refused
@@ -315,6 +317,7 @@ let why_kind_token = function
   | Kind_source_reserved_for_personal_memory -> Effects.why_not_kind Source_reserved_for_personal_memory
   | Kind_removed_during_flight -> Effects.why_not_kind (Removed_during_flight { seq = 0 })
   | Kind_not_valid_alone -> Effects.why_not_kind Not_valid_alone
+  | Kind_not_valid_in_range -> Effects.why_not_kind Not_valid_in_range
   | Kind_not_valid_in_room -> Effects.why_not_kind Not_valid_in_room
   | Kind_successor_unsupported -> Effects.why_not_kind Successor_unsupported
   | Kind_promotion_refused -> Effects.why_not_kind Promotion_refused
@@ -330,6 +333,7 @@ let why_kinds =
   ; Kind_source_reserved_for_personal_memory
   ; Kind_removed_during_flight
   ; Kind_not_valid_alone
+  ; Kind_not_valid_in_range
   ; Kind_not_valid_in_room
   ; Kind_successor_unsupported
   ; Kind_promotion_refused
@@ -534,7 +538,7 @@ let why_to_json (why : Effects.why_not) =
   | Removed_during_flight { seq } -> `Assoc [ token; f_seq, `Int seq ]
   | Refused_by_world_memory { reason } -> `Assoc [ token; f_reason, `String reason ]
   | Unknown_ref | Ref_used_twice | Source_outside_question | Source_reserved_for_personal_memory
-  | Not_valid_alone | Not_valid_in_room
+  | Not_valid_alone | Not_valid_in_range | Not_valid_in_room
   | Successor_unsupported | Promotion_refused | Too_many_promotions -> `Assoc [ token ]
 ;;
 
@@ -943,6 +947,7 @@ let why_of_json json : (Effects.why_not, wire_error) result =
   | Kind_source_outside_question -> alone Effects.Source_outside_question
   | Kind_source_reserved_for_personal_memory -> alone Effects.Source_reserved_for_personal_memory
   | Kind_not_valid_alone -> alone Effects.Not_valid_alone
+  | Kind_not_valid_in_range -> alone Effects.Not_valid_in_range
   | Kind_not_valid_in_room -> alone Effects.Not_valid_in_room
   | Kind_successor_unsupported -> alone Effects.Successor_unsupported
   | Kind_promotion_refused -> alone Effects.Promotion_refused

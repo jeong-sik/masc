@@ -531,8 +531,7 @@ let ask_system_one ~clock prepared =
       | System_one_config.Host_account_not_shared | System_one_config.Route_unconfigured
       | System_one_config.No_armed_destination
       | System_one_config.Board_attention_disabled
-      | System_one_config.Context_review_disabled | System_one_config.Skill_applicability_disabled
-      | System_one_config.Workspace_memory_selection_disabled ) ->
+      | System_one_config.Context_review_disabled | System_one_config.Skill_applicability_disabled ) ->
     System_one_off
   | Ok { System_one_client.route = Servers _; _ } when not (declares_http_slot prepared.slots) ->
     System_one_cli_only

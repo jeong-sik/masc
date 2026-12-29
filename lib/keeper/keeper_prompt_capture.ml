@@ -120,6 +120,7 @@ type carrier_diff =
       { from_bytes : int
       ; to_bytes : int
       ; delta_bytes : int
+      ; common_prefix_bytes : int
       ; from_sha256 : Agent_core_sha256.t
       ; to_sha256 : Agent_core_sha256.t
       ; added_lines : int
@@ -825,6 +826,16 @@ let all_removed_hunks text =
 
 (* --- Diff Turns --- *)
 
+(* Both texts are available here, before splitting into lines. Block
+   digests alone miss shared bytes inside a changed block. *)
+let common_prefix_bytes before after =
+  let limit = Int.min (String.length before) (String.length after) in
+  let rec scan i =
+    if i < limit && Char.equal before.[i] after.[i] then scan (i + 1) else i
+  in
+  scan 0
+;;
+
 let diff_carrier blob_store from_opt to_opt =
   match from_opt, to_opt with
   | None, None -> Ok Carrier_both_absent
@@ -858,6 +869,7 @@ let diff_carrier blob_store from_opt to_opt =
            { from_bytes = from_art.art_bytes
            ; to_bytes = to_art.art_bytes
            ; delta_bytes = to_art.art_bytes - from_art.art_bytes
+           ; common_prefix_bytes = common_prefix_bytes from_text to_text
            ; from_sha256
            ; to_sha256
            ; added_lines
@@ -1201,6 +1213,7 @@ let carrier_diff_to_json = function
       { from_bytes
       ; to_bytes
       ; delta_bytes
+      ; common_prefix_bytes
       ; from_sha256
       ; to_sha256
       ; added_lines
@@ -1212,6 +1225,7 @@ let carrier_diff_to_json = function
       ; "from_bytes", `Int from_bytes
       ; "to_bytes", `Int to_bytes
       ; "delta_bytes", `Int delta_bytes
+      ; "common_prefix_bytes", `Int common_prefix_bytes
       ; "from_sha256", `String (Agent_core_sha256.to_hex from_sha256)
       ; "to_sha256", `String (Agent_core_sha256.to_hex to_sha256)
       ; "added_lines", `Int added_lines

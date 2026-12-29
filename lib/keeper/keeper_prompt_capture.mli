@@ -154,6 +154,10 @@ type carrier_diff =
       { from_bytes : int
       ; to_bytes : int
       ; delta_bytes : int
+      ; common_prefix_bytes : int
+        (** Equal bytes at the beginning of the two captured texts, including
+            separators and the equal part of the first differing block. The
+            boundary can be inside a UTF-8 character. *)
       ; from_sha256 : Agent_core_sha256.t
       ; to_sha256 : Agent_core_sha256.t
       ; added_lines : int

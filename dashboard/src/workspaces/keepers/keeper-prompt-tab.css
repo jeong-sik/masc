@@ -119,6 +119,7 @@
 .kpt-turn-option {
   flex: 0 0 auto;
   min-width: 128px;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -186,6 +187,7 @@
 .kpt-turn-meta {
   display: flex;
   flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: var(--sp-1);
   font-size: var(--fs-11);
@@ -219,6 +221,12 @@
 .kpt-badge[data-tone='changed'] { background: var(--warn-soft); color: var(--warn-fg); }
 .kpt-badge[data-tone='unchanged'] { color: var(--fg-3); }
 .kpt-badge[data-tone='info'] { background: var(--info-soft); color: var(--info-fg); }
+
+.kpt-turn-meta data.kpt-badge {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /* ── Context Window & Cache Breakdown Strip ── */
 .kpt-ctx-strip {
@@ -557,7 +565,6 @@
 }
 
 .kpt-diff-card-head {
-  cursor: pointer;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -566,6 +573,10 @@
   background: var(--bg-2);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
+}
+
+summary.kpt-diff-card-head {
+  cursor: pointer;
 }
 
 .kpt-diff-card-head:focus-visible {

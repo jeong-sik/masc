@@ -261,6 +261,18 @@ describe('prompt capture wire decoders', () => {
     ).toThrow()
   })
 
+  it('allows a fully shared shorter text but refuses impossible common byte counts', () => {
+    const read = (prefix: number, after: number) => decodePromptDiff(diffPayload({ assembled: {
+      status: 'changed', from_bytes: 4, to_bytes: after, delta_bytes: after - 4, common_prefix_bytes: prefix,
+      from_sha256: 'f'.repeat(64), to_sha256: 'e'.repeat(64), added_lines: 1, removed_lines: 1, hunks: [],
+    } })).assembled
+    expect(read(4, 5)).toMatchObject({ common_prefix_bytes: 4 })
+    expect(read(2, 2)).toMatchObject({ common_prefix_bytes: 2 })
+    expect(() => read(3, 2)).toThrow()
+    expect(() => read(4, 4)).toThrow()
+    expect(() => read(-1, 5)).toThrow()
+  })
+
   it('decodes prompt-diff.v1 strictly and refuses unknown status/line kinds', () => {
     const diff = decodePromptDiff(diffPayload())
     expect(diff.summary.delta_bytes).toBe(6)

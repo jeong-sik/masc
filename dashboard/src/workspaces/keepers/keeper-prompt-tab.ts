@@ -865,8 +865,21 @@ function HunksView({ hunks }: { readonly hunks: readonly DiffHunk[] }) {
   `
 }
 
-function CarrierDiffCard({ title, diff }: { readonly title: string; readonly diff: CarrierDiff }) {
-  if (diff.status === 'both_absent' || diff.status === 'same') return null
+function CarrierDiffCard({ carrier, diff }: {
+  readonly carrier: 'system_prompt' | 'assembled'
+  readonly diff: CarrierDiff
+}) {
+  const title = carrier === 'system_prompt' ? 'System prompt' : '추가 맥락'
+  if (diff.status === 'both_absent' || diff.status === 'same') return html`
+    <div className="kpt-diff-card" data-carrier=${carrier}>
+      <div className="kpt-diff-card-head">
+        <strong>${title}</strong>
+        ${diff.status === 'same'
+          ? html`<span>전체 동일 · <data value=${diff.bytes}>${diff.bytes.toLocaleString('ko-KR')} B</data></span>`
+          : html`<span className="kpt-note-muted">두 턴 모두 본문 없음</span>`}
+      </div>
+    </div>
+  `
   const label =
     diff.status === 'added'
       ? `추가됨 +${diff.to_bytes.toLocaleString('en-US')} B (+${diff.added_lines}줄)`
@@ -874,10 +887,16 @@ function CarrierDiffCard({ title, diff }: { readonly title: string; readonly dif
         ? `제거됨 -${diff.from_bytes.toLocaleString('en-US')} B (-${diff.removed_lines}줄)`
         : `변경됨 ${formatSignedBytes(diff.delta_bytes)} (+${diff.added_lines}/-${diff.removed_lines}줄)`
   return html`
-    <details className="kpt-diff-card">
+    <details className="kpt-diff-card" data-carrier=${carrier}>
       <summary className="kpt-diff-card-head">
         <strong>${title}</strong>
         <span className="kpt-badge" data-tone=${diff.status}>${label}</span>
+        ${diff.status === 'changed' && html`
+          <span>${diff.from_bytes.toLocaleString('ko-KR')} B → ${diff.to_bytes.toLocaleString('ko-KR')} B</span>
+          <span>공통 앞부분 ${diff.common_prefix_bytes === undefined
+            ? '미보고'
+            : html`<data value=${diff.common_prefix_bytes}>${diff.common_prefix_bytes.toLocaleString('ko-KR')} B</data>`}</span>
+        `}
       </summary>
       <${HunksView} hunks=${diff.hunks} />
     </details>
@@ -1050,10 +1069,11 @@ function PromptDiffView({
           </button>
         `}
       </div>
-      <${CarrierDiffCard} title="System prompt 전체 변화" diff=${diff.system_prompt} />
-      <${CarrierDiffCard} title="추가 맥락 (assembled) 전체 변화" diff=${diff.assembled} />
+      <div className="kpt-note">공통 앞부분은 각 조립본의 시작부터 연속으로 같은 UTF-8 바이트입니다. 구분자와 변경된 블록 안의 일부도 포함합니다. 캐시 읽기량은 입력 토큰으로 따로 집계합니다.</div>
+      <${CarrierDiffCard} carrier="system_prompt" diff=${diff.system_prompt} />
+      <${CarrierDiffCard} carrier="assembled" diff=${diff.assembled} />
       ${visibleBlocks.length === 0
-        ? html`<div className="kp-empty">두 턴의 모든 프롬프트 블록이 완전히 동일합니다.</div>`
+        ? html`<div className="kp-empty">추가·삭제되거나 내용과 목적지가 달라진 개별 블록이 없습니다.</div>`
         : visibleBlocks.map((item) => html`
             <${BlockDiffCard}
               key=${`${item.status}:${item.id}`}

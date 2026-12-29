@@ -643,8 +643,57 @@ let test_diff_turns_structural_and_line_hunks () =
        Alcotest.(check int) "system prompt removed 1 line" 1 removed_lines
      | _ -> Alcotest.fail "expected system_prompt Carrier_changed");
     let diff_json = Capture.prompt_diff_to_json diff in
+    let prefix key = Yojson.Safe.Util.(diff_json |> member key |> member "common_prefix_bytes" |> to_int) in
+    Alcotest.(check int) "System prefix includes its separator and part of the Goal"
+      (String.length "system v1\n\ngoal-1: ") (prefix "system_prompt");
+    Alcotest.(check int) "extra input counts its own shared bytes within a changed line"
+      (String.length "line-01: stable content\nline-02: ") (prefix "assembled");
     Alcotest.(check string) "diff schema" Capture.diff_schema
       (Yojson.Safe.Util.(diff_json |> member "schema" |> to_string)))
+;;
+
+let test_carrier_prefix_with_unchanged_blocks () =
+  with_workspace (fun config ->
+    let module A = Masc.Keeper_context_assembly in
+    let trace_id = "trace-order" in
+    let save absolute_turn blocks =
+      let assembly = A.assemble ~dynamic_context_partition:None
+          ~existing_extra_system_context:None ~blocks in
+      Capture.write ~ordinary_memory_ids:None ~config ~keeper ~trace_id ~absolute_turn
+        ~blocks ~assembled:assembly.extra_system_context ~system_prompt:None;
+      Ids.Turn_ref.make ~trace_id ~absolute_turn
+    in
+    let diff from_ref to_ref =
+      match Capture.diff_turns ~config ~keeper ~from_ref ~to_ref with
+      | Ok d -> d
+      | Error error -> Alcotest.fail (Capture.read_error_to_string error)
+    in
+    let prefix d =
+      match d.Capture.pd_assembled with
+      | Capture.Carrier_changed { common_prefix_bytes; _ } -> common_prefix_bytes
+      | Carrier_same _ | Carrier_added _ | Carrier_removed _ | Carrier_both_absent ->
+        Alcotest.fail "expected a change to the assembled text"
+    in
+    let start = Block_id.Memory_os_recall, "앞" in
+    let a = Block_id.Librarian_working_context, "가" in
+    let b = Block_id.Dynamic_context, "각" in
+    let one = save 1 [ start ] in
+    let two = save 2 [ start; a; b ] in
+    let three = save 3 [ start; b; a ] in
+    let four = save 4 [ Block_id.Dynamic_context, "a" ] in
+    let reordered = diff two three in
+    Alcotest.(check bool) "block payloads and destinations survived reordering" true
+      (List.for_all
+         (function
+           | Capture.Block_unchanged _ -> true
+           | Block_added _ | Block_changed _ | Block_removed _ -> false)
+         reordered.pd_blocks);
+    (* 가 and 각 share the first two bytes of their UTF-8 encodings. *)
+    Alcotest.(check int) "the common bytes can stop within a character"
+      (String.length "앞\n\n" + 2) (prefix reordered);
+    Alcotest.(check int) "extension" (String.length "앞") (prefix (diff one two));
+    Alcotest.(check int) "truncation" (String.length "앞") (prefix (diff two one));
+    Alcotest.(check int) "different at byte zero" 0 (prefix (diff three four)))
 ;;
 
 let test_system_observation_has_a_separate_physical_capture () =
@@ -892,6 +941,8 @@ let () =
             test_queue_readings_in_mixed_history
         ; Alcotest.test_case "structural and line-level diff across turns" `Quick
             test_diff_turns_structural_and_line_hunks
+        ; Alcotest.test_case "compare bytes through reordered and extended blocks" `Quick
+            test_carrier_prefix_with_unchanged_blocks
         ; Alcotest.test_case "pair a capture with resolved client usage only" `Quick
             test_captured_client_cache
         ; Alcotest.test_case "timeline separates first reports and complete request series" `Quick

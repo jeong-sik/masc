@@ -102,7 +102,7 @@ function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: Signe
   }
   const unavailable = !!props.error || !!failed
   const resolving = !unavailable && (props.loading || (readers.length > 0 && read.kind !== 'value'))
-  const sourceNotice = unavailable ? html`<span>
+  const sourceNotice = unavailable ? html`<span className="ct-connection-issue">
     <span role="alert">${props.error ?? 'Keeper의 서비스 연결 정보를 읽지 못했습니다.'}</span>
     <button type="button" onClick=${() => {
       if (props.error) props.retryRoster()
@@ -147,7 +147,7 @@ function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; sess
   </div>`
   const owners = [...read.names.entries()].sort()
   const scope = read.sources.map(s => [s.name, s.connections.map(c => [c.providerId, c.providerLabel])])
-  const notice = read.connectionFailure ? html`<span><span role="alert">개인 서비스 연결을 읽지 못했습니다.</span>
+  const notice = read.connectionFailure ? html`<span className="ct-connection-issue"><span role="alert">개인 서비스 연결을 읽지 못했습니다.</span>
     <button type="button" onClick=${retry}>연결 다시 확인</button></span>` : null
   return html`<${ConnectedTimeline} owners=${JSON.stringify(owners)} route=${route} personal=${true}
     accountLabel=${session.displayName} preferenceKey=${key && key + '.personal'} toolScope=${JSON.stringify(scope)}
@@ -422,8 +422,6 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       <span role=${decisions.feedback.ok ? 'status' : 'alert'}>${decisions.feedback.message}</span>
       <button type="button" onClick=${decisions.dismiss} aria-label="처리 알림 닫기"><${X} size=${14} /></button>
     </span>`}
-    ${rejections && decisions.gate.page?.coverage && html`
-      <span role="status" className=${decisions.gate.page.gateHistory?.partial ? 'ct-partial' : undefined}>${decisions.gate.page.coverage}</span>`}
     ${decisions.reads.map(read => read.page?.issue && html`<span key=${read.label} className="ct-partial">
       <span role="alert">${read.label} · ${read.page.issue}</span>
       <button type="button" disabled=${read.pending} onClick=${() => read.retry.current()}>${read.label} 다시 확인</button>

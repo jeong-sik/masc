@@ -1500,30 +1500,40 @@ describe('Keeper workspace connector timeline', () => {
     view.rerender(html`<${route} />`)
     await view.findByText(/조회가 불완전합니다/)
     expect(view.queryByRole('article')).toBeNull()
-    expect(view.getByRole('button', { name: /github 필터 해제/i })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'GitHub 필터 해제' })).toBeTruthy()
     expect(view.getByRole('button', { ...toggle, pressed: true })).toBeTruthy()
+    const coverage = within(view.getByRole('group', { name: '결정 조회 범위' }))
+    expect(coverage.getByRole('status').textContent).toContain('1건 (필터 적용 전)')
 
     const off: IdentityConnection = { ...github, state: { kind: 'off' } }
     vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map([['studio', [off]]]) }))
     view.rerender(html`<${route} />`)
     expect((await view.findByRole('article', refusal)).dataset.outcome).toBe('rejected')
+    expect(coverage.getByRole('status').textContent).not.toContain('필터 적용 전')
     fireEvent.click(view.getByRole('button', { name: 'GitHub 필터 해제' }))
     fireEvent.click(view.getByRole('button', { ...toggle, pressed: true }))
     await view.findByText('#product-reviews')
     expect(view.queryByRole('button', toggle)).toBeNull()
   })
 
-  it('requests the rejection window before paging, keeps its coverage and restores the latest list', async () => {
+  it('counts only readable Gate refusals before and after filtering a partial page, separately from tool decisions', async () => {
     const queries: string[] = []
     const item = { id: 'old-refusal', keeper_name: 'unattached', tool_name: 'earlier_publish',
       event: 'resolved', turn_id: null, task_id: null, goal_id: null, decision: 'reject:취소',
       decision_kind: 'reject', decision_reason: '취소', actor: null, decision_source: 'human_operator',
       resolved_at: 500, summary_status: 'not_requested', exact_attempt: { state: 'unbound' } }
     network({ extra(url) {
+      if (url.pathname === '/api/v1/external-activity/decisions') {
+        return Response.json({ schema: 'masc.tool_decisions.v1', next: null, entries: [{
+          id: 'f'.repeat(64), keeper: 'studio', tool: 'publish_asset', approval_id: 'tool-deny',
+          asked_at: 600, ts: 700, outcome: 'deny',
+        }] })
+      }
       if (url.pathname !== '/api/v1/external-activity/gate') return
       queries.push(url.search)
       if (!url.searchParams.has('resolution')) return Response.json(gateSnapshot())
-      const page = gateSnapshot([], [item, { ...item, id: 'other-owner', keeper_name: 'not-readable' }])
+      const page = gateSnapshot([], [item, { ...item, id: 'download', tool_name: 'download_file' },
+        { ...item, id: 'other-owner', keeper_name: 'not-readable' }])
       return Response.json({ ...page, resolution_scope: 'reject',
         recent_resolved_page: { ...page.recent_resolved_page, scan_exhausted: true } })
     } })
@@ -1532,8 +1542,19 @@ describe('Keeper workspace connector timeline', () => {
     await view.findByText('#1 · studio revision')
     const status = view.getByLabelText('활동 상태')
     fireEvent.change(status, { target: { value: 'rejected' } })
-    await view.findByText('Gate 거절 · 최근 24시간 중 일부 · 1건')
-    await waitFor(() => expect(view.container.querySelectorAll('article[data-flow="decision"]')).toHaveLength(1))
+    await view.findByText('Gate 거절 · 최근 24시간 중 일부 · 2건')
+    const decisions = () => view.container.querySelectorAll('article[data-flow="decision"]')
+    await waitFor(() => expect(decisions()).toHaveLength(3))
+    const search = view.getByLabelText('Keeper, 서비스, 작업 검색')
+    fireEvent.change(search, { target: { value: 'publish' } })
+    await waitFor(() => expect(decisions()).toHaveLength(2))
+    expect(view.getByRole('article', { name: /earlier_publish/ })).toBeTruthy()
+    expect(view.getByRole('article', { name: /publish_asset/ })).toBeTruthy()
+    const coverage = within(view.getByRole('group', { name: '결정 조회 범위' }))
+    expect(coverage.getByRole('status').textContent).toContain('일부 · 2건 중 1건 일치')
+    fireEvent.change(search, { target: { value: '' } })
+    await waitFor(() => expect(decisions()).toHaveLength(3))
+    expect(coverage.getByRole('status').textContent).not.toContain('1건 일치')
     expect(queries.at(-1)).toBe('?resolution=reject')
     fireEvent.change(status, { target: { value: '' } })
     await waitFor(() => expect(queries.at(-1)).toBe(''))

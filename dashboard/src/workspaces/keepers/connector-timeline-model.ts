@@ -204,6 +204,12 @@ export function normalizeActivity(text: string) {
   return text.normalize('NFC').toLowerCase().replaceAll(/[\s._-]/g, '')
 }
 
+// Display a known service name while its attachments are unavailable. This
+// label must not make the service eligible for a tool or a Gate decision.
+export function toolServiceLabel(id: string) {
+  return Object.hasOwn(serviceName, id) ? serviceName[id as keyof typeof serviceName] : id
+}
+
 export function matchedService(source: Pick<TimelineSource, 'connections'>, tool: string) {
   // A longer provider id wins when names share an underscore boundary.
   return source.connections.reduce<IdentityConnection | undefined>((best, current) =>
@@ -255,8 +261,7 @@ export function groupDecisions(rows: readonly TimelineDecision[], sources: reado
       : source && matchedService(source, operation)
     const providerId = identity?.provider ?? service?.providerId
     if (!providerId || !operation.slice(providerId.length + 1).trim()) return row
-    const providerLabel = service?.providerLabel
-      ?? (Object.hasOwn(serviceName, providerId) ? serviceName[providerId as keyof typeof serviceName] : providerId)
+    const providerLabel = service?.providerLabel ?? toolServiceLabel(providerId)
     const alias = Object.hasOwn(providerAliases, providerId)
       ? providerAliases[providerId as keyof typeof providerAliases] : ''
     const action = identity && operationTitle(providerId, identity.name)

@@ -140,7 +140,13 @@ export interface DecisionPage {
   readonly temporaryFailure?: boolean
   readonly next?: string
   readonly coverage?: string
-  readonly gateHistory?: { readonly scope: GateScope; readonly windowMinutes: number; readonly partial: boolean }
+  readonly gateHistory?: {
+    readonly scope: GateScope
+    readonly windowMinutes: number
+    readonly partial: boolean
+    /** Resolutions retained after checking readers and duplicate IDs, before display filters. */
+    readonly returned: number
+  }
 }
 
 // Ambiguous addresses cannot accept a decision, even on the first occurrence.
@@ -217,6 +223,6 @@ export function gatePage({ queue, resolved, rowsLeftOut }: GateTimeline, readers
   return {
     rows: result.rows, issue: problems.length ? problems.join(' · ') : undefined,
     coverage: resolved ? `${label} · 최근 ${period}${partial ? ' 중 일부' : ''} · ${returned}건` : undefined,
-    gateHistory: resolved ? { scope, windowMinutes: resolved.windowMinutes, partial } : undefined,
+    gateHistory: resolved ? { scope, windowMinutes: resolved.windowMinutes, partial, returned } : undefined,
   }
 }

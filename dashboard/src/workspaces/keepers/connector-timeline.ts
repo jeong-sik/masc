@@ -30,7 +30,7 @@ import type { DecisionControls } from './connector-decision-read'
 import type { ChannelSelection } from './connector-activity-read'
 import { channels, isChannel, isTenantChannel, providerAliases, providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
-import { onEventClock, receiptRow, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import { useDeliverySummaries } from './connector-webhook-receipt'
@@ -623,7 +623,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     </button>`
   // The picker can ask for a supported messenger before its first receipt
   // arrives. Only observed sources supply counts, attachments and tenants.
-  const serviceLabel = (id: string) => services.get(id) ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : id)
+  const serviceLabel = (id: string) => services.get(id)
+    ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : toolServiceLabel(id))
   const optionIds = panel === 'keepers' ? keeperNames : panel === 'services' ? Array.from(services.keys()) : []
   if (panel === 'services' && (moreReceipts || filters.services?.some(isChannel))) {
     for (const id of channels) if (!services.has(id)) optionIds.push(id)
@@ -691,6 +692,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     returnToStart()
   }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
+  const countLabel = results.length === 0 && (busy || incomplete)
+    ? busy ? '조회 중' : '조회 불완전'
+    : results.length.toLocaleString() + '건'
   const active = hasFilters(filters)
   const turnAction = (row: TimelineRow) => {
     if (failureSearch?.kind !== 'failures' || row.flow !== 'tool' || row.summary || row.outcome !== 'failed'
@@ -764,7 +768,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
           <h1><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</h1>
-          <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건${grouped && ' · ' + ordered.length.toLocaleString() + '줄'}</span>
+          <span className="ct-count" aria-live="polite">${countLabel}${grouped && ' · ' + ordered.length.toLocaleString() + '줄'}</span>
           ${scopeSwitch}
           ${!linked && summaryKeepers.length > 0 && html`<button type="button" className="ct-summary" aria-pressed=${summaryOpen}
             title="기간 요약" onClick=${() => setSummaryOpen(!summaryOpen)}>

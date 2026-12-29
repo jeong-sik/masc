@@ -158,6 +158,27 @@
 .ct-coverage, .ct-advanced { display: contents; }
 .ct-controls button.ct-more-filters, .ct-coverage-toggle { display: none; }
 .ct-notice button { color: var(--info-fg); cursor: pointer; }
+.ct-connection-issue {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: 100%;
+  padding-inline: var(--sp-3) var(--sp-1);
+  padding-block: var(--sp-1);
+  border-inline-start: 3px solid var(--warn-fg);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--warn-fg);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.ct-connection-issue button {
+  flex: none;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+.ct-connection-issue button:hover { background: var(--ct-wash); }
 .ct-empty { color: var(--ct-muted); padding: 10vh var(--sp-3); text-align: center; }
 .ct-day { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-4) 0; color: var(--ct-muted); font-size: var(--fs-13); font-weight: 570; }
 .ct-day::after { content: ''; height: 1px; background: var(--line-1); flex: 1; }

@@ -18,19 +18,34 @@ let on_db ~include_inactive db =
   { facts; edges; entries; digest }
 ;;
 
+(* Share only raw immutable rows. The same database version can serve
+   several Keepers, or one Keeper before and after a change of rights. *)
+let read_active =
+  World_memory_db.cached_reader ~load:(on_db ~include_inactive:false) ~cacheable:(Fun.const true)
+;;
+
 let read ?(include_inactive = false) ~base_path () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let+ snapshot = World_memory_db.read ~base_path (on_db ~include_inactive) in
+    let+ snapshot =
+      if include_inactive
+      then World_memory_db.read ~base_path (on_db ~include_inactive)
+      else read_active ~base_path
+    in
     Option.value snapshot ~default:empty)
 ;;
 
+let shared ~reads_keeper (fact : world_fact) =
+  not (is_private_scope fact.scope) && fact_readable ~reads_keeper fact
+;;
+
+let active (fact : world_fact) = is_active_lifecycle fact.lifecycle
+
+let active_shared ~reads_keeper facts =
+  List.filter (fun fact -> active fact && shared ~reads_keeper fact) facts
+;;
+
 let shared_facts ~reads_keeper facts =
-  List.filter
-    (fun (fact : world_fact) ->
-       is_active_lifecycle fact.lifecycle
-       && (not (is_private_scope fact.scope))
-       && fact_readable ~reads_keeper fact)
-    facts
+  active_shared ~reads_keeper:(Workspace_memory_visibility.for_projection ~reads_keeper) facts
 ;;
 
 type visible =
@@ -38,12 +53,27 @@ type visible =
   ; visible_entries : index_entry list
   }
 
-let visible ~reads_keeper ~facts ~entries =
-  let visible_facts = shared_facts ~reads_keeper facts in
+let with_entries ~reads_keeper ~entries visible_facts =
   let visible_entries =
     List.filter (index_entry_readable ~reads_keeper ~facts:visible_facts) entries
   in
   { visible_facts; visible_entries }
+;;
+
+let visible ~reads_keeper ~facts ~entries =
+  let reads_keeper = Workspace_memory_visibility.for_projection ~reads_keeper in
+  active_shared ~reads_keeper facts |> with_entries ~reads_keeper ~entries
+;;
+
+type readable_history =
+  { current : visible
+  ; retired : world_fact list
+  }
+
+let for_history ~reads_keeper (snapshot : t) =
+  let reads_keeper = Workspace_memory_visibility.for_projection ~reads_keeper in
+  let current, retired = List.filter (shared ~reads_keeper) snapshot.facts |> List.partition active in
+  { current = with_entries ~reads_keeper ~entries:snapshot.entries current; retired }
 ;;
 
 let readable_edges db ~reads_fact ~fact_id =

@@ -25,8 +25,8 @@ let fact_line (fact : world_fact) =
     | [] -> ""
     | _ :: _ as facets -> " [" ^ String.concat "," facets ^ "]"
   in
-  (* A promotion names local memories. Its duplicate key is the scope
-     and claim, not an opaque World ID or the common lifecycle label. *)
+  (* The scope distinguishes otherwise identical text in this preview.
+     Curator joins still use the ledger's claim ID and the local sources. *)
   Printf.sprintf "- (scope=%s|%s) %s%s" (scope_to_string fact.scope)
     (Keeper_memory_os_types.category_to_string fact.category)
     (World_memory_digest.one_line fact.claim)

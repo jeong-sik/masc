@@ -227,14 +227,91 @@ let test_visible_curator_classification_of_world_sources () =
     [ { fact = a.fact; decision = Ledger.Create_conflict "Internal dispute" }
     ; { fact = b.fact; decision = Ledger.Create_claim b.claim }
     ; { fact = hidden.fact; decision = Ledger.Join_new_conflict a.fact } ];
-  let visible =
-    Ledger.read_curator_for_reader ~base_path ~reads_keeper:(String.equal owner) |> require
+  let calls = ref [] in
+  let reads_keeper name =
+    calls := name :: !calls;
+    String.equal name owner
   in
+  let visible = Ledger.read_curator_for_reader ~base_path ~reads_keeper |> require in
+  check (list string) "one decision per owner across Curator groups"
+    [ "another"; owner ] (List.sort String.compare !calls);
   check bool "a dispute with a hidden member supplies no visible hint" true
     (Ledger.disposition visible a.fact = None && Ledger.conflicts visible = []
      && Option.is_some (Ledger.disposition visible b.fact));
   Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
   check_page "unresolved"
+;;
+
+let test_permissions_and_active_snapshot () =
+  with_workspace @@ fun base_path ->
+  let module View = Masc.World_memory_view in
+  let module Index = Masc.World_memory_index in
+  let other = "writer" in
+  let first = publish base_path keeper_name 1. "Tide at noon" in
+  let _second = publish base_path keeper_name 2. "Tide at dusk" in
+  let _third = publish base_path other 3. "High water" in
+  let _fourth = publish base_path other 4. "Low water" in
+  let pointing : Index.input =
+    { entry_id = "resource:tide"; kind = Mcp_resource; title = "Tide"
+    ; uri = "masc://world-memory/facts/" ^ first; summary = "Water level"
+    ; facets = [ "keeper:" ^ keeper_name ]; sha256 = None }
+  in
+  ignore (Index.put ~base_path ~now:5. ~actor:keeper_name pointing |> world);
+  let allowed = ref true in
+  let decide read =
+    let calls = ref [] in
+    let reads_keeper owner =
+      calls := owner :: !calls;
+      !allowed && String.equal owner keeper_name
+    in
+    let result = read ~reads_keeper in
+    check (list string) "one decision per owner across the rows of this projection"
+      [ keeper_name; other ] (List.sort String.compare !calls);
+    result
+  in
+  let discover () =
+    decide (fun ~reads_keeper ->
+      match Ledger.observe ~reads_keeper ~base_path with
+      | Ledger.Available { claim_count; ledger_sha256; _ } -> claim_count, ledger_sha256
+      | Ledger.Missing -> fail "the World store disappeared"
+      | Ledger.Unavailable detail -> fail detail)
+  in
+  let view () =
+    decide (fun ~reads_keeper ->
+      match View.read ~reads_keeper ~base_path |> world with
+      | View.Available v ->
+        let count = List.length v.facts in
+        let resources =
+          match v.digest with
+          | None -> 0
+          | Some digest ->
+            check int "the digest counts only active facts" count digest.fact_count;
+            digest.resource_count
+        in
+        (count, resources), world v.last_committed_seq
+      | View.Missing -> fail "the World view disappeared")
+  in
+  let active () = Masc.World_memory_snapshot.read ~base_path () |> world in
+  let raw = active () in
+  let n, hash = discover () in
+  check int "both active rows are readable" 2 n;
+  let counts, cursor = view () in
+  check (pair int int) "the resource can open its target" (2, 1) counts;
+  allowed := false;
+  check int "a permission change applies without a database commit" 0 (fst (discover ()));
+  check bool "a warm active read reused the raw rows across different permissions"
+    true (raw == active ());
+  check (pair (pair int int) int) "revocation also hides the resource and cursor"
+    ((0, 0), 0) (view ());
+  allowed := true;
+  check (pair int string) "the grant restores the same view" (n, hash) (discover ());
+  retire base_path 6. first World.Molted;
+  let count, next = discover () in
+  check bool "a different connection's commit invalidates the active read" true
+    (count = 1 && not (String.equal hash next) && raw != active ());
+  let remaining, newer = view () in
+  check (pair int int) "a retired fact cannot authorize a resource" (1, 0) remaining;
+  check bool "the readable retirement advances the cursor" true (newer > cursor)
 ;;
 
 let test_briefing_and_librarian_bounds () =
@@ -374,6 +451,8 @@ let () =
       ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
       ; test_case "original claim changes and unavailable evidence reach search and detail" `Quick
           test_source_identity_is_observed_on_demand
+      ; test_case "the same rows observe new rights and committed retirements" `Quick
+          test_permissions_and_active_snapshot
       ; test_case "a changed index reaches both bounded memory readers" `Quick
           test_briefing_and_librarian_bounds
       ; test_case "open both facts from the index" `Quick test_open_both_sides

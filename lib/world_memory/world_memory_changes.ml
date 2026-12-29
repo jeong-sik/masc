@@ -10,23 +10,14 @@ type readable =
   ; entries : Ids.t
   }
 
-let readable ~reads_keeper (snapshot : World_memory_snapshot.t) =
-  let reads (fact : world_fact) =
-    (not (is_private_scope fact.scope)) && fact_readable ~reads_keeper fact
-  in
-  let facts =
-    List.fold_left
-      (fun facts (fact : world_fact) ->
-         if reads fact then By_id.add fact.fact_id fact facts else facts)
-      By_id.empty snapshot.facts
-  in
-  let visible =
-    World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
-  in
+let readable ({ current; retired } : World_memory_snapshot.readable_history) =
+  let add facts (fact : world_fact) = By_id.add fact.fact_id fact facts in
+  let active = List.fold_left add By_id.empty current.visible_facts in
+  let facts = List.fold_left add active retired in
   let entries =
     List.fold_left
       (fun ids (entry : index_entry) -> Ids.add entry.entry_id ids)
-      Ids.empty visible.visible_entries
+      Ids.empty current.visible_entries
   in
   { facts; entries }
 ;;
@@ -48,7 +39,8 @@ let read_log ~reads_keeper ~base_path ~since_seq ~limit =
       World_memory_db.read ~base_path (fun db ->
         let* snapshot = World_memory_snapshot.on_db ~include_inactive:true db in
         let+ events = World_memory_change_log.read db in
-        let got = List.filter (gets (readable ~reads_keeper snapshot)) events in
+        let shown = World_memory_snapshot.for_history ~reads_keeper snapshot in
+        let got = List.filter (gets (readable shown)) events in
         let page =
           List.filter (fun (event : change_event) -> event.seq > since_seq) got
           |> List.take limit
@@ -153,15 +145,15 @@ let change_of_fact ~kind ~previous ~current =
   else Claim_retracted { previous; current }
 ;;
 
-let change_for_reader ~reads_keeper ~history (snapshot : World_memory_snapshot.t) =
-  let readable = readable ~reads_keeper snapshot in
+let change_for_reader ~history ~edges shown =
+  let readable = readable shown in
   let edges =
     match history with
     | None -> By_seq.empty
     | Some _ ->
       List.fold_left
         (fun edges (edge : world_edge) -> By_seq.add edge.created_seq edge edges)
-        By_seq.empty snapshot.edges
+        By_seq.empty edges
   in
   let change_of_edge ~seq ~from_fact_id ~to_fact_id ~from_scope ~to_scope =
     match By_id.find_opt from_fact_id readable.facts, By_id.find_opt to_fact_id readable.facts with
@@ -186,8 +178,8 @@ let change_for_reader ~reads_keeper ~history (snapshot : World_memory_snapshot.t
     | Index_upserted, Some _ -> Missing_change_evidence
 ;;
 
-let reader_head ~reads_keeper snapshot events =
-  let change_of = change_for_reader ~reads_keeper ~history:None snapshot in
+let reader_head shown events =
+  let change_of = change_for_reader ~history:None ~edges:[] shown in
   List.filter (fun event -> advances_reader (change_of event)) events
   |> World_memory_change_log.head
 ;;
@@ -227,7 +219,8 @@ let read_checked =
 
 let balance ~reads_keeper (inventory, events, report) =
   let module Check = World_memory_history_check in
-  let change_of = change_for_reader ~reads_keeper ~history:(Some report) inventory in
+  let shown = World_memory_snapshot.for_history ~reads_keeper inventory in
+  let change_of = change_for_reader ~history:(Some report) ~edges:inventory.edges shown in
   let changes =
     List.map
       (fun event ->

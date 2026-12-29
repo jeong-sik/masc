@@ -40,7 +40,7 @@ val contradictions
     database read. [Error] when the database exists but cannot be read, at
     all or at its file. [reads_keeper] says for one Keeper by name whether this
     reader may read it. The cached read serves every reader, so the cut is made
-    here on every call. *)
+    here on every call. The digest and cursor share that cut. *)
 val read
   :  reads_keeper:(string -> bool)
   -> base_path:string

@@ -278,7 +278,7 @@
   .pb-deck-inspector {
     position: sticky;
     top: var(--sp-2);
-    max-block-size: calc(100dvh - var(--topbar-h) - 2 * var(--sp-2));
+    max-block-size: calc(100dvh - var(--topbar-h) - 2 * var(--sp-2) - var(--pb-draft-space, 0px));
     overflow: auto;
     scrollbar-width: thin;
     scroll-padding-block: var(--sp-2);

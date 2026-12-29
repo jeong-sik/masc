@@ -23,6 +23,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { authSession, sessionEpoch } from '../../core/auth'
+import { canRestoreFocus } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
@@ -103,6 +104,7 @@ import { usePresetApplication, usePresetSheetState } from './patchbay-preset-app
 import { PresetSheet } from './patchbay-preset-sheet'
 import { PatchPlanAction } from './patchbay-plan-sheet'
 import { ReviewVersions } from './patchbay-review-sheet'
+import { DraftBar } from './patchbay-draft-bar'
 import { rememberBeforePlan } from './patchbay-revisions'
 import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
 import { useRackDraft } from './patchbay-rack-draft'
@@ -218,6 +220,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // A practice, preview or template address must not open a live installation, or move its members.
   const onLivePatch = practice === null && preset === null && !inWalkthrough
   const canMutateWebhooks = isAdmin && canWrite && onLivePatch
+  const writes = useRackWrites()
+  const { saving } = writes
 
   const restored = useRestoredPatch(practice)
   const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
@@ -227,6 +231,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }),
     // The read-only IT example always follows the server template, including its removal.
     practice === 'it-studio' ? preset?.patch ?? null : undefined,
+    // A pending save can still advance the base, even if the operator
+    // has already put a setting back to its original value.
+    onLivePatch && !saving && store.lastRead.epoch === epoch ? patches : undefined,
   )
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
@@ -282,8 +289,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const patchPickerRef = useRef<HTMLSelectElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
   const menu = useOpenMenu()
-  const writes = useRackWrites()
-  const { saving } = writes
   const webhooks = useWebhookInventory({
     isAdmin,
     practice,
@@ -1114,7 +1119,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
       : preset !== null
         ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
         : undefined,
-    onSave: () => void saves.save(),
+    onSave: async event => {
+      const origin = event.currentTarget
+      const keyboard = event.detail === 0
+      if (await saves.save() && keyboard && canRestoreFocus(origin)) rackTitleRef.current?.focus()
+    },
   }
   const session = authSession.value
   const canPlan = onLivePatch && canWrite && snapshot !== null && (draft === null || !rights.readOnly)
@@ -1164,6 +1173,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
       apply=${(next: PatchbayPatch) => replaceDraft(next, 'plan')}
     />
   ` : null
+  // Move the existing review and save controls together. During a move the
+  // unsaved question owns the decision to save and continue instead.
+  const showDraftBar = onLivePatch && editsOnRack && pendingMove === null && !rights.readOnly
+  const review = canPlan && draft !== null && html`
+    <${ReviewVersions}
+      key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
+      draft=${draft} stored=${stored} dirty=${dirty} isNew=${desk.isNew}
+      groups=${groupNameById} disabled=${paused} preferSaved=${showDraftBar}
+      apply=${(next: PatchbayPatch) => replaceDraft(next, 'restore')}
+    />
+  `
   const header = html`
     <header className="pb-header" data-testid="patchbay-efficiency-strip">
       <${PatchState}
@@ -1189,14 +1209,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </button>
           `}
           ${planner}
-          ${canPlan && draft !== null && html`
-            <${ReviewVersions}
-              key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
-              draft=${draft} stored=${wiring.savedPatch} dirty=${dirty} isNew=${desk.isNew}
-              groups=${groupNameById} disabled=${paused}
-              apply=${(next: PatchbayPatch) => replaceDraft(next, 'restore')}
-            />
-          `}
+          ${!showDraftBar && review}
         `}
         onNewPatch=${canWrite && !inWalkthrough
           ? () => {
@@ -1209,7 +1222,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         previewing=${preview.wave !== null}
         unsaved=${editsOnRack}
         offerCopy=${editsOnRack && rights.unlisted && pendingMove === null}
-        save=${viewing && editsOnRack ? save : null}
+        save=${viewing && editsOnRack && !showDraftBar ? save : null}
       />
       <div className="pb-header-tools">
         <${SettingsTools}
@@ -1256,7 +1269,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             : null}
           saving=${saving}
           onRevert=${editsOnRack ? () => { if (!forms.keepEntry()) exits.ask({ kind: 'revert' }) } : null}
-          save=${viewing ? null : save}
+          save=${viewing || showDraftBar ? null : save}
           confirmsDelete=${desk.confirmsDelete}
           deleteWarning=${guestsLostWarning(wiring.savedPatch)}
           onDelete=${rights.canDelete && (!viewing || viewOnly)
@@ -1899,6 +1912,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
         </div>
       </div>
 
+      ${showDraftBar && draft && save && html`
+        <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} save=${save} review=${review} />
+      `}
       ${forms.creatingKeeper && html`
         <${ShellPart} name="Keeper 만들기" onFail=${() => forms.setCreatingKeeper(false)}>
           <${createKeeperModal.Component}

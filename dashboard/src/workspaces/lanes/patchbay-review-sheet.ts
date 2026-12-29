@@ -1,12 +1,14 @@
-import { useMemo, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useDialogWhileMounted } from './patchbay-dialog'
-import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { createEmptyPatch, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { currentPatchEdit } from './patchbay-edit-rights'
 import { ConnectionChanges } from './patchbay-plan-diff'
-import { asCurrentDraft, connectionEdits, versionsFor, type Version } from './patchbay-revisions'
+import { asCurrentDraft, changedSettings, connectionEdits, versionsFor, type Version } from './patchbay-revisions'
 
 interface Props {
   readonly draft: PatchbayPatch
@@ -16,10 +18,14 @@ interface Props {
   readonly isNew: boolean
   readonly dirty: boolean
   readonly disabled: boolean
+  /** Review what saving would change first, even after accepting a plan. */
+  readonly preferSaved?: boolean
   readonly apply: (patch: PatchbayPatch) => void
 }
+type Choice = Version & { readonly compareOnly?: boolean }
+
 interface Compared {
-  readonly version: Version
+  readonly version: Choice
   readonly current: string
   readonly revision: string | null
 }
@@ -28,13 +34,25 @@ export function ReviewVersions(props: Props) {
   const [opened, setOpened] = useState<Compared | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const { draft, stored, dirty, isNew } = props
-  const choices = useMemo(() => versionsFor(draft, stored, dirty, isNew), [draft, stored, dirty, isNew])
+  const choices = useMemo<readonly Choice[]>(() => {
+    const versions = versionsFor(draft, stored, dirty, isNew, props.preferSaved)
+    if (!props.preferSaved || !dirty || !currentPatchEdit(draft, isNew, stored)) return versions
+    const kind = isNew ? 'empty' : 'base'
+    if (versions.some(choice => choice.kind === kind)) return versions
+    // A new operator-only patch has no restorable empty version. A change
+    // of authority also disallows restoring the base. Compare the current
+    // edit only, without granting either document a restore action.
+    return [{
+      kind, name: isNew ? '새 빈 패치' : '현재 저장본',
+      document: stored ?? createEmptyPatch(draft.id), compareOnly: true,
+    }, ...versions]
+  }, [draft, stored, dirty, isNew, props.preferSaved])
   // A route transition may keep the old rack mounted until the next read.
   // Drop the open comparison, including the prior TOML, on the credential change.
   useEpochAdvance(props.epoch, () => setOpened(null))
   if (!isEpochCurrent(props.epoch)) return null
   const first = choices[0]
-  const choose = (version: Version) => setOpened({
+  const choose = (version: Choice) => setOpened({
     version, current: renderPatchToml(draft), revision: stored?.revision ?? null,
   })
   return html`
@@ -50,9 +68,9 @@ export function ReviewVersions(props: Props) {
 }
 
 function ReviewSheet(props: Props & {
-  readonly choices: readonly Version[]
+  readonly choices: readonly Choice[]
   readonly opened: Compared
-  readonly choose: (version: Version) => void
+  readonly choose: (version: Choice) => void
   readonly close: () => void
   readonly focusAfter: () => HTMLElement | null
 }) {
@@ -62,11 +80,11 @@ function ReviewSheet(props: Props & {
   useFocusScope({ containerRef: panel, active: true, initialFocus: 'container', restoreFocus: false })
   const version = choices.find((choice) => choice.kind === opened.version.kind)
   const before = opened.version.document
-  const changed = !version || opened.revision !== (stored?.revision ?? null)
+  const changed = !version || version.compareOnly !== opened.version.compareOnly || opened.revision !== (stored?.revision ?? null)
     || opened.current !== renderPatchToml(draft) || renderPatchToml(version.document) !== renderPatchToml(before)
   const edits = connectionEdits(before, draft)
   const restore = () => {
-    if (changed || props.disabled || !isEpochCurrent(props.epoch) || !version) return
+    if (changed || props.disabled || !isEpochCurrent(props.epoch) || !version || version.compareOnly) return
     props.apply(asCurrentDraft(draft, stored, version))
     close()
   }
@@ -76,12 +94,13 @@ function ReviewSheet(props: Props & {
     title(doc), state(doc), `연결 ${doc.cables.length}개`, `승인 규칙 ${doc.outsideText?.length ?? 0}개`,
     `심판 ${doc.judges?.length ?? 0}명`,
   ].join(' · ')
-  const nonWiring = (doc: PatchbayPatch) => renderPatchToml({ ...doc, cables: [] })
+  const settings = changedSettings(before, draft)
   // An edited draft keeps the revision for its next conditional save.
   // Only the actual stored document has that revision as its identity.
   const comparingSaved = opened.version.kind === 'base' || opened.version.kind === 'previous'
   return html`
     <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="패치 버전 비교"
+      onKeyDown=${(event: KeyboardEvent) => { if (isDismissEscape(event.nativeEvent)) event.stopPropagation() }}
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); close() }}>
       <div ref=${panel} tabIndex=${-1} className="pb-role-sheet pb-plan-sheet">
         <header>
@@ -89,21 +108,21 @@ function ReviewSheet(props: Props & {
           <button type="button" className="pb-btn" onClick=${close}>닫기</button>
         </header>
         ${changed ? html`<p role="alert">버전이 바뀌었습니다. 닫고 다시 비교해 주세요.</p>` : html`
-          <label>비교 기준
+          ${choices.length > 1 && html`<label>비교 기준
             <select value=${opened.version.kind} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
               const option = choices.find((choice) => choice.kind === e.currentTarget.value)
               if (option) props.choose(option)
             }}>
               ${choices.map((option) => html`<option key=${option.kind} value=${option.kind}>${option.name}</option>`)}
             </select>
-          </label>
+          </label>`}
           <p><strong>${opened.version.name}</strong> · ${summary(before)}</p>
           <p><strong>${props.dirty ? '현재 초안' : '현재 저장본'}</strong> · ${summary(draft)}</p>
-          ${(edits.added.length > 0 || edits.removed.length > 0) && html`
+          ${settings.length > 0 && html`<p>바뀐 설정 · ${settings.join(' · ')}</p>`}
+          ${(edits.added.length > 0 || edits.removed.length > 0 || edits.modified.length > 0) && html`
             <h3 className="pb-sheet-title">기준에서 현재까지 바뀐 연결</h3>
             <${ConnectionChanges} before=${before} patch=${draft} groups=${props.groups} ...${edits} />
           `}
-          ${nonWiring(before) !== nonWiring(draft) && html`<p role="status">연결 외 설정도 바뀌었습니다. 두 문서를 비교하세요.</p>`}
           ${[
             { name: '기준', doc: before, revision: comparingSaved ? before.revision : null },
             { name: '현재', doc: draft, revision: props.dirty ? null : stored?.revision },
@@ -113,12 +132,14 @@ function ReviewSheet(props: Props & {
               <pre className="pb-plan-answer">${renderPatchToml(doc)}</pre>
             </details>
           `)}
-          <p className="pb-plan-note">비교 기준의 내용으로 현재 초안을 바꿉니다. 저장하면 패치는
-            ${before.enabled ? '켜집니다.' : '꺼집니다.'} 실제로 전달된 신호나 그룹 배정은 그대로입니다.
-            이 탭의 비교 기록은 새로고침하거나 로그아웃하면 사라집니다.</p>
+          ${!version?.compareOnly && html`<p className="pb-plan-note">복원하면 현재 초안을 비교 기준으로 바꿉니다. ${before.enabled
+            ? '복원 후 저장하면 패치가 켜집니다.' : '복원 후 저장하면 패치가 꺼집니다.'} 실제로 전달된 신호나 그룹 배정은 그대로입니다.
+            이 탭의 비교 기록은 새로고침하거나 로그아웃하면 사라집니다.</p>`}
           <footer>
-            <button type="button" className="pb-btn" onClick=${close}>현재 내용 유지</button>
-            <button type="button" className="pb-btn pb-btn--primary" disabled=${props.disabled} onClick=${restore}>기준을 초안으로 복원</button>
+            ${!version?.compareOnly && html`
+              <button type="button" className="pb-btn" disabled=${props.disabled} onClick=${restore}>기준을 초안으로 복원</button>
+            `}
+            <button type="button" className="pb-btn pb-btn--primary" onClick=${close}>현재 내용 유지</button>
           </footer>
         `}
       </div>

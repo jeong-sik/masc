@@ -1,7 +1,8 @@
 /** The patch on the rack: which one is picked, the copy being edited, and whether it differs from the stored one. */
 
-import { useCallback, useRef, useState, type RefObject } from 'react'
+import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { currentPatchEdit } from './patchbay-edit-rights'
 import { clonePatch } from './patchbay-rack-helpers'
 
 export interface PatchOnRack {
@@ -48,7 +49,10 @@ export interface RackDraft extends PatchOnRack {
 }
 
 /** `fixed` is a patch the rack always shows instead of its own copy; undefined on a rack that can be edited. */
-export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | null | undefined): RackDraft {
+export function useRackDraft(
+  initial: () => PatchOnRack, fixed: PatchbayPatch | null | undefined,
+  comparable: readonly PatchbayPatch[] | undefined,
+): RackDraft {
   const [first] = useState(initial)
   const [{ patchId, documentNumber }, setIdentity] = useState({ patchId: first.patchId, documentNumber: 0 })
   const [copy, setCopy] = useState(first.draft)
@@ -58,6 +62,20 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
   const laidOutRef = useRef<PatchbayPatch | null>(null)
   const draft = fixed === undefined ? copy : fixed
   const revision = draft?.editBase?.current?.revision
+  // Only an exact undo on the same writable revision can return to clean.
+  // A new draft or a save in flight still needs protection.
+  const undone = useMemo(() => {
+    if (!dirty || !draft || startedNew || !comparable) return null
+    const stored = comparable.find(patch => patch.id === draft.id)
+    if (!stored || !currentPatchEdit(draft, false, stored)) return null
+    return renderPatchToml(draft) === renderPatchToml(stored) ? stored : null
+  }, [dirty, draft, startedNew, comparable, revision])
+  if (undone) {
+    // Reset the whole document before drawing it. A stage drop can leave a
+    // layout and a loop for the wire just removed, even with identical TOML.
+    setCopy(clonePatch(undone))
+    setDirty(false)
+  }
 
   const dropDelete = useCallback(() => setDeleteTarget(null), [])
   const put = useCallback((next: PatchOnRack) => {

@@ -4,8 +4,8 @@ import { sessionEpoch } from '../../core/auth'
 import { cablesWithActivity } from './patchbay-cable-activity'
 import { currentPatchEdit, samePatchAuthority } from './patchbay-edit-rights'
 import {
-  cableSignature, createEmptyPatch, renderPatchToml,
-  type PatchbayPatch,
+  cableSignature, createEmptyPatch, patchRequiresOperatorAuthority, renderPatchToml,
+  type PatchbayCable, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 
 interface Previous {
@@ -51,6 +51,7 @@ export interface Version {
 
 export function versionsFor(
   draft: PatchbayPatch, stored: PatchbayPatch | null, dirty: boolean, isNew: boolean,
+  preferSaved = false,
 ): readonly Version[] {
   const start = currentPatchEdit(draft, isNew, stored)
   if (!start) return []
@@ -64,18 +65,24 @@ export function versionsFor(
     rendered.add(text)
     choices.push(version)
   }
+  // A plan applied to an untouched patch has the same starting point as
+  // the saved file. Deduplicate under the label the user came to review.
+  const baseline: Version | null = stored
+    ? { kind: 'base', name: '현재 저장본', document: stored }
+    : start.creating && draft.cables.length > 0
+      ? { kind: 'empty', name: '새 빈 패치', document: createEmptyPatch(draft.id) }
+      : null
+  if (dirty && preferSaved && baseline) take(baseline)
   const plan = draft.editBase && beforePlan.get(draft.editBase)
   if (dirty && plan && plan.revision === (start.revision ?? null)) {
     take({ kind: 'plan', name: '제안 반영 전 초안', document: plan.before })
   }
-  if (dirty && stored) take({ kind: 'base', name: '현재 저장본', document: stored })
+  if (dirty && !preferSaved && baseline) take(baseline)
   if (stored) {
     const last = previous.get(stored.id)
     if (last && last.successor === start.revision) {
       take({ kind: 'previous', name: '직전 저장본', document: last.before })
     }
-  } else if (start.creating && dirty && draft.cables.length > 0) {
-    take({ kind: 'empty', name: '새 빈 패치', document: createEmptyPatch(draft.id) })
   }
   return choices
 }
@@ -105,12 +112,47 @@ export function asCurrentDraft(
   return { ...next, toml: renderPatchToml(next) }
 }
 
-/** Like saved activity, a comparison in the editor distinguishes cable ids.
- * Replacing a cable may affect its operation record even on the same route. */
+export interface CableEdit {
+  readonly before: PatchbayCable
+  readonly after: PatchbayCable
+}
+
+/** As in the passage log, a connection keeps its identity when its options
+ * change. A different id or pair of endpoints starts a different history. */
 export function connectionEdits(before: PatchbayPatch, after: PatchbayPatch) {
-  const absent = (left: PatchbayPatch, right: PatchbayPatch) => {
-    const others = new Set(right.cables.map(cableSignature))
-    return left.cables.filter((cable) => !others.has(cableSignature(cable)))
+  const remaining = new Map(before.cables.map(cable => [cable.id, cable]))
+  const added: PatchbayCable[] = []
+  const modified: CableEdit[] = []
+  for (const cable of after.cables) {
+    const prior = remaining.get(cable.id)
+    if (!prior || prior.fromJack !== cable.fromJack || prior.toJack !== cable.toJack) {
+      added.push(cable)
+      continue
+    }
+    remaining.delete(cable.id)
+    if (cableSignature(prior) !== cableSignature(cable)) modified.push({ before: prior, after: cable })
   }
-  return { added: absent(after, before), removed: absent(before, after) }
+  return { added, removed: [...remaining.values()], modified }
+}
+
+/** Only describe fields that belong to the patch document. A refresh can
+ * change its layout, latest deliveries and access without editing it. */
+export function changedSettings(before: PatchbayPatch, after: PatchbayPatch): string[] {
+  const labels: string[] = []
+  if ((before.name.trim() || before.id) !== (after.name.trim() || after.id)) labels.push('이름')
+  if (before.description !== after.description) labels.push('설명')
+  if (before.enabled !== after.enabled) labels.push('활성화')
+  if (patchRequiresOperatorAuthority(before) !== patchRequiresOperatorAuthority(after)) labels.push('운영자 권한')
+  if ((before.cover ?? null) !== (after.cover ?? null) || (before.archetype ?? null) !== (after.archetype ?? null)) {
+    labels.push('표지')
+  }
+  const sections = {
+    mounted: '모듈', bays: '단계 배치', utilities: '제어 모듈', walks: '작업 분리', judges: '심판', outsideText: '승인 규칙',
+  } as const
+  for (const key of Object.keys(sections) as (keyof typeof sections)[]) {
+    if (before[key] !== after[key] && JSON.stringify(before[key] ?? []) !== JSON.stringify(after[key] ?? [])) {
+      labels.push(sections[key])
+    }
+  }
+  return labels
 }

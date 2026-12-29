@@ -14,7 +14,7 @@ export interface SaveButtonProps {
   readonly disabled: boolean
   /** Why this patch is not saved here. */
   readonly note: string | undefined
-  readonly onSave: () => void
+  readonly onSave: (event: ReactMouseEvent<HTMLButtonElement>) => void
 }
 
 export function SaveButton(props: SaveButtonProps & { readonly inInspector?: boolean }) {

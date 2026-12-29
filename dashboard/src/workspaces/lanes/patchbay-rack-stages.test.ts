@@ -292,14 +292,13 @@ describe('the stages and pictures of a patch', () => {
 
     await press('pb-view-stage')
     expect(onRack('pb-stage-wire-c1')).toBeNull()
-    await press('pb-stage-link-domain:tasks')
-    await waitFor(() => {
-      expect(onRack('pb-stage-drop-group:builders')).not.toBeNull()
-    })
-    await press('pb-stage-drop-group:builders')
-    await waitFor(() => {
-      expect(onRack('pb-stage-wire-c1')).not.toBeNull()
-    })
+    const connect = async () => {
+      await press('pb-stage-link-domain:tasks')
+      await waitFor(() => expect(onRack('pb-stage-drop-group:builders')).not.toBeNull())
+      await press('pb-stage-drop-group:builders')
+      await waitFor(() => expect(onRack('pb-stage-wire-c1')).not.toBeNull())
+    }
+    await connect()
     expect(drops).toEqual([
       { subject: { kind: 'cable_from_card', address: 'domain:tasks' }, target: { kind: 'in_card', address: 'group:builders' } },
     ])
@@ -307,6 +306,17 @@ describe('the stages and pictures of a patch', () => {
     expect(laidOutAgain).toEqual([])
     // The drop is an unsaved edit of the patch on the rack.
     expect((onRack('patchbay-save-btn') as HTMLButtonElement).disabled).toBe(false)
+    await press('pb-stage-wire-c1')
+    await press('pb-cable-unplug')
+    expect(onRack('pb-draft-bar')).toBeNull()
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+    expect(onRack('pb-stage-wire-c1')).toBeNull()
+    expect(onRack('pb-stage-failed')).toBeNull()
+    expect(onRack('pb-stage-card-domain:tasks')).not.toBeNull()
+    expect(onRack('pb-stage-card-group:builders')).not.toBeNull()
+    expect(savedCalls).toHaveLength(0)
+    await connect()
+    expect(laidOutAgain).toEqual([])
     await press('patchbay-save-btn')
     await waitFor(() => {
       expect(savedCalls).toHaveLength(1)

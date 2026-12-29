@@ -113,7 +113,9 @@ describe('rack versions', () => {
     const [version, base] = versionsFor(later, current, true, false)
     expect(version?.kind).toBe('plan')
     expect(base?.kind).toBe('base')
-    expect(connectionEdits(earlier, later)).toEqual({ removed: [changed], added: later.cables })
+    expect(connectionEdits(earlier, later)).toEqual({
+      removed: [], added: [], modified: [{ before: changed, after: later.cables[0] }],
+    })
     const restored = asCurrentDraft(later, current, version!)
     expect(restored.name).toBe(earlier.name)
     expect(restored.cables[0]?.gate).toBeNull()

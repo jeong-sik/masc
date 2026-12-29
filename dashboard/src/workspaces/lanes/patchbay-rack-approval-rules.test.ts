@@ -347,8 +347,12 @@ describe('outside_text removal on the rack', () => {
     expect(parseToml(wrote(transport)).outside_text).toBeUndefined()
   })
 
-  it('restores an unfinished replacement beside the removal after leaving the rack', async () => {
-    const initial = withRules([rule])
+  it.each(['persists', 'runs_code'])('restores an unfinished replacement of %s beside the removal after leaving the rack', async effect => {
+    const base = withRules([{ ...rule, ask: [effect] }])
+    const initial = {
+      ...base,
+      outsideTextPolicy: { ...base.outsideTextPolicy!, effects: ['runs_code', 'persists'] },
+    }
     const transport = makeMockTransport([])
     await mountRack(initial, { transport })
     await start()
@@ -362,9 +366,19 @@ describe('outside_text removal on the rack', () => {
     expect(panel.getByRole('checkbox', { name: '초대받은 손님', checked: true })).toBeTruthy()
     expect(panel.getByRole('checkbox', { name: '코드 실행', checked: true })).toBeTruthy()
     await click(control('패치에 추가'))
+    if (effect === 'runs_code') {
+      // The form restored the exact stored rule. Neither the removal nor
+      // a redundant replacement should be sent or block navigation.
+      expect(q('pb-draft-bar')).toBeNull()
+      expect(saveButton().disabled).toBe(true)
+      expect(leavePage()).toBe(false)
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      return
+    }
     await save()
     expect(transport.savePatch).toHaveBeenCalledOnce()
     expect(parseToml(wrote(transport)).outside_text).toEqual([rule])
+    expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(initial.patches[0]!.revision)
   })
 
   it('restores just a partial selection without making a clean patch dirty and drops it on session change', async () => {

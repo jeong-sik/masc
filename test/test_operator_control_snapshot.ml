@@ -1208,10 +1208,11 @@ let test_keeper_probe_and_recovery_evidence () =
   ignore (require (Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:checkpoint
     ~content:"interrupted" ~blocks:[Keeper_chat_blocks.Status { kind = Continuation_checkpoint }] ()));
   ignore (read "no_visible_answer");
-  let empty = request "empty" in
-  ignore (ask empty);
-  ignore (require (Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:empty
-    ~content:"" ()));
+  (* A blank text is decodable, a completely absent payload is not a row. *)
+  let blank = request "blank" in
+  ignore (ask blank);
+  ignore (require (Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:blank
+    ~content:"   " ()));
   ignore (read "no_visible_answer");
   let hidden =
     Operator_control.snapshot_json ~caller:Keeper_access.Unresolved_turn ~view:"keepers" config

@@ -44,6 +44,7 @@ module For_testing : sig
 
   val claude_usage : Runtime_claude_turn.turn_usage -> Fusion_types.usage
   val codex_usage : Runtime_codex_turn.turn_usage -> Fusion_types.usage
+  val acp_usage : driver:Runtime_acp_driver.driver -> Runtime_acp_usage.usage -> Fusion_types.usage
   (** Account for vendor cache conventions and refuse replaced thread estimates. *)
 
   val missing_handle_detail : env_present:bool -> clock_present:bool -> string option

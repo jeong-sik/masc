@@ -86,8 +86,10 @@ let scenario () = with_workspace (fun work ->
  (match result with
  |Ok(answer,usage)->
   check string "third candidate answers" "retained final answer" answer.synthesis.resolved_answer;
-  check int "failed and successful input usage summed" 41 usage.input_tokens;
-  check int "failed and successful output usage summed" 21 usage.output_tokens
+  check (option int) "all retries and the final response" (Some 3) usage.total_attempts;
+  check (option int) "all calls reported usage" (Some 3) usage.observed_attempts;
+  check (option int) "failed and successful input usage summed" (Some 41) usage.input_tokens;
+  check (option int) "failed and successful output usage summed" (Some 21) usage.output_tokens
  |Error _->fail "actual judge did not complete the controlled three-candidate walk");
  let observed=Fs_compat.load_file(Filename.concat work "observed-turns.jsonl")
   |>String.split_on_char '\n' |>List.filter(fun row->String.trim row<>"") |>List.map Yojson.Safe.from_string in

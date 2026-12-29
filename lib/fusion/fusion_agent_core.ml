@@ -47,10 +47,8 @@ let empty_response_detail (resp : Agent_core.Types.api_response) : string =
 let usage_of (resp : Agent_core.Types.api_response) : Fusion_types.usage =
   match resp.usage with
   | Some u ->
-    { Fusion_types.input_tokens = u.Agent_core.Types.input_tokens
-    ; output_tokens = u.Agent_core.Types.output_tokens
-    }
-  | None -> Fusion_types.zero_usage
+    Fusion_types.reported_usage ~input:u.Agent_core.Types.input_tokens ~output:u.output_tokens
+  | None -> Fusion_types.unreported_usage
 
 let tool_trace_event_capacity = Fusion_types.max_tool_trace_events
 let tool_trace_input_preview_bytes = 1024

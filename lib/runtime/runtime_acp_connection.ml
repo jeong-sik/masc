@@ -638,6 +638,7 @@ let rpc_call_with_wait
       (type a)
       ?before_send
       ?on_sent
+      ?on_write_unknown
       ?on_result
       t
       ~(method_name : string)
@@ -686,6 +687,7 @@ let rpc_call_with_wait
       remove_pending ();
       (match err with
        | Runtime_acp_error.Process_exited { detail; stderr_tail; last_activity = _ } ->
+         Option.iter (fun note -> note ()) on_write_unknown;
          ended_without_answer ~detail ~stderr_tail
        | Runtime_acp_error.Invalid_config _ | Runtime_acp_error.Login_missing | Runtime_acp_error.Spawn_refused _ | Runtime_acp_error.Protocol_error _
        | Runtime_acp_error.Rpc_error _ | Runtime_acp_error.Timeout _ | Runtime_acp_error.Host_turn_failed _ | Runtime_acp_error.Client_closed

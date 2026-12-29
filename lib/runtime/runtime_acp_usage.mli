@@ -5,6 +5,9 @@ val nonneg : int -> int
 type usage =
   { input_tokens : int
   ; output_tokens : int
+  ; input_reported : bool
+  ; output_reported : bool
+      (** Primary count presence is independent of its numeric value. *)
   ; cached_read_tokens : int option
   ; cached_write_tokens : int option
       (** [None]: the client's frame did not carry the count, which is not a
@@ -16,6 +19,10 @@ type usage =
   }
 
 val empty_usage : usage
+
+val at_completion : streamed:usage -> terminal:usage -> usage
+(** Retain a positive stream sample if all terminal counters reset to zero.
+    Without such a sample a reported zero is distinct from no report. *)
 
 type normalized_usage =
   { input_tokens : int

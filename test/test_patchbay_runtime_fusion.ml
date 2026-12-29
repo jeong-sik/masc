@@ -77,7 +77,7 @@ let panel_wiring () =
    first value is what they were asked, newest first. *)
 let answering_ground ?(on_plan = ignore) ?(fork = fun work -> work ()) () =
   let module Host = Masc.Patchbay_fusion_host in
-  let usage : Fusion_types.usage = { input_tokens = 1; output_tokens = 1 } in
+  let usage : Fusion_types.usage = Fusion_types.reported_usage ~input:1 ~output:1 in
   let synthesis : Fusion_types.judge_synthesis =
     { consensus = []
     ; contradictions = []
@@ -108,6 +108,7 @@ let answering_ground ?(on_plan = ignore) ?(fork = fun work -> work ()) () =
                   [ Fusion_types.Synthesized
                       { role = Fusion_types.Single; synthesis; usage }
                   ]
+              ; panel_usage = usage
               ; judge_usage = usage
               ; tool_trace = Fusion_types.empty_tool_trace
               ; seat_routes = []

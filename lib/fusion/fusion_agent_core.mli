@@ -78,5 +78,5 @@ val web_tool_bundle : unit -> (Agent_core.Tool.t list, Tool_bridge.schema_error)
 (** api_response의 [Text] 블록만 모아 답 텍스트로 (Thinking/ToolUse 제외). *)
 val answer_text : Agent_core.Types.api_response -> string
 
-(** api_response의 토큰 사용량 → [Fusion_types.usage] (없으면 0). *)
+(** api_response의 토큰 사용량 → [Fusion_types.usage] (없으면 미보고). *)
 val usage_of : Agent_core.Types.api_response -> Fusion_types.usage

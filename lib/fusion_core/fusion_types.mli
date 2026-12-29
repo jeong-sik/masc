@@ -11,18 +11,35 @@
 
 (** {1 토큰 사용량} *)
 
-(** 단일 완성의 토큰 사용량. fusion은 패널 N + 심판 1 완성을 합산해 비용을
-    회계한다. 외부 usage 타입에 결합하지 않도록 자체 정의한다. *)
-type usage =
-  { input_tokens : int
-  ; output_tokens : int
+(** 패널·심판 후보의 실행 시도 순서와 관측한 토큰 소계.
+    [Not_invoked]는 모델 호출 전의 거절이며 호출 수에서 제외한다.
+    [observed_attempts]는 두 수치를 모두 보고한 완료 시도 수다.
+    소계는 하나도 관측하지 않은 축에서 [None]이다. 시도 기록 자체가 없으면 횟수도 [None]이다. *)
+type attempt_usage =
+  | Not_invoked
+  | Unreported
+  | Partial of { input : int option; output : int option }
+  | Reported of { input : int; output : int }
+[@@deriving yojson, show, eq]
+
+type usage = private
+  { input_tokens : int option
+  ; output_tokens : int option
+  ; observed_attempts : int option
+  ; total_attempts : int option
+  ; attempts : attempt_usage list
   }
 [@@deriving yojson, show, eq]
 
-(** 빈 사용량 (실패한 패널 등). *)
-val zero_usage : usage
+val unavailable_usage : usage
+(** No per-attempt evidence exists. Both attempt counts and both subtotals
+    are absent. No number of calls is inferred. *)
 
-(** 두 사용량의 합 (패널 N + 심판 회계용). *)
+val empty_usage : usage
+val not_invoked : usage
+val unreported_usage : usage
+val reported_usage : input:int -> output:int -> usage
+val partial_usage : input:int option -> output:int option -> usage
 val add_usage : usage -> usage -> usage
 
 (** {1 패널 결과} *)
@@ -380,12 +397,16 @@ type seat_route =
   }
 [@@deriving yojson, show, eq]
 
+val panel_total : panel_outcome list -> usage
+val judge_total : judge_outcome list -> usage
+
 (** One completed panel+judge computation. The run's evidence file stores it. *)
 type deliberation_evidence =
   { question : string
   ; panel : panel_outcome list
   ; judge : (judge_synthesis, judge_failure) result
   ; judges : judge_outcome list
+  ; panel_usage : usage
   ; judge_usage : usage
   ; tool_trace : tool_trace
       (** An empty ledger — no events, drops, or gaps — proves that the

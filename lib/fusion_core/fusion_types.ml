@@ -1,18 +1,79 @@
 (* Fusion — 패널+심판 심의 루프의 타입드 계약 (구현).
    계약: fusion_types.mli *)
 
+type attempt_usage =
+  | Not_invoked
+  | Unreported
+  | Partial of { input : int option; output : int option }
+  | Reported of { input : int; output : int }
+[@@deriving yojson, show, eq]
+
 type usage =
-  { input_tokens : int
-  ; output_tokens : int
+  { input_tokens : int option
+  ; output_tokens : int option
+  ; observed_attempts : int option
+  ; total_attempts : int option
+  ; attempts : attempt_usage list
   }
 [@@deriving yojson, show, eq]
 
-let zero_usage = { input_tokens = 0; output_tokens = 0 }
+let valid_count = function
+  | Some n when n >= 0 -> Some n
+  | None | Some _ -> None
 
-let add_usage a b =
-  { input_tokens = a.input_tokens + b.input_tokens
-  ; output_tokens = a.output_tokens + b.output_tokens
-  }
+let summarize attempts =
+  (* An overflow disables that subtotal for the whole walk, including later
+     attempts. No observations is also absent, never a measured zero. *)
+  let add acc = function
+    | None -> acc
+    | Some n -> match acc with
+      | Error () -> Error ()
+      | Ok None -> Ok (Some n)
+      | Ok (Some prior) ->
+        if prior > max_int - n then Error () else Ok (Some (prior + n)) in
+  let input, output, observed_attempts, total_attempts =
+    List.fold_left (fun ((i,o,observed,total) as state) -> function
+      | Not_invoked -> state
+      | Unreported -> i, o, observed, total + 1
+      | Partial {input;output} -> add i input, add o output, observed, total + 1
+      | Reported {input;output} -> add i (Some input), add o (Some output), observed + 1, total + 1)
+      (Ok None, Ok None, 0, 0) attempts in
+  { input_tokens=Result.value input ~default:None; output_tokens=Result.value output ~default:None
+  ; observed_attempts=Some observed_attempts; total_attempts=Some total_attempts; attempts }
+
+let unavailable_usage =
+  { input_tokens=None; output_tokens=None; observed_attempts=None; total_attempts=None; attempts=[] }
+let empty_usage = summarize []
+let not_invoked = summarize [Not_invoked]
+let unreported_usage = summarize [Unreported]
+
+let partial_usage ~input ~output =
+  match valid_count input, valid_count output with
+  | None, None -> unreported_usage
+  | input, output -> summarize [Partial { input; output }]
+
+let reported_usage ~input ~output =
+  if input < 0 || output < 0 then partial_usage ~input:(Some input) ~output:(Some output)
+  else summarize [Reported {input;output}]
+
+let sum_usage rows =
+  if List.exists (fun row -> Option.is_none row.total_attempts) rows then unavailable_usage
+  else summarize (List.concat_map (fun row -> row.attempts) rows)
+
+let add_usage a b = sum_usage [a;b]
+
+let usage_of_yojson json =
+  Result.bind (usage_of_yojson json) (fun saved ->
+    let valid = function
+      | Not_invoked | Unreported -> true
+      | Partial {input;output} ->
+        (Option.is_some input || Option.is_some output)
+        && valid_count input = input && valid_count output = output
+      | Reported {input;output} -> input >= 0 && output >= 0 in
+    if equal_usage saved unavailable_usage
+       || (List.for_all valid saved.attempts && equal_usage saved (summarize saved.attempts))
+    then Ok saved
+    else Error "Fusion usage differs from its recorded attempts")
 
 type panel_failure =
   | Timeout
@@ -377,16 +438,29 @@ type seat_route =
   }
 [@@deriving yojson, show, eq]
 
+let panel_total rows =
+  sum_usage (List.map (function Answered row -> row.usage | Failed row -> row.usage) rows)
+
+let judge_total rows =
+  sum_usage (List.map (function Synthesized row -> row.usage | Judge_failed row -> row.usage) rows)
+
 type deliberation_evidence =
   { question : string
   ; panel : panel_outcome list
   ; judge : (judge_synthesis, judge_failure) result
   ; judges : judge_outcome list
+  ; panel_usage : usage
   ; judge_usage : usage
   ; tool_trace : tool_trace
   ; seat_routes : seat_route list
   }
 [@@deriving yojson, show, eq]
+
+let deliberation_evidence_of_yojson json =
+  Result.bind (deliberation_evidence_of_yojson json) (fun saved ->
+    if equal_usage saved.panel_usage (panel_total saved.panel)
+       && equal_usage saved.judge_usage (judge_total saved.judges)
+    then Ok saved else Error "Fusion totals differ from their seat observations")
 
 (* 앞 심판의 종합을 meta 심판 프롬프트에 실어 보낼 lossless 텍스트 렌더. judge_synthesis의
    7필드 + 닫힌 합 decision을 모두 보존한다(CLAUDE.md 워크어라운드 #2 "두 개념을 한 string

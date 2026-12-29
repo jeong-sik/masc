@@ -33,7 +33,7 @@ let invocation question =
 
 let answered text : T.judge_synthesis =
   {consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];resolved_answer=text;decision=Answer text}
-let usage : T.usage = {input_tokens=3;output_tokens=2}
+let usage : T.usage = T.reported_usage ~input:3 ~output:2
 let panel_text : T.panel_outcome -> string = function Answered row -> row.answer | Failed row -> "failed:" ^ row.failed_model
 
 let only from graph = List.filter (fun (c:G.cable) ->

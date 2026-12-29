@@ -40,13 +40,13 @@ let attempt_of_result ~(model : string)
   | Error (Agent_core.Error.Api (Agent_core.Retry.Timeout _)) ->
     (* per-agent HTTP 타임아웃을 typed [Timeout]으로. [Fusion_judge.failure_of_core_error]
        와 대칭. *)
-    Error (Fusion_types.Timeout, Fusion_types.zero_usage)
+    Error (Fusion_types.Timeout, Fusion_types.unreported_usage)
   | Error (Agent_core.Error.Provider (Llm_provider.Error.Timeout _)) ->
     (* provider-level 타임아웃. 비스트리밍 sync 경로의 connect_timeout(기본 60s)이
        응답 본문 전체를 바운드해 발생하며 detail은 "timeout phase=http_operation"으로
        렌더된다. [Api (Retry.Timeout _)] 외곽 래퍼와 다른 variant 이지만 같은
        타임아웃이다 (CLAUDE.md §Unknown→Permissive/catch-all 회피). *)
-    Error (Fusion_types.Timeout, Fusion_types.zero_usage)
+    Error (Fusion_types.Timeout, Fusion_types.unreported_usage)
   | Error
       (( Agent_core.Error.Api
            ( Llm_provider.Retry.RateLimited _
@@ -90,7 +90,7 @@ let attempt_of_result ~(model : string)
       ( Fusion_types.Provider_error
           (Fusion_agent_core.provider_error_detail ~runtime_id:model
              (Agent_core.Error.to_string e))
-      , Fusion_types.zero_usage )
+      , Fusion_types.unreported_usage )
 
 let bridge_failure_of_error (error : Agent_core.Error.t) : Fusion_types.panel_failure =
   match error with
@@ -134,7 +134,7 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Fusion_policy.panel_
         Fusion_types.Failed
           { failed_model = panelist
           ; reason = panel_failure_of_route_failure failure
-          ; usage = Fusion_types.zero_usage
+          ; usage = Fusion_types.not_invoked
           }
     ; traces = []
     ; route = Fusion_seat.unresolved_seat_route ~seat ~route
@@ -171,7 +171,7 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Fusion_policy.panel_
                 ?timeout_s:g.timeout_s
                 ~name:panelist model)
         with
-        | Error reason -> Error (reason, Fusion_types.zero_usage)
+        | Error reason -> Error (reason, Fusion_types.not_invoked)
         | Ok agent ->
           (* [run_safe]는 예외/취소 관측 경계이며, timeout은 agent의 AGENT_CORE
              Provider transport가 소유한다. *)
@@ -189,8 +189,8 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Fusion_policy.panel_
                ( Fusion_types.Bridge_error
                    (Printf.sprintf "Async_agent.all returned %d results for one agent"
                       (List.length results))
-               , Fusion_types.zero_usage )
-           | Error error -> Error (bridge_failure_of_error error, Fusion_types.zero_usage))
+               , Fusion_types.unreported_usage )
+           | Error error -> Error (bridge_failure_of_error error, Fusion_types.unreported_usage))
       in
       finish ();
       result
@@ -224,7 +224,7 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Fusion_policy.panel_
     let failed_usage failed =
       List.fold_left
         (fun total (_model, (_reason, usage)) -> Fusion_types.add_usage total usage)
-        Fusion_types.zero_usage failed
+        Fusion_types.empty_usage failed
     in
     let outcome =
       match walk with
@@ -232,7 +232,7 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Fusion_policy.panel_
         Fusion_types.Answered
           { model = panelist
           ; answer
-          ; usage = Fusion_types.add_usage usage (failed_usage failed)
+          ; usage = Fusion_types.add_usage (failed_usage failed) usage
           }
       | Fusion_seat.Exhausted { last = (reason, _); failed } ->
         (* [failed] holds every attempt in order, the last one included, so

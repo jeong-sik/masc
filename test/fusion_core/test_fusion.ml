@@ -443,19 +443,19 @@ let test_judge_outcome_roundtrip () =
     [ Synthesized
         { role = Single
         ; synthesis = synth (Answer "a")
-        ; usage = { input_tokens = 1; output_tokens = 2 } }
+        ; usage = reported_usage ~input:1 ~output:2 }
     ; Synthesized
         { role = First "skeptic (claude)"
         ; synthesis = synth (Recommend { action = "do"; rationale = "why" })
-        ; usage = zero_usage }
+        ; usage = unreported_usage }
     ; Synthesized
         { role = First "coverage"
         ; synthesis = synth (Insufficient { missing_for_decision = [ "x" ] })
-        ; usage = zero_usage }
+        ; usage = unreported_usage }
     ; Judge_failed
         { failed_role = First "evidence"
         ; failure = Provider_error "boom"
-        ; usage = { input_tokens = 9; output_tokens = 10 }
+        ; usage = reported_usage ~input:9 ~output:10
         }
     ]
   in
@@ -483,10 +483,10 @@ let test_panels_unavailable_failure () =
    quorum은 입력 계약이다). 판정은 순수 함수로 분리해 여기서 exhaustive하게 핀다. *)
 
 let quorum_answered model : panel_outcome =
-  Answered { model; answer = "a"; usage = zero_usage }
+  Answered { model; answer = "a"; usage = unreported_usage }
 
 let quorum_failed model : panel_outcome =
-  Failed { failed_model = model; reason = Provider_error "boom"; usage = zero_usage }
+  Failed { failed_model = model; reason = Provider_error "boom"; usage = unreported_usage }
 
 let skip_reason_t = Alcotest.testable pp_skip_reason equal_skip_reason
 
@@ -580,7 +580,8 @@ let test_deliberation_evidence_roundtrip () =
     ; panel = []
     ; judge = Error Fusion_types.Empty_result
     ; judges = []
-    ; judge_usage = { input_tokens = 11; output_tokens = 7 }
+    ; panel_usage = empty_usage
+    ; judge_usage = empty_usage
     ; tool_trace =
         { observed_actors = [ actor ]
         ; events = [ Tool_called called ]

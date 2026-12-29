@@ -191,6 +191,7 @@ val prompt
   -> blocks:Runtime_acp_protocol.prompt_block list
   -> ?before_send:(unit -> (unit, string) result)
   -> ?on_prompt_sent:(unit -> unit)
+  -> ?on_prompt_delivery_unknown:(unit -> unit)
   -> ?permission_policy:Runtime_acp_permission.permission_policy
   -> ?on_event:(Runtime_acp_protocol.stream_event -> unit)
   -> ?prior_context_used:int
@@ -198,6 +199,7 @@ val prompt
   -> (prompt_result, Runtime_acp_error.error) result
 (** [before_send] can refuse the prompt under the writer lock. The
     [on_prompt_sent] notification follows a completed line write.
+    [on_prompt_delivery_unknown] runs if the write started and failed.
 
     Execute one [session/prompt] turn on an existing ACP session, streaming
     [session/update] notifications to [on_event] and answering server-initiated

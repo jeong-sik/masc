@@ -1043,8 +1043,8 @@ let test_claude_answer_before_reap ~interrupt () =
          (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error));
     check bool "success survives cleanup" true (Option.is_none (candidate_state runtime));
     check bool "Claude reached EOF" true (Sys.file_exists finished);
-    check (list (triple bool bool (pair int int))) "one answer before final usage and EOF"
-      [false, true, (9, 1)] (List.rev !observed))
+    check (list (triple bool bool (pair (option int) (option int)))) "one answer before final usage and EOF"
+      [false, true, (Some 9, Some 1)] (List.rev !observed))
 ;;
 
 let test_claude_refusal_usage ~measured ~broken () =
@@ -1068,8 +1068,8 @@ let test_claude_refusal_usage ~measured ~broken () =
      | Error error -> failf "quota replaced by %s"
          (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error)
      | Ok _ -> fail "a refusal cannot be an answer");
-    check (list (triple bool int int)) "report only measured spend after the refusal"
-      (if measured then [true, 9, 1] else []) (List.rev !events))
+    check (list (triple bool (option int) (option int))) "report only measured spend after the refusal"
+      (if measured then [true, Some 9, Some 1] else []) (List.rev !events))
 ;;
 
 let test_success_observation_precedes_usage_rebind () =

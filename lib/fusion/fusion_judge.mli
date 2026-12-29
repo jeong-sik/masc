@@ -42,7 +42,7 @@ val compose_prompt : question:string -> panel:Fusion_types.panel_outcome list ->
     예외/취소만 관측한다. 성공 시 종합 + 소비
     토큰 [usage]를 반환하고(panel과 대칭),
     실패 시에도 usage를 동반한다 — 응답을 받은 뒤 실패(빈 응답/파싱 실패)는 소비분을,
-    토큰 소비 전 실패(빌드/실행/provider 에러)는 [Fusion_types.zero_usage]를 싣는다. 이로써
+    호출 전 빌드 실패와 실행 뒤 미보고를 구분한다. 이로써
     파싱 실패한 심판의 비용이 실행 합계에 남는다.
 
     [judge_model]은 자리에 적힌 순서 이름이다 ({!Fusion_seat.resolve}). 후보를 차례로 시도하고 처음 파싱을 통과한 종합에서 멈춘다. 빌드·실행·
@@ -53,7 +53,7 @@ val compose_prompt : question:string -> panel:Fusion_types.panel_outcome list ->
     공식 클라이언트 후보(Claude Code·Codex·Antigravity)는 Agent 를 빌드하지 않고
     {!Fusion_official_client.run_panelist}로 한 턴을 돈다. [base_dir]는 그 클라이언트가
     spawn 되는 디렉터리다. 출력 계약과 [timeout_s] 우선순위는 HTTP 후보와 같다. 이
-    후보는 토큰 회계가 없어 usage 가 0 이고, [max_tokens]와 [web_tools]를 실을 곳이
+    후보도 보고된 사용량을 보존한다. [max_tokens]와 [web_tools]를 실을 곳이
     없으며, 도구 기록은 [Official_client_uninstrumented] gap 으로 남는다.
 
     [seat_route]를 주면 이 자리의 경로 기록(누가 답했고 누구를 거쳤나)을 한 번 보낸다.

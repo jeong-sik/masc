@@ -100,15 +100,15 @@ let test_missing_workspace_does_not_use_ambient_root () =
 
 let test_actual_judge_parser_retains_original_failure_and_usage () = with_workspace @@ fun base_path ->
   let invocation_id = Evidence.invocation_id () in
-  let usage : Fusion_types.usage = { input_tokens=17; output_tokens=9 } in
+  let usage : Fusion_types.usage = Fusion_types.reported_usage ~input:17 ~output:9 in
   List.iteri (fun index raw ->
     let record_invalid error = Evidence.record_failure ~base_path:(Some base_path)
       ~attempt:{(attempt invocation_id index) with source=Fusion_judge;
         tool_use_id=None; trace_id=None} error in
     match Fusion_judge.For_testing.parse_response ~scope:(Fusion_attribution.scope ~panel:[] ~priors:[]) ~record_invalid raw usage with
     | Error (Fusion_types.Parse_error detail, observed_usage) ->
-      check int "failed judge input usage survives" usage.input_tokens observed_usage.input_tokens;
-      check int "failed judge output usage survives" usage.output_tokens observed_usage.output_tokens;
+      check (option int) "failed judge input usage survives" usage.input_tokens observed_usage.input_tokens;
+      check (option int) "failed judge output usage survives" usage.output_tokens observed_usage.output_tokens;
       check bool "private parser and response text stay private" false (String.contains detail '~')
     | Error ((Timeout | Provider_error _ | Empty_response _ | Empty_result
         | Build_error _ | Panels_unavailable _ | Unknown_route _), _)
@@ -127,7 +127,7 @@ let test_valid_judge_response_creates_no_failure_evidence () =
   let called = ref false in
   let record_invalid _ = called:=true; fail "valid output cannot record a parse failure" in
   let raw = {|{"resolved_answer":"original answer","decision":{"kind":"answer","answer":"yes"}}|} in
-  match Fusion_judge.For_testing.parse_response ~scope:(Fusion_attribution.scope ~panel:[] ~priors:[]) ~record_invalid raw Fusion_types.zero_usage with
+  match Fusion_judge.For_testing.parse_response ~scope:(Fusion_attribution.scope ~panel:[] ~priors:[]) ~record_invalid raw Fusion_types.unreported_usage with
   | Ok (answer,_) ->
     check string "original valid answer" "original answer" answer.synthesis.resolved_answer;
     check bool "no fabricated failed attempt" false !called

@@ -11,6 +11,8 @@ let sat_add a b =
 type usage =
   { input_tokens : int
   ; output_tokens : int
+  ; input_reported : bool
+  ; output_reported : bool
   ; cached_read_tokens : int option
   ; cached_write_tokens : int option
   ; thought_tokens : int
@@ -22,6 +24,8 @@ type usage =
 let empty_usage =
   { input_tokens = 0
   ; output_tokens = 0
+  ; input_reported = false
+  ; output_reported = false
   ; cached_read_tokens = None
   ; cached_write_tokens = None
   ; thought_tokens = 0
@@ -29,6 +33,17 @@ let empty_usage =
   ; context_used = None
   ; context_size = None
   }
+;;
+
+let at_completion ~(streamed : usage) ~(terminal : usage) =
+  let positive (u : usage) =
+    u.input_tokens > 0 || u.output_tokens > 0 || u.total_tokens > 0
+    || u.thought_tokens > 0 || Option.exists ((<) 0) u.cached_read_tokens
+    || Option.exists ((<) 0) u.cached_write_tokens in
+  if positive terminal then terminal
+  else if positive streamed then streamed
+  else if terminal.input_reported || terminal.output_reported then terminal
+  else streamed
 ;;
 
 type normalized_usage =
@@ -71,9 +86,8 @@ let valid_usage_counts span input output =
 ;;
 
 (* Publishing a negative cumulative count as zero would reset the spend cursor. *)
-let stream_primary_count ~span = function
-  | Some n when n < 0 ->
-    (match span with Counts_per_session -> None | Counts_per_prompt -> Some 0)
+let stream_primary_count ~span:_ = function
+  | Some n when n < 0 -> None
   | count -> count
 ;;
 
@@ -112,6 +126,8 @@ let decode_payload ~channel ~span fields =
     in
     { input_tokens
     ; output_tokens
+    ; input_reported = Option.exists (fun n -> n >= 0) input
+    ; output_reported = Option.exists (fun n -> n >= 0) output
     ; cached_read_tokens
     ; cached_write_tokens
     ; thought_tokens

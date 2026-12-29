@@ -2,7 +2,7 @@ module Fields = Json_record_fields
 
 open Result.Syntax
 
-let schema_version = 1
+let schema_version = 2
 
 let is_run_id_char c =
   (c >= 'a' && c <= 'z')
@@ -200,7 +200,40 @@ let terminal_body_to_yojson = function
       ; ("reason", degrade_reason_to_yojson reason)
       ]
 
-let terminal_body_of_yojson json =
+(* A version 1 receipt owns the original bytes until every subscriber has
+   consumed its decision. Its integer pairs carry no observation history,
+   even when both counts are zero. Decode only the two exact usage slots on
+   a seat and on the aggregate. The normal codec still checks every other
+   field, including the verdict and the attribution. No file is rewritten. *)
+let read_without_attempts raw =
+  let module D = Json_decode_fields in
+  let check_counts json =
+    let* _ = D.object_fields ~context:"usage" ~required:["input_tokens";"output_tokens"] json in
+    let* _ = D.required_nonnegative_int_field json "input_tokens" in
+    let+ _ = D.required_nonnegative_int_field json "output_tokens" in () in
+  let wire = Fusion_types.usage_to_yojson in
+  let seat = function
+    | `List [tag; `Assoc fields] ->
+      let* counts = Fields.member ~context:"seat" fields "usage" in
+      let+ () = check_counts counts in
+      `List [tag; `Assoc (("usage", wire Fusion_types.unavailable_usage) :: List.remove_assoc "usage" fields)]
+    | _ -> Error "Invalid Fusion seat" in
+  let* fields = D.object_fields ~context:"evidence"
+      ~required:["question"; "panel"; "judge"; "judges"; "judge_usage"; "tool_trace"; "seat_routes"] raw in
+  let rows key =
+    let* values = D.required_list_field raw key in D.decode_list key seat values in
+  let* panel = rows "panel" in
+  let* judges = rows "judges" in
+  let* counts = Fields.member ~context:"evidence" fields "judge_usage" in
+  let+ () = check_counts counts in
+  let aggregate seats = wire (match seats with
+    | [] -> Fusion_types.empty_usage
+    | _ :: _ -> Fusion_types.unavailable_usage) in
+  `Assoc (["panel", `List panel; "judges", `List judges;
+           "panel_usage", aggregate panel; "judge_usage", aggregate judges] @
+          List.filter (fun (name, _) -> not (List.mem name ["panel";"judges";"judge_usage"])) fields)
+
+let terminal_body_of_yojson ~version json =
   let context = "terminal_body" in
   let* fields = Fields.members ~context json in
   let* kind = Fields.string ~context fields "kind" in
@@ -210,6 +243,7 @@ let terminal_body_of_yojson json =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "evidence" ] fields
     in
     let* raw = Fields.member ~context fields "evidence" in
+    let* raw = if version = 1 then read_without_attempts raw else Ok raw in
     let* ev =
       Result.map_error
         (Printf.sprintf "%s.evidence: %s" context)
@@ -257,7 +291,7 @@ let terminal_record_of_yojson json =
   in
   let* version = Fields.int ~context fields "schema_version" in
   let* () =
-    if version = schema_version
+    if version = schema_version || version = 1
     then Ok ()
     else
       Error
@@ -273,7 +307,7 @@ let terminal_record_of_yojson json =
   let* target_json = Fields.member ~context fields "target" in
   let* target = fusion_delivery_target_of_yojson target_json in
   let* body_json = Fields.member ~context fields "body" in
-  let* body = terminal_body_of_yojson body_json in
+  let* body = terminal_body_of_yojson ~version body_json in
   Ok ({ run_id; preset; target; body } : terminal_record)
 
 type stored_evidence =

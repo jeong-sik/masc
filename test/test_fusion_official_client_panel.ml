@@ -127,7 +127,13 @@ let test_unknown_runtime_is_not_claimed_by_the_spawn_path () =
       bool
       "an unconfigured id is left to the Agent_core path to report"
       false
-      (Masc.Fusion_official_client.is_official_client ~runtime_id:"nope.not-configured"))
+      (Masc.Fusion_official_client.is_official_client ~runtime_id:"nope.not-configured");
+    match Masc.Fusion_official_client.run_panelist ~base_dir:"." ~runtime_id:"nope.not-configured"
+        ~system_prompt:"" ~prompt:"cannot dispatch" () with
+    | Error (_, usage) ->
+      check bool "setup refusal did not consume an attempt" true
+        (Fusion_types.equal_usage usage Fusion_types.not_invoked)
+    | Ok _ -> fail "unknown runtime answered")
 ;;
 
 let panel_group models : Fusion_policy.panel_group =
@@ -229,7 +235,7 @@ let test_official_client_judge_reaches_its_client () =
                    [ Fusion_types.Answered
                        { model = agent_core_runtime
                        ; answer = "pong"
-                       ; usage = Fusion_types.zero_usage
+                       ; usage = Fusion_types.unreported_usage
                        }
                    ]
                  ~web_tools:false
@@ -242,8 +248,8 @@ let test_official_client_judge_reaches_its_client () =
      | Error (Fusion_types.Build_error detail, _) ->
        failf "an official-client judge must not reach build_agent: %s" detail
      | Error (_, usage) ->
-       check bool "an official client reports no token usage" true
-         (Fusion_types.equal_usage usage Fusion_types.zero_usage));
+       check (option int) "a silent client reports no input" None usage.input_tokens;
+       check (option int) "no measured attempt" (Some 0) usage.observed_attempts);
     match !observed_trace with
     | Some
         { Fusion_types.observed_actors = []
@@ -437,7 +443,7 @@ let test_antigravity_judge_receives_its_system_prompt () =
                  [ Fusion_types.Answered
                      { model = agent_core_runtime
                      ; answer = "B keeps restart evidence"
-                     ; usage = Fusion_types.zero_usage
+                     ; usage = Fusion_types.unreported_usage
                      }
                  ]
                ~web_tools:false
@@ -445,8 +451,8 @@ let test_antigravity_judge_receives_its_system_prompt () =
   in
   (match result with
    | Ok (synthesis, usage) ->
-     check int "Antigravity judge input" 150 usage.Fusion_types.input_tokens;
-     check int "Antigravity judge output" 7 usage.output_tokens;
+     check (option int) "Antigravity judge input" (Some 150) usage.Fusion_types.input_tokens;
+     check (option int) "Antigravity judge output" (Some 7) usage.output_tokens;
      check string "the client's synthesis is parsed" "ship B"
        synthesis.Fusion_attribution.synthesis.resolved_answer
    | Error (failure, _usage) ->
@@ -686,7 +692,7 @@ let with_eio f =
 
 let sample_panel =
   [ Fusion_types.Answered
-      { model = agent_core_runtime; answer = "pong"; usage = Fusion_types.zero_usage }
+      { model = agent_core_runtime; answer = "pong"; usage = Fusion_types.unreported_usage }
   ]
 ;;
 
@@ -776,9 +782,10 @@ protocol = %S
 command = %S
 |} service (Option.fold ~none:"" ~some:(Printf.sprintf ", effort = %S") effort) service protocol cli);
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
-      let check_usage usage =
-        check int (mode ^ " failed input") input_tokens usage.Fusion_types.input_tokens;
-        check int (mode ^ " failed output") 7 usage.output_tokens in
+      let check_usage (usage : Fusion_types.usage) =
+        check (option int) (mode ^ " a single submitted call") (Some 1) usage.total_attempts;
+        check (option int) (mode ^ " failed input") (Some input_tokens) usage.Fusion_types.input_tokens;
+        check (option int) (mode ^ " failed output") (Some 7) usage.output_tokens in
       (match in_eio_context (fun () -> Masc.Fusion_official_client.run_panelist
          ~base_dir:root ~runtime_id ~system_prompt:"" ~prompt:"paid attempt" ()) with
        | Error (_, usage) -> check_usage usage
@@ -939,7 +946,7 @@ let test_unknown_route_fails_without_an_attempt () =
             } ] ->
        check bool "an unattempted seat burnt nothing"
          true
-         (Fusion_types.equal_usage usage Fusion_types.zero_usage)
+         (Fusion_types.equal_usage usage Fusion_types.not_invoked)
      | other ->
        failf "expected one Unknown_route failure, got [%s]"
          (String.concat "; " (List.map Fusion_types.show_panel_outcome other)));
@@ -1240,21 +1247,33 @@ let test_a_signed_out_client_is_noted_on_its_account () =
 
 let test_official_client_usage_preserves_vendor_cache_conventions () =
   let module Usage = Masc.Fusion_official_client.For_testing in
+  let acp fields =
+    Runtime_acp_usage.decode_payload ~channel:Runtime_acp_driver.Usage_over_acp
+      ~span:Counts_per_prompt (`Assoc fields)
+    |> Usage.acp_usage ~driver:Runtime_acp_driver.Antigravity in
+  let absent = acp [] and zero = acp ["inputTokens",`Int 0; "outputTokens",`Int 0] in
+  check (option int) "ACP no report" None absent.input_tokens;
+  check (option int) "ACP observed zero" (Some 0) zero.input_tokens;
+  check (option int) "both counts observed" (Some 1) zero.observed_attempts;
+  let partial = acp ["inputTokens",`Int 12] in
+  check (option int) "one axis is incomplete" (Some 0) partial.observed_attempts;
+  check (option int) "reported axis is preserved" (Some 12) partial.input_tokens;
+  check (option int) "unreported axis is absent" None partial.output_tokens;
   let claude = Usage.claude_usage
       { Runtime_claude_turn.input_tokens = 100; output_tokens = 7;
         cache_creation_input_tokens = 20; cache_read_input_tokens = 50;
         reported_cache_creation_input_tokens = Some 20;
         reported_cache_read_input_tokens = Some 50 } in
-  check int "Claude exclusive input adds both cache components" 170 claude.Fusion_types.input_tokens;
-  check int "Claude reported output unchanged" 7 claude.output_tokens;
+  check (option int) "Claude exclusive input adds both cache components" (Some 170) claude.Fusion_types.input_tokens;
+  check (option int) "Claude reported output unchanged" (Some 7) claude.output_tokens;
   let tokens = { Runtime_codex_turn.input_tokens = 100; cached_input_tokens = 50;
     cache_write_input_tokens = Some 20; output_tokens = 7; reasoning_output_tokens = 3; total_tokens = 107 } in
   let codex = Usage.codex_usage (Runtime_codex_turn.Thread_count
       {last = Request_usage tokens; thread_total = tokens; opening = None}) in
-  check int "Codex inclusive input does not double count cache" 100 codex.Fusion_types.input_tokens;
-  check int "Codex inclusive output does not double count reasoning" 7 codex.output_tokens;
+  check (option int) "Codex inclusive input does not double count cache" (Some 100) codex.Fusion_types.input_tokens;
+  check (option int) "Codex inclusive output does not double count reasoning" (Some 7) codex.output_tokens;
   check bool "replaced counter is not charged as an observed total" true
-    (Fusion_types.equal_usage Fusion_types.zero_usage
+    (Fusion_types.equal_usage Fusion_types.unreported_usage
       (Usage.codex_usage Runtime_codex_turn.Thread_count_replaced))
 ;;
 

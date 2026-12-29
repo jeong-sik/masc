@@ -116,18 +116,18 @@ export function FirecrackerWorkspaces({ pools, filtering, complete }: {
               <span className="sbx-inline"><${LastCommand} pool=${pool} complete=${complete} /></span>
               ${pool.shim.kind === 'answered'
                 ? html`
-                    <span>마지막 probe 응답 ${pool.shim.observedAt ? html`<time>${formatUnixTs(pool.shim.observedAt)}</time>` : '시각 미보고'}</span>
-                    <span>마지막 probe에서 본 빌드 <b className="sbx-word" data-tone=${shim.tone} title=${shim.raw ?? undefined}>${shim.text}</b></span>
+                    <span>마지막 게스트 점검 응답 ${pool.shim.observedAt ? html`<time>${formatUnixTs(pool.shim.observedAt)}</time>` : '시각 미보고'}</span>
+                    <span>마지막 점검에서 본 빌드 <b className="sbx-word" data-tone=${shim.tone} title=${shim.raw ?? undefined}>${shim.text}</b></span>
                   `
                 : html`<span>게스트 응답 <b className="sbx-word" data-tone=${shim.tone} title=${shim.raw ?? undefined}>${shim.text}</b></span>`}
             </div>
             <${KeeperDispatchWarnings} pool=${pool} />
             ${pool.shim.kind === 'answered' && pool.shim.parity.status.kind === 'known' && pool.shim.parity.status.code === 'mismatch' &&
-              html`<p>마지막 probe에서 본 게스트 빌드가 서버 빌드와 달랐습니다.</p>`}
+              html`<p>마지막 점검에서 게스트와 서버의 빌드가 달랐습니다. 명령의 성공 여부는 최근 실행에서 확인하세요.</p>`}
           </div>
         `
       })}
-      <p>SSH 한도는 동시 요청 수입니다. 현재 실행 중인 게스트 수는 수집하지 않습니다. 최근 실행과 빌드는 각각 마지막 명령과 마지막 probe의 기록입니다. 다른 Keeper 또는 교체 전 게스트의 기록일 수 있습니다.</p>
+      <p>SSH 한도는 동시 요청 수입니다. 현재 실행 중인 게스트 수는 수집하지 않습니다. 마지막 명령과 게스트 점검은 서로 다른 Keeper 또는 교체 전 게스트의 기록일 수 있습니다.</p>
       <${WorkspaceGuide} />
     </section>
   `

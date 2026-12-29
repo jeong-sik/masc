@@ -5,7 +5,7 @@ import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from '../../pa
 import { approvalRuleLabel as label } from '../../lib/patchbay-approval-labels'
 import { channelWriterLabels } from '../../lib/patchbay-channel-writers'
 import type { NewApprovalRule } from '../../patchbay/patchbay-drafts'
-import { SavedApprovalScope, type SavedRules } from './patchbay-saved-approvals'
+import { SavedApprovalScope, type InspectSavedScope, type SavedRules } from './patchbay-saved-approvals'
 import './patchbay-approval-rules.css'
 
 type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>
@@ -58,6 +58,7 @@ interface Props {
   /** The rack can return to the first field of a rule still outside the patch. */
   pendingField?: (field: HTMLSelectElement | null) => void
   detailsRef?: Ref<HTMLDetailsElement>
+  inspectRef?: Ref<InspectSavedScope>
   onChange: (rules: readonly Rule[]) => void
 }
 
@@ -104,7 +105,7 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
   return policy.problems
 }
 
-export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, detailsRef, onChange }: Props) {
+export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, detailsRef, inspectRef, onChange }: Props) {
   const id = useId()
   if (!editable && rules.length === 0 && (!saved || keepers.length === 0)) return null
   const { adding, setAdding } = entry
@@ -180,7 +181,7 @@ export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable
               </button>`)}
           ${editable && keepers.length === 0 && html`<p>등록한 Keeper가 없습니다.</p>`}
           ${saved && keepers.length > 0 && html`
-            <${SavedApprovalScope} saved=${saved} policy=${policy} keepers=${keepers} />
+            <${SavedApprovalScope} saved=${saved} policy=${policy} keepers=${keepers} inspectRef=${inspectRef} />
           `}
         </div>
       </details>

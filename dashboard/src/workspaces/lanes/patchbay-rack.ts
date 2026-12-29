@@ -37,6 +37,7 @@ import type { LanesGoal } from './lanes-model'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
 import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
+import type { InspectSavedScope } from './patchbay-saved-approvals'
 import { PatchbayApprovalRoute, savedApprovalPath } from './patchbay-approval-route'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
@@ -265,6 +266,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const cableSettingsRef = useRef<HTMLDivElement>(null)
   const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
+  const savedScopeRef = useRef<InspectSavedScope>(null)
   const approvalRouteRef = useRef<HTMLElement>(null)
   const approvalStepRef = useRef<HTMLButtonElement>(null)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -781,6 +783,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (viewing && editsRules) switchMode('edit')
     details.open = true
     details.querySelector('summary')?.focus()
+  }
+  const inspectBotScope = (keeper: string) => {
+    const details = approvalRulesRef.current
+    if (!details || !savedScopeRef.current) return
+    details.open = true
+    savedScopeRef.current(keeper, 'bot')
   }
   const showCableInspector = (id: string) => {
     if (rackView === 'diagram') showRackView('shelf')
@@ -1318,7 +1326,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
             cable=${selectedCable} scope=${toolScope} />`}
           canListSlackGuests=${isAdmin && !owned && !inWalkthrough}
           slackChannels=${slackChannels.get(keeper ?? '')}
-          replySettings=${keeper === null ? undefined : { keeper, cables, inspect: inspectPatchCable }}
+          replySettings=${keeper === null ? undefined : {
+            keeper, cables, inspect: inspectPatchCable,
+            inspectBotScope: onLivePatch && snapshot?.configuredKeeperNames?.includes(keeper)
+              && snapshot.outsideTextPolicy?.writers.includes('bot') ? inspectBotScope : undefined,
+          }}
           channelNames=${channelNamesFor(selectedCable)}
           gateChoices=${gateChoices}
           groupNameById=${groupNameById}
@@ -1775,6 +1787,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 entry=${ruleEntry}
                 pendingField=${forms.pendingRuleField}
                 detailsRef=${approvalRulesRef}
+                inspectRef=${savedScopeRef}
                 rules=${draft.outsideText ?? []}
                 policy=${snapshot.outsideTextPolicy}
                 saved=${onLivePatch ? {

@@ -1,4 +1,4 @@
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useImperativeHandle, useRef, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
@@ -39,22 +39,32 @@ export function savedApprovalChoices(saved: SavedRules, policy: Policy, keeper: 
   }
 }
 
+export type InspectSavedScope = (keeper: string, writer: string) => void
+
 interface Props {
   readonly saved: SavedRules
   readonly policy: Policy
   readonly keepers: readonly string[]
+  readonly inspectRef?: Ref<InspectSavedScope>
 }
 
-export function SavedApprovalScope({ saved, policy, keepers }: Props) {
+export function SavedApprovalScope({ saved, policy, keepers, inspectRef }: Props) {
   const id = useId()
+  const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [keeper, setKeeper] = useState('')
   const [writer, setWriter] = useState('')
+  useImperativeHandle(inspectRef, (): InspectSavedScope => (name, author) => {
+    setKeeper(name)
+    setWriter(author)
+    setOpen(true)
+    button.current?.focus()
+  }, [])
   const who = keepers.includes(keeper) ? keeper : ''
   const source = policy.writers.includes(writer) ? writer : ''
   const choices = open ? savedApprovalChoices(saved, policy, who, source) : null
   return html`
-    <button type="button" aria-expanded=${open} aria-controls=${open ? id : undefined}
+    <button type="button" ref=${button} aria-expanded=${open} aria-controls=${open ? id : undefined}
       onClick=${() => setOpen(value => !value)}>저장된 승인 범위 보기</button>
     ${open && html`
       <div id=${id} className="pb-approval-row" role="group" aria-label="저장된 승인 범위">

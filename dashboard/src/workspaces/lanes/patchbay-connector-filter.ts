@@ -13,9 +13,10 @@ export interface ReplySettings {
   readonly keeper: string
   readonly cables: readonly PatchbayCable[]
   readonly inspect: (id: string) => void
+  readonly inspectBotScope?: (keeper: string) => void
 }
 
-function ReplyLinks({ keeper, cables, inspect }: ReplySettings) {
+function ReplyLinks({ keeper, cables, inspect, inspectBotScope }: ReplySettings) {
   const replies = connectorReplies(cables, [keeper])
   return html`
     <div className="pb-connector-filter pb-slack-mentions">
@@ -26,6 +27,12 @@ function ReplyLinks({ keeper, cables, inspect }: ReplySettings) {
             답장 설정 열기 · ${cable.id} · ${writerFilterLabel(cable.whenFilter)}
           </button>
         `)}</div>
+      `}
+      ${inspectBotScope && html`
+        <p>수신과 답장에서는 봇도 손님입니다. 나중에 이 글을 읽고 도구를 쓸 때는 글의 출처가 ‘봇’입니다.</p>
+        <div><button type="button" className="pb-btn" onClick=${() => inspectBotScope(keeper)}>
+          저장된 봇 승인 범위 보기
+        </button></div>
       `}
     </div>
   `
@@ -98,7 +105,7 @@ export function ConnectorFilter({ value, writers, disabled, onChange, allowMenti
               value=${mentions.members} invalid=${invalidMembers}
               onChange=${(members: string) => onChange(joinWriterFilter(selection, { ...mentions, members }))} />
           </label>
-          <p>Slack 프로필에서 멤버 ID를 복사하세요. 봇도 U로 시작하는 멤버 ID를 씁니다. 여러 명은 쉼표로 구분하세요.</p>
+          <p>Slack 프로필에서 멤버 ID(U 또는 W로 시작)를 복사하세요. 봇도 멤버 ID를 씁니다. 여러 명은 쉼표로 구분하세요.</p>
           ${error && html`<p className="pb-mention-error" role="status">${error}</p>`}
           <p>스레드마다 첫 봇 요청 한 건을 받습니다. 답장이 보류되면 사람이 직접 멘션하거나 봇이 새 스레드에서 요청하세요.</p>
           <p>채널 종류가 빠진 멘션은 봇의 공개 채널 조회(channels:read) 또는 비공개 채널 조회(groups:read) 권한으로 확인합니다.</p>

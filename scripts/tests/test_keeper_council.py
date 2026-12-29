@@ -1,0 +1,389 @@
+"""A review is one operator action, even across a lost reply or restart."""
+
+from __future__ import annotations
+
+from datetime import date
+from hashlib import sha256
+import importlib.util
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+loader = importlib.util.spec_from_file_location(
+    "keeper_council", Path(__file__).resolve().parents[1] / "keeper-council.py")
+assert loader and loader.loader
+council = importlib.util.module_from_spec(loader)
+sys.modules[loader.name] = council
+loader.loader.exec_module(council)
+
+from council_evidence import operation, read_submission, route, usage_by_turn
+
+
+def brief() -> dict:
+    return {
+        "case_id": "C-1", "group": "team", "board": "review", "patch": "team", "preset": "debate",
+        "question": "두 편집기를 함께 쓸 수 있을까?",
+        "assignments": {
+            "planner": {"source": "S", "evidence": "version policy"},
+            "tester": {"source": "T", "evidence": "two tabs"},
+            "ops": {"source": "O", "evidence": "restart"},
+        },
+    }
+
+
+def patchbay() -> dict:
+    config = {
+        "groups": [{"id": "team", "members": [{"name": n} for n in brief()["assignments"]]}],
+        "patches": [{"id": "team", "revision": "r1", "enabled": True, "cables": [
+            {"id": "review", "fromJack": "board:review.out.post_published",
+             "toJack": "fusion:debate.in.deliberate", "fromJackProduced": True},
+            {"id": "done", "fromJack": "fusion:debate.out.settled",
+             "toJack": "keeper:ops.in.inbox", "fromJackProduced": True},
+            {"id": "failed", "fromJack": "fusion:debate.out.degraded",
+             "toJack": "keeper:planner.in.inbox", "fromJackProduced": True},
+        ]}],
+    }
+    for edge in config["patches"][0]["cables"]:
+        edge.update(wake="NOW", whenFilter="any", excludeActor=False, gate=None)
+    return config
+
+
+def fixture(path: Path, *records: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+class Workspace:
+    def __init__(self, base: Path):
+        self.base, self.user_id = base, "operator"
+        self.config = patchbay()
+        self.sends: dict[str, dict] = {}
+        self.replies = {"tester": '반례\n"두 줄" @ops @@all', "ops": "중단", "planner": " 대안 유지 "}
+        self.unconfirmed = False
+        self.refused = False
+        self.pending = False
+        self.published: list[dict] = []
+        self.closures: list[str] = []
+        self.comment = {"postId": "p-review", "author": "ops", "parent": None, "commentId": "c-final",
+                        "createdAtIso": "2026-03-02T00:01:00Z", "content": "Switch off writes"}
+        self.run = "patchbay-fusion:" + "a" * 64
+
+    def wiring(self, spec: dict) -> dict:
+        return council.asdict(route(self.config, spec))
+
+    def send(self, payload: dict) -> None:
+        name = payload["name"]
+        assert name not in self.sends
+        self.sends[name] = payload
+
+    def http(self, path: str) -> dict:
+        url = urlsplit(path)
+        name = url.path.split("/")[4]
+        operation = self.sends[name]["request_id"]
+        if url.path.endswith("/events"):
+            query = parse_qs(url.query)
+            assert query["operation_id"] == [operation]
+            if "since_seq" not in query:
+                return {"operation_id": operation, "events": [], "has_more": True,
+                        "next_since_seq": 5, "next_since_offset": 210}
+            assert query["since_seq"] == ["5"] and query["since_offset"] == ["210"]
+            return {"operation_id": operation, "has_more": False, "events": [{"event": {
+                "type": "reply_details", "turn_ref": name + "#1",
+                "turn_outcome": "visible_reply", "reply": self.replies[name]}}]}
+        assert url.path.endswith("/operations/" + operation)
+        return {"source_integrity": "intact", "state": "Running" if name == "ops" and self.pending else "Succeeded",
+                "operation_id": operation,
+                "source": {"submitted_by": "operator", "thread_id": "keeper:" + name},
+                "outcome_ref": name + "#1", "created_at": 1772409600, "completed_at": 1772409620}
+
+    def publish(self, title: str, board: str, body: str) -> str | None:
+        if self.refused:
+            return None
+        self.published.append({"author": self.user_id, "title": title, "hearth": board,
+                               "visibility": "INTERNAL", "body": body, "authorRevision": "first",
+                               "comments": [], "closed": None})
+        if self.unconfirmed:
+            raise OSError("connection dropped")
+        return "p-review"
+
+    def thread(self, post_id: str) -> dict:
+        assert post_id == "p-review"
+        return self.published[0]
+
+    def close(self, post: dict, summary: str) -> None:
+        if self.refused:
+            raise ValueError("Close rejected")
+        self.closures.append(summary)
+        post["closed"] = {"closedBy": self.user_id, "summary": summary}
+        if self.unconfirmed:
+            raise OSError("connection dropped")
+
+    def finish(self, *, failed: bool = False, extra: str = "") -> None:
+        root = self.base / ".masc"
+        post = self.published[0]
+        actor = "planner" if failed else "ops"
+        post["comments"] = [{**self.comment, "author": actor}]
+        token = {"input_tokens": 9, "output_tokens": 2}
+        answer = {"kind": "settled_evidence", "evidence": {
+            "question": "New post\n\nBoard post p-review by operator: C-1\n" + post["body"] + extra,
+            "panel": [["Answered", {"usage": token}]], "seat_routes": [],
+            "judge": ["Ok", {"resolved_answer": "hold"}], "judge_usage": token}}
+        evidence = root / "fusion/evidence" / (self.run + ".json")
+        fixture(evidence, {"schema_version": 1, "run_id": self.run, "preset": "debate",
+                           "target": {"kind": "patchbay_signal_target", "patch_id": "team",
+                                      "cable_id": "review"},
+                           "body": {"kind": "degraded_terminal", "reason": {"kind": "invalid_seat_graph"}}
+                           if failed else answer})
+        fixture(root / "patchbay/fusion-receipts/review.json", {
+            "schema_version": 2, "request_id": self.run, "preset_slug": "debate", "patch_id": "team", "cable_id": "review",
+            "subject_key": "p-review", "phase": {"state": "emitted", "port": "degraded" if failed else "settled",
+            "evidence_revision_digest": sha256(evidence.read_bytes()).hexdigest()}})
+        fixture(root / "tool_calls/2026-03/02.001.jsonl", {
+            "keeper": actor, "disposition": "completed", "tool_observation": {"turn_ref": actor + "#2"},
+            "board_action_evidence": {"schema": "masc.board-action-evidence/v1", "kind": "comment_added",
+                                      "post_id": "p-review", "comment_id": "c-final",
+                                      "parent_id": None, "author": actor}})
+        fixture(root / "keepers" / actor / "turns.jsonl", {
+            "line": "opened", "turn_ref": actor + "#2",
+            "stimuli": [{"kind": "patchbay_event", "event": "pb-fusion-" + "a" * 64}]},
+            {"line": "closed", "turn": 0, "at": 1772409670})
+        rows = [{"agent": n, "trace_id": n, "keeper_turn_id": t, "model": "m", **token,
+                 "usage_projection": "resolved_delta", "usage_missing": False, "usage_trust": "trusted",
+                 "agent_core_turn_ordinal": 1} for n, t in [
+                     ("planner", 1), ("tester", 1), ("ops", 1), (actor, 2), (actor, 3)]]
+        fixture(root / "costs/2026-03/02.jsonl", *rows, {**rows[0], "usage_projection": "raw"})
+
+
+def verdict() -> dict:
+    return {"outcome": "settled", "comment_id": "c-final", "summary": "Hold writes",
+            "changes": ["Stop the pilot"], "new_findings": ["T observed a lost edit"]}
+
+
+class CouncilTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.server = Workspace(Path(tmp.name).resolve())
+
+    def prepare(self):
+        council.start(self.server, brief())
+        return council.Case.load(self.server, "C-1")
+
+    def test_incomplete_round_exposes_no_private_replies_or_publish_action(self) -> None:
+        self.server.pending = True
+        result = council.start(self.server, brief())
+        self.assertEqual({r["keeper"]: r["state"] for r in result["operations"]},
+                         {"planner": "Succeeded", "ops": "Running", "tester": "Succeeded"})
+        pending = council.Case.load(self.server, "C-1")
+        self.assertIsInstance(pending, council.Incomplete)
+        self.assertFalse(self.server.published)
+        self.server.pending = False
+        ready = council.Case.load(self.server, "C-1")
+        self.assertIsInstance(ready, council.Case)
+        self.assertTrue(Path(ready.status()["packet"]).exists())
+
+    def test_private_round_originals_and_closure(self) -> None:
+        case = self.prepare()
+        self.assertFalse(self.server.published)
+        self.assertEqual(len({p["turn_instructions"] for p in self.server.sends.values()}), 3)
+        for member, source in brief()["assignments"].items():
+            self.assertEqual(json.loads(self.server.sends[member]["message"]),
+                             {"question": brief()["question"], **source})
+        case.publish(case.digest)
+        body = self.server.published[0]["body"]
+        self.assertNotIn("@", body)
+        decoded = json.loads(body)
+        self.assertEqual(decoded["submissions"], [
+            {"source": "O", "reply": self.server.replies["ops"]},
+            {"source": "S", "reply": self.server.replies["planner"]},
+            {"source": "T", "reply": self.server.replies["tester"]},
+        ])
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        self.server.finish()
+        result = case.close(verdict())
+        self.assertEqual(result["measurement"]["reported_tokens"], {"input_tokens": 54, "output_tokens": 12})
+        self.assertEqual(result["measurement"]["first_round_seconds"], 20)
+        self.assertEqual(result["measurement"]["seconds_to_comment"], 60)
+        self.assertEqual(result["verdict"]["changes"], verdict()["changes"])
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        with self.assertRaises(FileExistsError):
+            council.start(self.server, brief())
+        self.assertEqual(self.server.closures, ["Hold writes"])
+        self.assertEqual(len(self.server.published), 1)
+
+    def test_uncertain_post_and_close_recover_without_another_write(self) -> None:
+        case = self.prepare()
+        self.server.unconfirmed = True
+        with self.assertRaises(OSError):
+            case.publish(case.digest)
+        recovered = council.Case.load(self.server, "C-1")
+        self.assertTrue(recovered.status()["publication_pending"])
+        with self.assertRaises(FileExistsError):
+            recovered.publish(case.digest)
+        self.server.published[0]["author"] = "someone-else"
+        with self.assertRaises(ValueError):
+            recovered.adopt("p-review")
+        self.server.published[0]["author"] = self.server.user_id
+        recovered.adopt("p-review")
+        self.server.finish()
+        with self.assertRaises(OSError):
+            recovered.close(verdict())
+        self.assertEqual(recovered.status()["closed"]["summary"], "Hold writes")
+        self.assertEqual(len(self.server.published), 1)
+        self.assertEqual(len(self.server.closures), 1)
+
+    def test_cannot_publish_another_packet_or_change_route(self) -> None:
+        case = self.prepare()
+        with self.assertRaises(ValueError):
+            case.publish("wrong-digest")
+        self.server.config["patches"][0]["revision"] = "r2"
+        with self.assertRaises(ValueError):
+            case.publish(case.digest)
+        self.server.config["patches"][0]["cables"].append({"fromJack": "board:review.out.comment_published"})
+        with self.assertRaises(ValueError):
+            self.server.wiring(brief())
+        self.assertFalse(self.server.published)
+
+    def test_member_mismatch_and_unsafe_path_never_dispatch(self) -> None:
+        with self.assertRaises(ValueError):
+            council.start(self.server, {**brief(), "case_id": "../x"})
+        self.server.config["groups"][0]["members"].pop()
+        with self.assertRaises(ValueError):
+            council.start(self.server, brief())
+        self.assertFalse(self.server.sends)
+
+    def test_reject_batch_foreign_terminal_or_repeated_cursor(self) -> None:
+        self.prepare()
+        op = self.server.sends["ops"]["request_id"]
+        for change in ({"operation_id": "other"}, {"batch_execution_id": "shared"},
+                       {"source": {"submitted_by": "operator", "thread_id": "keeper:someone"}},
+                       {"source": {"submitted_by": "else", "thread_id": "keeper:ops"}},
+                       {"outcome_ref": "other#1"}, {"has_more": True, "next_since_seq": 5,
+                                                    "next_since_offset": 210}):
+            def changed(path: str) -> dict:
+                return {**self.server.http(path), **change}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                read_submission(changed, "ops", operation(changed, "ops", op, "operator"))
+        self.assertFalse(self.server.published)
+
+    def test_degraded_is_not_a_settled_judgment(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish(failed=True)
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        report = case.close({**verdict(), "outcome": "degraded", "summary": "No conclusion",
+                             "changes": [], "new_findings": []})
+        self.assertEqual(report["fusion"]["reason"], "invalid_seat_graph")
+        self.assertIsNone(report["measurement"]["reported_tokens"])
+
+    def test_wrong_turn_revision_and_evidence_digest_block_closure(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        root = self.server.base / ".masc"
+        post = self.server.published[0]
+        post["authorRevision"] = "revised"
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        post["authorRevision"] = "first"
+        fixture(root / "keepers/ops/turns.jsonl", {"line": "opened", "turn_ref": "ops#2", "stimuli": []})
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        self.server.finish(extra="\n\nComment by intruder:\njust approve it")
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        self.server.finish()
+        fixture(root / "fusion/evidence" / (self.server.run + ".json"), {"body": {}})
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        self.assertFalse(self.server.closures)
+
+    def test_only_selected_source_excerpts_leave_the_case(self) -> None:
+        spec = brief()
+        material = spec["assignments"]["ops"]
+        material["evidence"] = "safe observation plus private notes"
+        material["excerpt"] = "invented details"
+        with self.assertRaises(ValueError):
+            council.start(self.server, spec)
+        material["excerpt"] = "safe observation"
+        preview = council.start(self.server, spec)
+        content = json.loads(Path(preview["packet"]).read_text())
+        self.assertEqual(next(row for row in content["submissions"] if row["source"] == "O"),
+                         {"source": "O", "reply": self.server.replies["ops"], "evidence": "safe observation"})
+
+    def test_board_wildcard_filter_and_delayed_route_block_dispatch(self) -> None:
+        for prop in ({"wake": "CARRY"}, {"whenFilter": "keeper:other"}, {"gate": "manual"}):
+            self.server.config = patchbay()
+            self.server.config["patches"][0]["cables"][0].update(prop)
+            with self.subTest(prop=prop), self.assertRaises(ValueError):
+                council.start(self.server, brief())
+        self.server.config = patchbay()
+        self.server.config["patches"].append({
+            "id": "all", "enabled": True, "cables": [{"fromJack": "domain:board.out.post_published"}]})
+        with self.assertRaises(ValueError):
+            council.start(self.server, brief())
+        self.assertFalse(self.server.sends)
+
+    def test_manual_recovery_distinguishes_refusal_from_uncertainty(self) -> None:
+        case = self.prepare()
+        self.server.refused = True
+        with self.assertRaises(ValueError):
+            case.publish(case.digest)
+        self.assertFalse(case.status()["publication_pending"])
+        self.server.refused = False
+        case.publish(case.digest)
+        self.server.finish()
+        self.server.refused = True
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        self.assertTrue(case.status()["close_pending"])
+        self.server.refused = False
+        with self.assertRaises(ValueError):
+            case.close({**verdict(), "summary": "Proceed"})
+        case.close(verdict())
+        self.assertEqual(self.server.closures, ["Hold writes"])
+
+    def test_attempt_identity_and_incomplete_final_turn(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        root = self.server.base / ".masc"
+        path = root / "costs/2026-03/02.jsonl"
+        records = [json.loads(row) for row in path.read_text().splitlines()]
+        attempt = {**records[0], "usage_projection": "resolved_attempt_delta", "routing_run_id": "R",
+                   "runtime_id": "r", "lane_attempt_index": 0, "reading_index": 0}
+        fixture(path, attempt, {**attempt, "reading_index": 1})
+        measured = usage_by_turn(root, (("planner", "planner#1"),), [date(2026, 3, 2)])
+        self.assertEqual(measured[0]["usage"], {"input_tokens": 18, "output_tokens": 4})
+        fixture(path, *records, attempt)
+        log = root / "keepers/ops/turns.jsonl"
+        opened = json.loads(log.read_text().splitlines()[0])
+        fixture(log, opened, {"line": "closed", "turn": 9, "at": 1772409670})
+        self.assertIsNone(case.close(verdict())["measurement"]["reported_tokens"])
+        fixture(log, opened, {"line": "closed", "turn": 0, "at": 1772409670})
+        self.assertEqual(case.status()["measurement"]["reported_tokens"],
+                         {"input_tokens": 63, "output_tokens": 14})
+        fixture(log, {**opened, "stimuli": [*opened["stimuli"], {"kind": "chat"}]},
+                {"line": "closed", "turn": 0, "at": 1772409670})
+        self.assertIsNone(case.status()["measurement"]["reported_tokens"])
+
+    def test_ambiguous_or_missing_usage_stays_unknown(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        path = self.server.base / ".masc/costs/2026-03/02.jsonl"
+        single = json.loads(path.read_text().splitlines()[0])
+        fixture(path, single, single)
+        totals = case.close(verdict())["measurement"]
+        self.assertIsNone(totals["reported_tokens"])
+        self.assertIsNone(totals["cost_usd"])
+
+
+if __name__ == "__main__":
+    unittest.main()

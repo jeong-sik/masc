@@ -140,6 +140,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
 
   const press = target => size === 'phone' ? target.tap() : target.click()
   const messages = page.getByRole('button', { name: '대화만', exact: true })
+  console.info('Connector message button', size, await messages.boundingBox())
   await press(messages)
   await hook.waitFor({ state: 'detached' })
   await group.waitFor()

@@ -943,11 +943,35 @@ describe('Keeper workspace connector timeline', () => {
     const restored = render(html`<${route} />`)
     await restored.findByText('#older-chat')
     expect(restored.getByRole('button', { name: '대화만', pressed: true })).toBeTruthy()
+    fireEvent.click(restored.getByRole('button', { name: '필터 펼치기' }))
+    expect(restored.getByRole('button', { name: '전체 대화', pressed: true })).toBeTruthy()
     expect(restored.queryByText('HTTP 202')).toBeNull()
     expect(activity.mock.calls.map(([url]) => url.search)).toEqual([
       '', '?webhooks=hidden&before=' + incoming.id, '?webhooks=hidden&before=' + incoming.id,
       '', '?webhooks=hidden&before=' + incoming.id,
     ])
+  })
+
+  it('counts only matching messages in the folded summary when an operation is selected', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { services: ['slack'], messagesOnly: true },
+    }))
+    const reply = { ...incoming, ts: 300, id: 'd'.repeat(64), label: 'shipping', kind: 'reply', state: 'confirmed' }
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity: () => activityPage([incoming, reply, hook]) })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    fireEvent.change(view.getByRole('combobox', { name: '작업' }), { target: { value: 'receipt:reply' } })
+    fireEvent.click(view.getByRole('button', { name: '필터 접기' }))
+    await waitFor(() => expect(view.queryByText('#product-reviews')).toBeNull())
+    expect(view.getByText('#shipping')).toBeTruthy()
+    expect(view.getByText('수신 0건 · 발신 1건')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '필터 펼치기' }))
+    fireEvent.change(view.getByRole('combobox', { name: '작업' }), { target: { value: '' } })
+    fireEvent.click(view.getByRole('button', { name: '필터 접기' }))
+    await view.findByText('#product-reviews')
+    expect(view.getByText('수신 1건 · 발신 1건')).toBeTruthy()
   })
 
   it('looks past a full Webhook page on a messenger link and restores the unfiltered cursor', async () => {

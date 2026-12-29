@@ -207,7 +207,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // link, an active filter without explicit preference, or the user opened the
   // full multi-facet bar. Explicit user toggles persist in preferences.
   const [focused, setFocusedState] = useState(() => {
-    if (target || hasFilters(filters)) return false
+    // The message switch stays visible even with the other filters folded.
+    if (target || hasFilters({ ...filters, messagesOnly: undefined })) return false
     if (preferences?.view.focused !== undefined) return preferences.view.focused
     return true
   })
@@ -403,6 +404,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     return index
   }, [rows, entry, messagesOnly])
   const { results, counts, tools, total, directions, hours, hiddenPatches } = useMemo(() => timelineOptions(rows, later, accounts?.personal), [rows, later, accounts?.personal])
+  // The direction buttons count alternatives before the operation filter.
+  // The folded phone summary describes only the messages still on screen.
+  const shownIncoming = useMemo(() => {
+    if (!messagesOnly || !focused || !later.messagesOnly || !results.length) return null
+    return results.reduce((sum, row) => sum + Number(row.flow === 'in'), 0)
+  }, [messagesOnly, focused, later.messagesOnly, results])
   // Run the same filters over the hidden rows. Whatever selects them (the patch
   // flow, the Patchbay service, a patch scope or a patch-only outcome), a match
   // means the saved choice, not the history, emptied the list.
@@ -1002,9 +1009,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <${MessagesSquare} size=${15} aria-hidden="true" />대화만
             ${messagesOnly && html`<${X} size=${14} aria-hidden="true" />`}
           </button>
-          ${messagesOnly && focused && later.messagesOnly && results.length > 0 && html`
+          ${shownIncoming !== null && html`
             <span className="ct-message-counts">${later.flow ? flows[later.flow] + ' ' + results.length.toLocaleString() + '건'
-              : '수신 ' + directions.in.toLocaleString() + '건 · 발신 ' + directions.out.toLocaleString() + '건'}</span>`}`}
+              : '수신 ' + shownIncoming.toLocaleString() + '건 · 발신 ' + (results.length - shownIncoming).toLocaleString() + '건'}</span>`}`}
         ${preferences && !directWebhook && !linked && !messagesOnly && html`
           <div className="ct-webhook-filter">
           <label className="ct-webhook-mode" data-pinned="true" data-quiet=${preferences.view.webhooks !== 'all'}

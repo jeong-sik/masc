@@ -21,9 +21,12 @@ expected={
 if "native" in runs:
     assert str(runs["native"])==os.environ["AIR_RUN"]
     expected["native"]=("radio-shift","native-receipt",source)
+if "fine" in runs:
+    expected["fine"]=("radio-fine","fine",source)
 if "story" in runs:
-    expected["story"]=("radio-viewer","viewer",source)
-    expected["speech"]=("radio-recognition","speech",source)
+    feature_source="3bc9495cec6243ef38c778a45be65dfc82e44057"
+    expected["story"]=("radio-viewer","viewer",feature_source)
+    expected["speech"]=("radio-recognition","speech",feature_source)
 assert set(runs)==set(expected)
 record={}
 def fetch(key,identifier,title,prefix,sha):

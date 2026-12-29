@@ -153,6 +153,27 @@ if "decoded_titles" in storage:
                 same=edge.get("from_first_input_frames"),pixels=edge["discriminating"],agreement=edge["agreement"])
         title_rows.append(point)
     assert sum(t["clear"] for t in title_rows)==storage["decoded_titles"]["clear"]
+    if "fine" in sources:
+        context=read(root/"fine"/"timing.json")
+        scan=read(root/"fine"/"tone-fit.json")
+        standard=read(root/"fine"/"calibration.json")
+        assert context["reader"]==sources["storage"]["run"] and context["origin"]==sources["studio"]["run"]
+        assert context["matched"]==storage["pcm"] and scan["summary"]==context["measured"]
+        assert len(scan["positions"])==len(title_rows)*2
+        assert standard["count"]==len(standard["samples"])==384 and standard["errors"]==scan["summary"]["calibration"]
+        for name in ("tone-fit","calibration","timing"):
+            shutil.copyfile(root/"fine"/(name+".json"),raw/(name+".json"))
+        storage["finer"]=scan["summary"]
+        for i,t in enumerate(title_rows):
+            pair=scan["positions"][2*i:2*i+2]
+            assert all(r["clear"]==t["clear"] and r["second"]==(t["minute"]-1)*60 for r in pair)
+            if not t["clear"]:continue
+            assert all(r["frame"]==t["number"] and len(r["envelope"])==240 for r in pair)
+            t["sound"]=[r["title_to_audio_ms"] for r in pair]
+            t["waveform"]=pair[0]["envelope"]
+            t["gap"]=pair[0]["gap_ms"]
+            t["stable"]=all(-5<=row[k]-standard["errors"][k]["max"] and row[k]-standard["errors"][k]["min"]<=15
+                 for row in t["sound"] for k in ("fit","ms2","ms4"))
 periods=[]
 for i in range(count):
     take=seconds[60*i:60*(i+1)]
@@ -316,7 +337,7 @@ if "story" in sources:
     asr=read(root/"speech"/"recognition.json")
     visits=read(root/"story"/"viewed.json")
     assert len(visits)==9 and all(len(t["routes"])==6 and len(t["jumps"])==12 and not t["errors"] for t in visits)
-    assert asr["source"]==story_info["sha"]==recordings["source"]==sources["studio"]["sha"]
+    assert asr["source"]==story_info["sha"]==recordings["source"]==sources["story"]["sha"]==sources["speech"]["sha"]
     assert int(asr["viewer"])==sources["story"]["run"]
     assert asr["recording_sha256"]==story_info["radio"]["sha256"]==recordings["media"]["radio"]["sha256"]
     assert len(story_info["chapters"])==12 and int(asr["programme"])==int(story_info["run"])
@@ -331,9 +352,31 @@ if "story" in sources:
     shutil.copytree(viewer,out/"feature")
     save(raw/"listening.json",asr)
     save(raw/"story-browsers.json",visits)
-    story=dict(seconds=recordings["seconds"],pcm=story_info["pcm"],video=int(story_info["video"]["nb_read_frames"]),
+    story=dict(src=story_info["sha"],seconds=recordings["seconds"],pcm=story_info["pcm"],video=int(story_info["video"]["nb_read_frames"]),
         true_peak=story_info["media"]["true_peak_dbtp"],level=story_info["media"]["integrated_lufs"],
         letters=asr["reference_characters"],edits={k:r["edits"] for k,r in asr["models"].items()})
+    # Keep primary CER. Number spelling is a post-hoc diagnostic, reported separately.
+    mapping={"십육":"16","사백팔십":"480","서른여섯":"36","일흔두":"72","마흔세":"43"}
+    def with_digits(value):
+        for spoken,numeral in mapping.items():
+            value=value.replace(spoken,numeral)
+        return value
+    def edits(x,y):
+        a=list(range(len(y)+1))
+        for i,c in enumerate(x):
+            b=[i+1]
+            for j,v in enumerate(y):b.append(min(a[j+1]+1,b[-1]+1,a[j]+(c!=v)))
+            a=b
+        return a[-1]
+    stats={}
+    for k,reading in asr["models"].items():
+        before="".join(t["expected"] for t in reading["turns"])
+        got="".join(t["recognized"] for t in reading["turns"])
+        assert edits(before,got)==reading["edits"] and len(before)==asr["reference_characters"]
+        stats[k]=dict(after=edits(with_digits(before),with_digits(got)),numbers=re.findall("[0-9]+",got),
+            characters=len(with_digits(before)),original=reading["edits"])
+    story["normalized"]=stats
+    save(raw/"numbers.json",dict(mapping=mapping,after=stats,posthoc=True))
     save(raw/"story.json",story)
 data=dict(story=story,native=native,quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
 body=Path(__file__).with_name("book.html").read_text().replace("/*VERIFIED*/",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c"))

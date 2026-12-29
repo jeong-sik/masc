@@ -185,6 +185,13 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
 #audio-time span{white-space:nowrap}
 #cut-unknown:empty{display:none}
 @media(max-width:760px){#title-example{grid-template-columns:1fr;gap:15px}}
+#detail-level{margin-top:18px;border-top:1px solid var(--line);padding-top:18px}
+.time-key,.time-scale{display:flex;gap:6px 18px;justify-content:space-between;font-size:.84rem;font-variant-numeric:tabular-nums;flex-wrap:wrap;color:var(--muted)}
+.time-key{margin-top:12px;justify-content:flex-start;color:var(--gold)}
+.time-key span:last-child{color:var(--mint)}
+#tone-plot{display:block;width:100%;height:118px;background:#0d0d14;border-radius:7px;margin:8px 0}
+#tone-note{color:var(--paper)}
+@media(max-width:520px){.time-scale{font-size:.73rem}.time-key{font-size:.8rem}}
 </style>
 </head>
 <body>
@@ -293,6 +300,26 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
           <p class="metric" id="audio-time"></p>
           <p id="cut-timing" class="details"></p>
         </div>
+      </div>
+      <div id="detail-level" hidden>
+        <div class="between"><h3>새 신호가 시작되는 지점</h3>
+          <div class="keys" role="group" aria-label="소리 전환 분석 방식">
+            <button data-edge="fit" type="button" aria-pressed="true">파형 맞춤</button>
+            <button data-edge="ms2" type="button" aria-pressed="false">2ms 분석</button>
+            <button data-edge="ms4" type="button" aria-pressed="false">4ms 분석</button>
+          </div>
+        </div>
+        <div class="time-key"><span>제목 전환　0ms</span><span id="tone-at"></span></div>
+        <svg id="tone-plot" role="img" viewBox="0 0 720 146" preserveAspectRatio="none" aria-labelledby="tone-legend">
+          <rect x="180" y="0" width="240" height="146" fill="#17413e" opacity=".65"/>
+          <path d="M0 73H720" stroke="#565969" stroke-width="1"/>
+          <path id="tone-curve" stroke="#dbdce9" stroke-width="1.8" vector-effect="non-scaling-stroke" fill="none"/>
+          <path d="M240 0V146" stroke="#ffcf82" stroke-width="3" vector-effect="non-scaling-stroke"/>
+          <path id="first-sound" stroke="#5deace" stroke-width="3" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <div class="time-scale" aria-hidden="true"><span>−20ms</span><span>0</span><span>+20</span><span>+40ms</span></div>
+        <p id="tone-note" class="details" aria-live="polite"></p>
+        <p id="tone-legend" class="details">실제 왼쪽 신호를 0.25ms씩 묶어 가장 작고 큰 값을 그렸습니다. 가로축은 새 제목을 기준으로 한 시간입니다. 녹색 배경은 <a href="https://tech.ebu.ch/docs/r/r037.pdf">EBU R 37</a>의 개별 단계 참고 범위(−5~+15ms)입니다. 입 모양과 발음 또는 최종 기기에서의 동기 측정은 포함하지 않습니다.</p>
       </div>
       <p class="details" id="cut-unknown"></p>
       <div class="links" id="title-files"></div>
@@ -545,6 +572,24 @@ function draw(key){
   }
   updateMinute(+seek.value-1)
 }
+let edgeMode="fit"
+function waveform(item){
+  el("detail-level").hidden=!item?.sound
+  if(!item?.sound)return
+  const graph=el("tone-curve")
+  if(graph.dataset.minute!==String(item.minute)){
+    const gain=61/Math.max(1,...item.waveform.flat().map(x=>Math.abs(x)))
+    graph.setAttribute("d",item.waveform.map(([a,b],i)=>"M"+(i*3+1.5)+" "+(73-a*gain).toFixed(2)+"V"+(73-b*gain).toFixed(2)).join(""))
+    graph.dataset.minute=item.minute
+  }
+  const [v,w]=item.sound.map(x=>x[edgeMode])
+  const x=240+v*12
+  el("first-sound").setAttribute("d","M"+x.toFixed(4)+" 0V146")
+  put("tone-at","왼쪽 신호　"+(v>=0?"+":"")+v.toFixed(2)+"ms")
+  const message=edgeMode==="fit"?"전환 전후에 맞춘 두 파형으로 신호 시작점을 추정했습니다.":(edgeMode==="ms2"?"2":"4")+"ms 구간을 0.25ms씩 이동해 새 주파수가 나타난 첫 위치를 확인했습니다."
+  put("tone-note",message+" 오른쪽 신호 "+(w>=0?"+":"")+w.toFixed(2)+"ms. "+(item.stable?"세 방식 모두 이 시험에서 확인한 측정 오차를 반영해도 참고 범위에 있습니다.":"방식이나 오차에 따라 경계에 걸리거나 범위를 벗어납니다."))
+}
+bindGroup("edge",key=>{edgeMode=key;waveform(minutes[marked].location)})
 function titleEdge(item) {
   const test=d.storage.decoded_titles
   if(!test)return
@@ -552,6 +597,7 @@ function titleEdge(item) {
     el("title-proof").hidden=false
     put("title-all","녹화에서 전환 "+fmt(test.total)+"회 중 "+fmt(test.clear)+"회의 경계를 판별했습니다. 영상은 초당 30장, 음성은 10ms 단위로 비교했습니다. 청취 기기까지의 전송 지연은 포함하지 않습니다.")
     const links=[["title-frames","영상 변화 원본"]]
+    if(d.storage.finer)links.push(["tone-fit","파형과 전환"],["calibration","측정 오차 확인"])
     if(d.storage.timeline)links.push(["input-events","인코더 입력"],["clock","시계 비교"])
     for(const [filename,title] of links){
       const a=document.createElement("a")
@@ -559,6 +605,7 @@ function titleEdge(item) {
     }
     el("first-cut").onclick=()=>updateMinute(1)
   }
+  waveform(item)
   el("title-example").hidden=!item?.clear
   if(!item?.clear){
     put("cut-unknown",item?"이번 경계는 영상만으로 전환 위치를 확정하기 어려워 차이를 표시하지 않았습니다.":"위에서 2분째 이후를 고르면 해당 전환의 실제 제목을 볼 수 있습니다.")
@@ -576,7 +623,7 @@ function titleEdge(item) {
     detail.textContent=(n?"오른쪽 ":"왼쪽 ")+diff(v)
     return detail
   }))
-  put("cut-timing","0부터 센 첫 새 화면은 "+fmt(item.number)+"번입니다. "+fmt(item.pixels)+"개 픽셀을 대조했습니다. "+(item.same===0?"인코더가 배정한 화면 번호와 같습니다.":item.same!=null?"입력에서 "+fmt(item.same)+"프레임 차이가 났습니다.":""))
+  put("cut-timing","위는 10ms 구간 판정입니다. 0부터 센 첫 새 화면은 "+fmt(item.number)+"번입니다. "+fmt(item.pixels)+"개 픽셀을 대조했습니다. "+(item.same===0?"인코더가 배정한 화면 번호와 같습니다.":item.same!=null?"입력에서 "+fmt(item.same)+"프레임 차이가 났습니다.":""))
 }
 function updateMinute(i) {
   i=Math.max(0,Math.min(i,minutes.length-1))
@@ -748,13 +795,21 @@ if(d.story){
       "second-audio":"feature/recording/radio.m4a","second-cues":"feature/speakers.ko.vtt",
       "second-metric":"data/listening.json","second-receipt":"feature/streams.json"}))el(k).href=path
   el("second-poster").src="feature/received-7.png"
-  put("second-label","기술 대담　/　"+hms(t.seconds).slice(3)+"　/　12개 발화")
+  put("second-label","기술 대담　/　"+hms(t.seconds).slice(3)+"　/　12개 발화　/　"+t.src.slice(0,10))
   put("second-measure","경로별 1080p 영상 "+fmt(t.video)+"장 · 네 경로의 PCM "+fmt(t.pcm)+"개 일치 · HLS "+t.level+" LUFS")
   const results=Object.entries(t.edits).map(([k,n])=>k+" "+fmt(n)+"자").join(", ")
   put("speech-label","수신 음성에 대본을 주지 않고 인식한 결과와 원고를 비교했습니다. 공백과 문장부호를 제외한 "+fmt(t.letters)+"자 기준 편집 거리는 "+results+"입니다. 발음과 인식기의 오류를 구분하지 않습니다.")
+  if(t.normalized){
+    const q=Object.entries(t.normalized)
+    const extra=document.createElement("a")
+    extra.textContent="수 표기 대조"
+    extra.href="data/numbers.json"
+    el("second-metric").after(extra)
+    el("speech-label").append(" 사후에 한글로 쓴 수를 숫자로 바꿔 다시 센 "+q[0][1].characters+"자 기준은 "+q.map(([key,a])=>key+" "+a.after+"자").join(", ")+"입니다.")
+  }
   el("interview").hidden=false
 }
-const names={story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+const names={fine:"세 가지 신호 전환 분석",story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

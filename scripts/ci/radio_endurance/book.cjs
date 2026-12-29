@@ -169,6 +169,28 @@ async function exercise(browser,name,width,height) {
       }
       await pg.click("#first-cut")
       assert.equal(await seek.inputValue(),"2")
+      if(fs.existsSync(path.join(root,"data","tone-fit.json"))){
+        const measured=getJson("data/tone-fit.json"),original=measured.positions[0]
+        assert.equal(measured.summary.cuts,log.located.length)
+        log.markers=[]
+        for(const tag of ["ms2","ms4","fit"]){
+          const visible=pg.locator('[data-edge="'+tag+'"]')
+          await visible.click()
+          const location=await pg.locator("#first-sound").evaluate(node=>node.getPointAtLength(0).x)
+          const expected=240+12*original.title_to_audio_ms[tag]
+          assert(Math.abs(location-expected)<.001)
+          assert.equal(await visible.getAttribute("aria-pressed"),"true")
+          const raster=await pg.locator("#tone-curve").evaluate(node=>node.getAttribute("d"))
+          const heights=[...raster.matchAll(/M[0-9.]+ ([0-9.]+)V([0-9.]+)/g)]
+          const gain=61/Math.max(1,...original.envelope.flat().map(x=>Math.abs(x)))
+          assert.equal(heights.length,original.envelope.length)
+          heights.forEach(([_,a,b],i)=>{
+            const [min,max]=original.envelope[i]
+            assert(Math.abs(a-(73-min*gain))<.006&&Math.abs(b-(73-max*gain))<.006)
+          })
+          log.markers.push({tag,location,expected,observations:heights.length})
+        }
+      }
       await shot("titles","#title-proof")
       await bounds()
     }

@@ -409,7 +409,20 @@ let list t request ~query =
     let owner, grants, invitations, more =
       match ownership state session.Bs.user_id engine with
       | Unregistered -> inactive "unregistered" (counted (former None))
-      | Another -> inactive "another" []
+      | Another ->
+        (* [acting_on] already checked management rights in this session.
+           For an Operator Keeper the administrator can edit this patch.
+           Keep all invitation, approval and Slack identity data private. *)
+        let editor =
+          match Authz_keeper_state.engine_owner state.S.keepers (Engine_name.to_string engine) with
+          | Some Authz_keeper_state.Operator ->
+            (match t.path_state engine with
+             | Path_open { patch_id; _ } -> [ "editor_patch_id", `String patch_id ]
+             | Path_not_wired | Path_off _ | Path_writer_filtered _
+             | Path_not_vouched _ | Path_unreadable _ -> [])
+          | Some (Authz_keeper_state.Person _) | None -> []
+        in
+        inactive "another" editor
       | Suspended -> inactive "suspended" (counted (former None))
       | Owner (binding, link) ->
         let id = binding.owner_link in

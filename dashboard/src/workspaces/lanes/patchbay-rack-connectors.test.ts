@@ -322,19 +322,43 @@ describe('connector paths and walks on the rack', () => {
     const enter = async (value: string) => {
       await act(async () => { fireEvent.change(panel().getByLabelText('사람·봇의 Slack 멤버 ID'), { target: { value } }) })
     }
-    for (const invalid of ['U123,U123', 'U123 W456', 'B0123', 'A0123']) {
+    for (const invalid of ['U123,U123', 'U123 W456', 'U123\nW456', 'B0123', 'A0123']) {
       await enter(invalid)
       await save()
       expect(saved).toHaveLength(0)
     }
+    const append = async (label: string, text: string) => {
+      for (const char of text) {
+        const field = panel().getByLabelText<HTMLTextAreaElement>(label)
+        await act(async () => { fireEvent.change(field, { target: { value: field.value + char } }) })
+      }
+    }
+    await enter('U123')
+    await append('사람·봇의 Slack 멤버 ID', ' W456')
+    await save()
+    expect(saved).toHaveLength(0)
     const typeChannel = async (value: string) => {
       await act(async () => { fireEvent.change(panel().getByLabelText('채널 ID'), { target: { value } }) })
     }
     await enter('U123, W456')
-    await typeChannel('C123 G456')
+    await typeChannel('C123:U777')
+    await save()
+    expect(saved).toHaveLength(0)
+    expect(panel().getByLabelText<HTMLTextAreaElement>('사람·봇의 Slack 멤버 ID').value).toBe('U123, W456')
+    await typeChannel('G456')
+    await append('채널 ID', ' C777')
+    await save()
+    expect(saved).toHaveLength(0)
+    // Adding a known channel must not silently drop an invalid one.
+    await act(async () => { fireEvent.click(panel().getByRole('button', { name: '#partners' })) })
     await save()
     expect(saved).toHaveLength(0)
     await typeChannel(' C123 ')
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: /^답장 설정 열기 · reply/ })) })
+    expect(rack.queryByTestId('pb-slack-mentions')).toBeNull()
+    expect(rack.getByTestId<HTMLSelectElement>('pb-cable-review').value).toBe('answer-check')
+    expect(saved).toHaveLength(0)
+    await select('receive')
     await save()
     expect(saved).toHaveLength(1)
     const parsed = parseToml(saved[0]!.toml)
@@ -358,8 +382,8 @@ describe('connector paths and walks on the rack', () => {
     await startEditing(container)
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-cable-receive').querySelector('.pb-cable-hit')!) })
     const panel = within(rack.getByTestId('pb-slack-mentions'))
-    expect(panel.getByLabelText<HTMLInputElement>('채널 ID').value).toBe('C123')
-    expect(panel.getByLabelText<HTMLInputElement>('사람·봇의 Slack 멤버 ID').value).toBe('U123')
+    expect(panel.getByLabelText<HTMLTextAreaElement>('채널 ID').value).toBe('C123')
+    expect(panel.getByLabelText<HTMLTextAreaElement>('사람·봇의 Slack 멤버 ID').value).toBe('U123')
     await act(async () => { fireEvent.click(panel.getByRole('button', { name: '허용 목록 끄기' })) })
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
     expect(parseToml(saved[0]!.toml).cables).toMatchObject([
@@ -380,12 +404,13 @@ describe('connector paths and walks on the rack', () => {
     expect(strip.queryByTestId('pb-wake-AT_TICK')).toBeNull()
     expect(strip.getByRole('button', { name: '모든 채널' }).getAttribute('aria-pressed')).toBe('true')
     await act(async () => { fireEvent.change(strip.getByLabelText('채널 ID'), { target: { value: 'c0123456789, G0987' } }) })
-    expect(strip.getByLabelText<HTMLInputElement>('채널 ID').value).toBe('C0123456789,G0987')
+    expect(strip.getByLabelText<HTMLTextAreaElement>('채널 ID').value).toBe('c0123456789, G0987')
     expect(strip.getByRole('button', { name: '모든 채널' }).getAttribute('aria-pressed')).toBe('false')
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
-    expect(saved[0]!.toml).toContain('operator_authority = true')
-    expect(saved[0]!.toml).toContain('from = "keeper:imp.out.owner_mention"')
-    expect(saved[0]!.toml).toContain('when = "channel:C0123456789,G0987"')
+    expect(parseToml(saved[0]!.toml)).toMatchObject({
+      patch: { operator_authority: true },
+      cables: [{ from: 'keeper:imp.out.owner_mention', when: 'channel:C0123456789,G0987' }],
+    })
   })
 
   it('keeps channel labels and settings with their own app when two teams use the same channel id', async () => {

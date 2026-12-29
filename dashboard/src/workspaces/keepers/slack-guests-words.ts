@@ -24,7 +24,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   approvalsUnavailable: '승인 대기 목록을 확인하지 못했습니다.',
   heldFor: (duration: string) => `가장 오래된 일은 ${duration}째 기다리고 있습니다.`,
   checks: '손님이 말을 걸면',
-  asks: '도구 승인',
+  asks: '초대 손님의 도구 승인',
   asksUnread: '읽지 못함',
   asksUnreadHint: '승인 규칙을 읽지 못했습니다. 고칠 때까지 이 대화 밖에 영향을 주는 일은 모두 승인을 기다립니다. Patchbay의 「설정 오류」를 보고 고치세요.',
   asksNone: '없음',

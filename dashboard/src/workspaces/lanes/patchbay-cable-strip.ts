@@ -8,7 +8,7 @@ import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { CablePassageLog } from './patchbay-cable-passages'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
-import { ConnectorFilter } from './patchbay-connector-filter'
+import { ConnectorFilter, type ReplySettings } from './patchbay-connector-filter'
 import {
   bringsOwnerMentions,
   cableDelivery,
@@ -91,6 +91,7 @@ export interface CableStripProps {
   readonly effects: readonly string[]
   readonly toolSplit?: ReactNode
   readonly canListSlackGuests: boolean
+  readonly replySettings?: ReplySettings
   /** The Keeper's Slack channels, undefined while they are not read. */
   readonly slackChannels: SlackAppChannels | undefined
   readonly channelNames: ChannelNames
@@ -310,6 +311,7 @@ export function CableStrip(props: CableStripProps) {
       ${connector && html`
         <${ConnectorFilter}
           allowMentions=${props.canListSlackGuests && parseOutJack(cable.fromJack)?.port.kind === 'connector_message'}
+          replySettings=${props.replySettings}
           channels=${props.slackChannels}
           value=${cable.whenFilter}
           writers=${props.writers}

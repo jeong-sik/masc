@@ -1,7 +1,19 @@
 /** Whose Slack guests lose their answers with a patch, and what the rack says before it deletes one. */
 
 import { parseWriterFilter } from '../../patchbay/patchbay-writer-filter'
-import { carriesConnector, parseInJack, parseOutJack, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { carriesConnector, parseInJack, parseOutJack, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
+
+/** Candidate reply settings for these Keepers in one patch. Only the
+ *  server can decide whether a given reply passes its writer and gate. */
+export function connectorReplies(cables: readonly PatchbayCable[], keepers: readonly string[]) {
+  return cables.flatMap(cable => {
+    const from = parseOutJack(cable.fromJack)
+    if (from?.port.kind !== 'connector_answer' || from.owner.kind !== 'keeper' || !keepers.includes(from.owner.name)) return []
+    const to = parseInJack(cable.toJack)
+    if (to?.port.kind !== 'connector_reply' || to.target.kind !== 'keeper' || to.target.name !== from.owner.name) return []
+    return [{ keeper: from.owner.name, cable }]
+  })
+}
 
 function mayCarryGuests(whenFilter: string): boolean {
   const filter = parseWriterFilter(whenFilter)
@@ -36,6 +48,6 @@ export function guestPathKeepers(patch: Pick<PatchbayPatch, 'enabled' | 'cables'
 export function guestsLostWarning(stored: PatchbayPatch | null): string | null {
   const keepers = stored === null ? [] : guestPathKeepers(stored)
   if (keepers.length === 0) return null
-  return `${keepers.join(', ')}에 초대한 Slack 손님이 있으면, 삭제한 뒤에는 답을 받지 못합니다. `
-    + '패치를 끄면 설정은 남지만, 꺼 둔 동안에는 손님이 답을 받지 못합니다.'
+  return `${keepers.join(', ')}의 Slack 초대 손님과 멘션 허용 목록의 멤버는 삭제한 뒤에 답을 받지 못합니다. `
+    + '패치를 끄면 설정은 남습니다. 꺼 둔 동안에는 손님에게 답하지 않습니다.'
 }

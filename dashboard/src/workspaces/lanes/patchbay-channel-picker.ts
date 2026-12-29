@@ -1,3 +1,4 @@
+import { useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
 import {
   CHANNEL_FILTER_PREFIX, channelFilterLabel, channelText, chosenChannels, EVERY_CHANNEL, parseChannelFilter,
@@ -5,6 +6,32 @@ import {
 } from '../../patchbay/patchbay-channel-filter'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import './patchbay-connector-filter.css'
+
+interface IdListProps {
+  readonly value: string
+  readonly label: string
+  readonly placeholder: string
+  readonly invalid: boolean
+  readonly onChange: (value: string) => void
+}
+
+/** The cable owns the normalized selection. Preserve text and caret while
+ *  typing. A multiline paste keeps its line break, so two IDs cannot silently
+ *  become a single one. */
+export function SlackIdListInput({ value, label, placeholder, invalid, onChange }: IdListProps) {
+  const [editing, setEditing] = useState<string | null>(null)
+  const text = editing !== null && normalizeSlackIdList(editing) === value ? editing : value
+  return html`
+    <textarea rows="1" className="pb-dsl-select" aria-label=${label} placeholder=${placeholder}
+      autoComplete="off" spellCheck=${false} aria-invalid=${invalid} value=${text}
+      onBlur=${() => setEditing(null)}
+      onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => {
+        const raw = event.currentTarget.value
+        setEditing(raw)
+        onChange(normalizeSlackIdList(raw))
+      }} />
+  `
+}
 
 interface Props {
   readonly purpose?: 'owner' | 'guest'
@@ -51,14 +78,12 @@ export function SlackChannelPicker({ value, disabled, channels, onChange, purpos
             `)}
           </div>
         `}
-        <input type="text" className="pb-dsl-select" aria-label="채널 ID" placeholder="C0123456789, C9876543210"
-          title="목록에 없는 채널은 ID로 적습니다. Slack 채널 세부정보 맨 아래에 있습니다. 여러 개는 쉼표로 나눕니다."
-          aria-invalid=${filter.kind === 'unreadable'}
-          value=${typedChannels(value)}
-          onChange=${(event: { currentTarget: HTMLInputElement }) =>
-            onChange(`${CHANNEL_FILTER_PREFIX}${normalizeSlackIdList(event.currentTarget.value)}`)} />
+        <${SlackIdListInput} label="채널 ID" placeholder="C0123456789, C9876543210"
+          invalid=${filter.kind === 'unreadable'} value=${typedChannels(value)}
+          onChange=${(text: string) => onChange(`${CHANNEL_FILTER_PREFIX}${text}`)} />
       </div>
       ${channels?.kind === 'failed' && html`<p role="status">채널 이름을 읽지 못했습니다. ID로 적어 주세요.</p>`}
+      <p>채널 ID는 Slack 채널 세부정보 맨 아래에 있습니다. 여러 개는 쉼표로 구분하세요.</p>
       ${notice}
     </fieldset>
   `

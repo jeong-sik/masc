@@ -162,16 +162,22 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     await waitFor(() => expect(sent.some(r => r.method === 'DELETE' && r.url.includes('old-a'))).toBe(true))
   })
 
-  it('says that work waits for a person, and stops when it is decided', async () => {
+  it.each([
+    { access: 'invitation', grants: [PERSON], mentionList: false },
+    { access: 'mention list only', grants: [], mentionList: true },
+  ])('links to pending approvals and clears the link on decision for $access', async ({ grants, mentionList }) => {
     const wait = (id: string, more: Partial<PendingGateItem> = {}): PendingGateItem => ({
       id, keeper: 'sangsu', toolName: 'outside_text', phase: 'human_required', waitsForPerson: true,
       waitingSec: null, requestedAt: Date.now() / 1000 - 35 * 60, workspaceId: 'w', pushedToOperator: null, ...more,
     })
     guestServer({ list: () => jsonResp({
-      owner: OWNER, grants: [PERSON], invitations: [], guest_path: { state: 'open', asks: ['hands_off'], reviewed: false },
+      owner: OWNER, grants, invitations: [],
+      guest_path: { state: 'open', patch_id: 'guests', mention_list: mentionList, asks: ['hands_off'], reviewed: false },
     }) })
-    const personalRoute = resolveRoute('/keepers/person-123/config?scope=personal')
-    const view = render(html`<${SlackGuestsCard} route=${personalRoute} keeperName="sangsu" />`)
+    if (mentionList) authSession.value = makeSignedInSession({ role: 'admin', csrfToken: CSRF })
+    const route = mentionList ? cardRoute : resolveRoute('/keepers/person-123/config?scope=personal')
+    const view = render(html`<${SlackGuestsCard} route=${route} keeperName="sangsu"
+      ownership=${mentionList ? { kind: 'operator' } : undefined} />`)
     const status = () => view.getByTestId('slack-guest-status')
     const openChat = () => button(view.container, 'open-approvals')
     await waitFor(() => expect(status().dataset.tone).toBe('neutral'))
@@ -190,7 +196,9 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(status().textContent).toContain('35분')
     act(() => { navigate(keeperPath('other', 'config')) })
     fireEvent.click(openChat()!)
-    expect(currentRoute.value).toMatchObject({ path: keeperPath('person-123', 'chat'), query: { scope: 'personal' } })
+    expect(currentRoute.value).toMatchObject(mentionList
+      ? { path: keeperPath('sangsu', 'chat') }
+      : { path: keeperPath('person-123', 'chat'), query: { scope: 'personal' } })
 
     act(() => {
       hitlSourceStatus.value = { ...hitlSourceStatus.value, gate: { kind: 'failed', message: 'unavailable' } }
@@ -462,7 +470,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.queryByTestId('slack-owner-code')).toBeNull()
   })
 
-  it('keeps guest management with the registering account and gives another admin links to their profile and Patchbay', async () => {
+  it.each(['partner-requests', undefined])('keeps guest management private and links another admin to the open patch %s', async editorPatch => {
     const asAdmin = (accountId: string) => makeSignedInSession({ role: 'admin', accountId, csrfToken: CSRF })
     authSession.value = asAdmin('acct-owner')
     const switchAccount = (account: string) => act(async () => {
@@ -473,7 +481,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
       const session = authSession.peek()
       return session.kind === 'signed_in' && session.accountId === 'acct-owner'
         ? jsonResp({ owner: OWNER, grants: [PERSON], invitations: [pending] })
-        : jsonResp({ owner: { state: 'another' }, grants: [], invitations: [],
+        : jsonResp({ owner: { state: 'another' }, grants: [], invitations: [], editor_patch_id: editorPatch,
             former_guests: [PERSON], former_guest_count: 1 })
     } })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" ownership=${{ kind: 'operator' }} />`)
@@ -483,7 +491,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     const link = await view.findByRole('link', { name: /내 로그인 방식과 계정 ID 확인/ })
     expect(link.getAttribute('href')).toBe('#/account/profile')
     expect(link.getAttribute('target')).toBe('_blank')
-    expect(view.getByRole('link', { name: /Patchbay 열기/ }).getAttribute('href')).toBe(`#${patchbayPath()}`)
+    expect(view.getByRole('link', { name: /Patchbay 열기/ }).getAttribute('href')).toBe(`#${patchbayPath(editorPatch)}`)
     expect(view.getByTestId('slack-guest-status').getAttribute('data-tone')).toBe('neutral')
     expect(view.queryByTestId('slack-guest-empty')).toBeNull()
     expect(view.queryByTestId('slack-invitation')).toBeNull()

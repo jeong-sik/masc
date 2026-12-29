@@ -430,7 +430,8 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
   const tone = approvalsFailed ? 'warn' : approvalsUnread ? 'neutral' : status?.tone
   const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
   const canEditMentions = canAdminOperatorKeeper(ownership, authSession.value)
-  const requestPatch = guestPath && 'patchId' in guestPath ? guestPath.patchId : undefined
+  const requestPatch = guestPath && 'patchId' in guestPath ? guestPath.patchId
+    : canEditMentions ? guests?.editorPatchId : undefined
   const showMentions = guestPath?.state === 'open' && guestPath.patchId && canEditMentions
   const patchbayLink = html`
     <a className="btn-ghost btn-sm" href=${`#${patchbayPath(requestPatch)}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
@@ -453,7 +454,8 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
               <a href=${`#${ROUTE.accountProfile}`} target="_blank" rel="noopener noreferrer">${words.reviewAccount}</a>
             </div>
             ${canEditMentions && html`
-              <p className="kp-wrap-text">운영 Keeper의 멘션 허용 목록은 관리자도 설정할 수 있습니다. Patchbay에서 ${keeperName}의 채널 메시지 케이블을 선택하세요.</p>
+              <p className="kp-wrap-text">관리자는 운영 Keeper의 멘션 허용 목록을 설정할 수 있습니다.
+                ${requestPatch ? '열리는 패치에서' : 'Patchbay에서'} ${keeperName}의 채널 메시지 케이블을 선택하세요.</p>
               ${patchbayLink}
             `}
           `}

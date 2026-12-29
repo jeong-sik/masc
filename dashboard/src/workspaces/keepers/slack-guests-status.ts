@@ -41,11 +41,12 @@ const invitedCount = (guests: SlackGuests) => guests.grants.filter(grant => !gra
  *  answer anyway. An approval does not say who asked, so this names no guest. */
 export function heldGuestStatus(guests: SlackGuests, waiting: number): SlackGuestStatus | null {
   const invited = invitedCount(guests)
-  if (waiting === 0 || invited === 0 || guests.owner.state !== 'active' || guests.guestPath?.state !== 'open') return null
+  if (waiting === 0 || guests.owner.state !== 'active' || guests.guestPath?.state !== 'open') return null
+  if (invited === 0 && !guests.guestPath.mentionList) return null
   return {
     tone: 'warn',
     now: `승인을 기다리는 일이 ${waiting}건 있습니다.`,
-    next: `주인과 손님 ${invited}명에게 답하지만, 기다리는 일은 승인하거나 거절해야 이어집니다.`,
+    next: `${slackGuestStatus(guests).now} 대기 중인 일은 승인하거나 거절해야 이어집니다.`,
   }
 }
 

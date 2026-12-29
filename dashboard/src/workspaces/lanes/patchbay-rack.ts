@@ -789,7 +789,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     else inspectorFocus.current = id
     selectCable(id)
   }
-  const inspectToolCable = (id: string) => {
+  const inspectPatchCable = (id: string) => {
     setTraceAt(null)
     setGuideAt(null)
     view.focusGoal(null)
@@ -1303,6 +1303,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     const selectedCable = selected
     if (selectedCable !== null) {
+      const keeper = slackChannelKeeper(selectedCable)
       return html`
         <${CableStrip}
           cable=${selectedCable}
@@ -1316,7 +1317,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           toolSplit=${toolScope && html`<${SplitFromCable} key=${JSON.stringify([documentKey, cableSignature(selectedCable)])}
             cable=${selectedCable} scope=${toolScope} />`}
           canListSlackGuests=${isAdmin && !owned && !inWalkthrough}
-          slackChannels=${slackChannels.get(slackChannelKeeper(selectedCable) ?? '')}
+          slackChannels=${slackChannels.get(keeper ?? '')}
+          replySettings=${keeper === null ? undefined : { keeper, cables, inspect: inspectPatchCable }}
           channelNames=${channelNamesFor(selectedCable)}
           gateChoices=${gateChoices}
           groupNameById=${groupNameById}
@@ -1763,8 +1765,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 ...${toolScope}
                 preferred=${approvalPath?.sources.length === 1 ? approvalPath.sources[0]!.rule.keeper : undefined}
                 startEditing=${viewing ? () => switchMode('edit') : undefined}
-                inspect=${inspectToolCable}
-                connect=${(request: ToolConnection) => connection.connectTool(request, inspectToolCable)}
+                inspect=${inspectPatchCable}
+                connect=${(request: ToolConnection) => connection.connectTool(request, inspectPatchCable)}
               />
             `}
 

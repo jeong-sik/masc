@@ -13,12 +13,13 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
-  humanFilterLabel, parseInJack, parseOutJack, type PatchbayCable, type PatchbayOutsideTextRule, type PatchbayPatch,
+  humanFilterLabel, type PatchbayCable, type PatchbayOutsideTextRule, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { jobRunsPath, modelJobPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
 import { ShellPart } from '../../shell/shell-part'
+import { connectorReplies } from './patchbay-guest-path'
 import type { GateJudgeLane } from '../../types/gate'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, SETTINGS_READS } from '../settings/runtime-settings'
@@ -267,13 +268,7 @@ export function PatchbayApprovalRoute(props: Props) {
       ${props.editsRules ? '이 패치 규칙 편집' : '이 패치 규칙 보기'}
     </button>
   `
-  const replies = props.patch.enabled && keepers.length ? props.patch.cables.flatMap(cable => {
-    const from = parseOutJack(cable.fromJack)
-    if (from?.port.kind !== 'connector_answer' || from.owner.kind !== 'keeper' || !keepers.includes(from.owner.name)) return []
-    const to = parseInJack(cable.toJack)
-    if (to?.port.kind !== 'connector_reply' || to.target.kind !== 'keeper' || to.target.name !== from.owner.name) return []
-    return [{ keeper: from.owner.name, cable }]
-  }) : []
+  const replies = props.patch.enabled && keepers.length ? connectorReplies(props.patch.cables, keepers) : []
   return html`
     <section className="pb-route" data-testid="pb-approval-route" aria-label="도구 승인 경로" ref=${props.routeRef} tabIndex=${-1}
       onKeyDown=${(event: KeyboardEvent<HTMLElement>) => {

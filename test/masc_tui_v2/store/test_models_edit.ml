@@ -504,8 +504,7 @@ let mini_is ?efforts ?images_support () =
 let choose_mini settings purpose =
   Models_choice.start settings purpose |> Models_choice.type_text mini.model
 
-(* The server takes only an effort that was written down for the model. All of
-   them were offered, so all are written: the next choice is among them too. *)
+(* The menu is a vocabulary. The allowance names the levels actually used. *)
 let test_an_effort_nobody_knows_of_is_written_down () =
   let settings = Fixture.settings in
   let main last =
@@ -515,19 +514,19 @@ let test_an_effort_nobody_knows_of_is_written_down () =
   let to_high = Models_choice.turn_manner settings 5 in
   Alcotest.check changes "with a model nobody knows"
     [
-      described ~tools:true ~efforts:all_efforts ();
+      described ~tools:true ~efforts:[ Effort_high ] ();
       main { glm_6 with effort = Some Effort_high };
     ]
     (sent_for settings (to_high (unknown settings (Add (In_order "main")))));
   let added = choose_mini settings (Add (In_order "main")) in
   Alcotest.check changes "with one whose window is known"
-    [ mini_is ~efforts:all_efforts (); main { mini with effort = Some Effort_high } ]
+    [ mini_is ~efforts:[ Effort_high ] (); main { mini with effort = Some Effort_high } ]
     (sent_for settings (to_high added));
   Alcotest.check changes "not when the service decides" [ main mini ] (sent_for settings added);
   let service = "claude-code" and model = "claude-opus-5-5" in
   Alcotest.check changes "and what the steps say goes along to the model that takes over"
     [
-      mini_is ~efforts:all_efforts ();
+      mini_is ~efforts:[ Effort_max ] ();
       Replace_model
         {
           service; model;
@@ -538,7 +537,29 @@ let test_an_effort_nobody_knows_of_is_written_down () =
             };
         };
     ]
-    (sent_for settings (choose_mini settings (Everywhere { service; model })))
+    (sent_for settings (choose_mini settings (Everywhere { service; model })));
+  let call effort : Models_edit.call =
+    { spec = { mini with effort = Some effort }
+    ; describe = Some { max_context = 262_144; tools_support = Some true;
+                        efforts = Some [ effort ]; images_support = None }
+    }
+  in
+  let first = call Effort_low and second = call Effort_high in
+  Alcotest.check changes "two calls in one new order share exactly their two levels"
+    [ mini_is ~efforts:[ Effort_low; Effort_high ] ()
+    ; Set_order { order = "two"; steps = [ first.spec; second.spec ]; max_context = None } ]
+    (made settings (New_order { name = "two"; first; next = [ second ]; limit = None;
+                                for_everybody = false }));
+  let mixed =
+    on_order settings "spare" (fun o ->
+        let step = List.hd o.steps in
+        { o with steps =
+            [ { step with spec = first.spec; refusal = None }
+            ; { step with spec = { mini with effort = Some Effort_ultra }; refusal = Some "refused" } ] })
+  in
+  Alcotest.check changes "existing low is retained while a refused ultra is excluded"
+    [ mini_is ~efforts:[ Effort_low; Effort_high ] (); main second.spec ]
+    (sent_for mixed (Models_choice.turn_manner mixed 5 (choose_mini mixed (Add (In_order "main")))))
 
 (* The server goes past it until somebody writes down which efforts it takes. *)
 let test_a_refused_step_is_corrected_as_it_stands () =
@@ -557,7 +578,7 @@ let test_a_refused_step_is_corrected_as_it_stands () =
   let refused = last (Some "nothing says that it takes this effort") in
   Alcotest.check changes "saving it as it is writes them down"
     [
-      mini_is ~efforts:all_efforts ();
+      mini_is ~efforts:[ Effort_high ] ();
       Set_order { order = "main"; steps = specs refused "main"; max_context = None };
     ]
     (sent_for refused (opened refused))

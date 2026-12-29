@@ -254,6 +254,30 @@ let calling settings { spec; describe } =
   | Some _ -> []
   | None -> ordering settings spec.service
 
+(* Descriptions in a new order are written to one shared model table.
+   Two uses of it must not overwrite each other's allowed levels. *)
+let with_shared_efforts calls =
+  let for_call ({ spec; describe } as call : call) =
+    match describe with
+    | None -> call
+    | Some description ->
+        let levels =
+          calls
+          |> List.concat_map (fun (other : call) ->
+              if String.equal other.spec.service spec.service
+                 && String.equal other.spec.model spec.model
+              then
+                Option.bind other.describe (fun d -> d.efforts)
+                |> Option.value ~default:[]
+              else [])
+          |> List.sort_uniq Stdlib.compare
+        in
+        (match levels with
+         | [] -> call
+         | _ :: _ -> { call with describe = Some { description with efforts = Some levels } })
+  in
+  List.map for_call calls
+
 (* {1 What a job takes over from the default order} *)
 
 (* MASC writes the request of an internal job itself. Of what a step sends along, a
@@ -397,7 +421,7 @@ let changes settings = function
       match order_named settings name with
       | Some _ -> Error (Order_taken name)
       | None ->
-          let calls = first :: next in
+          let calls = with_shared_efforts (first :: next) in
           let steps = List.map (fun call -> call.spec) calls in
           (* Two models of one service ask the same of it. *)
           let once said change = if List.mem change said then said else said @ [ change ] in

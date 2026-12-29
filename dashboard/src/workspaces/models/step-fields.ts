@@ -44,8 +44,8 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
     ? isTaken ? undefined : resolveCopy(EFFORT_NOT_TAKEN)
     : isApi
       ? say(
-          '이 모델의 추론 강도를 모르는 계정이 있습니다. 고른 값을 그대로 보냅니다.',
-          'Not every account knows which efforts this model takes. The one you choose is sent as it is.',
+          '이 모델의 지원 범위는 미확인입니다. 강도를 지정하면 선택한 값과 기존 단계가 쓰는 값을 이 모델의 설정에 저장합니다.',
+          'Support is unverified. Choosing an effort saves it alongside the levels already in use for this model.',
         )
       : say('이 제공자는 지원하는 추론 강도를 알려 주지 않습니다.', 'This service does not specify supported reasoning effort levels.')
   return html`

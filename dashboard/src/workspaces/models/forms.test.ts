@@ -172,6 +172,21 @@ it('does not send the Keepers of an order to a model without tools, though that 
   expect(server.sent[0]?.changes).toMatchObject([{ change: 'describe_model', tools_support: true }, { change: 'replace_model', model: 'sol' }])
 })
 
+it('previews the exact unverified allowance and sends it with a replacement', async () => {
+  const { form, from, pickNova, save } = await replaceWithNova()
+  await from('terra')
+  await pickNova()
+  await press(form.getByRole('radio', { name: '네' }))
+  await press(form.getByRole('radio', { name: 'high' }))
+  expect(form.getByTestId('models-effort-declaration').textContent).toContain('high')
+  server.saves(at('r2'))
+  await press(save())
+  expect(server.sent[0]?.changes).toMatchObject([
+    { change: 'describe_model', efforts: ['high'] },
+    { change: 'replace_model', with: { effort: 'high' } },
+  ])
+})
+
 it('asks whether a model uses tools once only a job is to call it', async () => {
   const { form, from, pickNova, save } = await replaceWithNova()
   await pickNova()

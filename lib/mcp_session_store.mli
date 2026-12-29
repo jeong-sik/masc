@@ -20,6 +20,7 @@ val drop_idle : now:float -> max_age_s:float -> int
 (** Removes the sessions not used for more than [max_age_s], and says how
     many. *)
 
-val drop_idle_forever : clock:_ Eio.Time.clock -> 'a
+val drop_idle_forever : clock:_ Eio.Time.clock -> on_pass:(unit -> unit) -> 'a
 (** Drops the sessions idle for more than [session.max_age_sec], once every
-    tenth of that time. Both are read anew before each pass. *)
+    tenth of that time. Both are read anew before each pass. Calls
+    [on_pass] only after the pass has run. *)

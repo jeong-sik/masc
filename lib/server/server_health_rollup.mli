@@ -29,6 +29,15 @@ type t =
     purpose -- a queue holding only runnable backlog is warning and needs no
     answer. *)
 
+val subsystem_status :
+  Subsystem_health_state.observation list ->
+  supervisor:(unit -> Keeper_runtime.supervisor_observation option) ->
+  Yojson.Safe.t
+(** Grade the required resident loops in [subsystem_health]. Read the
+    supervisor Pulse only once, after an enabled boot pass has ended. An
+    optional bridge and historical startup results remain in [subsystems].
+    No elapsed-age threshold turns registration into evidence of progress. *)
+
 val operator_summary :
   sections:(string * Yojson.Safe.t) list ->
   keeper_config_schema_status:string ->
@@ -62,4 +71,6 @@ val operator_summary :
     so the operator is owed a line, and silence is the one answer this list
     must not give (#34894).
 
-    A section with no ["status"] is skipped. *)
+    A section with no ["status"] is skipped. [librarian] reports current
+    writer errors and the subset requiring attention. [subsystem_health]
+    gives the grade of the resident loops, separate from their entries. *)

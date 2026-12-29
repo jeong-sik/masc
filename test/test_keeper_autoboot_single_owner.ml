@@ -232,6 +232,36 @@ let test_only_a_manual_keeper_that_is_down_awaits_an_operator_start () =
       check bool "a manual keeper that crashed is reported" true (reported_stopped ()))
 ;;
 
+let test_sweep_observation () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir "masc-sweep-observation-" @@ fun base_path ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let read () = Keeper_runtime.supervisor_observation ~base_path in
+  Fun.protect ~finally:(fun () ->
+    Keeper_runtime.reset_test_state base_path;
+    ignore (Workspace.reset config)) @@ fun () ->
+  check bool "no sweep" true (read () = Not_registered);
+  Eio.Switch.run (fun sw ->
+    let ctx : _ Keeper_types_profile.context =
+      { config; agent_name = "test-caller"; sw; clock = Eio.Stdenv.clock env
+      ; proc_mgr = None; net = None
+      ; publication_recovery_provider = Masc_test_deps.non_runtime_publication_recovery_provider
+      }
+    in
+    Keeper_runtime.start_supervisor_sweep ctx;
+    check bool "the supervisor, not its launcher, is running" true
+      (match read () with
+       | Sweeping _ -> true
+       | Launching | Not_registered | Sweep_stopped _ -> false));
+  check bool "the owner's switch ended" true
+    (match read () with
+     | Sweep_stopped _ -> true
+     | Launching | Not_registered | Sweeping _ -> false)
+;;
+
 let () =
   run
     "keeper autoboot single owner"
@@ -240,6 +270,7 @@ let () =
             "delegate dispatch does not autoboot a configured peer"
             `Quick
             test_delegate_dispatch_does_not_autoboot_configured_peer
+        ; test_case "actual supervisor lifetime" `Quick test_sweep_observation
         ; test_case
             "configured roster uses workspace base path"
             `Quick

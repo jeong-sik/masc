@@ -1559,14 +1559,15 @@ let start_keeper_loops_owned
   (* Eio fiber isolation: each subsystem runs in its own fiber.
      If one crashes, others keep running — Eio's structured concurrency.
      Subsystem_health tracks liveness at module level (no init timing dependency). *)
-  let fork_subsystem name f =
-    Subsystem_health.register name;
-    fork_logged_fiber
-      ~sw
+  let module Health = Subsystem_health in
+  let fork_subsystem ?(enabled = fun () -> true) name f =
+    let handle = Health.register name in
+    fork_logged_fiber ~sw
       ~on_error:(fun exn ->
-        Subsystem_health.mark_dead name;
-        Log.Server.error "subsystem %s crashed: %s" name (Printexc.to_string exn))
-      f
+        Llm_provider.Reserved_exn.reraise_if_reserved exn;
+        Log.Server.error "subsystem %s crashed: %s"
+          (Health.State.name name) (Printexc.to_string exn))
+      (fun () -> Health.run handle ~enabled f)
   in
   let config = Mcp_server.workspace_config state in
   (* The owner inventory is installed by [initialize_owner_state_blocking]
@@ -1598,8 +1599,9 @@ let start_keeper_loops_owned
      SSE/metrics subscribers and lifecycle hooks are installed. Otherwise a
      boot-time [Supervisor_cleaned] publish can return successfully while every
      process-local sink is still absent. *)
-  fork_subsystem "keeper_shutdown_recovery" (fun () ->
-    let restored = claimed_persistence.claimed_report.shutdown in
+  fork_subsystem Keeper_shutdown_recovery (fun ~progress ->
+      let restored = claimed_persistence.claimed_report.shutdown in
+      let failures = Atomic.make (List.length restored.corrupt_records) in
       List.iter
         (fun (corrupt : Keeper_shutdown_store.corrupt_record) ->
            Log.Keeper.error
@@ -1615,6 +1617,8 @@ let start_keeper_loops_owned
              fork_logged_fiber
                ~sw:recovery_sw
                ~on_error:(fun exn ->
+                 Llm_provider.Reserved_exn.reraise_if_reserved exn;
+                 Atomic.incr failures;
                  Log.Keeper.error
                    "shutdown recovery crashed keeper=%s operation=%s error=%s"
                    operation.Keeper_shutdown_types.keeper_name
@@ -1636,17 +1640,22 @@ let start_keeper_loops_owned
                      operation
                  with
                  | Ok recovered ->
+                   progress ();
                    Log.Keeper.info
                      "recovered shutdown operation keeper=%s operation=%s"
                      recovered.Keeper_shutdown_types.keeper_name
                      (Keeper_shutdown_types.Operation_id.to_string recovered.operation_id)
                  | Error detail ->
+                   Atomic.incr failures;
                    Log.Keeper.error
                      "shutdown recovery failed keeper=%s operation=%s error=%s"
                      operation.Keeper_shutdown_types.keeper_name
                      (Keeper_shutdown_types.Operation_id.to_string operation.operation_id)
                      detail))
-          restored.operations));
+          restored.operations);
+      match Atomic.get failures with
+      | 0 -> Returned
+      | n -> Failed_items n);
   (* Inject Event_bus into keeper keepalive runtime for telemetry publishing *)
   Keeper_keepalive.set_bus event_bus;
   Board_dispatch.set_board_signal_hook (fun signal ->
@@ -1842,19 +1851,21 @@ let start_keeper_loops_owned
               "keeper_owner: shutdown child settlement failed error=%s"
               (Keeper_owner_error.error_to_string error))
         results);
-  fork_subsystem "session_cleanup" (fun () ->
-    Mcp_session_store.drop_idle_forever ~clock);
+  fork_subsystem Session_cleanup (fun ~progress ->
+    Mcp_session_store.drop_idle_forever ~clock ~on_pass:progress);
   (* No verification_timeout fork: completion-authority obligations remain
      pending until a typed verdict; a wall-clock sweep must not cancel them. *)
   (* Auto-boot keepers from keeper meta and start keepalive loops.
      Each unbooted keeper retries in its own fiber until it registers, so
      transient model/discovery failures neither abandon that lane nor block
      supervisor startup or sibling lanes. See #5717. *)
-  fork_subsystem "keeper_autoboot" (fun () ->
-    Runtime_startup_state.await_available ();
-    if not (Env_config.KeeperBootstrap.enabled ())
-    then Log.Keeper.info "autoboot: disabled via MASC_KEEPER_AUTONOMOUS_ENABLED=false"
-    else (
+  fork_subsystem Keeper_autoboot
+    ~enabled:(fun () ->
+      Runtime_startup_state.await_available ();
+      let enabled = Env_config.KeeperBootstrap.enabled () in
+      if not enabled then Log.Keeper.info "autoboot: disabled via MASC_KEEPER_AUTONOMOUS_ENABLED=false";
+      enabled)
+    (fun ~progress ->
       (* Ownership and runtime prerequisites are already established above.
          Agent session discovery merges through its own actor and must not
          delay unrelated Keeper startup or be failed by elapsed time. *)
@@ -1866,20 +1877,17 @@ let start_keeper_loops_owned
       in
       (* No Keeper list boots no Keeper from it: autoboot starts only
          Keepers whose metadata names them. *)
-      let all_names =
-        (match Keeper_meta_store.keeper_names_result config with
-         | Ok names -> names
-         | Error detail ->
-           Log.Keeper.warn "autoboot: keeper names unread: %s" detail;
-           [])
+      let inventory_read =
+        match Keeper_meta_store.keeper_names_result config with
+        | Ok names ->
+          Log.Keeper.info
+            "autoboot: base_path=%s masc_root=%s keeper_dir=%s keeper_json_count=%d"
+            config.base_path masc_root keeper_dir (List.length names);
+          true
+        | Error detail ->
+          Log.Keeper.warn "autoboot: keeper names unread: %s" detail;
+          false
       in
-      let all_count = List.length all_names in
-      Log.Keeper.info
-        "autoboot: base_path=%s masc_root=%s keeper_dir=%s keeper_json_count=%d"
-        config.base_path
-        masc_root
-        keeper_dir
-        all_count;
       (if Runtime_account_access.is_multi_account () then
          let configured = Keeper_meta_store.configured_keeper_names config in
          let active_authz = Runtime_account_access.active_authz_keeper_names () in
@@ -2092,6 +2100,7 @@ let start_keeper_loops_owned
                false)
           names
       in
+      progress ();
       let booted_count = List.length booted in
       let retryable_unbooted = List.rev !retryable_unbooted_rev in
       let total = List.length names in
@@ -2148,16 +2157,13 @@ let start_keeper_loops_owned
          incident fix: a transiently empty/failed initial pass must not leave
          the fleet without recovery. Tool dispatch has no fleet-start
          authority. *)
-      (try Keeper_runtime.start_supervisor_sweep keeper_boot_ctx with
-       | Eio.Cancel.Cancelled _ as e -> raise e
-      | exn ->
-        Log.Keeper.error
-          "autoboot: supervisor sweep failed to start: %s"
-          (Printexc.to_string exn))));
+      Keeper_runtime.start_supervisor_sweep keeper_boot_ctx;
+      if inventory_read then Returned else Failed_items 1);
   (* Discord presence bridge — syncs keeper liveness to bot status. *)
-  fork_subsystem "discord_presence" (fun () ->
+  fork_subsystem Discord_presence (fun ~progress ->
     Discord_presence_bridge.start
-      ~clock ~workspace_config:(Mcp_server.workspace_config state) ());
+      ~on_pass:progress ~clock ~workspace_config:(Mcp_server.workspace_config state) ();
+    Returned);
   (* Phase 5: unified startup subsystem summary *)
   Log.Startup.info "subsystems: keeper loops started"
 ;;

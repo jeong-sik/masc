@@ -971,7 +971,13 @@ let sync_running_declarations (config : Workspace.config) names =
     restarting them with exponential backoff. *)
 type supervisor_sweep_slot =
   | Starting of Pulse.t
-  | Running of Pulse.t
+  | Running of { pulse : Pulse.t; last_pass : float option Atomic.t }
+
+type supervisor_observation =
+  | Not_registered
+  | Launching
+  | Sweeping of float option
+  | Sweep_stopped of float option
 
 let supervisor_sweeps : (string, supervisor_sweep_slot) Hashtbl.t =
   Hashtbl.create 4
@@ -980,17 +986,26 @@ let supervisor_sweeps_mu = Eio.Mutex.create ()
 let with_sweeps_ro f = Eio_guard.with_mutex_ro supervisor_sweeps_mu f
 let with_sweeps_rw f = Eio_guard.with_mutex supervisor_sweeps_mu f
 
-let supervisor_sweep_running base_path =
+let supervisor_observation ~base_path =
   with_sweeps_ro (fun () ->
     match Hashtbl.find_opt supervisor_sweeps base_path with
-    | Some (Starting _) -> true
-    | Some (Running pulse) -> Pulse.is_alive pulse
-    | None -> false)
+    | Some (Starting _) -> Launching
+    | Some (Running { pulse; last_pass }) ->
+      let at = Atomic.get last_pass in
+      if Pulse.is_alive pulse then Sweeping at else Sweep_stopped at
+    | None -> Not_registered)
+;;
+
+let supervisor_sweep_running base_path =
+  match supervisor_observation ~base_path with
+  | Launching | Sweeping _ -> true
+  | Not_registered | Sweep_stopped _ -> false
+;;
 
 let stop_supervisor_sweep base_path =
   with_sweeps_rw (fun () ->
     match Hashtbl.find_opt supervisor_sweeps base_path with
-    | Some (Starting pulse | Running pulse) ->
+    | Some (Starting pulse | Running { pulse; _ }) ->
       Pulse.shutdown pulse;
       Hashtbl.remove supervisor_sweeps base_path
     | None -> ())
@@ -1004,6 +1019,7 @@ let start_supervisor_sweep ctx =
       | Ok { meta; _ } -> Ok (Some meta)
       | Error err -> Error err
     in
+    let last_pass = Atomic.make None in
     let consumer : (module Pulse.Consumer) =
       (module struct
         let name = "keeper-supervisor-sweep"
@@ -1049,10 +1065,12 @@ let start_supervisor_sweep ctx =
           (* #10125: advance the supervisor liveness gauge after a
              completed beat.  Stale gauge (now - last > 2 × interval)
              tells operators the sweep stopped. *)
+          let at = Time_compat.now () in
+          Atomic.set last_pass (Some at);
           Otel_metric_store.set_gauge
             Keeper_metrics.(to_string SupervisorLastSweepUnixtime)
             ~labels:[ ("base_path", base_path) ]
-            (Unix.gettimeofday ());
+            at;
           Ok ()
       end)
     in
@@ -1074,7 +1092,7 @@ let start_supervisor_sweep ctx =
       with_sweeps_rw (fun () ->
         match Hashtbl.find_opt supervisor_sweeps base_path with
         | Some (Starting _) -> false
-        | Some (Running existing) when Pulse.is_alive existing -> false
+        | Some (Running { pulse; _ }) when Pulse.is_alive pulse -> false
         | Some (Running _) | None ->
           Hashtbl.replace supervisor_sweeps base_path (Starting p);
           true)
@@ -1100,7 +1118,7 @@ let start_supervisor_sweep ctx =
         with_sweeps_rw (fun () ->
           match Hashtbl.find_opt supervisor_sweeps base_path with
           | Some (Starting cur) when cur == p ->
-            Hashtbl.replace supervisor_sweeps base_path (Running p);
+            Hashtbl.replace supervisor_sweeps base_path (Running { pulse = p; last_pass });
             true
           | Some (Starting _) | Some (Running _) | None -> false)
       in
@@ -1113,13 +1131,7 @@ let start_supervisor_sweep ctx =
           Keeper_metrics.(to_string SupervisorSweepStarts)
           ~labels:[ ("base_path", base_path) ]
           ();
-        (* Initialize the liveness gauge to "now" so dashboards do not
-           start at unixtime=0 (which would look infinitely stale).  The
-           on_beat will overwrite this on every subsequent sweep. *)
-        Otel_metric_store.set_gauge
-          Keeper_metrics.(to_string SupervisorLastSweepUnixtime)
-          ~labels:[ ("base_path", base_path) ]
-          (Unix.gettimeofday ());
+        (* The last-sweep metric is only updated by a completed beat. *)
         Log.Keeper.info "keeper supervisor sweep started (interval %.0fs)" sweep_sec
       end
     end

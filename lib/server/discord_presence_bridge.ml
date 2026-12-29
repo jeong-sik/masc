@@ -79,7 +79,7 @@ let presence_transition ~last computed =
   | (None | Some _), None -> None, None
 ;;
 
-let update_presence ~workspace_config ~last =
+let update_presence ~workspace_config ~last ~on_pass =
   let base_path = workspace_config.Workspace.base_path in
   match live_keeper_presence ~base_path with
   | Error detail ->
@@ -96,15 +96,16 @@ let update_presence ~workspace_config ~last =
     last := next_last;
     (match to_send with
      | None -> ()
-     | Some status -> Discord_gateway_client.set_presence status)
+     | Some status -> Discord_gateway_client.set_presence status);
+    on_pass ()
 ;;
 
 (* ── Fiber entry ────────────────────────────────────────────────── *)
 
-let start ~clock ~workspace_config () =
+let start ~on_pass ~clock ~workspace_config () =
   let last = ref None in
   let rec loop () =
-    (try update_presence ~workspace_config ~last with
+    (try update_presence ~workspace_config ~last ~on_pass with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn ->
        Log.Discord.warn

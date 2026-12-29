@@ -36,10 +36,11 @@ let rec drop_idle ~now ~max_age_s =
 (* A pass runs every tenth of the age at which a session is dropped. *)
 let passes_per_max_age = 10.0
 
-let rec drop_idle_forever ~clock =
+let rec drop_idle_forever ~clock ~on_pass =
   Eio.Time.sleep clock (Env_config.Session.max_age_seconds () /. passes_per_max_age);
   let dropped =
     drop_idle ~now:(Time_compat.now ()) ~max_age_s:(Env_config.Session.max_age_seconds ())
   in
   if dropped > 0 then Log.Session.info "Dropped %d idle MCP session(s)" dropped;
-  drop_idle_forever ~clock
+  on_pass ();
+  drop_idle_forever ~clock ~on_pass

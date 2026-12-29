@@ -11,7 +11,11 @@
 
 (** A row for every writer the table holds and for every Keeper the
     registry holds, by Keeper name, with how many are at [error] and at
-    [warn]. A row carries the writer's state, the alarms on and their level,
+    [warn]. [status] grades current errors. A stopped store, a refusal at
+    the bottom or a blocked input needs operator investigation. Other error
+    observations are degraded without an action request. Warnings remain
+    diagnostic. A later read uses the alarms still present then.
+    A row carries the writer's state, the alarms on and their level,
     where the Keeper's latest request started against the read end, what is
     unread, how far reading stands, the last asks, and Memory.
 

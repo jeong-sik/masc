@@ -177,6 +177,17 @@ val start_created_keeper :
     A manual Keeper or disabled automatic startup stays as configured.
     Boot refusal leaves the saved file in place. *)
 
+type supervisor_observation =
+  | Not_registered
+  | Launching
+  | Sweeping of float option
+  | Sweep_stopped of float option
+
+val supervisor_observation : base_path:string -> supervisor_observation
+(** Read the current supervisor Pulse. The timestamp, when present, is a
+    completed pass of that Pulse, independent of its registration time.
+    A pass can contain a failed step. *)
+
 val start_supervisor_sweep :
   [> float Eio.Time.clock_ty ] Keeper_types_profile.context -> unit
 (** Spawn a supervisor sweep fiber for the keeper bound to [context];

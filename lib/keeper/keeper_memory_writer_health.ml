@@ -299,9 +299,15 @@ let state_token_of : state -> string = function
   | State_stopped (_ : string) -> "stopped"
 ;;
 
-let shown ~(row : row) ~alarms ~request fields =
+type assessment =
+  { level : Level.level
+  ; alarms : Level.alarm list
+  ; input_fault : bool
+  }
+
+let shown ?(input_fault = false) ~(row : row) ~alarms ~request fields =
   let level = Level.level alarms in
-  ( level
+  ( { level; alarms; input_fault }
   , `Assoc
       ([ "state", `String (state_token_of row.state)
        ; "level", `String (level_token level)
@@ -422,7 +428,7 @@ let open_fields store =
 ;;
 
 let row_with_level ~check ~config ~keepers_dir ~keeper
-  : Librarian_writer.held -> Level.level * Yojson.Safe.t * row
+  : Librarian_writer.held -> assessment * Yojson.Safe.t * row
   = function
   | Held_booting ->
     let row = without_machine State_booting in
@@ -485,6 +491,9 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
       }
     in
     shown
+      ~input_fault:(match machine.last_read with
+        | Some (Input_fault _) -> true
+        | Some (Committed | Refused_not_all_sized _ | Lane _ | Ask_failed _) | None -> false)
       ~row
       ~alarms
       ~request
@@ -552,28 +561,68 @@ let read_rows ~config =
 let count_at wanted rows =
   List.length
     (List.filter
-       (fun ((_ : string), ((level : Level.level), (_ : Yojson.Safe.t), (_ : row))) ->
-          match level, wanted with
+       (fun ((_ : string), ((seen : assessment), (_ : Yojson.Safe.t), (_ : row))) ->
+          match seen.level, wanted with
           | Error, `Error | Warn, `Warn -> true
           | (Ok | Warn | Error), (`Error | `Warn) -> false)
        rows)
 ;;
 
+(* Re-evaluate the current alarms on every read. A past refusal or a
+   recovered store must not leave a permanent action request. *)
+let grade rows =
+  let errors =
+    List.concat_map (fun (keeper, ((seen : assessment), _, (row : row))) ->
+      List.filter_map (fun alarm ->
+        let issue needs_action reason =
+          Some (needs_action, keeper ^ "." ^ alarm_token alarm ^ "." ^ reason)
+        in
+        match (alarm : Level.alarm) with
+        | E1 ->
+          (match row.state with
+           | State_stopped reason -> issue true reason
+           | State_booting | State_retired | State_idle | State_asking
+           | State_resting | State_refused_at_bottom -> issue true "store_stopped")
+        | E2 -> issue true "refused_at_bottom"
+        | E3 when seen.input_fault -> issue true "input_fault"
+        | E3 -> issue false "ask_failed"
+        | E4 -> issue false "read_refused"
+        | E5 -> issue false "room_refused"
+        | W1 | W2 | W3 -> None)
+        seen.alarms)
+      rows
+  in
+  let actions = List.filter fst errors in
+  let lines issues = `List (List.map (fun (_, reason) -> `String reason) issues) in
+  let status =
+    if actions <> [] then Health_status.Error
+    else if errors <> [] then Health_status.Degraded
+    else if rows = [] then Health_status.Idle
+    else Health_status.Ok
+  in
+  [ "status", `String (Health_status.to_string status)
+  ; "scope", `String "current_writer_errors"
+  ; "status_reasons", lines errors
+  ; "operator_action_required", `Bool (actions <> [])
+  ; "operator_action_reasons", lines actions
+  ]
+;;
+
 let section_json ~config =
   match read_rows ~config with
-  | None -> `Assoc [ "writers", `String "none_in_process" ]
+  | None -> `Assoc (("writers", `String "none_in_process") :: grade [])
   | Some rows ->
     `Assoc
-      [ "writers", `String "running"
-      ; "error", `Int (count_at `Error rows)
-      ; "warn", `Int (count_at `Warn rows)
-      ; ( "keepers"
-        , `List
-            (List.map
-               (fun (keeper, ((_ : Level.level), row, (_ : row))) ->
-                  `Assoc [ "keeper", `String keeper; "row", row ])
-               rows) )
-      ]
+      ([ "writers", `String "running"
+       ; "error", `Int (count_at `Error rows)
+       ; "warn", `Int (count_at `Warn rows)
+       ; ( "keepers"
+         , `List
+             (List.map
+                (fun (keeper, ((_ : assessment), row, (_ : row))) ->
+                   `Assoc [ "keeper", `String keeper; "row", row ])
+                rows) )
+       ] @ grade rows)
 ;;
 
 let section ~visible ~config =
@@ -585,7 +634,7 @@ let section ~visible ~config =
       { error_count = count_at `Error rows
       ; warn_count = count_at `Warn rows
       ; keepers =
-          List.map (fun (keeper, ((_ : Level.level), (_ : Yojson.Safe.t), row)) -> keeper, row) rows
+          List.map (fun (keeper, ((_ : assessment), (_ : Yojson.Safe.t), row)) -> keeper, row) rows
       }
 ;;
 
@@ -602,7 +651,7 @@ let keeper_writer ~config { Keeper_memory_writers.keepers_dir; table; _ } =
     fun keeper ->
       (match List.assoc_opt keeper held with
        | Some held ->
-         let (_ : Level.level), (_ : Yojson.Safe.t), row =
+         let (_ : assessment), (_ : Yojson.Safe.t), row =
            row_with_level ~check:Fun.id ~config ~keepers_dir ~keeper held
          in
          Keeper_writer_active row

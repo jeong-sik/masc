@@ -1,7 +1,8 @@
 ### Performance
 
-- The engine of Design Studio looks at two widths of a page beside each other, each in a page of its
-  own. On four processors a drawing at 390 and 1440 takes about a fifth less time.
+- The engine of Design Studio shares the widths of a page out between two pages, and looks at both
+  beside each other. Two sample pages at 390 and 1440 took a quarter to a third less time to draw, on
+  Linux with four processors and on macOS with three.
 
 ### Fixed
 

@@ -71,6 +71,15 @@ for kind in ("video","aac"):
         assert row["reference"]["sequence_sha256"]==hashes[kind]["source"]
         hashes[kind][k]=dict(count=len(check)//32,sha256=row["sequence_sha256"],offset=n//32)
 save(raw/"reopened.json",hashes)
+storage=read(root/"storage"/"summary.json")
+assert storage["air_run"]==sources["studio"]["run"] and storage["sha"]==sources["studio"]["sha"]
+assert storage["air_driver"]==sources["studio"]["driver"] and storage["minutes"]==count
+assert storage["video_sha256"]==hashes["video"]["source"] and storage["aac_sha256"]==hashes["aac"]["source"]
+assert storage["pcm"]["sha256"]==report["sha256"][0] and storage["pcm"]["matching"]==count*60
+edges=read(root/"storage"/"edges.json")
+assert len(edges)==2*(count-1)
+for name in ("summary","edges","minutes","pcm"):
+    shutil.copyfile(root/"storage"/(name+".json"),raw/("storage-"+name+".json"))
 periods=[]
 for i in range(count):
     take=seconds[60*i:60*(i+1)]
@@ -84,7 +93,7 @@ for i in range(count):
     png=images/shot
     assert png.stat().st_size==broadcast["history"][i]["received_png_bytes"]
     ack=[times[j]["ack_ms"] for j in obs if times[j]["ack_ms"] is not None]
-    periods.append(dict(i=i,screen="frames/"+shot,scene=broadcast["history"][i]["scene"],caption=broadcast["history"][i]["caption"],
+    periods.append(dict(i=i,prior=[dict(channel=t["channel"],offset_ms=t["offset_ms"],quiet_ms=t["longest_quiet_ms"]) for t in edges if t["second"]==i*60],screen="frames/"+shot,scene=broadcast["history"][i]["scene"],caption=broadcast["history"][i]["caption"],
         hz=cuts[i]["hz"],observed_hz=statistics.median(v["hz"] for v in stable),seconds=sum(int(x["identical"]) for x in take),
         start=round(times[obs[0]-1]["at"],3),end=times[obs[-1]]["at"],held=dif("hold"),sent=dif("frames"),
         repeated=round(100*dif("hold")/dif("frames"),3),ack=round(statistics.median(ack),2),quiet=dif("silence"),
@@ -155,7 +164,7 @@ totals=dict(held=sum(t["held"] for t in periods),sent=sum(t["sent"] for t in per
             preview=cues["video"]["nb_read_frames"],sha=report["source"],joined=report["matching_seconds"],
             ack=report["ack_ms"],gap=report["gap_count"],changes=len(cuts)-1)
 save(raw/"combined.json",totals)
-data=dict(segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
+data=dict(storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
 body=Path(__file__).with_name("book.html").read_text().replace("/*VERIFIED*/",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c"))
 (out/"index.html").write_text(body)
 print("evidence",totals,len(media),hashes,negative,flush=True)

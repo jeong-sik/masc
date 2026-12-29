@@ -100,6 +100,8 @@ input[type=range]{width:100%;margin:0;accent-color:var(--gold);min-height:34px;c
 label{font-size:.87rem;color:var(--soft)}
 .warning{color:var(--gold);font-size:.91rem;margin:14px 0 16px}
 #clip-summary{margin-top:12px}
+#receiver-note{margin-bottom:20px}
+#edge{color:var(--gold)}
 .block{border-radius:10px;background:var(--panel);padding:19px 21px}
 .log{border-collapse:collapse;width:100%;font-size:.91rem;line-height:1.42;text-align:left;margin:23px 0}
 th,td{padding:14px 16px;border-bottom:1px solid var(--line)}
@@ -195,7 +197,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     <dl class="dash">
       <div><dt>HLS 수신 시간</dt><dd id="length">—</dd><small id="cuts">편성 전환</small></div>
       <div><dt>디코딩한 영상</dt><dd id="pictures">—</dd><small id="continuity">표시 시각 간격</small></div>
-      <div><dt>두 음성이 일치한 시간</dt><dd id="aligned">—</dd><small>48 kHz · 16비트 스테레오</small></div>
+      <div><dt>TV·라디오 음성 일치</dt><dd id="aligned">—</dd><small>48 kHz · 16비트 스테레오</small></div>
       <div><dt>직전 입력 화면 반복</dt><dd id="held">—</dd><small id="held-sub">관측한 입력 기준</small></div>
     </dl>
     <div class="lanes">
@@ -220,6 +222,11 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       </div>
     </div>
     <p id="what" class="details"></p>
+    <div class="block" style="margin-top:20px">
+      <h3>보관한 MP4를 다시 열었습니다</h3>
+      <p id="stored" style="margin-top:6px"></p><p id="edge" class="details"></p>
+      <div class="links"><a href="data/storage-minutes.json">모든 MP4 대조</a><a href="data/storage-pcm.json">연속 디코딩</a><a href="data/storage-edges.json">전환 시각</a><a href="data/storage-summary.json">보관 검증 원본</a></div>
+    </div>
     <div class="links"><a href="data/minutes.json">분별 수치</a><a href="data/observed.json">송출 입력 기록</a>
       <a href="data/decoded.jsonl">1초별 PCM 해시</a><a href="data/files.json">MP4 원본 목록</a>
       <a href="first/index.html">이전 30분 시험 보기 ↗</a></div>
@@ -321,7 +328,8 @@ function caption(force) {
   }
   const cue=cues[i]
   put("words",cue.speaker+"　"+cue.text)
-  document.querySelector("#audio-art img").src="first/programme/"+cue.image
+  const artwork=document.querySelector("#audio-art img"), path="first/programme/"+cue.image
+  if(artwork.getAttribute("src")!==path) artwork.src=path
 }
 function play(media){
   media.play().catch(e=>{
@@ -386,6 +394,8 @@ const graph=el("plot"), seek=el("seek"), bars=[]
 let field="repeated", marked=-1
 seek.max=minutes.length
 put("axis-end",p.minutes+"분")
+const storage=d.storage
+put("stored","다른 러너가 저장 파일 "+fmt(storage.minutes)+"개를 내려받아 바이트 수와 해시를 확인했습니다. 각 파일의 축소 영상 "+fmt(storage.picture_frames)+"장과 AAC 패킷 "+fmt(storage.aac_packets)+"개가 실시간 수신 순서와 일치했습니다. 오디오는 이어서 디코딩해 "+fmt(storage.pcm.matching)+"초 모두 일치했고 마지막에 요청 시간을 넘은 "+fmt(storage.pcm.padding_bytes)+"바이트는 제외했습니다.")
 const w=960/p.minutes
 function draw(key){
   field=key
@@ -421,12 +431,14 @@ function updateMinute(i) {
   put("tally",(i+1)+" / "+minutes.length+"분")
   const focus=series[field].label+" "+fmt(r[field])+series[field].unit
   seek.setAttribute("aria-valuetext",(i+1)+"분째, "+focus)
-  el("screen").src=r.screen
+  if (el("screen").getAttribute("src")!==r.screen) el("screen").src=r.screen
   el("screen").alt=r.caption+" · "+r.scene+" · 수신기 화면"
   put("scene",r.caption+"　/　"+r.scene)
   put("minute-count",focus+"　·　음성 일치 "+r.seconds+" / 60초")
+  const when=(v)=>v===0?"경계와 일치":fmt(Math.abs(v))+" ms "+(v<0?"앞":"뒤")
+  put("edge",r.prior.length?"이 분의 새 신호를 검출한 시각은 왼쪽 "+when(r.prior[0].offset_ms)+", 오른쪽 "+when(r.prior[1].offset_ms)+"입니다. 경계 앞뒤 2초에서 −60 dBFS 이하로 이어진 최장 구간은 "+Math.max(...r.prior.map(k=>k.quiet_ms))+" ms였습니다. 10 ms 단위로 측정했습니다.":"첫 1분에는 비교할 이전 신호가 없습니다. 다음 분부터 경계 전후의 신호와 무음 기록을 볼 수 있습니다.")
   put("minute-detail","입력 "+fmt(r.sent)+"회 중 "+fmt(r.held)+"회 반복, 무음 대체 "+fmt(r.quiet)+"회, 색상 막대 "+fmt(r.bars)+"회. 표시 확인 "+r.ack+" ms, 기준음 "+fmt(r.observed_hz)+" Hz.")
-  put("what","입력 통계는 방송 시작 "+r.start+"초부터 "+r.end+"초까지의 누적값 차이입니다. 관측 주기 때문에 분 경계와 약간 다릅니다. 표시 확인은 송출 화면을 보낸 브라우저가 확인을 받기까지 걸린 시간의 중앙값입니다. 주파수는 각 분의 처음과 끝 1초를 제외한 58초의 중앙값입니다. 전송 중 동일 화면이 유지되는 경우와 수신 영상의 표시 시각 누락은 따로 집계합니다.")
+  put("what","입력 통계는 방송 시작 "+r.start+"초부터 "+r.end+"초까지의 누적값 차이입니다. 관측 주기 때문에 분 경계와 약간 다릅니다. 표시 확인은 서버가 화면을 받아 수신 브라우저의 표시 응답을 받기까지 걸린 시간의 중앙값입니다. 주파수는 각 분의 처음과 끝 1초를 제외한 58초의 중앙값입니다. 전송 중 동일 화면이 유지되는 경우와 수신 영상의 표시 시각 누락은 따로 집계합니다.")
 }
 bindGroup("field",draw)
 el("previous").onclick=()=>updateMinute(marked-1)
@@ -490,14 +502,15 @@ function compare(key){
   }
   for(const [id,kind] of [["prior","input"],["after","updated"]]){
     const label=facts[key](d.samples[kind],kind==="input")
-    el(id).src="frames/"+kind+"-"+key+".png"
+    const file="frames/"+kind+"-"+key+".png"
+    if(el(id).getAttribute("src")!==file)el(id).src=file
     el(id).alt=(kind==="input"?"변경 전":"변경 후")+" · "+label
     put(id+"-caption",label)
   }
 }
 bindGroup("case",compare)
 compare("changed-grant")
-const names={studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+const names={storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

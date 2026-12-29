@@ -1236,7 +1236,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
-          sudo timeout 260 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip
+          sudo timeout 260 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip pulseaudio
           out="$RUNNER_TEMP/proof"
           ffmpeg -version > "$out/environment.txt"
           python3 -u -B driver/scripts/ci/radio_endurance/book.py "$RUNNER_TEMP/data" "$out/masc-radio" 2>&1 | tee "$out/package.log"
@@ -1250,6 +1250,8 @@ jobs:
           { node --version; python3 --version; pnpm exec playwright --version; } >> "$RUNNER_TEMP/proof/environment.txt"
           cd ..
           out="$RUNNER_TEMP/proof"
+          pulseaudio --start --exit-idle-time=-1
+          pactl list short sinks >> "$out/environment.txt"
           node driver/scripts/ci/radio_endurance/book.cjs "$out/masc-radio" "$out"
           cd "$out"
           zip -qr -1 masc-radio.zip masc-radio

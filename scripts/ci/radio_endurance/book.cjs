@@ -46,6 +46,8 @@ async function exercise(browser,name,width,height) {
     return links.length
   }
   try {
+    await pg.addInitScript(()=>{window.playbackFaults=[];document.addEventListener("error",e=>{
+      if(e.target instanceof HTMLMediaElement)window.playbackFaults.push([e.target.id,e.target.error?.message])},true)})
     await pg.goto(url)
     await pg.waitForFunction(()=>document.getElementById("feature").videoWidth && document.getElementById("listen").duration>46 && document.getElementById("test").videoWidth)
     await pg.evaluate(()=>document.fonts.ready.then(()=>null))
@@ -115,6 +117,11 @@ async function exercise(browser,name,width,height) {
       for(const r of segments) {
         bar.value=r.i+1
         bar.dispatchEvent(new Event("input",{bubbles:true}))
+        const until=performance.now()+5000
+        do {
+          await new Promise(resolve=>requestAnimationFrame(resolve))
+          if(performance.now()>until)throw Error(JSON.stringify({expected:r.screen,source:pic.currentSrc,complete:pic.complete}))
+        } while (!pic.complete || pic.currentSrc!==pic.src || !pic.naturalWidth)
         await pic.decode()
         result.push([bar.valueAsNumber,pic.getAttribute("src"),pic.naturalWidth,pic.naturalHeight,
           document.getElementById("next").disabled,document.getElementById("previous").disabled,
@@ -154,6 +161,7 @@ async function exercise(browser,name,width,height) {
     await shot("relay","#outputs")
     for(const k of ["late","conflict","timeout","recovered","changed-grant"]){
       await pg.click('[data-case="'+k+'"]')
+      await pg.waitForFunction(()=>[...document.querySelectorAll("#checks img")].every(img=>img.complete&&img.naturalWidth&&img.currentSrc===img.src))
       const files=await pg.locator("#checks img").evaluateAll(nodes=>Promise.all(nodes.map(async v=>{
         await v.decode()
         return [v.getAttribute("src"),v.naturalWidth,v.naturalHeight]
@@ -166,6 +174,10 @@ async function exercise(browser,name,width,height) {
     await pg.click("summary")
     await bounds()
     log.openedLinks=await valid()
+    log.mediaErrors=await pg.evaluate(()=>[...document.querySelectorAll("video,audio")].filter(v=>v.error).map(v=>[v.id,v.error.message]))
+    assert.deepEqual(log.mediaErrors,[])
+    log.playbackFaults=await pg.evaluate(()=>window.playbackFaults)
+    assert.deepEqual(log.playbackFaults,[])
     await pg.click("#compare")
     await pg.waitForFunction(()=>document.querySelector("video")?.videoWidth>0 && document.querySelector("audio")?.duration>0)
     log.nested=await pg.evaluate(()=>[location.href,document.querySelector("video").videoWidth,document.querySelector("audio").duration])

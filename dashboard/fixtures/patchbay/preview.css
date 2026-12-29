@@ -132,18 +132,30 @@ button[aria-pressed="true"] { border-color: var(--theme-accent); box-shadow: ins
 .jack:enabled:hover { background-color: var(--bg-3); }
 .jack[aria-pressed="true"] { color: var(--fg-1); }
 .wiring .pb-cable-hit { touch-action: manipulation; stroke-linecap: butt; }
+/* Show keyboard focus on the painted wire. Keep the invisible hit stroke
+   the same size when switching between the keyboard and a pointer. */
+.wiring .pb-cable-hit:focus-visible { stroke: transparent; stroke-width: 14px; }
+.wiring [data-cable-id]:has(.pb-cable-hit:focus-visible) .pb-cable-glow {
+  stroke: var(--focus);
+  opacity: 1;
+}
 .wiring select { scroll-margin-block: 4rem; }
 .wiring select:focus { outline: 3px solid var(--focus); outline-offset: 3px; }
-/* Only this exercise has a single cord. Its ends stop at the sockets,
-   which stay above the SVG and pass taps to their own jack buttons. */
 @media (any-pointer: coarse), (max-width: 620px) {
-  .wiring .pb-cable-hit { stroke-width: 44px; }
+  .wiring .chassis .pb-cable-hit { stroke-width: 44px; }
 }
-.source { justify-self: center; min-width: 42%; padding-block-end: 6px; }
+.source { position: relative; justify-self: center; min-width: 42%; padding-block-end: 6px; }
+/* Route taps on the whole button face to the output, even beside its
+   socket. The transparent layer sits between the SVG and the socket. */
+.source::after { content: ''; position: absolute; inset: 0; z-index: 3; }
 .targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
 .targets button { padding-block-start: 6px; }
 .targets .pb-sock[data-flashing="true"] { outline: 3px solid var(--ok); outline-offset: 2px; }
 
+.presets { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-block-end: var(--sp-3); }
+.presets button[aria-pressed="true"] { background: var(--look-active, var(--bg-3)); }
+.presets p { flex: 1 1 20rem; font-size: var(--fs-14); }
+.presets p:empty { display: none; }
 .compare { margin-block-end: var(--sp-4); }
 .compare label { display: grid; gap: 4px; font-size: var(--fs-14); }
 .compare select { min-width: 0; }
@@ -165,7 +177,18 @@ dialog {
   color: var(--fg-1);
 }
 dialog::backdrop { background: rgb(0 0 0 / 80%); }
-dialog .row { justify-content: space-between; position: sticky; top: 0; padding: 8px 12px; background: var(--bg-1); }
+.viewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  position: sticky;
+  top: 0;
+  left: 0;
+  padding: 8px;
+  background: var(--bg-1);
+}
+.viewer button { padding-inline: 8px; }
 dialog img { display: block; }
 
 @container (max-width: 660px) {
@@ -200,9 +223,12 @@ dialog img { display: block; }
   nav:has(a:nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; }
   .pictures[data-mode="pair"], .pictures[data-mode="desktop"] { grid-template-columns: minmax(0, 1fr); }
   .pictures[data-mode="pair"] figure:last-child { order: -1; }
+  .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .presets button { padding-inline: 2px; font-size: var(--fs-13); }
+  .presets p { grid-column: 1 / -1; }
   .compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .compare button { grid-column: 1 / -1; }
-  dialog .row { width: min(90vw, 100%); left: 0; }
+  .compare label:nth-child(3) { grid-column: 1 / -1; grid-template-columns: auto 1fr; align-items: center; gap: var(--sp-3); }
+  .viewer { width: min(94vw, 100%); font-size: var(--fs-13); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

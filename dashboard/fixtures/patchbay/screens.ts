@@ -4,7 +4,15 @@ import { PICTURE_THEMES, THEMES } from '../../src/lib/appearance-names'
 // writer and the controls. Each pair is from the same browser run.
 export const scenes: readonly { name: string; shots: readonly { id: string; label: string }[] }[] = [
   { name: '그림 테마', shots: PICTURE_THEMES.map(id => ({ id: 'rack-' + id, label: THEMES[id].name.ko })) },
+  { name: '랙 배치', shots: [
+    { id: 'rack-shelves', label: '상하 배선' },
+    { id: 'rack-connected', label: '좌우 배선' },
+    { id: 'rack-office', label: '다섯 갈래 배선' },
+  ] },
   { name: '신호 추적', shots: [
+    { id: 'run-order', label: '실행 순서' },
+    { id: 'run-trace', label: '승인 기록' },
+    { id: 'run-continuation', label: '후속 실행' },
     { id: 'rack-jacks', label: '잭 구분' },
     { id: 'rack-stages', label: '신호 단' },
     { id: 'rack-diagram', label: '흐름 그림' },

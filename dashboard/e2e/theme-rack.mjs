@@ -154,6 +154,12 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   assert.equal(lines, 1, 'The sender crowded out a short receiver')
   await page.locator('.pb-deck-head').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await capture(page, size + '-rack-names')
+  // Use the same saved patch and theme for both layouts. On a narrow screen
+  // the summary at the top fills the viewport before the wires begin.
+  const shelf = page.getByTestId('patchbay-chassis')
+  await shelf.getByTestId('patchbay-cable-hold').waitFor({ state: 'attached' })
+  await shelf.locator('[data-pb-corridor]').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-rack-shelves')
   // Saved patches open in view mode. Only editable jacks accept Shift+click.
   const mode = page.getByTestId('pb-mode-toggle')
   assert.equal(await mode.getAttribute('data-mode'), 'view')

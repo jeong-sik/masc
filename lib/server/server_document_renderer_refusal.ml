@@ -1,0 +1,47 @@
+let refused reason =
+  let public, message =
+    match reason with
+    | Document_renderer.Corrupt _ ->
+      let message = "document conversion failed" in
+      Document_renderer.Corrupt { evidence = message }, message
+    | Document_renderer.Empty_document ->
+      reason, "document produced no exportable content"
+    | Document_renderer.Output_too_large { bytes } ->
+      reason, Printf.sprintf "document renderer output exceeded limit (%d bytes)" bytes
+  in
+  Server_refusal.make
+    ~fields:[ "refusal", Document_renderer.refusal_to_json public ]
+    Server_refusal.Code.(Draft Document_refused) message
+
+let unavailable reason =
+  let open Document_renderer in
+  let public, message =
+    match reason with
+    | Image_missing ->
+      reason, "document renderer image is not installed; run `masc document-renderer-setup`"
+    | Engine_unreachable (Lane_addon_lifecycle.Unreachable _) ->
+      let message = "container engine unreachable" in
+      Engine_unreachable (Lane_addon_lifecycle.Unreachable message), message
+    | Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable _) ->
+      let message = "container engine identity unreadable" in
+      Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable message), message
+    | Spawn_failed _ ->
+      let message = "document renderer could not start" in
+      Spawn_failed message, message
+    | Timed_out -> reason, "document renderer timed out while processing document"
+    | Output_invalid _ ->
+      let message = "document renderer produced invalid output" in
+      Output_invalid message, message
+    | Cancelled -> reason, "document renderer request was cancelled"
+  in
+  let code, recovery =
+    match public with
+    | Image_missing ->
+      ( Server_refusal.Code.Image_missing
+      , [ "setup_command", `String "masc document-renderer-setup" ] )
+    | Engine_unreachable _ | Spawn_failed _ | Timed_out | Output_invalid _ | Cancelled ->
+      Server_refusal.Code.Renderer_unavailable, []
+  in
+  Server_refusal.make
+    ~fields:(("unavailable", unavailable_to_json public) :: recovery)
+    (Server_refusal.Code.Draft code) message

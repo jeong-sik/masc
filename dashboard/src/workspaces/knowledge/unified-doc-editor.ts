@@ -435,6 +435,7 @@ const DRAFT_EXPORT_MENU_META: Readonly<Record<DraftExportFormat, { readonly labe
   pdf: { label: 'PDF', description: 'DOCX → PDF 변환' },
   xlsx: { label: 'XLSX', description: '표 블록 → 시트' },
   hwpx: { label: 'HWPX', description: '한글 문서 (rhwp)' },
+  hwp: { label: 'HWP', description: '이전 형식의 한글 문서 (rhwp)' },
 }
 
 type ExportNoticeState =
@@ -526,7 +527,7 @@ export function ArtifactDraftEditor({
     | { readonly kind: 'error'; readonly message: string }
   >(null)
 
-  // Export state (DOCX / PPTX / PDF / XLSX / HWPX)
+  // Export state (DOCX / PPTX / PDF / XLSX / HWPX / HWP)
   const [exportingFormat, setExportingFormat] = useState<DraftExportFormat | null>(null)
   const [exportNotice, setExportNotice] = useState<ExportNoticeState>(null)
   const [downloadingExportId, setDownloadingExportId] = useState<string | null>(null)

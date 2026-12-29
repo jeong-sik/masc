@@ -498,12 +498,14 @@ type operation =
   | Page of int
   | Pdf of Document_format.t
   | Export of Export_format.t
+  | Export_page of Page_export_format.t
 
 let worker_command = function
   | Render fmt -> [ "render"; format_token fmt ]
   | Page n -> [ "page"; string_of_int n ]
   | Pdf fmt -> [ "pdf"; format_token fmt ]
   | Export fmt -> [ "export"; Export_format.to_string fmt ]
+  | Export_page fmt -> [ "export-page"; Page_export_format.to_string fmt ]
 ;;
 
 let container_resources runtime =
@@ -850,10 +852,31 @@ let validate_pdf_tar archive =
 
 let document_format_equal a b = String.equal (format_token a) (format_token b)
 
-let validate_export_tar ~format archive =
-  let expected_name = Export_format.output_filename format in
-  let expected_token = Export_format.to_string format in
-  let expected_doc_fmt = Export_format.to_document_format format in
+let verify_document_bytes ~name ~expected bytes =
+  match Media_format.detect bytes with
+  | Media_format.Document detected when document_format_equal detected expected -> Ok ()
+  | Media_format.Document detected ->
+    Error
+      (Output_invalid
+         (Printf.sprintf
+            "%s detected as %s, expected %s"
+            name
+            (format_token detected)
+            (format_token expected)))
+  | Media_format.Encrypted _ -> Error (Output_invalid (name ^ " is encrypted"))
+  | Media_format.Unknown _ ->
+    Error
+      (Output_invalid
+         (Printf.sprintf "%s failed %s format verification" name (format_token expected)))
+;;
+
+let verify_text_bytes ~name bytes =
+  if is_valid_utf8 bytes
+  then Ok ()
+  else Error (Output_invalid (name ^ " is not valid UTF-8"))
+;;
+
+let validate_exported_tar ~expected_name ~expected_token ~verify archive =
   let allowed name =
     String.equal name "manifest.json" || String.equal name expected_name
   in
@@ -917,24 +940,27 @@ let validate_export_tar ~format archive =
     in
     if String.length bytes = 0
     then Error (Output_invalid (expected_name ^ " is empty"))
-    else (
-      match Media_format.detect bytes with
-      | Media_format.Document detected when document_format_equal detected expected_doc_fmt ->
-        Ok (bytes, Agent_core_sha256.digest_string bytes)
-      | Media_format.Document detected ->
-        Error
-          (Output_invalid
-             (Printf.sprintf
-                "%s detected as %s, expected %s"
-                expected_name
-                (format_token detected)
-                expected_token))
-      | Media_format.Encrypted _ ->
-        Error (Output_invalid (expected_name ^ " is encrypted"))
-      | Media_format.Unknown _ ->
-        Error
-          (Output_invalid
-             (Printf.sprintf "%s failed %s format verification" expected_name expected_token)))
+    else
+      let* () = verify ~name:expected_name bytes in
+      Ok (bytes, Agent_core_sha256.digest_string bytes)
+;;
+
+let validate_export_tar ~format =
+  validate_exported_tar
+    ~expected_name:(Export_format.output_filename format)
+    ~expected_token:(Export_format.to_string format)
+    ~verify:(verify_document_bytes ~expected:(Export_format.to_document_format format))
+;;
+
+let validate_page_export_tar ~format =
+  validate_exported_tar
+    ~expected_name:(Page_export_format.output_filename format)
+    ~expected_token:(Page_export_format.to_string format)
+    ~verify:
+      (match format with
+       | Page_export_format.Html | Page_export_format.Markdown -> verify_text_bytes
+       | Page_export_format.Document format ->
+         verify_document_bytes ~expected:(Export_format.to_document_format format))
 ;;
 
 (* --- Container execution runner ------------------------------------------ *)
@@ -1851,24 +1877,34 @@ type export_error =
   | Export_refused of refusal
   | Export_unavailable of unavailable
 
-let export_document
-      ?(runner = default_docker_runner ())
-      ~base_path
-      ~format
-      ~input_tar
-      ()
-  =
+let run_export ~runner ~base_path ~op ~validate ~input_tar =
   match runner.resolve_renderer () with
   | Error reason -> Error (Export_unavailable reason)
   | Ok renderer ->
     with_serial_turn (fun () ->
-      match
-        runner.run ~renderer ~base_path ~op:(Export format) ~stdin:input_tar
-      with
+      match runner.run ~renderer ~base_path ~op ~stdin:input_tar with
       | Reply_unavailable reason -> Error (Export_unavailable reason)
       | Reply_refused reason -> Error (Export_refused reason)
       | Reply_tar { stdout; stderr = _ } ->
-        (match validate_export_tar ~format stdout with
+        (match validate stdout with
          | Error reason -> Error (Export_unavailable reason)
          | Ok (bytes, sha) -> Ok (bytes, sha, renderer)))
+;;
+
+let export_document ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
+  run_export
+    ~runner
+    ~base_path
+    ~op:(Export format)
+    ~validate:(validate_export_tar ~format)
+    ~input_tar
+;;
+
+let export_page ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
+  run_export
+    ~runner
+    ~base_path
+    ~op:(Export_page format)
+    ~validate:(validate_page_export_tar ~format)
+    ~input_tar
 ;;

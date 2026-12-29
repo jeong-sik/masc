@@ -250,7 +250,8 @@ let test_office_cache_pages_and_gc () =
                 | Document_format.Pptx )
             | Document_renderer.Page _
             | Document_renderer.Pdf _
-            | Document_renderer.Export _ ->
+            | Document_renderer.Export _
+            | Document_renderer.Export_page _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -441,7 +442,8 @@ let test_hwp_prerendered_and_on_demand_pdf () =
                 | Document_format.Ppt
                 | Document_format.Pptx )
             | Document_renderer.Page _
-            | Document_renderer.Export _ ->
+            | Document_renderer.Export _
+            | Document_renderer.Export_page _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -481,7 +483,10 @@ let find_input path =
 ;;
 
 let test_image_inputs_preserve_bytes_and_digest () =
-  let paths = [ "Dockerfile"; "hwpx_inline.py"; "worker.py" ] in
+  let paths =
+    [ "Dockerfile"; "hwpx_inline.py"; "page_blocks.py"; "page_browser.py"; "page_export.py"
+    ; "worker.py" ]
+  in
   let embedded =
     List.map
       (fun (file : Document_renderer_image.file) -> file.path)
@@ -736,12 +741,29 @@ let test_hwpx_bytes =
     ]
 ;;
 
+(* Written by the rhwp that the image installs, from one line of text. *)
+let test_hwp_bytes =
+  In_channel.with_open_bin "fixtures/document_renderer/rhwp.hwp" In_channel.input_all
+;;
+
 let sample_bytes_for_export = function
   | Export_format.Docx -> test_docx_bytes
   | Export_format.Pptx -> test_pptx_bytes
   | Export_format.Pdf -> test_pdf_bytes
   | Export_format.Xlsx -> test_xlsx_bytes
   | Export_format.Hwpx -> test_hwpx_bytes
+  | Export_format.Hwp -> test_hwp_bytes
+;;
+
+let export_tar ~token ~name bytes =
+  let manifest =
+    Printf.sprintf
+      {|{"format":"%s","filename":"%s","bytes":%d}|}
+      token
+      name
+      (String.length bytes)
+  in
+  Result.get_ok (Document_renderer_tar.create_tar [ "manifest.json", manifest; name, bytes ])
 ;;
 
 let test_export_format_tar_and_validation () =
@@ -773,7 +795,7 @@ let test_export_format_tar_and_validation () =
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "must reject duplicate export tar entries");
-  (* validate_export_tar verifies all 5 formats with real Media_format.detect. *)
+  (* validate_export_tar verifies every format with real Media_format.detect. *)
   List.iter
     (fun fmt ->
        let out_name = Export_format.output_filename fmt in
@@ -844,7 +866,9 @@ let test_export_format_tar_and_validation () =
                 ( Export_format.Docx
                 | Export_format.Pptx
                 | Export_format.Pdf
-                | Export_format.Xlsx ) ->
+                | Export_format.Xlsx
+                | Export_format.Hwp )
+            | Document_renderer.Export_page _ ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -867,6 +891,44 @@ let test_export_format_tar_and_validation () =
         [ "export"; "hwpx" ]
         (Document_renderer.worker_command (Option.get !seen_op))
     | Error _ -> Alcotest.fail "export_document hwpx should succeed")
+;;
+
+let test_page_export_formats () =
+  let bytes_for = function
+    | Page_export_format.Html -> "<p>한글</p>"
+    | Page_export_format.Markdown -> "# 한글"
+    | Page_export_format.Document format -> sample_bytes_for_export format
+  in
+  let validate ~format bytes =
+    export_tar
+      ~token:(Page_export_format.to_string format)
+      ~name:(Page_export_format.output_filename format)
+      bytes
+    |> Document_renderer.validate_page_export_tar ~format
+    |> Result.map fst
+  in
+  let refused result =
+    match result with
+    | Error (Document_renderer.Output_invalid _) -> true
+    | Error
+        ( Document_renderer.Engine_unreachable _
+        | Document_renderer.Image_missing
+        | Document_renderer.Spawn_failed _
+        | Document_renderer.Timed_out
+        | Document_renderer.Cancelled )
+    | Ok _ -> false
+  in
+  List.iter
+    (fun format ->
+       let token = Page_export_format.to_string format in
+       Alcotest.(check bool) ("token of " ^ token) true
+         (Page_export_format.of_string token = Some format);
+       let bytes = bytes_for format in
+       Alcotest.(check bool) (token ^ " accepted") true (validate ~format bytes = Ok bytes);
+       (* No format is UTF-8 text and a document at once. *)
+       Alcotest.(check bool) (token ^ " refuses bytes of another kind") true
+         (refused (validate ~format "\255\254")))
+    Page_export_format.all
 ;;
 
 let () =
@@ -898,6 +960,7 @@ let () =
             "export formats, nested media tar, Media_format validation and runner"
             `Quick
             test_export_format_tar_and_validation
+        ; Alcotest.test_case "page exports are checked by format" `Quick test_page_export_formats
         ] )
     ]
 ;;

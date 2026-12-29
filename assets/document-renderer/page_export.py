@@ -1,0 +1,200 @@
+"""Prepare a published page for paper and for editable documents.
+
+Paper shows the page as the browser draws it. The other formats read its
+content, so whatever only the browser can draw becomes a picture first.
+"""
+
+import base64
+import json
+import os
+import re
+import time
+
+import page_browser
+
+PICTURES_POLL_SECONDS = 0.05
+# A stored picture in one of these is used as it is; Word and Hangul take both.
+KEPT_PICTURES = (".png", ".jpg")
+# The server finds the same addresses with Media_ref_scan: one starts after a
+# space or an opening mark, so an address on another site is not one of them.
+PICTURE_ADDRESS = re.compile(
+    r"(?<![^(<\"'=\s])(?:" + "|".join(map(re.escape, page_browser.PICTURE_PATHS)) + ")"
+    r"([0-9a-f]{64})(?!\w)(?:[?#][^\s\"'()<>]*)?"
+)
+
+# Paper cannot be clicked, so nothing on it may stay folded.
+UNFOLD = """(() => {
+  if (document.URL !== %s) throw new Error('the page moved to another address')
+  for (const folded of document.querySelectorAll('details')) folded.open = true
+  for (const picture of document.images) picture.loading = 'eager'
+})()"""
+
+PICTURES_READY = "[...document.images].every((picture) => picture.complete)"
+
+# A reader of the text cannot see that CSS put two pieces on their own lines.
+SEPARATE_LINES = """(() => {
+  const phrasing = 'a,abbr,b,bdi,cite,code,data,dfn,em,i,kbd,label,mark,q,s,samp,'
+    + 'small,span,strong,sub,sup,time,u,var'
+  const joins = (node) => node !== null
+    && (node.nodeType === Node.TEXT_NODE ? node.data.trim() !== '' : node.nodeType === Node.ELEMENT_NODE
+      && node.matches(phrasing))
+  const beside = (node, step) => {
+    let next = node[step]
+    while (next !== null && next.nodeType !== Node.ELEMENT_NODE && !joins(next)) next = next[step]
+    return next
+  }
+  const apart = [...document.body.querySelectorAll(phrasing)].filter((element) => {
+    const display = getComputedStyle(element).display
+    return element.closest('svg, pre') === null
+      && !/^(inline|none|contents|ruby)/.test(display)
+  })
+  for (const element of apart) {
+    if (joins(beside(element, 'previousSibling'))) element.before(document.createElement('br'))
+    if (joins(beside(element, 'nextSibling'))) element.after(document.createElement('br'))
+  }
+})()"""
+
+# Mark each drawing with its number and bring it into view, then measure all.
+FIND_DRAWINGS = """((kept) => {
+  const drawings = []
+  for (const element of document.body.querySelectorAll('svg, img')) {
+    if (element.parentElement.closest('svg') !== null) continue
+    if (element.localName === 'img') {
+      if (element.naturalWidth === 0) {
+        element.replaceWith(element.alt)
+        continue
+      }
+      const address = new URL(element.src)
+      const file = kept[address.origin + address.pathname]
+      if (file !== undefined) {
+        const width = Math.round(element.getBoundingClientRect().width)
+        if (width > 0) element.setAttribute('width', String(width))
+        element.removeAttribute('height')
+        element.removeAttribute('srcset')
+        element.setAttribute('src', file)
+        continue
+      }
+    } else if (element.closest('[aria-hidden="true"]') !== null
+      || getComputedStyle(element).display === 'none') {
+      element.remove()
+      continue
+    }
+    for (let hidden = element.parentElement; hidden !== null; hidden = hidden.parentElement) {
+      if (getComputedStyle(hidden).display === 'none') hidden.style.setProperty('display', 'block', 'important')
+    }
+    drawings.push(element)
+  }
+  return drawings.map((element, number) => {
+    element.setAttribute('data-masc-drawing', String(number))
+    const box = element.getBoundingClientRect()
+    return [box.x + scrollX, box.y + scrollY, box.width, box.height]
+  })
+})(%s)"""
+
+PLACE_DRAWINGS = """((files) => {
+  files.forEach((file, number) => {
+    const drawing = document.querySelector(`[data-masc-drawing="${number}"]`)
+    if (file === null) return drawing.remove()
+    const picture = document.createElement('img')
+    const title = drawing.localName === 'svg' ? drawing.querySelector(':scope > title') : null
+    picture.alt = drawing.getAttribute('alt') ?? drawing.getAttribute('aria-label') ?? title?.textContent.trim() ?? ''
+    picture.width = Math.round(drawing.getBoundingClientRect().width)
+    picture.setAttribute('src', file)
+    drawing.replaceWith(picture)
+  })
+  // pandoc would hand on a style sheet inside the body as if it were content.
+  for (const unread of document.querySelectorAll('style, script')) unread.remove()
+  // The page's own first heading already says what its title says.
+  if (document.querySelector('h1') !== null) document.querySelector('title')?.remove()
+  return '<!DOCTYPE html>' + document.documentElement.outerHTML
+})(%s)"""
+
+
+def stored_pictures(files: dict[str, str]) -> dict[str, str]:
+    """The pictures that came with the page, by the digest its addresses use."""
+    found: dict[str, str] = {}
+    for name, path in files.items():
+        folder, _, picture = name.partition("/")
+        if folder == "media":
+            digest, extension = os.path.splitext(picture)
+            if extension not in page_browser.PICTURE_TYPES:
+                raise ValueError(f"unexpected picture type in export tar: {name}")
+            found[digest] = path
+    return found
+
+
+def data_uri(path: str) -> str:
+    with open(path, "rb") as picture:
+        data = base64.b64encode(picture.read()).decode("ascii")
+    return f"data:{page_browser.PICTURE_TYPES[os.path.splitext(path)[1]]};base64,{data}"
+
+
+def page_with_pictures(files: dict[str, str]) -> str:
+    """The page as it was written, holding its stored pictures."""
+    pictures = stored_pictures(files)
+
+    def inside(address: re.Match[str]) -> str:
+        path = pictures.get(address[1])
+        return address[0] if path is None else data_uri(path)
+
+    # newline="" keeps the page's own line ends.
+    with open(files["page.html"], encoding="utf-8", newline="") as page:
+        return PICTURE_ADDRESS.sub(inside, page.read())
+
+
+def settle(browser: page_browser.PageBrowser) -> None:
+    browser.run(UNFOLD % json.dumps(page_browser.PAGE_URL))
+    while browser.run(PICTURES_READY) is not True:
+        time.sleep(PICTURES_POLL_SECONDS)
+
+
+def open_page(files: dict[str, str], workdir: str) -> page_browser.PageBrowser:
+    with open(files["page.html"], "rb") as page:
+        return page_browser.PageBrowser(
+            page.read(), stored_pictures(files), os.path.join(workdir, "browser")
+        )
+
+
+def print_page(files: dict[str, str], workdir: str) -> bytes:
+    with open_page(files, workdir) as browser:
+        settle(browser)
+        return browser.pdf()
+
+
+def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, str]]:
+    """The page with every drawing as a file, and those files by their address."""
+    pictures = stored_pictures(files)
+    kept: dict[str, str] = {}
+    placed: dict[str, str] = {}
+    for digest, path in pictures.items():
+        name = "media/" + os.path.basename(path)
+        if path.endswith(KEPT_PICTURES):
+            placed[name] = path
+            for prefix in page_browser.PICTURE_PATHS:
+                kept[page_browser.ORIGIN + prefix + digest] = name
+    with open_page(files, workdir) as browser:
+        settle(browser)
+        browser.run(SEPARATE_LINES)
+        boxes = browser.run(FIND_DRAWINGS % json.dumps(kept))
+        if not isinstance(boxes, list):
+            raise page_browser.PageError("the page's drawings could not be measured")
+        os.makedirs(os.path.join(workdir, "media"), exist_ok=True)
+        drawn: list[str | None] = []
+        for number, (x, y, width, height) in enumerate(boxes):
+            # A drawing without a size is a store of symbols for the others.
+            if width == 0 or height == 0:
+                drawn.append(None)
+                continue
+            name = f"media/drawing-{number}.png"
+            path = os.path.join(workdir, name)
+            with open(path, "wb") as picture:
+                picture.write(browser.picture_of(x, y, width, height))
+            placed[name] = path
+            drawn.append(name)
+        page = browser.run(PLACE_DRAWINGS % json.dumps(drawn))
+    if not isinstance(page, str):
+        raise page_browser.PageError("the page could not be read back")
+    readable = os.path.join(workdir, "readable.html")
+    with open(readable, "w", encoding="utf-8") as out:
+        out.write(page)
+    return readable, placed

@@ -1,0 +1,360 @@
+"""Turn pandoc's reading of a page into HWPX blocks and spreadsheet rows.
+
+pandoc has already parsed the HTML; this walks its document tree (JSON AST).
+An element this does not know is an error, never a silent gap in the document.
+"""
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
+import re
+
+UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
+NESTED_LIST_INDENT = "  "
+
+
+@dataclass(frozen=True, slots=True)
+class Face:
+    bold: bool = False
+    italic: bool = False
+    link: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Text:
+    text: str
+    face: Face
+
+
+@dataclass(frozen=True, slots=True)
+class Picture:
+    path: str
+    width: int | None  # CSS pixels, as the page showed it
+
+
+Piece = Text | Picture
+
+
+class Reader:
+    """Read inline content, keeping the addresses that HWPX can follow."""
+
+    def __init__(self, can_follow: Callable[[str], bool]) -> None:
+        self.can_follow = can_follow
+        self.links: list[str] = []
+
+    def inlines(self, items: list[dict[str, object]], face: Face = Face()) -> Iterator[Piece]:
+        for item in items:
+            match item:
+                case {"t": "Str", "c": str(text)}:
+                    if clean := UNPRINTABLE.sub("", text):
+                        yield Text(clean, face)
+                case {"t": "Space" | "SoftBreak"}:
+                    yield Text(" ", face)
+                case {"t": "LineBreak"}:
+                    yield Text("\n", face)
+                case {"t": "Strong", "c": list(inner)}:
+                    yield from self.inlines(inner, replace(face, bold=True))
+                case {"t": "Emph", "c": list(inner)}:
+                    yield from self.inlines(inner, replace(face, italic=True))
+                case {"t": "Underline" | "Strikeout" | "Superscript" | "Subscript" | "SmallCaps", "c": list(inner)}:
+                    yield from self.inlines(inner, face)
+                case {"t": "Quoted", "c": [{"t": str(kind)}, list(inner)]}:
+                    opening, closing = ("‘", "’") if kind == "SingleQuote" else ("“", "”")
+                    yield Text(opening, face)
+                    yield from self.inlines(inner, face)
+                    yield Text(closing, face)
+                case {"t": "Span" | "Cite", "c": [_, list(inner)]}:
+                    yield from self.inlines(inner, face)
+                case {"t": "Code" | "Math", "c": [_, str(text)]}:
+                    if clean := UNPRINTABLE.sub("", text):
+                        yield Text(clean, face)
+                case {"t": "Link", "c": [_, list(inner), [str(url), _]]}:
+                    if face.link is None and self.can_follow(url):
+                        self.links.append(url)
+                        yield from self.inlines(inner, replace(face, link=len(self.links) - 1))
+                    else:
+                        yield from self.inlines(inner, face)
+                case {"t": "Image", "c": [[_, _, list(attributes)], _, [str(path), _]]}:
+                    width = dict(attributes).get("width", "")
+                    yield Picture(path, int(width) if width.isdecimal() and int(width) > 0 else None)
+                case {"t": "Note", "c": list(blocks)}:
+                    yield Text(" (", face)
+                    yield from self.blocks(blocks, face)
+                    yield Text(")", face)
+                case _:
+                    raise ValueError(f"unknown inline element {item.get('t')}")
+
+    def blocks(self, blocks: list[dict[str, object]], face: Face = Face()) -> Iterator[Piece]:
+        """Everything in [blocks] as one run of lines, for a place that holds only text."""
+        for index, block in enumerate(blocks):
+            if index:
+                yield Text("\n", face)
+            match block:
+                case {"t": "Plain" | "Para", "c": list(inner)}:
+                    yield from self.inlines(inner, face)
+                case {"t": "Header", "c": [_, _, list(inner)]}:
+                    yield from self.inlines(inner, replace(face, bold=True))
+                case {"t": "LineBlock", "c": list(lines)}:
+                    for number, line in enumerate(lines):
+                        if number:
+                            yield Text("\n", face)
+                        yield from self.inlines(line, face)
+                case {"t": "CodeBlock", "c": [_, str(text)]}:
+                    if clean := UNPRINTABLE.sub("", text.rstrip("\n")):
+                        yield Text(clean, face)
+                case {"t": "BlockQuote", "c": list(inner)} | {"t": "Div", "c": [_, list(inner)]}:
+                    yield from self.blocks(inner, face)
+                case {"t": "BulletList" | "OrderedList" | "DefinitionList"}:
+                    for number, (marker, inner) in enumerate(list_items(block)):
+                        if number:
+                            yield Text("\n", face)
+                        yield Text(marker, face)
+                        yield from self.blocks(inner, face)
+                case {"t": "Figure", "c": [_, [_, list(caption)], list(inner)]}:
+                    yield from self.blocks([*inner, *caption], face)
+                case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
+                    if caption:
+                        yield from self.blocks(caption, face)
+                        yield Text("\n", face)
+                    for number, row in enumerate(table_rows(block)):
+                        if number:
+                            yield Text("\n", face)
+                        for column, cell in enumerate(row):
+                            if column:
+                                yield Text("\t", face)
+                            yield from self.blocks(cell, face)
+                case {"t": "HorizontalRule"}:
+                    pass
+                case _:
+                    raise ValueError(f"unknown block element {block.get('t')}")
+
+
+def list_items(block: dict[str, object]) -> Iterator[tuple[str, list[dict[str, object]]]]:
+    match block:
+        case {"t": "BulletList", "c": list(items)}:
+            for item in items:
+                yield "- ", item
+        case {"t": "OrderedList", "c": [[int(start), *_], list(items)]}:
+            for number, item in enumerate(items, start=start):
+                yield f"{number}. ", item
+        case {"t": "DefinitionList", "c": list(items)}:
+            for term, definitions in items:
+                yield "", [{"t": "Plain", "c": [{"t": "Strong", "c": term}]}]
+                for definition in definitions:
+                    yield NESTED_LIST_INDENT, definition
+        case _:
+            raise ValueError("expected a list")
+
+
+def table_rows(table: dict[str, object]) -> list[list[list[dict[str, object]]]]:
+    """The cells of a table as a full grid. A merged cell fills its first place."""
+    match table:
+        case {"t": "Table", "c": [_, _, _, [_, list(head)], list(bodies), [_, list(foot)]]}:
+            sections = [head]
+            for _, _, body_head, body in bodies:
+                sections.append([*body_head, *body])
+            sections.append(foot)
+        case _:
+            raise ValueError("expected a table")
+    grid: list[dict[int, list[dict[str, object]]]] = []
+    for section in sections:
+        first = len(grid)
+        grid += [{} for _ in section]
+        for offset, (_, cells) in enumerate(section):
+            column = 0
+            for _, _, row_span, column_span, content in cells:
+                while column in grid[first + offset]:
+                    column += 1
+                for row in range(offset, min(offset + row_span, len(section))):
+                    for place in range(column, column + column_span):
+                        grid[first + row][place] = []
+                grid[first + offset][column] = content
+                column += column_span
+    width = max((max(row) + 1 for row in grid if row), default=0)
+    return [[row.get(column, []) for column in range(width)] for row in grid] if width else []
+
+
+def plain(pieces: Iterator[Piece]) -> str:
+    return "".join(piece.text for piece in pieces if isinstance(piece, Text)).strip()
+
+
+class Hwpx:
+    """Collect the scaffold blocks and pictures that worker.py lays out."""
+
+    def __init__(self, can_follow: Callable[[str], bool]) -> None:
+        self.can_follow = can_follow
+        self.scaffold: list[dict[str, object]] = []
+        self.pictures: list[dict[str, object]] = []
+
+    def encode(self, pieces: list[Text], links: list[str]) -> object:
+        """Plain text when nothing is formatted, else the runs hwpx_inline reads."""
+        runs: list[Text] = []
+        for piece in pieces:
+            if runs and runs[-1].face == piece.face:
+                runs[-1] = Text(runs[-1].text + piece.text, piece.face)
+            else:
+                runs.append(piece)
+        if all(run.face == Face() for run in runs):
+            return "".join(run.text for run in runs)
+        return {
+            "runs": [
+                {"text": r.text, "bold": r.face.bold, "italic": r.face.italic, "link": r.face.link}
+                for r in runs
+            ],
+            "links": links,
+        }
+
+    def picture(self, picture: Picture) -> None:
+        self.pictures.append({
+            "block_index": len(self.scaffold), "path": picture.path, "width": picture.width,
+        })
+        self.scaffold.append({"type": "paragraph", "text": ""})
+
+    def text(self, shape: dict[str, object], reader: Reader, pieces: Iterator[Piece], prefix: str = "") -> None:
+        """One block of text. A picture inside it follows in its own paragraph."""
+        words: list[Text] = []
+        pictures: list[Picture] = []
+        for piece in pieces:
+            if isinstance(piece, Picture):
+                pictures.append(piece)
+            else:
+                words.append(piece)
+        while words and not words[0].text.strip():
+            words.pop(0)
+        while words and not words[-1].text.strip():
+            words.pop()
+        if words:
+            lead = [Text(prefix, Face())] if prefix else []
+            self.scaffold.append({**shape, "text": self.encode([*lead, *words], reader.links)})
+        for picture in pictures:
+            self.picture(picture)
+
+    def add(self, blocks: list[dict[str, object]], indent: str = "", marker: str = "") -> None:
+        for block in blocks:
+            reader = Reader(self.can_follow)
+            paragraph: dict[str, object] = {"type": "paragraph"}
+            match block:
+                case {"t": "Plain" | "Para" | "LineBlock" | "CodeBlock"}:
+                    self.text(paragraph, reader, reader.blocks([block]), indent + marker)
+                case {"t": "Header", "c": [int(level), _, list(inner)]}:
+                    one_line = (
+                        Text(piece.text.replace("\n", " "), replace(piece.face, bold=False))
+                        if isinstance(piece, Text) else piece
+                        for piece in reader.inlines(inner)
+                    )
+                    self.text({"type": "heading", "level": level}, reader, one_line, marker)
+                case {"t": "BlockQuote", "c": list(inner)}:
+                    self.add(inner, indent + marker + "> ")
+                case {"t": "Div", "c": [_, list(inner)]}:
+                    self.add(inner, indent, marker)
+                case {"t": "BulletList" | "OrderedList" | "DefinitionList"}:
+                    if marker:
+                        indent += NESTED_LIST_INDENT
+                    for item_marker, inner in list_items(block):
+                        self.add_item(inner, indent, item_marker)
+                case {"t": "Figure", "c": [_, [_, list(caption)], list(inner)]}:
+                    self.add(inner, indent)
+                    self.add(caption, indent)
+                case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
+                    self.add(caption, indent)
+                    self.table(block)
+                case {"t": "HorizontalRule"}:
+                    self.scaffold.append({**paragraph, "text": "---"})
+                case _:
+                    raise ValueError(f"unknown block element {block.get('t')}")
+            # Only the first block of a list item carries its marker.
+            if marker:
+                indent, marker = indent + NESTED_LIST_INDENT, ""
+
+    def add_item(self, blocks: list[dict[str, object]], indent: str, marker: str) -> None:
+        match blocks:
+            case [{"t": "Plain" | "Para"}, *_]:
+                self.add(blocks, indent, marker)
+            case _:
+                self.add(blocks, indent + marker)
+
+    def table(self, block: dict[str, object]) -> None:
+        pictures: list[Picture] = []
+        rows: list[list[object]] = []
+        for row in table_rows(block):
+            cells: list[object] = []
+            for content in row:
+                reader = Reader(self.can_follow)
+                pieces = list(reader.blocks(content))
+                pictures += [piece for piece in pieces if isinstance(piece, Picture)]
+                words = [piece for piece in pieces if isinstance(piece, Text)]
+                cells.append(self.encode(words, reader.links))
+            rows.append(cells)
+        if rows:
+            self.scaffold.append({"type": "table", "rows": rows})
+        for picture in pictures:
+            self.picture(picture)
+
+
+def hwpx_spec(document: dict[str, object], can_follow: Callable[[str], bool]) -> dict[str, object] | None:
+    """What handle_export reads from hwpx.json for a shared draft, or None for a page that says nothing."""
+    match document:
+        case {"meta": dict(meta), "blocks": list(blocks)}:
+            pass
+        case _:
+            raise ValueError("expected a pandoc document")
+    title = ""
+    match meta.get("title"):
+        case {"t": "MetaInlines", "c": list(inner)}:
+            title = " ".join(plain(Reader(lambda _: False).inlines(inner)).split())
+    layout = Hwpx(can_follow)
+    layout.add(blocks)
+    if not layout.scaffold:
+        return None
+    return {
+        "scaffold": {"version": "1", "title": title, "blocks": layout.scaffold},
+        "pictures": layout.pictures,
+        # The page showed its headings without counting them.
+        "outline_numbers": False,
+    }
+
+
+def tables(document: dict[str, object]) -> list[dict[str, object]]:
+    """Each table, named by its caption or else by the heading above it."""
+    found: list[dict[str, object]] = []
+    heading = ""
+
+    def text(blocks: list[dict[str, object]]) -> str:
+        return plain(Reader(lambda _: False).blocks(blocks))
+
+    def visit(blocks: list[dict[str, object]]) -> None:
+        nonlocal heading
+        for block in blocks:
+            match block:
+                case {"t": "Header"}:
+                    heading = " ".join(text([block]).split())
+                case {"t": "Table", "c": [_, [_, list(caption)], *_]}:
+                    rows = [[text(cell) for cell in row] for row in table_rows(block)]
+                    if rows:
+                        name = " ".join(text(caption).split()) or heading or f"Sheet {len(found) + 1}"
+                        found.append({"name": name, "rows": rows})
+                case {"t": "BlockQuote", "c": list(inner)} | {"t": "Div", "c": [_, list(inner)]}:
+                    visit(inner)
+                case {"t": "Figure", "c": [_, _, list(inner)]}:
+                    visit(inner)
+                case {"t": "BulletList" | "OrderedList" | "DefinitionList"}:
+                    for _, inner in list_items(block):
+                        visit(inner)
+
+    match document:
+        case {"blocks": list(blocks)}:
+            visit(blocks)
+    return found
+
+
+def with_embedded_pictures(node: object, pictures: dict[str, str]) -> object:
+    """The same document with the data URI of each picture in place of its path."""
+    match node:
+        case {"t": "Image", "c": [_, alt, [str(path), title]]} if path in pictures:
+            # Without a size: gfm would write the picture as an HTML tag.
+            return {"t": "Image", "c": [["", [], []], alt, [pictures[path], title]]}
+        case dict():
+            return {key: with_embedded_pictures(value, pictures) for key, value in node.items()}
+        case list():
+            return [with_embedded_pictures(value, pictures) for value in node]
+        case _:
+            return node

@@ -186,7 +186,7 @@ export interface DraftThread {
   readonly answers: readonly DraftAnswer[]
 }
 
-export const DRAFT_EXPORT_FORMATS = ['docx', 'pptx', 'pdf', 'xlsx', 'hwpx'] as const
+export const DRAFT_EXPORT_FORMATS = ['docx', 'pptx', 'pdf', 'xlsx', 'hwpx', 'hwp'] as const
 export type DraftExportFormat = (typeof DRAFT_EXPORT_FORMATS)[number]
 
 export interface DraftExportReceipt {

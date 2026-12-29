@@ -1636,7 +1636,8 @@ let export_draft
                      | Export_format.Docx | Export_format.Pptx | Export_format.Pdf ->
                        build_markdown_export_tar ~store blocks
                      | Export_format.Xlsx -> build_xlsx_export_tar blocks
-                     | Export_format.Hwpx -> build_hwpx_export_tar ~store ~title blocks
+                     | Export_format.Hwpx | Export_format.Hwp ->
+                       build_hwpx_export_tar ~store ~title blocks
                    in
                    (match tar_res with
                     | Error `No_table -> No_table

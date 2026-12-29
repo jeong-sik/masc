@@ -4,6 +4,7 @@ type t =
   | Pdf
   | Xlsx
   | Hwpx
+  | Hwp
 [@@deriving enumerate]
 
 let to_string = function
@@ -12,6 +13,7 @@ let to_string = function
   | Pdf -> "pdf"
   | Xlsx -> "xlsx"
   | Hwpx -> "hwpx"
+  | Hwp -> "hwp"
 ;;
 
 let of_string raw =
@@ -24,6 +26,7 @@ let to_document_format = function
   | Pdf -> Document_format.Pdf
   | Xlsx -> Document_format.Xlsx
   | Hwpx -> Document_format.Hwpx
+  | Hwp -> Document_format.Hwp
 ;;
 
 let extension format = Document_format.extension (to_document_format format)

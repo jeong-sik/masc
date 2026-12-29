@@ -45,7 +45,12 @@ EXPORT_EXT = {
     "pdf": ".pdf",
     "xlsx": ".xlsx",
     "hwpx": ".hwpx",
+    "hwp": ".hwp",
 }
+PAGE_EXPORT_EXT = {**EXPORT_EXT, "markdown": ".md", "html": ".html"}
+HWPUNIT_PER_PIXEL = 75  # 7,200 to the inch, and a CSS pixel is 1/96 inch.
+# The page's own containers say nothing that a document can hold.
+PAGE_READER = "html-native_divs-native_spans"
 
 
 def fail_refusal(kind: str, detail: str) -> NoReturn:
@@ -533,19 +538,166 @@ def hwpx_picture_position(positions: tuple[int, ...], kinds: tuple[str, ...], bl
     return positions[block]
 
 
-def hwpx_picture_control(result: bytes, paragraph: int) -> int:
+def hwpx_picture_control(result: bytes, paragraph: int) -> tuple[int, int, int]:
+    """The picture's control number, with the width and height it was given."""
     try:
         placement: object = json.loads(result)
     except (json.JSONDecodeError, UnicodeDecodeError):
         fail_refusal("corrupt", "invalid rhwp picture reply")
     match placement:
-        case {"section": section, "paragraph": para, "ctrl": ctrl} if (
+        case {"section": section, "paragraph": para, "ctrl": ctrl, "width": width, "height": height} if (
             type(section) is int and section == 0
             and type(para) is int and para == paragraph
             and type(ctrl) is int and ctrl >= 0
+            and type(width) is int and width > 0
+            and type(height) is int and height > 0
         ):
-            return ctrl
+            return ctrl, width, height
     fail_refusal("corrupt", "rhwp did not identify the picture in its requested paragraph")
+
+
+def hwpx_text_width(hwpx_path: str) -> int:
+    """The width between the side margins of the first section, in HWPUNIT."""
+    try:
+        with zipfile.ZipFile(hwpx_path, "r") as zf:
+            page = ET.fromstring(zf.read("Contents/section0.xml")).find(f".//{HP}pagePr")
+        margin = None if page is None else page.find(HP + "margin")
+        if page is None or margin is None:
+            fail_refusal("corrupt", "scaffolded hwpx has no page size")
+        return int(page.attrib["width"]) - int(margin.attrib["left"]) - int(margin.attrib["right"])
+    except (zipfile.BadZipFile, KeyError, ValueError, ET.ParseError, OSError) as exc:
+        fail_refusal("corrupt", f"failed to read the page size of scaffolded hwpx: {exc}")
+
+
+def write_xlsx(tables: object, workdir: str) -> str:
+    if not isinstance(tables, list) or len(tables) == 0:
+        fail_refusal("empty_document", "xlsx export requires at least one table")
+    ods_path = os.path.join(workdir, "tables.ods")
+    build_ods_from_tables(tables, ods_path)
+    xlsx_out = os.path.join(workdir, "xlsx-out")
+    profile_dir = os.path.join(workdir, "lo-profile")
+    os.makedirs(xlsx_out, exist_ok=True)
+    os.makedirs(profile_dir, exist_ok=True)
+    soffice_convert(ods_path, "xlsx", xlsx_out, profile_dir)
+    return os.path.join(xlsx_out, "tables.xlsx")
+
+
+def write_hwpx(spec: object, files: dict[str, str], workdir: str) -> str:
+    """Lay out hwpx.json: the scaffold, its pictures, then its formatted runs."""
+    from xml.parsers.expat import ExpatError
+    import hwpx_inline
+
+    out_path = os.path.join(workdir, "export.hwpx")
+    if not isinstance(spec, dict):
+        fail_refusal("corrupt", "hwpx.json is not an object")
+    scaffold = spec.get("scaffold")
+    pictures = spec.get("pictures", [])
+    if not isinstance(scaffold, dict):
+        fail_refusal("corrupt", "hwpx.json missing scaffold object")
+    if not isinstance(pictures, list):
+        fail_refusal("corrupt", "invalid pictures in hwpx.json")
+    try:
+        scaffold, kinds, targets = hwpx_inline.prepare(scaffold)
+    except ValueError as exc:
+        fail_refusal("corrupt", str(exc))
+    scaffold_path = os.path.join(workdir, "scaffold.json")
+    with open(scaffold_path, "w", encoding="utf-8") as fh:
+        json.dump(scaffold, fh, ensure_ascii=False)
+    run_cmd(["rhwp", "scaffold", scaffold_path, "-o", out_path, "--json"], cwd=workdir)
+    positions = hwpx_block_positions(out_path, bool(scaffold["title"]), kinds)
+    text_width = hwpx_text_width(out_path)
+    # Alternate two files so each picture doesn't leave a full copy
+    # of the document on the renderer's tmpfs.
+    inserted = os.path.join(workdir, "inserted.hwpx")
+    for pic in pictures:
+        rel = pic.get("path") if isinstance(pic, dict) else None
+        block_idx = pic.get("block_index") if isinstance(pic, dict) else None
+        if not isinstance(rel, str) or rel not in files:
+            fail_refusal("corrupt", "invalid picture descriptor in hwpx.json")
+        para_idx = hwpx_picture_position(positions, kinds, block_idx)
+        # Without a width the picture gets one CSS pixel for each of its own.
+        shown = pic.get("width")
+        size = [] if shown is None else ["--width", str(shown * HWPUNIT_PER_PIXEL)]
+        result = run_cmd(
+            [
+                "rhwp",
+                "edit",
+                "insert-picture",
+                out_path,
+                "--image",
+                files[rel],
+                "--section",
+                "0",
+                "--para",
+                str(para_idx),
+                "--offset",
+                "0",
+                *size,
+                "-o",
+                inserted,
+                "--json",
+            ],
+            cwd=workdir,
+        )
+        ctrl, width, height = hwpx_picture_control(result.stdout, para_idx)
+        # insert-picture initially floats at the paper origin. The
+        # editor recomposes the host line when it becomes inline.
+        props: dict[str, object] = {"treatAsChar": True}
+        if width > text_width:
+            props |= {"width": text_width, "height": max(1, height * text_width // width)}
+        run_cmd(
+            [
+                "rhwp", "edit", "set-picture", inserted,
+                "--section", "0", "--para", str(para_idx), "--ctrl", str(ctrl),
+                "--props", json.dumps(props), "-o", out_path, "--json",
+            ],
+            cwd=workdir,
+        )
+    # Both edits follow the final picture edit so a subsequent rhwp save
+    # cannot discard what it did not create.
+    try:
+        if targets:
+            hwpx_inline.write(out_path, inserted, positions, targets)
+            os.replace(inserted, out_path)
+        if not spec.get("outline_numbers", True):
+            hwpx_inline.write_unnumbered(out_path, inserted)
+            os.replace(inserted, out_path)
+    except (ValueError, KeyError, OSError, zipfile.BadZipFile, ExpatError) as exc:
+        fail_refusal("corrupt", f"invalid formatted HWPX document: {exc}")
+    return out_path
+
+
+def write_hangul(fmt: str, spec: object, files: dict[str, str], workdir: str) -> str:
+    hwpx_path = write_hwpx(spec, files, workdir)
+    if fmt == "hwpx":
+        return hwpx_path
+    # --verify reads the result back and exits non-zero when it differs.
+    hwp_path = os.path.join(workdir, "export.hwp")
+    run_cmd(["rhwp", "convert", hwpx_path, hwp_path, "--verify"], cwd=workdir)
+    return hwp_path
+
+
+def read_json(path: str, name: str) -> object:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        fail_refusal("corrupt", f"invalid {name}: {exc}")
+
+
+def emit_export(fmt: str, out_name: str, out_path: str) -> None:
+    out_bytes = read_expected_file(out_path, out_name)
+    if len(out_bytes) == 0:
+        fail_refusal("empty_document", f"exported {fmt} output is empty")
+    manifest = {
+        "format": fmt,
+        "filename": out_name,
+        "bytes": len(out_bytes),
+    }
+    emit_tar([
+        ("manifest.json", json.dumps(manifest).encode("utf-8")),
+        (out_name, out_bytes),
+    ])
 
 
 def handle_export(fmt: str, payload: bytes) -> None:
@@ -617,114 +769,90 @@ def handle_export(fmt: str, payload: bytes) -> None:
             tables_path = files.get("tables.json")
             if tables_path is None:
                 fail_refusal("corrupt", "xlsx export tar missing tables.json")
-            try:
-                with open(tables_path, "r", encoding="utf-8") as fh:
-                    tables = json.load(fh)
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-                fail_refusal("corrupt", f"invalid tables.json: {exc}")
-            if not isinstance(tables, list) or len(tables) == 0:
-                fail_refusal("empty_document", "xlsx export requires at least one table")
-            ods_path = os.path.join(workdir, "tables.ods")
-            build_ods_from_tables(tables, ods_path)
-            xlsx_out = os.path.join(workdir, "xlsx-out")
-            profile_dir = os.path.join(workdir, "lo-profile")
-            os.makedirs(xlsx_out, exist_ok=True)
-            os.makedirs(profile_dir, exist_ok=True)
-            soffice_convert(ods_path, "xlsx", xlsx_out, profile_dir)
-            out_path = os.path.join(xlsx_out, "tables.xlsx")
-        elif fmt == "hwpx":
-            from xml.parsers.expat import ExpatError
-            import hwpx_inline
-
+            out_path = write_xlsx(read_json(tables_path, "tables.json"), workdir)
+        elif fmt in ("hwpx", "hwp"):
             spec_path = files.get("hwpx.json")
             if spec_path is None:
-                fail_refusal("corrupt", "hwpx export tar missing hwpx.json")
-            try:
-                with open(spec_path, "r", encoding="utf-8") as fh:
-                    spec = json.load(fh)
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-                fail_refusal("corrupt", f"invalid hwpx.json: {exc}")
-            scaffold = spec.get("scaffold") if isinstance(spec, dict) else None
-            pictures = spec.get("pictures", []) if isinstance(spec, dict) else []
-            if not isinstance(scaffold, dict):
-                fail_refusal("corrupt", "hwpx.json missing scaffold object")
-            if not isinstance(pictures, list):
-                fail_refusal("corrupt", "invalid pictures in hwpx.json")
-            try:
-                scaffold, kinds, targets = hwpx_inline.prepare(scaffold)
-            except ValueError as exc:
-                fail_refusal("corrupt", str(exc))
-            scaffold_path = os.path.join(workdir, "scaffold.json")
-            with open(scaffold_path, "w", encoding="utf-8") as fh:
-                json.dump(scaffold, fh, ensure_ascii=False)
-            run_cmd(["rhwp", "scaffold", scaffold_path, "-o", out_path, "--json"], cwd=workdir)
-            positions = hwpx_block_positions(out_path, bool(scaffold["title"]), kinds)
-            # Alternate two files so each picture doesn't leave a full copy
-            # of the document on the renderer's tmpfs.
-            inserted = os.path.join(workdir, "inserted.hwpx")
-            for pic in pictures:
-                rel = pic.get("path") if isinstance(pic, dict) else None
-                block_idx = pic.get("block_index") if isinstance(pic, dict) else None
-                if not isinstance(rel, str) or rel not in files:
-                    fail_refusal("corrupt", "invalid picture descriptor in hwpx.json")
-                para_idx = hwpx_picture_position(positions, kinds, block_idx)
-                result = run_cmd(
-                    [
-                        "rhwp",
-                        "edit",
-                        "insert-picture",
-                        out_path,
-                        "--image",
-                        files[rel],
-                        "--section",
-                        "0",
-                        "--para",
-                        str(para_idx),
-                        "--offset",
-                        "0",
-                        "-o",
-                        inserted,
-                        "--json",
-                    ],
-                    cwd=workdir,
-                )
-                # insert-picture initially floats at the paper origin. The
-                # editor recomposes the host line when it becomes inline.
-                ctrl = hwpx_picture_control(result.stdout, para_idx)
-                run_cmd(
-                    [
-                        "rhwp", "edit", "set-picture", inserted,
-                        "--section", "0", "--para", str(para_idx), "--ctrl", str(ctrl),
-                        "--props", '{"treatAsChar":true}', "-o", out_path, "--json",
-                    ],
-                    cwd=workdir,
-                )
-            if targets:
-                # Apply the runs after the final picture edit so a subsequent
-                # rhwp save cannot discard fields it did not create.
-                try:
-                    hwpx_inline.write(out_path, inserted, positions, targets)
-                except (ValueError, KeyError, OSError, zipfile.BadZipFile, ExpatError) as exc:
-                    fail_refusal("corrupt", f"invalid formatted HWPX document: {exc}")
-                out_path = inserted
+                fail_refusal("corrupt", f"{fmt} export tar missing hwpx.json")
+            out_path = write_hangul(fmt, read_json(spec_path, "hwpx.json"), files, workdir)
 
-        out_bytes = read_expected_file(out_path, out_name)
-        if len(out_bytes) == 0:
-            fail_refusal("empty_document", f"exported {fmt} output is empty")
-        manifest = {
-            "format": fmt,
-            "filename": out_name,
-            "bytes": len(out_bytes),
-        }
-        emit_tar([
-            ("manifest.json", json.dumps(manifest).encode("utf-8")),
-            (out_name, out_bytes),
-        ])
+        emit_export(fmt, out_name, out_path)
+
+
+def can_follow(url: str) -> bool:
+    import hwpx_inline
+
+    try:
+        hwpx_inline.web_command(url)
+    except ValueError:
+        return False
+    return True
+
+
+def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
+    import page_blocks
+    import page_export
+
+    out_path = os.path.join(workdir, "export" + PAGE_EXPORT_EXT[fmt])
+    if fmt == "pdf":
+        with open(out_path, "wb") as out:
+            out.write(page_export.print_page(files, workdir))
+        return out_path
+    if fmt == "html":
+        with open(out_path, "w", encoding="utf-8", newline="") as out:
+            out.write(page_export.page_with_pictures(files))
+        return out_path
+    page, pictures = page_export.readable_page(files, workdir)
+    pandoc = ["pandoc", "--from=" + PAGE_READER, "--resource-path=" + workdir]
+    if fmt == "docx":
+        run_cmd([*pandoc, "-o", out_path, page], cwd=workdir)
+        return out_path
+    if fmt == "pptx":
+        # A page is one title with sections under it; each section is a slide.
+        run_cmd([*pandoc, "--slide-level=2", "-o", out_path, page], cwd=workdir)
+        return out_path
+    tree_path = os.path.join(workdir, "page.json")
+    run_cmd([*pandoc, "--to=json", "-o", tree_path, page], cwd=workdir)
+    tree = read_json(tree_path, "page.json")
+    if not isinstance(tree, dict):
+        fail_refusal("corrupt", "pandoc did not return a document")
+    if fmt == "markdown":
+        embedded = os.path.join(workdir, "embedded.json")
+        inside = {name: page_export.data_uri(path) for name, path in pictures.items()}
+        with open(embedded, "w", encoding="utf-8") as fh:
+            json.dump(page_blocks.with_embedded_pictures(tree, inside), fh, ensure_ascii=False)
+        run_cmd(["pandoc", "--from=json", "--to=gfm", "--wrap=none", "-o", out_path, embedded], cwd=workdir)
+        return out_path
+    if fmt == "xlsx":
+        return write_xlsx(page_blocks.tables(tree), workdir)
+    spec = page_blocks.hwpx_spec(tree, can_follow)
+    if spec is None:
+        fail_refusal("empty_document", "the page has no text, table or picture")
+    return write_hangul(fmt, spec, pictures, workdir)
+
+
+def handle_page_export(fmt: str, payload: bytes) -> None:
+    if fmt not in PAGE_EXPORT_EXT:
+        sys.stderr.write(f"unknown page export format: {fmt}\n")
+        sys.exit(1)
+    if len(payload) == 0:
+        fail_refusal("empty_document", "export input tar is empty")
+    from page_browser import PageError
+
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="masc-page-export-") as workdir:
+        files = extract_export_input_tar(payload, workdir)
+        if "page.html" not in files:
+            fail_refusal("corrupt", "page export tar missing page.html")
+        try:
+            out_path = convert_page(fmt, files, workdir)
+        except (PageError, ValueError) as exc:
+            fail_refusal("corrupt", str(exc))
+        emit_export(fmt, "export" + PAGE_EXPORT_EXT[fmt], out_path)
 
 
 def main() -> None:
     if len(sys.argv) < 3:
-        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt>>\n")
+        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt> | export-page <fmt>>\n")
         sys.exit(1)
     op = sys.argv[1]
     arg = sys.argv[2]
@@ -737,6 +865,8 @@ def main() -> None:
         handle_pdf(arg, payload)
     elif op == "export":
         handle_export(arg, payload)
+    elif op == "export-page":
+        handle_page_export(arg, payload)
     else:
         sys.stderr.write(f"unknown operation: {op}\n")
         sys.exit(1)

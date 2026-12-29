@@ -34,6 +34,7 @@
   masc_workspace
   masc.masc_tool_dispatch
   masc.masc_tool_surface
+  masc.tool_defaults
   masc.tool_types
   ; anti_rationalization projects verifier lookup results through the shared
   ; leaf; the root masc library cannot be a dependency here because it

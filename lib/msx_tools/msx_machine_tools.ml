@@ -426,7 +426,7 @@ let handle_peek ~tool_name ~start_time args =
   match Msx_lane.Address.parse (get_string args "address" "") with
   | Error message -> reject ~tool_name ~start_time message
   | Ok address ->
-    (match Msx_lane.peek ~address ~length:(get_int args "length" 16) with
+    (match Msx_lane.peek ~address ~length:(Tool_defaults.read get_int args Tool_defaults.Masc_msx_peek.length) with
      | Ok hex ->
        Tool_result.make_ok ~tool_name ~start_time
          ~data:
@@ -460,16 +460,13 @@ let handle_ram_diff ~tool_name ~start_time () =
 
 let handle_screen ~tool_name ~start_time args =
   of_lane ~tool_name ~start_time
-    ~sprites:(get_bool args "sprites" false)
+    ~sprites:(Tool_defaults.read get_bool args Tool_defaults.Masc_msx_screen.sprites)
     (Msx_lane.screen ())
 ;;
 
-(* Frames a step runs when the caller names none: one second of machine time. *)
-let default_step_frames = Msx_lane.frames_per_second
-
 let handle_step ~tool_name ~start_time args =
   of_lane ~tool_name ~start_time ~metadata:moved_the_machine
-    (Msx_lane.step ~frames:(get_int args "frames" default_step_frames))
+    (Msx_lane.step ~frames:(Tool_defaults.read get_int args Tool_defaults.Masc_msx_step.frames))
 ;;
 
 (* 화면이 안착할 때까지 한 번에 논다 — 키퍼가 step+screen 을 반복하며
@@ -477,7 +474,7 @@ let handle_step ~tool_name ~start_time args =
    "이 장면은 키를 기다린다"의 후보 신호다. *)
 let handle_step_until_change ~tool_name ~start_time args =
   match
-    Msx_lane.step_until_change ~max_frames:(get_int args "max_frames" 300)
+    Msx_lane.step_until_change ~max_frames:(Tool_defaults.read get_int args Tool_defaults.Masc_msx_step_until_change.max_frames)
   with
   | Ok (observation, r) ->
     (* Frames always run here, so the declaration follows the screen: a run
@@ -512,15 +509,15 @@ let handle_press ~tool_name ~start_time ~who args =
   | Ok keys ->
     of_lane ~tool_name ~start_time ~metadata:moved_the_machine
       (Msx_lane.press ~who ~keys
-         ~hold_frames:(get_int args "hold_frames" 5)
-         ~step_frames:(get_int args "frames" 30)
-         ~sequence:(get_bool args "sequence" false))
+         ~hold_frames:(Tool_defaults.read get_int args Tool_defaults.Masc_msx_press.hold_frames)
+         ~step_frames:(Tool_defaults.read get_int args Tool_defaults.Masc_msx_press.frames)
+         ~sequence:(Tool_defaults.read get_bool args Tool_defaults.Masc_msx_press.sequence))
 ;;
 
 (* Checkpoints use names within saves/, never caller-provided host paths. *)
 let checkpoint_slot args =
   Result.map Machine_checkpoint.slot_to_string
-    (Machine_checkpoint.slot_of_arguments ~default:Msx_tool.default_checkpoint_slot args)
+    (Machine_checkpoint.slot_of_arguments ~default:Tool_defaults.Masc_msx_checkpoint_info.slot.default args)
 ;;
 
 let run_checkpoint ~restore ~base_path ~slot_cap ~slot =
@@ -553,7 +550,7 @@ let checkpoint_call ~restore args =
     | Error message -> Error message
   else
     match
-      Machine_checkpoint.slot_of_arguments ~default:Msx_tool.default_checkpoint_slot args
+      Machine_checkpoint.slot_of_arguments ~default:Tool_defaults.Masc_msx_save.slot.default args
     with
     | Error message -> Error message
     | Ok slot ->
@@ -776,7 +773,7 @@ let dispatch ~relay ~base_path ~slot_cap ~agent ~(tool : Msx_tool.t) ~arguments 
   | T.Export_disk -> handle_export_disk ~tool_name ~start_time ~base_path arguments
   | T.Change_disk -> handle_change_disk ~tool_name ~start_time ~base_path arguments
   | T.Meta -> handle_meta ~tool_name ~start_time
-      ?inventory_base_path:(if get_bool arguments "include_inventory" false then Some base_path else None) ()
+      ?inventory_base_path:(if Tool_defaults.read get_bool arguments Tool_defaults.Masc_msx_meta.include_inventory then Some base_path else None) ()
   | T.Checkpoint_info -> handle_checkpoint_info ~tool_name ~start_time ~base_path arguments
   | T.Press -> handle_press ~tool_name ~start_time ~who:agent arguments
   | T.Step -> handle_step ~tool_name ~start_time arguments

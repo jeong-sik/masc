@@ -35,6 +35,7 @@
   masc.lane_action_laws
   masc.machine_pad_layout
   masc.machine_controller_contract
+  masc.tool_defaults
   masc.machine_pad_laws
   masc.soundfont_instrument
   masc.soundfont_reading_laws

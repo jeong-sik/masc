@@ -1,8 +1,10 @@
 open Tool_args
 module Http_url = Tool_local_runtime_http.Http_url
 
-let default_timeout_sec = 15
-let default_max_chars = 50_000
+module Defaults = Tool_defaults.Masc_web_fetch
+
+let default_timeout_sec = Defaults.timeout.default
+let default_max_chars = Defaults.maxChars.default
 let max_chars_cap = 100_000
 let max_response_bytes = 2_000_000
 let max_redirects = 3
@@ -46,8 +48,6 @@ let extract_mode_of_string raw =
   | "" | "markdown" | "md" -> Some Markdown
   | "text" | "plain" | "plain_text" -> Some Text
   | _ -> None
-
-let default_extract_mode = Markdown
 
 let title_of document =
   Markup_document.first_element_named "title" document
@@ -1229,14 +1229,14 @@ let fetch_impl ~base_path ~destination ~timeout_sec ~extract_mode ~max_chars ~fe
    call site that constructs it. Avoids string-based classification. *)
 
 let max_chars_of args =
-  max 1 (min max_chars_cap (get_int args "maxChars" default_max_chars))
+  max 1 (min max_chars_cap (get_int args Defaults.maxChars.key default_max_chars))
 
 let fetch ?base_path ~tool_name ~start_time args : (fetched prepared, Tool_result.result) result =
   let url = String.trim (get_string args "url" "") in
-  let timeout = max 1 (min 60 (get_int args "timeout" default_timeout_sec)) in
+  let timeout = max 1 (min 60 (get_int args Defaults.timeout.key default_timeout_sec)) in
   let max_chars = max_chars_of args in
   let extract_mode_raw =
-    get_string args "extractMode" (extract_mode_to_string default_extract_mode)
+    Tool_defaults.read get_string args Defaults.extractMode
   in
   let make_workflow_err message =
     Error

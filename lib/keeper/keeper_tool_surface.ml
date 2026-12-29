@@ -375,9 +375,7 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
   then tool_result_error ~class_:Tool_result.Policy_rejection "timeout_sec must be a positive finite number"
   else
   let container_kind_raw =
-    get_string args "container_kind"
-      (Keeper_sandbox_runtime_classify.container_kind_to_string
-         Keeper_sandbox_control.managed_kind)
+    Tool_defaults.read get_string args Tool_defaults.Masc_keeper_sandbox_stop.container_kind
   in
   let parsed_name =
     match args with

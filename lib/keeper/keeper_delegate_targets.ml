@@ -133,7 +133,8 @@ let request_of_args args =
     else loop [] items
   in
   match args with
-  | `Assoc [ "names", `List items ] -> names items false
+  | `Assoc [ "names", `List items ] ->
+      names items Tool_defaults.Masc_keeper_delegate_targets.include_roster.default
   | `Assoc [ "names", `List items; "include_roster", `Bool flag ]
   | `Assoc [ "include_roster", `Bool flag; "names", `List items ] -> names items flag
   | _ -> Error "expected names and optionally a boolean include_roster"

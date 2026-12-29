@@ -111,7 +111,7 @@ include Tool_task_args
 
 (* Handlers *)
 
-let creation_priority ?(default = 3) args =
+let creation_priority ?(default = Tool_defaults.Masc_add_task.priority.default) args =
   match Json_util.assoc_member_opt "priority" args with
   | None -> Ok default
   | Some json ->
@@ -343,7 +343,7 @@ let handle_batch_add_tasks ?created_by ~tool_name ~start_time ctx args =
     if String.equal title "" then
       Error (Printf.sprintf "item[%d]: title cannot be empty" idx)
     else
-      match creation_priority t, contract with
+      match creation_priority ~default:Tool_defaults.Masc_batch_add_tasks.tasks__priority.default t, contract with
       | Error error, _ -> Error (Printf.sprintf "item[%d]: %s" idx error)
       | Ok priority, Ok contract ->
           let has_removed_field name =

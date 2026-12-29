@@ -58,9 +58,9 @@ let read_mode_of_args args : (read_mode, string) result =
       ("mode must be one of "
        ^ String.concat ", " (List.map read_mode_to_string all_of_read_mode))
   in
-  match Json_util.assoc_member_opt "mode" args with
-  | None -> Ok `Text
-  | Some (`String raw) ->
+  let field = Tool_defaults.Masc_browser_read.mode in
+  match Option.value (Json_util.assoc_member_opt field.key args) ~default:(`String field.default) with
+  | `String raw ->
     (match
        List.find_opt
          (fun mode -> String.equal (read_mode_to_string mode) raw)
@@ -68,7 +68,7 @@ let read_mode_of_args args : (read_mode, string) result =
      with
      | Some mode -> Ok mode
      | None -> unknown ())
-  | Some _ -> unknown ()
+  | _ -> unknown ()
 
 (* Retention requires an owner that will commit the observation receipt. *)
 let retain_read_result ~base_path ~tool_name ~start_time args result =

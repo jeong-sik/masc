@@ -430,6 +430,7 @@
   masc.ide_memo
   masc.dashboard_utils
   masc.tool_schemas
+  masc.tool_defaults
   ;; keeper_tool_code_query asks a
   ;; language server, and the client sits below this library so it can.
   masc.lsp_client

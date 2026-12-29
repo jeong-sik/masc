@@ -10,8 +10,8 @@ val default_max_bytes : int
     returned slice may be smaller when JSON escaping or base64 expansion would
     exceed the budget.
 
-    Equal to {!maximum_max_bytes}: paging exists for artifacts larger than one
-    page, so the useful default is the largest page. *)
+    The declaration supplies this value. The runtime independently enforces
+    {!maximum_max_bytes}, including when the field is omitted. *)
 
 val maximum_max_bytes : int
 (** The largest page a caller may ask for: {!Common.max_tool_result_wire_bytes},

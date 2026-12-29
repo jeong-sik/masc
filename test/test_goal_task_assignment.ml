@@ -940,6 +940,8 @@ let test_creation_tools_store_the_requested_priority () =
     let item title priority = `Assoc ["title", `String title; "priority", priority] in
     check bool "single accepted" true
       (Tool_result.is_success (single (item "one" (`Float 2.0))));
+    check bool "single without a priority" true
+      (Tool_result.is_success (single (`Assoc ["title", `String "one-default"])));
     check bool "batch accepted" true
       (Tool_result.is_success (batch [item "many" (`Float 2.0); `Assoc ["title", `String "default"]]));
     let priorities () =
@@ -947,7 +949,19 @@ let test_creation_tools_store_the_requested_priority () =
       List.map (fun (t : task) -> t.title, t.priority) backlog.tasks
       |> List.sort Stdlib.compare
     in
-    let expected = ["default", 3; "many", 2; "one", 2] in
+    let declared name property_names =
+      let open Yojson.Safe.Util in
+      let schema = (Tool_definition_embedded.schema name).Masc_domain.input_schema in
+      List.fold_left (fun value key -> member key value) schema property_names
+      |> member "properties" |> member "priority" |> member "default" |> to_int
+    in
+    let expected =
+      [ "default", declared "masc_batch_add_tasks" ["properties"; "tasks"; "items"]
+      ; "many", 2
+      ; "one", 2
+      ; "one-default", declared "masc_add_task" []
+      ]
+    in
     check (list (pair string int)) "single and batch store the same integer" expected (priorities ());
     let refused = batch [item "valid first" (`Int 1); item "fractional" (`Float 2.5)] in
     check bool "batch rejects invalid input" true

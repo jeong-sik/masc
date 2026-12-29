@@ -18,8 +18,13 @@ let png_content png =
    input does not spend a second call, and a model request, on it. Off unless
    asked: an input that no read follows adds no PNG to the caller's context.
    [masc_dos_screen] has its own [include_frame], on by default. *)
-let frame_after_input = function
-  | Controller.Dos_step | Controller.Dos_press | Controller.Dos_click | Controller.Dos_type -> true
+let frame_after_input arguments tool =
+  let include_frame = Tool_defaults.read Tool_args.get_bool arguments in
+  match tool with
+  | Controller.Dos_step -> include_frame Tool_defaults.Masc_dos_step.include_frame
+  | Controller.Dos_press -> include_frame Tool_defaults.Masc_dos_press.include_frame
+  | Controller.Dos_click -> include_frame Tool_defaults.Masc_dos_click.include_frame
+  | Controller.Dos_type -> include_frame Tool_defaults.Masc_dos_type.include_frame
   | Controller.Dos_load | Controller.Dos_eject | Controller.Dos_pass | Controller.Dos_meta
   | Controller.Dos_inventory | Controller.Dos_screen | Controller.Dos_peek | Controller.Dos_save
   | Controller.Dos_delete | Controller.Dos_restore -> false
@@ -202,7 +207,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
     let result = tell_of_release freed
       (Machine.dispatch ~base_path ~slot_cap ~agent:actor ~tool ~arguments) in
     match result with
-    | Tool_result.Completed _ when frame_after_input tool && Tool_args.get_bool arguments "include_frame" false ->
+    | Tool_result.Completed _ when frame_after_input arguments tool ->
         response ~extra_content:(frame_blocks ()) result
     | Tool_result.Completed _ | Tool_result.Deferred _ | Tool_result.Failed _ -> response result in
   let screen ~arguments () =
@@ -212,7 +217,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
       let answer = response result in
       let fields = match answer.S._meta with Some (`Assoc fields) -> fields | None | Some _ -> [] in
       {answer with S._meta = Some (`Assoc (Controller.screen_error_meta_field error :: fields))} in
-    let ints = if Tool_args.get_bool arguments "include_ints" false then [Machine.int_trail_field ()] else [] in
+    let ints = if Tool_defaults.read Tool_args.get_bool arguments Tool_defaults.Masc_dos_screen.include_ints then [Machine.int_trail_field ()] else [] in
     let lane_failure = function
       | Dos_lane.No_machine ->
           failure Controller.Screen_no_machine
@@ -229,7 +234,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
         | Dos_lane.Other_program _
         | Dos_lane.Would_discard_previous_autosave _ | Dos_lane.No_room _ ) as error ->
           failure Controller.Screen_capture_failed (Machine.of_lane ~base_path ~tool_name ~start_time (Error error)) in
-    let pad observation = if not (Tool_args.get_bool arguments "include_pad" false) then [] else
+    let pad observation = if not (Tool_defaults.read Tool_args.get_bool arguments Tool_defaults.Masc_dos_screen.include_pad) then [] else
       let value = match observation.Dos_lane.saves_name with
         | None -> `Assoc ["kind", `String "no_machine"]
         | Some saves_name ->
@@ -241,7 +246,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
       ["pad", value] in
     (* [include_frame=false]: the invite list and the pad read need only the
        controller or the pad, so they skip the frame capture and PNG encode. *)
-    if not (Tool_args.get_bool arguments "include_frame" true) then
+    if not (Tool_defaults.read Tool_args.get_bool arguments Tool_defaults.Masc_dos_screen.include_frame) then
       match Machine.off_domain Dos_lane.screen with
       | Error error -> lane_failure error
       | Ok observation ->

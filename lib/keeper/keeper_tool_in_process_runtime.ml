@@ -57,10 +57,11 @@ let capability_search_query = function
   | `Assoc fields ->
     (match List.assoc_opt "query" fields with
      | Some (`String query) ->
-       (match List.assoc_opt "syntax" fields with
-        | None | Some (`String "literal") -> Ok (Keeper_capability_search.Literal query)
-        | Some (`String "fts5") -> Ok (Keeper_capability_search.Fts5 query)
-        | Some _ -> Error (`Assoc ["kind",`String "invalid_query_syntax";
+       let syntax = Tool_defaults.Keeper_capability_search.syntax in
+       (match Option.value (List.assoc_opt syntax.key fields) ~default:(`String syntax.default) with
+        | `String "literal" -> Ok (Keeper_capability_search.Literal query)
+        | `String "fts5" -> Ok (Keeper_capability_search.Fts5 query)
+        | _ -> Error (`Assoc ["kind",`String "invalid_query_syntax";
             "expected",`List [`String "literal";`String "fts5"]]))
      | Some other ->
        Error

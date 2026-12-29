@@ -41,8 +41,9 @@ let metric_query args =
         | Some (`String name) when not (String.equal name "") -> Ok (Some name)
         | Some _ -> Error "agent_name must be a nonempty exact name"
       in
-      let* days = match List.assoc_opt "days" fields with
-        | None -> Ok 7
+      let field = Tool_defaults.Masc_get_metrics.days in
+      let* days = match List.assoc_opt field.key fields with
+        | None -> Ok field.default
         | Some (`Int days) when days > 0 -> Ok days
         | Some _ -> Error "days must be a positive integer"
       in
@@ -99,7 +100,7 @@ let handle_agent_card ?(tool_name = Tool_schemas_agent.tool_name Agent_card) ~st
 
   : Tool_result.result
   =
-  let action_raw = get_string args "action" "get" in
+  let action_raw = Tool_defaults.read get_string args Tool_defaults.Masc_agent_card.action in
   match agent_card_action_of_string action_raw with
   | None ->
       error_result_typed

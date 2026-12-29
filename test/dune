@@ -1728,7 +1728,7 @@
 (test
  (name test_goal_task_assignment)
  (modules test_goal_task_assignment)
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps unix))
+ (libraries goal_measure_fixture masc.goal_measure masc.masc_tool_surface masc_test_deps unix))
 
 ; Group 2: Property-based tests (QCheck)
 

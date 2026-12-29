@@ -304,8 +304,8 @@ let handle_post_edit ~tool_name ~start_time args : Tool_result.result =
 ;;
 
 let handle_post_list ~reader ~tool_name ~start_time args : Tool_result.result =
-  let limit = get_int args "limit" 20 |> max 1 |> min 100 in
-  let compact = get_bool args "compact" true in
+  let limit = Tool_defaults.read get_int args Tool_defaults.Masc_board_list.limit |> max 1 |> min 100 in
+  let compact = Tool_defaults.read get_bool args Tool_defaults.Masc_board_list.compact in
   let hearth = get_string_opt args "hearth" in
   let random = get_bool args "random" false in
   let offset = get_int args "offset" 0 in

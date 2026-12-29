@@ -319,8 +319,8 @@ let handle_update_priority ~tool_name ~start_time ctx args =
       (Printf.sprintf "Task priority update failed: %s" detail)
 
 let list_tasks ~tool_name ~start_time ctx args =
-  let include_done = get_bool args "include_done" false in
-  let include_cancelled = get_bool args "include_cancelled" false in
+  let include_done = Tool_defaults.read get_bool args Tool_defaults.Masc_tasks.include_done in
+  let include_cancelled = Tool_defaults.read get_bool args Tool_defaults.Masc_tasks.include_cancelled in
   let list ?status () =
     Tool_result.ok ~tool_name ~start_time
       (Workspace.list_tasks
@@ -381,7 +381,7 @@ let handle_tasks ~tool_name ~start_time ctx args =
 
 let handle_task_history ~tool_name ~start_time ctx args =
   let task_id = get_string args "task_id" "" in
-  let limit = get_int args "limit" 50 in
+  let limit = Tool_defaults.read get_int args Tool_defaults.Masc_task_history.limit in
   let verification_id =
     match args with
     | `Assoc fields -> List.assoc_opt "verification_id" fields

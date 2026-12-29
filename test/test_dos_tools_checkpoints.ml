@@ -557,6 +557,14 @@ let object_field name result =
    campaign the second start had moved there was gone without anyone having
    asked for that. The first start asks nothing: autosave-prev was empty and
    the campaign moved into it. *)
+let ambiguous_consents =
+  let key = "discard_previous_autosave" in
+  [ [ key, `String "true" ]
+  ; [ key, `Bool true; key, `Bool false ]
+  ; [ key, `Bool true; key, `Bool true ]
+  ]
+;;
+
 let test_a_load_that_would_discard_the_previous_autosave_is_refused () =
   with_workspace (fun base_path ->
     install_program ~base_path "echo.com" echo_com;
@@ -597,6 +605,12 @@ let test_a_load_that_would_discard_the_previous_autosave_is_refused () =
     in
     refused_before_any_effect "a load that declines to discard" explicit_refusal;
     check_untouched "declined";
+    List.iter
+      (fun fields ->
+        refused_before_any_effect "ambiguous load consent"
+          (dispatch ~base_path "masc_dos_load" (program :: fields));
+        check_untouched "ambiguous load consent")
+      ambiguous_consents;
     check bool "listing the inventory is not a load" true
       (is_completed (dispatch ~base_path "masc_dos_load" []));
     let consented =
@@ -919,6 +933,9 @@ let test_restore_asks_before_discarding_the_previous_autosave () =
     refused_before_any_effect "a second restore with no consent" refused;
     check bool "the refusal names the campaign it would discard" true
       (member "steps" (object_field "would_discard" refused) = Some (`Int campaign_steps));
+    List.iter
+      (fun fields -> refused_before_any_effect "ambiguous restore consent" (restore_quick fields))
+      ambiguous_consents;
     check string "the autosave is byte for byte as it was" autosave_before
       (Digest.file (autosave_file ~base_path));
     check string "autosave-prev is byte for byte as it was" previous_before

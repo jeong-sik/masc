@@ -121,10 +121,12 @@ async def exercise():
                 current=t.store.current_segment("main")
                 if current:
                     t.store.finish_segment(current["id"],status=SegmentStatus.FINISHED,now=when)
-                segment=t.store.enqueue_segment(channel="main",kind=SegmentKind.VOICE,speaker="host-a" if line["style"]=="F2" else "host-b",
+                segment=t.store.enqueue_segment(channel="main",kind=SegmentKind.VOICE,speaker="station",
                     speaker_name=line["speaker"],title=line["title"],text=line["text"],duration=line["slot"]+(6 if line==turns[-1] else 0),
                     audio_file=line["file"],now=when)
                 assert t.store.start_segment(segment["id"],when)
+                slot=t.air.public_on_air("main",observe=True)["playing"]
+                assert slot and slot["id"]==segment["id"] and slot["speaker"]==line["speaker"]
                 t.air.notify_change("main","playback")
                 await send(line["scene"])
                 await expect(line["scene"])

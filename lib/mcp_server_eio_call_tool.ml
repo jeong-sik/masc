@@ -855,7 +855,8 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
           ("request_id", request_id_json);
           ("session_id", mcp_session_detail);
           ("agent_name", `String agent_name);
-          ("outcome", Tool_measurement.disposition_to_yojson disposition);
+          ("outcome", `String status);
+          ("disposition", Tool_measurement.disposition_to_yojson disposition);
           ("success", Json_encode.bool_opt (Tool_measurement.terminal_success disposition));
           ("duration_ms", `Int duration_ms);
           ("attempts", `Int attempts);

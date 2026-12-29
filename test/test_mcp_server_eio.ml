@@ -3087,6 +3087,10 @@ let test_handle_request_tools_call_logs_structured_mcp_details () =
       check_common "completed" completed;
       Alcotest.(check string) "completed outcome" "ok"
         (json_string_field_exn "completed" completed.details "outcome");
+      Alcotest.(check string) "completed phase observes the protocol" "protocol"
+        (json_string_field_exn "completed" completed.details "outcome_scope");
+      Alcotest.(check string) "result phase observes the tool" "completed"
+        (json_string_field_exn "result" result.details "disposition");
       Alcotest.(check string) "result outcome" "ok"
         (json_string_field_exn "result" result.details "outcome"))
 

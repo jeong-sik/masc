@@ -672,7 +672,7 @@ let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_sessi
      ]
      @
      match outcome with
-     | Some value -> [ "outcome", `String value ]
+     | Some value -> [ "outcome", `String value; "outcome_scope", `String "protocol" ]
      | None -> [])
 ;;
 

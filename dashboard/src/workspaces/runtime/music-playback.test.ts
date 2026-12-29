@@ -188,6 +188,49 @@ it('clears one picked note and its range before a blank click can write, includi
   expect(field('undo').disabled).toBe(true)
 })
 
+it('shows the snapped roll edit before release, then discards a cancelled move or saves the drop', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
+  const { host, field, files } = await studio(kept.open(), 'Keys', kept.reply)
+  const { roll, pointer } = notesOf(field)
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
+  const read = (name: string) => host.querySelector('.ms-roll-' + name)?.textContent
+  const move = async () => {
+    pointer('pointerdown', 80, 150)
+    pointer('pointermove', 332, 130)
+    await vi.waitFor(() => expect(read('pitch')).toContain('D4'))
+    expect(read('time')).toContain('1마디 2박 +120틱')
+    expect(field('tick').valueAsNumber).toBe(0)
+    expect(field('save').disabled).toBe(true)
+  }
+  await move()
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  pointer('pointerup', 332, 130)
+  expect(read('pitch')).toContain('C4')
+  expect(field('undo').disabled).toBe(true)
+  await move()
+  pointer('pointerup', 332, 130)
+  expect(field('tick').valueAsNumber).toBe(1.25)
+  // A lost pointer while stretching must leave the move intact.
+  pointer('pointerdown', 410, 130)
+  pointer('pointermove', 510, 130)
+  await vi.waitFor(() => expect(read('length')).toContain('480틱'))
+  pointer('pointercancel', 510, 130)
+  expect(read('length')).toContain('240틱')
+  pointer('pointerdown', 315, 297)
+  pointer('pointermove', 315, 284)
+  await vi.waitFor(() => expect(read('velocity')).toContain('127'))
+  pointer('pointerup', 315, 284)
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toMatchObject([
+    { start: 600, pitch: 62, velocity: 127 },
+  ]))
+  field('stop').click()
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[600, 62]]]))
+})
+
 it('plays, mutes and edits an opened song without asking the host again', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })
   const { host, field, heard, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

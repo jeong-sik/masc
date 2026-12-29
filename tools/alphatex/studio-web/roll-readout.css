@@ -1,0 +1,23 @@
+.ms-roll[hidden] + .ms-roll-readout {display:none}
+.ms-roll-readout {
+  flex:none;container-type:inline-size;contain:layout paint;
+  color:var(--fg-2);background:var(--bg-1);border-block-start:1px solid var(--line-1);
+  font-size:12px;font-variant-numeric:tabular-nums;
+}
+.ms-roll-readout > div {display:flex;align-items:center;gap:14px;min-height:27px;padding:0 10px;white-space:nowrap}
+.ms-roll-readout span {overflow:hidden;text-overflow:ellipsis}
+.ms-roll-mode {color:var(--brass-1);font-weight:600}
+.ms-roll-pitch {font-weight:600;color:var(--fg-1)}
+.ms-roll-hint {margin-inline-start:auto;color:var(--fg-3)}
+@container (max-width: 720px) {
+  .ms-roll-pitch:not(:empty) ~ .ms-roll-hint {display:none}
+}
+@container (max-width: 500px) {
+  .ms-roll-readout > div {
+    display:grid;grid-template-columns:minmax(0, 1fr) auto auto;grid-template-rows:19px 19px;
+    gap:0 10px;padding:2px 8px
+  }
+  .ms-roll-pitch {grid-area:2/1}
+  .ms-roll-time {grid-area:1/2/2/4}
+  .ms-roll-hint {grid-area:2/1/3/4;margin:0}
+}

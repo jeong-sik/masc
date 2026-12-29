@@ -12,6 +12,16 @@ type window_kind = [
   | Month_complete <json name="MONTH_COMPLETE">
 ] <ocaml repr="classic">
 
+type timing = {
+  measured : int;
+  missing : int;
+  invalid : int;
+  overflowed : bool;
+  subtotal_ms <json name="subtotalMs"> : float nullable;
+  rows_complete <json name="rowsComplete"> : bool;
+  total_ms <json name="totalMs"> : float nullable;
+}
+
 type row = {
   keeper : string;
   turns : int;
@@ -27,7 +37,7 @@ type row = {
   calls : int;
   failed : int;
   deferred : int;
-  tool_ms <json name="toolMs"> : float;
+  tool_timing <json name="toolTiming"> : timing;
 }
 
 type month = {
@@ -35,6 +45,8 @@ type month = {
   window_kind <json name="windowKind"> : window_kind;
   generated_at <json name="generatedAt"> : float;
   days_covered <json name="daysCovered"> : int;
+  tool_rows_rejected <json name="toolRowsRejected"> : int;
+  cost_rows_rejected <json name="costRowsRejected"> : int;
   keepers : row list;
 }
 

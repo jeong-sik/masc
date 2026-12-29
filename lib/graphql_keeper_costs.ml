@@ -16,6 +16,25 @@ let keeper_efficiency_window_kind_typ =
            Schema.enum_value (keeper_efficiency_window_kind_name v) ~value:v)
          Keeper_efficiency.all_of_window_kind)
 
+let keeper_tool_timing_typ =
+  let field name typ read =
+    Schema.field name ~typ ~args:Arg.[]
+      ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> read k.tool_timing)
+  in
+  let count name read = field name (Schema.non_null Schema.int) read in
+  Schema.obj "KeeperEfficiencyToolTiming"
+    ~fields:
+      [ count "measured" (fun t -> t.measured)
+      ; count "missing" (fun t -> t.missing)
+      ; count "invalid" (fun t -> t.invalid)
+      ; field "overflowed" (Schema.non_null Schema.bool) (fun t -> t.overflowed)
+      ; field "subtotalMs" Schema.float (fun t -> t.subtotal_ms)
+      ; Schema.field "rowsComplete" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.tool_rows_complete)
+      ; Schema.field "totalMs" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ k -> Keeper_efficiency.tool_ms k)
+      ]
+
 let keeper_efficiency_row_typ =
   Schema.obj "KeeperEfficiencyRow"
     ~fields:
@@ -91,10 +110,16 @@ let keeper_efficiency_row_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (row : Keeper_efficiency.keeper_month) -> row.malformed)
-      ; Schema.field "toolMs"
+      (* Deployed queries require a number here. Only answer a complete
+         total. Readers that accept partial evidence can select toolTiming. *)
+      ; Schema.io_field "toolMs"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
-          ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.tool_ms)
+          ~resolve:(fun _ k ->
+            Keeper_efficiency.tool_ms k
+            |> Option.to_result ~none:(Gql_field_error.failed "Tool duration total unavailable"))
+      ; Schema.field "toolTiming" ~typ:(Schema.non_null keeper_tool_timing_typ)
+          ~args:Arg.[] ~resolve:(fun _ k -> k)
       ]
 
 let keeper_efficiency_fleet_typ =
@@ -105,25 +130,25 @@ let keeper_efficiency_fleet_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.turns_total)
       ; Schema.field "callsPerTurn"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.calls_per_turn)
       ; Schema.field "toolSPerTurn"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.tool_s_per_turn)
       ; Schema.field "outputTokensPerTurn"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
             f.output_tokens_per_turn)
       ; Schema.field "inputTokensPerTurn"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (f : Keeper_efficiency.fleet) ->
             f.input_tokens_per_turn)
       ; Schema.field "costUsdPerTurn"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (f : Keeper_efficiency.fleet) -> f.cost_usd_per_turn)
       ; Schema.field "costComplete"
@@ -156,6 +181,10 @@ let keeper_efficiency_month_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.days_covered)
+      ; Schema.field "toolRowsRejected"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Keeper_efficiency.month_view) -> row.tool_rows_rejected)
       ; Schema.field "costRowsDecoded"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]

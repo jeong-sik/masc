@@ -8,6 +8,16 @@
     half-way through a file therefore leaves the count it started from as it
     was. *)
 
+type tool_timing = {
+  measured : int;
+  missing : int;
+  invalid : int;
+  subtotal_ms : float option;
+  overflowed : bool;
+}
+(** [measured] includes a reported zero. The subtotal covers only measured
+    calls and is absent when none were measured or addition overflowed. *)
+
 type keeper_totals = {
   keeper : string;
   turns : int;
@@ -25,7 +35,8 @@ type keeper_totals = {
   deferred : int;
   unsettled : int;
   malformed : int;
-  tool_ms : float;
+  tool_timing : tool_timing;
+  tool_rows_complete : bool;
 }
 
 type gateway_row = {
@@ -63,6 +74,16 @@ val add_tool_row : t -> Yojson.Safe.t -> t
 (** Only a row whose [record_kind] is [tool_call] and that names its Keeper
     adds something. *)
 
+val reject_tool_row : t -> t
+(** An unreadable row without a trusted Keeper attribution. *)
+
+val tool_rows_rejected : reads_keeper:(string -> bool) -> t list -> int
+val tool_gap_for : t -> string -> bool
+
+val tool_ms : keeper_totals -> float option
+(** A total requires all rows and a valid duration for each recorded call.
+    An intact empty set of calls has a zero total. *)
+
 val keepers : t -> keeper_totals list
 (** One entry per Keeper, sorted by name. *)
 
@@ -71,7 +92,7 @@ val gateway : t -> gateway_row list
 
 (** {1 Sums}
 
-    A sum that does not fit stops at the largest value. *)
+    Duration overflow invalidates the subtotal. Other sums saturate. *)
 
 val total : keeper_totals list -> keeper_totals
 (** The sum of all, whatever Keeper each names. *)

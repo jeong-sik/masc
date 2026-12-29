@@ -16,31 +16,19 @@ type velocity_series_kind =
 type keeper_spend_row = {
   keeper : string;
   company : string;
-  calls : int;
-  turns : int;
-  input_tokens : int;
-  output_tokens : int;
+  calls : int option;
+  turns : int option;
   cache_paired_read_tokens : int option;
   cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
-  cost_usd : float;
-  cost_complete : bool;
-  cost_per_turn_usd : float option;
-}
-
-type company_spend_row = {
-  company : string;
-  keeper_count : int;
-  calls : int;
-  turns : int;
-  cost_usd : float;
-  cost_complete : bool;
+  cost_usd : float option;
 }
 
 type company_spend_group = {
   company : string;
-  total_cost_usd : float;
-  cost_complete : bool;
+  total_cost_usd : float option;
+  calls : int option;
+  turns : int option;
   members : keeper_spend_row list;
 }
 
@@ -131,9 +119,9 @@ val keeper_costs_window_label : Runtime_state.t -> string option
     response arrives. *)
 
 val keeper_spend_rows : Runtime_state.t -> keeper_spend_row list
-(** Ranked per-keeper cost & efficiency table rows (combining [efficiency] MTD
-    and [keeper_costs] 24h so the table is populated on both live and isolated
-    servers). *)
+(** The monthly report takes precedence, including a reported empty month.
+    Only the rolling window is used when no monthly answer is available.
+    A rolling turn sample carries no tool-call count. *)
 
 val cache_hit_pct_of_spend_rows : keeper_spend_row list -> float option
 (** Sum paired cache-read and inclusive-input tokens before dividing. One
@@ -152,5 +140,6 @@ val keeper_spend_display_rows : Runtime_state.t -> keeper_spend_row list
 val selected_keeper_spend_row : Runtime_state.t -> keeper_spend_row option
 (** Currently selected keeper row in {!keeper_spend_display_rows}. *)
 
-val company_spend_rollups : Runtime_state.t -> company_spend_row list
-(** Company/group spend & call rollup derived from {!keeper_spend_rows}. *)
+val cost_per_turn : cost_usd:float option -> turns:int option -> float option
+(** Cost divided by the number of reported turns, when both are available
+    and at least one turn was observed. *)

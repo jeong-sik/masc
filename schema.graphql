@@ -2858,11 +2858,11 @@ type KeeperEffectiveMetaError {
 
 type KeeperEfficiencyFleet {
   turnsTotal: Int!
-  callsPerTurn: Float!
-  toolSPerTurn: Float!
-  outputTokensPerTurn: Float!
-  inputTokensPerTurn: Float!
-  costUsdPerTurn: Float!
+  callsPerTurn: Float
+  toolSPerTurn: Float
+  outputTokensPerTurn: Float
+  inputTokensPerTurn: Float
+  costUsdPerTurn: Float
   costComplete: Boolean!
   cacheHitPct: Float
 }
@@ -2872,6 +2872,7 @@ type KeeperEfficiencyMonth {
   windowKind: KeeperEfficiencyWindowKind!
   generatedAt: Float!
   daysCovered: Int!
+  toolRowsRejected: Int!
   costRowsDecoded: Int!
   costRowsRejected: Int!
   costRowsUnattributed: Int!
@@ -2898,6 +2899,17 @@ type KeeperEfficiencyRow {
   unsettled: Int!
   malformed: Int!
   toolMs: Float!
+  toolTiming: KeeperEfficiencyToolTiming!
+}
+
+type KeeperEfficiencyToolTiming {
+  measured: Int!
+  missing: Int!
+  invalid: Int!
+  overflowed: Boolean!
+  subtotalMs: Float
+  rowsComplete: Boolean!
+  totalMs: Float
 }
 
 enum KeeperEfficiencyWindowKind {

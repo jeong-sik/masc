@@ -47,7 +47,8 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
   deferred : int;
   unsettled : int;
   malformed : int;
-  tool_ms : float;
+  tool_timing : Keeper_efficiency_day.tool_timing;
+  tool_rows_complete : bool;
 }
 (** Month totals for one Keeper. [input_tokens] is the resolved spend's
     reported input total (cache-inclusive, as the runtime reported it);
@@ -59,17 +60,22 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
     authoritative cost observation; partial or unpriced spend is not a
     complete total. *)
 
+val tool_ms : keeper_month -> float option
+(** Sum of tool durations only when the row set and durations are complete. *)
+
 type fleet = {
   turns_total : int;
-  calls_per_turn : float;
-  tool_s_per_turn : float;
-  output_tokens_per_turn : float;
-  input_tokens_per_turn : float;
-  cost_usd_per_turn : float;
+  calls_per_turn : float option;
+  tool_s_per_turn : float option;
+  output_tokens_per_turn : float option;
+  input_tokens_per_turn : float option;
+  cost_usd_per_turn : float option;
   cost_complete : bool;
   cache_hit_pct : float option;
 }
-(** Run-weighted fleet row: totals divided by the fleet's total turns.
+(** Run-weighted fleet row. Rates require a positive observed denominator
+    and readable source rows. Cost and tool duration also require complete
+    measurement of their respective amounts.
     [cache_hit_pct] is weighted over rows reporting cache reads and stays
     [None] when unreported. *)
 
@@ -86,6 +92,7 @@ type month_view = {
   days_covered : int;  (** Days of the month with at least one row. *)
   cost_coverage : Keeper_efficiency_day.cost_coverage;
   cost_fields_complete : bool;
+  tool_rows_rejected : int;
   keepers : keeper_month list;  (** Sorted by keeper name. *)
   fleet : fleet;
 }

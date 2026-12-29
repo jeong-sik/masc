@@ -617,6 +617,8 @@ let populated_model ~cols ~rows ~lang =
       window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = now_unix;
       days_covered = 21;
+      tool_rows_rejected = 0;
+      cost_rows_rejected = 0;
       keepers =
         [
           {
@@ -634,7 +636,9 @@ let populated_model ~cols ~rows ~lang =
             calls = 11_420;
             failed = 120;
             deferred = 5;
-            tool_ms = 4200.0;
+            tool_timing =
+              { measured = 11_420; missing = 0; invalid = 0; overflowed = false;
+                subtotal_ms = Some 4200.0; rows_complete = true; total_ms = Some 4200.0 };
           };
         ];
       velocity =

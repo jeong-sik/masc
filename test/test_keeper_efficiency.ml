@@ -158,14 +158,14 @@ let month_tests =
           check int "polisher calls" 2 polisher.KE.calls;
           check int "polisher failed" 1 polisher.KE.failed;
           check int "polisher deferred" 0 polisher.KE.deferred;
-          near "polisher tool_ms" 150.0 polisher.KE.tool_ms;
+          near "polisher tool_ms" 150.0 (Option.get (KE.tool_ms polisher));
           let quiet = keeper_row view "quiet-fixture" |> Option.get in
           check int "quiet-fixture turns" 1 quiet.KE.turns;
           check int "quiet-fixture calls" 2 quiet.KE.calls;
           check int "quiet-fixture deferred" 1 quiet.KE.deferred;
           check int "quiet-fixture unsettled" 1 quiet.unsettled;
           check int "fleet turns_total" 3 view.KE.fleet.KE.turns_total;
-          near "fleet calls_per_turn" (4.0 /. 3.0) view.KE.fleet.KE.calls_per_turn) )
+          check (option (float 0.)) "missing turn rows prevent rates" None view.KE.fleet.KE.calls_per_turn) )
   ; ( "a cost of zero that the row names as reported is complete; an unreported one is not"
     , `Quick
     , fun () ->
@@ -230,32 +230,42 @@ let month_tests =
           let fourth = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           check int "after removal days_covered" 0 fourth.KE.days_covered;
           check int "after removal keepers" 0 (List.length fourth.KE.keepers)) )
-  ; ( "a negative or overflowing tool duration stays a finite, non-negative total"
+  ; ( "measured zero, missing, invalid and overflow stay distinct"
     , `Quick
     , fun () ->
       with_masc_root (fun root ->
           let tools = tool_store root in
-          (* The fleet's rates divide by its turns, so there has to be one. *)
+          let read () = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+          let owner view = keeper_row view "polisher" |> Option.get in
+          Dated_jsonl.append tools (tool_row ~duration_ms:0. ());
+          let no_turn = read () in
+          check (option (float 0.)) "measured zero" (Some 0.) (KE.tool_ms (owner no_turn));
+          check (option (float 0.)) "no denominator" None no_turn.fleet.tool_s_per_turn;
           Dated_jsonl.append (costs_store root)
             (CL.to_json
                (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:1 ~output_tokens:1
                   ~cost_usd:0.0 Resolved));
-          Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:(-25.0) ());
-          let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
-          let row = keeper_row view "polisher" |> Option.get in
-          near "negative duration clamped to 0" 0.0 row.KE.tool_ms;
-          Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:1e308 ());
-          Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:1e308 ());
-          let view_overflow =
-            KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok
-          in
-          let row_overflow = keeper_row view_overflow "polisher" |> Option.get in
-          check bool "overflowing tool_ms saturates to finite float" true
-            (Float.is_finite row_overflow.KE.tool_ms);
-          check int "the fleet has a turn to divide by" 1
-            view_overflow.KE.fleet.KE.turns_total;
-          check bool "the fleet's tool seconds per turn stay finite" true
-            (Float.is_finite view_overflow.KE.fleet.KE.tool_s_per_turn)) )
+          check (option (float 0.)) "measured zero per turn" (Some 0.) (read ()).fleet.tool_s_per_turn;
+          let fields = Yojson.Safe.Util.to_assoc (tool_row ()) |> List.remove_assoc "duration_ms" in
+          Dated_jsonl.append tools (`Assoc fields);
+          Dated_jsonl.append tools (`Assoc (("duration_ms", `Null) :: fields));
+          Dated_jsonl.append tools (tool_row ~duration_ms:(-25.0) ());
+          Dated_jsonl.append tools (`Assoc (("duration_ms", `String "1") :: fields));
+          Dated_jsonl.append tools (`Assoc (("duration_ms", `Int 7) :: fields));
+          let partial = read () in
+          let row = owner partial in
+          let t = row.tool_timing in
+          check (list int) "duration coverage" [6;2;2;2] [row.calls;t.measured;t.missing;t.invalid];
+          check (option (float 0.)) "observed subtotal remains" (Some 7.) t.subtotal_ms;
+          check (option (float 0.)) "no fabricated total" None (KE.tool_ms row);
+          check (option (float 0.)) "time rate unavailable" None partial.fleet.tool_s_per_turn;
+          check (option (float 0.)) "count rate remains" (Some 6.) partial.fleet.calls_per_turn;
+          Dated_jsonl.append tools (tool_row ~duration_ms:1e308 ());
+          Dated_jsonl.append tools (tool_row ~duration_ms:1e308 ());
+          Dated_jsonl.append tools (tool_row ());
+          let overflow = (owner (read ())).tool_timing in
+          check bool "overflow persists after another reading" true overflow.overflowed;
+          check (option (float 0.)) "no saturated subtotal" None overflow.subtotal_ms) )
   ; ( "invalid month is an error; empty ledgers are an empty view"
     , `Quick
     , fun () ->
@@ -313,9 +323,9 @@ let month_tests =
             (List.map (fun (k : KE.keeper_month) -> k.KE.keeper) scoped.KE.keepers);
           check int "scoped days_covered ignores hidden-only day" 1 scoped.KE.days_covered;
           check int "scoped fleet turns_total" 1 scoped.KE.fleet.KE.turns_total;
-          near "scoped fleet cost_usd_per_turn" 0.5 scoped.KE.fleet.KE.cost_usd_per_turn;
-          near "scoped fleet calls_per_turn" 1.0 scoped.KE.fleet.KE.calls_per_turn;
-          near "scoped fleet tool_s_per_turn" 0.2 scoped.KE.fleet.KE.tool_s_per_turn;
+          near "scoped fleet cost_usd_per_turn" 0.5 (Option.get scoped.KE.fleet.KE.cost_usd_per_turn);
+          near "scoped fleet calls_per_turn" 1.0 (Option.get scoped.KE.fleet.KE.calls_per_turn);
+          near "scoped fleet tool_s_per_turn" 0.2 (Option.get scoped.KE.fleet.KE.tool_s_per_turn);
           let empty =
             KE.read_month_for_reader ~reads_keeper:(Fun.const false) ~masc_root:root ~month
             |> Result.get_ok
@@ -471,14 +481,25 @@ let counted_once_tests =
         wire ["wire_outcome",`String "error"];
         wire ["wire_outcome",`String "unknown"];
         wire ["wire_outcome",`String "error";"disposition",`String "unexpected"];
+        let tools = tool_store root in
+        Dated_jsonl.append tools (tool_row ~keeper:"hidden" ~record_kind:"unreadable" ());
+        Dated_jsonl.append tools (tool_row ~record_kind:"lifecycle_event" ());
+        Dated_jsonl.append tools (tool_row ~keeper:" " ());
+        Out_channel.with_open_gen [Open_wronly;Open_append;Open_binary] 0o600
+          (tool_file root) (fun out -> output_string out "{broken\n");
         let verify root n =
           let month = today_month () in
           let full = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check int "all rejected costs" 3 full.cost_coverage.rejected;
+          check int "all damaged tool rows" 3 full.tool_rows_rejected;
           let scoped = KE.read_month_for_reader ~reads_keeper:(String.equal "polisher")
               ~masc_root:root ~month |> Result.get_ok in
           let owner = Option.get (keeper_row scoped "polisher") in
           check int "decoded" n scoped.cost_coverage.decoded;
+          check int "hidden tool row excluded" 2 scoped.tool_rows_rejected;
+          check bool "unattributed tool damage reaches the keeper" false owner.tool_rows_complete;
+          check (option (float 0.)) "no total after unreadable physical rows" None (KE.tool_ms owner);
+          check int "timed calls still measured" owner.calls owner.tool_timing.measured;
           check int "known hidden owner excluded" 2 scoped.cost_coverage.rejected;
           check int "unattributable rows" 2 scoped.cost_coverage.unattributed;
           check bool "every readable cost had a price" true scoped.cost_fields_complete;
@@ -730,11 +751,11 @@ let cache_and_window_tests =
         let nov_2026_unix = 1795254000.0 (* 2026-11-22 UTC *) in
         let empty_fleet : KE.fleet =
           { turns_total = 0
-          ; calls_per_turn = 0.0
-          ; tool_s_per_turn = 0.0
-          ; output_tokens_per_turn = 0.0
-          ; input_tokens_per_turn = 0.0
-          ; cost_usd_per_turn = 0.0
+          ; calls_per_turn = None
+          ; tool_s_per_turn = None
+          ; output_tokens_per_turn = None
+          ; input_tokens_per_turn = None
+          ; cost_usd_per_turn = None
           ; cost_complete = true
           ; cache_hit_pct = None
           }
@@ -744,6 +765,7 @@ let cache_and_window_tests =
           ; generated_at = nov_2026_unix
           ; days_covered = 31
           ; cost_fields_complete = true
+          ; tool_rows_rejected = 0
           ; cost_coverage = {decoded=0;rejected=0;unattributed=0}
           ; keepers = []
           ; fleet = empty_fleet

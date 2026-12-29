@@ -22,16 +22,17 @@ type keeper_month = Day.keeper_totals = {
   deferred : int;
   unsettled : int;
   malformed : int;
-  tool_ms : float;
+  tool_timing : Keeper_efficiency_day.tool_timing;
+  tool_rows_complete : bool;
 }
 
 type fleet = {
   turns_total : int;
-  calls_per_turn : float;
-  tool_s_per_turn : float;
-  output_tokens_per_turn : float;
-  input_tokens_per_turn : float;
-  cost_usd_per_turn : float;
+  calls_per_turn : float option;
+  tool_s_per_turn : float option;
+  output_tokens_per_turn : float option;
+  input_tokens_per_turn : float option;
+  cost_usd_per_turn : float option;
   cost_complete : bool;
   cache_hit_pct : float option;
 }
@@ -42,6 +43,7 @@ type month_view = {
   days_covered : int;
   cost_coverage : Keeper_efficiency_day.cost_coverage;
   cost_fields_complete : bool;
+  tool_rows_rejected : int;
   keepers : keeper_month list;
   fleet : fleet;
 }
@@ -64,17 +66,24 @@ let window_kind_of_view (view : month_view) =
 
 let milliseconds_per_second = 1000.0
 
-let fleet_of keepers =
+let tool_ms = Day.tool_ms
+
+let fleet_of ~cost_rows_complete ~tool_rows_complete keepers =
   let totals : keeper_month = Day.total keepers in
   let per_turn amount =
-    if totals.turns = 0 then 0.0 else amount /. float_of_int totals.turns
+    if totals.turns = 0 || not cost_rows_complete then None
+    else Some (amount /. float_of_int totals.turns)
+  in
+  let tool_s_per_turn =
+    if not tool_rows_complete then None
+    else Option.bind (tool_ms totals) (fun ms -> per_turn (ms /. milliseconds_per_second))
   in
   { turns_total = totals.turns
-  ; calls_per_turn = per_turn (float_of_int totals.calls)
-  ; tool_s_per_turn = per_turn (totals.tool_ms /. milliseconds_per_second)
+  ; calls_per_turn = if tool_rows_complete then per_turn (float_of_int totals.calls) else None
+  ; tool_s_per_turn
   ; output_tokens_per_turn = per_turn (float_of_int totals.output_tokens)
   ; input_tokens_per_turn = per_turn (float_of_int totals.input_tokens)
-  ; cost_usd_per_turn = per_turn totals.cost_usd
+  ; cost_usd_per_turn = if totals.cost_complete then per_turn totals.cost_usd else None
   ; cost_complete = totals.cost_complete
   ; cache_hit_pct = totals.cache_hit_pct
   }
@@ -100,15 +109,21 @@ let read_month_for_reader ~reads_keeper ~masc_root ~month =
   let keepers = Day.sum_keepers (List.concat by_day) in
   let counts = List.map snd days in
   let cost_coverage = Day.coverage ~reads_keeper counts in
-  let fleet = fleet_of keepers in
-  let keepers = List.map (fun (row : keeper_month) ->
-    if List.exists (fun day -> Day.cost_gap_for day row.keeper) counts then
-      {row with cost_complete=false} else row) keepers in
+  let tool_rows_rejected = Day.tool_rows_rejected ~reads_keeper counts in
+  let fleet = fleet_of ~cost_rows_complete:(cost_coverage.rejected = 0)
+      ~tool_rows_complete:(tool_rows_rejected = 0) keepers in
+  let keepers =
+    List.map (fun (row : keeper_month) ->
+      let cost_gap = List.exists (fun day -> Day.cost_gap_for day row.keeper) counts in
+      let tool_gap = List.exists (fun day -> Day.tool_gap_for day row.keeper) counts in
+      {row with cost_complete = row.cost_complete && not cost_gap;
+                tool_rows_complete = not tool_gap}) keepers in
   { month
   ; generated_at = Unix.time ()
   ; days_covered = List.length by_day
   ; keepers
   ; cost_coverage
+  ; tool_rows_rejected
   ; cost_fields_complete = fleet.cost_complete
   ; fleet = {fleet with cost_complete=fleet.cost_complete && cost_coverage.rejected = 0}
   }

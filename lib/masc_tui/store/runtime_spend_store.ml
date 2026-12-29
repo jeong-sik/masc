@@ -10,31 +10,19 @@ type velocity_series_kind =
 type keeper_spend_row = {
   keeper : string;
   company : string;
-  calls : int;
-  turns : int;
-  input_tokens : int;
-  output_tokens : int;
+  calls : int option;
+  turns : int option;
   cache_paired_read_tokens : int option;
   cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
-  cost_usd : float;
-  cost_complete : bool;
-  cost_per_turn_usd : float option;
-}
-
-type company_spend_row = {
-  company : string;
-  keeper_count : int;
-  calls : int;
-  turns : int;
-  cost_usd : float;
-  cost_complete : bool;
+  cost_usd : float option;
 }
 
 type company_spend_group = {
   company : string;
-  total_cost_usd : float;
-  cost_complete : bool;
+  total_cost_usd : float option;
+  calls : int option;
+  turns : int option;
   members : keeper_spend_row list;
 }
 
@@ -122,19 +110,31 @@ let provider_spend_24h_usd t =
       | Some r when Observed.is_value r.fleet_cost_usd -> r.fleet_cost_usd
       | Some _ | None -> Observed.unreported)
 
+let window_cost (row : Wire_keeper_costs.keeper_cost_row) =
+  if row.rows_unread || row.cost_missing_samples <> 0
+     || row.cost_reported_samples <> row.sample_count
+  then None
+  else match Observed.to_option row.total_cost_usd with
+  | Some c when Float.is_finite c && c >= 0. -> Some c
+  | Some _ | None -> None
+
 let keeper_attributed_spend_24h_usd t =
   match t.Runtime_state.keeper_costs with
-  | Observed.Value { data; observed_at; _ } ->
-      let sum, seen =
-        List.fold_left
-          (fun (acc, any) (row : Wire_keeper_costs.keeper_cost_row) ->
-            match Observed.to_option row.total_cost_usd with
-            | Some c when Float.is_finite c -> (acc +. c, true)
-            | Some _ | None -> (acc, any))
-          (0.0, false) data.rows
+  | Observed.Value { data; observed_at; _ } when data.window_minutes = 24 * 60 ->
+      let rec sum acc seen = function
+        | [] ->
+          if seen && Float.is_finite acc then Observed.known ~observed_at acc
+          else Observed.unreported
+        | row :: rest ->
+          match window_cost row with
+          | Some c -> sum (acc +. c) true rest
+          | None when not row.rows_unread && row.sample_count = 0
+                      && row.cost_reported_samples = 0 && row.cost_missing_samples = 0 ->
+            sum acc seen rest
+          | None -> Observed.unreported
       in
-      if seen then Observed.known ~observed_at sum else Observed.unreported
-  | Observed.Loading _ | Observed.Absent | Observed.Unreported
+      sum 0. false data.rows
+  | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported
   | Observed.Failed _ ->
       Observed.unreported
 
@@ -181,7 +181,7 @@ let spend_24h_breakdown t =
 
 let keeper_spend_table_window t =
   match Observed.to_option t.Runtime_state.efficiency with
-  | Some eff when eff.keepers <> [] -> (
+  | Some eff -> (
       match eff.window_kind with
       | Some Wire_keeper_efficiency.Efficiency_month_complete ->
           Spend_window_month_complete
@@ -189,7 +189,7 @@ let keeper_spend_table_window t =
       | Some Wire_keeper_efficiency.Efficiency_month_mtd | None ->
           Spend_window_mtd
             { month = eff.month; days_covered = eff.days_covered })
-  | Some _ | None -> (
+  | None -> (
       match Observed.to_option t.Runtime_state.keeper_costs with
       | Some kc when kc.rows <> [] ->
           Spend_window_24h { window_minutes = kc.window_minutes }
@@ -319,10 +319,10 @@ let keeper_costs_window_label t =
   | None -> None
 
 let compare_keeper_spend (a : keeper_spend_row) (b : keeper_spend_row) =
-  let c = Float.compare b.cost_usd a.cost_usd in
+  let c = Option.compare Float.compare b.cost_usd a.cost_usd in
   if c <> 0 then c
   else
-    let cc = Int.compare b.calls a.calls in
+    let cc = Option.compare Int.compare b.calls a.calls in
     if cc <> 0 then cc else String.compare a.keeper b.keeper
 
 let keeper_spend_rows t : keeper_spend_row list =
@@ -332,59 +332,36 @@ let keeper_spend_rows t : keeper_spend_row list =
   in
   let raw =
     match Observed.to_option t.Runtime_state.efficiency with
-    | Some eff when eff.keepers <> [] ->
+    | Some eff ->
         List.map
           (fun (k : Wire_keeper_efficiency.keeper_efficiency_row) : keeper_spend_row ->
-            {
-              keeper = k.keeper;
-              company = company_of k.keeper;
-              calls = k.calls;
-              turns = k.turns;
-              input_tokens = k.input_tokens;
-              output_tokens = k.output_tokens;
-              cache_paired_read_tokens = k.cache_paired_read_tokens;
-              cache_paired_input_tokens = k.cache_paired_input_tokens;
-              cache_hit_pct = k.cache_hit_pct;
-              cost_usd = k.cost_usd;
-              cost_complete = k.cost_complete;
-              cost_per_turn_usd =
-                (if k.turns > 0 then Some (k.cost_usd /. Float.of_int k.turns)
-                else None);
-            })
+            { keeper = k.keeper
+            ; company = company_of k.keeper
+            ; calls = if k.tool_timing.rows_complete then Some k.calls else None
+            ; turns = if eff.cost_rows_rejected = 0 then Some k.turns else None
+            ; cache_paired_read_tokens = k.cache_paired_read_tokens
+            ; cache_paired_input_tokens = k.cache_paired_input_tokens
+            ; cache_hit_pct = k.cache_hit_pct
+            ; cost_usd = if k.cost_complete then Some k.cost_usd else None })
           eff.keepers
         |> List.stable_sort compare_keeper_spend
-    | Some _ | None -> (
+    | None -> (
         match Observed.to_option t.Runtime_state.keeper_costs with
         | None -> []
         | Some kc ->
             List.map
               (fun (r : Wire_keeper_costs.keeper_cost_row) : keeper_spend_row ->
-                let cost_usd =
-                  Option.value ~default:0.0 (Observed.to_option r.total_cost_usd)
-                in
-                let tok =
-                  Option.value ~default:0 (Observed.to_option r.total_tokens)
-                in
-                {
-                  keeper = r.keeper_name;
-                  company = company_of r.keeper_name;
-                  calls = r.sample_count;
-                  turns = r.sample_count;
-                  input_tokens = tok;
-                  output_tokens = 0;
-                  cache_paired_read_tokens = None;
-                  cache_paired_input_tokens = None;
-                  cache_hit_pct = Observed.unreported;
-                  cost_usd;
-                  cost_complete =
-                    Option.is_some (Observed.to_option r.total_cost_usd)
-                    && r.cost_missing_samples = 0
-                    && not r.rows_unread;
-                  cost_per_turn_usd =
-                    (if r.sample_count > 0 then
-                       Some (cost_usd /. Float.of_int r.sample_count)
-                    else None);
-                })
+                (* A sample covers a turn with readable latency. It carries
+                   neither the tool count nor the split of total tokens. *)
+                let cost_usd = window_cost r in
+                { keeper = r.keeper_name
+                ; company = company_of r.keeper_name
+                ; calls = None
+                ; turns = if r.rows_unread then None else Some r.sample_count
+                ; cache_paired_read_tokens = None
+                ; cache_paired_input_tokens = None
+                ; cache_hit_pct = Observed.unreported
+                ; cost_usd })
               kc.rows
             |> List.stable_sort compare_keeper_spend)
   in
@@ -427,16 +404,21 @@ let grouped_keeper_spend_rows t : company_spend_group list =
   Hashtbl.fold
     (fun company rev_members acc ->
       let members = List.stable_sort compare_keeper_spend (List.rev rev_members) in
-      let total_cost_usd =
-        List.fold_left
-          (fun s (m : keeper_spend_row) -> s +. m.cost_usd)
-          0.0 members
+      let sum add zero get =
+        List.fold_left (fun acc (m : keeper_spend_row) ->
+          match acc, get m with
+          | Some a, Some b -> add a b
+          | None, _ | Some _, None -> None) (Some zero) members
       in
-      let cost_complete = List.for_all (fun (m : keeper_spend_row) -> m.cost_complete) members in
-      { company; total_cost_usd; cost_complete; members } :: acc)
+      let plus a b = if b > max_int - a then None else Some (a + b) in
+      let amount a b = if Float.is_finite (a +. b) then Some (a +. b) else None in
+      let total_cost_usd = sum amount 0. (fun m -> m.cost_usd) in
+      let calls = sum plus 0 (fun m -> m.calls) in
+      let turns = sum plus 0 (fun m -> m.turns) in
+      { company; total_cost_usd; calls; turns; members } :: acc)
     comp_tbl []
   |> List.sort (fun (a : company_spend_group) (b : company_spend_group) ->
-         let c = Float.compare b.total_cost_usd a.total_cost_usd in
+         let c = Option.compare Float.compare b.total_cost_usd a.total_cost_usd in
          if c <> 0 then c else String.compare a.company b.company)
 
 let keeper_spend_display_rows t : keeper_spend_row list =
@@ -448,24 +430,8 @@ let selected_keeper_spend_row t =
   let rows = keeper_spend_display_rows t in
   List.nth_opt rows (Text_util.clamp_index (List.length rows) t.Runtime_state.selected_index)
 
-let company_spend_rollups t =
-  let rows = keeper_spend_rows t in
-  let tbl : (string, int * int * int * float * bool) Hashtbl.t = Hashtbl.create 8 in
-  List.iter
-    (fun (r : keeper_spend_row) ->
-      let kc, calls, turns, cost, complete =
-        match Hashtbl.find_opt tbl r.company with
-        | Some v -> v
-        | None -> (0, 0, 0, 0.0, true)
-      in
-      Hashtbl.replace tbl r.company
-        (kc + 1, calls + r.calls, turns + r.turns, cost +. r.cost_usd,
-         complete && r.cost_complete))
-    rows;
-  Hashtbl.fold
-    (fun company (keeper_count, calls, turns, cost_usd, cost_complete) acc ->
-      { company; keeper_count; calls; turns; cost_usd; cost_complete } :: acc)
-    tbl []
-  |> List.sort (fun a b ->
-         let c = Float.compare b.cost_usd a.cost_usd in
-         if c <> 0 then c else String.compare a.company b.company)
+let cost_per_turn ~cost_usd ~turns =
+  match cost_usd, turns with
+  | Some cost, Some count when count > 0 && Float.is_finite cost && cost >= 0. ->
+    Some (cost /. float_of_int count)
+  | (None | Some _), (None | Some _) -> None

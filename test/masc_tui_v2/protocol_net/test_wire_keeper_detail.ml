@@ -4,20 +4,22 @@ open Test_protocol_net_fixture
 
 let test_keeper_efficiency_wire () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
-  let row ~keeper ~cache_read ~cache_hit =
+  let row_with_total ~total ~keeper ~cache_read ~cache_hit =
     Printf.sprintf
       {|{"keeper":"%s","turns":2,"inputTokens":10000,"outputTokens":200,
          "cacheReadTokens":%s,"cacheCreationTokens":null,
          "cachePairedReadTokens":400,"cachePairedInputTokens":1000,
          "cacheHitPct":%s,"costUsd":0.2,"costComplete":true,"calls":2,
-         "failed":1,"deferred":0,"toolMs":1000.0}|}
-      keeper cache_read cache_hit
+         "failed":1,"deferred":0,"toolTiming":{"measured":1,"missing":1,"invalid":0,
+           "overflowed":false,"rowsComplete":true,"subtotalMs":0.0,"totalMs":%s}}|}
+      keeper cache_read cache_hit total
   in
+  let row = row_with_total ~total:"null" in
   let answer ~window_kind ~rows =
     parse_json
       (Printf.sprintf
          {|{"data":{"keeperEfficiency":{"month":"2026-10","windowKind":"%s",
-            "generatedAt":1795254000.0,"daysCovered":31,
+            "generatedAt":1795254000.0,"daysCovered":31,"toolRowsRejected":0,"costRowsRejected":0,
             "keepers":[%s]}}}|}
          window_kind (String.concat "," rows))
   in
@@ -51,6 +53,8 @@ let test_keeper_efficiency_wire () =
         (Some 400) r.cache_paired_read_tokens;
       Alcotest.(check (option int)) "paired input tokens"
         (Some 1000) r.cache_paired_input_tokens;
+      Alcotest.(check (option (float 0.))) "observed zero" (Some 0.) r.tool_timing.subtotal_ms;
+      Alcotest.(check (option (float 0.))) "incomplete duration" None r.tool_timing.total_ms;
       Alcotest.(check int) "failed calls" 1 r.failed;
       Alcotest.(check bool) "cost complete" true r.cost_complete
   | _ -> Alcotest.fail "expected 1 keeper efficiency row");
@@ -80,6 +84,12 @@ let test_keeper_efficiency_wire () =
       Alcotest.(check (option (float 0.01))) "a zero percent is a value"
         (Some 0.0) (Observed.to_option b.cache_hit_pct)
   | _ -> Alcotest.fail "expected 2 keeper efficiency rows");
+  ignore
+    (expect_err "a subtotal cannot satisfy missing durations"
+       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
+          (answer ~window_kind:"MONTH_MTD"
+            ~rows:[row_with_total ~total:"0.0" ~keeper:"alpha" ~cache_read:"1" ~cache_hit:"null"]))
+      : string);
   (* What the server does not say is refused. *)
   ignore
     (expect_err "an unknown window kind is refused"
@@ -97,7 +107,7 @@ let test_keeper_efficiency_wire () =
        (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
           (parse_json
              {|{"data":{"keeperEfficiency":{"month":"2026-10","windowKind":"MONTH_MTD",
-                "generatedAt":1.0,"daysCovered":-1,
+                "generatedAt":1.0,"daysCovered":-1,"toolRowsRejected":0,"costRowsRejected":0,
                 "keepers":[]}}}|}))
       : string);
   ignore

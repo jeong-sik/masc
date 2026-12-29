@@ -4,6 +4,16 @@ open Masc_tui_core
 
 val keeper_efficiency_path : string
 
+type tool_timing = {
+  measured : int;
+  missing : int;
+  invalid : int;
+  overflowed : bool;
+  subtotal_ms : float option;
+  rows_complete : bool;
+  total_ms : float option;
+}
+
 type keeper_efficiency_row = {
   keeper : string;
   turns : int;
@@ -19,7 +29,7 @@ type keeper_efficiency_row = {
   calls : int;
   failed : int;
   deferred : int;
-  tool_ms : float;
+  tool_timing : tool_timing;
 }
 
 type token_velocity_sample = {
@@ -38,6 +48,8 @@ type efficiency_month = {
   window_kind : efficiency_window_kind option;
   generated_at_unix : float;
   days_covered : int;
+  tool_rows_rejected : int;
+  cost_rows_rejected : int;
   keepers : keeper_efficiency_row list;
   velocity : token_velocity_sample list;
 }

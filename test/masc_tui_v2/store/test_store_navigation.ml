@@ -533,7 +533,9 @@ let test_p2_grouped_top_header_row0_restoration () =
       calls = 10;
       failed = 0;
       deferred = 0;
-      tool_ms = 50.0;
+      tool_timing =
+        { measured = 10; missing = 0; invalid = 0; overflowed = false;
+          subtotal_ms = Some 50.0; rows_complete = true; total_ms = Some 50.0 };
     }
   in
   let eff : Wire_keeper_efficiency.efficiency_month =
@@ -542,6 +544,8 @@ let test_p2_grouped_top_header_row0_restoration () =
       window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd;
       generated_at_unix = 1_795_200_000.0;
       days_covered = 22;
+      tool_rows_rejected = 0;
+      cost_rows_rejected = 0;
       keepers = List.init 12 mk_eff;
       velocity = [];
     }

@@ -24,15 +24,18 @@ let read json =
     | _ -> []
   in
   let trust = members "usage_trust" in
-  let reading key decode =
+  let reading ?(independent = false) key decode =
     match members key, trust with
     | ([] | [ `Null ]), _ | _, [ `String "missing" ] -> Missing
     | [ value ], ([] | [ `String "trusted" ]) -> decode value
+    | [ value ], [ `String "untrusted" ] when independent -> decode value
     | _ -> Invalid
   in
   { input_tokens = reading "input_tokens" tokens
   ; output_tokens = reading "output_tokens" tokens
-  ; cost_usd = reading "cost_usd" price
+  (* The activity producer keeps a reported charge even for anomalous
+     tokens. A missing report remains missing, including old zero fill. *)
+  ; cost_usd = reading ~independent:true "cost_usd" price
   }
 ;;
 

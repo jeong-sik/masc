@@ -118,8 +118,14 @@ let test_unusable_readings () =
       check int "fractional output never truncated" 1 (count "output_tokens" "invalid_turns");
       check int "negative and untrusted tokens" 2 (count "input_tokens" "invalid_turns");
       check int "missing report can't assert zero price" 1 (count "cost_usd" "missing_turns");
-      check int "malformed and untrusted charges" 2 (count "cost_usd" "invalid_turns");
-      check bool "no usable sum" true (measure summary "cost_usd" |> member "observed_sum" = `Null));
+      check int "malformed charge" 1 (count "cost_usd" "invalid_turns");
+      check int "reported independently of tokens" 1 (count "cost_usd" "reported_turns");
+      check (float 0.) "known charge preserved" 2.
+        (measure summary "cost_usd" |> member "observed_sum" |> to_number);
+      check bool "sum still incomplete" true (member "total_cost_usd" summary = `Null);
+      let latest = build ~limit:1 config ~agent_name:"testkeeper" |> member "summary" in
+      check (float 0.) "complete charge" 2. (member "total_cost_usd" latest |> to_number);
+      check bool "unknown input" true (member "total_input_tokens" latest = `Null));
   with_config (fun config ->
       let open Yojson.Safe.Util in
       for _ = 1 to 2 do

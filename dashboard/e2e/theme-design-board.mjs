@@ -4,7 +4,7 @@ import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '.
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperChats } from '../src/test-support/keeper-chats.ts'
-import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
+import { measuredIn, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
@@ -32,7 +32,7 @@ async function card(page, colour, title) {
   const { width, height } = await box.boundingBox()
   const picture = await sha256(bytes)
   // Measure the same heading that is in the PNG. Only this fixture knows the
-  // sample markup. The application receives the public projection of a point.
+  // sample markup. The application receives the public projection of its boxes.
   const heading = await box.locator('h1').evaluate(element => {
     const style = getComputedStyle(element)
     const { x, y, width, height } = element.getBoundingClientRect()
@@ -47,105 +47,6 @@ async function card(page, colour, title) {
     built: { places: {} }, worn: { looks: {} },
   }
   return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) }, facts, heading }
-}
-
-async function dragProposal(page, size, grip, shift) {
-  await grip.click({ trial: true })
-  const box = await grip.boundingBox()
-  const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2)
-  if (size === 'phone' && page.context().browser().browserType().name() === 'chromium') {
-    const finger = await page.context().newCDPSession(page)
-    const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints })
-    try {
-      await touch('touchStart', { x, y })
-      await touch('touchMove', { x: x + shift.x, y: y + shift.y })
-      await touch('touchEnd')
-    } finally {
-      await finger.detach()
-    }
-  } else {
-    await page.mouse.move(x, y)
-    const finish = size === 'desktop' && await observeGesture(grip)
-    try {
-      await page.mouse.down()
-      await page.mouse.move(x + shift.x, y + shift.y, { steps: finish ? 24 : 4 })
-      if (finish) {
-        const preview = await page.waitForFunction(({ x, y }) => {
-          const box = document.querySelector('.db-move-box')?.getBoundingClientRect()
-          const at = document.querySelector('.db-selection-box')?.getBoundingClientRect()
-          return box && at && Math.abs(box.x - at.x - x) < 1 && Math.abs(box.y - at.y - y) < 1
-        }, shift, { timeout: 5000 })
-        await preview.dispose()
-      }
-    } finally {
-      await page.mouse.up()
-      if (finish) console.info('DESIGN_ARRANGE', JSON.stringify(await finish()))
-    }
-  }
-}
-
-async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
-  const component = 'components/Schedule.tsx'
-  const sources = new Map([
-    [component, `import './Schedule.css'
-
-export function Schedule() {
-  return (
-    <article className="game">
-      <h1>오후 2시</h1>
-      <p>새벽 vs 노을</p>
-    </article>
-  )
-}
-`],
-    ['components/Schedule.css', '.game { background: var(--night); color: white; }'],
-    ['tokens.json', JSON.stringify({ night: { $type: 'color', $value: { colorSpace: 'srgb', components: [0.08, 0.16, 0.26] } } })],
-  ])
-  const parts = Array.from(sources, ([path, value]) => ({ name: kept.design + '/' + path, data: Buffer.from(value) }))
-  const bytes = tar(parts), sha = await sha256(bytes)
-  const entries = await Promise.all(parts.map(async ({ name, data }) => ({
-    path: name.slice(kept.design.length + 1), from: bytes.indexOf(data), bytes: data.length, sha: await sha256(data), text: true,
-  })))
-  entries.sort((a, b) => a.from - b.from)
-  files.set(sha, { type: 'application/x-tar', bytes, entries })
-  kept.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: kept.drafts[0].at + 1, who: kept.owner, chosen: null, tar: sha, bytes: bytes.length }]
-  await page.reload()
-  const open = page.getByRole('button', { name: '파일 보기', exact: true })
-  await open.scrollIntoViewIfNeeded()
-  await capture(page, size + '-design-published')
-  assert(!studio.calls.some(action => action.kind === 'release_files'))
-  await open.click()
-  const dialog = page.getByRole('dialog', { name: '1.0.0 파일' })
-  const select = dialog.getByRole('combobox', { name: '파일 선택' })
-  await select.waitFor()
-  const reads = () => studio.calls.flatMap(action => action.of ?? []).filter(one => one.sha === sha)
-  assert.equal(reads().length, 0)
-  for (const [path, source] of sources) {
-    await select.selectOption(path)
-    const save = dialog.getByRole('link', { name: '이 파일 받기' })
-    await save.waitFor()
-    assert.equal(await dialog.locator('pre').textContent(), source)
-    assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-    if (path === component) await capture(page, size + '-design-release-files')
-    const downloaded = page.waitForEvent('download')
-    await save.click()
-    const file = await downloaded
-    assert.equal(file.suggestedFilename(), path.split('/').at(-1))
-    assert.deepEqual(await buffer(await file.createReadStream()), Buffer.from(source))
-  }
-  await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'hidden' })
-  assert.equal(reads().reduce((sum, one) => sum + one.most, 0),
-    parts.reduce((sum, part) => sum + part.data.length, 0))
-  const bundled = page.waitForEvent('download')
-  await page.getByRole('button', { name: '전체 내려받기', exact: true }).click()
-  const archive = await bundled
-  assert.equal(archive.suggestedFilename(), kept.design + '-1.0.0.tar')
-  assert.deepEqual(await buffer(await archive.createReadStream()), bytes)
-  await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
-  await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
-  console.info(size, 'release files opened and downloaded with identical React, CSS and token bytes')
-  console.info(size, 'release files, full archive and draft comparison were all reachable')
 }
 
 async function scrollHistory({ page, board, installation, designs, cards, capture, origin, mode, n }) {
@@ -250,58 +151,8 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
   }
 }
 
-// Hold the pointer still as the enlarged picture scrolls underneath.
-// Calculate the pin's location from its visible box, including the offset
-// of its handle, independently of the coordinates sent to the worker.
-async function dragToEdge({ page, pin, shot, inspections }) {
-  await pin.hover()
-  const start = await pin.evaluate((button, { y, height }) => {
-    const handle = button.getBoundingClientRect()
-    const sheet = button.parentElement.getBoundingClientRect()
-    const stage = button.closest('.db-stage')
-    const size = sheet.height / height
-    return {
-      x: handle.left + handle.width / 2, bottom: stage.getBoundingClientRect().top + stage.clientHeight - 8,
-      offset: handle.top - sheet.top - y * size, size, top: stage.scrollTop, height, started: performance.now(),
-    }
-  }, { y: inspections.at(-1).y, height: shot.height })
-  assert(Math.abs(start.size - 2) < 0.01)
-  const count = inspections.length
-  let shown
-  await page.mouse.down()
-  try {
-    await page.mouse.move(start.x, start.bottom)
-    const end = await page.waitForFunction(({ top, offset, size, height, started }) => {
-      const button = document.querySelector('.db-stage button[data-in-hand]')
-      const sheet = button.parentElement.getBoundingClientRect()
-      const scrolled = button.closest('.db-stage').scrollTop - top
-      const y = Math.round((button.getBoundingClientRect().top - sheet.top - offset) / size)
-      return scrolled > 0 && y === height - 1 && { y, scrolled, elapsed: performance.now() - started }
-    }, start, { timeout: 10_000 })
-    shown = await end.jsonValue()
-    await end.dispose()
-    assert.equal(inspections.length, count)
-  } catch (error) {
-    console.error('DESIGN_EDGE', start, await pin.evaluateAll(([button]) => button && ({
-      top: button.closest('.db-stage').scrollTop,
-      sheet: button.parentElement.getBoundingClientRect().toJSON(),
-      handle: button.getBoundingClientRect().toJSON(),
-    })))
-    await page.mouse.up()
-    throw error
-  }
-  await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/api/v1/lane-addons/operator')
-      && response.request().postDataJSON().arguments.action.kind === 'inspect'),
-    page.mouse.up(),
-  ])
-  assert.equal(inspections.length, count + 1)
-  assert.equal(inspections.at(-1).y, shown.y)
-  console.info('DESIGN_EDGE', JSON.stringify({ ...shown, drop: inspections.at(-1).y }))
-}
-
 let images
-export async function checkDesignBoard({ page, origin, size, capture, mode,n }) {
+export async function checkDesignBoard({ page, origin, size, capture, mode, n }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = images ??= [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
@@ -316,7 +167,7 @@ export async function checkDesignBoard({ page, origin, size, capture, mode,n }) 
   }
   const designs = [kept]
   const studio = designStudio({ installation, files, pinTarget, designs })
-  const messages = [], inspections = []
+  const messages = [], readings = []
   const chats = keeperChats()
   // A word on a picture is a message of its own, and has the number of the word. The other messages are requests.
   const isWord = id => id.startsWith('design-word.')
@@ -343,14 +194,12 @@ export async function checkDesignBoard({ page, origin, size, capture, mode,n }) 
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
     const { action } = request.postDataJSON().arguments
-    if (action.kind === 'inspect') {
-      inspections.push(action)
+    if (action.kind === 'elements') {
+      readings.push(action.picture)
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)
       assert.equal(action.frame, card.shot.frame)
-      const result = inspectAt(card.facts, action.x, action.y)
-      assert.equal(result.path.at(-1)?.mark, placeAt(card.facts, action.x, action.y).mark)
-      return route.fulfill({ json: { status: 'confirmed', result } })
+      return route.fulfill({ json: { status: 'confirmed', result: measuredIn(card.facts) } })
     }
     const result = await studio.fetch(request.url(), { body: request.postData() })
     await route.fulfill({ status: result.status, json: await result.json() })

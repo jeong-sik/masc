@@ -43,6 +43,7 @@ function signal(port: ParsedOutPort): Signal | null {
         case 'post_published': return 'post'
         case 'comment_published': return 'comment'
         case 'upvoted': return 'vote'
+        default: return null
       }
     case 'goal_event':
       switch (port.event) {
@@ -56,7 +57,6 @@ function signal(port: ParsedOutPort): Signal | null {
     // Schedules have a fixed recipient. None of these is a free notification.
     default: return null
   }
-  return null
 }
 
 export function indexPorts({ outJacks, groups, configuredKeeperNames }: Inventory) {

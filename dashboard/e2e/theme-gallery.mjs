@@ -36,6 +36,7 @@ import { checkRecipientRecovery } from './theme-recipient-recovery.mjs'
 import { checkRackNames, withRackGoals } from './theme-rack.mjs'
 import { writePatchbayExample } from '../fixtures/patchbay/export.ts'
 import { checkPatchbayComparison, checkPatchbayExample } from './theme-patchbay-example.mjs'
+import { checkRecipeExample } from './theme-patchbay-recipes.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -206,6 +207,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'patchbay-example') return await checkPatchbayExample({ page, example, size, capture })
+    if (journey === 'patchbay-recipes') return await checkRecipeExample({ page, example, size, capture })
     if (journey === 'patchbay-comparison') return await checkPatchbayComparison({ page, example, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture, sheets })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
@@ -426,6 +428,7 @@ try {
     'rack-names',
     'connector-records',
     'patchbay-example',
+    'patchbay-recipes',
     'patchbay-comparison',
     'palette-studio',
     'patch-plan',
@@ -449,6 +452,10 @@ try {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example
+    if (journey === 'patchbay-recipes') {
+      if (!patchbayFiles) continue
+      example = patchbayFiles.file
+    }
     if (journey === 'patchbay-example' || journey === 'patchbay-comparison') {
       try {
         if (journey === 'patchbay-example') {

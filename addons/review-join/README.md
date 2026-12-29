@@ -34,3 +34,5 @@ selection = "latest_completed"
 ### 동작 시험
 
 저장소 루트에서 공유 호스트의 실행 조건에 맞춰 `agent-check -- python3 addons/tests/test_review_join.py -v`를 실행한다. 테스트는 실제 표준 입출력 명령으로 원장 바꿈, 누락, 중복, 충돌, 서로 다른 법인, 입력 복구를 확인한다.
+
+원격에서는 수동 워크플로 **Lane Add-on package images**에서 `mode=package_test`와 `package=review-join`을 선택한다. 이 패키지의 표준 입출력 시험만 실행하며 이미지는 만들지 않는다.

@@ -19,21 +19,33 @@ export interface DraftOptions {
 
 type Change = ChangeEvent<HTMLSelectElement>
 
+/** Store only explicit choices in the open sheet. Live ports and permissions
+ * are re-evaluated even when the user returns to a previously edited recipe. */
+export interface Selections {
+  readonly id: string
+  readonly append: boolean
+  readonly scope: string
+  readonly routes: readonly Route[]
+  readonly panel: { readonly templateId: string; readonly route: number } | null
+}
+
 export function Composer(props: DraftOptions & {
   readonly recipe: Recipe
   readonly ports: Ports
   readonly panels: readonly Panel[]
-  readonly back: () => void
+  readonly resume: Selections | undefined
+  readonly back: (choices: Selections) => void
 }) {
-  const { recipe, ports, panels, base, taken, isAdmin } = props
+  const { recipe, ports, panels, base, taken, isAdmin, resume } = props
   const [id, setId] = useState(() => {
+    if (resume) return resume.id
     const prefix = `recipe-${recipe.id}`
     return taken.includes(prefix) ? nextUniqueSlug(prefix, taken) : prefix
   })
-  const [append, setAppend] = useState(false)
-  const [scope, setScope] = useState('')
-  const [routes, setRoutes] = useState(() => recipe.wires.map(([event, role], i) => newRoute(i, role, event, ports)))
-  const [panel, setPanel] = useState<{ templateId: string; route: number } | null>(null)
+  const [append, setAppend] = useState(resume?.append ?? false)
+  const [scope, setScope] = useState(resume?.scope ?? '')
+  const [routes, setRoutes] = useState(() => resume?.routes ?? recipe.wires.map(([event, role], i) => newRoute(i, role, event, ports)))
+  const [panel, setPanel] = useState<Selections['panel']>(resume?.panel ?? null)
   const recipients = useMemo(() => [...ports.targets.values()], [ports])
   const active = routes.filter(row => row.included)
   const update = (key: number, fields: Partial<Route>) => {
@@ -57,7 +69,8 @@ export function Composer(props: DraftOptions & {
   return html`
     <div className="pb-recipe-compose">
       <div className="pb-recipe-nav">
-        <button type="button" className="pb-btn" onClick=${props.back}>‹ 조합 보기</button>
+        <button type="button" className="pb-btn" data-testid="recipe-back"
+          onClick=${() => props.back({ id, append, scope, routes, panel })}>‹ 조합 보기</button>
         <h3>${recipe.title}</h3>
       </div>
       <div className="pb-recipe-scroll" tabIndex=${0}>

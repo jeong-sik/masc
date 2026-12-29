@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Keyb
 import { html } from '../../../lib/html'
 import { keyboardNavigationIndex } from '../../../lib/keyboard'
 import { events, modules, recipes, steps, type Recipe } from './catalog'
-import { Composer, type DraftOptions } from './composer'
+import { Composer, type DraftOptions, type Selections } from './composer'
 import { CopyText, Guide, instructions } from './guide'
 import { indexPorts, type Inventory } from './ports'
 import { panelsOf } from './wiring'
@@ -10,6 +10,10 @@ import './recipes.css'
 
 const areas = [...new Set(recipes.map(r => r.area))]
 const axes = [...new Set(Object.values(modules).map(([axis]) => axis))]
+const parts = Object.entries(modules)
+const axisTerms = new Map([
+  ['도구', '툴'], ['돈', '비용 예산'], ['하드웨어', '장비'], ['기억', '메모리'],
+])
 const methods = [
   { label: '모든 판단', accepts: (_r: Recipe) => true },
   { label: '규칙만', accepts: (r: Recipe) => !r.steps.some(([kind]) => kind === 'M' || kind === 'H') },
@@ -19,13 +23,16 @@ const methods = [
 const index = recipes.map(recipe => ({
   recipe, text: [
     recipe.id, recipe.area, recipe.title, recipe.when, recipe.stop, recipe.proof,
-    ...recipe.parts.flatMap(key => [key, modules[key][0], modules[key][1]]),
+    ...recipe.parts.flatMap(key => {
+      const [axis, status] = modules[key]
+      return [key, axis, status, axisTerms.get(axis) ?? '']
+    }),
     ...recipe.steps.map(([kind, text]) => steps[kind] + ' ' + text),
     ...recipe.wires.map(([kind, role]) => events[kind] + ' ' + role),
   ].join(' ').normalize().toLowerCase(),
 }))
 
-const empty = { query: '', area: '', axis: '', method: 0, offered: false }
+const empty = { query: '', area: '', part: '', method: 0, offered: false }
 type Input = ChangeEvent<HTMLInputElement>
 type Select = ChangeEvent<HTMLSelectElement>
 
@@ -44,6 +51,7 @@ export function RecipeBrowser(props: BrowserProps) {
   const [picked, pick] = useState<string | null>(null)
   const [detail, showDetail] = useState(false)
   const [editing, edit] = useState<Recipe | null>(null)
+  const [selections, remember] = useState<ReadonlyMap<string, Selections>>(() => new Map())
   const results = useRef<HTMLDivElement>(null)
   const detailHeader = useRef<HTMLHeadingElement>(null)
   const focusAfterMove = useRef<'result' | 'detail' | 'editor' | null>(null)
@@ -52,7 +60,7 @@ export function RecipeBrowser(props: BrowserProps) {
     const terms = filter.query.trim().normalize().toLowerCase().split(/\s+/)
     return index.filter(({ recipe, text }) =>
       (!filter.area || recipe.area === filter.area)
-      && (!filter.axis || recipe.parts.some(key => modules[key][0] === filter.axis))
+      && (!filter.part || recipe.parts.some(key => filter.part === `axis/${modules[key][0]}` || filter.part === key))
       && methods[filter.method]?.accepts(recipe)
       && (!filter.offered || recipe.wires.every(([kind]) => ports.from.has(kind)))
       && terms.every(word => text.includes(word))).map(item => item.recipe)
@@ -105,9 +113,18 @@ export function RecipeBrowser(props: BrowserProps) {
                 <option value="">모든 업무</option>
                 ${areas.map(area => html`<option key=${area} value=${area}>${area}</option>`)}
               </select>
-              <select aria-label="모듈 분야" value=${filter.axis} onChange=${(e: Select) => change({ axis: e.currentTarget.value })}>
-                <option value="">모든 분야</option>
-                ${axes.map(axis => html`<option key=${axis} value=${axis}>${axis}</option>`)}
+              <select aria-label="모듈 분야와 기능" value=${filter.part} onChange=${(e: Select) => change({ part: e.currentTarget.value })}>
+                <option value="">모든 모듈</option>
+                <optgroup label="분야별">
+                  ${axes.map(axis => html`<option key=${axis} value=${`axis/${axis}`}>${axis} 전체</option>`)}
+                </optgroup>
+                ${axes.map(axis => html`
+                  <optgroup key=${axis} label=${axis}>
+                    ${parts.filter(([, [category]]) => category === axis).map(([key, [, status]]) => html`
+                      <option key=${key} value=${key}>${key} · ${status}</option>
+                    `)}
+                  </optgroup>
+                `)}
               </select>
             </div>
             <select aria-label="판단 방식" value=${filter.method} onChange=${(e: Select) => change({ method: e.currentTarget.selectedIndex })}>
@@ -128,7 +145,7 @@ export function RecipeBrowser(props: BrowserProps) {
                 aria-current=${item === selected ? 'true' : undefined} tabIndex=${item === selected ? 0 : -1}
                 onKeyDown=${(e: KeyboardEvent<HTMLButtonElement>) => navigate(e, i)} onClick=${() => choose(item)}>
                 <span>${item.id}</span>
-                <span><b>${item.title}</b><small>${item.area} · ${item.wires.length}개 알림</small></span>
+                <span><b>${item.title}</b><small>${item.area} · ${item.wires.length}개 알림${selections.has(item.id) && ' · 편집 중'}</small></span>
               </button>
             `)}
             ${!visible.length && html`<p>맞는 조합이 없습니다. 검색어나 필터를 줄여 보세요.</p>`}
@@ -147,7 +164,9 @@ export function RecipeBrowser(props: BrowserProps) {
               <${CopyText} key=${selected.id} label="업무안 복사" text=${instructions(selected)} />
               ${props.canWrite ? html`
                 <button type="button" className="pb-btn pb-btn--primary" data-testid="recipe-configure"
-                  onClick=${() => { focusAfterMove.current = 'editor'; edit(selected) }}>연결 고르기 →</button>
+                  onClick=${() => { focusAfterMove.current = 'editor'; edit(selected) }}>
+                  ${selections.has(selected.id) ? '이어서 편집 →' : '연결 고르기 →'}
+                </button>
               ` : html`<span>연결하려면 쓰기 권한이 필요합니다.</span>`}
             </div>
           </div>
@@ -157,7 +176,13 @@ export function RecipeBrowser(props: BrowserProps) {
       ${editing && html`
         <div ref=${editor} className="pb-recipe-editor">
           <${Composer} ...${props} recipe=${editing} ports=${ports} panels=${panels}
-            back=${() => { focusAfterMove.current = 'detail'; edit(null); showDetail(true) }} />
+            resume=${selections.get(editing.id)}
+            back=${(choices: Selections) => {
+              remember(current => new Map(current).set(editing.id, choices))
+              focusAfterMove.current = 'detail'
+              edit(null)
+              showDetail(true)
+            }} />
         </div>
       `}
     </div>

@@ -907,7 +907,7 @@ let suites =
                   host_waiting_count = 0;
                   host_issue_kind = None;
                   resolved_image = None;
-                  action_names = [ "ping" ];
+                  action_selector = Some {action_field="kind"; choices=["ping"]};
                 }
               in
               let browser_cl : Wire_browser_lane.browser_client_row =

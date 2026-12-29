@@ -91,6 +91,8 @@ type addon_file = {
 
 type addon_removal = Detach_worker of string | Remove_inactive of addon_file
 
+type addon_action_selector = { action_field : string; choices : string list }
+
 let addon_removal_id = function
   | Detach_worker id -> id
   | Remove_inactive file -> file.installation_id
@@ -145,7 +147,7 @@ type inline_action_kind =
     }
   | Addon_invoke_action of {
       instance_id : string;
-      action_names : string list;
+      action_selector : addon_action_selector option;
     }
   | Setup_login_input_form of { login_id : string }
   | Keeper_control_confirm of {
@@ -728,7 +730,7 @@ let equal_inline_action_kind a b =
         && String.equal x.title y.title
     | Addon_invoke_action x, Addon_invoke_action y ->
         String.equal x.instance_id y.instance_id
-        && List.equal String.equal x.action_names y.action_names
+        && x.action_selector = y.action_selector
     | Setup_login_input_form x, Setup_login_input_form y ->
         String.equal x.login_id y.login_id
     | Ma_provider_key_replace_form x, Ma_provider_key_replace_form y ->

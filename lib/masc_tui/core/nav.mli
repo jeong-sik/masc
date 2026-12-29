@@ -97,6 +97,8 @@ type addon_file = {
 
 type addon_removal = Detach_worker of string | Remove_inactive of addon_file
 
+type addon_action_selector = { action_field : string; choices : string list }
+
 val addon_removal_id : addon_removal -> string
 
 type goal_measure_target = {
@@ -149,7 +151,7 @@ type inline_action_kind =
     }
   | Addon_invoke_action of {
       instance_id : string;
-      action_names : string list;
+      action_selector : addon_action_selector option;
     }
   | Setup_login_input_form of { login_id : string }
   | Keeper_control_confirm of {

@@ -54,15 +54,18 @@ let detach (form : Form.t) ~target =
   Form.post form (Cmd.Post_lane_addon_detach target)
 
 (* The name chosen in the form goes in unless the payload names an action. *)
-let invoke_action (form : Form.t) ~instance_id =
+let invoke_action (form : Form.t) ~instance_id ~(action_selector : Nav.addon_action_selector option) =
   let* payload =
     Form.json_object form "addon_action_payload" ~called:"action payload"
   in
   let action =
-    match Form.optional_text form "addon_action_name" with
-    | Some name when not (List.mem_assoc "action" payload) ->
-        ("action", `String name) :: payload
-    | Some _ | None -> payload
+    match action_selector with
+    | None -> payload
+    | Some {action_field; _} ->
+        match Form.optional_text form "addon_action_name" with
+        | Some name when not (List.mem_assoc action_field payload) ->
+            (action_field, `String name) :: payload
+        | Some _ | None -> payload
   in
   Form.post form
     (Cmd.Post_lane_addon_action

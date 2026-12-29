@@ -381,7 +381,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
               host_cycles = Some i;
               host_waiting_count = 0;
               host_issue_kind = None;
-              action_names = [ "observe" ];
+              action_selector = Some {action_field="kind"; choices=["observe"]};
               config_declaration_id = None;
             });
     }

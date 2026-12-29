@@ -1086,14 +1086,14 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
                      ~style:whisper_st
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
-            | Nav.Addon_invoke_action { action_names; _ } ->
+            | Nav.Addon_invoke_action { action_selector; _ } ->
                 let hint =
-                  match action_names with
-                  | [] ->
+                  match action_selector with
+                  | None ->
                       Say.resolve lang
-                        (Say.make ~ko:"선언된 액션 목록 없음 (직접 입력)"
-                           ~en:"No declared action_names (enter action name manually)")
-                  | xs -> "[←→] Actions: " ^ String.concat ", " xs
+                        (Say.make ~ko:"액션에 보낼 JSON 객체를 입력하세요"
+                           ~en:"Enter the JSON object for the action")
+                  | Some {action_field; choices} -> "[←→] " ^ action_field ^ " · " ^ String.concat ", " choices
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y

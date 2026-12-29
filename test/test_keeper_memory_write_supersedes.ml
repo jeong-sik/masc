@@ -620,6 +620,60 @@ let test_history_before_writer_start () =
     (json_field "no_match" (search bytes "saturday") = `Bool true)
 ;;
 
+(* Every commit of any Keeper collects the inventory of all of them. Files that
+   stayed as they were are answered from the last read; the writer's word and
+   any changed file are not. *)
+let test_inventory_keeps_unchanged_files_only () =
+  with_env
+  @@ fun env ->
+  let module Context = Masc.Workspace_memory_context in
+  let meta = make_meta "kept-inventory" in
+  let collected () =
+    match Context.collect ~base_path:env.config.base_path with
+    | Error detail -> Alcotest.fail detail
+    | Ok observed ->
+      (match Context.keepers observed with
+       | [ row ] -> row
+       | _ -> Alcotest.fail "expected one Keeper")
+  in
+  let snapshot_of (row : Context.keeper) =
+    match row.ordinary, row.departures with
+    | Available snapshot, Available _ -> snapshot
+    | _ -> Alcotest.fail "the running writer vouches for both files"
+  in
+  let claims (snapshot : Current.t) =
+    List.map (fun (fact : Types.fact) -> fact.claim) snapshot.facts
+  in
+  (* A file read right after a write is not kept: a second write in the same
+     step of the file clock would look like the first. *)
+  let read_settled () =
+    Unix.sleepf 0.06;
+    snapshot_of (collected ())
+  in
+  let monday = seed env meta "harbor window: monday" in
+  let first = read_settled () in
+  Alcotest.(check bool) "unchanged files are not decoded again" true
+    (first == snapshot_of (collected ()));
+  check_ok "supersede" (write env meta ~supersedes:monday "harbor window: tuesday");
+  Alcotest.(check (list string)) "a commit is seen at once" [ "harbor window: tuesday" ]
+    (claims (snapshot_of (collected ())));
+  ignore (read_settled () : Current.t);
+  let journal = log_path env ~keeper_id:meta.name in
+  let original = In_channel.with_open_bin journal In_channel.input_all in
+  let save bytes =
+    match Fs_compat.save_file_atomic journal bytes with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  save (String.sub original 0 (String.index original '\n' + 1));
+  (match (collected ()).departures with
+   | Unavailable _ -> ()
+   | Missing | Available _ -> Alcotest.fail "a journal that lost its tail was answered from the last read");
+  save original;
+  Alcotest.(check (list string)) "the restored journal is trusted again" [ "harbor window: tuesday" ]
+    (claims (read_settled ()))
+;;
+
 (* What a supersede took out is found by source=absorbed, named with the
    claim that took its place. source=all leaves it out when that claim
    answers the same search, and keeps it when only the old claim does. *)
@@ -818,6 +872,7 @@ let () =
         ; case "a target that already left" test_a_target_that_already_left
         ; case "search names each current match's origin" test_search_names_each_current_match_origin
         ; case "history before writer start" test_history_before_writer_start
+        ; case "inventory keeps unchanged files only" test_inventory_keeps_unchanged_files_only
         ; case "search finds what a supersede took out" test_search_finds_what_a_supersede_took_out
         ; case "cannot ride a source-bound claim" test_supersedes_cannot_ride_a_source_bound_claim
         ] )

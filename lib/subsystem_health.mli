@@ -1,29 +1,21 @@
-(** Subsystem_health — process-wide registry of forked subsystems
-    and their alive/dead state.
+(** Process-wide snapshot of the bootstrap fibers. A one-shot result
+    describes the work of that fiber alone, including a failed recovery
+    count when observed. Live Keeper supervision has its own observation. *)
 
-    One immutable state value is published through an [Atomic.t], so the
-    cross-domain /health reader never takes the fork callers' lock. Available
-    from process start with no init timing dependency. Clock observation and
-    JSON rendering happen outside the compare-and-set retry loop.
+module State = Subsystem_health_state
 
-    Internal state publication is hidden; callers consume only the three
-    lifecycle entry points below. *)
+type run
+val register : State.name -> run
+val run :
+  run ->
+  enabled:(unit -> bool) ->
+  (progress:(unit -> unit) -> State.outcome) ->
+  unit
+(** A disabled operation never starts. [progress] records a real pass.
+    Both cancellation and failure publish a terminal observation and are
+    raised again with the original backtrace. *)
 
-val register : string -> unit
-(** Mark [name] as alive in the registry. Called from
-    [fork_subsystem] in [server_bootstrap_loops] when a subsystem
-    fiber is forked. Idempotent — re-registers as alive with no
-    crash time even if the entry already exists. *)
-
-val mark_dead : string -> unit
-(** Mark [name] as dead and stamp its crash time
-    ([Time_compat.now ()]). Called from the supervisor fiber
-    when it observes a crash. Idempotent — overwrites any prior
-    entry with the new crash timestamp. *)
-
-val to_yojson : unit -> Yojson.Safe.t
-(** Render the registry as a JSON object keyed by subsystem name,
-    sorted alphabetically. Each value is
-    [\{ "status": "alive" | "dead", "crashed_at"?: float \}].
-    Consumed by the HTTP [/health] handler in
-    [server_routes_http_runtime]. *)
+val observations : unit -> State.observation list
+val to_yojson : State.observation list -> Yojson.Safe.t
+(** Retain the per-name wire shape. [alive] means entered and not exited.
+    [last_progress_at] can be absent while the fiber is alive. *)

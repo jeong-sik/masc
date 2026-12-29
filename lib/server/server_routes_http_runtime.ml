@@ -139,7 +139,7 @@ let make_health_probe_json ?timing ~listener ~request_authority request =
       ("dashboard_surface",
        measure_health_phase timing Server_timing.Health_dashboard_surface
          Web_dashboard.surface_status_json);
-      ("subsystems", Subsystem_health.to_yojson ());
+      ("subsystems", Subsystem_health.to_yojson (Subsystem_health.observations ()));
       ("logs", Log.Ring.summary_json ());
       ("gc", quick_gc_json ());
       ("process_memory", process_memory_json ());
@@ -365,6 +365,14 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
       | Some state ->
         Keeper_memory_writer_health.section_json ~config:(Mcp_server.workspace_config state))
   in
+  let subsystems = Subsystem_health.observations () in
+  let subsystem_health =
+    compute_section ~name:"subsystem_health" ~timings (fun () ->
+      Server_health_rollup.subsystem_status subsystems ~supervisor:(fun () ->
+        Option.map (fun state ->
+          let config = Mcp_server.workspace_config state in
+          Keeper_runtime.supervisor_observation ~base_path:config.base_path) server_state))
+  in
   (* The sections come first and the rollup reads them, rather than the rollup
      being handed the eight it used to name. The rollup fields are
      appended after, so the payload's key order is unchanged. *)
@@ -390,7 +398,8 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
     ("schedule_runner", schedule_runner_status_json ());
     ("runtime_startup_degradation", Runtime.startup_report_to_yojson ());
     ("dashboard_surface", Web_dashboard.surface_status_json ());
-    ("subsystems", Subsystem_health.to_yojson ());
+    ("subsystems", Subsystem_health.to_yojson subsystems);
+    ("subsystem_health", subsystem_health);
     ("auxiliary_startup", Server_auxiliary_startup.to_yojson Server_auxiliary_startup.global);
     ("rocq_source_observation", Server_rocq_source_events.health_json ());
     (* Server log visibility belongs on the first health probe too.  Keep the

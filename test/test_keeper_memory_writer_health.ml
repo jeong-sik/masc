@@ -126,6 +126,7 @@ let test_a_process_without_writers () =
     (writer_of config keeper = Health.Keeper_writer_none_in_process);
   check string "the section says so" "none_in_process"
     (text "writers" (Health.section_json ~config));
+  check string "no writer to grade" "idle" (text "status" (Health.section_json ~config));
   check bool "and it lists no Keeper" true
     (match Health.section_json ~config with
      | `Assoc fields -> not (List.mem_assoc "keepers" fields)
@@ -143,6 +144,8 @@ let test_a_keeper_before_its_writer () =
     check (list string) "W1" [ "W1" ] (alarms row);
     check string "a warning" "warn" (text "level" row);
     check bool "the section counts it" true (member "warn" (Health.section_json ~config) = `Int 1);
+    check bool "boot needs no operator" true
+      (member "operator_action_required" (Health.section_json ~config) = `Bool false);
     check_listed_as_asked "the Keeper's writer is booting too" config;
     check bool "and a Keeper outside the registry has no writer" true
       (writer_of config "outside-the-registry" = Health.Keeper_writer_none);
@@ -219,7 +222,11 @@ let test_a_stopped_writer () =
     check bool "stopped writer offers adopt" true (List.mem "adopt" stopped_acts);
     check bool "stopped writer offers resume" true (List.mem "resume" stopped_acts);
     check_listed_as_asked "the Keeper's writer has the same stopped store" config;
-    check bool "the section counts it" true (member "error" (Health.section_json ~config) = `Int 1);
+    let section = Health.section_json ~config in
+    check bool "the section counts it" true (member "error" section = `Int 1);
+    check string "graded stop" "error" (text "status" section);
+    check (list string) "the current stop identifies the writer" [keeper ^ ".E1.store_stopped_log_unreadable"]
+      (string_list "operator_action_reasons" section);
     let path =
       Masc.Keeper_memory_os_current_layout.path_for_keepers_dir
         ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
@@ -312,6 +319,8 @@ let test_a_writer_resting_on_an_input_fault () =
     let row = row_of config in
     check string "its state" "resting" (text "state" row);
     check (list string) "E3" [ "E3" ] (alarms row);
+    check (list string) "unreadable input needs inspection" [keeper ^ ".E3.input_fault"]
+      (string_list "operator_action_reasons" (Health.section_json ~config));
     let e3_acts = string_list "available_acts" row in
     check bool "input fault offers resume" true (List.mem "resume" e3_acts);
     check bool "input fault offers skip_line" true (List.mem "skip_line" e3_acts);
@@ -539,6 +548,10 @@ let test_a_writer_every_slot_refused () =
     let row = row_of config in
     check string "its state" "resting" (text "state" row);
     check (list string) "E4, and W1 for what is still unread" [ "E4"; "W1" ] (alarms row);
+    let section = Health.section_json ~config in
+    check string "current refusal affects the grade" "degraded" (text "status" section);
+    check bool "no manual action for the refusal alone" true
+      (member "operator_action_required" section = `Bool false);
     let e4_acts = string_list "available_acts" row in
     check bool "E4 offers resume" true (List.mem "resume" e4_acts);
     check bool "E4 offers skip_item" true (List.mem "skip_item" e4_acts);
@@ -551,6 +564,8 @@ let test_a_writer_every_slot_refused () =
       (fun (machine : Masc.Librarian_machine.t) -> Option.is_none machine.lane);
     let row = row_of config in
     check (list string) "with the lane value gone E4 is off" [ "W1" ] (alarms row);
+    check string "the prior refusal no longer grades the new lane" "ok"
+      (text "status" (Health.section_json ~config));
     check string "and the refusal is about a lane value that is not declared now"
       (Yojson.Safe.to_string (wire ~about_lane_now:false))
       (Yojson.Safe.to_string (member "last_read" row)))

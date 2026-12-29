@@ -408,12 +408,71 @@ let test_queue_action_preserves_ambiguous_ownership () =
   check bool "unknown ownership and incomplete observation survive the wire" true
     (match A.of_json (A.to_json action) with Ok held -> A.equal action held | Error _ -> false)
 
+let test_subsystem_grade () =
+  let module S = Masc.Subsystem_health_state in
+  let only name events =
+    let state, key = S.register S.empty name ~at:1. in
+    List.fold_left (fun s event -> S.apply s key ~at:2. event) state events |> S.entries
+  in
+  let never () = fail "checked an inactive supervisor" in
+  let grade ?(supervisor = never) rows =
+    let section = R.subsystem_status rows ~supervisor in
+    summary ~sections:["subsystem_health", section] ()
+  in
+  let reaches = triple string bool (list string) in
+  let idle =
+    only Keeper_autoboot [Disable] @ only Discord_presence [Start; Crash]
+    @ only Keeper_shutdown_recovery [Start; Finish (Failed_items 1)]
+  in
+  check reaches "an optional failure and historical outcomes have no current action"
+    ("ok", false, []) (grade (idle @ only Session_cleanup [Start]));
+  check reaches "unexpected resident return"
+    ("error", true, ["subsystem_health:session_cleanup.stopped"])
+    (grade (only Session_cleanup [Start; Finish Returned]));
+  check reaches "resident exception"
+    ("error", true, ["subsystem_health:session_cleanup.dead"])
+    (grade (only Session_cleanup [Start; Crash]));
+  let started = only Keeper_autoboot [Start; Finish Returned] in
+  check reaches "bootstrap completion is not a live sweep"
+    ("error", true, ["subsystem_health:keeper_supervisor.stopped"])
+    (grade ~supervisor:(fun () -> Some (Sweep_stopped (Some 3.))) started);
+  check reaches "current sweep clears failure"
+    ("ok", false, [])
+    (grade ~supervisor:(fun () -> Some (Sweeping None)) started);
+  check reaches "unobserved supervisor"
+    ("snapshot_not_ready", false, []) (grade ~supervisor:(fun () -> None) started);
+  check reaches "launch failed"
+    ("error", true, ["subsystem_health:keeper_supervisor.not_registered"])
+    (grade ~supervisor:(fun () -> Some Not_registered) (only Keeper_autoboot [Start; Crash]))
+;;
+
+let test_writer_grade () =
+  let stopped = "a.E1.store_stopped_log_unreadable" in
+  let component =
+    `Assoc
+      [ "status", `String "error"
+      ; "operator_action_required", `Bool true
+      ; "status_reasons", `List [`String stopped; `String "b.E4.read_refused"]
+      ; "operator_action_reasons", `List [`String stopped]
+      ]
+  in
+  let grade = rollup ~sections:["librarian", component] () in
+  check bool "writer requires action" true grade.operator_action_required;
+  check (list string) "only the stuck writer" ["librarian:" ^ stopped] grade.operator_action_reasons;
+  check (list string) "both faults contribute"
+    ["librarian:" ^ stopped; "librarian:b.E4.read_refused"] grade.overall_status_reasons;
+  check (triple string bool (list string)) "no historical writer action"
+    ("ok", false, []) (summary ~sections:[section "librarian" "ok"] ())
+;;
+
 let () =
   run
     "server_health_rollup"
     [ ( "reach"
       , [ test_case "a listed grade moves the status" `Quick
             test_listed_grade_moves_the_status
+        ; test_case "current resident loops" `Quick test_subsystem_grade
+        ; test_case "current writer actions" `Quick test_writer_grade
         ; test_case "queue action preserves ambiguous ownership" `Quick
             test_queue_action_preserves_ambiguous_ownership
         ; test_case "an unlisted section is not reached" `Quick

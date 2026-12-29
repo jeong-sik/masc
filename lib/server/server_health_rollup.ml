@@ -9,6 +9,72 @@ type t =
   ; overall_status_reasons : string list
   }
 
+module Sub = Subsystem_health_state
+
+let subsystem_status rows ~supervisor =
+  let graded = ref [] and excluded = ref [] and failures = ref [] and pending = ref [] in
+  let sweep = ref None in
+  let grade name =
+    graded := name :: !graded
+  in
+  let omit name = excluded := name :: !excluded in
+  let wait name reason = pending := (name ^ "." ^ reason) :: !pending in
+  let fail name reason = failures := (name ^ "." ^ reason) :: !failures in
+  let check_supervisor () =
+    let name = "keeper_supervisor" in
+    grade name;
+    let state, last =
+      match supervisor () with
+      | None -> wait name "not_observed"; "not_observed", None
+      | Some Keeper_runtime.Launching -> wait name "launching"; "launching", None
+      | Some (Sweeping last) -> "alive", last
+      | Some Not_registered -> fail name "not_registered"; "not_registered", None
+      | Some (Sweep_stopped last) -> fail name "stopped"; "stopped", last
+    in
+    sweep := Some (`Assoc [ "status", `String state; "last_progress_at", Json_encode.float_opt last ])
+  in
+  List.iter (fun (row : Sub.observation) ->
+    let name = Sub.name row.name in
+    match Sub.role row.name with
+    | Optional_loop -> omit name
+    | Boot_step ->
+      omit name;
+      (* Boot is a historical observation. Grade the live Pulse that the
+         coordinator was to start, even if the launch itself raised. *)
+      if row.name = Keeper_autoboot then
+        (match row.status with
+         | Registered | Alive | Disabled -> omit "keeper_supervisor"
+         | Completed | Completed_with_errors _ | Dead | Cancelled | Stopped -> check_supervisor ())
+    | Required_loop ->
+      grade name;
+      (match row.status with
+       | Registered -> wait name "registered"
+       | Alive -> ()
+       | Dead -> fail name "dead"
+       | Stopped -> fail name "stopped"
+       | Cancelled -> fail name "cancelled"
+       | Disabled | Completed | Completed_with_errors _ -> fail name "not_running"))
+    rows;
+  let failed = List.rev !failures and waiting = List.rev !pending in
+  let status =
+    if failed <> [] then Health_status.Error
+    else if waiting <> [] then Snapshot_not_ready
+    else if !graded = [] then Idle
+    else Ok
+  in
+  let strings values = `List (List.map (fun word -> `String word) values) in
+  `Assoc
+    [ "status", `String (Health_status.to_string status)
+    ; "scope", `String "registered_required_loops"
+    ; "graded", strings (List.rev !graded)
+    ; "excluded", strings (List.rev !excluded)
+    ; "keeper_supervisor", Option.value !sweep ~default:`Null
+    ; "status_reasons", strings (failed @ waiting)
+    ; "operator_action_required", `Bool (failed <> [])
+    ; "operator_action_reasons", strings failed
+    ]
+;;
+
 (* The sections the rollup grades. The list says nothing about what the
    response carries: it carries every section, named here or not. *)
 let rolled_up_section_names =
@@ -17,6 +83,8 @@ let rolled_up_section_names =
     "fd_accountant";
     "provider_connection_cache";
     "disk_observation";
+    "subsystem_health";
+    "librarian";
     "keeper_fleet_safety";
     "keeper_identity_drift";
     "publication_recovery_activation";

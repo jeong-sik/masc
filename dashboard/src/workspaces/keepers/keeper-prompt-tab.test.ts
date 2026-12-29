@@ -316,7 +316,7 @@ describe('Keeper → Prompt Time-Machine', () => {
   }
   const textOf = (testid: string) => container.querySelector(`[data-testid="${testid}"]`)?.textContent ?? ''
 
-  it('keeps first-round blocks, the final request and the resolved client delta separate while scrubbing', async () => {
+  it.each(['unreported', 'unreadable'])('recovers the same preparation’s measured total after an %s index read', async state => {
     let sendIndex!: (value: Response) => void
     const index = new Promise<Response>(resolve => { sendIndex = resolve })
     let complete!: (value: Response) => void
@@ -336,12 +336,14 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(rects.reduce((sum, part) => sum + Number(part.getAttribute('width')), 0)).toBe(187_087)
     expect(container.querySelector('[data-testid="keeper-prompt-turn-uncaptured"]')).toBeNull()
     expect(server.count(CAPTURE_7)).toBe(0)
-    const unreported = indexTwoTurns()
-    sendIndex(jsonResponse({ ...unreported, entries: unreported.entries.map(entry => ({
-      ...entry, client_cache: { state: 'unreported' },
+    const pendingIndex = indexTwoTurns()
+    sendIndex(jsonResponse({ ...pendingIndex, entries: pendingIndex.entries.map(entry => ({
+      ...entry, client_cache: { state },
     })) }))
     await waitFor(() => expect(textOf('keeper-prompt-context-strip')).toContain('14 B'))
+    const readNote = () => container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')
     expect(client()).toBeNull()
+    expect(Boolean(readNote())).toBe(state === 'unreadable')
     complete(jsonResponse(capture7({
       client_cache: {
         state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a',
@@ -349,6 +351,7 @@ describe('Keeper → Prompt Time-Machine', () => {
       },
     })))
     await waitFor(() => expect(Number(client()?.value)).toBeCloseTo(99.078758, 5))
+    expect(readNote()).toBeNull()
     expect(meter()?.getAttribute('aria-valuenow')).toBe('3049233')
     expect(meter()?.getAttribute('aria-valuemax')).toBe('3077585')
     expect(Number(container.querySelector<HTMLDataElement>(

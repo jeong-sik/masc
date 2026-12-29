@@ -38,10 +38,11 @@ turns.count = turns.entries.length
 const captures = turns.entries.map(({ record }) => {
   const { trace_id, turn_ref, absolute_turn, ts } = record
   const latest = absolute_turn === 7
-  const text = latest ? '다음 관측은 동쪽 능선에서 시작합니다.' : '관측 기록을 정리합니다.'
+  const text = latest ? '다음 관측은 동쪽 능선에서 시작합니다.'
+    : absolute_turn === 6 ? '다음 관측은 서쪽 능선에서 시작합니다.' : '관측 기록을 정리합니다.'
   const bytes = Buffer.byteLength(text)
   const block = {
-    id: latest ? 'memory_os_recall' : 'dynamic_context', destination: 'extra_context',
+    id: latest || absolute_turn === 6 ? 'memory_os_recall' : 'dynamic_context', destination: 'extra_context',
     bytes, sha256: createHash('sha256').update(text).digest('hex'),
   }
   const cache = readings.get(absolute_turn)
@@ -51,7 +52,10 @@ const captures = turns.entries.map(({ record }) => {
   }
   return {
     index: {
-      ...identity, block_count: 1, total_block_bytes: bytes, blocks: [block],
+      ...identity,
+      // Only the later body read can provide this measurement.
+      ...(latest ? { client_cache: { state: 'unreadable' } } : {}),
+      block_count: 1, total_block_bytes: bytes, blocks: [block],
       assembled_bytes: bytes, has_assembled: true, system_prompt_bytes: 0, has_system_prompt: false,
     },
     body: {
@@ -60,6 +64,30 @@ const captures = turns.entries.map(({ record }) => {
     },
   }
 })
+
+// The previous text differs within a single block. Bytes in the shared
+// Korean words are counted independently from the reported cache tokens.
+function promptDiff() {
+  const [after, before] = captures.map(item => item.body)
+  const next = after.blocks[0]
+  const prev = before.blocks[0]
+  const change = {
+    status: 'changed', from_bytes: prev.bytes, to_bytes: next.bytes, delta_bytes: next.bytes - prev.bytes,
+    from_sha256: prev.sha256, to_sha256: next.sha256, added_lines: 1, removed_lines: 1,
+    hunks: [{ old_start: 1, old_count: 1, new_start: 1, new_count: 1,
+      lines: [{ kind: 'removed', old_line: 1, text: prev.text }, { kind: 'added', new_line: 1, text: next.text }],
+    }],
+  }
+  return {
+    schema: 'masc.prompt-diff.v1', keeper, from_turn_ref: before.turn_ref, to_turn_ref: after.turn_ref,
+    from_captured_at: before.captured_at, to_captured_at: after.captured_at,
+    summary: { from_total_bytes: prev.bytes, to_total_bytes: next.bytes, delta_bytes: change.delta_bytes,
+      blocks_added: 0, blocks_removed: 0, blocks_changed: 1, blocks_unchanged: 0 },
+    blocks: [{ ...change, id: next.id, from_destination: prev.destination, to_destination: next.destination }],
+    system_prompt: { status: 'both_absent' },
+    assembled: { ...change, common_prefix_bytes: Buffer.byteLength('다음 관측은 ') },
+  }
+}
 
 export async function checkKeeperPrompt({ page, origin, size, capture }) {
   const base = '/api/v1/keepers/' + keeper + '/'
@@ -75,6 +103,13 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
         const hit = captures.find(item => item.body.turn_ref === url.searchParams.get('turn_ref'))
         return hit ? route.fulfill({ json: hit.body }) : route.fulfill({ status: 404, json: {} })
       }
+      case 'prompt-diff': {
+        const diff = promptDiff()
+        if (url.searchParams.get('from') !== diff.from_turn_ref || url.searchParams.get('to') !== diff.to_turn_ref) {
+          return route.fulfill({ status: 404, json: {} })
+        }
+        return route.fulfill({ json: diff })
+      }
       case 'provider-input': return route.fulfill({ status: 404, json: { error: 'No provider snapshot' } })
       default: return route.fallback()
     }
@@ -88,6 +123,10 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   )
   await delta.waitFor()
   await page.getByTestId('keeper-prompt-block').waitFor()
+  const timeline = page.getByTestId('keeper-prompt-timeline')
+  const selectionFits = () => timeline.getByRole('option', { selected: true }).evaluate(option =>
+    option.offsetWidth <= option.parentElement.clientWidth && option.scrollWidth <= option.clientWidth)
+  assert(await selectionFits())
   await panel.scrollIntoViewIfNeeded()
   const geometry = await meter.evaluate(el => ({
     read: el.querySelector('rect').getBoundingClientRect().width,
@@ -105,7 +144,7 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   await capture(page, size + '-keeper-prompt-cache')
   const older = page.locator('button[data-turn-ref="trace-one#6"]')
   if (size === 'phone') await older.tap()
-  else await page.getByTestId('keeper-prompt-timeline').press('ArrowRight')
+  else await timeline.press('ArrowRight')
   await panel.locator('[role="meter"][aria-valuenow="0"]').waitFor()
   await panel.getByRole('note').waitFor()
   assert.equal(await delta.count(), 0)
@@ -118,6 +157,7 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
     if (size === 'phone') await option.tap()
     else await option.click()
     await panel.locator(`[role="meter"][aria-valuenow="${read}"][aria-valuemax="${input}"]`).waitFor()
+    assert(await selectionFits())
     await panel.scrollIntoViewIfNeeded()
     assert.equal(await panel.evaluate(el => el.scrollWidth > el.clientWidth), false)
   }
@@ -134,4 +174,17 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   await select(3, 184_552, 344_110)
   assert.equal(await panel.locator('[data-request]').count(), 0)
   await capture(page, size + '-keeper-prompt-held')
+  await select(7, 3_049_233, 3_077_585)
+  await page.locator('button[data-view="diff"]').click()
+  const diff = page.getByTestId('keeper-prompt-diff-view')
+  const details = diff.locator('details[data-carrier="assembled"]')
+  await details.scrollIntoViewIfNeeded()
+  const common = await details.locator('data').getAttribute('value')
+  assert.equal(Number(common), 17)
+  assert.equal(await diff.locator('[data-carrier="system_prompt"] data').count(), 0)
+  await details.locator('summary').click()
+  await details.locator('.kpt-diff-hunks').waitFor()
+  assert.equal(await details.evaluate(el => el.scrollWidth > el.clientWidth), false)
+  assert.equal(await meter.getAttribute('aria-valuenow'), '3049233')
+  await capture(page, size + '-keeper-prompt-prefix')
 }

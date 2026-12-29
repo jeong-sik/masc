@@ -97,5 +97,8 @@ export function captureReading(
   if (!body || (index && (body.turn_ref !== index.turn_ref || body.captured_at < index.captured_at))) return listed
   const hydrated = body.request_cache ?? body.client_cache
   if (!index || body.captured_at > index.captured_at) return hydrated
+  // A failed index read cannot disprove a measurement from the same
+  // preparation. Keep the error if the body has no measurement either.
+  if (listed?.state === 'unreadable' && hydrated?.state === 'measured') return hydrated
   return listed === undefined || listed.state === 'unreported' ? hydrated ?? listed : listed
 }

@@ -177,23 +177,38 @@ describe('a look on the Lanes screen', () => {
     authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
     const room = pictureDesk()
     const storage = window.localStorage
-    const read = storage.getItem.bind(storage)
-    const save = storage.setItem.bind(storage)
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(key => key.startsWith('dashboard:lanes-filters:') ? '{"working":true}' : read(key))
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
-      if (key.startsWith('dashboard:lanes-filters:')) throw new Error('no storage')
-      save(key, value)
+    const damaged = vi.fn(() => '{"working":true}')
+    const denied = vi.fn((_selection: unknown) => { throw new DOMException('full', 'QuotaExceededError') })
+    // The test window can supply a standalone storage object with its own methods.
+    const access = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
+      getItem: key => key.startsWith('dashboard:lanes-filters:') ? damaged() : storage.getItem(key),
+      setItem: (key, value) => {
+        if (key.startsWith('dashboard:lanes-filters:')) denied(JSON.parse(value))
+        else storage.setItem(key, value)
+      },
+      removeItem: key => storage.removeItem(key),
+      clear: () => storage.clear(),
+      key: index => storage.key(index),
+      get length() { return storage.length },
     })
     try {
       const { card, ids, stage } = await openPicture(room)
+      const trigger = screen.getByTestId('lanes-look-filter')
+      const warning = () => trigger.closest('.lk-filter-bar')?.querySelector('[role="status"]')
+      expect(damaged).toHaveBeenCalled()
       expect(new Set(ids())).toEqual(new Set(['press', 'news']))
       expect(stage.hand.edits).toBeUndefined()
+      expect(warning()).toBeTruthy()
+      fireEvent.click(trigger)
+      fireEvent.click(await screen.findByRole('button', { name: '전체 초기화' }))
+      await waitFor(() => expect(warning()).toBeNull())
       card('press')
       fireEvent.click(await screen.findByRole('button', { name: '숨기기' }))
       await waitFor(() => expect(ids()).toEqual(['news']))
-      expect(screen.getByTestId('lanes-look-filter').closest('.lk-filter-bar')?.querySelector('[role="status"]')).toBeTruthy()
+      expect(denied).toHaveBeenCalledWith(expect.objectContaining({ flows: { mode: 'hide', ids: ['press'] } }))
+      expect(warning()).toBeTruthy()
       expect(room.savePatch).not.toHaveBeenCalled()
-    } finally { room.leave() }
+    } finally { access.mockRestore(); room.leave() }
   })
 
   it('starts on the list and draws the first picture only when the reader asks for it', async () => {

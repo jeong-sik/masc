@@ -1399,9 +1399,9 @@ let test_delete_keeper_group_waits_for_config_recovery () =
     (Sys.file_exists group_path)
 
 (* 18d. A settings patch of a group reads the file as the group's members do.
-        They refuse a link, so the patch refuses it too: a write would put a
-        regular file where the link was. *)
-let test_settings_patch_refuses_a_linked_group_file () =
+        They refuse a link and a group without a name, so the patch refuses
+        both before it writes, even when its edit would give the name. *)
+let test_settings_patch_refuses_an_unreadable_group_file () =
   with_workspace @@ fun ~base_path ~config ->
   let groups_dir =
     Filename.concat
@@ -1411,7 +1411,7 @@ let test_settings_patch_refuses_a_linked_group_file () =
   mkdir_p groups_dir;
   let group_path id = Filename.concat groups_dir (id ^ ".toml") in
   let text = "# kept\n[group]\nname = \"Builders\"\n" in
-  let rename ~dry_run id =
+  let rename ?(text = text) ~dry_run id =
     Server_dashboard_http_candle_config.config_patch_json ~config
       ~actor:"group-link-test" ~caller:None
       ~body_str:
@@ -1453,7 +1453,20 @@ let test_settings_patch_refuses_a_linked_group_file () =
   Alcotest.(check bool) "the link is still a link" true
     ((Unix.lstat (group_path "linked")).Unix.st_kind = Unix.S_LNK);
   Alcotest.(check string) "the file it points to is unchanged" text
-    (Fs_compat.load_file shared)
+    (Fs_compat.load_file shared);
+  let nameless = "[group]\nname = \"\"\n" in
+  write_raw (group_path "nameless") nameless;
+  List.iter
+    (fun dry_run ->
+      match rename ~text:nameless ~dry_run "nameless" with
+      | Ok _ -> Alcotest.failf "a nameless group was patched (dry_run=%b)" dry_run
+      | Error (_, body) ->
+          Alcotest.(check string) "the stored group does not parse"
+            "validation_failed"
+            (gql_string (gql_member "code" (gql_member "error" body))))
+    [ true; false ];
+  Alcotest.(check string) "the nameless group is unchanged" nameless
+    (Fs_compat.load_file (group_path "nameless"))
 
 let suites =
   let open Alcotest in
@@ -1478,7 +1491,7 @@ let suites =
             `Quick test_patchbay_group_membership_waits_for_locks
       ; test_case "deleteKeeperGroup refuses while a config journal awaits recovery"
             `Quick test_delete_keeper_group_waits_for_config_recovery
-      ; test_case "a settings patch refuses a linked group file"
-            `Quick test_settings_patch_refuses_a_linked_group_file
+      ; test_case "a settings patch refuses a group file its members cannot read"
+            `Quick test_settings_patch_refuses_an_unreadable_group_file
       ] )
   ]

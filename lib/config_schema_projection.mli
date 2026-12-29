@@ -170,12 +170,13 @@ val open_target : config_target -> (unit, error) result
     Keeper, {!Store_unavailable} when the owner of a Keeper is not known.
     {!read} asks it, and a patch asks it before it reads the file. *)
 
-val read_group_text :
-  base_path:string -> id:string -> (Patchbay_first_class.slug * string, error) result
-(** The text of the group file a [Target_group id] names, read through
-    {!Keeper_group_config.read_one} as its members read it. {!read} shows this
-    text and a patch edits it, so a file the members cannot read, such as a
-    link, is refused by both and stays as it is. *)
+val read_group :
+  base_path:string -> id:string -> (Keeper_group_config.t * string, error) result
+(** The group a [Target_group id] names and the text of its file, read as its
+    members read it: {!Keeper_group_config.read_one}, then
+    {!Keeper_group_config.parse_toml}. {!read} shows this group and a patch
+    edits this text, so a file the members cannot read, such as a link or one
+    with a blank name, is refused by both and stays as it is. *)
 
 val read : base_path:string -> target:config_target -> unit -> (schema_data, error) result
 (** Read and project the categorized config schema for [target], when

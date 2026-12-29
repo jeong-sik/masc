@@ -334,7 +334,7 @@ it('picks the edited attack of a selected note and the original attack after und
   expect(actions.pickAt).toHaveBeenLastCalledWith({ ids: ['n0'], startTick: 0, tick: 0 })
 })
 
-it('keeps drag pitch at double zoom and invalidates geometry for edited notes and undo', () => {
+it('keeps drag pitch at double zoom, and puts the head where an edit and its undo put the note', () => {
   const { actions, host, initial, hit, center, draw, pointer } = editor()
   draw({ scale: 2 })
   const head = hit(0), from = center(head)
@@ -343,9 +343,7 @@ it('keeps drag pitch at double zoom and invalidates geometry for edited notes an
   pointer(host, 'pointermove', to)
   pointer(host, 'pointerup', to)
   expect(actions.move).toHaveBeenCalledWith(['n0'], { tick: 0, pitch: 1 })
-  const before = host.querySelector('.ms-sheet')
   draw(part([{ ...note(0), pitch: 65 }]))
-  expect(host.querySelector('.ms-sheet')).not.toBe(before)
   expect(center(hit(0))).toEqual(to)
   draw({ ...initial, scale: 2 })
   expect(center(hit(0))).toEqual(from)

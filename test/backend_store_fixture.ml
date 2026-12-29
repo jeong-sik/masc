@@ -13,7 +13,7 @@ let require = function
   | Error error -> Alcotest.fail (Backend.show_error error)
 
 let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) ?(writing=ignore)
-    ?(opening_dir=ignore) ?(publishing=ignore) ?(stating=ignore) fs : Eio.Fs.dir_ty Eio.Path.t =
+    ?(opening_dir=ignore) ?(publishing=ignore) ?(stating=ignore) ?(unlinking=ignore) fs : Eio.Fs.dir_ty Eio.Path.t =
   let rec observe : 'a. ([> Eio.Fs.dir_ty ] as 'a) Eio.Resource.t -> 'a Eio.Resource.t =
     fun (Eio.Resource.T (dir, ops)) ->
       let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
@@ -25,6 +25,9 @@ let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) ?(writing=igno
         let rename dir old_path new_dir new_path =
           publishing new_path;
           Dir.rename dir old_path new_dir new_path
+        let unlink dir path =
+          unlinking path;
+          Dir.unlink dir path
         let open_out dir ~sw ~append ~create path =
           let flow = Dir.open_out dir ~sw ~append ~create path in
           writing path;

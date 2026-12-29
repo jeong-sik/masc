@@ -19,6 +19,8 @@ type 'a result = ('a, error) Stdlib.result
 
 type health_result = {
   latency_ms : float;
+  (** Elapsed monotonic milliseconds through the cleanup attempt, including
+      a failed cleanup. *)
   is_healthy : bool;
 }
 

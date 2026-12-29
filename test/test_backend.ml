@@ -840,12 +840,53 @@ let test_private_creation_modes () =
       Alcotest.(check int) "atomic_update lock file is owner-only" 0o600
         (perm (state_path ^ ".lock")))
 
-(** Test health check *)
+(* Bound the reported time by the operations seen inside the actual file
+   capability and the caller's stopwatch. No fixed disk speed or sleep. *)
 let test_health_check () =
-  with_eio_env @@ fun backend ->
-  match Backend.FileSystem.health_check backend with
-  | Ok result -> Alcotest.(check bool) "is healthy" true result.is_healthy
-  | Error _ -> Alcotest.fail "health check failed"
+  let module Store = Backend.FileSystem in
+  let module Watch = Monotonic_deadline in
+  with_store @@ fun ~fs ~config store ->
+  let prefix = "_health_check_" in
+  let old_key = prefix ^ config.backend_config.node_id in
+  Store.set store old_key "existing data" |> require;
+  let probes () =
+    Store.list_keys store ~prefix |> require |> List.filter (fun key -> key <> old_key)
+  in
+  let check_cleanup ~refuse =
+    let opened = ref None and until_delete = ref None in
+    let writing _ = opened := Some (Watch.start ()) in
+    let unlinking _ =
+      until_delete := Option.map Watch.elapsed_ms !opened;
+      if refuse then raise (Sys_error "refuse probe deletion")
+    in
+    let db = Store.create ~fs:(observe_fs ~writing ~unlinking fs) config.backend_config in
+    let outer = Watch.start () in
+    let result = Store.health_check db |> require in
+    let upper = Watch.elapsed_ms outer in
+    let lower =
+      match !until_delete with
+      | Some ms -> ms
+      | None -> Alcotest.fail "no write followed by cleanup"
+    in
+    Alcotest.(check bool) "cleanup result" (not refuse) result.is_healthy;
+    Alcotest.(check bool) "elapsed ms cover the write through the unlink attempt"
+      true (lower > 0. && lower <= result.latency_ms && result.latency_ms <= upper);
+    Alcotest.(check string) "pre-existing data survives" "existing data"
+      (Store.get store old_key |> require);
+    match refuse, probes () with
+    | false, [] -> ()
+    | true, [key] -> Store.delete store key |> require
+    | _ -> Alcotest.fail "unexpected probe files after cleanup"
+  in
+  check_cleanup ~refuse:false;
+  check_cleanup ~refuse:true;
+  let stating _ = raise (Sys_error "refuse exclusive creation") in
+  let db = Store.create ~fs:(observe_fs ~stating fs) config.backend_config in
+  (match Store.health_check db with
+   | Error (Backend.IOError _) -> ()
+   | Error err -> Alcotest.fail (Backend.show_error err)
+   | Ok _ -> Alcotest.fail "failed write reported as a completed probe");
+  Alcotest.(check (list string)) "no failed probe published" [] (probes ())
 
 let () =
   Alcotest.run "Backend" [

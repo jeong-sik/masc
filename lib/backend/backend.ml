@@ -748,12 +748,13 @@ module FileSystem = struct
   (** {2 Health Check} *)
 
   let health_check t =
-    let test_key = "_health_check_" ^ t.config.node_id in
-    let test_value = string_of_float (Time_compat.now ()) in
-    let* () = set t test_key test_value in
-    match delete t test_key with
-    | Ok () -> Ok { latency_ms = 0.0; is_healthy = true }
-    | Error _ -> Ok { latency_ms = 0.0; is_healthy = false }
+    (* Two callers on the same node can overlap. Only delete a key this
+       call exclusively created, even if the chosen name was already in use. *)
+    let started = Monotonic_deadline.start () in
+    let key = Random_id.prefixed ~prefix:"_health_check_" ~bytes:node_id_suffix_bytes in
+    let* _ = set_payload ~mode:Create ~capture_version:false t key t.config.node_id in
+    let is_healthy = Result.is_ok (delete t key) in
+    Ok { latency_ms = Monotonic_deadline.elapsed_ms started; is_healthy }
 
 end
 

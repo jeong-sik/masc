@@ -18,6 +18,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   withdrawn: '초대 코드를 폐기했습니다.',
   codeLead: '초대받은 사람이 이 앱에 DM으로 코드만 보내면 손님이 됩니다.',
   reviewTools: 'Patchbay 열기 (새 탭)',
+  reviewAccount: '내 로그인 방식과 계정 ID 확인 (새 탭)',
   openApprovals: '승인하러 가기',
   approvalsUnavailable: '승인 대기 목록을 확인하지 못했습니다.',
   heldFor: (duration: string) => `가장 오래된 일은 ${duration}째 기다리고 있습니다.`,

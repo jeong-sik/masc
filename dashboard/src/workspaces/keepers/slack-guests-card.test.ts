@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
@@ -101,17 +101,21 @@ function watchChanges() {
   }
 }
 
+// Unsubscribe the mounted panel before resetting the session. A reset
+// otherwise looks like another user signing in and starts a new list read.
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  resetAuthStateForTests()
+  resetShellStateForTests()
+  resetRouterForTests()
+})
+
 describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resetShellStateForTests()
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-owner', csrfToken: CSRF })
-  })
-  afterEach(() => {
-    vi.restoreAllMocks()
-    resetAuthStateForTests()
-    resetShellStateForTests()
-    resetRouterForTests()
   })
 
   it('keeps each invited account visible when its name is absent or unreadable', async () => {
@@ -432,13 +436,44 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.queryByTestId('slack-owner-code')).toBeNull()
   })
 
-  it('does not offer ownership or guest management to a second manager', async () => {
-    guestServer({ owner: { state: 'another' } })
+  it('keeps guest management with the registering MASC account and lets another admin check only their own profile', async () => {
+    const asAdmin = (accountId: string) => makeSignedInSession({ role: 'admin', accountId, csrfToken: CSRF })
+    authSession.value = asAdmin('acct-owner')
+    const switchAccount = (account: string) => act(async () => {
+      authSession.value = asAdmin(account)
+      sessionEpoch.value += 1
+    })
+    const { sent } = guestServer({ list: () => {
+      const session = authSession.peek()
+      return session.kind === 'signed_in' && session.accountId === 'acct-owner'
+        ? jsonResp({ owner: OWNER, grants: [PERSON], invitations: [pending] })
+        : jsonResp({ owner: { state: 'another' }, grants: [], invitations: [],
+            former_guests: [PERSON], former_guest_count: 1 })
+    } })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
-    await waitFor(() => expect(view.getByText(/다른 사람이 Slack 주인/)).toBeTruthy())
+    await view.findByText(PERSON.slack_user_id)
+    expect(view.getByTestId('slack-invitation')).toBeTruthy()
+    await switchAccount('acct-second-admin')
+    const link = await view.findByRole('link', { name: /내 로그인 방식과 계정 ID 확인/ })
+    expect(link.getAttribute('href')).toBe('#/account/profile')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(view.getByTestId('slack-guest-status').getAttribute('data-tone')).toBe('neutral')
+    expect(view.queryByTestId('slack-guest-empty')).toBeNull()
+    expect(view.queryByTestId('slack-invitation')).toBeNull()
+    expect(view.queryByTestId('slack-former-guest')).toBeNull()
+    expect(view.container.textContent).not.toContain(PERSON.slack_user_id)
+    expect(view.container.textContent).not.toContain(OWNER.slack_user_id)
     expect(button(view.container, 'take-code')).toBeNull()
     expect(button(view.container, 'register-owner')).toBeNull()
     expect(button(view.container, 'take-owner-code')).toBeNull()
+    expect(button(view.container, 'revoke')).toBeNull()
+
+    await switchAccount('acct-owner')
+    await view.findByText(PERSON.slack_user_id)
+    expect(view.getByTestId('slack-invitation')).toBeTruthy()
+    expect(button(view.container, 'revoke')).toBeTruthy()
+    expect(view.queryByRole('link', { name: /내 로그인 방식과 계정 ID 확인/ })).toBeNull()
+    expect(sent.map(r => r.method)).toEqual(['GET', 'GET', 'GET'])
   })
 
   it('marks a held invitation so it can still be revoked', async () => {
@@ -916,12 +951,6 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
 })
 
 describe('who sees the card of who a Keeper answers in Slack', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-    resetAuthStateForTests()
-    resetShellStateForTests()
-  })
-
   it('shows it to the owner of a Person Keeper', async () => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-owner', csrfToken: CSRF })

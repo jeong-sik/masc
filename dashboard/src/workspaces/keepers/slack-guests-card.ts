@@ -8,7 +8,7 @@ import type { ApiError } from '../../core/transport'
 import { formatDuration } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
-import { patchbayPath, settingsConnectorsPath } from '../../routes/paths'
+import { patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { keeperTabAddress, navigate, type ResolvedRoute } from '../../routes/router'
 import { hitlSourceStatus, pendingApprovals, pendingGateApprovals, pushShellToast } from '../../shell/shell-state'
 import { chatApprovalsOf } from './keeper-chat-approvals'
@@ -441,6 +441,11 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
         <div className="sg-status" role="status" data-testid="slack-guest-status" data-tone=${tone}>
           <strong className="sg-now kp-wrap-text">${status.now}</strong>
           ${status.next !== null && html`<p className="kp-wrap-text">${status.next}</p>`}
+          ${owner?.state === 'another' && html`
+            <div>
+              <a href=${`#${ROUTE.accountProfile}`} target="_blank" rel="noopener noreferrer">${words.reviewAccount}</a>
+            </div>
+          `}
           ${approvalsFailed && html`<p className="kp-wrap-text">${words.approvalsUnavailable}</p>`}
           ${held && heldSince !== null && html`<${HeldFor} since=${heldSince} />`}
           ${held && html`

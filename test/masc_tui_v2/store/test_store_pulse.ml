@@ -865,6 +865,53 @@ let test_pulse_counts_keepers_by_sandbox () =
     { none with microvm_declared = 1; ssh_keepers_count = 2;
       ssh_unbound_keepers_count = 1 }
 
+let test_scorecard_read_boundaries () =
+  let m = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let known data = Observed.known ~observed_at:t0 data in
+  let failure = Observed.failure ~reason:"goals" ~retryable:true ~at:t1 in
+  let failed previous = Observed.settle (Observed.answer_failed failure) previous in
+  let compare label expected actual =
+    Alcotest.(check bool) label true (Observed.equal Int.equal expected actual)
+  in
+  let count planning_goals =
+    let work = { m.work with planning_goals } in
+    (Pulse_scorecard.pulse_hero_metrics { m with work }).active_goals_count
+  in
+  compare "failed request" (failed Observed.unreported) (count (failed Observed.unreported));
+  compare "unknown" Observed.unreported (count Observed.unreported);
+  compare "observed empty" (known 0) (count (known []));
+  let rows =
+    known [ sample_goal ~phase:Wire_goals.Executing ()
+          ; sample_goal ~id:"done" ~phase:Wire_goals.Completed ()
+          ; sample_goal ~id:"waiting" ~phase:Wire_goals.Awaiting_confirmation ()
+          ; sample_goal ~id:"checking" ~phase:Wire_goals.Verifying () ]
+  in
+  compare "shared active phases" (known 3) (count rows);
+  compare "retained reading carries its original time and failure" (failed (known 3)) (count (failed rows));
+  let card = Pulse_scorecard.effective_scorecard m in
+  let board : Wire_board.board_feed =
+    { posts = [board_post "first"]; has_more = true; unreadable_sources = [] }
+  in
+  let knowledge = { m.knowledge with board = known board } in
+  let with_count board_posts_24h =
+    Fleet_roster.apply_shell ~observed_at:t0
+      { generated_at_unix = None; project = None; version = None;
+        scorecard_24h = { card with board_posts_24h }; tasks_done_24h_by_assignee = None;
+        groups = [] } m.fleet
+  in
+  let projected fleet =
+    let model = Pulse_scorecard.sync_effective_scorecard { m with knowledge; fleet } in
+    (Pulse_scorecard.effective_scorecard model).board_posts_24h
+  in
+  compare "page cannot answer a daily total" Observed.unreported (projected (with_count Observed.unreported));
+  compare "counted zero" (known 0) (projected (with_count (known 0)));
+  let fleet = with_count (known 8) in
+  compare "full index wins" (known 8) (projected fleet);
+  compare "failure remains attached to a stale count" (failed (known 8))
+    (projected { fleet with shell = failed fleet.shell });
+  compare "no page fallback on failure" (failed Observed.unreported)
+    (projected { fleet with shell = failed Observed.unreported })
+
 let test_pulse_verdicts_need_both_counts () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let known n = Observed.known ~observed_at:t0 n in
@@ -912,5 +959,6 @@ let suites =
             `Quick test_pulse_counts_keepers_by_sandbox
       ; Alcotest.test_case "the band's verdicts need both counts"
             `Quick test_pulse_verdicts_need_both_counts
+      ; Alcotest.test_case "goal and Board observation boundaries" `Quick test_scorecard_read_boundaries
       ] )
   ]

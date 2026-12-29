@@ -360,6 +360,8 @@ val invalidate_schedule_observations : t -> t
 val filtered_schedules : t -> Wire_schedules.schedule_row list
 val filtered_candle_balances : t -> Wire_candle.candle_balance_row list
 val pulse_active_goals : t -> Wire_goals.goal list
+val pulse_active_goal_count : t -> int Observed.t
+(** The same phases as [pulse_active_goals], retaining read state and time. *)
 val selected_pulse_goal : t -> Wire_goals.goal option
 val move_pulse_goal : delta:int -> t -> t
 val asks_list : t -> Wire_approvals.ask_row list

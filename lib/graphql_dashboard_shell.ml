@@ -195,15 +195,12 @@ let verdicts_24h shell =
         (Dated_jsonl.read_error_to_string error);
       None
 
-(* Counted from the posts in memory. [None] while the Board has not started, or
-   while it holds another workspace's posts. *)
+(* Only a complete post source in this workspace can supply a count. *)
 let board_posts_24h shell =
   Option.bind (Board_dispatch.started ()) (fun store ->
-    Board_dispatch.check_store_workspace ~base_path:shell.config.base_path store
-    |> Result.to_option
-    |> Option.map (fun () ->
-         Board.count_posts_in_window store ~since:(day_start shell)
-           ~until:(window_end shell)))
+    match Board_dispatch.check_store_workspace ~base_path:shell.config.base_path store with
+    | Error _ -> None
+    | Ok () -> Board.count_posts_in_window store ~since:(day_start shell) ~until:(window_end shell))
 
 let read_scorecard shell =
   let backlog = Eio.Lazy.force shell.backlog in

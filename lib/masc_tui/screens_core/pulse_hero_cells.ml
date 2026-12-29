@@ -247,6 +247,19 @@ let done_tasks t =
       anchor t (say t ~ko:"누적 " ~en:"Total " ^ Render_util.int_s n)
   | None, None -> whisper t (unread t t.hero.tasks_done_24h)
 
+let goals t ~ko ~en =
+  let reading = t.hero.active_goals_count in
+  let count = Format_val.format_observed Format_val.Count
+      (Observed.map Float.of_int reading) ~lang:t.model.lang in
+  let age =
+    if Observed.is_stale reading then
+      match Render_util.snapshot_age_str ~model:t.model (Observed.observed_at reading) with
+      | Some text -> " " ^ text ^ say t ~ko:" 전" ~en:" ago"
+      | None -> ""
+    else ""
+  in
+  count ^ say t ~ko ~en ^ age
+
 (* The same without the spaces that the half of a narrow row has no room for. *)
 let tasks_in_short t =
   let finished =
@@ -263,7 +276,7 @@ let tasks_in_short t =
       (counted t ~ko:"진행" ~en:" wip")
       (Observed.to_option t.hero.tasks_in_progress)
   in
-  let goals = counted t t.hero.active_goals_count ~ko:"목표" ~en:"g" in
+  let goals = goals t ~ko:"목표" ~en:"g" in
   say t ~ko:"작업 " ~en:"Tasks "
   ^ String.concat Typography.sep_dot
       ((finished :: Option.to_list going) @ [ goals ])
@@ -418,7 +431,7 @@ let four t =
       Ends
         ( title t (say t ~ko:"작업 · 검증" ~en:"Tasks & Verify"),
           status t Theme.Status_active
-            (counted t t.hero.active_goals_count ~ko:" 목표" ~en:" goals") );
+            (goals t ~ko:" 목표" ~en:" goals") );
       Ends (done_tasks t, verdicts t);
       Bar (passed_share t, whisper t (task_note t));
     ];

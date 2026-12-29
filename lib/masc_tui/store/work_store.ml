@@ -1217,19 +1217,19 @@ let filtered_candle_balances t =
         || List.exists (fun item -> Text_util.contains_ci ~needle:q item) b.owned_items)
       all
 
+let pulse_active (g : Wire_goals.goal) =
+  match g.phase with
+  | Wire_goals.Awaiting_confirmation | Verifying | Executing -> true
+  | Completed | Dropped | Paused _ | Blocked _ -> false
+
+let pulse_active_goal_count t =
+  Observed.map
+    (List.fold_left (fun n g -> if pulse_active g then n + 1 else n) 0)
+    (goals_read t)
+
 let pulse_active_goals t =
   goals t
-  |> List.filter (fun (g : Wire_goals.goal) ->
-         match g.phase with
-         | Wire_goals.Awaiting_confirmation
-         | Wire_goals.Verifying
-         | Wire_goals.Executing ->
-             true
-         | Wire_goals.Completed
-         | Wire_goals.Dropped
-         | Wire_goals.Paused _
-         | Wire_goals.Blocked _ ->
-             false)
+  |> List.filter pulse_active
   |> List.sort (fun (a : Wire_goals.goal) (b : Wire_goals.goal) ->
          let rank = function
            | Wire_goals.Awaiting_confirmation -> 0

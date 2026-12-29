@@ -29,10 +29,14 @@ async def exercise(out):
             inputs=["-f","lavfi","-i","testsrc2=size=640x360:rate=25:duration=60"] if target==video else []
             options=["-c:v","libx264","-preset","veryfast","-crf","25","-threads:v","1","-g","50","-movflags","+faststart","-c:a","aac"] if inputs else ["-c:a","libmp3lame"]
             subprocess.run(["ffmpeg","-nostdin","-v","error",*inputs,"-f","lavfi","-i",f"sine=frequency={hz}:sample_rate=48000:duration={60 if inputs else 15}",*options,str(target)],check=True)
-            frames=array("h",subprocess.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-ss","1","-i",str(target),"-map","0:a:0","-ar","48000","-ac","1","-t","1","-f","s16le","pipe:1"]))
+            # Decode from the beginning so MP3 bit reservoir preroll
+            # cannot be counted as silence in the reference interval.
+            pcm=array("h",subprocess.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",str(target),"-map","0:a:0","-ar","48000","-ac","1","-t","3","-f","s16le","pipe:1"]))
+            frames=pcm[48000:96000]
             frequency=sum(a<=0<b for a,b in pairwise(frames))*48000/len(frames)
             reference[target.name]=frequency
-            assert abs(frequency-hz)<=2,frequency
+            print("Reference",target.name,len(frames),frequency,min(frames),max(frames),flush=True)
+            assert abs(frequency-hz)<=2,(target.name,frequency)
         print("Reference frequencies",reference,flush=True)
         (out/"reference.json").write_text(json.dumps(reference))
         item=hub.vault.register_existing("operator",{"title":"Calibration","file_path":str(video),"duration":60},allow_any_path=True)

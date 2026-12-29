@@ -1,0 +1,119 @@
+.pb-deck {
+  min-width: 0;
+  flex: none;
+  container-type: inline-size;
+}
+
+.pb-deck-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  align-items: start;
+}
+
+.pb-deck-rack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 10px;
+}
+
+.pb-deck-head,
+.pb-deck-actions,
+.pb-deck-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.pb-deck-head {
+  justify-content: space-between;
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.pb-deck-head h2,
+.pb-deck-legend,
+.pb-trace-picker p { margin: 0; }
+.pb-deck-head h2 { font-size: var(--fs-14); }
+.pb-deck-legend { color: var(--pb-ink-soft); font-size: var(--fs-12); }
+.pb-deck-legend span::before {
+  display: inline-block;
+  width: 20px;
+  margin-inline-end: var(--sp-1);
+  border-block-start: 2px solid currentColor;
+  vertical-align: middle;
+  content: '';
+}
+.pb-deck-legend span + span::before { border-block-start: 2px dashed var(--pb-ochre); }
+
+.pb-deck-inspector { min-width: 0; container-type: inline-size; }
+.pb-deck-inspector .pb-cable-strip { margin: 0; }
+.pb-deck-inspector:focus-visible { outline: 2px solid var(--focus); }
+.pb-cable-trial {
+  flex: 1 1 100%;
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  font-size: var(--fs-13);
+  color: var(--pb-ink-soft);
+}
+.pb-cable-trial[data-result="blocked"] strong { color: var(--pb-ochre); }
+.pb-cable-trial[data-result="open"] strong { color: var(--pb-green); }
+.pb-shared-approval-jump { border-style: dashed; border-color: var(--pb-ochre); }
+
+.pb-wiring-guide,
+.pb-trace-picker {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 8px;
+  background: var(--pb-surface);
+}
+
+.pb-guide-path {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pb-guide-path li {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  font-size: var(--fs-12);
+  color: var(--pb-ink-soft);
+  overflow-wrap: anywhere;
+}
+.pb-guide-path li[aria-current] { border-color: var(--pb-blue); }
+.pb-guide-path li span { color: var(--pb-ink); font-weight: 650; }
+.pb-trace-picker label { display: grid; gap: var(--sp-1); font-size: var(--fs-13); }
+.pb-trace-picker select { width: 100%; }
+
+@container (min-width: 1100px) {
+  .pb-deck-layout[data-inspector] { grid-template-columns: minmax(0, 1fr) minmax(296px, 27%); }
+  .pb-deck-inspector .pb-cable-strip { justify-content: flex-start; }
+}
+
+@container (max-width: 490px) {
+  .pb-guide-path { grid-template-columns: minmax(0, 1fr); }
+  .pb-guide-path li { grid-template-columns: minmax(60px, auto) minmax(0, 1fr); }
+}
+
+@container (max-width: 380px) {
+  .pb-deck-inspector .pb-cable-passage { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1); }
+  .pb-deck-inspector .pb-cable-passage-keeper { grid-row: 2; }
+}

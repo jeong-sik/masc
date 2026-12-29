@@ -1,6 +1,6 @@
 /** A saved rule can ask the workspace Gate for a decision. This path has
  *  no jacks, cable ID, passage count or place in the editable document. */
-import { useEffect, useId, useMemo, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useId, useMemo, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react'
 import type { ConfigSchemaData } from '../../api/config-schema'
 import type { ApprovalRoute } from '../../api/dashboard-gate-read'
 import { isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -13,7 +13,7 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
-  humanFilterLabel, parseInJack, parseOutJack, type PatchbayOutsideTextRule, type PatchbayPatch,
+  humanFilterLabel, parseInJack, parseOutJack, type PatchbayCable, type PatchbayOutsideTextRule, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { jobRunsPath, modelJobPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
@@ -68,6 +68,10 @@ interface Props {
   readonly isAdmin: boolean
   readonly read: Read
   readonly refreshToken?: number
+  readonly onShowRules?: () => void
+  readonly editsRules?: boolean
+  readonly replyAction?: (cable: PatchbayCable) => { readonly draft: boolean; readonly open: () => void } | undefined
+  readonly routeRef?: Ref<HTMLElement>
 }
 
 // Gate policy and runtime.toml can change without a patch write. A notice
@@ -193,24 +197,31 @@ function lastReview(recent: ApprovalRoute['recent'], keepers: string[], isAdmin:
     const entry = recent.byKeeper.get(keeper)
     if (!entry) return []
     const evidence = isAdmin ? entry.evidence : undefined
-    return [html`<div key=${keeper} className="pb-route-decision">
-      <time>${formatDateTimeKo(entry.resolvedAt)}</time>
-      ${keepers.length > 1 && html`<strong>${keeper}</strong>`}
-      <code>${entry.tool}</code>
-      <strong>${decisionSourceBadge(entry.source)?.label ?? '판정 주체 미확인'} · ${gateDecisionLabel(entry.decision)}</strong>
-      ${evidence?.slot && html`<span>판정한 모델 <code>${evidence.slot}</code></span>`}
+    return [html`<article key=${keeper} className="pb-route-decision" data-decision=${entry.decision}>
+      <div className="pb-decision-identity"><strong>${keeper}</strong><time>${formatDateTimeKo(entry.resolvedAt)}</time></div>
+      <div className="pb-decision-path">
+        <div><span>도구 호출</span><code>${entry.tool}</code></div>
+        <div><span>판정 주체</span><strong>${decisionSourceBadge(entry.source)?.label ?? '미확인'}</strong>
+          ${evidence?.slot && html`<span>판정한 모델 <code>${evidence.slot}</code></span>`}</div>
+        <div><span>결정</span><strong>${gateDecisionLabel(entry.decision)}</strong></div>
+      </div>
       ${evidence?.reason && html`<p className="pb-route-reason">${evidence.reason}</p>`}
-    </div>`]
+    </article>`]
   })
   return html`
     <div className="pb-route-history" aria-busy=${refreshing}>
       <h4>Keeper별 최근 결정 <span>다른 패치 포함${recent.partial && ' · 일부 기록'}${refreshing && ' · 갱신 중'}</span></h4>
       ${rows.length ? rows : html`<p>불러온 기록에 이 Keeper의 외부 글 승인 결과가 없습니다.</p>`}
+      ${rows.length > 0 && html`<p>도구의 실행 결과는 이 승인 기록에서 확인할 수 없습니다.</p>`}
     </div>
   `
 }
 
-type View = 'rules' | 'gate' | 'judge'
+type View = 'rules' | 'gate' | 'judge' | 'history'
+
+const headings: Record<View, string> = {
+  rules: '승인을 요청하는 규칙', gate: '승인 방식', judge: '자동 판정', history: '도구 승인 기록',
+}
 
 function gateExplanation(route: Route) {
   switch (route.kind) {
@@ -233,10 +244,11 @@ export function PatchbayApprovalRoute(props: Props) {
   const sources = route.kind === 'unreadable' ? [] : props.sources
   const keepers = [...new Set(sources.map(({ rule }) => rule.keeper))]
   const judge = route.kind === 'judge'
+  const readyRoute = route.kind === 'judge' || route.kind === 'manual' ? route : null
   const lane = judge ? route.lane : null
   const available = lane?.status === 'available' && lane.slots.length > 0
   const retry = route.kind === 'failed' || (judge && !available)
-  const viewing = selected === 'judge' && !judge ? 'gate' : selected
+  const viewing = (selected === 'judge' && !judge) || (selected === 'history' && !readyRoute) ? 'gate' : selected
   const inspect = (view: View) => ({
     click: (e: MouseEvent<HTMLButtonElement>) => {
       trigger.current = e.currentTarget
@@ -249,6 +261,11 @@ export function PatchbayApprovalRoute(props: Props) {
     select(null)
     trigger.current?.focus()
   }
+  const showRules = props.onShowRules && html`
+    <button type="button" className="pb-btn" onClick=${props.onShowRules}>
+      ${props.editsRules ? '이 패치 규칙 편집' : '이 패치 규칙 보기'}
+    </button>
+  `
   const replies = props.patch.enabled && keepers.length ? props.patch.cables.flatMap(cable => {
     const from = parseOutJack(cable.fromJack)
     if (from?.port.kind !== 'connector_answer' || from.owner.kind !== 'keeper' || !keepers.includes(from.owner.name)) return []
@@ -257,7 +274,7 @@ export function PatchbayApprovalRoute(props: Props) {
     return [{ keeper: from.owner.name, cable }]
   }) : []
   return html`
-    <section className="pb-route" data-testid="pb-approval-route" aria-label="도구 승인 경로"
+    <section className="pb-route" data-testid="pb-approval-route" aria-label="도구 승인 경로" ref=${props.routeRef} tabIndex=${-1}
       onKeyDown=${(event: KeyboardEvent<HTMLElement>) => {
         if (isDismissEscape(event) && viewing) {
           event.stopPropagation()
@@ -267,25 +284,34 @@ export function PatchbayApprovalRoute(props: Props) {
       <div className="pb-path-title">
         <strong>도구 승인 경로${props.edited && ' · 저장본'}</strong>
         <span>서버 공용 · 도구 실행 전</span>
-        ${replies.length > 0 && html`<span>채널의 마지막 답장에는 별도 케이블이 있습니다.</span>`}
+        ${readyRoute && html`<button type="button" className="pb-btn pb-route-history-button"
+          onClick=${inspect('history').click} aria-expanded=${viewing === 'history'} aria-controls=${panelId}>
+          최근 승인 기록
+        </button>`}
       </div>
-      <div className="pb-node-path">
+      <div className="pb-node-path pb-shared-path">
         <${ApprovalNode} title="도구 호출" icon="keepers" action=${inspect('rules')}
           value=${keepers.length === 1 ? keepers[0] : keepers.length ? `Keeper ${keepers.length}명` : '규칙 확인 불가'} />
         <${ApprovalEdge} />
         <${ApprovalNode} title="승인 Gate" icon="lock" action=${inspect('gate')}
           value=${html`<span aria-live="polite">${gateLabel(route, available)}</span>`} />
-        ${judge && html`
+        ${readyRoute && html`
           <${ApprovalEdge} />
-          <${ApprovalNode} title="공용 Judge" icon="models" action=${inspect('judge')}
-            value=${available ? html`<code>${lane.lane_id}</code>` : '판정 모델 확인 불가'} />
-          <${ApprovalEdge} input=${true} />
-          <${ApprovalNode} title="판정 프롬프트" icon="knowledge" action=${gateTemplate}
-            value=${html`<code>${gateTemplate.key}</code>`} />
-        `}
-        ${route.kind === 'manual' && html`
-          <${ApprovalEdge} />
-          <${ApprovalNode} title="운영자" icon="inbox" action=${{ href: `#${ROUTE.workInbox}` }} value="승인 · 질문" />
+          <div className="pb-approval-branches" data-branch=${judge ? 'true' : undefined}>
+            ${judge && html`
+              <div className="pb-approval-branch">
+                <${ApprovalNode} title="공용 Judge" icon="models" action=${inspect('judge')}
+                  value=${available ? html`<code>${lane.lane_id}</code>` : '판정 모델 확인 불가'} />
+                <${ApprovalEdge} input=${true} />
+                <${ApprovalNode} title="판정 프롬프트" icon="knowledge" action=${gateTemplate}
+                  value=${html`<code>${gateTemplate.key}</code>`} />
+              </div>
+            `}
+            <div className="pb-approval-branch">
+              <${ApprovalNode} title=${judge ? '사람에게 확인' : '운영자'} icon="inbox"
+                action=${{ href: `#${ROUTE.workInbox}` }} value=${judge ? '직접 확인 · 추가 확인' : '승인 · 질문'} />
+            </div>
+          </div>
         `}
       </div>
       ${props.partial && html`<p role="note">일부 패치나 도구 설정을 읽지 못해 확인한 규칙만 표시합니다.</p>`}
@@ -293,7 +319,7 @@ export function PatchbayApprovalRoute(props: Props) {
       <div className="pb-route-detail" id=${panelId} hidden=${viewing === null}>
         ${viewing && html`
           <div className="pb-inspector-title">
-            <strong>${viewing === 'judge' ? '자동 판정' : viewing === 'gate' ? '승인 방식' : '승인을 요청하는 규칙'}</strong>
+            <strong>${headings[viewing]}</strong>
             <button type="button" onClick=${close} aria-label="승인 경로 상세 닫기"><${ShellIcon} name="x" /></button>
           </div>
           ${viewing === 'rules' && html`
@@ -302,12 +328,19 @@ export function PatchbayApprovalRoute(props: Props) {
               ${from ? html`<a href=${`#${patchbayPath(from.id)}`}>${from.name || from.id}</a>` : html`<span>이 패치</span>`}
               <p>${approvalSummary(rule)}</p>
             </div>`)}
+            ${showRules}
             ${replies.length > 0 && html`
               <div className="pb-route-history">
                 <h4>별도 경로 · 채널 답변 → 채널로 답장</h4>
-                ${replies.map(({ keeper, cable }) => html`<p key=${cable.id}>
-                  ${keeper} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}
-                </p>`)}
+                ${replies.map(({ keeper, cable }) => {
+                  const reply = props.replyAction?.(cable)
+                  return html`<div key=${cable.id} className="pb-route-reply">
+                    <p>${keeper} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}</p>
+                    ${reply && html`<button type="button" className="pb-btn" onClick=${reply.open}>
+                      ${reply.draft ? '초안의 답장 케이블 보기' : '이 답장 케이블 보기'}
+                    </button>`}
+                  </div>`
+                })}
                 <p>이 케이블은 턴의 마지막 답장을 보냅니다. 위 규칙은 도구를 호출할 때 적용됩니다.</p>
               </div>
             `}
@@ -315,7 +348,9 @@ export function PatchbayApprovalRoute(props: Props) {
           ${viewing === 'gate' && html`
             <p>${gateExplanation(route)}</p>
             ${judge && html`<p>도구 호출이 규칙에 해당하면 요청자와 출처를 확인합니다. 사람에게 바로 묻거나 공용 Judge에 판정을 요청합니다.</p>`}
-            <a href=${`#${ROUTE.workInbox}`}>${props.isAdmin ? '승인 방식 열기' : '승인 · 질문 열기'}</a>
+            ${props.isAdmin && route.kind === 'failed' && html`
+              <a href=${`#${ROUTE.workInbox}`}>승인 방식 열기</a>
+            `}
           `}
           ${viewing === 'judge' && judge && html`
             <p>요청자와 출처에 따라 Gate가 사람에게 바로 묻거나 공용 Judge에 판정을 요청합니다.</p>
@@ -338,7 +373,10 @@ export function PatchbayApprovalRoute(props: Props) {
               <${JudgeTemplate} />
             </div>
           `}
-          ${viewing !== 'rules' && (judge || route.kind === 'manual') && lastReview(route.recent, keepers, props.isAdmin, refreshing)}
+          ${viewing === 'history' && readyRoute && html`
+            ${lastReview(readyRoute.recent, keepers, props.isAdmin, refreshing)}
+            ${showRules}
+          `}
         `}
       </div>
       ${retry && html`<button type="button" className="pb-btn pb-route-retry" onClick=${reload}>승인 방식 다시 읽기</button>`}

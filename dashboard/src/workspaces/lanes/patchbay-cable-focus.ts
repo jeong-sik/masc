@@ -37,7 +37,7 @@ export interface CableFocus {
 }
 
 /** `scene` is everything whose change puts other cables under the pointer: the hover on a cable ends with it. */
-export function useCableFocus(scene: string): CableFocus {
+export function useCableFocus(scene: string, onPick: (cableId: string) => void): CableFocus {
   const [armedOutJack, setArmedOutJack] = useState<string | null>(null)
   const [pointer, setPointer] = useState<Point2D | null>(null)
   const [hoveredInJack, setHoveredInJack] = useState<string | null>(null)
@@ -53,7 +53,10 @@ export function useCableFocus(scene: string): CableFocus {
     setHoveredInJack(null)
     setPointer(null)
   }, [])
-  const selectCable = useCallback((cableId: string | null) => setPicked({ cableId, flowId: null }), [])
+  const selectCable = useCallback((cableId: string | null) => {
+    if (cableId !== null) onPick(cableId)
+    setPicked({ cableId, flowId: null })
+  }, [onPick])
   const clear = useCallback(() => {
     selectCable(null)
     dropCable()
@@ -77,11 +80,15 @@ export function useCableFocus(scene: string): CableFocus {
     setPointer,
     selectCable,
     deselectCable: () => setPicked((prev) => ({ ...prev, cableId: null })),
-    toggleCable: (cableId) => setPicked((prev) => ({ cableId: prev.cableId === cableId ? null : cableId, flowId: null })),
+    toggleCable: (cableId) => {
+      if (picked.cableId !== cableId) onPick(cableId)
+      setPicked((prev) => ({ cableId: prev.cableId === cableId ? null : cableId, flowId: null }))
+    },
     setHoveredCableId,
     hoverFlow: setHoveredFlowId,
     leaveFlow: (flowId) => setHoveredFlowId((current) => (current === flowId ? null : current)),
     pinFlow: (flowId, cableId) => {
+      onPick(cableId)
       setArmedOutJack(null)
       // The cable strip replaces the chip row under the pointer, so its
       // mouseleave never comes; a kept hover would hold the highlight after Esc.

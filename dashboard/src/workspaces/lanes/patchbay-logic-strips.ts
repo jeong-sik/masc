@@ -12,7 +12,6 @@ import {
 } from './patchbay-jack-bay'
 import {
   describeCableFlow,
-  evaluateGateState,
   extractJackModuleKey,
   humanFilterLabel,
   humanGateLabel,
@@ -23,6 +22,7 @@ import {
   utilityKindLabel,
   type GateEvalContext,
   type PatchbayCable,
+  type PatchbayGateState,
   type PatchbayUtility,
   type PatchbayWalk,
   type PatchbayWalkVocabulary,
@@ -38,6 +38,7 @@ import {
 import { isReviewer, onlyReviews, WalkCard } from './patchbay-walk-card'
 import { WalkForm, type WalkChange } from './patchbay-walk-form'
 import { walkLawText, type WalkLaw } from '../../patchbay/patchbay-walk-law'
+import { previewGateState } from './patchbay-signal-flow'
 
 export interface WalkStripProps {
   readonly walk: PatchbayWalk
@@ -110,7 +111,7 @@ export interface UtilityStripProps {
   readonly jacks: RackJacks
   readonly pulsed: boolean
   /** The signal of the last preview stopped here. */
-  readonly blocked: boolean
+  readonly stopped: PatchbayGateState | undefined
   readonly cables: readonly PatchbayCable[]
   readonly gateContext: GateEvalContext
   readonly groupNameById: ReadonlyMap<string, string>
@@ -124,7 +125,7 @@ export interface UtilityStripProps {
 export function UtilityStrip(props: UtilityStripProps) {
   const { util, look, jacks, gateChoices } = props
   const key = utilityKey(util.id)
-  const gateState = util.kind === 'GATE' ? evaluateGateState(util.gate, props.gateContext) : 'open'
+  const gateState = util.kind === 'GATE' ? props.stopped ?? previewGateState(util.gate, props.gateContext) : 'open'
   const branches = util.kind === 'SWITCH' ? parseSwitchBranches(util) : []
   const inPorts: BayPort[] = util.kind === 'FUSION_INPUT' ? []
     : [bayInPort(jacks.wired, key, 'trigger', '입력', util.kind === 'GATE' ? 'green' : 'blue')]
@@ -146,7 +147,7 @@ export function UtilityStrip(props: UtilityStripProps) {
       data-unused=${look.unused ? 'true' : 'false'}
       data-dimmed=${look.dimmed ? 'true' : 'false'}
       data-pulsed=${props.pulsed ? 'true' : 'false'}
-      data-blocked=${props.blocked ? 'true' : 'false'}
+      data-blocked=${props.stopped ? 'true' : 'false'}
       title=${[`${utilityKindLabel(util.kind)} ${title}`, ...flows].join('\n')}
     >
       <div className="pb-strip-body" data-pb-zone="top-control">
@@ -178,7 +179,7 @@ export function UtilityStrip(props: UtilityStripProps) {
         ${util.kind === 'GATE' && html`
           <div className="pb-gate-status" data-state=${gateState}>
             <span className="pb-dot" data-state=${gateState === 'open' ? 'idle' : gateState === 'closed' ? 'off' : 'warn'} aria-hidden="true"></span>
-            <span>${gateState === 'open' ? '통과 가능' : gateState === 'closed' ? '차단됨' : '동적 확인'}</span>
+            <span>${gateState === 'open' ? '통과 가능' : gateState === 'closed' ? '차단됨' : '실제 사건에서 확인'}</span>
           </div>
           ${gateChoices === null
             ? html`<p className="pb-strip-sub" title=${util.gate ?? ''}>${humanGateLabel(util.gate, props.groupNameById)}</p>`

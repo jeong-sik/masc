@@ -1,0 +1,64 @@
+import { html } from '../../lib/html'
+import type { PatchbayCable } from '../../patchbay/patchbay-model'
+import type { ChangeEvent, Ref } from 'react'
+import './patchbay-rack-workspace.css'
+
+/** The guide points to the same sockets used by click, keyboard and drag. */
+export function WiringGuide({ source, receiver, cable, onFocusJack, onInspect, onDrop, onDismiss }: {
+  readonly source: string | null
+  readonly receiver: string | null
+  readonly cable: PatchbayCable | null
+  readonly onFocusJack: (direction: 'out' | 'in') => void
+  readonly onInspect: () => void
+  readonly onDrop: () => void
+  readonly onDismiss: () => void
+}) {
+  return html`
+    <div className="pb-wiring-guide" role="region" aria-label="한 가닥 잇기">
+      <ol className="pb-guide-path">
+        <li aria-current=${source === null && cable === null ? 'step' : undefined}>
+          <span>내보냄</span>
+          ${source ?? (cable === null ? '신호가 시작되는 잭' : '출발 잭 연결됨')}
+        </li>
+        <li aria-current=${source !== null && cable === null ? 'step' : undefined}>
+          <span>받음</span>
+          ${receiver ?? (cable === null ? '연결할 수신 잭' : '받는 잭 연결됨')}
+        </li>
+        <li aria-current=${cable !== null ? 'step' : undefined}>
+          <span>통과 조건</span>
+          조건을 정하고 미리보기
+        </li>
+      </ol>
+      <div className="pb-deck-actions">
+        ${cable !== null
+          ? html`<button type="button" className="pb-btn" onClick=${onInspect}>조건과 미리보기 열기</button>`
+          : html`<button type="button" className="pb-btn" onClick=${() => onFocusJack(source === null ? 'out' : 'in')}>
+              ${source === null ? '내보냄 잭으로 이동' : '연결 가능한 받음 잭으로 이동'}
+            </button>`}
+        ${source !== null && html`<button type="button" className="pb-btn pb-btn--quiet" onClick=${onDrop}>케이블 내려놓기</button>`}
+        <button type="button" className="pb-btn pb-btn--quiet" onClick=${onDismiss}>안내 닫기</button>
+      </div>
+    </div>
+  `
+}
+
+export function TracePicker({ choices, picked, onPick, pickerRef }: {
+  readonly choices: readonly { id: string; label: string }[]
+  readonly picked: string | null
+  readonly onPick: (id: string) => void
+  readonly pickerRef: Ref<HTMLSelectElement>
+}) {
+  return html`
+    <div className="pb-trace-picker">
+      <label>
+        <span>통과 기록을 읽을 저장된 연결</span>
+        <select className="pb-dsl-select" value=${picked ?? ''} ref=${pickerRef}
+          onChange=${(e: ChangeEvent<HTMLSelectElement>) => { if (e.currentTarget.value) onPick(e.currentTarget.value) }}>
+          <option value="" disabled>연결 선택</option>
+          ${choices.map(({ id, label }) => html`<option key=${id} value=${id}>${label}</option>`)}
+        </select>
+      </label>
+      ${choices.length === 0 && html`<p role="status">이 범위에 기록을 열 수 있는 저장된 연결이 없습니다.</p>`}
+    </div>
+  `
+}

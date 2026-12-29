@@ -48,7 +48,7 @@ describe('patchbay-signal-flow & catenary geometry', () => {
       gateContext: { groups: allBusyGroups },
     })
     expect(wave.hops.map((h) => h.cableId)).toEqual(['submit-to-gate'])
-    expect(wave.blockedUtilities).toContain('review-gate')
+    expect(wave.stoppedUtilities.get('review-gate')).toBe('closed')
   })
 
   it('traces Switch fan-out branches and direct cable pulse', () => {

@@ -15,7 +15,7 @@
  * read; the list says both, since its counts depend on them.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   CablePassageLine, CablePassageOutcome, CablePassagesOutcome, ReadCablePassages,
 } from '../../patchbay/cable-passages'
@@ -138,6 +138,10 @@ export interface CablePassageLogProps {
   readonly fromJack: string
   /** The cable's receiving jack. */
   readonly toJack: string
+  readonly fromLabel?: string
+  readonly toLabel?: string
+  /** The reader picked a stored cable through the rack's trace control. */
+  readonly startOpen?: boolean
   /** Unix seconds: the oldest line the whole record holds. Null when it holds none, or was not read. */
   readonly recordOldestAt: number | null
   /** The record's lines the server could not read. Null when it did not read the record. */
@@ -152,6 +156,7 @@ export interface CablePassageLogProps {
  *  Mount it with the log key from savedPassageRoute so a different session,
  *  patch, cable or pair of jacks starts closed. */
 export function CablePassageLog(props: CablePassageLogProps) {
+  const { patchId, cableId, fromJack, toJack, read, startOpen } = props
   const [state, setState] = useState<LogState>({ kind: 'closed' })
   const [event, selectEvent] = useState<string | null>(null)
   const pending = useRef<AbortController | null>(null)
@@ -163,24 +168,25 @@ export function CablePassageLog(props: CablePassageLogProps) {
   // A read still out when the strip closes must not answer into a closed strip.
   useEffect(() => () => pending.current?.abort(), [])
 
-  const readNow = () => {
+  const readNow = useCallback(() => {
     selectEvent(null)
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
     setState({ kind: 'reading' })
-    void props.read(
-      props.patchId,
-      props.cableId,
-      props.fromJack,
-      props.toJack,
+    void read(
+      patchId,
+      cableId,
+      fromJack,
+      toJack,
       CABLE_PASSAGES_SHOWN,
       controller.signal,
     ).then((res) => {
       if (controller.signal.aborted) return
       setState(res.ok ? { kind: 'read', outcome: res.value } : { kind: 'failed', error: res.error })
     })
-  }
+  }, [read, patchId, cableId, fromJack, toJack])
+  useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])
   const toggle = () => {
     if (state.kind === 'closed') {
       readNow()
@@ -264,8 +270,12 @@ export function CablePassageLog(props: CablePassageLogProps) {
                   <span className="pb-cable-passage-at">${formatRelativeTimeKo(line.at, props.nowSec)}</span>
                   ${event !== null && line.event && html`
                     <div className="pb-passage-trace">
-                      <code>${props.fromJack} → ${props.toJack}</code>
-                      <span>${formatDateTimeKo(line.at)} · ${outcomeLabel}</span>
+                      <div className="pb-passage-path" title=${`${fromJack} → ${toJack}`}>
+                        <strong>${props.fromLabel ?? fromJack}</strong>
+                        <span data-tone=${outcomeTone}>${outcomeLabel}</span>
+                        <strong>${props.toLabel ?? toJack}</strong>
+                      </div>
+                      <time>${formatDateTimeKo(line.at)}</time>
                       ${line.keeperName && line.outcome.kind === 'delivered' && html`
                         <${PassageTurnDetail} turn=${line.event.turn} queued=${queued} />
                       `}

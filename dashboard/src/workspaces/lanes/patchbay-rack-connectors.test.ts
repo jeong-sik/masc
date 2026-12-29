@@ -83,6 +83,7 @@ describe('connector paths and walks on the rack', () => {
       readonly snapshot?: Partial<PatchbaySnapshot>
       readonly saved?: Array<{ id: string; toml: string }>
       readonly savePatch?: PatchbayTransport['savePatch']
+      readonly cablePassages?: PatchbayTransport['cablePassages']
     } = {},
   ) => {
     const base = makeFixtureSnapshot()
@@ -119,7 +120,12 @@ describe('connector paths and walks on the rack', () => {
       ...as.snapshot,
     }
     const mock = makeMockTransport(as.saved ?? [])
-    const transport = { ...mock, savePatch: as.savePatch ?? mock.savePatch, loadSnapshot: vi.fn(async () => ok(snapshot)) }
+    const transport = {
+      ...mock,
+      savePatch: as.savePatch ?? mock.savePatch,
+      cablePassages: as.cablePassages,
+      loadSnapshot: vi.fn(async () => ok(snapshot)),
+    }
     await act(async () => {
       render(h(PatchbayRack, { isAdmin: as.isAdmin ?? true, canWrite: true, initialSnapshot: snapshot, transport }), { container })
     })
@@ -273,14 +279,26 @@ describe('connector paths and walks on the rack', () => {
 
   it('saves a new owner-mention cable only after its channels are chosen', async () => {
     const saved: Array<{ id: string; toml: string }> = []
-    const rack = await mountConnectorPatch({ walks: [], cables: [] }, { saved, snapshot: { configuredKeeperNames: ['imp'] } })
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>(() => new Promise(() => {}))
+    const stored = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const rack = await mountConnectorPatch({ walks: [], cables: [stored] }, {
+      saved, cablePassages: read, snapshot: { configuredKeeperNames: ['imp'] },
+    })
+    await startEditing(container)
     await act(async () => { fireEvent.click(rack.getByTestId('pb-expand-keepers')) })
     await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.out.owner_mention')) })
     await act(async () => { fireEvent.click(rack.getByTestId('pb-jack-keeper:imp.in.inbox')) })
     const every = () => within(rack.getByTestId('pb-cable-channels')).getByRole('button', { name: '모든 채널' })
     expect(every().getAttribute('aria-pressed')).toBe('false')
+    const trace = rack.getByRole('button', { name: '신호 추적' })
+    await act(async () => { fireEvent.click(trace) })
+    const picker = rack.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' })
+    await act(async () => { fireEvent.change(picker, { target: { value: stored.id } }) })
+    expect(read).toHaveBeenCalledTimes(1)
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
     expect(saved).toEqual([])
+    expect(read.mock.calls[0]![5]?.aborted).toBe(true)
+    expect(trace.getAttribute('aria-expanded')).toBe('false')
     expect(container.textContent).toContain('주인을 부른 글을 받을 채널을 고르세요')
     await act(async () => { fireEvent.click(every()) })
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })

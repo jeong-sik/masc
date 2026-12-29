@@ -2064,6 +2064,12 @@ describe('WorkflowsTab DOM integration', () => {
     await gate('group_has_idle')
     await click('pb-cable-pulse')
     expect(done()).toBe('false')
+    await gate('approval_clear')
+    await click('pb-cable-pulse')
+    expect(q('pb-jack-group:reviewers.in.dispatch_one')?.getAttribute('data-flashing')).toBe('false')
+    const trial = q('patchbay-cable-strip')?.querySelector('[role="status"][data-result]')
+    expect(trial?.getAttribute('data-result')).toBe('dynamic')
+    expect(done()).toBe('false')
     await gate('always_open')
     await click('pb-expand-domain')
     await act(async () => {

@@ -1,5 +1,5 @@
-// The manual gallery exercises the built rack and the actual prompt editor.
-// Only reads are provided. The example channel and model IDs are local to this page.
+// The manual gallery exercises the built rack, local cable editing and the prompt editor.
+// The example channel, passages and model IDs are local to this page.
 import assert from 'node:assert/strict'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
@@ -30,6 +30,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   const phone = size === 'phone'
   let invalidMode = phone
   let readCatalog = false
+  const passageReads = []
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
   const patch = {
     ...createEmptyPatch('channel-approval', '채널에서 부르면 답하기'),
@@ -80,6 +81,13 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
     if (op === 'GateSlackAppChannelsReadQuery' && vars.keeper === keeper) {
       return answer({ gateSlackAppChannels: [channel] })
     }
+    if (op === 'PatchbayCablePassagesQuery') {
+      passageReads.push(vars)
+      return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 1, waiting: null,
+        unreadQueues: [], newest: [{ at: 1782522101, subjectKey: 'channel-review-sample', channelId: null, keeperName: keeper,
+          outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef: 'event-channel-review-sample',
+          turnOpenedAt: null, turnClosedAt: null, turnCallsUntil: null, turnRef: null, turnOutcome: null, turnLogUnreadable: false }] } })
+    }
     if (op === 'DashboardGateQuery') return answer(gqlDashboardGateData({
       hitl: gqlDashboardGateHitl({
         gateMode: invalidMode
@@ -127,6 +135,9 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
     await retry.waitFor()
     assert.equal(await trigger.count(), 0)
     assert.ok(await retry.evaluate(el => el.getBoundingClientRect().height >= parseFloat(getComputedStyle(el).getPropertyValue('--mobile-touch-target-min'))))
+    await surface.getByRole('button', { name: /승인 Gate/ }).tap()
+    assert.equal(await surface.getByRole('link', { name: '승인 방식 열기' }).getAttribute('href'), '#/work/inbox')
+    await surface.getByRole('button', { name: '승인 경로 상세 닫기' }).tap()
     invalidMode = false
     await retry.tap()
   }
@@ -144,11 +155,15 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await page.getByTestId('pb-judges').locator('summary').click()
   if (phone) await trigger.tap()
   else await trigger.press('Enter')
+  await surface.locator('.pb-route-input').filter({ hasText: phone ? /보냅니다/ : /제외합니다/ }).waitFor()
+  assert.deepEqual(await surface.getByRole('listitem').allTextContents(), slots)
+  await surface.getByRole('button', { name: '최근 승인 기록' }).click()
   await surface.getByText('keeper_surface_post', { exact: true }).waitFor()
   await surface.getByText(reason, { exact: true }).waitFor()
-  await surface.locator('.pb-route-input').filter({ hasText: phone ? /보냅니다/ : /제외합니다/ }).waitFor()
   assert.equal(await surface.locator('.pb-route-decision span code').innerText(), slots[1])
-  assert.deepEqual(await surface.getByRole('listitem').allTextContents(), slots)
+  await reveal(surface)
+  await capture(page, size + '-approval-decision-trace')
+  await trigger.click()
   for (const path of [surface, local]) {
     const overflow = await path.evaluate(root => [root, ...root.querySelectorAll('.pb-approval-node, .pb-route-detail')]
       .some(node => node.scrollWidth > node.clientWidth || node.getBoundingClientRect().right > innerWidth))
@@ -190,4 +205,39 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await editor.waitFor()
   assert.equal(await editor.inputValue(), toolTemplate, 'The patch judge has its own template around its instructions')
   await capture(page, size + '-approval-prompt-tool')
+
+  await page.evaluate(path => { location.hash = path }, patchbayPath(patch.id))
+  await page.getByRole('button', { name: '신호 추적', exact: true }).click()
+  await page.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' }).selectOption('called')
+  await page.getByRole('button', { name: 'channel-review-sample' }).click()
+  const fromJack = patch.cables[0].fromJack
+  const toJack = patch.cables[0].toJack
+  const read = passageReads.at(-1)
+  assert.deepEqual([read.patchId, read.cableId, read.fromJack, read.toJack], [patch.id, 'called', fromJack, toJack])
+  await reveal(page.getByTestId('pb-cable-passages'))
+  await capture(page, size + '-cable-trace')
+  await page.getByRole('button', { name: '신호 추적', exact: true }).click()
+
+  await page.getByRole('button', { name: '한 가닥 잇기' }).click()
+  const start = page.getByTestId('pb-jack-domain:tasks.out.task_submitted')
+  const end = page.getByTestId('pb-jack-' + toJack)
+  if (phone) await start.tap()
+  else await start.press('Enter')
+  const guide = page.getByRole('region', { name: '한 가닥 잇기' })
+  await guide.getByRole('button', { name: '케이블 내려놓기' }).waitFor()
+  await reveal(guide)
+  await capture(page, size + '-guided-first-cable')
+  if (phone) await end.tap()
+  else await end.press('Enter')
+  const cable = page.getByTestId('patchbay-cable-strip')
+  await cable.getByTestId('pb-cable-gate-kind').selectOption('always_closed')
+  await cable.getByTestId('pb-cable-pulse').click()
+  await cable.locator('[data-result="blocked"]').waitFor()
+  await reveal(cable)
+  await capture(page, size + '-guided-cable-blocked')
+  await cable.getByTestId('pb-cable-gate-kind').selectOption('always_open')
+  await cable.getByTestId('pb-cable-pulse').click()
+  await cable.locator('[data-result="open"]').waitFor()
+  await reveal(cable)
+  await capture(page, size + '-guided-cable-open')
 }

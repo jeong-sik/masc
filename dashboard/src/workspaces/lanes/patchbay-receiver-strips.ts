@@ -411,6 +411,7 @@ export interface KeepersStripProps {
   readonly channelWiring: ChannelWiring
   readonly keeperCards: KeeperCards
   readonly titleRef: Ref<HTMLHeadingElement>
+  readonly approval?: { readonly keepers: ReadonlySet<string>; readonly open: () => void }
 }
 
 export function KeepersStrip(props: KeepersStripProps) {
@@ -464,6 +465,10 @@ export function KeepersStrip(props: KeepersStripProps) {
         </div>
         <h2 ref=${props.titleRef} className="pb-strip-title" tabIndex=${-1}>${KEEPERS_CARD_TITLE}</h2>
         <p className="pb-strip-sub">${props.viewing ? `이 패치가 부르는 ${directKeepers.filter((k) => k.wired).length}명` : `${directKeepers.length}명 등록`}</p>
+        ${props.approval && keepers.some(({ name }) => props.approval?.keepers.has(name)) && html`
+          <button type="button" className="pb-btn pb-btn--sm pb-shared-approval-jump"
+            onClick=${props.approval.open}>도구 승인 경로</button>
+        `}
         ${wiredKeepers.length > 0 && html`
           <div className="pb-member-list" aria-label="이 패치가 부르는 개인 Keeper">
             ${wiredKeepers.map((k) => keeperChip(keeperCards, {

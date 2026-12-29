@@ -7,6 +7,7 @@ import {
   cableSignature,
   type GateEvalContext,
   type PatchbayCable,
+  type PatchbayGateState,
   type PatchbayPatch,
   type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
@@ -17,7 +18,8 @@ import type { WalkthroughProgress, WalkthroughPulseRequest } from './patchbay-wa
 export interface SignalPreview {
   /** The wave on the rack now. Null once a cable it runs along is gone. */
   readonly wave: SignalWave | null
-  readonly blockedUtilities: ReadonlySet<string>
+  readonly stoppedUtilities: ReadonlyMap<string, PatchbayGateState>
+  readonly assumeUnknown: boolean
   /** Stable while the patch and the scene stay. */
   readonly play: (wave: SignalWave, patchId?: string | null) => void
   readonly nextWaveId: () => number
@@ -28,6 +30,8 @@ export interface SignalPreview {
     readonly utilities: readonly PatchbayUtility[]
   }, gateContext: GateEvalContext) => void
 }
+
+const NO_STOPS: ReadonlyMap<string, PatchbayGateState> = new Map()
 
 export function useSignalPreview(input: {
   /** What a wave belongs to: a change of any of it ends the wave. */
@@ -40,6 +44,7 @@ export function useSignalPreview(input: {
   readonly mountedRef: RefObject<boolean>
 }): SignalPreview {
   const { epoch, practice, presetId, walkthroughId, patchId: shownPatchId, cables, mountedRef } = input
+  const assumeUnknown = presetId !== null
   const waveIdRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scope = useMemo(
@@ -63,7 +68,6 @@ export function useSignalPreview(input: {
   useLayoutEffect(() => {
     if (preview !== null && wave === null) setPreview(null)
   }, [preview, wave])
-  const blockedUtilities = useMemo(() => new Set(wave?.blockedUtilities ?? []), [wave])
 
   const play = useCallback((next: SignalWave, patchId: string | null = shownPatchId) => {
     setPreview({ scope, patchId, wave: next })
@@ -79,15 +83,16 @@ export function useSignalPreview(input: {
 
   return {
     wave,
-    blockedUtilities,
+    stoppedUtilities: wave?.stoppedUtilities ?? NO_STOPS,
+    assumeUnknown,
     play,
     nextWaveId,
     flash: (cable, patch, gateContext) =>
-      play(traceCablePulse(cable.id, patch.cables, patch.utilities, { waveId: nextWaveId(), gateContext }), patch.id),
+      play(traceCablePulse(cable.id, patch.cables, patch.utilities, { waveId: nextWaveId(), gateContext, assumeUnknown }), patch.id),
   }
 }
 
-export type RequestPreview = (request: WalkthroughPulseRequest, nextDraft?: PatchbayPatch | null) => void
+export type RequestPreview = (request: WalkthroughPulseRequest, nextDraft?: PatchbayPatch | null) => SignalWave | null
 
 /** Plays a wave from a jack or along a cable. In a walkthrough, the cables it passes count for the step. */
 export function useRequestPreview(input: {
@@ -102,29 +107,33 @@ export function useRequestPreview(input: {
   readonly onPulsed: (cableIds: readonly string[]) => void
 }): RequestPreview {
   const { patchId, cables, utilities, gateContext, silentJacks, progress, onPulsed } = input
-  const { play, nextWaveId } = input.preview
+  const { play, nextWaveId, assumeUnknown } = input.preview
   // A preview counts only when the wave actually traversed a lesson cable. The flash
   // on connecting a new cable is separate and never completes the preview step.
   return useCallback((request, nextDraft) => {
     const lines = nextDraft?.cables ?? cables
     const modules = nextDraft?.utilities ?? utilities
     const source = request.kind === 'jack' ? request.fromJack : lines.find((c) => c.id === request.cableId)?.fromJack
-    if (source === undefined) return
+    if (source === undefined) return null
     if (silentJacks.has(source)) {
       pushShellToast(SILENT_PULSE_NOTE, 'info')
-      return
+      return null
     }
-    const options = { waveId: nextWaveId(), gateContext, silentJacks }
+    const options = { waveId: nextWaveId(), gateContext, silentJacks, assumeUnknown }
     const wave = request.kind === 'cable'
       ? traceCablePulse(request.cableId, lines, modules, options)
       : traceSignalFlow(source, lines, modules, options)
     play(wave, nextDraft?.id ?? patchId)
     if (progress !== null && !progress.allDone) {
-      const passed = wave.hops.filter((hop) => !hop.blockedByGate)
+      const passed = wave.hops.filter((hop) => hop.gateState === 'open')
       onPulsed(passed.map((hop) => hop.cableId))
-      if (passed.length !== wave.hops.length) {
-        pushShellToast('통과 조건에서 신호가 멈췄습니다. 케이블의 통과 조건을 확인하세요.', 'info')
+      const conditions = [...wave.hops.map((hop) => hop.gateState), ...wave.stoppedUtilities.values()]
+      if (conditions.includes('closed')) {
+        pushShellToast('신호가 멈췄습니다. 케이블이나 제어 모듈의 통과 조건을 확인하세요.', 'info')
+      } else if (conditions.includes('dynamic')) {
+        pushShellToast('이 조건은 실제 사건에서 확인할 수 있습니다. 실습을 계속하려면 통과 조건을 바꿔 보세요.', 'info')
       }
     }
-  }, [silentJacks, cables, utilities, gateContext, play, nextWaveId, progress, patchId, onPulsed])
+    return wave
+  }, [silentJacks, cables, utilities, gateContext, play, nextWaveId, progress, patchId, onPulsed, assumeUnknown])
 }

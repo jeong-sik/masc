@@ -4,6 +4,7 @@ type t =
   | Turn_configuration_error
   | Reaction_capacity_below_target
   | Active_task_owner_without_executable_fiber
+  | Active_task_owner_unresolved
   | Durable_paused_autoboot_enabled
 
 let wire_name = function
@@ -13,6 +14,7 @@ let wire_name = function
   | Reaction_capacity_below_target -> "reaction_capacity_below_target"
   | Active_task_owner_without_executable_fiber ->
       "active_task_owner_without_executable_fiber"
+  | Active_task_owner_unresolved -> "active_task_owner_unresolved"
   | Durable_paused_autoboot_enabled -> "durable_paused_autoboot_enabled"
 
 let reading_schema = "masc.keeper_fleet_operator.v1"

@@ -15,6 +15,9 @@ type t =
       (** Fewer keepers can react than the fleet is configured for. *)
   | Active_task_owner_without_executable_fiber
       (** A keeper that owns an active task has no fiber that can run it. *)
+  | Active_task_owner_unresolved
+      (** Active work has an assignee with no identified Keeper or client.
+          Its execution state is unknown. *)
   | Durable_paused_autoboot_enabled
       (** Keepers set to boot on their own are held by a durable pause. *)
 

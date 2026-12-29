@@ -163,6 +163,10 @@ val make_health_json :
     [all_target_keepers_configuration_blocked] describe autoboot targets.
     [paused_autoboot_enabled_keeper_count] keeps operator-paused autoboot
     keepers visible without counting them as reaction-capacity targets.
+    [active_task_owner_without_executable_fiber_tasks] names only identified
+    Keepers. [unresolved_active_task_owners] lists assignments for which a
+    complete scan identified neither a Keeper nor a client. Both require
+    attention. Unknown assignments do not establish a fiber failure.
 
     [keeper_reaction_ledger] summarizes recent durable stimulus -> reaction
     rows per keeper.  It reports [degraded] when a persisted stimulus has no

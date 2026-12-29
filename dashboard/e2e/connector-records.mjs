@@ -338,14 +338,24 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   const retry = page.locator('.ct-notice').getByRole('button', { name: '다시 불러오기', exact: true })
   await retry.waitFor()
   await selected.waitFor()
-  await page.getByRole('status').filter({ hasText: '조회가 불완전합니다' }).waitFor()
+  const incomplete = page.getByRole('status').filter({ hasText: '조회가 불완전합니다' })
+  await incomplete.waitFor()
   assert.equal(await refusals.count(), 0)
   const warning = page.locator('.ct-connection-issue').getByRole('alert')
   await page.locator('.ct-count').filter({ hasText: '조회 불완전' }).waitFor()
   const [messageBox, retryBox] = await Promise.all([warning.boundingBox(), retry.boundingBox()])
   assert(messageBox && retryBox && messageBox.x + messageBox.width < retryBox.x
     && retryBox.x + retryBox.width <= page.viewportSize().width, 'The retry action should be separate and reachable')
-  if (size === 'phone') assert(retryBox.height >= 44, 'The retry action needs a phone touch target')
+  if (size === 'phone') {
+    assert(retryBox.height >= 44, 'The retry action needs a phone touch target')
+    assert(await incomplete.evaluate(async el => {
+      await document.fonts.ready
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const last = [...range.getClientRects()].at(-1)
+      return last && el.contains(document.elementFromPoint(last.left + last.width / 2, last.bottom - 1))
+    }), 'The bottom navigation covers the last line of the incomplete result')
+  }
   await capture(page, size + '-connector-service-unavailable')
 
   github.state = 'OFF'

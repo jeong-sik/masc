@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import JZZ from 'jzz'
 import midiFiles from 'jzz-midi-smf'
+import { describePerformance } from '../studio-performance.mjs'
 import { importMidiSource, exportMidiSource, midiSourcePattern, midiSourceInfo, midiSourceFromTracks, editMidiSourceNote, editMidiSourceNotes } from '../midi-source.mjs'
 midiFiles(JZZ)
 test('a missing channel byte cannot become a zero on export or device playback', () => {
@@ -38,6 +39,34 @@ const expressive = [0,255,3,4,66,97,115,115, 0,0xb0,0,4, 0,0xc0,33,
   0,0x90,60,100, 0,64,90, 0,67,80,
   0x83,0x60,0x90,60,0, 0,64,0, 0,67,0,
   0,255,0x7f,4,0xff,0xfe,0xfd,0xfc, ...end]
+
+test('Studio projects the original channels and ports even after removing the last note of a lane', () => {
+  const raw = smf([[0,255,3,4, ...Buffer.from('Keys'), 0,255,33,1,7,
+    0,0x93,60,90, 120,60,0, 0,255,33,1,2, 0,0x91,48,70, 0,0x81,48,28, ...end]], { format: 0 })
+  const source = importMidiSource(raw)
+  const read = () => describePerformance({ kind: 'midi' }, source).tracks
+  const [keys, bass] = read()
+  assert.deepEqual([keys.name, keys.channel, bass.channel], ['Keys', 3, 1])
+  const [first] = keys.notes
+  assert.equal(first.port, 7)
+  assert.equal(first.duration, 120)
+  assert.deepEqual(first.release, { kind: 'note-on-zero' })
+  assert.equal(bass.notes[0].duration, 0)
+  assert.equal(bass.notes[0].port, 2)
+  assert.deepEqual(bass.notes[0].release, { kind: 'note-off', velocity: 28 })
+  first.pitch = 99
+  assert.equal(read()[0].notes[0].pitch, 60)
+  source.changes = [first.id, first.off].map(id => ({ id, removed: true }))
+  const after = read()
+  assert.deepEqual(after.map(t => [t.channel, t.notes.length]), [[3, 0], [1, 1]])
+  assert.deepEqual(after[1], bass)
+  source.changes = []
+  assert.deepEqual(Buffer.from(exportMidiSource(source)), raw)
+  assert.throws(() => describePerformance({ kind: 'midi' }, { ...source, orders: {} }), /Invalid MIDI event orders/)
+  const shifted = midiSourcePattern(source, { tickOf: event => event.tick + 12 })
+  assert.equal(shifted.notes[0].start, 12)
+  assert.equal(read()[0].notes[0].tick, 0)
+})
 
 test('fallback track names keep source event bytes and existing names', () => {
   const notes = [0, 0x90, 60, 90, 12, 60, 0, ...end] // running-status note release

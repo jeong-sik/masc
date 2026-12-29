@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 import hashlib
@@ -81,6 +83,7 @@ class VoiceHealth:
 
     def __init__(self):
         self._lock = threading.Lock()
+        self._fallback: ContextVar[Engine | None] = ContextVar("radio_fallback_from", default=None)
         self._key: bytes | None = None
         self._credential = Credential.UNTESTED
         self._engines: dict[Engine, _Observation] = {}
@@ -113,12 +116,23 @@ class VoiceHealth:
                 "at": time.time(), "reason": reason, "http_status": status, "ws_close_code": close_code,
             }
 
-    def rendered(self, requested: Engine, used: Engine, *, alternate: bool):
+    @contextmanager
+    def route(self, fallback_from: Engine | None):
+        # Each dialogue has its own route. asyncio.to_thread copies this
+        # context for the attempt that actually renders a new recording.
+        token = self._fallback.set(fallback_from)
+        try:
+            yield
+        finally:
+            self._fallback.reset(token)
+
+    def rendered(self, primary: Engine, used: Engine):
+        original = self._fallback.get()
         with self._lock:
             now = time.time()
             self._engines.setdefault(used, _Observation()).success = now
-            self._latest = {"at": now, "requested": requested, "used": used,
-                            "fallback": alternate or requested != used}
+            self._latest = {"at": now, "requested": original or primary, "used": used,
+                            "fallback": original is not None or primary != used}
 
     def snapshot(self, key: str | None) -> dict:
         # Observing a replaced or temporarily missing key must never clear a refusal.

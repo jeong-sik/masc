@@ -1121,8 +1121,6 @@ class VoiceSynthesizer:
         spot_kind: str | None = None,
         spot_mood: str | None = None,
         timeouts: VoiceTimeouts | None = None,
-        requested: Engine | None = None,
-        alternate: bool = False,
     ) -> Iterator[tuple[str | None, float] | None]:
         """Yield control between providers so the owner can revalidate a spoken turn."""
         selected_id = None
@@ -1200,7 +1198,7 @@ class VoiceSynthesizer:
             backends = (primary, Engine.RUNTIME, Engine.PRESET, Engine.SYSTEM)
         for engine in backends:
             if readers[engine]():
-                self.health.rendered(requested or primary, engine, alternate=alternate)
+                self.health.rendered(primary, engine)
                 yield filename, _probe_mp3_duration(self.ffprobe, dest)
                 return
             # ElevenLabs reports the actual HTTP or socket failure. Skipping
@@ -1261,11 +1259,8 @@ class VoiceSynthesizer:
         language: str = "ko",
         timing: SpeechTiming = SpeechTiming.NORMAL,
         eligible: Callable[[], bool] | None = None,
-        requested: Engine | None = None,
-        alternate: bool = False,
     ) -> tuple[str | None, float]:
-        return await self._render(speaker, words, key, language, timing=timing, eligible=eligible,
-                                  requested=requested, alternate=alternate)
+        return await self._render(speaker, words, key, language, timing=timing, eligible=eligible)
 
     async def synthesize_spot(
         self,
@@ -1343,9 +1338,9 @@ class DialogueVoices:
             # expiry or close of this turn. Query SQLite on the event loop.
             if not current():
                 break
-            name, seconds = await renderer.synthesize(speaker, words, key=key, language=language,
-                                                      timing=timing, eligible=current,
-                                                      requested=routes[0].engine, alternate=index > 0)
+            with self.health.route(routes[0].engine if index else None):
+                name, seconds = await renderer.synthesize(speaker, words, key=key, language=language,
+                                                          timing=timing, eligible=current)
             if name:
                 return name, seconds
         else:

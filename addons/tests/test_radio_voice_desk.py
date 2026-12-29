@@ -162,6 +162,31 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(other._synth_elevenlabs_sync("reporter", "other words", dest, "ko"))
                     self.assertEqual(provider.call_count, 2)
 
+    async def test_concurrent_renderers_keep_their_own_fallback_and_restore_it_afterwards(self):
+        health = self.voices.health
+        entered, go = asyncio.Event(), asyncio.Event()
+
+        async def alternate():
+            with health.route(Engine.PRESET):
+                entered.set()
+                await go.wait()
+                # A second preset with a different voice uses the same engine.
+                await asyncio.to_thread(health.rendered, Engine.PRESET, Engine.PRESET)
+
+        job = asyncio.create_task(alternate())
+        await entered.wait()
+        try:
+            await asyncio.to_thread(health.rendered, Engine.RUNTIME, Engine.RUNTIME)
+            direct = (await self.invoke("health"))["latest_render"]
+            self.assertFalse(direct["fallback"])
+            self.assertEqual(direct["requested"], "runtime")
+        finally:
+            go.set()
+            await job
+        self.assertTrue((await self.invoke("health"))["latest_render"]["fallback"])
+        await asyncio.to_thread(health.rendered, Engine.PRESET, Engine.PRESET)
+        self.assertFalse((await self.invoke("health"))["latest_render"]["fallback"])
+
     async def test_a_late_refusal_cannot_disable_the_new_key(self):
         health = self.voices.health
         previous = health.begin(self.key.return_value)
@@ -294,7 +319,7 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
 
         def synth(client, speaker, words, key, language, *, timing):
             self.assertIsNot(client.health, self.voices.health)
-            client.health.rendered(Engine.LOCAL, Engine.LOCAL, alternate=False)
+            client.health.rendered(Engine.LOCAL, Engine.LOCAL)
             cases.append((client.route.document(), speaker, words, timing, client.exclusive, client.audio_dir))
             (client.audio_dir / "sample.mp3").write_bytes(b"private" * 30000)
             return "sample.mp3", 8.3

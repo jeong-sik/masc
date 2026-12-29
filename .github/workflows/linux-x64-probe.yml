@@ -26,10 +26,16 @@ on:
           - radio-paths
           - radio-reserve
           - radio-programme
+          - radio-viewer
           - radio-credit
           - radio-audio
           - radio-latecut
           - radio-codec
+
+      aircheck_run:
+        description: Run number of the received programme for offline playback only
+        type: string
+        default: ""
 
       radio_base:
         description: Base commit for the radio comparison
@@ -117,6 +123,70 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: audio-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-viewer:
+    if: inputs.target == 'radio-viewer'
+    name: Play both received files from the offline screening copy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Retrieve only the matching programme aircheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$AIR_RUN" =~ ^[1-9][0-9]+$ && "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh run view "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" = success
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "paths-$SOURCE" --dir "$RUNNER_TEMP/original"
+          test "$(head -1 "$RUNNER_TEMP/original/source.txt")" = "$SOURCE"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Compare every PCM sample then verify the viewing copy on disk
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/proof"
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip
+          view="$RUNNER_TEMP/proof/masc-radio"
+          python3 -B driver/scripts/ci/radio_endurance/replay.py "$RUNNER_TEMP/original" "$view"
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          { node --version; python3 --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
+          cd ..
+          git -C driver rev-parse HEAD > "$RUNNER_TEMP/proof/viewer-source.txt"
+          node driver/scripts/ci/radio_endurance/replay.cjs "$view" "$RUNNER_TEMP/proof"
+          cd "$RUNNER_TEMP/proof"
+          zip -qr0 masc-radio.zip masc-radio
+          unzip -tq masc-radio.zip
+          sha256sum masc-radio.zip masc-radio/recording/tv.mp4 masc-radio/recording/radio.m4a > sha256.txt
+      - name: Save the viewing copy and receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: viewer-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

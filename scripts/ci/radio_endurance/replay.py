@@ -1,0 +1,86 @@
+"""Create a portable viewing copy from the aircheck, with no edits to either recording."""
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from array import array
+from pathlib import Path
+
+source = Path(sys.argv[1])
+show = Path(sys.argv[2])
+recording = show / "recording"
+recording.mkdir(mode=0o700, parents=True)
+def load(name):
+    return json.loads((source/name).read_text())
+
+def copy(name):
+    shutil.copyfile(source/name, show/name)
+
+for file in ["source.txt", "model.txt", "script.json", "received.json", "takes.json",
+             "snapshots.json", "recording/measurement.json", "recording/index.html"]:
+    copy(file)
+
+sha, trial = (source/"source.txt").read_text().split()
+assert sha == os.environ["SOURCE"]
+raw = load("recording/measurement.json")
+matches = load("received.json")
+turns = load("script.json")
+actions = load("takes.json")
+ancestors = matches["voice_waveforms"]
+assert len(ancestors) == len(turns) == len(actions["actions"]) == 5
+assert not actions["errors"]
+for track,filename in (("tv","tv.mp4"), ("radio","radio.m4a")):
+    copy("recording/"+filename)
+    with (recording/filename).open("rb") as f:
+        assert hashlib.file_digest(f,"sha256").hexdigest() == raw[track]["sha256"]
+    assert (recording/filename).stat().st_size == raw[track]["bytes"]
+assert not raw["tv"]["intervals_s"]["black"] and not raw["tv"]["intervals_s"]["freeze"]
+def signal(name):
+    return subprocess.check_output(["ffmpeg","-loglevel","error","-nostdin","-xerror","-threads","1",
+        "-filter_threads","1","-i",str(recording/name),"-map","0:a:0","-ar","48000","-ac","2","-f","s16le","pipe:1"])
+
+track = signal("tv.mp4")
+assert track == signal("radio.m4a") and len(track)//2 == matches["matching_pcm"]
+pcm = array("h",track)
+assert sys.byteorder == "little"
+stereo = [(abs(a) + abs(b))/2 for a,b in zip(pcm[::2],pcm[1::2])]
+def stamp(seconds):
+    ms = round(seconds*1000)
+    return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02}.{ms%1000:03}"
+
+vtt = ["WEBVTT", ""]
+chapters = []
+for i,line in enumerate(turns):
+    hit = ancestors[i]
+    assert hit["title"] == line["title"] and hit["omitted_peak"] == 0
+    assert hit["correlation"] > .92 and hit["fraction"] > .96
+    start = max(0,round(48000*hit["at"]))
+    end = round((ancestors[i+1]["at"] if i+1<len(turns) else len(stereo)/48000)*48000)
+    assert 0 <= start < end <= len(stereo)
+    # Locate audible activity in 10 ms bins from the received stereo signal.
+    # This is one cue per utterance. It does not infer word boundaries.
+    high = [k for k in range(start,end,480) if max(stereo[k:min(k+480,end)]) >= 33]
+    assert high
+    begin, finish = high[0]/48000, min(end,high[-1]+480)/48000
+    assert finish > begin + 2
+    png = f"received-{i}.png"
+    copy(png)
+    subtitle = line["speaker"]+"  "+line["text"]
+    vtt.extend([str(i+1),stamp(begin)+" --> "+stamp(finish),subtitle,""])
+    chapters.append(dict(speaker=line["speaker"],title=line["title"],scene=actions["actions"][i]["scene"],
+        text=line["text"],from_s=round(begin,4),to_s=round(finish,4),image=png,correlation=hit["correlation"]))
+(show/"speakers.ko.vtt").write_text("\n".join(vtt)+"\n")
+video=next(s for s in raw["tv"]["streams"] if s["codec_type"]=="video")
+when=datetime.datetime.fromisoformat(raw["started"]).astimezone(datetime.timezone(datetime.timedelta(hours=9)))
+data=dict(station="MASC Radio",name="새벽 산책",chapters=chapters,recorded=when.strftime("%Y. %m. %d · %H:%M KST"),
+    sha=sha,driver=trial,run=os.environ["AIR_RUN"],pcm=matches["matching_pcm"],
+    pcm_sha=hashlib.sha256(track).hexdigest(),media=raw["tv"],radio=raw["radio"],
+    video=video,actual_capture=raw["while_recording"])
+text=json.dumps(data,allow_nan=False,ensure_ascii=False,indent=2)
+(show/"cues.json").write_text(text+"\n")
+template=Path(__file__).with_name("replay.html").read_text()
+(show/"index.html").write_text(template.replace("/*REPLAY_DATA*/",text.replace("<","\\u003c")))
+print(dict(when=data["recorded"],source=sha,pcm=data["pcm_sha"],video=video,chapters=[(k["from_s"],k["to_s"]) for k in chapters]))

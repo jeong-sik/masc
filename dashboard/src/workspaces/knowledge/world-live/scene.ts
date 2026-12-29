@@ -26,6 +26,7 @@ export type MemoryScope = 'changes' | 'current'
 type MemoryAddress = { readonly seq: number } | { readonly fact_id: string; readonly revision: number }
 export type MemoryPeer = {
   readonly key: string
+  readonly revision: number
   readonly kind: WorldEdgeKind
   readonly seq: number
   readonly fromHere: boolean

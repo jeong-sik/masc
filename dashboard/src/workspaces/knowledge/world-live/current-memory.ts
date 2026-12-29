@@ -9,9 +9,13 @@ export function currentMemory(now: WorldMemoryNow): District {
   const peers = new Map<string, MemoryPeer[]>()
   const key = (id: string) => `claim:${id}`
   function connect(from: string, to: string, kind: WorldEdgeKind, seq: number, fromHere: boolean) {
+    const revision = now.claims.get(to)?.revision
+    if (revision == null || revision < 1) return
     let list = peers.get(from)
     if (!list) { list = []; peers.set(from, list) }
-    list.push({ key: key(to), kind, seq, fromHere })
+    // A question is about the linked wording too, even if only the
+    // neighbour was edited and the relation itself stayed in place.
+    list.push({ key: key(to), revision, kind, seq, fromHere })
   }
   for (const [seq, { fromFactId: from, toFactId: to, kind }] of now.edges) {
     if (from === to || !now.claims.has(from) || !now.claims.has(to)) continue

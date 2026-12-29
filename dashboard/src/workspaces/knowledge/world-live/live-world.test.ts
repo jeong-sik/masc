@@ -392,6 +392,12 @@ it('reads long-standing claims and their actual conflicts outside the period wit
     { kind: 'memory', fact_id: 'wf-old', revision: 6 },
     { kind: 'memory', fact_id: 'wf-other', revision: 2 },
   ])
+  host.world = { ...host.world, claims: [rule, { ...exception, revision: 3, claim: '밤에만 허용한다' }] }
+  click('다시 읽기')
+  await view.findByRole('button', { name: /충돌 · 밤에만 허용한다/ })
+  expect(view.queryByText('두 문장이 충돌합니다.')).toBeNull()
+  expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(true)
+  click(/질문 대상 변경 · 봄에는/)
   host.world = { claims: [{ ...rule, revision: 7, claim: '바뀐 규정' }] }
   click('다시 읽기')
   await view.findByRole('heading', { name: '바뀐 규정' })

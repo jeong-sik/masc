@@ -84,15 +84,15 @@ function Selected({ scene, row, select }: Reading) {
     ${row.detail && html`<p>${row.detail}</p>`}
     ${row.place === 'memory' && peers.length > 0 && html`<div className="wl-actions">
       <small>직접 연결된 기억</small>
-      ${peers.map(peer => html`<button type="button" className="btn-ghost btn-sm" key=${peer.key}
-        onClick=${() => select(choose(peer))}>
-        ${row.peers?.filter(link => link.key === peer.key).map(link => {
+      ${peers.map(peer => {
+        const relations = row.peers?.filter(link => link.key === peer.key).map(link => {
           const relation = labelForWorldEdgeKind(link.kind)
           if (link.kind === 'contradicts') return relation
           return link.fromHere ? `선택한 기억이 ${relation}한 문장` : `선택한 기억을 ${relation}한 문장`
-        }).join(' · ')}
-        · ${peer.title}
-      </button>`)}
+        }) ?? []
+        return html`<button type="button" className="btn-ghost btn-sm" key=${peer.key}
+          onClick=${() => select(choose(peer))}>${[...relations, peer.title].join(' · ')}</button>`
+      })}
     </div>`}
     <div className="wl-actions">
       <a href=${row.href}>${PLACES[row.place]}에서 열기 →</a>
@@ -154,8 +154,7 @@ function RecordQueue({ rows, focus, select, memory, history }: Pick<View, 'selec
     ${(rows.length > 1 || !focus || term) && found.length > 0 && html`<ol className="wl-queue" aria-label="기록 목록">
       ${found.slice(0, count).map(row => html`<li key=${row.key}>
         <button type="button" aria-pressed=${focus === row} onClick=${() => select(choose(row))}>
-          <span>${row.title}</span>
-          <small>${row.line} ${timestamp(row)}</small>
+          <span>${row.title}</span> <small>${row.line} ${timestamp(row)}</small>
         </button>
       </li>`)}
     </ol>`}

@@ -220,10 +220,11 @@ let read body =
   let* rows = Fields.decode_list "evidence" record rows in
   let rows = Array.of_list rows in
   let* required =
-    match focus, compare_to, rows with
-    | None, None, _ -> Ok []
-    | Some n, None, _ when valid rows n -> Ok [ n ]
-    | Some 1, Some 2, [| Stored _; Stored _ |] ->
+    match focus, compare_to with
+    | None, None -> Ok []
+    | Some n, None when valid rows n -> Ok [ n ]
+    | Some 1, Some 2 when Array.length rows = 2
+                         && Array.for_all (function Stored _ -> true | Observed _ -> false) rows ->
       Ok [ 1; 2 ]
     | _ -> Error "the focus or comparison does not match the records"
   in

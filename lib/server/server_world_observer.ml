@@ -69,6 +69,22 @@ let refused_size passed =
 
 type error = Too_large | Refused of Refusal.t
 
+let stopped (stop : (_, Refusal.t, Slots.no_wait_end) Slots.stop) =
+  match stop with
+  | Wait_ended _ -> .
+  | Record_failed refusal -> Some refusal
+  | Http_unstartable _ | Http_stopped { error = Exact.Flow_semantic_candidates_exhausted _; _ } ->
+    None
+  | Http_stopped { error = Exact.Flow_execution_terminal { cause; _ }; _ } ->
+    (match cause with
+     | Flow_before_measurement_dispatch_callback_failed { cause; _ }
+     | Flow_measurement_terminal_callback_failed { cause; _ }
+     | Flow_before_dispatch_callback_failed { cause; _ }
+     | Flow_before_advance_callback_failed { cause; _ } -> Some cause
+     | Flow_attempt_already_started _ | Flow_attempt_start_failed _ | Flow_measurement_start_failed _
+     | Flow_candidates_exhausted _ | Flow_exact_execution_failed _ -> None)
+;;
+
 let call ~net ~clock ~base_path ~slots ~check (step : _ Evidence.step) =
   Eio.Fiber.check ();
   let* system =
@@ -107,16 +123,12 @@ let call ~net ~clock ~base_path ~slots ~check (step : _ Evidence.step) =
     Ok (slot_id, success.accepted)
   | Walk.Answered { value = Slots.Cli_answered { runtime_id; accepted }; _ } ->
     Ok (runtime_id, accepted)
-  | Walk.Stopped { stop = Slots.Record_failed refusal; _ }
-  | Walk.Stopped
-      { stop = Slots.Http_stopped
-          { error = Exact.Flow_execution_terminal
-              { cause = (Exact.Flow_before_measurement_dispatch_callback_failed { cause = refusal; _ }
-                        | Exact.Flow_before_dispatch_callback_failed { cause = refusal; _ }); _ }; _ }; _ } ->
-    Error (Refused refusal)
-  | Walk.Stopped { slot; _ } ->
-    Log.Server.warn "world observer stage=%s model=%s dispatch stopped" step.prompt (Slots.id slot);
-    Error (Refused (unavailable "해설 요청이 중단되었습니다."))
+  | Walk.Stopped { slot; stop; _ } ->
+    (match stopped stop with
+     | Some refusal -> Error (Refused refusal)
+     | None ->
+       Log.Server.warn "world observer stage=%s model=%s dispatch stopped" step.prompt (Slots.id slot);
+       Error (Refused (unavailable "해설 요청이 중단되었습니다.")))
   | Walk.Exhausted { standing; passed } ->
     (* Only a failure at the end of the walk has not reached [on_failed]. *)
     (match List.rev passed with

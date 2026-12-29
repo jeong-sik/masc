@@ -25,7 +25,7 @@ RECEIPT = "release.json"
 TRANSACTION = ".masc-install-transaction"
 # Self-contained fallback when masc-release-dashboard-bundle-<arch>.py runs
 # standalone outside the checkout; verified against scripts/release-companions.json
-# by test/test_release_companion_consistency.py and test/test_installer_dependencies.py.
+# by test/test_release_companion_consistency.py.
 _FALLBACK_COMPANIONS = frozenset({
     "masc-tui", "masc-deployment-preflight-helper",
     "masc-check-runtime-deployment-preflight", "masc-exec-ssh-bootstrap",

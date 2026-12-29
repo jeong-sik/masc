@@ -616,6 +616,33 @@ let test_client_document_uses_the_configured_origin_and_callbacks () =
   check (Alcotest.list Alcotest.string) "loopback omitted by policy" public (redirects (document ()))
 ;;
 
+let test_slack_guide_scope_example () =
+  let base_path = base_path () in
+  let example =
+    let open Yojson.Safe.Util in
+    Oauth.declarations_json ~base_path ()
+    |> to_list
+    |> List.find (fun p -> member "id" p = `String "slack")
+    |> member "client_setup"
+    |> member "steps"
+    |> to_list
+    |> List.find_map (fun step ->
+           if member "field" step = `String "OAuth Scopes"
+           then Some (member "value" step)
+           else None)
+  in
+  match example with
+  | Some (`String scopes) ->
+    let _ = set ~scopes base_path ~client_secret:(Some "example") in
+    let app = app_on_file base_path in
+    check (Alcotest.list Alcotest.string)
+      "the copyable example stores just public channel, file and people reads"
+      [ "channels:history"; "files:read"; "search:read.files"; "search:read.public";
+        "search:read.users"; "users:read" ]
+      (List.sort String.compare app.Store.App.scopes)
+  | _ -> Alcotest.fail "no copyable scope example in the Slack app guide"
+;;
+
 let test_each_provider_names_the_callback_it_accepts () =
   let canva = provider_or_fail "canva"
   and linear = provider_or_fail "linear"
@@ -1018,6 +1045,8 @@ let () =
             test_client_document_uses_the_configured_origin_and_callbacks;
           Alcotest.test_case "each provider names the callback it accepts" `Quick
             test_each_provider_names_the_callback_it_accepts;
+          Alcotest.test_case "the Slack app guide saves a limited set of user scopes" `Quick
+            test_slack_guide_scope_example;
           Alcotest.test_case "zero-config local loopback fallback for server_callback providers"
             `Quick test_server_callback_falls_back_to_loopback_zero_config;
           Alcotest.test_case "request authority keeps local callbacks local and respects https-only providers"

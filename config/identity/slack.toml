@@ -107,26 +107,27 @@ limits = [
 ]
 
 [[client_setup.steps]]
-look = "press"
-field = "Create New App"
-say = "사용할 워크스페이스에 앱을 만들거나 기존 앱을 선택하세요."
-
-[[client_setup.steps]]
 look = "tick"
 field = "Slack Model Context Protocol (MCP) Server"
-say = "Agents에서 MCP 서버를 켜세요. 이 설정이 꺼져 있으면 로그인 후에도 도구를 사용할 수 없습니다."
+say = "Keeper 전용 봇을 직접 만들었다면 그 앱을 선택하세요. 앱이 없을 때만 Create New App을 누르세요. 왼쪽 Agents에서 MCP 서버를 켜세요."
 
 [[client_setup.steps]]
 look = "press"
 field = "User Token Scopes"
-say = "OAuth & Permissions에서 공개 채널 검색·스레드 읽기는 search:read.public channels:history, 파일 검색·읽기는 search:read.files files:read를 추가하세요. 필요한 범위만 선택하세요."
+say = "OAuth & Permissions의 User Token Scopes에 아래 예시에서 필요한 권한만 하나씩 추가하세요. 사람을 이름으로 찾으려면 search:read.users, 프로필을 보려면 users:read가 필요합니다. 기존 Bot Token Scopes는 유지하세요."
+
+[[client_setup.steps]]
+look = "type_in"
+field = "OAuth Scopes"
+value = "search:read.public channels:history search:read.files files:read search:read.users users:read"
+say = "공개 채널과 스레드, 파일, 사람을 조회하는 예시입니다. Slack에서 선택한 권한만 아래 OAuth Scopes에 공백으로 구분해 넣으세요. 이 예시에는 이메일, DM, 쓰기 권한이 없습니다."
 
 [[client_setup.steps]]
 look = "type_in"
 field = "Redirect URLs"
 button = "Add New Redirect URL"
 value_from = "callback_url"
-say = "같은 페이지에 이 주소를 그대로 추가하고 저장하세요. localhost와 127.0.0.1은 서로 다른 주소입니다."
+say = "같은 앱의 OAuth & Permissions → Redirect URLs에 아래 주소를 추가하고 Save URLs를 누르세요. 새로고침해 주소가 남았는지 확인하세요. 주인 인증용 /auth/slack/link/callback도 유지하세요."
 
 [[client_setup.steps]]
 look = "copy_back"

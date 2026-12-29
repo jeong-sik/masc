@@ -45,7 +45,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { isConnectionsSection, type ResolvedRoute } from '../../routes/router'
-import { connectorTimelinePath } from '../../routes/paths'
+import { connectorTimelinePath, keeperToolsPath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
 import { SettingsSaveBar, type EditNotice } from '../settings/settings-save-bar'
 import { SaveDock, SavePreview } from '../settings/settings-save-dock'
@@ -72,7 +72,7 @@ import { KeeperSecretsCard } from './keeper-secrets-card'
 import { KeeperSlackBot, KeeperSlackCards, KeeperSlackPeople } from './keeper-slack-cards'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { GoogleDriveQuotaLines } from './google-drive-quota'
-import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, readiedAccountsOf } from './keeper-identity-accounts'
+import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, keeperLoginOptions } from './keeper-identity-accounts'
 import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy } from './keeper-shared-logins'
 import { fetchKeeperOAuthAttachedToolsApi } from './keeper-attached-tools-api'
 import type {
@@ -306,6 +306,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const canMutateSecrets = !adminLocked
   const canMutateOAuth = !adminLocked
   const canManagePeople = canAccessKeeperPrivateContent(ownership, session)
+  const slackService = canMutateOAuth && canManageWorkspaceContent(session)
+    ? providers?.find(p => p.provider === 'slack' && p.login_kept_here)
+    : undefined
 
   // One account of a service, or `default` when none is named. The default's
   // toast keeps the service's name alone, as before accounts.
@@ -323,15 +326,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   const sharedBy = (prov: KeeperAttachedProvider) => (account: string): number | null =>
     sharedLoginUsedBy(prov, keeperName, account)?.keepers.length ?? null
-
-  /** Offer sharing by default only when that account can actually sign in. */
-  const accountForm = (prov: KeeperAttachedProvider): { label: string; startWith?: string } | null => {
-    if (!prov.several_accounts) return null
-    if (heldUnderAnyAccount(prov)) return { label: '계정 추가' }
-    if (prov.login_kept_here && !appSetupNeeded(prov)) return { label: '여러 Keeper로 로그인', startWith: DEFAULT_ACCOUNT }
-    if ((prov.login_kept_here && prov.apps_problem) || readiedAccountsOf([], prov.apps).length > 0) return { label: '계정 추가' }
-    return null
-  }
 
   const offerSharing = (prov: KeeperAttachedProvider, account: string): (() => void) | null =>
     canShareOwnLogin(prov, account) ? () => setSharingOwn({ provider: prov.provider, account }) : null
@@ -701,7 +695,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             <${KeeperMessengerCard}
               keeperName=${keeperName}
               slackBot=${adminLocked ? null : html`
-                <${KeeperSlackBot} keeperName=${keeperName} canManagePeople=${canManagePeople} routeSection=${routeSection} />
+                <${KeeperSlackBot} keeperName=${keeperName} canManagePeople=${canManagePeople} routeSection=${routeSection}
+                  servicePath=${slackService && keeperToolsPath(keeperName, slackService.provider)} />
               `}
             />
           `}
@@ -841,21 +836,31 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     providers=${providers}
                     preferredProvider=${preferredProvider}
                     renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => {
-                      const held = heldUnderAnyAccount(prov)
-                      const setup = !held && appSetupNeeded(prov)
-                      const accountAction = accountForm(prov)?.label
+                      const { held, setup, readied, editAccount, promptSetup, consentNeeded, form } = keeperLoginOptions(prov)
+                      const accountAction = form?.label
                       return html`
                       <div className="ap-service-actions">
                         ${prov.login_kept_here && html`
-                          ${setup && html`<span className="ap-service-note">
-                            ${setup.state === 'problem' ? '기본 앱 설정을 확인하세요.' : '기본 계정으로 연결하려면 먼저 앱을 등록하세요.'}
+                          ${consentNeeded && html`
+                            <span className="ap-service-note">기본 앱 저장됨 · 사용자 동의 필요</span>
+                          `}
+                          ${readied.map(account => html`
+                            <button key=${account} type="button" className="btn-primary"
+                              aria-label=${`${prov.provider_label} ${account} 계정으로 Keeper 연결`}
+                              disabled=${clientDrawer !== null}
+                              onClick=${() => startLogin(prov, account)}>
+                              ${account} 계정으로 Keeper 연결
+                            </button>
+                          `)}
+                          ${promptSetup && html`<span className="ap-service-note">
+                            ${setup?.state === 'problem' ? '기본 앱 설정을 확인하세요.' : '기본 계정으로 연결하려면 먼저 앱을 등록하세요.'}
                           </span>`}
                           <button
                             type="button"
-                            className=${setup ? 'btn-primary' : 'btn-ghost'}
+                            className=${promptSetup ? 'btn-primary' : 'btn-ghost'}
                             disabled=${clientDrawer !== null}
                             aria-label=${`${prov.provider_label} 앱 설정`}
-                            onClick=${(event: MouseEvent<HTMLButtonElement>) => openClient(prov, event.currentTarget)}
+                            onClick=${(event: MouseEvent<HTMLButtonElement>) => openClient(prov, event.currentTarget, editAccount)}
                           >
                             앱 설정
                           </button>
@@ -1007,7 +1012,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           registrationNames=${prov.registration_client_names}
                           sharedBy=${sharedBy(prov)}
                           sharing=${prov.login_kept_here
-                            ? { provider: prov.provider, keeper: keeperName, startWith: accountForm(prov)?.startWith }
+                            ? { provider: prov.provider, keeper: keeperName, startWith: keeperLoginOptions(prov).form?.startWith }
                             : undefined}
                           onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
                             setAddingAccountFor(null)

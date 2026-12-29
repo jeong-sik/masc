@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, serve_tools
 from completion import routes_from, watch
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -61,8 +61,9 @@ class UncertainReply(InvalidInput):
 
 
 TOOLS = [
-    tool("compute_profiles", """Check approved Linux VM profiles, free resources, queue slots and completion wake.
-Use compute_group_submit for independent jobs on several machines.""",
+    tool("compute_profiles", """Check this Keeper's access to Linux VMs, approved profiles and capacity.
+If access is not_granted, do not submit or retry. No job was created. Continue without Compute.
+Use compute_group_submit for independent jobs on several machines when access is granted.""",
          schema({}), read_only=True),
     tool("compute_submit", """Submit an isolated Linux job. Choose a profile from compute_profiles.
 Supply a request_id unique to this Keeper and reuse that ID with identical inputs if delivery is uncertain.
@@ -242,6 +243,8 @@ def answer(forward, params, *, wake_keepers=frozenset()):
             raise InvalidInput("Provide independent compute jobs")
         args["jobs"] = [stage_job(item, files, "name") for item in args["jobs"]]
     result = forward.call(caller["name"], operation, args)
+    if operation == "profiles" and result.get("access") == "not_granted":
+        return summary({"access": "not_granted", "profiles": []})
     if operation in ("profiles", "group_submit", "submit"):
         result = {**result, "wake_on_finish": caller["name"] in wake_keepers}
     if operation == "file":

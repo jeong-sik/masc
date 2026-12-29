@@ -26,14 +26,20 @@ import workspace_ssh
 
 def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mapping) -> dict:
     call = fields(dict(request), {"worker", "keeper", "operation", "arguments"})
-    if call["worker"] != worker_id or not isinstance(call["keeper"], str) or call["keeper"] not in keepers:
-        raise Refusal("this worker is not available to the requesting Keeper")
-    owner = call["keeper"]
+    if call["worker"] != worker_id:
+        raise Refusal("compute request addressed a different worker")
+    owner = label(call["keeper"], "Keeper name")
     args = call["arguments"]
+    # Discovery answers whether this caller can use the service. A denied
+    # caller learns nothing about profiles, other owners or resources.
+    if call["operation"] == "profiles":
+        fields(args, set())
+        if owner not in keepers:
+            return {"access": "not_granted", "profiles": []}
+        return {"access": "granted", **jobs.available_profiles()}
+    if owner not in keepers:
+        raise Refusal("this worker is not available to the requesting Keeper")
     match call["operation"]:
-        case "profiles":
-            fields(args, set())
-            return jobs.available_profiles()
         case "submit":
             return jobs.submit(owner, args)
         case "group_submit":

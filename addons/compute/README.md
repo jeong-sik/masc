@@ -275,8 +275,14 @@ still run with their submitted profiles.
 
 ## Use from a Keeper
 
-1. Call `compute_profiles` to see the profiles, CPU and memory available,
-   free queue slots and whether completion notifications are configured.
+1. Call `compute_profiles` to check this Keeper's access. A worker that
+   recognizes the request but does not grant access returns
+   `{"access":"not_granted","profiles":[]}`. Stop there. No job exists and
+   the response discloses no capacity or notification settings. A wrong
+   worker ID remains an error. With access granted, the reply lists the
+   profiles, available CPU and memory, queue slots and notifications. Install
+   the updated worker on Linux as well as the add-on. Older workers can
+   omit `access` on success and report an error for denied discovery.
 2. Call `compute_submit` with a profile, a stable request ID, argv and
    optional inputs and output names. For independent work on multiple VMs
    use `compute_group_submit`. If a reply is lost, reuse the exact request

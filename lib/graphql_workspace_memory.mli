@@ -32,11 +32,14 @@ val insert_bounded_workspace_memory_cache :
 type ledger_read
 
 val ledger_read
-  :  base_path:string
+  :  info:'ctx Gql_field_error.Schema.resolve_info
+  -> base_path:string
   -> reads_keeper:(string -> bool)
   -> (ledger_read, string) result
-(** Capture classifications once. A full inventory is read only for the
-    ledger fields that expose it and only complete results enter the cache. *)
+(** Capture classifications once. If the active selection of this parent
+    includes claims, conflicts or facts, all its fields see the same Keeper
+    inventory regardless of field order. A proposal alone can resolve its
+    own sources. Only complete inventories enter the shared cache. *)
 
 val workspace_memory_ledger_typ :
   (Graphql_request_context.ctx, ledger_read option) Gql_field_error.Schema.typ

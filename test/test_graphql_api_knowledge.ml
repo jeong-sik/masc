@@ -64,14 +64,15 @@ let test_current_world_proposal_sources () =
       ~provenance ~lifecycle:World.Working
     |> Result.map_error Masc.World_memory_db.error_to_string |> ok_or_fail "write World observation"
   in
-  let read ?(reads_keeper = Fun.const true) (fact : World.world_fact) =
-    let query = Printf.sprintf {|{ workspaceMemoryLedger {
-      worldProposal(factId: "%s", revision: %d) {
+  let comparison (fact : World.world_fact) =
+    Printf.sprintf {|worldProposal(factId: "%s", revision: %d) {
         factId revision commonClaim proposers {
           keeperId complete members { currentClaim sourceState disposition { kind } }
         }
-      }
-    } }|} fact.fact_id fact.revision in
+      }|} fact.fact_id fact.revision
+  in
+  let read ?(reads_keeper = Fun.const true) fact =
+    let query = "{ workspaceMemoryLedger { " ^ comparison fact ^ " } }" in
     let answer = exec_ok ~config ~reads_keeper query in
     Alcotest.(check bool) "proposal read has no errors" true (member "errors" answer = `Null);
     answer |> member "data" |> member "workspaceMemoryLedger" |> member "worldProposal"
@@ -110,6 +111,54 @@ let test_current_world_proposal_sources () =
   Alcotest.(check bool) "a scoped result is never installed as a complete cache hit" true
     (member "sourceState" unreadable = `String "UNAVAILABLE" && member "currentClaim" unreadable = `Null);
   write_raw path (Yojson.Safe.to_string (Current.to_json snapshot));
+  let invalidate () = Masc.Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path () in
+  let mixed ~first_field ~last_field ~include_inventory =
+    invalidate ();
+    (* Once the reader projection begins, the file is no longer readable.
+       A second lookup would disagree with the already captured inventory. *)
+    let changed = ref false in
+    let reads_keeper name =
+      if not !changed && String.equal name keeper_id then (
+        changed := true;
+        write_raw path "keeper no longer readable");
+      true
+    in
+    let query = Printf.sprintf {|
+      query Sources($inventory: Boolean!) {
+        workspaceMemoryLedger {
+          ...Items @skip(if: true)
+          %s
+          %s
+        }
+      }
+      fragment Items on WorkspaceMemoryLedger {
+        rows: claims @include(if: $inventory) { members { currentClaim } }
+      }|} first_field last_field
+    in
+    let answer = Fun.protect ~finally:(fun () ->
+      write_raw path (Yojson.Safe.to_string (Current.to_json snapshot));
+      invalidate ())
+      (fun () -> exec_ok ~config ~reads_keeper
+        ~variables_json:(`Assoc [ "inventory", `Bool include_inventory ]) query)
+    in
+    Alcotest.(check bool) "the store changed during the request" true !changed;
+    Alcotest.(check bool) "the mixed read has no errors" true (member "errors" answer = `Null);
+    let result = answer |> member "data" |> member "workspaceMemoryLedger" in
+    let source = List.hd (members (List.hd (proposers (member "worldProposal" result)))) in
+    if include_inventory then (
+      let rows = member "rows" result |> to_list |> List.concat_map members in
+      Alcotest.(check bool) "classification contains the original source" true
+        (List.exists (fun row -> member "currentClaim" row = `String original) rows);
+      Alcotest.(check bool) "proposal uses that inventory even after the source changes" true
+        (member "currentClaim" source = `String original))
+    else
+      Alcotest.(check bool) "a skipped inventory still uses only the requested source" true
+        (member "rows" result = `Null && member "sourceState" source = `String "UNAVAILABLE")
+  in
+  let inventory = "... on WorkspaceMemoryLedger { ...Items }" in
+  mixed ~first_field:(comparison first) ~last_field:inventory ~include_inventory:true;
+  mixed ~first_field:inventory ~last_field:(comparison first) ~include_inventory:true;
+  mixed ~first_field:(comparison first) ~last_field:inventory ~include_inventory:false;
   let pair = put ~scope:"workspace" (World.Proposed_by_keepers [proposal "east"; proposal "west"]) in
   Alcotest.(check bool) "stale version yields no sources" true (read first = `Null);
   Alcotest.(check bool) "an unreadable proposer withholds the entire World record" true

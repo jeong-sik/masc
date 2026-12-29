@@ -134,7 +134,47 @@ let resolved ~reads_keeper view =
   { visible = Lazy.from_val (classification full); full = Lazy.from_val full }
 ;;
 
-let ledger_read ~base_path ~reads_keeper =
+(* Plan the read before the first child runs. In a mixed selection the
+   proposal must use the same inventory even if it is resolved first.
+   This only chooses when to force [full]. GraphQL still controls field
+   execution and each field still applies its own permission checks. *)
+let inventory_requested (info : _ Schema.resolve_info) =
+  let module P = Graphql_parser in
+  let included (directive : P.directive) =
+    let condition expected =
+      match List.assoc_opt "if" directive.arguments with
+      | Some (`Variable name) -> Schema.StringMap.find name info.variables = Some (`Bool expected)
+      | value -> value = Some (`Bool expected)
+    in
+    match directive.name with
+    | "include" -> condition true
+    | "skip" -> condition false
+    | _ -> false
+  in
+  let active = List.for_all included in
+  (* A fragment may be reached many times, sometimes through a skipped
+     spread. Traverse each active fragment at most once at this level. *)
+  let remaining = ref info.fragments in
+  let rec selected = function
+    | P.Field field ->
+      (match field.name with
+       | "claims" | "conflicts" | "facts" -> active field.directives
+       | _ -> false)
+    | P.InlineFragment fragment ->
+      (fragment.type_condition = None || fragment.type_condition = Some "WorkspaceMemoryLedger")
+      && active fragment.directives && List.exists selected fragment.selection_set
+    | P.FragmentSpread spread ->
+      active spread.directives
+      && (match Schema.StringMap.find spread.name !remaining with
+          | Some fragment when String.equal fragment.type_condition "WorkspaceMemoryLedger" ->
+            remaining := Schema.StringMap.remove spread.name !remaining;
+            List.exists selected fragment.selection_set
+          | None | Some _ -> false)
+  in
+  List.exists selected info.field.selection_set
+;;
+
+let ledger_read ~info ~base_path ~reads_keeper =
   let state = Atomic.get workspace_memory_ledger_cache in
   let now = Time_compat.now () in
   match StringMap.find_opt base_path state.wmc_entries with
@@ -158,6 +198,7 @@ let ledger_read ~base_path ~reads_keeper =
         in
         View.for_reader ~reads_keeper whole)
       in
+      if inventory_requested info then ignore (Lazy.force full);
       let visible = lazy (
         if Lazy.is_val full then classification (Lazy.force full)
         else Some (Ledger.for_reader ~reads_keeper ledger))

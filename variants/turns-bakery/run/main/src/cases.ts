@@ -7,7 +7,7 @@ import type { Measured } from './eyes/checks.ts'
 import { placeAround } from './eyes/content.ts'
 import { holding } from './eyes/hold.ts'
 import { allOf, type Region, type Seen, TALLEST } from './eyes/look.ts'
-import { sameAt } from './eyes/prints.ts'
+import { type Prints, sameAt } from './eyes/prints.ts'
 import { MARK } from './expand.ts'
 import { type Broken, brokenNow } from './fresh.ts'
 import type { Case, State, Stress } from './protocol.ts'
@@ -55,8 +55,8 @@ export interface Cases {
 /** How a case is called, in the picture and beside it. */
 export const labelOf = (one: Case): string => `${'state' in one ? one.state : one.stress}${one.at === undefined ? '' : ` ${one.at}`}`
 
-/** Brings a page into a state, shows it, and lets it go again. */
-async function pose(stage: Stage, state: State, at: string | undefined, show: (now: Seen, reach: readonly Box[]) => Promise<void>): Promise<Posed | Already | Nothing> {
+/** Brings a page into a state, shows it, and lets it go again. `still` is the page at rest. */
+async function pose(stage: Stage, still: Prints, state: State, at: string | undefined, show: (now: Seen, reach: readonly Box[]) => Promise<void>): Promise<Posed | Already | Nothing> {
   const { drawing, seen, dress, values, promises } = stage, isMet = !ONE_BY_ONE.has(state), found = await ableIn(stage, state, at, seen.whole.height, isMet)
   if (!found?.able.length) return { missing: !found, unseen: found?.unseen ?? [] }
   const free = found.able.filter(one => !one.was)
@@ -65,13 +65,13 @@ async function pose(stage: Stage, state: State, at: string | undefined, show: (n
   const on = state === 'open' ? free.slice(0, 1) : free, hold = await holding(drawing), moves = await hold.put(state, on.map(one => found.able.indexOf(one)))
   await dress(seen.frame)
   await drawing.settle()
-  const now = await drawing.see(seen.frame), all = allOf(now), rest = restOf(stage), changes = compared(rest, { ...rest, nodes: now.nodes, worn: now.worn, long: all.height })
+  const now = await drawing.see(seen.frame), posed = await drawing.prints(), all = allOf(now), rest = restOf(stage), changes = compared(rest, { ...rest, nodes: now.nodes, worn: now.worn, long: all.height })
   await show(now, reachOf(changes, all))
   await hold.back()
   const around = ({ box: { x, y, width, height } }: Able): Region => ({ x: x - MARGIN, y: y - MARGIN, width: width + 2 * MARGIN, height: height + 2 * MARGIN })
   return {
     on, left: free.slice(on.length).map(one => one.mark), moves,
-    same: now.prints.tiles === seen.prints.tiles, mute: on.filter(one => sameAt(seen.prints, now.prints, around(one))).map(one => one.mark),
+    same: posed.tiles === still.tiles, mute: on.filter(one => sameAt(still, posed, around(one))).map(one => one.mark),
     flaws: wrongIn(state, touched(on, changes, state), seen.measured, now.measured), broken: brokenNow(promises, values, seen, now, isMet || on.length === 1),
   }
 }
@@ -101,10 +101,11 @@ export const inCases = (once: Once, { cases, at, scale }: Cased): Promise<Cases 
     // What an element opens can lie beside it. What reaches further than a screen would make all of them small.
     shots.push({ label, picture: await drawing.picture(page, fine), fine, page, about: wide.bottom - wide.y > now.frame.height ? own : wide })
   }
+  const still = await stage.drawing.prints()
   await shoot('at rest', stage, seen, [])
   for (const one of cases) {
     const whom = one.at ?? at, label = labelOf(one)
-    if ('state' in one) { met.push({ ...one, came: await pose(stage, one.state, whom, (now, reach) => shoot(label, stage, now, reach)) }); continue }
+    if ('state' in one) { met.push({ ...one, came: await pose(stage, still, one.state, whom, (now, reach) => shoot(label, stage, now, reach)) }); continue }
     // Other content is not taken back, so it is put into a page of its own.
     met.push({ ...one, came: await once(async other => {
       const came = await fill(other, one.stress, whom)

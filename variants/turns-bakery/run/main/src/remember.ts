@@ -72,7 +72,7 @@ function told(value: Value, values: Values, width: number): string {
   }
 }
 
-export function remember({ seen: { frame, whole, facts, nodes, worn, prints, counts } }: Pick<Shown, 'seen'>, values: Values, built: Built, specimen = false): Remembered {
+export function remember({ seen: { frame, whole, facts, nodes, worn, counts }, prints }: Pick<Shown, 'seen' | 'prints'>, values: Values, built: Built, specimen = false): Remembered {
   const named = ({ light, dark, needs, text }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
     return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text }

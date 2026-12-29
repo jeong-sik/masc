@@ -46,8 +46,6 @@ export interface Seen {
   readonly nodes: readonly Placed[]
   /** Why each of them looks as it does. */
   readonly worn: Worn
-  /** Tells whether two drawings are the same to the pixel, and where not. */
-  readonly prints: Prints
   /** The colours that the page paints itself, without those of its photographs. */
   readonly tally: Tally
   /** All that are on the picture. */
@@ -76,6 +74,8 @@ export interface Drawing {
   picture(region?: Region, scale?: number): Promise<Buffer>
   /** The same, point by point. */
   pixels(region?: Region, scale?: number): Promise<Pixels>
+  /** Of the same: tells whether two drawings are alike to the pixel, and where not. It takes a picture at full size, of four times the points of one that `see` looks at, so whoever compares nothing leaves it. */
+  prints(): Promise<Prints>
   /** Brings all that moves to its end. */
   settle(): Promise<void>
   /** Runs a function in the page as it is laid out now. */
@@ -258,6 +258,7 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
     call: (method, params) => page.call(method, params),
     settle: () => page.run(rest),
     pixels: (region = whole, scale = 1) => points(region, scale),
+    prints: async () => prints(await points(whole, 1)),
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     carry(rules) { faces = rules; return wear() },
     async see(frame) {
@@ -298,7 +299,7 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
       const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
       const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
       return {
-        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
+        frame, whole, facts, lines, nodes, worn, tally: own, palette, counts: countsOf(facts, patches(own), frame),
         ends: ends && ends / HALF, room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
         measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, frame, blank }),
         unread: unreadOf(facts, lines, worn),
@@ -311,14 +312,16 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
       await page.call('DOM.enable')
       await page.call('CSS.enable')
       const { root } = await page.call('DOM.getDocument', { depth: 0 }) as { root: { nodeId: number } }
-      const marks = await page.run(() => [...document.querySelectorAll('[data-eyes]')].map(e => [e.getAttribute('data-eyes')!, getComputedStyle(e).fontFamily.split(',')[0]!.replace(/["']/g, '').trim()] as const))
+      // Both of these name them in the order of the page.
+      const families = await page.run(() => [...document.querySelectorAll('[data-eyes]')].map(e => getComputedStyle(e).fontFamily.split(',')[0]!.replace(/["']/g, '').trim()))
+      const { nodeIds } = await page.call('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-eyes]' }) as { nodeIds: number[] }
+      // A page has hundreds of them. Asked for all at once, they do not wait for each other's way there and back.
+      const used = await Promise.all(nodeIds.map(async nodeId => (await page.call('CSS.getPlatformFontsForNode', { nodeId }) as { fonts: { familyName: string; glyphCount: number }[] }).fonts))
       // A family can have one place for its Hangul and one for its other letters.
       const drawn = new Map<string, Map<string, number>>()
-      for (const [mark, asked] of marks) {
-        const { nodeId } = await page.call('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-eyes="${mark}"]` }) as { nodeId: number }
-        const { fonts } = await page.call('CSS.getPlatformFontsForNode', { nodeId }) as { fonts: { familyName: string; glyphCount: number }[] }
+      for (const [i, asked] of families.entries()) {
         const drew = drawn.get(asked) ?? new Map<string, number>()
-        for (const { familyName, glyphCount } of fonts) drew.set(familyName, (drew.get(familyName) ?? 0) + glyphCount)
+        for (const { familyName, glyphCount } of used[i]!) drew.set(familyName, (drew.get(familyName) ?? 0) + glyphCount)
         drawn.set(asked, drew)
       }
       return [...drawn].map(([asked, drew]) => ({ asked, drew: [...drew].sort((a, b) => b[1] - a[1]).map(([family]) => family) }))

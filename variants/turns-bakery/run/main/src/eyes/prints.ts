@@ -14,6 +14,9 @@ export interface Prints {
   readonly tiles: string
 }
 
+/** Of a picture that nobody took. Held against each other, two of these differ nowhere. */
+export const UNTAKEN: Prints = { columns: 1, tiles: '' }
+
 /** Those of FNV-1a. */
 const PRIME = 0x01000193, SEED = 0x811c9dc5
 

@@ -378,6 +378,11 @@ let measurement_of_event (event : Goal_document.pending_event) =
   then Ok measurement
   else Error "measured payload differs from its committed identity or fields"
 
+let review_matches ~request_id ~criterion_revision verdict payload =
+  let open Result.Syntax in
+  let+ phase = phase_field payload in
+  Yojson.Safe.equal payload (review_payload ~phase ~request_id ~criterion_revision verdict)
+
 let review_of_payload payload =
   let open Result.Syntax in
   let* phase = phase_field payload in

@@ -202,6 +202,23 @@ let an_engine_that_is_slow_to_start_loses_nothing ~sw folder =
 
 (* -- Together. -- *)
 
+let overlapping_first_calls_keep_both_drafts ~sw folder =
+  let run = start ~sw folder in
+  holding "read" run;
+  let pending = later ~sw (fun () -> does run "design_draw" first) in
+  Alcotest.(check bool) "first call is waiting on the engine" true (asks run "read");
+  numbers "nothing is kept yet" [] (kept run);
+  let other = [ "page", string "<h1>다른 빵집 화면</h1>"; "see", `List [] ]
+              @ List.filter (fun (name, _) -> name <> "page" && name <> "foundation") first in
+  let kept_first = does run "design_draw" other in
+  has kept_first.text "slow-bread/1";
+  goes_on ~ask:"read" folder run;
+  let kept_second = match pending () with
+    | Some told -> told
+    | None -> Alcotest.fail "the original call did not finish" in
+  has kept_second.text "slow-bread/2";
+  numbers "both calls kept a draft under the same name" [ 2; 1 ] (kept run)
+
 let a_call_waits_for_half_a_minute_in_all ~sw folder =
   let run = start ~sw folder in
   let knows = run.played.reply in
@@ -492,6 +509,7 @@ let () =
       test "is kept without the engine" a_page_is_kept_without_the_engine;
       test "is not lost while the engine starts" an_engine_that_is_slow_to_start_loses_nothing ];
     "together", [
+      test "overlapping first calls keep both drafts" overlapping_first_calls_keep_both_drafts;
       test "a call waits for half a minute in all" a_call_waits_for_half_a_minute_in_all;
       test "two Keepers go on from one draft" two_keepers_go_on_from_one_draft;
       test "what is left out is as before" what_is_left_out_is_as_before;

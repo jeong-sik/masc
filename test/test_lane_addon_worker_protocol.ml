@@ -56,7 +56,7 @@ for line in sys.stdin:
             action["x-io.github.jeong-sik/masc.requires-exact-output"] = "sample"
         if mode.startswith("tickets"):
             wait_schema = obj({"ticket":{"type":"integer"}})
-            if mode == "tickets": wait_schema["x-io.github.jeong-sik/masc.unfinished-calls"] = {"version":1}
+            if mode != "tickets-unmarked": wait_schema["x-io.github.jeong-sik/masc.unfinished-calls"] = {"version":1}
             result["tools"].append({"name":"lane_wait","inputSchema":wait_schema})
         if mode in ["operator", "operator-duplicate", "output-off", "tickets"]:
             tool = {"name":"lane_operator","inputSchema":{"type":"object","additionalProperties":False,
@@ -79,6 +79,7 @@ for line in sys.stdin:
             print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
             continue
         if params["name"] == "lane_wait":
+            if mode == "tickets-worker-exits": sys.exit(0)
             ticket = params["arguments"]["ticket"]
             result = goes_on.pop(ticket) if ticket in may_end else unfinished(ticket, goes_on[ticket])
             print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
@@ -408,6 +409,18 @@ let long_calls_let_others_in () =
       check bool "the long call has its own answer" true (result.structured_content = Some (`Assoc ["value",`Int 2]));
       check bool "a ticket is no reply of the tool" true (!seen = [result])))
 
+let worker_exits_with_a_ticket_pending () =
+  with_finalizer_fixture ~mode:"tickets-worker-exits" ~hooks:[] ~invocation:Lane_addon_types.Direct
+    (fun protocol calls ->
+      let answered = ref false in
+      let result = Protocol.call_exported_tool ~on_result:(fun _ -> answered := true)
+          protocol ~name:"increment" ~arguments:(`Assoc ["value", `Int 1]) in
+      (match result with
+       | Error (Protocol.Protocol_failed _) -> ()
+       | Ok _ | Error _ -> fail "expected a transport failure for the unfinished call");
+      check bool "a ticket is not delivered as the result" false !answered;
+      check string "the call was sent once and the ticket was polled" "increment\nlane_wait\n" (calls ()))
+
 let unannounced_tickets () =
   with_finalizer_fixture ~mode:"tickets-unmarked" ~hooks:[] ~invocation:Lane_addon_types.Direct (fun protocol calls ->
     ignore (require (Protocol.call_exported_tool protocol ~name:"increment" ~arguments:(`Assoc ["value",`Int 1])));
@@ -715,6 +728,7 @@ let () = run "Addon engine-independent MCP admission"
     test_case "private operator port never enters model exports or error detail" `Quick (private_operator ~output_off:false);
     test_case "an output disabled at installation blocks sends and keeps private reads" `Quick (private_operator ~output_off:true);
     test_case "a long call of a worker that gives tickets lets others in" `Quick long_calls_let_others_in;
+    test_case "a worker exits with a ticket pending" `Quick worker_exits_with_a_ticket_pending;
     test_case "a reply that looks like a ticket is a reply without the marker" `Quick unannounced_tickets;
     test_case "conflicting export names" `Quick conflicting_names;
     test_case "host-directed webhook shares a tool name" `Quick overlapping_webhooks;

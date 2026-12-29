@@ -55,19 +55,9 @@ let keeper_turn_record_source_health
    This existed twice, copied byte for byte into two handlers in
    server_dashboard_http_keeper_api.ml, each carrying its own inner ladder
    that was this module's ladder minus the two cases it does not reach. *)
-let keeper_tool_call_source_health ~gap ~latest_ts ~latest_age_s
-      ~freshness_slo_s
-  =
-  let unrecovered =
-    match gap, latest_ts with
-    (* A gap with no timestamp cannot be shown to be recovered, so it
-       stands. Refusing to judge is the safer of the two answers here. *)
-    | Some (Some gap_ts, _), Some source_ts
-      when Float.compare source_ts gap_ts >= 0 -> None
-    | gap, _ -> gap
-  in
-  match unrecovered with
-  | Some (_, reason) -> ("coverage_gap", reason)
+let keeper_tool_call_source_health ~gap ~latest_age_s ~freshness_slo_s =
+  match gap with
+  | Some reason -> ("coverage_gap", reason)
   | None ->
     (* No skipped rows and no live turn: those two answers belong to the
        turn-record store, which knows about them. A tool-call source that

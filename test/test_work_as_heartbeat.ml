@@ -68,42 +68,20 @@ let test_keeper_turn_record_freshness_tracks_cadence () =
        ~keepalive_interval_s:300.0)
 ;;
 
-(* An unrecovered coverage gap outranks freshness: a store can be current
-   about the window it did record and still be missing an hour of it. A gap
-   the store has caught up past is history, and that half is what kept two
-   surfaces over the same store from agreeing. *)
+(* Only gaps that survived the ledger's identity check reach freshness. *)
 let verdict = Alcotest.pair string string
 
-let tool_call_health ?gap ?latest_ts ~latest_age_s () =
-  Masc.Keeper_status_runtime.keeper_tool_call_source_health ~gap ~latest_ts
+let tool_call_health ?gap ~latest_age_s () =
+  Masc.Keeper_status_runtime.keeper_tool_call_source_health ~gap
     ~latest_age_s ~freshness_slo_s:420.0
 
 let test_an_unrecovered_gap_outranks_freshness () =
-  check verdict "a gap wins over a store that is otherwise current"
-    ("coverage_gap", "telemetry gap 02:00-03:00Z")
-    (tool_call_health
-       ~gap:(Some 1000.0, "telemetry gap 02:00-03:00Z")
-       ~latest_ts:999.0 ~latest_age_s:(Some 1.0) ());
-  (* The newest row is at the gap, so the store has caught up and the gap is
-     history. Without this, tool-calls reported coverage_gap while the
-     tool-quality aggregate over the same store reported ok. *)
-  check verdict "a row at the gap has caught up" ("ok", "")
-    (tool_call_health
-       ~gap:(Some 1000.0, "telemetry gap 02:00-03:00Z")
-       ~latest_ts:1000.0 ~latest_age_s:(Some 1.0) ());
-  check verdict "and a row past it too" ("ok", "")
-    (tool_call_health
-       ~gap:(Some 1000.0, "recovered")
-       ~latest_ts:1010.0 ~latest_age_s:(Some 1.0) ());
-  (* Nothing to compare against, so the gap stands. Refusing to judge is the
-     safer of the two answers. *)
-  check verdict "a gap with no timestamp cannot be shown recovered"
-    ("coverage_gap", "no ts")
-    (tool_call_health ~gap:(None, "no ts") ~latest_ts:1010.0
-       ~latest_age_s:(Some 1.0) ());
-  check verdict "nor can one be, with no row to compare"
+  check verdict "fresh rows cannot prove recovery of a different execution"
+    ("coverage_gap", "missing")
+    (tool_call_health ~gap:"missing" ~latest_age_s:(Some 0.) ());
+  check verdict "a gap still stands without rows"
     ("coverage_gap", "no rows")
-    (tool_call_health ~gap:(Some 1000.0, "no rows") ~latest_age_s:None ())
+    (tool_call_health ~gap:"no rows" ~latest_age_s:None ())
 ;;
 
 (* The arms below the gap. Every one of these was reachable through the two

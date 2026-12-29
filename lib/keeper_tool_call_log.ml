@@ -74,6 +74,8 @@ type append_entry =
   ; keeper_name : string
   ; tool_name : string
   ; trace_id : string option
+  ; execution_id : string option
+  ; row_ts : float
   ; row : Dated_jsonl.row
   }
 
@@ -220,7 +222,7 @@ let configured_masc_root () =
 
 exception Commit_required_but_store_unavailable
 
-let record_append_coverage_gap ~store ~keeper_name ~tool_name ?trace_id exn =
+let record_append_coverage_gap ~store ~keeper_name ~tool_name ~row_ts ?execution_id ?trace_id exn =
   let durable_store = Dated_jsonl.base_dir store in
   let masc_root = Filename.dirname durable_store in
   try
@@ -231,7 +233,7 @@ let record_append_coverage_gap ~store ~keeper_name ~tool_name ?trace_id exn =
       ~durable_store
       ~dashboard_surface:"/api/v1/keepers/:name/tool-calls"
       ~stale_reason:"tool_call_io_append_failed"
-      ~keeper_name
+      ~row_ts ?execution_id ~keeper_name
       ?trace_id
       ~error:(Printf.sprintf "%s/%s: %s" keeper_name tool_name (Printexc.to_string exn))
       ~exn
@@ -316,7 +318,7 @@ let append_to_store_result ~committed (entry : append_entry) =
       ~store:entry.store
       ~keeper_name:entry.keeper_name
       ~tool_name:entry.tool_name
-      ?trace_id
+      ~row_ts:entry.row_ts ?execution_id:entry.execution_id ?trace_id
       exn;
     Error exn)
 ;;
@@ -526,6 +528,8 @@ let log_row ?on_committed (call : Keeper_tool_call_row.call) =
           ; keeper_name = call.keeper_name
           ; tool_name = call.tool_name
           ; trace_id = call.trace_id
+          ; row_ts = ts
+          ; execution_id = Option.map Ids.Execution_id.to_string call.execution_id
           ; row
           }
         in

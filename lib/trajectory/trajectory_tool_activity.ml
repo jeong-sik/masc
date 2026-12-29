@@ -364,7 +364,8 @@ let answer_of_calls ~since ~retain_since files calls =
       }
   }
 
-let read ~masc_root ~keeper_name ~since ~retain_since =
+let read_with_observations ~masc_root ~keeper_name ~since ~retain_since =
+  let absent ~trace_id:_ ~execution_id:_ ~recorded_at:_ = false in
   let retain_since = Float.min since retain_since in
   let dir = Trajectory.trajectories_dir masc_root keeper_name in
   let empty =
@@ -375,10 +376,10 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
   | Error detail ->
     Log.Keeper.warn "tool activity: cannot list %s: %s" dir detail;
     let issue = (empty_contents dir).issue in
-    { empty with partial_read = true; issues = [{ issue with unreadable = true }] }
+    { empty with partial_read = true; issues = [{ issue with unreadable = true }] }, absent
   | Ok [] ->
     Mutex.protect kept_keepers_mu (fun () -> Hashtbl.remove kept_keepers dir);
-    empty
+    empty, absent
   | Ok paths ->
     let keeper = kept_keeper ~retain_since dir in
     let previous = Atomic.get keeper.files in
@@ -419,4 +420,24 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
           : bool);
        answer.activity
     in
-    if issues = [] then activity else { activity with partial_read = true; issues }
+    if issues <> [] then { activity with partial_read = true; issues }, absent
+    else if activity.partial_read then activity, absent
+    else
+      let seen = lazy (
+        let ids = Hashtbl.create 64 in
+        String_map.iter (fun path (file : kept_file) ->
+          List.iter (fun (call : call) ->
+            match call.execution_id with
+            | Some id when call.ts >= since ->
+              Hashtbl.replace ids (path, id, call.ts)
+                (not (Hashtbl.mem ids (path,id,call.ts)) && Option.is_some call.disposition)
+            | Some _ | None -> ()) file.contents.calls) files;
+        ids) in
+      let confirm ~trace_id ~execution_id ~recorded_at =
+        let path = Trajectory.trajectory_path masc_root keeper_name trace_id in
+        Hashtbl.find_opt (Lazy.force seen) (path,execution_id,recorded_at) = Some true in
+      activity, confirm
+;;
+
+let read ~masc_root ~keeper_name ~since ~retain_since =
+  fst (read_with_observations ~masc_root ~keeper_name ~since ~retain_since)

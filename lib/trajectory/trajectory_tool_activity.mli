@@ -56,6 +56,13 @@ val read :
     and results, so the next read decodes only what was appended. A file that
     cannot be read is logged, and what was kept of it is counted. *)
 
+val read_with_observations :
+  masc_root:string -> keeper_name:string -> since:float -> retain_since:float ->
+  t * (trace_id:string -> execution_id:string -> recorded_at:float -> bool)
+(** As {!read}. The accompanying lookup checks the exact original's
+    timestamp and execution identity in the same trace snapshot. It does
+    no I/O and refuses incomplete reads. *)
+
 val read_issue_to_json : read_issue -> Yojson.Safe.t
 val tool_stat_to_json : tool_stat -> Yojson.Safe.t
 val hourly_bucket_to_json : hourly_bucket -> Yojson.Safe.t

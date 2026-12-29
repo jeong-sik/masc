@@ -23,19 +23,12 @@ val keeper_turn_record_freshness_slo_s : keepalive_interval_s:float -> float
     execution/scheduling slack while preserving the historical 300-second
     floor for short cadences. *)
 val keeper_tool_call_source_health :
-  gap:(float option * string) option ->
-  latest_ts:float option ->
+  gap:string option ->
   latest_age_s:float option ->
   freshness_slo_s:float ->
   string * string
-(** Classify a tool-call source: ["coverage_gap"] when the newest recorded
-    gap is one the store has not caught up past, otherwise
-    {!keeper_turn_record_source_health} with the two turn-record answers
-    ([live], [incompatible]) out of reach.
-
-    [gap] is that newest gap as its timestamp and its own reason. A gap is
-    recovered, and so not a verdict, when the newest row is at or after it.
-    A gap with no timestamp cannot be shown recovered and stands.
+(** An unresolved gap takes precedence over freshness. The caller must
+    reconcile it with exact write evidence before passing its reason.
 
     Not the whole of what the [health] wire field can say. ["missing"],
     ["error"], ["not_yet"], ["incomplete"] and ["partial"] are produced

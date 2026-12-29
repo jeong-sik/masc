@@ -231,9 +231,39 @@ type source_status =
   { latest_ts : float option
   ; latest_age_s : float option
   ; coverage_gaps : Yojson.Safe.t list
+  ; gap_summary : Yojson.Safe.t
   ; health : string
   ; stale_reason : string
   }
+
+module Execution_map = Map.Make (String)
+
+(* A selected page may already have moved past the missing write. Inspect the
+   original identities once across the ledger, retaining no call bodies. *)
+let verify_io ~masc_root ~keeper_name requests =
+  let store = Dated_jsonl.open_store
+      Dated_jsonl.Store.(at (root_of_masc_dir masc_root) Root.Tool_calls) in
+  let execution_ids = List.map (fun (proof : Telemetry_coverage_gap.proof) -> proof.execution_id) requests
+      |> List.sort_uniq String.compare in
+  let collect seen row =
+    match Json_util.get_string_nonempty row "execution_id" with
+    | None -> Ok seen
+    | Some id ->
+      let identity =
+        match Json_util.get_string_nonempty row "trace_id", Json_util.get_float row "ts",
+              Json_util.get_string row "record_kind", Tool_result.recorded_call_outcome row with
+        | Some trace, Some ts, Some "tool_call",
+          (Recorded_succeeded | Recorded_deferred | Recorded_failed | Recorded_unsettled) ->
+          Some (trace,ts)
+        | _, _, _, (Recorded_succeeded | Recorded_deferred | Recorded_failed | Recorded_unsettled
+          | Recorded_malformed) -> None in
+      Ok (Execution_map.update id (function None -> Some identity | Some _ -> Some None) seen) in
+  match Keeper_tool_call_index.fold_by_execution_ids ~store ~keeper_name ~execution_ids
+          ~init:Execution_map.empty ~f:collect with
+  | Error _ -> Fun.const false
+  | Ok seen -> fun (proof : Telemetry_coverage_gap.proof) ->
+    Execution_map.find_opt proof.execution_id seen = Some (Some (proof.trace_id, proof.recorded_at))
+;;
 
 let source_status ?period ~masc_root ~keeper_name ~now entries =
   let latest_ts =
@@ -253,35 +283,13 @@ let source_status ?period ~masc_root ~keeper_name ~now entries =
     | Some ts -> Some (max 0.0 (now -. ts))
     | None -> None
   in
-  let coverage_gaps =
-    Telemetry_coverage_gap.read_recent ~masc_root ~n:32
-    |> List.filter (fun gap ->
-      String.equal "tool_call_io" (Safe_ops.json_string ~default:"" "source" gap)
-      &&
-      (match Safe_ops.json_string_opt "keeper_name" gap with
-       | Some gap_keeper -> String.equal gap_keeper keeper_name
-       | None -> true)
-      &&
-      (* A gap logged outside the period lost no row of it. A gap with no
-         timestamp cannot be placed, so it stands as before. *)
-      match period, Safe_ops.json_float_opt "ts" gap with
-      | Some (from, until), Some ts -> ts >= from && ts < until
-      | Some _, None | None, _ -> true)
-  in
-  let latest_gap = List.rev coverage_gaps |> List.find_opt (fun _ -> true) in
+  let gaps = Telemetry_coverage_gap.read_tools ~masc_root ~keeper_name ~source:Tool_calls
+      ~period ~verify:(verify_io ~masc_root ~keeper_name) in
   let health, stale_reason =
-    Keeper_status_runtime.keeper_tool_call_source_health
-      ~gap:
-        (Option.map
-           (fun gap ->
-             ( Safe_ops.json_float_opt "ts" gap
-             , Safe_ops.json_string ~default:"coverage_gap" "stale_reason" gap ))
-           latest_gap)
-      ~latest_ts
-      ~latest_age_s
-      ~freshness_slo_s:Dashboard_tool_source_freshness.tool_call_freshness_slo_s
-  in
-  { latest_ts; latest_age_s; coverage_gaps; health; stale_reason }
+    Keeper_status_runtime.keeper_tool_call_source_health ~gap:(Telemetry_coverage_gap.reason gaps)
+      ~latest_age_s ~freshness_slo_s:Dashboard_tool_source_freshness.tool_call_freshness_slo_s in
+  { latest_ts; latest_age_s; coverage_gaps=gaps.visible; gap_summary=Telemetry_coverage_gap.summary gaps
+  ; health; stale_reason }
 ;;
 
 type error =

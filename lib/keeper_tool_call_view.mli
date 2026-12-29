@@ -91,6 +91,7 @@ type source_status =
   ; coverage_gaps : Yojson.Safe.t list
         (** The recorded gaps for this Keeper's tool-call source, as the store
             answers them. *)
+  ; gap_summary : Yojson.Safe.t
   ; health : string
   ; stale_reason : string
         (** [""] when the source is not stale. *)

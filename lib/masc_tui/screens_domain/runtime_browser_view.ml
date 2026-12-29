@@ -192,42 +192,69 @@ let draw ~(model : Model.t) ~cache
     (* Bottom: Per-Tab Listing for selected client *)
     if not (Rect.is_empty tabs_body) then begin
       let pad_x = H.pad_x ~bp heading in
-      let sel_cl_label =
-        match Runtime_browser_store.selected_browser_client rt with
-        | Some cl ->
-            Printf.sprintf "%s · %s"
-              (Format_val.title_with_count
-                 (Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs"))
-                 (Observed.map
-                    (fun _ -> List.length tabs)
-                    (Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id rt)))
-              (H.short_hash ~len:10 cl.client_id)
-        | None -> Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs")
+      let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+      let selected = Runtime_browser_store.selected_browser_client rt in
+      let listing =
+        match selected with
+        | Some cl -> Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id rt
+        | None -> Observed.absent
       in
-      H.draw_divider ~grid ~rect:heading ~y:heading.y ~theme ~pad_x
-        ~label:sel_cl_label ();
-      match Runtime_browser_store.selected_browser_client rt with
+      let title = say ~ko:"열린 탭" ~en:"Open Tabs" in
+      let heading_text =
+        match Observed.to_option listing with
+        | None | Some (Wire_browser_lane.Tabs_refused _ | Tabs_deferred) -> title
+        | Some (Tabs_read { tabs = fetched; coverage; _ }) ->
+            let shown = List.length tabs and total = List.length fetched in
+            let count =
+              if shown = total then string_of_int total
+              else Printf.sprintf "%d/%d" shown total
+            in
+            (match coverage with
+             | All_tabs -> Printf.sprintf "%s (%s)" title count
+             | Partial_tabs n ->
+                 let partial = say ~ko:"부분 조회" ~en:"Partial" in
+                 let unread =
+                   if n = 0 then ""
+                   else Printf.sprintf " · %s %d" (say ~ko:"미확인" ~en:"Unread") n
+                 in
+                 Printf.sprintf "%s (%s)%s" partial count unread)
+      in
+      let label =
+        match selected with
+        | Some cl -> Printf.sprintf "%s · %s" heading_text (H.short_hash ~len:10 cl.client_id)
+        | None -> title
+      in
+      H.draw_divider ~grid ~rect:heading ~y:heading.y ~theme ~pad_x ~label ();
+      let notice text =
+        H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tabs_body) ~theme text
+      in
+      match selected with
       | None ->
-          H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tabs_body) ~theme
-            (Say.resolve lang
-               (Say.make ~ko:"브라우저 클라이언트를 선택하면 탭이 표시됩니다"
-                  ~en:"Select a browser client to inspect open tabs"))
-      | Some cl -> (
-          match Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id rt with
+          notice (say ~ko:"브라우저 클라이언트를 선택하면 탭이 표시됩니다"
+                    ~en:"Select a browser client to inspect open tabs")
+      | Some _ -> (
+          match listing with
           | Observed.Value { data = resp; _ } -> (
-              match resp.error with
-              | Some err ->
-                  H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tabs_body)
-                    ~theme
-                    (Printf.sprintf "%s %s"
-                       (Glyph.to_utf8 Glyph.Warning_triangle) err)
-              | None when tabs = [] ->
-                  H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tabs_body)
-                    ~theme
-                    (Say.resolve lang
-                       (Say.make ~ko:"열린 탭 없음 · [t] 새로고침"
-                          ~en:"No open tabs · [t] refresh"))
-              | None ->
+              match resp with
+              | Tabs_refused reason ->
+                  let detail = match reason with
+                    | Some err -> H.redact_secrets_in_text err
+                    | None -> say ~ko:"탭 조회 거절" ~en:"Tab read refused"
+                  in
+                  notice (Glyph.to_utf8 Glyph.Warning_triangle ^ " " ^ detail)
+              | Tabs_deferred ->
+                  notice (say ~ko:"탭 조회 보류 · [t] 새로고침"
+                            ~en:"Tab read deferred · [t] refresh")
+              | Tabs_read { tabs = []; coverage = Partial_tabs _; _ } ->
+                  notice (say ~ko:"탭 정보를 읽지 못함 · [t] 새로고침"
+                            ~en:"Could not read the tabs · [t] refresh")
+              | Tabs_read { tabs = []; coverage = All_tabs; _ } ->
+                  notice (say ~ko:"열린 탭 없음 · [t] 새로고침"
+                            ~en:"No open tabs · [t] refresh")
+              | Tabs_read _ when List.is_empty tabs ->
+                  notice (say ~ko:"조회한 탭 중 필터와 일치하는 탭 없음"
+                            ~en:"No matching tabs in the results")
+              | Tabs_read _ ->
                   let rows =
                     List.map
                       (fun (tb : Wire_browser_lane.browser_tab_row) ->

@@ -1035,8 +1035,8 @@ let make_rich_model ~lang ~cols ~rows =
          }
     |> Runtime_browser_store.apply_browser_tabs ~observed_at:now_mono
          ~client_id:"ego-space-1"
-         {
-           client_id = Some "ego-space-1";
+         (Wire_browser_lane.Tabs_read {
+           client_id = "ego-space-1"; space_id = Some 1;
            tabs =
              [
                {
@@ -1051,10 +1051,8 @@ let make_rich_model ~lang ~cols ~rows =
                  dialog_kind = None;
                };
              ];
-           complete = true;
-           unavailable_count = 0;
-           error = None;
-         }
+           coverage = All_tabs;
+         })
     |> Runtime_mcp_store.apply_mcp_clients ~observed_at:now_mono
          {
            Wire_mcp_clients.clients =
@@ -2282,6 +2280,54 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   | Runtime_spend_store.Spend_window_24h _
   | Runtime_spend_store.Spend_window_none ->
       Alcotest.fail "expected Spend_window_month_complete(2026-10, 31)")
+
+let test_browser_tab_coverage_on_screen () =
+  let open Wire_browser_lane in
+  let open Runtime_browser_store in
+  let cols, rows = 128, 32 in
+  let base = make_rich_model ~cols ~rows ~lang:Say.Lang_en in
+  let client_id = "ego-space-1" in
+  let active = Option.get (selected_browser_tab base.runtime) in
+  let show ?(filter = "") response =
+    let runtime =
+      apply_browser_tabs ~observed_at:now_mono ~client_id response
+        { base.runtime with filter_query = filter }
+    in
+    let model = { base with runtime } in
+    let tabs = filtered_browser_tabs runtime in
+    let grid = render_into ~cols ~rows (fun ~cache ~rect grid ->
+      Runtime_browser_view.draw ~model ~cache ~rect ~tabs ~clients:(filtered_browser_clients runtime)
+        ~browser_issues:[] ~theme:(Theme.of_preset model.theme_preset) ~bp:Layout.Standard grid)
+    in
+    assert_grid_invariants ~label:"browser tab inventory" grid;
+    let text = grid_all_text grid in
+    let shows needle = contains_sub ~needle ~haystack:text in
+    let selected = Option.map (fun (tab : browser_tab_row) -> tab.id)
+        (selected_browser_tab runtime) in
+    selected, shows
+  in
+  let listing coverage tabs = Tabs_read { client_id; space_id = Some 1; coverage; tabs } in
+  let no_tabs label expected response =
+    let selected, shows = show response in
+    Alcotest.(check (option int)) label None selected;
+    Alcotest.(check bool) label expected (shows "No open tabs");
+    shows
+  in
+  let full = no_tabs "confirmed empty" true (listing All_tabs []) in
+  Alcotest.(check bool) "count after a complete read" true (full "Open Tabs (0)");
+  let partial = no_tabs "none readable" false (listing (Partial_tabs 2) []) in
+  Alcotest.(check bool) "unread entries remain visible" true (partial "Unread 2");
+  let pending = no_tabs "waiting for a receipt" false Tabs_deferred in
+  Alcotest.(check bool) "pending notice" true (pending "Tab read deferred");
+  let denied = no_tabs "refused without a reason" false (Tabs_refused None) in
+  Alcotest.(check bool) "refused notice" true (denied "Tab read refused");
+  let selected, mixed = show (listing (Partial_tabs 1) [active]) in
+  Alcotest.(check (option int)) "partial read keeps the known tab" (Some active.id) selected;
+  Alcotest.(check bool) "missing entry beside the table" true (mixed "Unread 1");
+  let selected, filtered = show ~filter:client_id (listing All_tabs [active]) in
+  Alcotest.(check (option int)) "a filtered tab cannot be selected" None selected;
+  Alcotest.(check bool) "filter has no matches" true (filtered "No matching tabs");
+  Alcotest.(check bool) "the browser is not empty" false (filtered "No open tabs")
 
 let test_wave2_tools_artifacts_board_renders () =
   let m_base = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
@@ -3733,6 +3779,8 @@ let () =
           Alcotest.test_case
             "P0-1/P0-2 Spend 24h provenance, MTD & completed-month windows, grid invariants"
             `Quick test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd;
+          Alcotest.test_case "Browser tabs distinguish partial, empty and filtered reads"
+            `Quick test_browser_tab_coverage_on_screen;
           Alcotest.test_case
             "Feature Wave 2: Tools 3-subview + Tool_dive, Rich HTML Artifacts & Threaded Board"
             `Quick test_wave2_tools_artifacts_board_renders;

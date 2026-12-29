@@ -286,10 +286,13 @@ let browser_tab (m : Model.t) tab_id =
   | None, _ -> None
   | Some { client_id; _ }, Some tab_id ->
       let url_in (listed : Wire_browser_lane.browser_tabs_response) =
-        List.find_opt
-          (fun (tab : Wire_browser_lane.browser_tab_row) -> Int.equal tab.id tab_id)
-          listed.tabs
-        |> Option.map (fun (tab : Wire_browser_lane.browser_tab_row) -> tab.url)
+        match listed with
+        | Tabs_deferred | Tabs_refused _ -> None
+        | Tabs_read { tabs; _ } ->
+            List.find_opt
+              (fun (tab : Wire_browser_lane.browser_tab_row) -> Int.equal tab.id tab_id)
+              tabs
+            |> Option.map (fun (tab : Wire_browser_lane.browser_tab_row) -> tab.url)
       in
       let listed = Runtime_browser_store.browser_tabs_for ~client_id m.runtime in
       Some (client_id, tab_id, Option.bind (Observed.to_option listed) url_in)

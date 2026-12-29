@@ -67,14 +67,32 @@ function decodeTabs(raw: unknown, status: number, target: BrowserConnection): Ta
     ? space !== undefined : !isRecord(space) || space.id !== target.space.id)) {
     throw new Error('응답의 브라우저 연결이 선택한 작업 공간과 다릅니다.')
   }
-  if (rec.ok !== true || (data.complete !== undefined && typeof data.complete !== 'boolean')) throw new Error(UNREADABLE_TABS)
+  if (rec.ok !== true || rec.status != null
+    || (data.complete !== undefined && typeof data.complete !== 'boolean')) throw new Error(UNREADABLE_TABS)
+  // A full read normally omits both coverage fields. Unread tabs belong
+  // to the same set of IDs and cannot overlap the rows we can display.
+  const complete = data.complete !== false
+  const unavailable = complete && data.unavailableTabs === undefined ? []
+    : expectRecordElements(expectRequiredArrayField(data, 'unavailableTabs', READ_PATH), 'unavailableTabs', READ_PATH)
+  if (complete && unavailable.length > 0) throw new Error(UNREADABLE_TABS)
+  const ids = new Set<number>()
+  const register = (id: unknown) => {
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0 || ids.has(id)) throw new Error(UNREADABLE_TABS)
+    ids.add(id)
+    return id
+  }
+  for (const row of unavailable) {
+    if (typeof row.error !== 'string') throw new Error(UNREADABLE_TABS)
+    register(row.id)
+  }
   const tabs = expectRecordElements(expectRequiredArrayField(data, 'tabs', READ_PATH), 'tabs', READ_PATH)
     .map(({ id, title, url, active }) => {
-      if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof title !== 'string'
-        || typeof url !== 'string' || typeof active !== 'boolean') throw new Error(UNREADABLE_TABS)
-      return { id, title, url, active }
+      if (typeof title !== 'string' || typeof url !== 'string' || typeof active !== 'boolean') {
+        throw new Error(UNREADABLE_TABS)
+      }
+      return { id: register(id), title, url, active }
     })
-  return { tabs, complete: data.complete !== false, readAt: Date.now() }
+  return { tabs, complete, readAt: Date.now() }
 }
 
 type Inspect = WorkspaceViewProps['onInspect']

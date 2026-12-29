@@ -170,20 +170,18 @@ let test_feature_wave1_store_and_polish_nits () =
                  client_id = "other-client";
                  result =
                    Ok
-                     {
-                       client_id = Some "other-client";
+                     (Wire_browser_lane.Tabs_read {
+                       client_id = "other-client"; space_id = None;
                        tabs = [ tab_1 ];
-                       complete = true;
-                       unavailable_count = 0;
-                       error = None;
-                     };
+                       coverage = All_tabs;
+                     });
                };
          })
   in
   Alcotest.(check bool) "stale Reply_browser_tabs ignored" true
     (Option.is_none
        (Observed.to_option
-          (Runtime_browser_store.browser_tabs_for ~client_id:"ego-other"
+          (Runtime_browser_store.browser_tabs_for ~client_id:"other-client"
              m_ab_stale.runtime)));
   let m_ab_tabs, _ =
     Update.step ~now:t1 m_ab
@@ -196,13 +194,11 @@ let test_feature_wave1_store_and_polish_nits () =
                  client_id = "ego-1";
                  result =
                    Ok
-                     {
-                       client_id = Some "ego-1";
+                     (Wire_browser_lane.Tabs_read {
+                       client_id = "ego-1"; space_id = Some 1;
                        tabs = [ tab_1 ];
-                       complete = true;
-                       unavailable_count = 0;
-                       error = None;
-                     };
+                       coverage = All_tabs;
+                     });
                };
          })
   in
@@ -567,8 +563,8 @@ let test_feature_wave1_store_and_polish_nits () =
     }
   in
   let tabs_snap : Wire_browser_lane.browser_tabs_response =
-    {
-      client_id = Some "ego-client-focus-1";
+    Wire_browser_lane.Tabs_read {
+      client_id = "ego-client-focus-1"; space_id = None;
       tabs =
         [
           {
@@ -583,9 +579,7 @@ let test_feature_wave1_store_and_polish_nits () =
             dialog_kind = None;
           };
         ];
-      complete = true;
-      unavailable_count = 0;
-      error = None;
+      coverage = All_tabs;
     }
   in
   let m_ab_p1 =

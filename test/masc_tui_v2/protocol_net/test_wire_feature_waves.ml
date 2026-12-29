@@ -1008,8 +1008,12 @@ let test_feature_wave1_wire_decoders () =
               }
             }|}))
   in
-  Alcotest.(check int) "1 browser tab decoded" 1 (List.length tabs_resp.tabs);
-  let t0_row = List.hd tabs_resp.tabs in
+  let t0_row =
+    match tabs_resp with
+    | Wire_browser_lane.Tabs_read { client_id = "ego-space-1"; space_id = None;
+                                    tabs = [tab]; coverage = All_tabs } -> tab
+    | Tabs_read _ | Tabs_refused _ | Tabs_deferred -> Alcotest.fail "expected a complete read"
+  in
   Alcotest.(check bool) "tab dialog present" true t0_row.dialog_present;
   Alcotest.(check (option string)) "tab dialog kind" (Some "confirm") t0_row.dialog_kind;
 
@@ -1139,6 +1143,50 @@ let test_feature_wave1_wire_decoders () =
    with
   | Ok (Wire_observer.Dataset_changed { dataset = `Keeper_oauth_attempts; keeper = None }) -> ()
   | _ -> Alcotest.fail "expected keeper_oauth_attempts without a Keeper to name none")
+
+let test_browser_tab_inventory () =
+  let open Wire_browser_lane in
+  let read fields =
+    decode_browser_tabs_response
+      (`Assoc ["ok", `Bool true; "data", `Assoc (("clientId", `String "blue") :: fields)])
+  in
+  let tab id = `Assoc ["id", `Int id; "title", `String "T"; "url", `String "about:blank";
+                       "active", `Bool true] in
+  let busy id = `Assoc ["id", `Int id; "error", `String "busy"] in
+  (match expect_ok "canonical full inventory" (read ["tabs", `List []]) with
+   | Tabs_read { coverage = All_tabs; tabs = []; _ } -> ()
+   | Tabs_read _ | Tabs_deferred | Tabs_refused _ -> Alcotest.fail "lost full inventory");
+  let partial = ["complete", `Bool false; "unavailableTabs", `List [busy 2]] in
+  (match expect_ok "unread tabs"
+           (read (("tabs", `List [tab 3]) ::
+                  ("browserSpace", `Assoc ["id", `Int 8]) :: partial)) with
+   | Tabs_read { coverage = Partial_tabs 1; space_id = Some 8; tabs = [{ id = 3; _ }]; _ } -> ()
+   | Tabs_read _ | Tabs_deferred | Tabs_refused _ -> Alcotest.fail "lost coverage or selection");
+  (match expect_ok "no readable tabs" (read (("tabs", `List []) :: partial)) with
+   | Tabs_read { coverage = Partial_tabs 1; tabs = []; _ } -> ()
+   | Tabs_read _ | Tabs_deferred | Tabs_refused _ -> Alcotest.fail "false empty inventory");
+  let refused = `Assoc ["ok", `Bool false] in
+  let pending = `Assoc ["ok", `Bool false; "status", `String "deferred"] in
+  (match expect_ok "refusal" (decode_browser_tabs_response refused) with
+   | Tabs_refused None -> ()
+   | Tabs_refused (Some _) | Tabs_read _ | Tabs_deferred -> Alcotest.fail "expected a refusal");
+  (match expect_ok "deferred" (decode_browser_tabs_response pending) with
+   | Tabs_deferred -> ()
+   | Tabs_refused _ | Tabs_read _ -> Alcotest.fail "expected a deferred response");
+  List.iter (fun fields ->
+    ignore (expect_err "invalid inventory" (read fields) : string))
+    [ ["tabs", `List []; "complete", `Null]
+    ; ["tabs", `List []; "unavailableTabs", `List [busy 2]]
+    ; ["tabs", `List []; "complete", `Bool true; "unavailableTabs", `List [busy 2]]
+    ; ["tabs", `List []; "complete", `Bool false]
+    ; ["tabs", `List []; "complete", `Bool false; "unavailableTabs", `List [tab 2]]
+    ; ["tabs", `List [tab 2; tab 2]]
+    ; ["tabs", `List [tab (-1)]]
+    ; ("tabs", `List [tab 2]) :: partial ];
+  List.iter (fun json ->
+    ignore (expect_err "client binding required" (decode_browser_tabs_response json) : string))
+    [ `Assoc ["ok", `Bool true; "data", `Assoc ["tabs", `List []]]
+    ; `Assoc ["data", `Assoc ["clientId", `String "blue"; "tabs", `List []]] ]
 
 let test_wave3_live_wire_codecs () =
   (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Rocq + Activity + Runtime Trace + Keeper Logs *)
@@ -1790,6 +1838,8 @@ let suites =
             test_v25_data_pipeline_decoders
       ; Alcotest.test_case "Feature Wave 1: Artifacts, Browser clients/tabs, Lane Addons & observer routing" `Quick
             test_feature_wave1_wire_decoders
+      ; Alcotest.test_case "Browser coverage, unread tabs and connection identity"
+            `Quick test_browser_tab_inventory
       ; Alcotest.test_case "Feature Wave 3: Harness, Verification Evidence, Code/Git, Memory, Keeper Logs & Identity, Addons Catalog, Connector Names" `Quick
             test_wave3_live_wire_codecs
       ] )

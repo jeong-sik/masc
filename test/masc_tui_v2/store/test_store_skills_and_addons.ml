@@ -967,13 +967,11 @@ let suites =
                          }
                     |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0
                          ~client_id:"cl-1"
-                         {
-                           client_id = Some "cl-1";
-                           complete = true;
-                           unavailable_count = 0;
+                         (Wire_browser_lane.Tabs_read {
+                           client_id = "cl-1"; space_id = None;
+                           coverage = All_tabs;
                            tabs = [ tab_row ];
-                           error = None;
-                         };
+                         });
                 }
               in
               Alcotest.(check bool) "Addons_browser fetches addon asks" true

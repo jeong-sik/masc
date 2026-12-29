@@ -259,6 +259,36 @@ describe('Add-ons browser connections', () => {
     expect(panel().queryByRole('alert')).toBeNull()
   })
 
+  it('keeps readable partial results and rejects inconsistent inventories on refresh', async () => {
+    open()
+    await screen.findByRole('button', { name: 'Open Tabs 읽기' })
+    const unread = [{ id: 4, error: 'busy' }]
+    readTabs = () => Response.json({ ok: true, data: { ...tabData(), complete: false, unavailableTabs: unread } })
+    fireEvent.click(button())
+    const prior = await panel().findByText(tab.title)
+    expect(panel().getByText(/확인한 탭 1개/)).toBeTruthy()
+    for (const invalid of [
+      { tabs: [], unavailableTabs: unread },
+      { tabs: [], complete: true, unavailableTabs: unread },
+      { complete: false, unavailableTabs: [{ id: tab.id, error: 'busy' }] },
+      { complete: false, unavailableTabs: [{ id: 1 }] },
+      { complete: false },
+      { tabs: [tab, tab] },
+      { tabs: [{ ...tab, id: -1 }] },
+    ]) {
+      readTabs = () => Response.json({ ok: true, data: { ...tabData(), ...invalid } })
+      fireEvent.click(button())
+      await panel().findByRole('alert')
+      expect(prior.isConnected).toBe(true)
+      expect(panel().queryByText(/열린 탭 \d+개/)).toBeNull()
+    }
+    readTabs = tabs
+    fireEvent.click(button())
+    await panel().findByText(/열린 탭 1개/)
+    expect(panel().queryByRole('alert')).toBeNull()
+    expect(panel().queryByText(/일부 탭/)).toBeNull()
+  })
+
   it('keeps the selected tab snapshot through a rack outage and a failed worker snapshot without authorizing new commands', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     open()

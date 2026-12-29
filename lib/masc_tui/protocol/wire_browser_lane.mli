@@ -83,16 +83,24 @@ type browser_tab_row = {
   dialog_kind : string option;
 }
 
-type browser_tabs_response = {
-  client_id : string option;
-  tabs : browser_tab_row list;
-  complete : bool;
-  unavailable_count : int;
-  error : string option;
-}
+(** [Partial_tabs n] counts the unread entries reported by the connector.
+    A partial read can contain no usable rows. *)
+type tab_coverage = All_tabs | Partial_tabs of int
+
+type browser_tabs_response =
+  | Tabs_read of {
+      client_id : string;
+      space_id : int option;
+      tabs : browser_tab_row list;
+      coverage : tab_coverage;
+    }
+  | Tabs_deferred
+  | Tabs_refused of string option
 
 val encode_browser_tabs_request : client_id:string -> Yojson.Safe.t
 
+(** The live endpoint omits both completeness fields on a full read.
+    A partial inventory explicitly supplies its unread entries. *)
 val decode_browser_tabs_response :
   Yojson.Safe.t -> (browser_tabs_response, string) result
 

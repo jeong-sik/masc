@@ -267,13 +267,17 @@ type browser_tab_row = {
   dialog_kind : string option;
 }
 
-type browser_tabs_response = {
-  client_id : string option;
-  tabs : browser_tab_row list;
-  complete : bool;
-  unavailable_count : int;
-  error : string option;
-}
+type tab_coverage = All_tabs | Partial_tabs of int
+
+type browser_tabs_response =
+  | Tabs_read of {
+      client_id : string;
+      space_id : int option;
+      tabs : browser_tab_row list;
+      coverage : tab_coverage;
+    }
+  | Tabs_deferred
+  | Tabs_refused of string option
 
 let encode_browser_tabs_request ~client_id =
   `Assoc [ ("lane", `String "live"); ("clientId", `String client_id) ]
@@ -322,39 +326,52 @@ let decode_browser_tab_row json =
 
 let decode_browser_tabs_response json =
   let* _, body = unwrap_v2_or_raw json in
-  let* ok_opt = optional_bool_field body "ok" in
-  match ok_opt with
-  | Some false ->
-      let* error = optional_nonblank_string body "error" in
-      Ok
-        {
-          client_id = None;
-          tabs = [];
-          complete = false;
-          unavailable_count = 0;
-          error;
-        }
-  | Some true | None ->
-      let* data =
-        match optional_object_field body "data" with
-        | Ok (Some d) -> Ok d
-        | Ok None -> Ok body
-        | Error _ as err -> err
+  let* ok = required_bool_field body "ok" in
+  let* status = optional_nonblank_string body "status" in
+  match ok, status with
+  | false, Some "deferred" -> Ok Tabs_deferred
+  | false, (None | Some _) ->
+      let+ reason = optional_nonblank_string body "error" in
+      Tabs_refused reason
+  | true, Some _ -> Error "unexpected status for a completed browser tab read"
+  | true, None ->
+      let* data = required_object_field body "data" in
+      let* client_id = required_nonblank_string data "clientId" in
+      let* space_id =
+        if has_field data "browserSpace" then (
+          let* space = required_object_field data "browserSpace" in
+          let+ id = required_int_field space "id" in
+          Some id)
+        else Ok None
       in
-      let* client_id = optional_nonblank_string data "clientId" in
       let* tabs_raw = required_list_field data "tabs" in
       let* tabs = decode_list "tabs" decode_browser_tab_row tabs_raw in
-      let* complete_opt = optional_bool_field data "complete" in
-      let complete = Option.value ~default:true complete_opt in
-      let* unavail_raw = optional_list_field data "unavailableTabs" in
-      Ok
-        {
-          client_id;
-          tabs;
-          complete;
-          unavailable_count = List.length unavail_raw;
-          error = None;
-        }
+      (* Browser_surface.project_read omits both fields for a full read.
+         An explicit list of unread tabs must agree with that declaration. *)
+      let* complete =
+        if has_field data "complete" then required_bool_field data "complete" else Ok true
+      in
+      let* unavailable =
+        if complete && not (has_field data "unavailableTabs") then Ok []
+        else required_list_field data "unavailableTabs"
+      in
+      let* () =
+        if complete && not (List.is_empty unavailable) then
+          Error "complete browser inventory includes unavailable tabs"
+        else Ok ()
+      in
+      let* unavailable_ids =
+        decode_list "unavailableTabs" (fun row ->
+          let* _ = required_string_field row "error" in
+          required_int_field row "id") unavailable
+      in
+      let ids = List.rev_append unavailable_ids (List.map (fun (tab : browser_tab_row) -> tab.id) tabs) in
+      if List.exists (fun id -> id < 0) ids
+         || List.length (List.sort_uniq Int.compare ids) <> List.length ids then
+        Error "invalid or repeated browser tab ID"
+      else
+        let coverage = if complete then All_tabs else Partial_tabs (List.length unavailable_ids) in
+        Ok (Tabs_read { client_id; space_id; tabs; coverage })
 
 type browser_scene_node_summary = {
   node_id : string;

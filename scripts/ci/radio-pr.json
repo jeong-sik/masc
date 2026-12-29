@@ -12,7 +12,8 @@
   ],
   "programs": [
     "addons/tests/test_radio_recording_decider.py",
-    "addons/tests/test_radio_canonical_recordings.py"
+    "addons/tests/test_radio_canonical_recordings.py",
+    "addons/tests/test_radio_broadcast_station.py"
   ],
   "inputs": [
     "addons/protocol.py",
@@ -26,6 +27,7 @@
     "addons/tests/radio_script_desk_case.py",
     "addons/tests/stdio_fixture.py",
     "addons/tests/test_radio_reserve.py",
+    "config/patch-templates/preset-broadcast-station/patch.toml",
     "scripts/install-radio.py",
     "scripts/lib/stable_executable.py",
     "scripts/lib/radio-source-id.sh",

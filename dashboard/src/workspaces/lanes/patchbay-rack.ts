@@ -184,6 +184,7 @@ export interface PatchbayRackProps {
 
 // The Keepers page's dialog. A workspace starts with no Keeper and setup ends here, so the shelf makes the first one.
 const createKeeperModal = createPreloadableLazy(async () => (await import('../keepers/create-keeper-modal')).CreateKeeperModal)
+const recipes = createPreloadableLazy(async () => (await import('./recipes/sheet')).RecipeSheet)
 
 const NO_GROUPS: readonly PatchbayGroup[] = []
 const NO_NAMES: readonly string[] = []
@@ -272,6 +273,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const closeFullscreen = useCallback(() => setFullscreen(false), [])
   const keeperCard = useOpenKeeperCard()
   const applyPresetRef = useRef<HTMLButtonElement>(null)
+  const recipeTrigger = useRef<HTMLButtonElement>(null)
+  const [recipeEpoch, setRecipeEpoch] = useState<number | null>(null)
+  const browsing = recipeEpoch === epoch && onLivePatch && snapshot !== null && store.lastRead.epoch === epoch
+  const closeRecipes = () => setRecipeEpoch(null)
   const patchPickerRef = useRef<HTMLSelectElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
   const menu = useOpenMenu()
@@ -416,7 +421,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   })
   const walkFormOpen = draft !== null && forms.walkFor === draft.id
   useRackEscape({
-    yields: menu.name !== null || forms.creatingKeeper,
+    yields: menu.name !== null || forms.creatingKeeper || browsing,
     presetSheet,
     keeperCard: { id: keeperCard.cardId, open: keeperCard.openKey !== null, close: keeperCard.close },
     focus,
@@ -1154,6 +1159,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
         pickerRef=${patchPickerRef}
         onSelect=${moves.select}
         draftActions=${html`
+          ${onLivePatch && html`
+            <button type="button" className="pb-btn" ref=${recipeTrigger}
+              data-testid="pb-recipes-open" aria-haspopup="dialog" disabled=${snapshot === null || paused || store.lastRead.epoch !== epoch}
+              onClick=${() => { menu.close(); desk.dropDelete(); setRecipeEpoch(epoch) }}>
+              업무 조합
+            </button>
+          `}
           ${planner}
           ${canPlan && draft !== null && html`
             <${ReviewVersions}
@@ -1515,6 +1527,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${showToml && draft !== null && html`
         <pre className="pb-toml-drawer mono" tabIndex=${0} role="region" aria-label="패치 TOML 미리보기" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
+      `}
+
+      ${browsing && html`
+        <${ShellPart} name="업무 조합" onFail=${closeRecipes}>
+          <${recipes.Component}
+            epoch=${epoch} snapshot=${snapshot} draft=${draft} isNew=${desk.isNew}
+            canAppend=${canPlan} canWrite=${canWrite} isAdmin=${isAdmin} taken=${takenPatchIds}
+            blocked=${loadError ?? (paused || store.lastRead.epoch !== epoch ? '현재 작업과 목록을 확인하고 있습니다.' : null)}
+            close=${closeRecipes} focusAfter=${() => recipeTrigger.current}
+            apply=${(next: PatchbayPatch, append: boolean) => {
+              if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canWrite) return
+              closeRecipes()
+              if (append) replaceDraft(next, 'plan')
+              else moves.openRecipe(next)
+              if (append || !editsOnRack) openShelves()
+            }}
+          />
+        <//>
       `}
 
       ${sheetPreset !== null && presetApplication.plan !== null && html`

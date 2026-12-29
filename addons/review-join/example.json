@@ -1,0 +1,55 @@
+{
+  "source_id": "contracts",
+  "incarnation": "register",
+  "cursor": "2026-12-29-1",
+  "complete": true,
+  "detail": null,
+  "observations": [
+    {
+      "record": {
+        "type": "request",
+        "tenant": "north",
+        "case_id": "contract-52",
+        "action": "sign",
+        "revision": "7",
+        "policy": "p4",
+        "request_id": "round-3",
+        "requester": "a",
+        "roles": [
+          "legal",
+          "finance"
+        ]
+      }
+    },
+    {
+      "record": {
+        "type": "review",
+        "tenant": "north",
+        "case_id": "contract-52",
+        "action": "sign",
+        "revision": "7",
+        "policy": "p4",
+        "request_id": "round-3",
+        "role": "legal",
+        "actor": "b",
+        "decision": "agree",
+        "receipt": "L7"
+      }
+    },
+    {
+      "record": {
+        "type": "review",
+        "tenant": "north",
+        "case_id": "contract-52",
+        "action": "sign",
+        "revision": "7",
+        "policy": "p4",
+        "request_id": "round-3",
+        "role": "finance",
+        "actor": "c",
+        "decision": "agree",
+        "receipt": "F7"
+      }
+    }
+  ]
+}

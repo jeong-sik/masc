@@ -1,0 +1,101 @@
+/** Only jacks the current reader was offered, never addresses inferred from old cables. */
+import { moduleAddrKey } from '../../../lib/patchbay-address'
+import {
+  humanModuleTitle, parseOutJack, outEventLabel,
+  type ParsedOutPort, type PatchbayGroup, type PatchbaySnapshot,
+} from '../../../patchbay/patchbay-model'
+import type { Signal } from './catalog'
+
+export type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'groups' | 'configuredKeeperNames' | 'templates'>
+
+export interface Choice {
+  readonly value: string
+  readonly label: string
+}
+
+export interface Target extends Choice {
+  readonly group?: PatchbayGroup
+}
+
+function signal(port: ParsedOutPort): Signal | null {
+  switch (port.kind) {
+    case 'task_created': return 'create'
+    case 'task_submitted': return 'submit'
+    case 'task_done': return 'done'
+    case 'task_cancelled': return 'cancel'
+    case 'verdict_approved': return 'pass'
+    case 'verdict_rejected': return 'reject'
+    case 'verdict_stopped': return 'stalled'
+    case 'approval_requested': return 'ask'
+    case 'approval_approved': return 'allow'
+    case 'approval_rejected': return 'deny'
+    case 'check_passed': return 'checked'
+    case 'check_failed': return 'failed'
+    case 'check_stopped': return 'stopped'
+    case 'check_invalid': return 'invalid'
+    case 'group_all_idle': return 'idle'
+    case 'tool_succeeded': return 'success'
+    case 'tool_failed': return 'error'
+    case 'addon_action_completed': return 'acted'
+    case 'addon_output': return port.outputId === 'review_state' ? 'reviews' : 'output'
+    case 'board_event':
+      switch (port.event) {
+        case 'post_published': return 'post'
+        case 'comment_published': return 'comment'
+        case 'upvoted': return 'vote'
+      }
+    case 'goal_event':
+      switch (port.event) {
+        case 'criterion_reviewed': return 'criteria'
+        case 'Awaiting_confirmation': return 'confirm'
+        case 'Blocked': return 'block'
+        case 'Completed': return 'complete'
+        default: return null
+      }
+    // The host follows connector and tool-input cables on the same Keeper.
+    // Schedules have a fixed recipient. None of these is a free notification.
+    default: return null
+  }
+  return null
+}
+
+export function indexPorts({ outJacks, groups, configuredKeeperNames }: Inventory) {
+  const from = new Map<Signal, Choice[]>()
+  const goals = new Set<string>()
+  const targets = new Map<string, Target>()
+  const names = new Map(groups.map(g => [g.id, g.name]))
+  const checks = new Set<string>()
+  for (const group of groups) {
+    const value = moduleAddrKey({ kind: 'group', id: group.id })
+    targets.set(value, { value, label: `그룹 · ${group.name} (${group.id})`, group })
+    if (group.checks.length) {
+      checks.add(value)
+      for (const member of group.members) checks.add(moduleAddrKey({ kind: 'keeper', name: member.name }))
+    }
+  }
+  for (const name of configuredKeeperNames ?? []) {
+    const value = moduleAddrKey({ kind: 'keeper', name })
+    targets.set(value, { value, label: `Keeper · ${name}` })
+  }
+  for (const { jack, produced } of outJacks) {
+    if (!produced) continue
+    const out = parseOutJack(jack)
+    if (!out) continue
+    if (out.owner.kind === 'goal') goals.add(out.owner.id)
+    const kind = signal(out.port)
+    if (kind === null) continue
+    const owner = moduleAddrKey(out.owner)
+    if ((kind === 'checked' || kind === 'failed' || kind === 'stopped' || kind === 'invalid')
+        && !checks.has(owner)) continue
+    const source = out.owner.kind === 'domain' && !(out.owner.source === 'board' && out.owner.subBoard)
+      ? `전체 · ${humanModuleTitle(out.owner)}`
+      : targets.get(owner)?.label ?? (out.owner.kind === 'addon' || out.owner.kind === 'tool'
+        ? owner : humanModuleTitle(out.owner, names))
+    const bucket = from.get(kind) ?? []
+    bucket.push({ value: jack, label: `${source} · ${outEventLabel(out)}` })
+    from.set(kind, bucket)
+  }
+  return { from, targets, names, goals }
+}
+
+export type Ports = ReturnType<typeof indexPorts>

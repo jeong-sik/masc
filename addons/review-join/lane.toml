@@ -1,0 +1,23 @@
+id = "review-join"
+revision = "0.1.0"
+title = "합의 대조"
+ui_category = "analysis"
+contributions = ["observe"]
+runtime = "host_process"
+command = ["python3", "-I", "worker.py", "--max-reply-bytes", "{max_reply_bytes}"]
+
+[world.outputs.review_state]
+lanes = ["reviews"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+refresh_policy = "source_changes"
+presentation = '''{
+  "description": "같은 안건의 필수 검토 기록을 대조합니다. 이 출력은 실행 권한을 부여하지 않습니다.",
+  "readings": [
+    {"lane_id": "reviews", "path": ["state"], "label": "검토 상태", "format": "text"},
+    {"lane_id": "reviews", "path": ["reason"], "label": "확인할 내용", "format": "text"}
+  ]
+}'''

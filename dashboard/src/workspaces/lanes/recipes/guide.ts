@@ -1,0 +1,64 @@
+import { useState, type MouseEvent } from 'react'
+import { copyToClipboard } from '../../../components/common/copyable-code'
+import { html } from '../../../lib/html'
+import { events, modules, steps, type Recipe } from './catalog'
+import type { Ports } from './ports'
+
+export function CopyText({ label, text }: { readonly label: string; readonly text: string }) {
+  const [result, setResult] = useState<{ text: string; copied: boolean } | null>(null)
+  return html`
+    <button type="button" className="pb-btn" onClick=${async (e: MouseEvent<HTMLButtonElement>) => {
+      const container = e.currentTarget.closest('dialog') ?? undefined
+      setResult({ text, copied: await copyToClipboard(text, container) })
+    }}>${label}</button>
+    ${result?.text === text && html`<span role="status">${result.copied ? '복사했습니다.' : '복사하지 못했습니다.'}</span>`}
+  `
+}
+
+export function instructions(recipe: Recipe) {
+  return [
+    recipe.title, recipe.when,
+    ...recipe.steps.map(([kind, text]) => `[${steps[kind]}] ${text}`),
+    `[예외] ${recipe.stop}`, `[증거] ${recipe.proof}`,
+    ...recipe.parts.map(key => `${key} · ${modules[key][1]}`),
+    '가능한 알림 연결만 제안하고, 필요한 모듈이나 실제 수신자를 찾지 못하면 물어보세요.',
+    ...recipe.wires.map(([key, role]) => `${events[key]} → ${role}`),
+  ].join('\n')
+}
+
+export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly ports: Ports }) {
+  return html`
+    <div className="pb-recipe-guide">
+      <div className="pb-recipe-start"><strong>시작</strong><span>${recipe.when}</span></div>
+      <ol className="pb-recipe-flow" aria-label="업무 판단 순서">
+        ${recipe.steps.map(([kind, text], index) => html`
+          <li key=${index} data-kind=${kind}><span>${steps[kind]}</span>${text}</li>
+        `)}
+      </ol>
+      <div className="pb-recipe-exception"><strong>예외</strong><span>${recipe.stop}</span></div>
+      <div className="pb-recipe-proof"><strong>증거</strong><span>${recipe.proof}</span></div>
+      <div className="pb-recipe-section">
+        <h4>추천 알림</h4>
+        <ul className="pb-recipe-wires">
+          ${recipe.wires.map(([signal, role], i) => html`
+            <li key=${i}>
+              <span>${events[signal]} → <b>${role}</b></span>
+              ${!ports.from.has(signal) && html`<small className="pb-recipe-warn">보이는 출력 없음</small>`}
+            </li>
+          `)}
+        </ul>
+        <p>역할마다 실제 수신자를 고릅니다. 알림을 보내도 업무가 자동 승인되거나 집행되지는 않습니다.</p>
+      </div>
+      <div className="pb-recipe-section">
+        <h4>필요한 기능</h4>
+        <p>기본 기능, 별도 설정과 추가 개발이 필요한 부분을 구분했습니다.</p>
+        ${recipe.parts.map(key => {
+          const [axis, status, info] = modules[key]
+          return html`<details key=${key}>
+            <summary>${key} <span>${axis} · ${status}</span></summary><p>${info}</p>
+          </details>`
+        })}
+      </div>
+    </div>
+  `
+}

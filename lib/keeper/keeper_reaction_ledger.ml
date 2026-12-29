@@ -1122,13 +1122,11 @@ let strict_delivery_evidence_error_to_string = function
 ;;
 
 (* What the rows of some day files say about delivery. [proven] holds the
-   [(post_id, stimulus_kind)] of every row that proves a delivery, and
-   [finished] those whose row this Keeper finished or cancelled: a handover
-   delivers a row to another Keeper's queue without finishing it, and the
-   row can come back. [rows] counts every row read; the other fields count
-   the rows that could not be read as evidence, with the reason of the first
-   one. The value is a pure function of the rows and [keeper_name], which
-   lets a day file's part be kept while the file only grows. *)
+   [(post_id, stimulus_kind)] of every row that proves a delivery. [rows]
+   counts every row read; the other fields count the rows that could not be
+   read as evidence, with the reason of the first one. The value is a pure
+   function of the rows and [keeper_name], which lets a day file's part be
+   kept while the file only grows. *)
 module Delivery_source_set = Set.Make (struct
   type t = string * stimulus_kind
 
@@ -1137,7 +1135,6 @@ end)
 
 type delivery_evidence =
   { proven : Delivery_source_set.t
-  ; finished : Delivery_source_set.t
   ; rows : int
   ; malformed_rows : int
   ; semantic_invalid_rows : int
@@ -1146,7 +1143,6 @@ type delivery_evidence =
 
 let no_delivery_evidence =
   { proven = Delivery_source_set.empty
-  ; finished = Delivery_source_set.empty
   ; rows = 0
   ; malformed_rows = 0
   ; semantic_invalid_rows = 0
@@ -1186,19 +1182,7 @@ let add_delivery_evidence ~keeper_name evidence entry =
            | Some reaction -> decode_reaction_stimulus_reference reaction in
          match reference with
          | Ok source ->
-             let finished =
-               match receipt with
-               | Some
-                   { transition =
-                       ( Keeper_event_queue_state.Ack_source_terminal _
-                       | Keeper_event_queue_state.Cancel_accepted _ )
-                   ; _
-                   } -> Delivery_source_set.add source evidence.finished
-               | Some { transition = Keeper_event_queue_state.Transfer_accepted _; _ }
-               (* A turn's entry, which the match above admits without a receipt. *)
-               | None -> evidence.finished
-             in
-             { evidence with proven = Delivery_source_set.add source evidence.proven; finished }
+             { evidence with proven = Delivery_source_set.add source evidence.proven }
          | Error reason ->
              { evidence with semantic_invalid_rows = evidence.semantic_invalid_rows + 1;
                first_invalid = note_first_invalid evidence reason })
@@ -1389,43 +1373,17 @@ let strict_source_delivery_snapshot_incomplete snapshot =
       }
 ;;
 
-let source_in_snapshot sources snapshot ~post_id ~stimulus_kind =
+let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
   if String.equal post_id "" then
     Error (Delivery_evidence_unavailable Evidence_invalid_stimulus_id)
   else if
     List.exists
-      (fun evidence -> Delivery_source_set.mem (post_id, stimulus_kind) (sources evidence))
+      (fun evidence -> Delivery_source_set.mem (post_id, stimulus_kind) evidence.proven)
       snapshot
   then Ok true
   else match strict_source_delivery_snapshot_incomplete snapshot with
     | None -> Ok false
     | Some incomplete -> Error (Evidence_incomplete incomplete)
-;;
-
-let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
-  source_in_snapshot (fun evidence -> evidence.proven) snapshot ~post_id ~stimulus_kind
-;;
-
-(* Over every retained day: the Keeper may have finished the event before
-   the row now handed to it arrived anywhere. The caller holds this Keeper's
-   queue lock, and a worker of the shared pool can be waiting on that lock,
-   so the read runs on its own thread, as the verdict history's does. *)
-let source_finished_result ~base_path ~keeper_name (source : Keeper_event_queue.stimulus) =
-  let open Result.Syntax in
-  let* store = checked_store ~base_path ~keeper_name
-      |> Result.map_error Dated_jsonl.read_error_to_string in
-  match
-    Eio_guard.run_in_systhread ~label:"keeper-transfer-finished" (fun () ->
-      read_delivery_evidence_uncached ~keeper_name store ~not_before:0.)
-  with
-  | Error error ->
-    Error
-      (strict_delivery_evidence_error_to_string
-         (Delivery_evidence_unavailable (Evidence_read_error error)))
-  | Ok snapshot ->
-    source_in_snapshot (fun evidence -> evidence.finished) snapshot ~post_id:source.post_id
-      ~stimulus_kind:(stimulus_kind_of_event_queue source)
-    |> Result.map_error strict_delivery_evidence_error_to_string
 ;;
 
 let encode_one ~keeper_name receipt stimulus =
@@ -1445,6 +1403,17 @@ let retained_verdict_result ~base_path ~keeper_name source =
       |> Result.map_error Dated_jsonl.read_error_to_string in
   Keeper_verdict_history.retained_result ~store ~keeper_name
     ~encode:(encode_one ~keeper_name) source
+;;
+
+(* Over every retained day: the Keeper may have finished the event before
+   the row now handed to it arrived anywhere. *)
+let source_finished_result ~base_path ~keeper_name (source : Keeper_event_queue.stimulus) =
+  let open Result.Syntax in
+  let* store = checked_store ~base_path ~keeper_name
+      |> Result.map_error Dated_jsonl.read_error_to_string in
+  Keeper_verdict_history.finished_result ~store ~keeper_name
+    ~encode:(encode_one ~keeper_name) ~post_id:source.post_id
+    ~stimulus_kind:(stimulus_kind_of_event_queue source)
 ;;
 
 let transfer_history ~base_path ~keeper_name : Keeper_event_queue_persistence.transfer_history =

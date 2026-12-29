@@ -7,6 +7,10 @@ module Wire = Keeper_reaction_ledger_wire
 module Retained = Keeper_event_queue_transition_laws.Retained
 module Index = Map.Make (String)
 module Finished = Set.Make (String)
+module Sources = Set.Make (struct
+  type t = string * Wire.stimulus_kind
+  let compare = Stdlib.compare
+end)
 
 type day =
   { verdicts : string Retained.evidence Index.t
@@ -14,10 +18,16 @@ type day =
   ; board_invalid : bool
   ; finished : Finished.t
   ; invalid : Wire.row_quarantine_reason option
+  ; ended : Sources.t
+      (** Every event this Keeper finished or cancelled. A handover does not end
+          one: it gives the row to another Keeper, and the row can come back. *)
+  ; ended_unread : Wire.row_quarantine_reason option
+      (** Why the first row that could have ended an event could not be read. *)
   }
 
 let empty = { verdicts = Index.empty; board = Index.empty; board_invalid = false;
-              finished = Finished.empty; invalid = None }
+              finished = Finished.empty; invalid = None;
+              ended = Sources.empty; ended_unread = None }
 
 let invalidate day reason =
   if Option.is_some day.invalid then day else { day with invalid = Some reason }
@@ -95,13 +105,33 @@ let add_receipt ~keeper_name ~encode day (metadata : Wire.current_row_metadata)
         | Cancel_accepted _ | Ack_source_terminal _ ->
           { day with finished = Finished.add post day.finished }
 
+let ending_unread day reason =
+  if Option.is_some day.ended_unread then day else { day with ended_unread = Some reason }
+
+let add_ending day (metadata : Wire.current_row_metadata) (reaction : Wire.reaction) =
+  let source () =
+    match Json_util.assoc_member_opt "reaction" metadata.raw with
+    | None -> Error Wire.Missing_reaction
+    | Some payload -> Wire.decode_reaction_stimulus_reference payload
+  in
+  match reaction with
+  | Turn_started_reaction | Turn_finished_reaction _ -> day
+  | Event_queue_ack_reaction receipt | Event_queue_cancelled_reaction receipt ->
+    match receipt.transition, source () with
+    | _, Error reason -> ending_unread day reason
+    | Transfer_accepted _, Ok _ -> day
+    | (Cancel_accepted _ | Ack_source_terminal _), Ok source ->
+      { day with ended = Sources.add source day.ended }
+
 let observe ~keeper_name ~encode day = function
-  | Dated_jsonl.Malformed_json _ -> invalidate day Wire.Malformed_json_row
+  | Dated_jsonl.Malformed_json _ ->
+    ending_unread (invalidate day Wire.Malformed_json_row) Wire.Malformed_json_row
   | Dated_jsonl.Parsed json ->
     match Wire.decode_current_row ~keeper_name json with
-    | Error reason -> invalidate day reason
+    | Error reason -> ending_unread (invalidate day reason) reason
     | Ok (Current_stimulus _) -> day
     | Ok (Current_reaction { metadata; reaction }) ->
+      let day = add_ending day metadata reaction in
       match Wire.transition_receipt_of_reaction reaction with
       | None -> day
       | Some receipt -> add_receipt ~keeper_name ~encode day metadata receipt
@@ -220,6 +250,19 @@ let retained_board_result ~store ~keeper_name ~encode source =
       (complete && Option.is_none day.invalid && not day.board_invalid) in
     let entry, complete = Index.fold combine files (None, true) in
     Ok (Retained.lookup String.equal fingerprint entry complete)
+
+let finished_result ~store ~keeper_name ~encode ~post_id ~stimulus_kind =
+  let open Result.Syntax in
+  let* files = Eio_guard.run_in_systhread ~label:"keeper-transfer-finished" (fun () ->
+    read ~store ~keeper_name ~encode) in
+  if Index.exists (fun _ (day, _) -> Sources.mem (post_id, stimulus_kind) day.ended) files
+  then Ok true
+  else
+    let unread _ (day, _) first = if Option.is_some first then first else day.ended_unread in
+    match Index.fold unread files None with
+    | None -> Ok false
+    | Some reason ->
+      Error ("incomplete delivery history: " ^ Wire.row_quarantine_reason_to_string reason)
 
 let retained_result ~store ~keeper_name ~encode (source : Q.stimulus) =
   let open Result.Syntax in

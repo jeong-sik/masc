@@ -8,11 +8,28 @@ import { Schema } from '../../lib/wire-schema'
 
 const PATH = '/api/v1/dashboard/workspace-memory-curator'
 
+const CoverageSchema = Schema.Struct({
+  original_only: Schema.NonNegativeInt,
+  omitted_neighbors: Schema.NonNegativeInt,
+})
+
 const ActivitySchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('waiting', 'reading_stores') }),
   Schema.Struct({
-    kind: Schema.Literal('preparing_request', 'walking_lane', 'recording_answer'),
+    kind: Schema.Literal('preparing_request', 'recording_answer'),
     facts: Schema.NonNegativeInt,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('walking_lane'),
+    facts: Schema.NonNegativeInt,
+    visit: Schema.optional(Schema.Union(
+      Schema.Struct({ kind: Schema.Literal('search') }),
+      Schema.Struct({
+        kind: Schema.Literal('classify'),
+        other_sources: Schema.NonNegativeInt,
+        coverage: CoverageSchema,
+      }),
+    )),
   }),
 )
 
@@ -33,6 +50,7 @@ const AnswerSchema = Schema.Struct({
     activity: ActivitySchema,
     last_pass: Schema.NullOr(Schema.Struct({
       ended_at: Schema.String,
+      coverage: Schema.optional(CoverageSchema),
       outcome: Schema.Union(
         Schema.Struct({ kind: Schema.Literal('ended'), classification: PassEndSchema }),
         Schema.Struct({ kind: Schema.Literal('raised'), detail: Schema.String }),
@@ -47,12 +65,34 @@ type LastPass = NonNullable<Owner['last_pass']>
 
 const decode = Schema.decodeUnknownSync(AnswerSchema)
 
-function doing({ activity, pending }: Owner): string {
+const count = (n: number) => html`<data value=${n}>${n}</data>`
+
+function limits(coverage: Schema.Schema.Type<typeof CoverageSchema> | undefined) {
+  if (!coverage) return null
+  const { original_only, omitted_neighbors } = coverage
+  if (original_only === 0 && omitted_neighbors === 0) return null
+  return html`<span>
+    ${original_only > 0 && html` 검색어를 만들지 못한 기억 ${count(original_only)}건은 원문으로만 찾았습니다.`}
+    ${omitted_neighbors > 0 && html` 입력 한도로 참고 자료 ${count(omitted_neighbors)}건을 생략했습니다.`}
+  </span>`
+}
+
+function doing({ activity, pending }: Owner) {
   switch (activity.kind) {
     case 'waiting': return pending ? '곧 시작합니다.' : '새 기억을 기다리고 있습니다.'
     case 'reading_stores': return 'Keeper들의 기억을 읽고 있습니다.'
     case 'preparing_request': return `기억 ${activity.facts}건을 모델에 물을 준비를 하고 있습니다.`
-    case 'walking_lane': return `기억 ${activity.facts}건을 모델이 분류하고 있습니다.`
+    case 'walking_lane': {
+      const { visit, facts } = activity
+      if (visit?.kind === 'search') {
+        return html`<span>기억 ${count(facts)}건과 대조할 원문을 찾기 위해 검색어를 고르고 있습니다.</span>`
+      }
+      if (visit?.kind === 'classify') {
+        return html`<span>기억 ${count(facts)}건을 분류하고 있습니다.
+          함께 보는 다른 원문은 ${count(visit.other_sources)}건입니다.${limits(visit.coverage)}</span>`
+      }
+      return `기억 ${facts}건을 모델이 분류하고 있습니다.`
+    }
     case 'recording_answer': return `기억 ${activity.facts}건의 분류를 적고 있습니다.`
   }
 }
@@ -107,7 +147,7 @@ export function CuratorStatus({ readAt }: { readonly readAt: number }) {
   const end = last && ending(last)
   return line(html`
     공유 기억 정리: ${doing(owner)}
-    ${last && end ? html` 마지막 정리(<${TimeAgo} timestamp=${last.ended_at} />)${end.words}` : ' 아직 끝난 정리가 없습니다.'}
+    ${last && end ? html` 마지막 정리(<${TimeAgo} timestamp=${last.ended_at} />)${end.words}${limits(last.coverage)}` : ' 아직 끝난 정리가 없습니다.'}
     ${owner.set_aside > 0 && ` 모든 모델이 거절한 기억 ${owner.set_aside}건은 빼 두었습니다.`}
   `, end?.well ?? true)
 }

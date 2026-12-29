@@ -57,14 +57,25 @@ val rank_many_excluding_owners
     [max_results = 0] and empty/blank queries build no index. The stats report
     actual table construction and insertion, including the no-work case. *)
 
+type neighbor_query = { owner : string; text : string; limit : int }
+(** One plain-text search against other owners, with its own result depth.
+    Zero selects nothing. A negative limit refuses the batch. *)
+
 val with_excluding_owners
   :  texts:(string * string) list
-  -> max_results:int
-  -> (rank:((string * string) list -> ((int * float) list list, error) result) -> 'a)
+  -> (rank:(init:'acc
+            -> visit:('acc -> 'key -> (int * float) list -> 'acc)
+            -> ('key * neighbor_query) list
+            -> ('acc, error) result)
+      -> 'a)
   -> 'a * batch_stats
 (** One transient table over [texts] for several rankings. [f ~rank] may call
-    [rank queries] any number of times; each answers like
-    {!rank_many_excluding_owners}. The table is built once, on the first
+    [rank ~init ~visit queries] any number of times. Each query answers like
+    {!rank_many_excluding_owners} with its own limit. Fold its hits into the
+    accumulator with [visit acc key hits] before searching the next query.
+    Empty searches also visit their key. [visit] must be pure and safe on a
+    worker domain. A subsequent failure discards the accumulator.
+    The table is built once, on the first
     [rank] with work, and closed when [f] returns or raises. The stats count
     that build and every query any [rank] ran. Each build and each [rank] is
     one job on the process domain pool when the caller is an Eio fiber, and

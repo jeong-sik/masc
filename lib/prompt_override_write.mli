@@ -1,6 +1,7 @@
 (** Persist an override before notifying the existing owner.
     Candle appraisal prompt changes retry rejected payout obligations; the
-    workspace curator prompt requests its own refresh. Failed writes that leave
+    workspace curator's search and assignment prompts refresh the same owner.
+    Failed writes that leave
     the effective contract unchanged notify neither worker.
     Notifications only queue work; they do not run a provider.
 

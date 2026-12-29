@@ -1,6 +1,8 @@
 module Context = Workspace_memory_context
+module Operator = Workspace_memory_operator
 module Ledger = Workspace_memory_ledger
 module Request = Workspace_memory_request
+module Search = Workspace_memory_search_plan
 module Decision = Workspace_memory_decision
 module Log_store = Workspace_memory_log
 module Exact = Agent_core.Exact_output
@@ -26,11 +28,9 @@ let compute work =
   Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
 
-type no_callback_error = |
+type callback_error = Superseded
 
-let no_callback_error_to_string : no_callback_error -> string = function
-  | _ -> .
-;;
+let callback_error_to_string Superseded = "curator pass superseded"
 
 let iso8601_now () = Masc_domain.iso8601_of_unix_seconds (Time_compat.now ())
 
@@ -83,35 +83,36 @@ let resolve_lane_execution () =
 
 let flow_detail cause =
   Exact.flow_execution_error_to_string
-    ~callback_error_to_string:no_callback_error_to_string
+    ~callback_error_to_string
     ~raw_response_to_string:raw_excerpt
     cause
 ;;
 
 let stop_detail
-  : ('rejection, no_callback_error, Slots.no_wait_end) Slots.stop -> string
+  : ('rejection, callback_error, Slots.no_wait_end) Slots.stop -> string
   = function
   | Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Http_stopped { slot_id = _; error = Flow_execution_terminal { cause; prior_rejections = _ } } ->
     flow_detail cause
   | Http_stopped { slot_id; error = Flow_semantic_candidates_exhausted _ } ->
     slot_id ^ ": every answer was rejected"
-  | Record_failed _ -> .
+  | Record_failed err -> callback_error_to_string err
   | Wait_ended _ -> .
 ;;
 
 (* One walk over [slots], HTTP and CLI alike
    (RFC exact-lane-walks-one-slot-list). *)
-let walk_slots ~base_path ~schema ~rendered_prompt ~validate slots =
+let walk_slots ~base_path ~live ~schema ~rendered_prompt ~validate slots =
   match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
   | None, _ | _, None -> Error "server Eio net/clock context unavailable"
   | Some net, Some clock ->
-    let proceed _ : (unit, no_callback_error) result =
+    let proceed _ =
       Eio.Fiber.check ();
-      Ok ()
+      if live () then Ok () else Error Superseded
     in
     Ok
       (Slots.walk
+         ~codex_tools:`None
          ~net
          ~clock
          ~base_dir:base_path
@@ -132,7 +133,7 @@ let walk_slots ~base_path ~schema ~rendered_prompt ~validate slots =
            | Error rejection -> Exact.Reject_and_advance rejection)
          ~validate_cli:validate
          ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
-         ~on_failed:(fun ~failed:_ -> Ok ())
+         ~on_failed:(fun ~failed:_ -> proceed ())
          ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
          slots)
 ;;
@@ -177,6 +178,24 @@ let heard passed =
          read ((slot, word (Visit.classify_unanswered bodies (Visit.Cli cli))) :: said) rest)
   in
   read [] passed
+;;
+
+type answer = Searches of Search.t | Assignments of Ledger.plan
+
+let ask_step ~base_path ~live ~slots (batch : Request.batch) step =
+  let schema, rendered_prompt, decode =
+    match step with
+    | Request.Plan_search prompt ->
+      let selected = Request.selected_ids batch in
+      Search.output_schema, prompt,
+      (fun json -> Search.decode ~selected json |> Result.map (fun plans -> Searches plans))
+    | Classify ->
+      Decision.output_schema, batch.rendered_prompt,
+      (fun json -> Decision.decode ~batch json |> Result.map (fun plan -> Assignments plan))
+  in
+  walk_slots ~base_path ~live ~schema ~rendered_prompt
+    ~validate:(fun json -> decode json |> Result.map_error (fun detail -> Decision_refused detail))
+    slots
 ;;
 
 let commit_two_phase_log ~base_path ~author ~expected_changes ~apply_and_entries =
@@ -414,11 +433,28 @@ let awaits_tick = function
 
 (* What the owner is doing, from when. A projection for operators: the
    curator's own flow never reads it, so it decides nothing. *)
+type coverage = { original_only : int; omitted_neighbors : int }
+let complete = { original_only = 0; omitted_neighbors = 0 }
+
+let add_coverage a b =
+  { original_only = a.original_only + b.original_only
+  ; omitted_neighbors = a.omitted_neighbors + b.omitted_neighbors }
+;;
+
+let coverage (batch : Request.batch) =
+  List.fold_left (fun total (row : Request.row) ->
+    add_coverage total
+      { original_only = Bool.to_int row.expansion_unavailable
+      ; omitted_neighbors = row.omitted_neighbors }) complete batch.rows
+;;
+
+type visit = Choosing_queries | Classifying of { other_sources : int; coverage : coverage }
+
 type activity =
   | Waiting
   | Reading_stores of { since : float }
   | Preparing_request of { since : float; facts : int }
-  | Walking_lane of { since : float; facts : int }
+  | Walking_lane of { since : float; facts : int; visit : visit }
   | Recording_answer of { since : float; facts : int }
 
 (* How the last classification pass ended: with its own end, or by an
@@ -432,8 +468,26 @@ type pass_end =
 type pass =
   { started_at : float
   ; ended_at : float
+  ; coverage : coverage
   ; outcome : pass_end
   }
+
+module Stores = Set.Make (struct
+    type t = string * Keeper_memory_commit_notifications.store
+    let compare = Stdlib.compare
+  end)
+
+let inputs (batch : Request.batch) =
+  let add stores (source : Ledger.pending_fact) =
+    let kind = match source.fact with
+      | Ledger.Ordinary _ -> Keeper_memory_commit_notifications.Ordinary
+      | Ledger.Source_bound _ -> Keeper_memory_commit_notifications.Source_bound
+    in
+    Stores.add (Ledger.fact_keeper_id source.fact, kind) stores
+  in
+  List.fold_left (fun stores (row : Request.row) ->
+    List.fold_left add (add stores row.fact) row.neighbors) Stores.empty batch.rows
+;;
 
 (* [pending] is why the next pass runs; two wakes before one pass combine.
    [memory] is the classification's narrowing memory: what it narrowed, which
@@ -456,8 +510,19 @@ type owner =
   ; mutable classification : step_end option
   ; mutable activity : activity
   ; mutable last_pass : pass option
+  ; mutable recorded : coverage
   ; in_flight_revisions : (string * Keeper_memory_commit_notifications.store, int) Hashtbl.t
+  ; mutable changed_during_read : Stores.t
+  ; mutable lane_changed : bool
   }
+
+(* Under the owner's mutex. A new commit is a reason to read again, never
+   evidence that a particular fact still exists. Ignore unrelated stores. *)
+let current (owner : owner) pass stores =
+  Narrowing.live ~stopped:owner.stopped owner.memory pass
+  && not owner.lane_changed
+  && Stores.disjoint stores owner.changed_during_read
+;;
 
 let set_activity (owner : owner) activity =
   Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity)
@@ -523,11 +588,14 @@ let record_answer ~base_path plan =
 (* Validate the exact prefix and the issued revision before preparing
    even the first log record. Admission is atomic with respect to a prompt
    reset. Install the new memory only after durable publication succeeds. *)
-let record_current_answer ~base_path ~(owner : owner) ~pass ~sent plan =
+let confirm_read scope = Operator.confirm scope |> Result.map_error (fun detail -> Reading, detail)
+
+let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~stores ~sent ~batch plan =
   Cross_context_mutex.with_durable_lock owner.publication (fun () ->
+    let* () = confirm_read scope in
     let* proposed =
       Stdlib.Mutex.protect owner.mutex (fun () ->
-        if not (Narrowing.live ~stopped:owner.stopped owner.memory pass) then Ok None
+        if not (current owner pass stores) then Ok None
         else
           Narrowing.answered owner.memory pass ~sent
           |> Result.map Option.some
@@ -540,7 +608,9 @@ let record_current_answer ~base_path ~(owner : owner) ~pass ~sent plan =
         record_answer ~base_path plan
         |> Result.map_error (fun detail -> Recording, detail)
       in
-      Stdlib.Mutex.protect owner.mutex (fun () -> owner.memory <- memory);
+      Stdlib.Mutex.protect owner.mutex (fun () ->
+        owner.memory <- memory;
+        owner.recorded <- add_coverage owner.recorded (coverage batch));
       Ok (Some (ledger, continuation)))
 ;;
 
@@ -549,7 +619,7 @@ let record_current_answer ~base_path ~(owner : owner) ~pass ~sent plan =
    memory names none. A failure of masc's own ends the pass: what the memory
    took so far stays, and the requests the pass had not asked are made again
    by the next pass. *)
-let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
+let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
     ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
   let slots = Slots.of_resolved_lane lane.resolved in
   let pending_of =
@@ -573,14 +643,14 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
       owner.memory <- memory;
       pass)
   in
-  let resolution = Prompt_registry.resolve_prompt Prompt_names.workspace_memory_curator in
-  let render input =
-    Prompt_registry.render_resolved_prompt_template
-      Prompt_names.workspace_memory_curator
-      resolution
-      [ "workspace_memory_changes", Yojson.Safe.to_string input ]
+  let capture key variable =
+    let resolution = Prompt_registry.resolve_prompt key in
+    fun input ->
+      Prompt_registry.render_resolved_prompt_template ~required_variables:[ variable ]
+        key resolution [ variable, Yojson.Safe.to_string input ]
   in
-  let neighbor_limit = max 0 (List.length (Context.keepers context) - 1) in
+  let render = capture Prompt_names.workspace_memory_curator "workspace_memory_changes" in
+  let render_search = capture Prompt_names.workspace_memory_search "workspace_memory_subjects" in
   let decide step =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       match step owner.memory with
@@ -611,7 +681,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
          ~quota_scope_of:Slots.quota_scope_of ~candidate_backpressure_of:Slots.candidate_backpressure_of
          slot)
   in
-  let rec ask ledger pass =
+  let rec ask ledger plans pass =
     match Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.next owner.memory pass) with
     | None -> Ok ()
     | Some _ when Narrowing.lane_at_rest ~exhausted:(fun _ -> false) ~held:resting slots ->
@@ -624,8 +694,9 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
       in
       set_activity owner (Preparing_request { since = Time_compat.now (); facts = List.length pending });
       (match
-         Request.prepare
-           ~neighbor_limit
+         Request.next
+           ~plans
+           ~render_search
            ~render
            ~ledger
            ~current:reconciliation.current_facts
@@ -633,40 +704,56 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
            ~pending
            ~size:request.size
            ~frame
-           ~measure:(fun batch -> Ok (String.length batch.rendered_prompt))
        with
        | Error err -> Error (Preparing, Request.error_to_string err)
        | Ok None -> Error (Preparing, "the request named no pending fact")
-       | Ok (Some batch) ->
+       | Ok (Some (batch, step)) ->
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
-         set_activity owner (Walking_lane { since = Time_compat.now (); facts = List.length sent });
-         (match
-            walk_slots
-              ~base_path
-              ~schema:Decision.output_schema
-              ~rendered_prompt:batch.rendered_prompt
-              ~validate:(fun json ->
-                Decision.decode ~batch json
-                |> Result.map_error (fun reason -> Decision_refused reason))
-              (List.filter eligible slots)
-          with
-          | Error detail -> Error (Walking, detail)
-          | Ok (Answered { slot = _; value; passed = _ }) ->
-            let plan =
+         let stores = inputs batch in
+         let current_pass () = Stdlib.Mutex.protect owner.mutex (fun () -> current owner pass stores) in
+         let live () = current_pass () && Result.is_ok (Operator.confirm scope) in
+         let visit = match step with
+           | Request.Plan_search _ -> Choosing_queries
+           | Classify -> Classifying { other_sources = Request.other_sources batch; coverage = coverage batch }
+         in
+         set_activity owner (Walking_lane { since = Time_compat.now (); facts = List.length sent; visit });
+         let* () = confirm_read scope in
+         let reply = ask_step ~base_path ~live ~slots:(List.filter eligible slots) batch step in
+         Eio.Fiber.check ();
+         let* () = confirm_read scope in
+         let continue added =
+           let plans = Ledger.Fact_map.union (fun _ _ fresh -> Some fresh) plans added in
+           ask ledger plans pass
+         in
+         if not (current_pass ()) then Ok () else
+         (match step, reply with
+          | Request.Plan_search _, (Error _ | Ok (Exhausted _ | Stopped _)) ->
+            (* A failed expansion says nothing about classification capacity
+               or refusal. Preserve lane holds. Never fall back on cancellation,
+               lost read authority, or a superseded request. *)
+            continue (Search.originals batch.selected)
+          | Classify, Error detail -> Error (Walking, detail)
+          | _, Ok (Answered { slot = _; value; passed = _ }) ->
+            let answer =
               match value with
               | Http_answered { slot_id = _; success } -> success.accepted
               | Cli_answered { runtime_id = _; accepted } -> accepted
             in
-            set_activity owner
-              (Recording_answer { since = Time_compat.now (); facts = List.length sent });
-            let* result = record_current_answer ~base_path ~owner ~pass ~sent plan in
-            (match result with
-             | None -> Ok ()
-             | Some (ledger, continuation) ->
-               Mcp_server_eio_resource.notify_world_memory_updated ();
-               World_memory.fold_shared_claims ~base_path;
-               ask ledger continuation)
-          | Ok (Exhausted { passed; standing }) ->
+            (match answer with
+             | Searches added -> continue added
+             | Assignments plan ->
+               set_activity owner
+                 (Recording_answer { since = Time_compat.now (); facts = List.length sent });
+               let* result = record_current_answer ~base_path ~owner ~scope ~pass ~stores ~sent ~batch plan in
+               (match result with
+                | None -> Ok ()
+                | Some (ledger, continuation) ->
+                  Mcp_server_eio_resource.notify_world_memory_updated ();
+                  World_memory.fold_shared_claims ~base_path;
+                  let plans = List.fold_left (Fun.flip Ledger.Fact_map.remove) plans sent in
+                  let shown = compute (fun () -> Operator.ledger scope ledger) in
+                  ask shown plans continuation))
+          | Classify, Ok (Exhausted { passed; standing }) ->
             (match heard passed with
              | Error stopped -> Error (Walking, flow_detail stopped)
              | Ok said ->
@@ -679,10 +766,10 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
                   lane_rests := true;
                   Ok ()
                 | Exact_lane_walk.Every_slot_resting
-                | Exact_lane_walk.Not_every_slot_resting -> ask ledger pass))
-          | Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
+                | Exact_lane_walk.Not_every_slot_resting -> ask ledger plans pass))
+          | Classify, Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
   in
-  match ask reconciliation.ledger pass with
+  match ask reconciliation.ledger Ledger.Fact_map.empty pass with
   | Error (step, detail) -> Host_failed (step, detail)
   | Ok () ->
     if !lane_rests || Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.waiting owner.memory)
@@ -723,9 +810,14 @@ let unreadable_stores context =
 ;;
 
 let run_classification ~base_path ~(owner : owner) ~woken_by =
-  match run_reconciliation ~base_path with
+  let capture () =
+    let* context, raw = run_reconciliation ~base_path in
+    let+ scope, shown = compute (fun () -> Operator.capture raw) in
+    context, scope, shown
+  in
+  match capture () with
   | Error detail -> Host_failed (Reading, detail), false
-  | Ok (context, reconciliation) ->
+  | Ok (context, scope, reconciliation) ->
     let unavailable, partial = unreadable_stores context in
     (* A successful observation can retire old refusals even if this pass
        cannot issue a request. A read error gives no such evidence. *)
@@ -744,8 +836,8 @@ let run_classification ~base_path ~(owner : owner) ~woken_by =
           ( classify
               ~base_path
               ~owner
+              ~scope
               ~woken_by
-              ~context
               ~unavailable
               ~reconciliation
               lane
@@ -767,6 +859,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
           Some
             { started_at
             ; ended_at = Time_compat.now ()
+            ; coverage = owner.recorded
             ; outcome = Raised { during = owner.activity; detail = Printexc.to_string exn }
             });
       Printexc.raise_with_backtrace exn backtrace
@@ -785,7 +878,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
   Stdlib.Mutex.protect owner.mutex (fun () ->
     owner.classification <- Some classified;
     owner.last_pass
-    <- Some { started_at; ended_at = Time_compat.now (); outcome = Ended classified });
+    <- Some { started_at; ended_at = Time_compat.now (); coverage = owner.recorded; outcome = Ended classified });
   retry_reads || awaits_tick classified
 ;;
 
@@ -821,11 +914,12 @@ let queue owner (reason : Narrowing.wake) =
 
 (* Four paths wake the owner: a Keeper Memory commit, a change of its lane, an
    ask to start over, and the maintenance tick. Only the tick is [Tick]. *)
-let wake owner reason =
+let wake ?(lane_changed = false) owner reason =
   let queued, resolver =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       if owner.stopped then false, None
       else (
+        if lane_changed && owner.in_flight then owner.lane_changed <- true;
         queue owner reason;
         let resolver = owner.wake in
         owner.wake <- None;
@@ -850,6 +944,8 @@ let wake_for_commit owner (event : Keeper_memory_commit_notifications.event) =
       then false, None
       else (
         Hashtbl.replace owner.in_flight_revisions key event.revision;
+        if owner.in_flight then
+          owner.changed_during_read <- Stores.add key owner.changed_during_read;
         queue owner Narrowing.Commit;
         let resolver = owner.wake in
         owner.wake <- None;
@@ -945,13 +1041,23 @@ module Status = struct
 
   let time seconds = `String (Masc_domain.iso8601_of_unix_seconds seconds)
 
+  let coverage_json coverage =
+    `Assoc [ "original_only", `Int coverage.original_only; "omitted_neighbors", `Int coverage.omitted_neighbors ]
+  ;;
+
   let activity_to_json = function
     | Waiting -> `Assoc [ "kind", `String "waiting" ]
     | Reading_stores { since } -> `Assoc [ "kind", `String "reading_stores"; "since", time since ]
     | Preparing_request { since; facts } ->
       `Assoc [ "kind", `String "preparing_request"; "since", time since; "facts", `Int facts ]
-    | Walking_lane { since; facts } ->
-      `Assoc [ "kind", `String "walking_lane"; "since", time since; "facts", `Int facts ]
+    | Walking_lane { since; facts; visit } ->
+      let visit = match visit with
+        | Choosing_queries -> `Assoc [ "kind", `String "search" ]
+        | Classifying { other_sources; coverage } ->
+          `Assoc [ "kind", `String "classify"; "other_sources", `Int other_sources;
+                   "coverage", coverage_json coverage ]
+      in
+      `Assoc [ "kind", `String "walking_lane"; "since", time since; "facts", `Int facts; "visit", visit ]
     | Recording_answer { since; facts } ->
       `Assoc [ "kind", `String "recording_answer"; "since", time since; "facts", `Int facts ]
   ;;
@@ -996,6 +1102,7 @@ module Status = struct
             `Assoc
               [ "started_at", time pass.started_at
               ; "ended_at", time pass.ended_at
+              ; "coverage", coverage_json pass.coverage
               ; ( "outcome"
                 , match pass.outcome with
                   | Ended step_end ->
@@ -1040,6 +1147,27 @@ let recover_startup_log ~base_path =
          (Log_store.error_to_string err))
 ;;
 
+(* The authorization writer cannot take the owner's mutex or suspend.
+   Wake on grants too, so a newly shared store needs no further write.
+   [Operator.confirm] makes the actual judgment before each dispatch. *)
+let listen_for_readers ~sw owner =
+  let pending = Atomic.make false and changed = Eio.Semaphore.make 0 in
+  let signal () =
+    if not (Atomic.exchange pending true) then Eio.Semaphore.release changed
+  in
+  let unsubscribe = Personal_keepers_view.subscribe_reader_changes signal in
+  Eio.Switch.on_release sw unsubscribe;
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec wait () =
+      Eio.Semaphore.acquire changed;
+      Atomic.set pending false;
+      match wake owner Narrowing.Commit with
+      | Queued -> wait ()
+      | No_owner | Unavailable _ -> `Stop_daemon
+    in
+    wait ())
+;;
+
 let start ~sw ~config =
   Eio.Switch.check sw;
   let base_path, keepers_dir =
@@ -1071,7 +1199,10 @@ let start ~sw ~config =
     ; classification = None
     ; activity = Waiting
     ; last_pass = None
+    ; recorded = complete
     ; in_flight_revisions = Hashtbl.create 8
+    ; changed_during_read = Stores.empty
+    ; lane_changed = false
     }
   in
   let admitted =
@@ -1082,13 +1213,14 @@ let start ~sw ~config =
         true))
   in
   if admitted then (
+    listen_for_readers ~sw owner;
     let unsubscribe_commits =
       Keeper_memory_commit_notifications.subscribe (fun event ->
         if String.equal event.keepers_dir keepers_dir then ignore (wake_for_commit owner event))
     in
     let unsubscribe_lane =
       Registry.subscribe_lane_changes ~lane_id (fun () ->
-        ignore (wake owner Narrowing.Commit))
+        ignore (wake ~lane_changed:true owner Narrowing.Commit))
     in
     Eio.Switch.on_release sw (fun () ->
       let waiters =
@@ -1114,6 +1246,7 @@ let start ~sw ~config =
               match owner.pending with
               | Some woken_by ->
                 owner.pending <- None;
+                owner.recorded <- complete;
                 owner.in_flight <- true;
                 `Run woken_by
               | None ->
@@ -1140,6 +1273,8 @@ let start ~sw ~config =
               owner.in_flight <- false;
               owner.activity <- Waiting;
               Hashtbl.clear owner.in_flight_revisions;
+              owner.changed_during_read <- Stores.empty;
+              owner.lane_changed <- false;
               if Option.is_none owner.pending then owner.idle_checkpoint <- ref ();
               take_idle_waiters owner)
           in

@@ -22,7 +22,7 @@ let saving key save =
 
 let written ~(refresh_curator : base_path:string -> Workspace_memory_refresh.t) ~base_path ~key =
   let curator_refresh =
-    if String.equal key Prompt_names.workspace_memory_curator
+    if List.mem key [Prompt_names.workspace_memory_curator; Prompt_names.workspace_memory_search]
     then Some (refresh_curator ~base_path)
     else None in
   Written { curator_refresh }

@@ -4,7 +4,14 @@
     Drains pending Keeper ordinary and source-bound facts through its own
     lane, [Standalone_lane.Workspace_memory_curator], via
     {!Agent_core.Exact_output.execute_flow_once} (with declared CLI
-    fallback), writes two-phase {!Workspace_memory_log} commits, updates
+    fallback). When other Keepers have current sources outside the batch,
+    the same lane first proposes search terms. Both steps use the current
+    operator read scope, including group membership. An unavailable search
+    plan still permits a disclosed original-only lookup. The owner retrieves actual
+    sources before classification. A commit notification for a source
+    store in the request withdraws its pending answer before admission.
+    The queued pass collects current sources again. Only classification writes two-phase
+    {!Workspace_memory_log} commits, updates
     {!Workspace_memory_ledger}, folds the World Memory facts the ledger now
     puts in one claim ({!World_memory.fold_shared_claims}), and notifies
     subscribed MCP clients via
@@ -12,8 +19,8 @@
 
 val start : sw:Eio.Switch.t -> config:Workspace.config -> unit
 (** Start one serialized daemon owner for the resolved physical workspace
-    under [sw] and subscribe to Keeper memory commits and to registry
-    updates of its own lane. The daemon recovers incomplete
+    under [sw] and subscribe to Keeper memory commits, changes to who can
+    read a Keeper, and registry updates of its own lane. The daemon recovers incomplete
     {!Workspace_memory_log} batches before draining its first wake.
     A lane without a table follows the default order, and asks no model in a
     file whose default is none; declaring the Librarian's Memory lane does not
@@ -49,7 +56,7 @@ type lane_standing =
 (** The step of a classification pass at which masc itself failed. *)
 type host_step =
   | Reading  (** The Keepers' stores, the ledger, or the reconciled ledger and its log. *)
-  | Preparing  (** The request: the prompt or the neighbor index. *)
+  | Preparing  (** A search or classification prompt, or the neighbor index. *)
   | Walking  (** No Eio context, or masc's own failure stopped the walk. *)
   | Recording  (** The answer into the ledger and its log. *)
   | Deciding  (** The narrowing refused a request the pass did not give. *)
@@ -57,13 +64,23 @@ type host_step =
 (** How a classification pass ended (RFC
     curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside §4.6). *)
 type step_end =
-  | Nothing_pending  (** The ledger holds a disposition for every fact. *)
+  | Nothing_pending  (** No operator-readable fact needs classification. *)
   | Not_asked of lane_standing
   | Drained  (** Every pending fact was classified or is set aside. *)
   | Lane_silent
       (** A batch met only slots that said nothing, or a fact waits for a
           slot that has not refused it. *)
   | Host_failed of host_step * string  (** The text is shown only. *)
+
+type coverage =
+  { original_only : int  (** Subjects searched without a usable plan. *)
+  ; omitted_neighbors : int  (** Retrieved references left out of the frame. *)
+  }
+
+type visit =
+  | Choosing_queries
+  | Classifying of { other_sources : int; coverage : coverage }
+      (** Counts distinct sources the classifier sees beyond the subjects. *)
 
 (** What the owner is doing, from when. A projection for operators: the
     curator's own flow never reads it. *)
@@ -73,7 +90,7 @@ type activity =
       (** Reading the Keepers' stores and reconciling the ledger. *)
   | Preparing_request of { since : float; facts : int }
       (** Ranking neighbors and rendering a request for [facts] pending facts. *)
-  | Walking_lane of { since : float; facts : int }  (** Asking the lane's slots. *)
+  | Walking_lane of { since : float; facts : int; visit : visit }
   | Recording_answer of { since : float; facts : int }
 
 (** How the last classification pass ended: with its own end, or by an
@@ -87,6 +104,7 @@ type pass_end =
 type pass =
   { started_at : float
   ; ended_at : float
+  ; coverage : coverage  (** Count only durably recorded assignments. *)
   ; outcome : pass_end
   }
 

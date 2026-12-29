@@ -14,7 +14,7 @@ let selector = function
   | _ -> None
 
 (* Both storage backends implement keeper_workspace_memory_read.toml. *)
-let search_limit = 5
+let search_limit = World_memory_search.default_limit
 
 (* The Curator has no World Memory briefing. *)
 let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]

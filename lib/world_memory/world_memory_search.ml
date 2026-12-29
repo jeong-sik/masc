@@ -25,6 +25,7 @@ let replace db ~kind ~target_id ~title ~body ~facets =
 let max_query_bytes = 2_048
 let max_words = 16
 let max_limit = 200
+let default_limit = 5
 
 let sanitized raw =
   String_util.utf8_safe ~max_bytes:max_query_bytes ~suffix:"" raw

@@ -146,5 +146,31 @@ shift=dict(offset_ms=stats("offset_ms"),between_ms=stats("between_ms"),longest_q
 receipt=dict(air_run=int(run),sha=src,air_driver=meta["head_sha"],minutes=len(rows),bytes=sum(z["bytes"] for z in rows),
     picture_frames=pictures,aac_packets=sound,pcm=continuous,video_sha256=digest_list(tv),aac_sha256=digest_list(aac),
     transitions=shift,processing_seconds=round(time.monotonic()-started,3))
+if (ref/"input-events.json").exists():
+    stamps=read(ref/"input-events.json")
+    origin=read(ref/"origin.json")
+    audio=read(ref/"transports.json")["srt"]["aac"]["reference"]
+    assert len(stamps)==len(rows) and stamps[0]["frame"]==0
+    assert all(abs(event["playout_s"]-cut["at"])<.001 for event,cut in zip(stamps,cuts,strict=True))
+    assert all(abs(event["slot_s"]-stamps[0]["slot_s"]-event["frame"]/30)<.001 for event in stamps)
+    audio_pts=audio["first"]*float(Fraction(audio["time_base"]))
+    video_pts=report["first_video_pts"]/90000
+    points=[]
+    for i in range(1,len(stamps)):
+        item=stamps[i]
+        actual=edges[(i-1)*2]["offset_ms"]
+        picture=(item["frame"]/30+video_pts-audio_pts-i*60)*1000
+        points.append(dict(minute=i+1,frame=item["frame"],clock_from_cut_ms=round(1000*(item["slot_s"]-item["playout_s"]),3),
+            observed_from_cut_ms=round(1000*(item["observed_s"]-item["playout_s"]),3),
+            picture_from_minute_ms=round(picture,3),detected_from_minute_ms=actual,
+            detected_after_picture_ms=round(actual-picture,3),pcm_not_zero=item["pcm_not_zero"]))
+    def spread(key):
+        x=[t[key] for t in points]
+        return dict(first=x[0],last=x[-1],min=min(x),median=median(x),max=max(x))
+    timeline=dict(encoder_start_from_timer_ms=round(1000*(stamps[0]["slot_s"]-origin["origin_offset"]),3),
+        video_after_audio_ms=round(1000*(video_pts-audio_pts),3),transitions=len(points),nonzero=sum(p["pcm_not_zero"] for p in points),
+        events={k:spread(k) for k in ("clock_from_cut_ms","observed_from_cut_ms","picture_from_minute_ms","detected_from_minute_ms","detected_after_picture_ms")})
+    save("comparison-clock.json",dict(summary=timeline,points=points))
+    receipt["timeline"]=timeline
 save("summary.json",receipt)
 print("archive",receipt,flush=True)

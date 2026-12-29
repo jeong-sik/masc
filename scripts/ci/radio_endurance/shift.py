@@ -192,6 +192,24 @@ async def radio(client,station,children):
     epoch=time.monotonic()
     clock=lambda:station.now+time.monotonic()-epoch
     station.air.clock=clock
+    # Read the actual encoder's scheduled frame time at cue changes.
+    # No waits, extra frames or audio conversion in the clock observer.
+    from studio_hls import Simulcast
+    previous_sample=Simulcast._sample
+    events=[]
+    previous_cue=None
+    async def observe_input(simulcast,due,previous,slate):
+        nonlocal previous_cue
+        frame,block=await previous_sample(simulcast,due,previous,slate)
+        cue=frame.programme.cue if frame else None
+        if cue and cue.segment!=previous_cue:
+            previous_cue=cue.segment
+            now=asyncio.get_running_loop().time()
+            at=time.monotonic()-epoch
+            events.append(dict(frame=simulcast.frames,slot_s=round(at-(now-due),6),observed_s=round(at,6),
+                 playout_s=round(cue.start-station.now,6),pcm_not_zero=any(block),picture=frame.number))
+        return frame,block
+    Simulcast._sample=observe_input
     def cut(m):
         hz=tone[m%len(tone)]
         at=clock()
@@ -302,6 +320,9 @@ async def radio(client,station,children):
     report=decoded.result()
     current=await status()
     await expect("end","closed")
+    Simulcast._sample=previous_sample
+    save("input-events.json",events)
+    print("input hits",len(events),events[:3],events[-1:],flush=True)
     console.stdin.close()
     assert await asyncio.wait_for(console.wait(),10)==0
     for name in links:

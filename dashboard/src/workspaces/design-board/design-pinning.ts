@@ -236,7 +236,7 @@ function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClos
     if (ready) onSay([arrangement?.words.peek(), own.trim()].filter(Boolean).join('\n'))
   }
   return html`
-    <div className="db-hand" role="group" aria-label="이 자리에 남길 말">
+    <div className="db-hand db-pin-editor" role="group" aria-label="이 자리에 남길 말">
       ${changed
         ? html`<p className="db-inspect" role="status">그림이 바뀌었습니다. 메모를 남길 위치를 다시 골라 주세요.</p>`
         : cancelPending ? html`

@@ -18,6 +18,23 @@
   99% { pointer-events: none; }
 }
 
+/* Inspecting a drawing and moving its parts must work on the first frame.
+   Only controls that send a note need protection from the second tap. */
+.db-hand.db-pin-editor,
+.db-hand.db-picker {
+  animation: none;
+}
+
+.db-pin-editor .db-ready,
+.db-pin-editor .db-say > .db-key {
+  /* Reduced motion shortens durations. Keep the tap guard in the delay. */
+  animation: db-guard-note 0s var(--t-med) backwards;
+}
+
+@keyframes db-guard-note {
+  from { pointer-events: none; }
+}
+
 .db-why {
   display: grid;
   gap: var(--sp-2) var(--sp-4);

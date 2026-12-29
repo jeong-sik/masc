@@ -317,8 +317,7 @@ val temperature_of_runtime_id : string -> float option
 
 val reasoning_effort_of_runtime_id : string -> Llm_provider.Reasoning_effort.t option
 (** Per-model [reasoning-effort] from runtime.toml, or [None] when unset or
-    the runtime id is unknown. Consumed by
-    {!Runtime_inference.resolve_reasoning_effort}. *)
+    the runtime id is unknown. *)
 
 val context_rollover_threshold_of_runtime_id : string -> float option
 

@@ -27,13 +27,3 @@ val save_mode :
     for its mode, open dashboards hear of the change, and calls that waited for
     the judge are started again. With [expected], a lane in any other mode is
     [Another_mode_in_force] and stays as it is. *)
-
-module For_testing : sig
-  type gate_mode_recovery =
-    | Recovery_completed of Keeper_gate.operator_recovery_report
-    | Recovery_failed of string
-    | Recovery_not_requested
-
-  val gate_mode_change_json :
-    Keeper_gate_mode.change -> gate_mode_recovery -> Yojson.Safe.t
-end

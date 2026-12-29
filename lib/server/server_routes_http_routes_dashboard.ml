@@ -98,11 +98,6 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
                   in
                   loop ())))
 
-module For_testing = struct
-  include Server_routes_http_routes_runtime_config.For_testing
-
-end
-
 let add_routes ~sw ~clock router =
   router
   (* POST /api/v1/broadcast - HTTP API for external tools *)

@@ -264,7 +264,6 @@ module For_testing : sig
     -> t
 
   val get_state : t -> state
-  val set_state : t -> state -> unit
   val keeper_docker_container_name : t -> string
   (** The stable per-keeper container name, so the naming contract (stable
       across turns, split by network mode, bound to the base path) is

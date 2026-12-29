@@ -165,8 +165,3 @@ val merge_basis
   :  Keeper_memory_os_types.basis
   -> Keeper_memory_os_types.basis
   -> Keeper_memory_os_types.basis
-
-module For_testing : sig
-  val decode_snapshot : string -> (t, string) result
-  (** Decode captured snapshot bytes only. *)
-end

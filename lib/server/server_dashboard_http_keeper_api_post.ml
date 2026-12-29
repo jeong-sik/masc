@@ -1322,10 +1322,6 @@ let parse_keeper_directive_json json =
   | None -> Error "missing \"action\" field"
 
 module For_testing = struct
-  let github_login_stream_request_headers = github_login_stream_request_headers
-  let github_login_stream_frame = github_login_stream_frame
-  let respond_config_refusal = respond_config_refusal
-
   let parse_resume_request json =
     match parse_keeper_directive_json json with
     | Ok (Resume_owner request) ->

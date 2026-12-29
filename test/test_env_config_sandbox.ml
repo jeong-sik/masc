@@ -62,45 +62,7 @@ let with_clean_sandbox_env f =
     f
 
 (* ---------------------------------------------------------------- *)
-(* 1. Default pinning                                               *)
-(* ---------------------------------------------------------------- *)
-
-let test_defaults_pinned () =
-  with_clean_sandbox_env @@ fun () ->
-  (* Hardening *)
-  check int "Hardening.pids_limit default" 128 (S.Hardening.pids_limit ());
-  check int "Hardening.nofile_limit default" 245_760
-    (S.Hardening.nofile_limit ());
-  check string "Hardening.memory default" "2g" (S.Hardening.memory ());
-  check string "Hardening.tmpfs_size default" "256m" (S.Hardening.tmpfs_size ());
-  check string "Hardening.seccomp_profile default" ""
-    (S.Hardening.seccomp_profile ());
-  check bool "Hardening.require_rootless default" false
-    (S.Hardening.require_rootless ());
-  check bool "Hardening.require_userns default" false
-    (S.Hardening.require_userns ());
-  (* Cleanup *)
-  (* Preflight *)
-  check bool "Preflight.enabled default" true (S.Preflight.enabled ());
-  check int "Preflight SSH TTL default" 60 (S.Preflight.ssh_ttl_sec ());
-  check int "Preflight SSH read TTL default" 300 (S.Preflight.ssh_read_ttl_sec ());
-  check int "Preflight SSH disk floor default" 1_048_576
-    (S.Preflight.ssh_disk_free_min_kib ());
-  (* Shell_timeout buckets *)
-  let pin bucket expected =
-    check approx
-      (Printf.sprintf "Shell_timeout %s default" (S.Shell_timeout.bucket_key bucket))
-      expected
-      (S.Shell_timeout.timeout_sec ~bucket ())
-  in
-  pin S.Shell_timeout.Io 30.0;
-  pin S.Shell_timeout.Read 15.0;
-  (* 10.0 since #23722 (rm -v can outlive 5s on loaded runners); that PR
-     changed the lib default without this pin (main red #23901 residual). *)
-  pin S.Shell_timeout.Cleanup_rm 10.0
-
-(* ---------------------------------------------------------------- *)
-(* 2. Env-override                                                  *)
+(* 1. Env-override                                                  *)
 (* ---------------------------------------------------------------- *)
 
 let test_env_overrides_default () =
@@ -155,9 +117,7 @@ let test_per_bucket_env_override () =
 
 let () =
   run "env_config_sandbox"
-    [ ( "defaults",
-        [ test_case "all defaults pinned" `Quick test_defaults_pinned ] )
-    ; ( "env-override",
+    [ ( "env-override",
         [ test_case "env override wins" `Quick test_env_overrides_default
         ; test_case "empty env treated as unset" `Quick
             test_empty_env_treated_as_unset

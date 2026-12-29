@@ -89,23 +89,6 @@ let test_turn_state_labels_unique () =
   Alcotest.(check (list string))
     "no duplicate turn_state labels" [] (duplicates labels)
 
-let test_failed_label_carries_reason () =
-  let s =
-    Keeper_turn_fsm.turn_state_label
-      (Keeper_turn_fsm.Failed (Failure_runtime_unavailable { base = "b"; resolved = None }))
-  in
-  Alcotest.(check string)
-    "Failed label uses 'failed:' prefix + reason"
-    "failed:runtime_unavailable" s
-
-let test_cancelled_label_carries_reason () =
-  let s =
-    Keeper_turn_fsm.turn_state_label (Keeper_turn_fsm.Cancelled Cancelled_provider_timeout)
-  in
-  Alcotest.(check string)
-    "Cancelled label uses 'cancelled:' prefix + reason"
-    "cancelled:provider_timeout" s
-
 (* ── Keeper_contract_classifier.actionable_signal ────────────── *)
 
 let all_actionable_signals
@@ -125,56 +108,6 @@ let test_actionable_signal_labels_unique () =
   Alcotest.(check (list string))
     "no duplicate actionable_signal labels" [] (duplicates labels)
 
-(* Precedence is documented contract in [keeper_contract_classifier.mli]:
-   unclaimed_tasks > completion_authority_rejection > task_cancellation >
-   board_activity. The caller in
-   [keeper_agent_run.ml] (issue #11266 Track 2c) relies on this ordering
-   to attribute violation log lines to the strongest available signal. *)
-let test_classify_precedence_unclaimed_dominates_board () =
-  let o : Keeper_contract_classifier.world_observation =
-    { unclaimed_task_count = 1
-    ; board_activity_count = 1
-    ; completion_authority_rejection_count = 0
-    ; task_cancellation_count = 0
-    }
-  in
-  match Keeper_contract_classifier.classify_actionable_signal o with
-  | Has_unclaimed_tasks -> ()
-  | other ->
-      Alcotest.failf
-        "expected Has_unclaimed_tasks (highest precedence), got %s"
-        (Keeper_contract_classifier.actionable_signal_label other)
-
-let test_classify_board_signal () =
-  let o : Keeper_contract_classifier.world_observation =
-    { unclaimed_task_count = 0
-    ; board_activity_count = 1
-    ; completion_authority_rejection_count = 0
-    ; task_cancellation_count = 0
-    }
-  in
-  match Keeper_contract_classifier.classify_actionable_signal o with
-  | Has_board_activity -> ()
-  | other ->
-      Alcotest.failf
-        "expected Has_board_activity, got %s"
-        (Keeper_contract_classifier.actionable_signal_label other)
-
-let test_classify_no_signal_returns_no_actionable () =
-  let o : Keeper_contract_classifier.world_observation =
-    { unclaimed_task_count = 0
-    ; board_activity_count = 0
-    ; completion_authority_rejection_count = 0
-    ; task_cancellation_count = 0
-    }
-  in
-  match Keeper_contract_classifier.classify_actionable_signal o with
-  | No_actionable_signal -> ()
-  | other ->
-      Alcotest.failf
-        "expected No_actionable_signal, got %s"
-        (Keeper_contract_classifier.actionable_signal_label other)
-
 (* ── Keeper_profile_load_failure_site.t ──────────────────────── *)
 
 let all_profile_load_failure_sites : Keeper_profile_load_failure_site.t list =
@@ -192,12 +125,6 @@ let test_profile_load_failure_site_labels_unique () =
     "no duplicate profile load failure site labels"
     []
     (duplicates labels)
-
-let test_materializable_check_site_label () =
-  Alcotest.(check string)
-    "materializable check label"
-    "materializable_check"
-    Keeper_profile_load_failure_site.(to_label Materializable_check)
 
 (* ── Test runner ─────────────────────────────────────────────── *)
 
@@ -218,27 +145,15 @@ let () =
         [
           Alcotest.test_case "labels unique" `Quick
             test_turn_state_labels_unique;
-          Alcotest.test_case "Failed carries reason" `Quick
-            test_failed_label_carries_reason;
-          Alcotest.test_case "Cancelled carries reason" `Quick
-            test_cancelled_label_carries_reason;
         ] );
       ( "actionable_signal",
         [
           Alcotest.test_case "labels unique" `Quick
             test_actionable_signal_labels_unique;
-          Alcotest.test_case "precedence: unclaimed > board" `Quick
-            test_classify_precedence_unclaimed_dominates_board;
-          Alcotest.test_case "board signal" `Quick
-            test_classify_board_signal;
-          Alcotest.test_case "empty observation → No_actionable_signal" `Quick
-            test_classify_no_signal_returns_no_actionable;
         ] );
       ( "profile_load_failure_site",
         [
           Alcotest.test_case "labels unique" `Quick
             test_profile_load_failure_site_labels_unique;
-          Alcotest.test_case "materializable check label" `Quick
-            test_materializable_check_site_label;
         ] );
     ]

@@ -33,7 +33,6 @@ val metric_after_turn_latency_unavailable : string
 
 val metric_tasks : string
 val metric_errors : string
-val metric_error_events : string
 val metric_workspace_route_failures : string
 
 val metric_sse_reconnects : string

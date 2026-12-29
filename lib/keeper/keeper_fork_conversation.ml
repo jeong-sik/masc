@@ -66,7 +66,3 @@ let earlier ~base_path ~keeper ~trace_id address =
      | Ok rows ->
        Ok (Store.conversation_rows rows |> List.filter (in_room address) |> List.filter_map said))
 ;;
-
-module For_testing = struct
-  let in_room = in_room
-end

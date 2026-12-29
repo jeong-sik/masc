@@ -14,14 +14,6 @@ let temperature ~declared ~fallback =
 let resolve_temperature ~runtime_id ~fallback =
   temperature ~declared:(Runtime.temperature_of_runtime_id runtime_id) ~fallback
 
-(* Explicit live-ID reasoning lookup for callers that still request it.
-   Snapshot-driven native boundaries carry the selected model declaration
-   directly and apply their own client admission. This helper preserves an
-   absent declaration as [None]; it does not select a runtime or establish
-   a native client's effort policy. *)
-let resolve_reasoning_effort ~runtime_id =
-  Runtime.reasoning_effort_of_runtime_id runtime_id
-
 (* masc#24067 / agent-core boundary: MASC must not synthesize a request [max_tokens]
    value. The former resolver invented one from either a model capability
    ceiling or a flat fallback. Callers now carry explicit intent as [int

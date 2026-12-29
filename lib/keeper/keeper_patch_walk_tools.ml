@@ -166,6 +166,5 @@ let tools_with ~web_search context declared =
 let tools context declared = tools_with ~web_search:(web_search context) context declared
 
 module For_testing = struct
-  let tools = tools_with
   let handler = handler
 end

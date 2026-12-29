@@ -8,12 +8,6 @@
 
     @since Single source of truth — failure handling consolidation *)
 
-val default_warning_threshold : float
-(** [120.0] (2 minutes).  Pinned at the contract seam — a future
-    "let's tune the inactivity warning" change must touch this
-    constant explicitly so dashboard "agent inactive" copy stays in
-    sync. *)
-
 (** {1 Time helpers} *)
 
 module Time : sig

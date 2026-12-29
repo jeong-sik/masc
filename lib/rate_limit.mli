@@ -104,11 +104,6 @@ module For_testing : sig
   val agent_global : unit -> t
   (** The per-agent limiter behind [check_agent_global]. *)
 
-  val tokens_after_one_check :
-    t -> before:stored_bucket option -> at:float -> float
-  (** The tokens [check] stores when it runs once at [at] on a bucket that
-      was [before] ([None]: no bucket yet). *)
-
   val checked_exactly_once :
     t -> key:string -> before:stored_bucket option -> bool
   (** [true] when the stored bucket for [key] is what one [check] after

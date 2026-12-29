@@ -10,7 +10,3 @@ val earlier :
     Only rows of the conversation running in [trace_id] are given
     ({!Keeper_session_record.holds_row}), and none while the session record
     does not read. *)
-
-module For_testing : sig
-  val in_room : Keeper_fork_dialogue.address -> Keeper_chat_store.chat_message -> bool
-end

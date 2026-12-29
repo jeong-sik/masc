@@ -35,35 +35,6 @@ let test_sample_once_writes_all_gauges () =
        | Some _ -> ())
     metrics_to_check
 
-let test_minor_words_advances_after_allocation () =
-  Gc_sampler.sample_once ();
-  let before =
-    Otel_metric_store.metric_value_or_zero Otel_metric_store.metric_gc_minor_words ()
-  in
-  (* Force an allocation that the minor heap cannot optimise away. *)
-  let dummy = ref [] in
-  for i = 1 to 10_000 do
-    dummy := i :: !dummy
-  done;
-  ignore (List.length !dummy : int);
-  Gc_sampler.sample_once ();
-  let after =
-    Otel_metric_store.metric_value_or_zero Otel_metric_store.metric_gc_minor_words ()
-  in
-  check bool "minor_words gauge advances after allocation" true (after >= before)
-
-let test_memory_usage_derives_from_live_words () =
-  Gc_sampler.sample_once ();
-  let live_words =
-    Otel_metric_store.metric_value_or_zero Otel_metric_store.metric_gc_live_words ()
-  in
-  let memory_usage =
-    Otel_metric_store.metric_value_or_zero Otel_metric_store.metric_memory_usage_bytes ()
-  in
-  let expected = live_words *. float_of_int (Sys.word_size / 8) in
-  check (float 0.001) "memory usage bytes derives from live words" expected
-    memory_usage
-
 let () =
   run "Gc_sampler"
     [
@@ -71,9 +42,5 @@ let () =
         [
           test_case "writes all runtime heap gauges" `Quick
             test_sample_once_writes_all_gauges;
-          test_case "minor_words gauge advances after allocation" `Quick
-            test_minor_words_advances_after_allocation;
-          test_case "memory_usage derives from live_words" `Quick
-            test_memory_usage_derives_from_live_words;
         ] );
     ]

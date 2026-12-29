@@ -573,5 +573,4 @@ module For_testing = struct
     | Lane_failed error -> Keeper_librarian_walk.generation_dispatch error
   ;;
   let execute_working_context_classified = execute_working_context_classified
-  let record_failure = record_failure
 end

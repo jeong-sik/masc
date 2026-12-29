@@ -264,7 +264,3 @@ let move_aside_for_keepers_dir
            detail
            rejection))
 ;;
-
-module For_testing = struct
-  let decode_snapshot text = parse "captured snapshot" text
-end

@@ -82,10 +82,3 @@ val keeper_context_status_with_outcome
     "memory_store_changed"], preserving committed revalidation removal
     receipts, retained artifacts, and [Proven_post_effect] when removals
     committed ([Effect_outcome_unknown] otherwise). *)
-
-module For_testing : sig
-  val read_current_facts
-    :  keepers_dir:string
-    -> keeper_id:string
-    -> (Keeper_memory_os_types.fact list, string) result
-end

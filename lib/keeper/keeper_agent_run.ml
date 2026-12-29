@@ -111,7 +111,6 @@ let request_of_reply ~lane_attempt (result : run_result) : Requests.visible_repl
 module For_testing = struct
   let tool_boundary_state = tool_boundary_state
   let official_client_tool_boundary = official_client_tool_boundary
-  let registry_progress_on_event = Turn_helpers.registry_progress_on_event
   let progress_keeper_tool_names_for_contract =
     Contract_helpers.progress_keeper_tool_names_for_contract
   let live_stream_consumer_for_turn = live_stream_consumer_for_turn

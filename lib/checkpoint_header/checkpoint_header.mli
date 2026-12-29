@@ -166,7 +166,5 @@ val record_source_delivery_failure :
   gate_entry
 
 val turn_head_summary_to_yojson : turn_head_summary -> Yojson.Safe.t
-val request_forecast_to_yojson : request_forecast -> Yojson.Safe.t
-val delta_slice_to_yojson : delta_slice -> Yojson.Safe.t
 val gate_entry_to_yojson : gate_entry -> Yojson.Safe.t
 val gate_entry_of_yojson : Yojson.Safe.t -> (gate_entry, wire_error) result

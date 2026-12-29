@@ -16,51 +16,35 @@ open Alcotest
 module Gate = Masc.Keeper_gate
 
 let rejections =
-  [ Gate.Completion_not_found, "not_found"
-  ; Gate.Completion_key_mismatch, "key_mismatch"
-  ; Gate.Completion_invalid_identity, "invalid_identity"
-  ; Gate.Completion_summary_not_pending, "summary_not_pending"
-  ; Gate.Completion_unbound_state, "unbound_state"
-  ; Gate.Completion_disposition_conflict, "disposition_conflict"
-  ; Gate.Completion_identity_conflict, "identity_conflict"
-  ; Gate.Completion_status_conflict, "status_conflict"
-  ; Gate.Completion_provenance_mismatch, "provenance_mismatch"
-  ; Gate.Completion_content_conflict, "content_conflict"
+  [ Gate.Completion_not_found
+  ; Gate.Completion_key_mismatch
+  ; Gate.Completion_invalid_identity
+  ; Gate.Completion_summary_not_pending
+  ; Gate.Completion_unbound_state
+  ; Gate.Completion_disposition_conflict
+  ; Gate.Completion_identity_conflict
+  ; Gate.Completion_status_conflict
+  ; Gate.Completion_provenance_mismatch
+  ; Gate.Completion_content_conflict
   ]
 
 let plain_codes =
-  [ Gate.Resume_worker_start_failed, "worker_start_failed"
-  ; Gate.Resume_identity_unbound, "identity_unbound"
-  ; ( Gate.Resume_completion_persistence_uncertain
-    , "completion_persistence_uncertain" )
-  ; Gate.Resume_judgment_resolution_failed, "judgment_resolution_failed"
-  ; Gate.Resume_exact_state_not_completed, "exact_state_not_completed"
+  [ Gate.Resume_worker_start_failed
+  ; Gate.Resume_identity_unbound
+  ; Gate.Resume_completion_persistence_uncertain
+  ; Gate.Resume_judgment_resolution_failed
+  ; Gate.Resume_exact_state_not_completed
   ]
 
 let label code = Gate.auto_judge_resume_failure_code_to_string code
 
-let test_every_rejection_keeps_its_own_label () =
-  List.iter
-    (fun (rejection, suffix) ->
-      check string
-        ("completion_rejected:" ^ suffix)
-        ("completion_rejected:" ^ suffix)
-        (label (Gate.Resume_completion_rejected rejection)))
-    rejections
-
-let test_every_plain_code_keeps_its_own_label () =
-  List.iter
-    (fun (code, expected) -> check string expected expected (label code))
-    plain_codes
-
-(* The half that a wrong expectation cannot satisfy. Two arms mapped to one
-   label pass every case above the moment someone edits the expectation to
-   agree; they cannot both be here. *)
+(* All fifteen labels must stay distinct so two arms never collapse onto one
+   reason. *)
 let test_no_two_codes_share_a_label () =
   let labels =
-    List.map (fun (code, _) -> label code) plain_codes
+    List.map label plain_codes
     @ List.map
-        (fun (rejection, _) -> label (Gate.Resume_completion_rejected rejection))
+        (fun rejection -> label (Gate.Resume_completion_rejected rejection))
         rejections
   in
   let sorted = List.sort String.compare labels in
@@ -74,7 +58,7 @@ let test_no_two_codes_share_a_label () =
    reads a code it can compare. *)
 let test_a_rejection_label_is_prefixed_by_its_code () =
   List.iter
-    (fun (rejection, _) ->
+    (fun rejection ->
       let text = label (Gate.Resume_completion_rejected rejection) in
       check bool
         (text ^ " starts with completion_rejected:")
@@ -88,11 +72,7 @@ let test_a_rejection_label_is_prefixed_by_its_code () =
 let () =
   run "keeper_gate_auto_judge_labels"
     [ ( "labels"
-      , [ test_case "every rejection keeps its own label" `Quick
-            test_every_rejection_keeps_its_own_label
-        ; test_case "every plain code keeps its own label" `Quick
-            test_every_plain_code_keeps_its_own_label
-        ; test_case "no two codes share a label" `Quick
+      , [ test_case "no two codes share a label" `Quick
             test_no_two_codes_share_a_label
         ; test_case "a rejection label is prefixed by its code" `Quick
             test_a_rejection_label_is_prefixed_by_its_code

@@ -18,7 +18,6 @@ let metric_after_turn_latency_unavailable =
   Otel_metric_store_core.declare_counter "masc_after_turn_latency_unavailable_total"
 let metric_tasks = Otel_metric_store_core.declare_counter "masc_tasks_total"
 let metric_errors = Otel_metric_store_core.declare_counter "masc_errors_total"
-let metric_error_events = Otel_metric_store_core.declare_counter "masc_error_events_total"
 let metric_workspace_route_failures = Otel_metric_store_core.declare_counter "masc_workspace_route_failures_total"
 let metric_sse_reconnects = Otel_metric_store_core.declare_counter "masc_sse_reconnects_total"
 let metric_sse_idle_evictions = Otel_metric_store_core.declare_counter "masc_sse_idle_evictions_total"

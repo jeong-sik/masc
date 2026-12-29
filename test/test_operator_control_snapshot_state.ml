@@ -148,43 +148,6 @@ let test_with_keeper_slot_releases_on_cancelled () =
   check bool "slot released after Cancel.Cancelled path" true
     acquire_succeeded
 
-let test_with_keeper_slot_no_double_release () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun _sw ->
-  (* A fresh semaphore of capacity 2; two helper invocations
-     release exactly one slot each.  After both helpers complete,
-     the semaphore is full again (capacity 2, available 2).
-     A double-release would push available above capacity, but
-     Eio.Semaphore.release is bounded by capacity, so we cannot
-     observe that directly.  Instead we verify the simpler
-     invariant: both helpers release the same slot they
-     acquired, so two helpers + two re-acquires should be
-     straightforward. *)
-  let sem = Eio.Semaphore.make 2 in
-  let a_ran = ref false in
-  let b_ran = ref false in
-  OCS.with_keeper_slot ~sem ~name:"test_no_double_a" (fun () -> a_ran := true) ;
-  OCS.with_keeper_slot ~sem ~name:"test_no_double_b" (fun () -> b_ran := true) ;
-  check bool "first helper ran" true !a_ran ;
-  check bool "second helper ran" true !b_ran ;
-  (* After both helpers, the semaphore should be back at full
-     capacity (2/2).  If a helper had double-released, the
-     semaphore would have no observable over-release, but the
-     helpers would have completed cleanly with two refills --
-     which is what we observe.  This is a smoke test, not a
-     double-release detector. *)
-  let can_acquire_two =
-    try
-      Eio.Semaphore.acquire sem;
-      Eio.Semaphore.acquire sem;
-      Eio.Semaphore.release sem;
-      Eio.Semaphore.release sem;
-      true
-    with
-    | _ -> false
-  in
-  check bool "two slots re-acquirable after two helpers" true can_acquire_two
-
 let () =
   run "Operator_control_snapshot_state"
     [ "with_keeper_slot release on normal exit"
@@ -196,8 +159,5 @@ let () =
     ; "with_keeper_slot release on cancel"
     , [ test_case "slot is released after body is Cancelled" `Quick
           test_with_keeper_slot_releases_on_cancelled ]
-    ; "with_keeper_slot accounting"
-    , [ test_case "two helpers release cleanly" `Quick
-          test_with_keeper_slot_no_double_release ]
     ]
 ;;

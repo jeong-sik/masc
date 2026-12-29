@@ -147,10 +147,6 @@ val bound_egress_proxy :
 (** Read the address and credential from the same listener registration
     in this workspace. A missing or unhealthy registration has no proxy. *)
 
-val current_owner_entry : base_path:string -> string -> registry_entry option
-(** A healthy registration and its live, non-stopping Owner must agree on
-    Keeper name and trace before projecting the Owner metadata onto the lane. *)
-
 val observe_current_owner :
   base_path:string -> string -> (registry_entry * (unit -> registry_entry option)) option
 (** Return a healthy registration and a non-yielding reader for the exact
@@ -456,9 +452,6 @@ module For_testing : sig
       it, so {!Keeper_registry.message_sizes} answers [None]: a walk under it
       measures every message and keeps nothing. *)
   val unregistered_base_path : string
-
-  (** Record a restart. Increments restart_count. *)
-  val record_restart : base_path:string -> string -> unit
 
   (** Test-only: override [started_at] for registry fixtures that need to
       model a long-running fiber without waiting for wall-clock time. *)

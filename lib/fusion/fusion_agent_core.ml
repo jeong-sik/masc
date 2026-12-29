@@ -389,7 +389,3 @@ let build_agent
                       ~runtime_id:model
                       (Agent_core.Error.to_string e))
                  : Fusion_types.panel_failure))))
-
-module For_testing = struct
-  let empty_response_detail = empty_response_detail
-end

@@ -47,14 +47,6 @@ val install : ?sw:Eio.Switch.t -> unit -> unit
     [Eio.Switch.on_release] cleanup hook. *)
 
 module For_testing : sig
-  val invalidate : base_path:string -> keeper:string -> unit
-  (** Empty [keeper]'s cached row under [base_path]. A test that writes an
-      input file directly has no writer to announce the commit [install]
-      listens for, so it says so here instead.
-
-      The lookup uses the running table's directory when one exists,
-      and the configured directory otherwise. *)
-
   val with_runtime :
     keeper_health:
       (config:Workspace.config

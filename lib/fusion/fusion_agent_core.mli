@@ -57,11 +57,6 @@ val finish_tool_observer : tool_observer -> Fusion_types.tool_trace
     Input/output bodies are bounded previews; subscriber overflow is retained
     as [dropped_events] instead of silently presenting a complete ledger. *)
 
-(** Test seam for Fusion-local response diagnostics. *)
-module For_testing : sig
-  val empty_response_detail : Agent_core.Types.api_response -> string
-end
-
 (** Prefix an AGENT_CORE provider error string with Fusion's runtime id
     ([<runtime_id>: <detail>]), avoiding duplicate prefixing when [detail] is
     already scoped to [runtime_id]. Provider attribution is propagated via

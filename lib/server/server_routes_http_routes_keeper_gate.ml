@@ -362,12 +362,3 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/rules/delete" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_rule_delete_body state operator_name request reqd))
-
-module For_testing = struct
-  type nonrec gate_mode_recovery = gate_mode_recovery =
-    | Recovery_completed of Keeper_gate.operator_recovery_report
-    | Recovery_failed of string
-    | Recovery_not_requested
-
-  let gate_mode_change_json = gate_mode_change_json
-end

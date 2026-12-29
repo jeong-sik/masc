@@ -41,11 +41,6 @@ module For_testing : sig
   val official_client_tool_boundary :
     repetition_execution:Keeper_repetition_scope.Execution.t option ->
     (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result
-  val registry_progress_on_event
-    :  record_turn_progress:(string -> unit)
-    -> (Agent_core.Types.sse_event -> unit) option
-    -> Agent_core.Types.sse_event
-    -> unit
   val progress_keeper_tool_names_for_contract
     :  actual_keeper_tool_names:string list
     -> tool_calls:tool_call_detail list

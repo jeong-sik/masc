@@ -245,8 +245,3 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/tui/preferences" (fun state agent_name req reqd ->
            Http.Request.read_body_async reqd (fun body_str ->
              handle_tui_preference_post state agent_name req reqd body_str))
-
-module For_testing = struct
-  let handle_runtime_config_raw_post = handle_runtime_config_raw_post
-  let handle_tui_preference_post = handle_tui_preference_post
-end

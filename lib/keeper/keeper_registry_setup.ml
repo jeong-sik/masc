@@ -1188,13 +1188,6 @@ let project_current_owner ~base_path ~key ~read name =
     | Owner_absent | Owner_projection _ -> None
 ;;
 
-let current_owner_entry ~base_path name =
-  let base_path = Registry_base_path.of_input_exn base_path in
-  let key = registry_key_for_base_path ~base_path name in
-  let read () = Keeper_owner_projection.lookup_for_base_path ~base_path ~keeper_name:name in
-  project_current_owner ~base_path ~key ~read name
-;;
-
 let observe_current_owner ~base_path name =
   let base_path = Registry_base_path.of_input_exn base_path in
   let key = registry_key_for_base_path ~base_path name in
@@ -1295,10 +1288,6 @@ let all ?base_path () =
                      acc))))
     (Atomic.get registry)
     []
-;;
-
-let record_restart ~base_path name =
-  Error_tracking.record_restart ~base_path name ~update_entry:update_entry_unit
 ;;
 
 let set_last_error_entry ~base_path ~name err =

@@ -636,7 +636,7 @@ let test_recent_entries_ignore_file_order () =
     let s = List.hd agg.models in
     check (list (option int)) "the five newest, newest first"
       (List.init 5 (fun age -> Some (100 + age)))
-      (List.map (fun (entry : recent_entry) -> entry.re_input_tokens) s.recent_entries))
+      (List.map (fun (entry : M.recent_entry) -> entry.re_input_tokens) s.recent_entries))
 
 let test_window_filter () =
   let base = test_dir () in

@@ -305,31 +305,25 @@ let merge_exact_inference decision cost =
   }
 ;;
 
-type merged_side =
-  | Decision
-  | Cost
-
 (* Every new row merges the whole window again, so the rows of one inference
-   are brought together by sorting one array. *)
+   are brought together by sorting one array. A decision is the left side of
+   its row and a cost the right. *)
 let merge_decision_and_cost_entries decisions costs =
   let take side (keyed, unkeyed) entry =
     match entry.inference_key with
     | None -> keyed, entry :: unkeyed
-    | Some key -> (key, side, entry) :: keyed, unkeyed
+    | Some key -> (key, side entry) :: keyed, unkeyed
   in
   let keyed, unkeyed =
-    let taken = List.fold_left (take Decision) ([], []) decisions in
-    List.fold_left (take Cost) taken costs
+    let taken = List.fold_left (take Either.left) ([], []) decisions in
+    List.fold_left (take Either.right) taken costs
   in
   let rows = Array.of_list keyed in
   Array.stable_sort
-    (fun (left, _, _) (right, _, _) -> Cost_ledger.compare_inference_key left right)
+    (fun (left, _) (right, _) -> Cost_ledger.compare_inference_key left right)
     rows;
   let count = Array.length rows in
-  let key_at index =
-    let key, _, _ = rows.(index) in
-    key
-  in
+  let key_at index = fst rows.(index) in
   let rec past_inference key index =
     if index < count && Cost_ledger.compare_inference_key key (key_at index) = 0
     then past_inference key (index + 1)
@@ -340,14 +334,15 @@ let merge_decision_and_cost_entries decisions costs =
     then entries, identity_conflict_rows
     else (
       let past = past_inference (key_at first) (first + 1) in
+      let inference = List.init (past - first) (fun offset -> snd rows.(first + offset)) in
       merge
         past
-        (match Array.sub rows first (past - first) with
-         | [| (_, (Decision | Cost), only) |] -> only :: entries, identity_conflict_rows
-         | [| (_, Decision, decision); (_, Cost, cost) |]
-         | [| (_, Cost, cost); (_, Decision, decision) |] ->
+        (match List.partition_map Fun.id inference with
+         | [ only ], [] | [], [ only ] -> only :: entries, identity_conflict_rows
+         | [ decision ], [ cost ] ->
            merge_exact_inference decision cost :: entries, identity_conflict_rows
-         | conflicting -> entries, identity_conflict_rows + Array.length conflicting))
+         | [], [] | _ :: _ :: _, _ | _, _ :: _ :: _ ->
+           entries, identity_conflict_rows + List.length inference))
   in
   merge 0 (unkeyed, 0)
 ;;

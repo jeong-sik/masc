@@ -1097,6 +1097,77 @@ let required_finite_timestamp ~surface key fields =
   | None -> Error (Printf.sprintf "%s.%s is required" surface key)
 ;;
 
+type step_kind = Requested | Consumed | Closed_unused | Allowed
+type approval_step = { kind : step_kind; at : float }
+
+let recent_steps ~base_path ~keeper_name ~turn_ref ~decisions =
+  let module Index = Map.Make (String) in
+  let surface = "approval_step" in
+  let step ~id fields =
+    let open Result.Syntax in
+    let* raw = required_nonblank_string ~surface "event" fields in
+    let from_grant kind =
+      let* source = required_nullable_string ~surface "source_approval_id" fields in
+      if source = Some id then Ok (Some kind) else Error "different grant"
+    in
+    let* kind =
+      match event_of_string raw with
+      | Some Pending ->
+          let* origin = resolved_turn_ref ~surface fields in
+          if Option.exists (Ids.Turn_ref.equal turn_ref) origin then Ok (Some Requested)
+          else Error "different request origin"
+      | Some Grant_consumed -> from_grant Consumed
+      | Some Grant_closed_unused -> from_grant Closed_unused
+      | Some Gate_allowed ->
+          let* source = required_nullable_string ~surface "authorization_source" fields in
+          if source = Some (authorization_source_to_string One_shot_resolution)
+          then from_grant Allowed else Ok None
+      | Some (Resolved | Summary_updated | Rule_created | Rule_renewed | Rule_deleted
+             | Gate_exact_rule_expired | Gate_exact_rule_store_degraded | Gate_grant_unavailable
+             | Auto_judge_operator_retry_started | Auto_judge_block_observation_superseded
+             | Auto_judge_restart_worker_recovered | Auto_judge_restart_judgment_recovered) ->
+          Ok None
+      | None -> Error "unrecognized approval event"
+    in
+    let* at = required_finite_timestamp ~surface "ts" fields in
+    Ok (Option.map (fun kind -> { kind; at }) kind)
+  in
+  (* Each authorized Keeper has its own bounded index. Do not look up each
+     decision separately, and never open the store for an empty selection. *)
+  match decisions with
+  | [] -> Fun.const None
+  | _ :: _ ->
+      match read_recent ~base_path ~keeper_name ~n:read_recent_max_rows () with
+      | Error _ -> Fun.const None
+      | Ok rows ->
+          let add index = function
+            | `Assoc fields ->
+                (match List.assoc_opt "id" fields with
+                 | Some (`String id) when Index.mem id index ->
+                     let keep = function
+                       | None -> None
+                       | Some (tool, steps) ->
+                           let keys = List.map fst fields in
+                           if List.length (List.sort_uniq String.compare keys) <> List.length keys
+                              || List.assoc_opt "keeper" fields <> Some (`String keeper_name)
+                              || List.assoc_opt "tool" fields <> Some (`String tool)
+                           then None
+                           else
+                             match step ~id fields with
+                             | Error _ -> None
+                             | Ok None -> Some (tool, steps)
+                             | Ok (Some row) -> Some (tool, row :: steps)
+                     in
+                     Index.update id keep index
+                 | Some _ | None -> index)
+            | _ -> index
+          in
+          let wanted = List.fold_left (fun index (id, tool) -> Index.add id (tool, []) index)
+              Index.empty decisions in
+          let observed = List.fold_left add wanted rows in
+          fun id -> Option.map snd (Index.find_opt id observed)
+;;
+
 let resolved_approval_json_of_audit_event json =
   let open Result.Syntax in
   let surface = "resolved_approval_audit" in

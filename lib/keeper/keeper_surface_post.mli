@@ -284,6 +284,12 @@ val set_blocks : post_target -> rich_block list option -> post_target
     returns any other target unchanged. *)
 
 val ok_json : surface:string -> ?message_id:string -> unit -> string
+
+(** Decode a completed Slack or Discord send recorded by this producer.
+    Never expose the connector's identifier or the body. *)
+type posted = { service : string; has_receipt : bool }
+val recorded_post : Yojson.Safe.t -> posted option
+
 val error_json : string -> string
 
 module For_testing : sig

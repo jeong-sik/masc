@@ -164,6 +164,7 @@ type resolved_approval =
   ; turn_id : int option
   ; turn_ref : Ids.Turn_ref.t option
   ; continuation_history : Keeper_patchbay_turns.history option
+  ; approval_steps : Audit.approval_step list option
   ; task_id : string option
   ; goal_id : string option
   ; actor : string option
@@ -446,6 +447,7 @@ let decode_resolved_row (json : Yojson.Safe.t) : (resolved_approval, string) res
       ; turn_id
       ; turn_ref
       ; continuation_history = None
+      ; approval_steps = None
       ; task_id
       ; goal_id
       ; actor
@@ -691,13 +693,18 @@ let read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
       in
       match for_turn with
       | None -> Ok page
-      | Some (keeper_name, _) ->
+      | Some (keeper_name, turn_ref) ->
+        let steps_for =
+          Audit.recent_steps ~base_path ~keeper_name ~turn_ref
+            ~decisions:(List.map (fun (row : resolved_approval) -> row.approval_id, row.tool_name) page.items)
+        in
         let history_for =
           Keeper_patchbay_turns.for_approvals ~config ~reads_keeper ~keeper_name
             ~approval_ids:(List.map (fun (row : resolved_approval) -> row.approval_id) page.items)
         in
         let items = List.map (fun (row : resolved_approval) ->
-          { row with continuation_history = history_for row.approval_id }) page.items in
+          { row with continuation_history = history_for row.approval_id;
+                     approval_steps = steps_for row.approval_id }) page.items in
         Ok { page with items })
   in
   match history with
@@ -1683,6 +1690,22 @@ let make_fields (type ctx)
             ~resolve:(fun _ (p : resolved_page) -> p.scan_exhausted)
         ]
   in
+  let step_kind_typ =
+    Schema.enum "DashboardGateStepKind"
+      ~values:
+        [ Schema.enum_value "REQUESTED" ~value:Audit.Requested
+        ; Schema.enum_value "CONSUMED" ~value:Audit.Consumed
+        ; Schema.enum_value "CLOSED_UNUSED" ~value:Audit.Closed_unused
+        ; Schema.enum_value "ALLOWED" ~value:Audit.Allowed ]
+  in
+  let step_typ =
+    Schema.obj "DashboardGateStep"
+      ~fields:
+        [ Schema.field "kind" ~typ:(Schema.non_null step_kind_typ) ~args:Arg.[]
+            ~resolve:(fun _ (s : Audit.approval_step) -> s.kind)
+        ; Schema.field "at" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (s : Audit.approval_step) -> s.at) ]
+  in
   let resolved_approval_typ =
     Schema.obj "DashboardGateResolvedApproval"
       ~fields:
@@ -1736,6 +1759,14 @@ let make_fields (type ctx)
             ~doc:"Closed turns of this Keeper that took this approval id. Only available for a forTurn read."
             ~typ:history_typ ~args:Arg.[]
             ~resolve:(fun _ (r : resolved_approval) -> r.continuation_history)
+        ; Schema.field "approvalRef"
+            ~doc:"Matches the opaque approval reference recorded by a one-shot post."
+            ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (r : resolved_approval) -> Agent_core_sha256.hex r.approval_id)
+        ; Schema.field "recentSteps"
+            ~doc:"Observed request and one-shot grant steps for this approval in the same Keeper's recent audit window. Only for forTurn. Not proof of execution."
+            ~typ:(Schema.list (Schema.non_null step_typ)) ~args:Arg.[]
+            ~resolve:(fun _ (r : resolved_approval) -> r.approval_steps)
         ; Schema.field "taskId"
             ~typ:Schema.string
             ~args:Arg.[]

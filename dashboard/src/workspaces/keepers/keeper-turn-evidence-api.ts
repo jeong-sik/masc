@@ -29,6 +29,7 @@ import type {
   CheckpointInventoryData,
   KeeperRetainedProjection,
   KeeperToolCallEntry,
+  PostObservation,
   KeeperToolCallsData,
   KeeperToolSource,
   KeeperToolStatsData,
@@ -76,6 +77,27 @@ function decodeToolSource(raw: Record<string, unknown>): KeeperToolSource {
   return { ...freshness, health: freshness.health ?? 'unknown', retained: retainedProjection(raw) }
 }
 
+// Only the workspace route projects a connector receipt. Tool output,
+// input and nearby activity cannot stand in for that projection.
+function postObservation(item: Record<string, unknown>): PostObservation | undefined {
+  if (item.tool !== 'keeper_surface_post' || item.record_kind !== 'tool_call') return undefined
+  if (item.outcome === 'failed') {
+    switch (item.post_failure_effect) {
+      case 'proven_pre_effect': return { kind: 'not_sent' }
+      case 'proven_post_effect': return { kind: 'applied_with_failure' }
+      case 'effect_outcome_unknown': return { kind: 'unconfirmed' }
+      default: return undefined
+    }
+  }
+  const observed = item.post_observation
+  if (item.outcome !== 'succeeded' || !isRecord(observed)
+    || (observed.service !== 'slack' && observed.service !== 'discord')
+    || typeof observed.has_receipt !== 'boolean') return undefined
+  const ref = item.post_approval_ref
+  return { kind: 'posted', service: observed.service, hasReceipt: observed.has_receipt,
+    approvalRef: typeof ref === 'string' && /^[a-f0-9]{64}$/.test(ref) ? ref : undefined }
+}
+
 export function fetchKeeperToolCallsApi(
   keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
   period?: TimelinePeriod,
@@ -102,9 +124,11 @@ export function fetchKeeperToolCallsApi(
         for (const item of list) {
           if (!isRecord(item)) continue
           const rk = item.record_kind
+          const post = postObservation(item)
           entries.push({
             ts: asFiniteNumber(item.ts) ?? 0,
             record_kind: rk === 'lifecycle_event' ? rk : 'tool_call',
+            ...(post && { post }),
             keeper: asNonEmptyString(item.keeper) ?? keeper,
             tool: asNonEmptyString(item.tool) ?? 'unknown',
             duration_ms: asFiniteNumber(item.duration_ms) ?? 0,

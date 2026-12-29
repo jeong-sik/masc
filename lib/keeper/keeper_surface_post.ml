@@ -798,6 +798,35 @@ let ok_json ~surface ?message_id () =
   in
   Yojson.Safe.to_string (`Assoc fields)
 
+type posted = { service : string; has_receipt : bool }
+
+let recorded_post row =
+  (* The model-facing reply can be cut or replaced by a blob marker. Never
+     parse a preview or rely on a host's success tag alone. *)
+  let text key = Safe_ops.json_string_opt key row in
+  match text "record_kind", text "tool", text "disposition", text "output" with
+  | Some "tool_call", Some "keeper_surface_post", Some "completed", Some output
+    when Option.is_none (Safe_ops.json_member_opt "truncated_to" row)
+         && Tool_result.recorded_call_outcome row = Tool_result.Recorded_succeeded ->
+      (match Yojson.Safe.from_string output with
+       | `Assoc fields ->
+           let service = List.assoc_opt "surface" fields in
+           let receipt = List.assoc_opt "message_id" fields in
+           (match service, receipt with
+            | Some (`String service), (None | Some (`String _))
+              when (String.equal service discord_label || String.equal service slack_label)
+                   && List.assoc_opt "status" fields = Some (`String "posted")
+                   && List.length fields = (if Option.is_some receipt then 3 else 2) ->
+                (match receipt with
+                 | None -> Some { service; has_receipt = false }
+                 | Some (`String id) when String.trim id <> "" ->
+                     Some { service; has_receipt = true }
+                 | Some _ -> None)
+            | _ -> None)
+       | _ -> None
+       | exception Yojson.Json_error _ -> None)
+  | _ -> None
+
 let error_json message =
   Yojson.Safe.to_string (`Assoc [ ("error", `String message) ])
 

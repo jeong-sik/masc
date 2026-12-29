@@ -37,6 +37,8 @@ const query = graphql`
             toolName
             heldTool
             resolvedAt
+            approvalRef
+            recentSteps { kind at }
             decisionKind
             decisionSource
             continuationHistory {
@@ -53,6 +55,11 @@ const query = graphql`
   }
 `
 
+export type ApprovalStep = {
+  readonly kind: 'REQUESTED' | 'CONSUMED' | 'CLOSED_UNUSED' | 'ALLOWED'
+  readonly at: number
+}
+
 export type TurnApproval = {
   readonly id: string
   readonly tool: string
@@ -60,7 +67,9 @@ export type TurnApproval = {
 } & (
   | { readonly kind: 'pending'; readonly phase: ApprovalQueuePhase; readonly person: boolean }
   | { readonly kind: 'decided'; readonly decision: 'approve' | 'reject'; readonly source: GateDecisionSource
-      readonly continuation: PassageTurnHistory | null }
+      readonly continuation: PassageTurnHistory | null
+      readonly approvalRef?: string
+      readonly steps?: readonly ApprovalStep[] | null }
 )
 
 export interface TurnApprovals {
@@ -107,8 +116,15 @@ export async function readTurnApprovals(keeper: string, ref: string, signal: Abo
       if (!decision || !source || !item.approvalId || !tool || !Number.isFinite(item.resolvedAt)) { partial = true; continue }
       const decoded = item.continuationHistory && decodeTurnHistory(keeper, false, item.continuationHistory)
       const continuation = decoded?.ok && !decoded.value.attempts.some(turn => turn.ref === ref) ? decoded.value : null
+      const steps: ApprovalStep[] = []
+      let valid = item.recentSteps != null
+      for (const { kind, at } of item.recentSteps ?? []) {
+        if (kind === '%future added value' || !Number.isFinite(at)) { valid = false; break }
+        steps.push({ kind, at })
+      }
+      const approvalRef = /^[a-f0-9]{64}$/.test(item.approvalRef) ? item.approvalRef : undefined
       rows.set(item.approvalId, { kind: 'decided', id: item.approvalId, tool, at: item.resolvedAt,
-        decision, source, continuation })
+        decision, source, continuation, approvalRef, steps: valid ? steps : null })
     }
   }
   return { rows: [...rows.values()], queueRead, windowMinutes, partial }

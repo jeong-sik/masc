@@ -4,13 +4,22 @@ module Http = Http_server_eio
 
 (* The row a client reads. The server judges the outcome from the record's
    disposition and wire outcome, so no client classifies those words itself. *)
+let post_observation row =
+  match Keeper_surface_post.recorded_post row with
+  | Some post ->
+      [ "post_observation",
+        `Assoc ["service", `String post.service; "has_receipt", `Bool post.has_receipt] ]
+  | None -> []
+;;
+
 let public_row row =
   match Keeper_tool_definition_source.annotate_row row with
   | `Assoc fields ->
     let outcome =
       Tool_result.recorded_call_outcome_to_string (Tool_result.recorded_call_outcome row)
     in
-    `Assoc (("outcome", `String outcome) :: fields)
+    let fields = List.filter (fun (key, _) -> key <> "post_observation") fields in
+    `Assoc (("outcome", `String outcome) :: (post_observation row @ fields))
   | other -> other
 ;;
 

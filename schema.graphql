@@ -1234,6 +1234,8 @@ type DashboardGateResolvedApproval {
   turnId: Int
   turnRef: String
   continuationHistory: PatchbayCableTurnHistory
+  approvalRef: String!
+  recentSteps: [DashboardGateStep!]
   taskId: String
   goalId: String
   actor: String
@@ -1249,6 +1251,18 @@ type DashboardGateResolvedPage {
   windowMinutes: Int!
   truncated: Boolean!
   scanExhausted: Boolean!
+}
+
+type DashboardGateStep {
+  kind: DashboardGateStepKind!
+  at: Float!
+}
+
+enum DashboardGateStepKind {
+  REQUESTED
+  CONSUMED
+  CLOSED_UNUSED
+  ALLOWED
 }
 
 union DashboardGateSummaryAttemptDisposition = DashboardGateDispositionIdentityUnbound | DashboardGateDispositionInFlight | DashboardGateDispositionPersistenceUncertain | DashboardGateDispositionPreWorkerUnavailable | DashboardGateDispositionReady | DashboardGateDispositionSettled

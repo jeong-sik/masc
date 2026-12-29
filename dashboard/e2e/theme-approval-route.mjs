@@ -33,6 +33,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   let readCatalog = false
   const passageReads = []
   const eventRef = 'a'.repeat(64)
+  const approvalRef = 'c'.repeat(64)
   const turnRef = 'sample#7'
   const follow = { turnRef: 'sample#9', openedAt: 1782522115, closedAt: 1782522119,
     callsUntil: 1782522120, outcome: 'COMPLETED' }
@@ -89,7 +90,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
       window: { scope: 'turn', from: later ? follow.openedAt : 1782522102,
         until: later ? follow.callsUntil : 1782522111, truncated: false, clock_reversed: false },
       entries: [{ keeper, record_kind: 'tool_call', tool: later ? 'keeper_surface_post' : 'keeper_surface_read',
-        ts: later ? follow.openedAt + 2 : 1782522103, outcome: 'succeeded' }],
+        ts: later ? follow.openedAt + 2 : 1782522103, outcome: 'succeeded',
+        ...(later && { post_observation: { service: 'slack', has_receipt: true }, post_approval_ref: approvalRef }) }],
     } })
   })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
@@ -136,6 +138,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
       assert.deepEqual(vars.turn, { keeperName: keeper, turnRef })
       const decision = { keeperName: keeper, toolName: 'outside_text_auto', heldTool: 'keeper_surface_post',
         decisionSource: 'AUTO_JUDGE', decisionKind: 'APPROVE', approvalId: 'checked', turnRef, resolvedAt: 1782522114,
+        approvalRef, recentSteps: [{ kind: 'REQUESTED', at: 1782522109 }, { kind: 'CONSUMED', at: 1782522116 },
+          { kind: 'ALLOWED', at: 1782522116 }],
         continuationHistory: { boundary: 'LOG_START', runningSince: null, runningRef: null, attempts: [follow] } }
       return answer({ dashboardGate: {
         approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] },
@@ -312,6 +316,13 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await capture(page, size + '-run-wait')
   await reveal(trace)
   await capture(page, size + '-run-trace')
+  const chain = trace.getByRole('region', { name: '승인별 실행과 발신' })
+  await chain.locator('[data-ack="confirmed"]').waitFor()
+  assert.ok([1782522109, 1782522116].every(t => moments.includes(t)),
+    'The request and grant should be visible beside the decision and follow-up execution')
+  assert.equal(await chain.getByRole('article').count(), 1, 'Exclude other turns from delivery receipts')
+  await reveal(chain)
+  await capture(page, size + '-run-delivery')
   await reveal(events)
   await capture(page, size + '-run-continuation')
   const originLink = page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link')

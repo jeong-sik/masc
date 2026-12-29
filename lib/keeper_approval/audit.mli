@@ -202,6 +202,20 @@ val latest_rows_by_keeper :
 
 val day_string_of_ts : float -> string
 
+type step_kind = Requested | Consumed | Closed_unused | Allowed
+type approval_step = { kind : step_kind; at : float }
+
+(** One bounded audit read for decisions already visible to the caller.
+    Match the request by its recorded origin and each use by its one-shot
+    source approval. Return only observed steps, in append order. An
+    unavailable or ambiguous read is [None], never an implied execution. *)
+val recent_steps :
+  base_path:string ->
+  keeper_name:string ->
+  turn_ref:Ids.Turn_ref.t ->
+  decisions:(string * string) list ->
+  string -> approval_step list option
+
 type resolved_history =
   { resolved_rows : Yojson.Safe.t list
     (** Includes the physical [turn_ref] from the recorded request origin,

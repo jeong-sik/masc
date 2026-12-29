@@ -503,7 +503,13 @@ export interface BtwQueryState {
 
 // ── Turn Records, Tool Calls, Prompt & Provider Input (#36) ──────────────
 
+export type PostObservation =
+  | { readonly kind: 'posted'; readonly service: 'slack' | 'discord'; readonly hasReceipt: boolean
+      readonly approvalRef?: string }
+  | { readonly kind: 'not_sent' | 'applied_with_failure' | 'unconfirmed' }
+
 export interface KeeperToolCallEntry {
+  readonly post?: PostObservation
   /** Display filter hint only. Read the execution page for the actual view. */
   readonly hasMcpView?: boolean
   readonly ts: number

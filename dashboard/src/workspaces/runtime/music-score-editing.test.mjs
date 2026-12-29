@@ -501,6 +501,28 @@ it('opens the manual beside the score, and tries one task from it on a practice 
   expect(at()).toBe(5)
 })
 
+it('takes back one thing for each press of Escape, however long it is held', async () => {
+  const { host, field, edit, bar } = await studio([lead([note('a', 0, 67)]), second([])])
+  const ask = (key, target = document.body, more) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+  press(host, 'a')
+  ask('?')
+  ask('Escape')
+  ask('Escape', document.body, { repeat: true })
+  ask('Escape', field('paper'), { repeat: true })
+  expect([field('manualMenu').open, edit('scope').textContent]).toEqual([false, '음 1개'])
+  ask('Escape')
+  expect(edit('scope').textContent).toBe('')
+  // A menu that has the focus goes before the manual does.
+  bar(1)
+  ask('?')
+  edit('meterMenu').open = true
+  ask('Escape', edit('beats'))
+  expect([edit('meterMenu').open, field('manualMenu').open]).toEqual([false, true])
+  ask('Escape')
+  expect([field('manualMenu').open, edit('scope').textContent]).toEqual([false, '1마디'])
+})
+
 it('goes on with the practice score as it was left when another task is tried', async () => {
   onTestFinished(() => window.localStorage.clear())
   const kept = new Map()

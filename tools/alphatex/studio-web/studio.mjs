@@ -3019,14 +3019,18 @@ export function mountStudio(host, bridge) {
   // the part of the page that it is in, or the page itself.
   const hears = (e) => (host.contains(e.target) || e.target.contains(host)) && !e.isComposing &&
     !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
-  // The manual lies over the score, so Escape closes it before the score drops a selection.
-  function leaveManual(e) {
-    if (e.key !== 'Escape' || !ui.manualMenu.open || !hears(e)) return
+  // One press of Escape takes back one thing, however long the key is held. The manual lies over
+  // the score, so it goes before a selection does. A menu that has the focus closes itself.
+  function takeBack(e) {
+    if (e.key !== 'Escape' || !hears(e)) return
+    const menu = e.target.closest('.ms-popover[open]')
+    const closesManual = ui.manualMenu.open && (!menu || menu === ui.manualMenu)
+    if (!e.repeat && !closesManual) return
     e.preventDefault()
     e.stopPropagation()
-    showManual(false)
+    if (!e.repeat) showManual(false)
   }
-  document.addEventListener('keydown', leaveManual, true)
+  document.addEventListener('keydown', takeBack, true)
   function keys(e) {
     if (e.defaultPrevented || !e.target?.matches || !hears(e)) return
     const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
@@ -3172,7 +3176,7 @@ export function mountStudio(host, bridge) {
     cubaseView?.close()
     roll.close()
     host.removeEventListener('focusin', focused)
-    document.removeEventListener('keydown', leaveManual, true)
+    document.removeEventListener('keydown', takeBack, true)
     host.removeEventListener('keydown', keys)
     document.removeEventListener('keydown', around)
     host.replaceChildren()

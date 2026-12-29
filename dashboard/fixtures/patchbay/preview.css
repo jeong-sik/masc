@@ -131,7 +131,14 @@ button[aria-pressed="true"] { border-color: var(--theme-accent); box-shadow: ins
 }
 .jack:enabled:hover { background-color: var(--bg-3); }
 .jack[aria-pressed="true"] { color: var(--fg-1); }
-.jack .pb-sock { pointer-events: none; }
+.wiring .pb-cable-hit { touch-action: manipulation; stroke-linecap: butt; }
+.wiring select { scroll-margin-block: 4rem; }
+.wiring select:focus { outline: 3px solid var(--focus); outline-offset: 3px; }
+/* Only this exercise has a single cord. Its ends stop at the sockets,
+   which stay above the SVG and pass taps to their own jack buttons. */
+@media (any-pointer: coarse), (max-width: 620px) {
+  .wiring .pb-cable-hit { stroke-width: 44px; }
+}
 .source { justify-self: center; min-width: 42%; padding-block-end: 6px; }
 .targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
 .targets button { padding-block-start: 6px; }

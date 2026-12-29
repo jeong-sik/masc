@@ -14,7 +14,8 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
     await link.click()
     await link.and(page.locator('[aria-current=page]')).waitFor()
   }
-  const press = name => page.getByRole('button', { name, exact: typeof name === 'string' }).click()
+  const activate = button => size === 'phone' ? button.tap() : button.click()
+  const press = name => activate(page.getByRole('button', { name, exact: typeof name === 'string' }))
   const choose = (name, value) => page.getByRole('combobox', { name, exact: true }).selectOption(value)
   const shot = async suffix => {
     await page.evaluate(() => window.scrollTo(0, 0))
@@ -39,22 +40,55 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
 
   await go('한 가닥 잇기')
   const wire = page.locator('[data-pb-wire]')
+  const condition = page.getByRole('combobox', { name: '통과 조건' })
   // A straight vertical path has a zero-width geometry box, even with a
-  // visible stroke. Pick the painted cord and verify its actual action.
-  const pickCord = async () => {
-    await page.locator('.chassis').evaluate(board => board.scrollIntoView({ block: 'center', behavior: 'instant' }))
-    const point = await wire.evaluate(hit => {
+  // visible stroke. Test the painted line and tap a little to one side.
+  const pickCord = async offset => {
+    await page.locator('.chassis').evaluate(async board => {
+      board.scrollIntoView({ block: 'center', behavior: 'instant' })
+      // Let the compositor present the scrolled board before sending input.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+    const point = await wire.evaluate((hit, distanceFromLine) => {
       const cord = hit.parentElement.querySelector('.pb-cable-core')
-      const p = cord.getPointAtLength(cord.getTotalLength() / 3).matrixTransform(cord.getScreenCTM())
+      const distance = cord.getTotalLength() / 3
+      const at = length => cord.getPointAtLength(length).matrixTransform(cord.getScreenCTM())
+      const p = at(distance)
+      const next = at(distance + 1)
+      const angle = Math.atan2(next.y - p.y, next.x - p.x)
       const style = getComputedStyle(cord)
-      if (style.stroke === 'none' || parseFloat(style.strokeWidth) <= 0 || document.elementFromPoint(p.x, p.y) !== hit) {
-        throw new Error('The painted cable is not selectable')
+      if (style.stroke === 'none' || parseFloat(style.strokeWidth) <= 0) throw new Error('The cable is not painted')
+      const check = offset => {
+        const x = Math.round(p.x - Math.sin(angle) * offset)
+        const y = Math.round(p.y + Math.cos(angle) * offset)
+        if (document.elementFromPoint(x, y) !== hit) throw new Error('Cannot pick cable at offset ' + offset)
+        return { x, y }
       }
-      return { x: p.x, y: p.y }
+      check(0)
+      if (distanceFromLine) check(-distanceFromLine)
+      return check(distanceFromLine)
+    }, offset)
+    assert(!await condition.evaluate(select => document.activeElement === select))
+    await page.evaluate(() => {
+      window.cordEvents = []
+      for (const type of ['pointerdown', 'pointerup', 'click', 'focusin']) {
+        document.addEventListener(type, event => {
+          window.cordEvents.push([type, event.target.localName, event.target.getAttribute('class'), event.clientX, event.clientY])
+        }, { capture: true, once: true })
+      }
     })
     if (size === 'phone') await page.touchscreen.tap(point.x, point.y)
     else await page.mouse.click(point.x, point.y)
-    await page.getByRole('combobox', { name: '통과 조건' }).and(page.locator(':focus')).waitFor()
+    try {
+      await condition.and(page.locator(':focus')).waitFor({ timeout: 5000 })
+      assert(await condition.evaluate(select => {
+        const box = select.getBoundingClientRect()
+        return box.top >= 0 && box.bottom <= innerHeight
+      }), 'The focused condition is off screen')
+    } catch (error) {
+      console.error('Cable selection', point, await page.evaluate(() => window.cordEvents))
+      throw error
+    }
   }
   const send = page.getByRole('button', { name: '제출 신호 보내기' })
   assert(await send.isDisabled())
@@ -62,23 +96,25 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   await press(/채널로 답장.*받음/)
   assert.equal(await wire.count(), 0)
   assert(await send.isDisabled(), 'An incompatible input enabled the test')
-  await page.getByRole('button', { name: /디자인 검수팀.*받음/ }).press('Enter')
-  await pickCord()
-  await send.click()
+  const design = page.getByRole('button', { name: /디자인 검수팀.*받음/ })
+  if (size === 'phone') await design.tap()
+  else await design.press('Enter')
+  await pickCord(0)
+  await activate(send)
   await outcome('passed')
   const busy = page.getByRole('checkbox', { name: '검수팀 모두 바쁨' })
   await busy.check()
   await outcome('linked')
-  await send.click()
+  await activate(send)
   await outcome('closed')
   await page.locator('[data-preview-stop="closed"] .pb-cable-core').waitFor()
   await shot('stopped')
   await choose('통과 조건', 'approval')
   assert.equal(await page.locator('[data-preview-stop]').count(), 0)
-  await send.click()
+  await activate(send)
   await outcome('dynamic')
   await choose('통과 조건', 'any')
-  await send.click()
+  await activate(send)
   await outcome('passed')
 
   const cable = await wire.elementHandle()
@@ -114,8 +150,14 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   assert.equal(await wire.count(), 0)
   await press(/내보냄.*작업 제출/)
   await press(/문서 검수팀.*받음/)
-  await pickCord()
+  await pickCord(size === 'phone' ? 16 : 5)
   assert.equal(await page.getByRole('button', { name: /문서 검수팀.*받음/ }).getAttribute('aria-pressed'), 'true')
+  await activate(page.locator('.source .pb-sock'))
+  await outcome('armed')
+  assert.equal(await wire.count(), 0, 'The cable intercepted a tap on the source socket')
+  await press(/디자인 검수팀.*받음/)
+  await outcome('linked')
+  await pickCord(size === 'phone' ? 16 : 5)
 
   await go('신호 추적')
   const decision = verdict => page.locator('#trace-note[data-verdict="' + verdict + '"]').waitFor()
@@ -174,12 +216,12 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
   await dialog.locator('img').evaluate(img => img.decode())
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  await choose('기준 화면', 'guided-cable-open')
-  await shot(['조건 통과 · 데스크톱', 1440, 900], ['조건 통과 · 휴대폰', 320, 720])
   await page.getByRole('link', { name: '배선 랙', exact: true }).click()
   await page.getByRole('button', { name: '신호 시험' }).click()
   await page.locator('p[role="status"][data-outcome="matched"]').waitFor()
   await page.getByRole('link', { name: '화면 비교', exact: true }).click()
+  await shot(['조건 차단 · 휴대폰', 320, 720], ['조건 통과 · 휴대폰', 320, 720])
+  await choose('기준 화면', 'guided-cable-open')
   await shot(['조건 통과 · 데스크톱', 1440, 900], ['조건 통과 · 휴대폰', 320, 720])
   assert.deepEqual(unexpected, [])
   console.info('Offline Patchbay comparison', size, 'theme switch, condition comparison, zoom, trial')

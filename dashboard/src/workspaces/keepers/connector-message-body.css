@@ -120,10 +120,11 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.ct-record-files { grid-column: 2; min-width: 0; font-size: var(--fs-13); }
-.ct-record-files summary, .ct-document summary { color: var(--ct-muted); padding-bottom: var(--sp-2); cursor: pointer; }
-.ct-cell :is(.ct-document, .ct-record-files),
-.ap-shell[data-mobile="true"] :is(.ct-document, .ct-record-files) { grid-column: 1 / -1; }
+.ct-record-files, .ct-bot-request { grid-column: 2; min-width: 0; font-size: var(--fs-13); }
+.ct-bot-request p { margin: 0 0 var(--sp-2); white-space: normal; }
+.ct-record-files summary, .ct-document summary, .ct-bot-request summary { color: var(--ct-muted); padding-bottom: var(--sp-2); cursor: pointer; }
+.ct-cell :is(.ct-document, .ct-record-files, .ct-bot-request),
+.ap-shell[data-mobile="true"] :is(.ct-document, .ct-record-files, .ct-bot-request) { grid-column: 1 / -1; }
 .ap-shell[data-mobile="true"] :is(.ct-document button, .ct-data-tools input, .ct-number-order select) { min-height: 44px; }
 @container (max-width: 22rem) {
   .ct-data-tools input { flex: 1; }

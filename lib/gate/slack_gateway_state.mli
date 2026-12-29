@@ -343,6 +343,9 @@ type input =
     enters a process-local seen set. *)
 type ignored_reason =
   | Bot_echo
+  | Bot_thread_reserved
+      (** A different bot mention already reserved this thread. Retrying
+          the original event is still permitted. No new input was saved. *)
   | Observational_event
   | Empty_message
   | Oversized_message

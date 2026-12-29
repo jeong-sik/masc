@@ -2,7 +2,7 @@ module A = External_activity
 module Attention = Keeper_external_attention
 module Rich = External_activity_rich
 module By_keeper = Map.Make (String)
-module By_event = Map.Make (String)
+module By_id = Map.Make (String)
 
 (* About 160 Hangul syllables: the two lines a timeline row has for it. The
    whole message is in the Keeper's conversation. *)
@@ -38,6 +38,7 @@ type row = {
   service : string;
   tenant : string option;
   room : string option;
+  reply : A.outcome option;
 }
 
 let chat_row = function
@@ -47,7 +48,10 @@ let chat_row = function
         | Some _ | None -> None in
       (match text "id", text "keeper", text "service" with
        | Some id, Some keeper, Some ("discord" | "slack" as service) ->
-           Some { id; keeper; service; tenant = text "tenant_id"; room = text "label" }
+           let reply = match text "kind" with
+             | Some "reply" -> Option.bind (text "state") A.outcome_of_status
+             | Some _ | None -> None in
+           Some { id; keeper; service; tenant = text "tenant_id"; room = text "label"; reply }
        | _ -> None)
   | _ -> None
 
@@ -70,7 +74,28 @@ let present mode raw =
   let shown = Rich.display_text raw in
   match mode with Feed -> preview shown | Full_text -> shown, false
 
-let message ~mode ~redact ~media row items =
+(* The page has already been restricted to its reader. Reuse its exact
+   operation references, grouped per Keeper, without another store read.
+   A later message in the thread does not by itself answer this one. *)
+let bot_thread_replies outgoing =
+  let replies = lazy (List.fold_left (fun index (row, address) ->
+    match address, row.reply with
+    | Answer { operation_id; _ }, Some outcome when String.equal row.service "slack" ->
+      By_id.update operation_id (fun prior ->
+        Some ((row.tenant, row.room, outcome) :: Option.value ~default:[] prior)) index
+    | Answer _, _ | Sent_row _, _ -> index) By_id.empty outgoing)
+  in
+  fun row item ->
+    match Slack_message_admission.bot_thread_operation item with
+    | None -> []
+    | Some operation ->
+      let matches = Option.value ~default:[] (By_id.find_opt operation (Lazy.force replies)) in
+      let states = List.filter_map (fun (tenant, room, outcome) ->
+        if tenant = row.tenant && room = row.room then Some (`String (A.status outcome)) else None)
+          matches in
+      ["bot_thread_replies", `List states]
+
+let message ~mode ~redact ~media ~bot_replies row items =
   match List.filter (same_place row) items with
   | [] -> if items = [] then Missing else Withheld
   | _ :: _ :: _ -> Withheld
@@ -91,7 +116,7 @@ let message ~mode ~redact ~media row items =
           item.conversation.surface in
     let rich = match mode with
       | Full_text -> context
-      | Feed -> context @ Rich.document ~content None @ media item in
+      | Feed -> context @ Rich.document ~content None @ media item @ bot_replies row item in
     Shown { author = Option.map redact item.actor.display_name; author_id = item.actor.actor_id;
             text; truncated; attachments; writer = Sender; rich }
 
@@ -225,13 +250,13 @@ let inbound_of_keeper ~base_path keeper wanted =
       []
   | Ok events ->
       let selected = List.fold_left (fun index (_, id) ->
-        By_event.add id [] index) By_event.empty wanted in
+        By_id.add id [] index) By_id.empty wanted in
       let items = List.fold_left (fun index (Attention.Recorded item) ->
-        match By_event.find_opt item.event_id index with
+        match By_id.find_opt item.event_id index with
         | None -> index
-        | Some prior -> By_event.add item.event_id (item :: prior) index) selected events
-        |> By_event.map List.rev in
-      List.map (fun (row, event_id) -> row, By_event.find event_id items) wanted
+        | Some prior -> By_id.add item.event_id (item :: prior) index) selected events
+        |> By_id.map List.rev in
+      List.map (fun (row, event_id) -> row, By_id.find event_id items) wanted
 
 (* Select the whole page in one scan per Keeper, including incoming files.
    An attention entry is still readable if the conversation has been removed.
@@ -268,8 +293,9 @@ let per_keeper ~mode ~base_path keeper incoming outgoing_rows =
            (Keeper_chat_store_redaction.redact_message redaction canonical)
        | [] | _ :: _ :: _ -> [])
     | (None | Some []), _ | Some (_ :: _), None -> [] in
+  let bot_replies = bot_thread_replies outgoing_rows in
   let incoming = List.map (fun (row, items) ->
-    row.id, message ~mode ~redact ~media row items) records in
+    row.id, message ~mode ~redact ~media ~bot_replies row items) records in
   match history with
   | None -> incoming
   | Some conversation ->
@@ -280,8 +306,9 @@ let group key row groups =
   By_keeper.update row.keeper (fun known -> Some ((row, key) :: Option.value known ~default:[])) groups
 
 let messages ~mode ~base_path rows sources =
+  let sources = By_id.of_list sources in
   let inbound, outbound = List.fold_left (fun (inbound, outbound) row ->
-    match List.assoc_opt row.id sources with
+    match By_id.find_opt row.id sources with
     | Some (A.Attention { event_id }) -> group event_id row inbound, outbound
     | Some (A.Operation_reply { operation_id; turn_ref }) ->
         inbound, group (Answer { operation_id; turn_ref }) row outbound
@@ -311,9 +338,9 @@ let enrich ~mode ~base_path page =
                 Log.Keeper.warn "activity messages left out: chat sources unavailable"; page
             | Ok [] -> page
             | Ok sources ->
-                let found = messages ~mode ~base_path rows sources in
+                let found = By_id.of_list (messages ~mode ~base_path rows sources) in
                 let enrich entry =
-                  match entry, Option.bind (chat_row entry) (fun row -> List.assoc_opt row.id found) with
+                  match entry, Option.bind (chat_row entry) (fun row -> By_id.find_opt row.id found) with
                   | `Assoc values, Some message -> `Assoc (("message", to_json message) :: values)
                   | _ -> entry in
                 `Assoc (List.map (function

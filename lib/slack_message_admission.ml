@@ -45,6 +45,32 @@ let fields metadata =
   | [] | _ :: _ :: _ -> invalid
 ;;
 
+let bot_thread_key ~team_id ~channel_id ~thread_ts ~ts =
+  Printf.sprintf "slack:bot-mention:%s:%s:%s"
+    team_id channel_id (Option.value thread_ts ~default:ts)
+;;
+
+let bot_thread_operation (item : Keeper_external_attention.item) =
+  let open Option.Syntax in
+  let* group = Keeper_external_attention.reserved_group item in
+  let* message = item.external_message in
+  match item.conversation.surface with
+  | Surface_ref.Slack { team_id = Some team_id; channel_id; thread_ts; _ } ->
+    let ts = message.message_id in
+    if not (String.equal group (bot_thread_key ~team_id ~channel_id ~thread_ts ~ts))
+       || route item <> Ok Triggered_route
+    then None
+    else
+      let* admission, registration = Result.to_option (fields item.metadata) in
+      if Option.is_some registration
+         && List.assoc_opt "is_app_mention" admission = Some (`Bool true)
+         && List.assoc_opt "app_team_id" admission = Some (`String team_id)
+      then Some (Keeper_fork_dialogue.slack_operation ~team:team_id ~channel:channel_id ~message:ts)
+      else None
+  | Surface_ref.Slack { team_id = None; _ }
+  | Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> None
+;;
+
 let writer (item : Keeper_external_attention.item) =
   match item.conversation.surface, item.external_message with
   | Surface_ref.Slack _, Some _ ->

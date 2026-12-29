@@ -4,8 +4,7 @@ type t = {
   occurrence : (string * Yojson.Safe.t) list;
 }
 
-let count_table =
-  "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='webhook_arrivals'"
+let table = "webhook_arrivals"
 
 let ddl = {|
   CREATE TABLE IF NOT EXISTS webhook_arrivals (

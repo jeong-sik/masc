@@ -520,8 +520,8 @@ let bot_handoff () =
   check int "no refused bot stored" 0 (fst (rig.kept ()));
   check string "directly mentioned on the selected cable" "durable" (submit first);
   check string "the first event can recover" "durable" (submit first);
-  check string "no ping-pong" "bot_echo" (submit (bot_mention ~thread:root "1710000000.000712"));
-  check string "one handoff even between bots" "bot_echo"
+  check string "no ping-pong" "bot_thread_reserved" (submit (bot_mention ~thread:root "1710000000.000712"));
+  check string "one handoff even between bots" "bot_thread_reserved"
     (submit (bot_mention ~user:"U0SECOND" ~thread:root "1710000000.000713"));
   rig.drain ();
   check int "one durable message" 1 (fst (rig.kept ()));
@@ -538,7 +538,7 @@ let bot_handoff () =
   check bool "no approval" false (may Slack_sender_access.may_post_approval);
   check bool "no fork" false (List.exists Fun.id (offered_to_a_fork rig));
   check string "new thread" "durable" (submit (bot_mention "1710000000.000714"));
-  check string "the root also reserves its thread" "bot_echo"
+  check string "the root also reserves its thread" "bot_thread_reserved"
     (submit (bot_mention ~thread:"1710000000.000714" "1710000000.000715"));
   let competing = "1710000000.000730" in
   let left, right =
@@ -546,7 +546,7 @@ let bot_handoff () =
       (fun () -> submit (bot_mention ~thread:competing "1710000000.000731"))
       (fun () -> submit (bot_mention ~thread:competing ~user:"U0SECOND" "1710000000.000732"))
   in
-  check (list string) "competing handoffs have one winner" [ "bot_echo"; "durable" ]
+  check (list string) "competing handoffs have one winner" [ "bot_thread_reserved"; "durable" ]
     (List.sort String.compare [left; right]);
   rig.drain ();
   check int "only the three distinct threads were recorded" 3 (fst (rig.kept ()));
@@ -556,6 +556,87 @@ let bot_handoff () =
   mention_patch rig ~enabled:true ~selection:"writer:guest";
   check bool "removed before the turn" true
     (List.for_all (String.equal "refused") (judged_at_turn_start rig))
+;;
+
+let a_held_answer_does_not_reopen_the_bot_thread () =
+  Rig.with_rig @@ fun rig ->
+  let module A = External_activity in
+  let module J = Yojson.Safe.Util in
+  (* Attention belongs to the gateway workspace. The fixture separately
+     owns the account zone and stores its patches there. *)
+  let base_path = Env_config_core.base_path () and keeper_name = Rig.keeper in
+  let root = "1710000000.000760" in
+  let ask thread ts = Rig.receipt_label (rig.with_bot (bot_mention ~thread ts)) in
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT";
+  check string "bot was received" "durable" (ask root "1710000000.000761");
+  rig.drain ();
+  let first : Rig.asked = List.hd !(rig.asked) in
+  let item =
+    match Keeper_external_attention.load_events ~base_path ~keeper_name with
+    | [Recorded item] -> item
+    | [] | _ :: _ :: _ -> fail "expected the one original"
+  in
+  check (option string) "actual operation, independent of author name" (Some first.operation_id)
+    (Slack_message_admission.bot_thread_operation item);
+  let other_surface = Surface_ref.Slack
+      {team_id = Some Rig.team; channel_id = Rig.channel; channel_name = None; thread_ts = None} in
+  check (option string) "a different thread is not evidence" None
+    (Slack_message_admission.bot_thread_operation
+       {item with conversation = {item.conversation with surface = other_surface}});
+  let owner = A.Keeper { name = keeper_name; principal = "thread-reader" } in
+  let room = External_activity_capture.room item.conversation.surface in
+  let put ?(as_owner = owner) ?(team = Rig.team) ~key ~at ~source interaction =
+    A.observe ~base_path ~owner:as_owner ~key ~at ~source
+      (A.Chat { channel = Slack { team_id = Some team }; room; interaction })
+  in
+  let results () =
+    let page = Result.get_ok (A.page ~base_path ~readers:[owner] ~before:None)
+      |> External_activity_message.enrich_page ~base_path in
+    let incoming = J.(member "entries" page |> to_list
+      |> List.find (fun row -> member "kind" row = `String "message")) in
+    J.(member "message" incoming |> member "bot_thread_replies" |> to_list |> List.map to_string)
+  in
+  put ~key:"received" ~at:1. ~source:(Attention {event_id = item.event_id}) Message;
+  check (list string) "reception alone says nothing about delivery" [] (results ());
+  let source operation_id = A.Operation_reply {operation_id; turn_ref = "turn"} in
+  let answer = source first.operation_id in
+  put ~key:"different-operation" ~at:2. ~source:(source "another") (Reply Confirmed);
+  put ~team:Rig.host_team ~key:"different-workspace" ~at:3. ~source:answer (Reply Confirmed);
+  put ~as_owner:(Keeper {name=keeper_name; principal="someone-else"})
+    ~key:"not-visible" ~at:4. ~source:answer (Reply Confirmed);
+  check (list string) "only this operation, workspace and visible page count" [] (results ());
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT,U0NEW";
+  check bool "the old answer is held" false
+    (Slack_sender_access.may_post_guest_reply (Runtime_account_access.keeper_access_environment ())
+       ~keeper:keeper_name ~app_workspace:(Some Rig.team) first.delivery.continuation_channel);
+  put ~key:"answer" ~at:5. ~source:answer (Reply Not_sent);
+  check (list string) "only recorded failure appears" ["not_sent"] (results ());
+  let ack = ref None in
+  let again = Slack_socket_client.For_testing.deliver ~admit:rig.with_bot
+      ~send_ack:(fun id -> ack := Some id)
+      { envelope_id = Some "next"; event = bot_mention ~thread:root "1710000000.000762" } in
+  check string "same thread stays reserved" "bot_thread_reserved" (Rig.receipt_label again);
+  check (option string) "no retry requested" (Some "next") !ack;
+  check string "another delivery of the blocked mention" "bot_thread_reserved"
+    (ask root "1710000000.000762");
+  let receipts owner =
+    let page = Result.get_ok (A.page ~base_path ~readers:[owner] ~before:None)
+      |> External_activity_message.enrich_page ~base_path in
+    J.(member "entries" page |> to_list |> List.filter_map (fun entry ->
+      match member "bot_thread_reserved" entry with
+      | `Null -> None
+      | ts ->
+        check bool "no message source" true (member "message" entry = `Null);
+        check bool "no uploads" true (member "uploads" entry = `Null);
+        Some (to_string ts)))
+  in
+  check (list string) "a single notice for the skipped mention" ["1710000000.000762"]
+    (receipts (Option.get (A.keeper keeper_name)));
+  check (list string) "the notification is private" [] (receipts owner);
+  check string "a new thread is available" "durable" (ask "1710000000.000770" "1710000000.000771");
+  rig.drain ();
+  check (list string) "no second bot turn in the original thread" ["refused"; "guest"]
+    (judged_at_turn_start rig)
 ;;
 
 let channels_are_not_group_messages () =
@@ -668,6 +749,7 @@ let cases =
   ; test_case "older TOML reader keeps the list and reply" `Quick older_reader_keeps_the_list_and_reply
   ; test_case "fresh admission after an unversioned save" `Quick registration_after_an_unversioned_save
   ; test_case "one lifetime per effective mention selection" `Quick a_mention_grant_has_one_lifetime
+  ; test_case "a held answer keeps its thread reservation" `Quick a_held_answer_does_not_reopen_the_bot_thread
   ; test_case "a G id needs Slack channel facts" `Quick channels_are_not_group_messages
   ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations
   ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join

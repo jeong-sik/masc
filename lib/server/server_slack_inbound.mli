@@ -19,6 +19,11 @@ val mark_receipt :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> base_dir:string -> accepted_inbound ->
   unit
 
+type recording =
+  | Original of Masc.Keeper_external_attention.item
+  | Recording_failed of string
+  | Ignored of Slack_gateway_state.ignored_reason
+
 val record_event :
   app:Server_slack_gateway_app.gateway_app -> writer:Server_slack_keeper_queue_entry.writer ->
   registration:string option ->
@@ -27,7 +32,7 @@ val record_event :
      Server_slack_names.reading) ->
   context_cache:Slack_context_cache.t -> clock:_ Eio.Time.clock -> base_dir:string ->
   Slack_gateway_state.slack_event ->
-  (Masc.Keeper_external_attention.item, string) result option
+  recording
 
 val operation_receipt :
   keeper_name:string -> operation_id:string ->

@@ -41,6 +41,7 @@ export function isTenantChannel(service: unknown) {
 /** The status a row shows. A kept arrival was received, and its connection's
  * condition did not hold, so no cable rang. */
 export function receiptLabel(receipt: Receipt): string {
+  if (receipt.kind === 'message' && receipt.reservedBotTs) return '추가 봇 요청 생략'
   return receipt.kind === 'webhook_in' && receipt.kept ? '넘기지 않음' : receiptStatus[receipt.state]
 }
 
@@ -79,6 +80,9 @@ export type ChatWriter = 'sender' | 'keeper' | 'operator'
 export type ChatMessage =
   | ReceiptDocument & { readonly status: 'shown'; readonly author: string | null; readonly authorId: string | null
       readonly text: string; readonly truncated: boolean; readonly writer: ChatWriter
+      /** Only a Slack app mention that reserved the thread. Empty means that
+       *  this page contains no linked answer, not that a send failed. */
+      readonly botThreadReplies?: readonly DeliveryState[]
       readonly files?: readonly ChatFile[] }
   | { readonly status: 'missing' | 'withheld' }
 
@@ -102,7 +106,8 @@ export type Receipt = Common & (
     )
   | { readonly service: Channel; readonly keeper: string; readonly http: null; readonly tenantId: string | null
       readonly message?: ChatMessage }
-    & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' } & UploadEvidence))
+    & ((Inbound & { kind: 'message' | 'ambient'; readonly reservedBotTs?: string })
+      | (Outbound & { kind: 'post' | 'reply' } & UploadEvidence))
 )
 
 // A confirmed answer can have an unconfirmed or missing file. Keep the
@@ -279,7 +284,11 @@ function displayText(raw: string, service: Channel, presentation: Presentation) 
   return line.replaceAll(invisible, '') ? line : ''
 }
 
-function decodeMessage(raw: unknown, service: Channel, presentation: Presentation): ChatMessage {
+function isDeliveryState(state: unknown): state is DeliveryState {
+  return state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed'
+}
+
+function decodeMessage(raw: unknown, service: Channel, kind: unknown, presentation: Presentation): ChatMessage {
   if (!isRecord(raw)) return invalid()
   if (raw.status === 'missing' || raw.status === 'withheld') return { status: raw.status }
   if (raw.status !== 'shown' || typeof raw.text !== 'string' || typeof raw.truncated !== 'boolean') return invalid()
@@ -288,8 +297,11 @@ function decodeMessage(raw: unknown, service: Channel, presentation: Presentatio
   const name = sender(raw.author)
   const authorId = sender(raw.author_id)
   const text = displayText(raw.text, service, presentation)
+  const replies = raw.bot_thread_replies
+  const botThread = service === 'slack' && kind === 'message' && writer === 'sender' && presentation === 'feed'
+    && Array.isArray(replies) && replies.every(isDeliveryState) ? { botThreadReplies: replies } : {}
   return { status: 'shown', author: name ?? authorId, authorId, text, truncated: raw.truncated, writer,
-    ...decodeFiles(raw.attachments), ...decodeReceiptDocument(raw, isActivityId) }
+    ...botThread, ...decodeFiles(raw.attachments), ...decodeReceiptDocument(raw, isActivityId) }
 }
 
 function decodeReceipt(value: unknown, presentation: Presentation): Receipt {
@@ -300,6 +312,9 @@ function decodeReceipt(value: unknown, presentation: Presentation): Receipt {
   if (hasUploads && kind !== 'reply' && kind !== 'post') return invalid()
   if (value.delivery !== undefined && (service !== 'webhook' || kind !== 'webhook_in')) return invalid()
   if (value.kept !== undefined && (value.kept !== true || kind !== 'webhook_in')) return invalid()
+  const reserved = value.bot_thread_reserved
+  if (reserved !== undefined && (kind !== 'message' || service !== 'slack' || value.message !== undefined
+    || typeof reserved !== 'string' || !/^(?:0|[1-9][0-9]{0,12})\.[0-9]{6}$/.test(reserved))) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
   if (value.tenant_id != null && !isTenantChannel(service)) return invalid()
@@ -335,9 +350,11 @@ function decodeReceipt(value: unknown, presentation: Presentation): Receipt {
   if (!isChannel(service)) return invalid()
   if (keeper === null || installation !== null || http !== null) return invalid()
   const chat = { ...base, keeper, service, http, tenantId,
-    ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service, presentation) }) }
-  if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...chat, kind, state }
-  if ((kind === 'post' || kind === 'reply') && (state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed')) {
+    ...(value.message === undefined ? {} : { message: decodeMessage(value.message, service, kind, presentation) }) }
+  if ((kind === 'message' || kind === 'ambient') && state === 'received') {
+    return { ...chat, kind, state, ...(typeof reserved === 'string' ? { reservedBotTs: reserved } : {}) }
+  }
+  if ((kind === 'post' || kind === 'reply') && isDeliveryState(state)) {
     if (!hasUploads) return { ...chat, kind, state }
     if (service !== 'slack' && service !== 'discord') return invalid()
     if (value.uploads_unreadable !== undefined) {

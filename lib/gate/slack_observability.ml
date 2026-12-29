@@ -12,6 +12,7 @@ type gateway_event =
   | Hello
   | Message_create
   | App_mention
+  | Bot_thread_reserved
   | Reaction_added
   | Agent_session_stopped
   | Agent_session_title_changed
@@ -25,6 +26,7 @@ let gateway_event_label = function
   | Hello -> "hello"
   | Message_create -> "message_create"
   | App_mention -> "app_mention"
+  | Bot_thread_reserved -> "bot_thread_reserved"
   | Reaction_added -> "reaction_added"
   | Agent_session_stopped -> "agent_session_stopped"
   | Agent_session_title_changed -> "agent_session_title_changed"

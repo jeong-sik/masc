@@ -11,7 +11,7 @@ import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
 import { clock, outcomes } from './connector-timeline-labels'
 import type { DecisionControls } from './connector-decision-read'
-import { ACTIVITY_DETAIL_LABELS, receiptDelivery, type ChatFile, type ChatMessage } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, receiptDelivery, receiptStatus, type ChatFile, type ChatMessage } from './external-activity'
 import { formatBytes } from '../knowledge/types'
 import { rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
@@ -98,6 +98,10 @@ function FileChip({ file }: { file: ChatFile }) {
   </li>`
 }
 
+function BotThreadHelp() {
+  return html`<p>반복 대화를 막기 위해 이 스레드에서는 추가 봇 요청을 받지 않습니다. 사람이 직접 멘션하거나 봇이 새 스레드에서 요청할 수 있습니다.</p>`
+}
+
 // What the sender said, or why the row cannot show it. The whole message is in
 // the Keeper's conversation, which the row already opens. An outgoing row's
 // sender is its Keeper. A post and an inbound message list their files.
@@ -120,7 +124,19 @@ export function MessageLine({ message, sender, compact, open, toggle, showAuthor
   // Two files with the same name, type and length can have different bytes.
   const files = message.files ?? []
   const rest = files.length - shownFiles
+  const replies = message.botThreadReplies
   return html`
+    ${replies && html`
+      <details className="ct-bot-request">
+        <summary>스레드 첫 봇 요청 접수 · ${replies.length > 1 ? `연결된 답장 기록 ${replies.length}건`
+          : replies[0] === undefined ? '답장 발송 여부 미확인' : receiptStatus[replies[0]]}</summary>
+        ${replies.length > 1 && html`<p>${Array.from(new Set(replies),
+          state => `${receiptStatus[state]} ${replies.filter(value => value === state).length}건`).join(' · ')}</p>`}
+        <p>${replies.length === 0
+          ? '이번에 조회한 페이지에 이 요청의 답장 기록이 없습니다. 다시 요청하기 전에 발신 기록을 확인하세요.'
+          : '이 요청에 연결된 답장의 전송 결과입니다. 파일별 결과는 발신 기록에서 확인하세요.'}</p>
+        <${BotThreadHelp} />
+      </details>`}
     ${rich ? html`<${MessageBody} message=${message} author=${author} compact=${compact} open=${open} toggle=${toggle} />`
       : message.text ? html`
       <${Clamped} as="p" className="ct-message">
@@ -279,8 +295,14 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         </div>
       </div>
       ${receipt && receipt.service !== 'webhook' && html`
-        <${MessageLine} message=${receipt.message} sender=${row.flow === 'out' ? keeperLabel : null}
-          compact=${compact} open=${open} toggle=${() => toggle(row.id)} />
+        ${receipt.kind === 'message' && receipt.reservedBotTs ? html`
+          <details className="ct-bot-request">
+            <summary>이 스레드는 이미 봇 요청을 받았습니다 · Slack 시각 <bdi>${receipt.reservedBotTs}</bdi></summary>
+            <p>추가 멘션을 수신하고 새 작업은 시작하지 않았습니다. 원문과 첨부는 저장하지 않습니다.</p>
+            <${BotThreadHelp} />
+          </details>` : html`
+          <${MessageLine} message=${receipt.message} sender=${row.flow === 'out' ? keeperLabel : null}
+            compact=${compact} open=${open} toggle=${() => toggle(row.id)} />`}
         ${(receipt.kind === 'reply' || receipt.kind === 'post') && receipt.uploads
           && html`<${UploadDetails} report=${receipt.uploads} service=${receipt.service} />`}
         <${MessageSource} receipt=${receipt} personal=${personal === true} />`}

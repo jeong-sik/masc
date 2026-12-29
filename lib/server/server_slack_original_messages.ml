@@ -108,9 +108,9 @@ let attention_attachments files =
 
 (* Writes [item] once and gives back the row the log holds for its event:
    the first one, also when Slack sends the event again. *)
-let record_original_attention ?once ?authored_text ~activity_text ~base_dir ~channel_id
+let record_original_attention ?once ?reserved_notice ?authored_text ~activity_text ~base_dir ~channel_id
     (item : Keeper_external_attention.item) =
-  match Keeper_external_attention.record_original ?once ?authored_text
+  match Keeper_external_attention.record_original ?once ?reserved_notice ?authored_text
           ~activity_text ~base_path:base_dir item with
   | Ok (`Recorded original | `Duplicate original) -> Ok original
   | Error detail as failed ->
@@ -230,11 +230,15 @@ let record_external_attention ~bot_mention ~(app : Server_slack_gateway_app.gate
      share one handoff, even across retries, restarts or list edits. *)
   let once =
     if bot_mention then
-      Some (Printf.sprintf "slack:bot-mention:%s:%s:%s"
-              app.team_id channel_id (Option.value thread_ts ~default:ts))
+      Some (Slack_message_admission.bot_thread_key ~team_id:app.team_id ~channel_id ~thread_ts ~ts)
     else None
   in
-  record_original_attention ?once ~authored_text ~activity_text:written_text ~base_dir ~channel_id item
+  let reserved_notice =
+    Option.bind once (fun _ ->
+      Result.to_option (Slack_ts.of_string ts)
+      |> Option.map (fun message_ts -> External_activity.Bot_thread_reserved message_ts))
+  in
+  record_original_attention ?once ?reserved_notice ~authored_text ~activity_text:written_text ~base_dir ~channel_id item
 
 let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts =
   let event_id = Keeper_external_attention.event_id_of_dedupe_key (slack_attention_key ~channel_id ~ts) in

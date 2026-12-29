@@ -205,6 +205,7 @@ type input =
 
 type ignored_reason =
   | Bot_echo
+  | Bot_thread_reserved
   | Observational_event
   | Empty_message
   | Oversized_message

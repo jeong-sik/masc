@@ -19,6 +19,7 @@ type gateway_event =
   | Hello
   | Message_create
   | App_mention
+  | Bot_thread_reserved
   | Reaction_added
   | Agent_session_stopped
   | Agent_session_title_changed

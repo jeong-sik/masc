@@ -9,7 +9,7 @@
  */
 
 import { holdUnsaved } from '../core/unsaved'
-import type { PatchbayOutsideTextRule, PatchbayPatch } from './patchbay-model'
+import type { PatchbayJudge, PatchbayOutsideTextRule, PatchbayPatch } from './patchbay-model'
 
 /** A rule that the operator is still filling in. Only "Add to patch" may
  *  put it into the document sent to the server. */
@@ -18,12 +18,24 @@ export interface NewApprovalRule {
   readonly rule: PatchbayOutsideTextRule
 }
 
+/** Keep the target with the unfinished instructions. A catalogue entry
+ *  adds a judge alone, a wiring entry also creates a scoped cable. */
+export interface NewPatchJudge {
+  readonly initialId: string
+  readonly judge: PatchbayJudge
+  readonly wiring: { readonly keeper: string; readonly effect: string } | null
+}
+
 export interface UnsavedPatch {
   readonly patch: PatchbayPatch
   /** True when no saved patch has this id yet. */
   readonly isNew: boolean
   /** Keep the patch's own edit state so cancelling a form alone leaves it clean. */
-  readonly pending?: { readonly rule: NewApprovalRule; readonly patchEdited: boolean }
+  readonly pending?: {
+    readonly rule?: NewApprovalRule
+    readonly judge?: NewPatchJudge
+    readonly patchEdited: boolean
+  }
 }
 
 let kept: UnsavedPatch | undefined

@@ -69,7 +69,7 @@ import {
   useOpenKeeperCard,
   type KeeperCards,
 } from './patchbay-keeper-cards'
-import { Judges } from './patchbay-judges'
+import { Judges, useJudgeEntry } from './patchbay-judges'
 import { ToolWiring } from './patchbay-tool-wiring'
 import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
@@ -231,6 +231,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const ruleEntry = useApprovalEntry(
     documentKey, restored?.patch.id === draftId ? restored?.pending?.rule : undefined,
   )
+  const judgeEntry = useJudgeEntry(documentKey, restored?.patch.id === draftId ? restored?.pending?.judge : undefined)
   const utilities = draft?.utilities ?? NO_UTILITIES
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
@@ -296,7 +297,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const viewOnly = target?.block != null
   const shown = useRackMode({
     shownKey: documentKey,
-    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
+    patch: {
+      isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length,
+      unsaved: dirty || ruleEntry.pending !== undefined || judgeEntry.pending !== undefined,
+    },
     viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
   })
   const viewing = shown.mode === 'view'
@@ -306,9 +310,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const owned = rights.access?.owner != null
   const editsRules = isAdmin && !rights.readOnly && !owned && !inWalkthrough && snapshot?.outsideTextPolicy != null
   const canEditRules = editsRules && !viewing
+  const hasPendingRule = canEditRules && ruleEntry.pending !== undefined
   const forms = useRackForms({
-    isAdmin, draft, closePopover: menu.close,
-    hasPendingRule: canEditRules && ruleEntry.pending !== undefined,
+    isAdmin, draft, closePopover: menu.close, hasPendingRule,
+    pendingJudge: judgeEntry.pending ? judgeEntry.focus : undefined,
   })
   const view = useShelfView()
   // Picks from the wizard can arrive after a write. Read the current trace
@@ -359,9 +364,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const presetSheet = usePresetSheetState(saving)
   const exits = useRackExits({ desk, sandbox, focus, forms, view, writes, resetPresetSheet: presetSheet.reset })
   const { pendingMove, dropMove, exitPreset, exitWalkthrough } = exits
-  const leavePreset = () => { if (!forms.keepRule()) exitPreset() }
+  const leavePreset = () => { if (!forms.keepEntry()) exitPreset() }
   const latest: LatestRack = {
-    draft, pendingMove, hasFormInput: forms.hasInput, hasPendingRule: forms.hasPendingRule, patches,
+    draft, pendingMove, hasFormInput: forms.hasInput, hasPendingEntry: forms.hasPendingEntry, patches,
   }
   const latestRef = useRef(latest)
   latestRef.current = latest
@@ -375,6 +380,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     askedPatchIdRef,
     editsOnRack,
     holdsInput: forms.hasInput,
+    holdsJudge: judgeEntry.pending !== undefined,
     takenPatchIds,
     closePresetSheet: presetSheet.reset,
     putAwayBars: exits.putAwayBars,
@@ -403,6 +409,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   useKeptEdits({
     practice, desk, inSandbox: sandbox.chosen, restored, pendingRule: ruleEntry.pending,
+    pendingJudge: judgeEntry.pending,
     snapshot, requestedPatchId: props.requestedPatchId,
   })
   const walkFormOpen = draft !== null && forms.walkFor === draft.id
@@ -718,7 +725,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder, a pending delete. */
   const switchMode = (next: RackMode) => {
     if (next === 'view') {
-      if (forms.keepRule()) return
+      if (forms.keepEntry()) return
       setGuideAt(null)
       dropCable()
       menu.close()
@@ -751,7 +758,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     showRackView('shelf')
   }
   const openGuide = () => {
-    if (forms.keepBeforeMove({ keepsRule: true })) return
+    if (forms.keepBeforeMove({ keepsEntries: true })) return
     menu.close()
     selectCable(null)
     setTraceAt(null)
@@ -1083,6 +1090,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const session = authSession.value
   const canPlan = onLivePatch && canWrite && snapshot !== null && (draft === null || !rights.readOnly)
   const paused = saving || forms.hasInput || pendingMove !== null || (loading && draft === null)
+  const canEditJudges = isAdmin && !rights.shapeLocked && !owned
+  const toolPolicy = onLivePatch && editsRules && snapshot?.outsideTextPolicy?.readable
+    && snapshot.outsideTextPolicy.effects.length > 0 && shelf.directKeepers.length > 0
+    ? snapshot.outsideTextPolicy : null
+  const wiringPause = loading ? '패치 목록을 읽고 있습니다.'
+    : loadError !== null ? '패치 목록을 읽지 못했습니다. 새로고침해 주세요.'
+    : saving ? '저장을 마친 뒤 연결할 수 있습니다.'
+    : pendingMove !== null ? '먼저 패치 이동 여부를 선택하세요.'
+    : hasPendingRule ? '입력 중인 승인 규칙을 패치에 추가하거나 취소하세요.'
+    : forms.naming ? '이름 입력을 마치거나 취소하세요.'
+    : walkFormOpen ? '열려 있는 walk를 만들거나 취소하세요.'
+    : armedOutJack !== null ? '먼저 들고 있는 케이블을 연결하거나 내려놓으세요.'
+    : null
   const replaceDraft = (next: PatchbayPatch, cause: 'plan' | 'restore') => {
     if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canPlan) return
     menu.close()
@@ -1195,7 +1215,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               }
             : null}
           saving=${saving}
-          onRevert=${editsOnRack ? () => { if (!forms.keepRule()) exits.ask({ kind: 'revert' }) } : null}
+          onRevert=${editsOnRack ? () => { if (!forms.keepEntry()) exits.ask({ kind: 'revert' }) } : null}
           save=${viewing ? null : save}
           confirmsDelete=${desk.confirmsDelete}
           deleteWarning=${guestsLostWarning(wiring.savedPatch)}
@@ -1240,7 +1260,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     evidence: cableDelivery(route.cable)?.kind === 'keeper' ? transport.passageEvidence : undefined,
   } : null
   const beginTrace = (cable: PatchbayCable | null) => {
-    if (forms.keepBeforeMove({ keepsRule: true })) return
+    if (forms.keepBeforeMove({ keepsEntries: true })) return
     closeGuide()
     if (rackView === 'diagram') showRackView('shelf')
     focusTracePicker.current = true
@@ -1326,7 +1346,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           ? {
               saving,
               applyRef: applyPresetRef,
-              onApply: canWrite && !viewing ? () => { if (!saving && !forms.keepRule()) presetSheet.open() } : null,
+              onApply: canWrite && !viewing ? () => { if (!saving && !forms.keepEntry()) presetSheet.open() } : null,
               onExit: leavePreset,
             }
           : null}
@@ -1536,7 +1556,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   <div className="pb-seg-group" role="group" aria-label="편집할 모듈">
                     <button type="button" className="pb-seg-item" data-testid="pb-connected-only" aria-pressed=${connected}
                       onClick=${() => {
-                        if (connected || forms.keepBeforeMove({ keepsRule: true })) return
+                        if (connected || forms.keepBeforeMove({ keepsEntries: true })) return
                         dropCable()
                         shown.showConnected(true)
                       }}>연결된 모듈만</button>
@@ -1720,17 +1740,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
               />
             `}
 
-            ${onLivePatch && draft && editsRules
-              && snapshot?.outsideTextPolicy?.readable && snapshot.outsideTextPolicy.effects.length > 0
-              && shelf.directKeepers.length > 0 && html`
+            ${judgeEntry.pending && (!canEditJudges || (judgeEntry.pending.wiring && !toolPolicy)) && html`
+              <div className="pb-approval pb-approval-row" role="status" data-testid="pb-judge-held">
+                <p>작성 중인 심판을 보관하고 있습니다. ${rights.unlisted && snapshot && !loading && loadError === null
+                  ? '원본 패치가 현재 목록에 없습니다. 다른 패치로 옮기려면 심판 작성을 취소하세요.'
+                  : '편집 권한과 작업 목록을 다시 확인하면 계속 쓸 수 있습니다.'}</p>
+                <button type="button" ref=${judgeEntry.opener} onClick=${judgeEntry.clear}>심판 작성 취소</button>
+              </div>
+            `}
+            ${draft && toolPolicy && html`
               <${ToolWiring}
                 key=${`tools:${documentKey}`}
+                entry=${judgeEntry}
                 patch=${draft}
                 peers=${peerEnabledPatches}
                 keepers=${shelf.directKeepers.map(k => k.name)}
                 preferred=${approvalPath?.sources.length === 1 ? approvalPath.sources[0]!.rule.keeper : undefined}
-                effects=${snapshot.outsideTextPolicy.effects}
-                paused=${paused || loading || loadError !== null || forms.naming || walkFormOpen || armedOutJack !== null}
+                effects=${toolPolicy.effects}
+                pause=${wiringPause}
                 startEditing=${viewing ? () => switchMode('edit') : undefined}
                 inspect=${inspectToolCable}
                 connect=${(keeper: string, effect: string, judge: string | PatchbayJudge) =>
@@ -1762,16 +1789,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
               />
             `}
 
-            ${!inWalkthrough && draft && ((draft.judges?.length ?? 0) > 0 || cables.some(judgesToolCalls)) && html`
+            ${!inWalkthrough && draft && ((draft.judges?.length ?? 0) > 0 || cables.some(judgesToolCalls)
+              || judgeEntry.value?.wiring === null) && html`
               <${Judges}
                 key=${`judges:${draft.id}`}
+                entry=${onLivePatch ? judgeEntry : undefined}
                 judges=${draft.judges ?? []}
                 wiring=${{
                   cables: visibleCables,
                   state: dirty || preset !== null ? 'draft' : draft.enabled ? 'enabled' : 'off',
                   inspect: showCableInspector,
                 }}
-                editable=${isAdmin && !rights.shapeLocked && !owned}
+                editable=${canEditJudges}
                 onChange=${(judges: readonly PatchbayJudge[]) =>
                   edit((prev) => ({
                     ...prev, judges,

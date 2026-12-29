@@ -572,7 +572,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   // cable intact and leave the new code review in the local draft.
   const wiring = page.getByTestId('pb-tool-wiring')
   const activate = button => phone ? button.tap() : button.press('Enter')
-  await activate(wiring.getByRole('button', { name: '패치 전용 심판 연결' }))
+  const openWiring = wiring.getByRole('button', { name: '패치 전용 심판 연결' })
+  await activate(openWiring)
   const effect = wiring.getByRole('combobox', { name: '검토할 작업' })
   assert.equal(await wiring.getByRole('combobox', { name: 'Keeper', exact: true }).inputValue(), keeper)
   await effect.selectOption('posts_elsewhere')
@@ -581,7 +582,16 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await activate(wiring.getByRole('button', { name: '새 심판 만들기' }))
   await wiring.getByTestId('pb-judge-id').and(page.locator(':focus')).waitFor()
   await wiring.getByTestId('pb-judge-id').fill('code-check')
-  await wiring.getByTestId('pb-judge-instructions').fill('실행할 명령과 변경할 파일이 요청 범위에 있는지 확인합니다.')
+  const instructions = wiring.getByTestId('pb-judge-instructions')
+  const typed = '실행할 명령과 변경할 파일이 요청 범위에 있는지 확인합니다.'
+  await instructions.fill(typed)
+  await instructions.press('Escape')
+  await openWiring.and(page.locator(':focus')).waitFor()
+  await instructions.waitFor({ state: 'hidden' })
+  await activate(openWiring)
+  assert.equal(await instructions.inputValue(), typed)
+  assert.equal(await effect.inputValue(), 'runs_code')
+  await wiring.getByRole('note').waitFor()
   await reveal(wiring)
   assert.ok(await wiring.evaluate(region => [...region.querySelectorAll('button, select, input, textarea')].every(el => {
     const box = el.getBoundingClientRect()
@@ -599,5 +609,5 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await activate(local.getByRole('button', { name: /다른 대화에 게시/ }))
   assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), own.id)
   assert.ok(await inspector.getByRole('checkbox', { name: '다른 대화에 게시' }).isChecked())
-  console.info('Patchbay judge wiring', size, 'posting and code use separate draft cables')
+  console.info('Patchbay judge wiring', size, 'resumed instructions, posting and code use separate draft cables')
 }

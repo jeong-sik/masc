@@ -75,7 +75,7 @@ export function useCableConnection(input: CableConnectionInput) {
       blockedToastRef.current = pushShellToast(reason, 'info')
       return false
     }
-    if (forms.keepBeforeMove({ keepsRule: true })) return false
+    if (forms.keepBeforeMove({ keepsEntries: true })) return false
     input.closePopover()
     desk.dropDelete()
     focus.selectCable(null)

@@ -35,12 +35,12 @@ export interface RackForms {
   readonly naming: boolean
   /** A form holds input that has not reached the patch or its dirty flag. */
   readonly hasInput: boolean
-  /** A cable or rename can leave a new rule open on the same patch. */
-  readonly keepBeforeMove: (options?: { keepsRule: true }) => boolean
-  readonly hasPendingRule: boolean
+  /** A cable or rename can leave the approval forms open on the same patch. */
+  readonly keepBeforeMove: (options?: { keepsEntries: true }) => boolean
+  readonly hasPendingEntry: boolean
   readonly pendingRuleField: (field: HTMLSelectElement | null) => void
-  /** Returns to a rule that would otherwise be lost or left out of the save. */
-  readonly keepRule: () => boolean
+  /** Returns to an entry that would otherwise be lost or left out of the save. */
+  readonly keepEntry: () => boolean
   /** Closes the forms of the second bar. Typed text of a new patch or group is kept. */
   readonly putAway: () => void
 
@@ -76,6 +76,7 @@ export function useRackForms(input: {
   readonly isAdmin: boolean
   readonly draft: PatchbayPatch | null
   readonly hasPendingRule: boolean
+  readonly pendingJudge: (() => void) | undefined
   readonly closePopover: () => void
 }): RackForms {
   const { isAdmin, draft } = input
@@ -127,7 +128,14 @@ export function useRackForms(input: {
   const hasText = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
     || hasNewPatchInput(newPatch)
     || (newGroup !== null && hasGroupInput(newGroup))
-  const keepRule = () => {
+  const hasPendingEntry = hasPendingRule || input.pendingJudge !== undefined
+  const keepEntry = () => {
+    if (!hasPendingRule && input.pendingJudge) {
+      input.closePopover()
+      input.pendingJudge()
+      pushShellToast('입력 중인 심판을 초안에 추가하거나 작성을 취소해 주세요.', 'info')
+      return true
+    }
     if (!hasPendingRule) return false
     input.closePopover()
     const section = ruleField.current?.closest('details')
@@ -155,13 +163,13 @@ export function useRackForms(input: {
   return {
     inputRef,
     naming,
-    hasInput: hasText || hasPendingRule,
-    hasPendingRule,
+    hasInput: hasText || hasPendingEntry,
+    hasPendingEntry,
     pendingRuleField,
-    keepRule,
+    keepEntry,
     // Only the form's own submit or cancel decides what happens to typed input.
     keepBeforeMove: options => {
-      if (!hasText) return !options?.keepsRule && keepRule()
+      if (!hasText) return !options?.keepsEntries && keepEntry()
       input.closePopover()
       inputRef.current?.focus()
       const action = newPatch !== null ? '만들기' : newGroup !== null ? '그룹 저장' : '적용'

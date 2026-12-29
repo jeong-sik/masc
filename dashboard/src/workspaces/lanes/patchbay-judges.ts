@@ -14,6 +14,7 @@ import { modelsRead } from '../models/models-read'
 import { modelsHeld } from '../runtime/model-names'
 import { isBlank } from '../../lib/patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
+import type { NewPatchJudge } from '../../patchbay/patchbay-drafts'
 import './patchbay-approval-rules.css'
 import './patchbay-judges.css'
 import {
@@ -23,6 +24,7 @@ import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { ApprovalEdge, ApprovalNode, patchJudgeTemplate } from './patchbay-approval-nodes'
 
 export interface JudgesProps {
+  readonly entry?: JudgeEntry
   readonly judges: readonly PatchbayJudge[]
   readonly wiring?: {
     readonly cables: readonly PatchbayCable[]
@@ -88,22 +90,55 @@ function judgeInstructions(judge: PatchbayJudge, onChange: (judge: PatchbayJudge
     onChange=${(instructions: string) => onChange({ ...judge, instructions })} />`
 }
 
-export function NewJudge({ takenIds, onAdd, onCancel, submitLabel = '패치에 추가', disabled }: {
+/** Both entry points edit the same unfinished judge. Keep it outside the
+ *  patch so a save cannot implicitly accept a partial instruction. */
+export function useJudgeEntry(key: string, initial?: NewPatchJudge) {
+  const [state, setState] = useState(() => ({ key, value: initial }))
+  if (state.key !== key) setState({ key, value: undefined })
+  const value = state.key === key ? state.value : undefined
+  const field = useRef<HTMLInputElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  const pending = value && (value.judge.id !== value.initialId || value.judge.order !== null
+    || value.judge.instructions !== '') ? value : undefined
+  const focus = () => {
+    const target = field.current
+    const details = target?.closest('details')
+    if (details) details.open = true
+    if (target && !target.closest('[hidden]')) target.focus()
+    else opener.current?.focus()
+  }
+  return {
+    value, pending, field, opener, focus,
+    start: (taken: readonly string[], wiring: NewPatchJudge['wiring'] = null) => {
+      if (pending) return focus()
+      const id = nextUniqueSlug('judge', taken)
+      setState({ key, value: { initialId: id, judge: { id, order: null, instructions: '' }, wiring } })
+    },
+    update: (judge: PatchbayJudge) => { if (value) setState({ key, value: { ...value, judge } }) },
+    clear: () => setState({ key, value: undefined }),
+  }
+}
+
+export type JudgeEntry = ReturnType<typeof useJudgeEntry>
+
+export function NewJudge({ entry, takenIds, onAdd, onCancel, submitLabel = '패치에 추가', disabled }: {
+  readonly entry: JudgeEntry
   readonly takenIds: readonly string[]
   readonly onAdd: (judge: PatchbayJudge) => void
   readonly onCancel: () => void
   readonly submitLabel?: string
   readonly disabled?: boolean
 }) {
-  const [judge, setJudge] = useState<PatchbayJudge>(() =>
-    ({ id: nextUniqueSlug('judge', takenIds), order: null, instructions: '' }))
   const problemId = useId()
+  if (!entry.value) return null
+  const { judge } = entry.value
+  const setJudge = entry.update
   const problem = idProblem(judge.id, takenIds)
   return html`
     <div className="pb-approval-row" data-testid="pb-judge-new">
       <div className="pb-judge-new">
         <span>ID</span>
-        <input type="text" className="pb-judge-id mono" aria-label="심판 ID" data-testid="pb-judge-id" value=${judge.id}
+        <input type="text" className="pb-judge-id mono" aria-label="심판 ID" data-testid="pb-judge-id" value=${judge.id} ref=${entry.field}
           aria-invalid=${problem !== null} aria-describedby=${problem === null ? undefined : problemId}
           onInput=${(event: SyntheticEvent<HTMLInputElement>) => setJudge({ ...judge, id: event.currentTarget.value })} />
         <${OrderField} order=${judge.order} onChange=${(order: string | null) => setJudge({ ...judge, order })} />
@@ -119,12 +154,14 @@ export function NewJudge({ takenIds, onAdd, onCancel, submitLabel = '패치에 �
   `
 }
 
-export function Judges({ judges, wiring, editable, onChange }: JudgesProps) {
-  const [adding, setAdding] = useState(false)
+export function Judges({ judges, wiring, editable, onChange, entry: shared }: JudgesProps) {
+  const local = useJudgeEntry('standalone')
+  const entry = shared ?? local
+  const adding = entry.value?.wiring === null
   const details = useRef<HTMLDetailsElement>(null)
   const rows = useRef(new Map<string, HTMLDivElement>())
   // Shown because a tool cable needs a judge: open while there is none to choose.
-  const [startsOpen] = useState(judges.length === 0)
+  const [startsOpen] = useState(judges.length === 0 || adding)
   if (!editable && judges.length === 0) return null
   const reveal = (id: string, control: 'textarea' | 'select') => {
     const row = rows.current.get(id)
@@ -196,12 +233,13 @@ export function Judges({ judges, wiring, editable, onChange }: JudgesProps) {
             `
           })}
           ${editable && (adding
-            ? html`<${NewJudge} takenIds=${judges.map(({ id }) => id)} onCancel=${() => setAdding(false)}
+            ? html`<${NewJudge} entry=${entry} takenIds=${judges.map(({ id }) => id)} onCancel=${entry.clear}
                 onAdd=${(judge: PatchbayJudge) => {
                   onChange([...judges, judge])
-                  setAdding(false)
+                  entry.clear()
                 }} />`
-            : html`<button type="button" data-testid="pb-judge-start" onClick=${() => setAdding(true)}>심판 추가</button>`)}
+            : html`<button type="button" data-testid="pb-judge-start"
+                onClick=${() => entry.start(judges.map(j => j.id))}>${entry.pending ? '작성 중인 심판으로 이동' : '심판 추가'}</button>`)}
         </div>
       </details>
     </div>

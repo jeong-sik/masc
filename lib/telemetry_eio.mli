@@ -52,7 +52,7 @@ type event =
     }
   | Tool_called of {
       tool_name : string;
-      success : bool;
+      disposition : Tool_measurement.disposition;
       duration_ms : int;
       agent_id : string option; [@default None]
       source : string option; [@default None]
@@ -77,6 +77,7 @@ type tool_usage_stats = {
   count : int;
   success_count : int;
   failure_count : int;
+  deferred_count : int;
   last_used_at : float option;
 }
 
@@ -124,7 +125,7 @@ val track_task_completed :
 val track_tool_called :
   config ->
   tool_name:string ->
-  success:bool ->
+  disposition:Tool_measurement.disposition ->
   duration_ms:int ->
   ?agent_id:string ->
   ?source:string ->
@@ -139,6 +140,6 @@ val track_tool_called :
   ?stderr_excerpt:string ->
   unit ->
   unit
-(** When [success = false] and [error_kind] is provided, additionally
+(** When [disposition = Failed] and [error_kind] is provided, additionally
     emits a paired [Error_occurred] row with a context envelope built
     from the non-empty optional fields (#10358). *)

@@ -5,7 +5,19 @@ let outcomes_without_text =
     ; Keeper_tool_outcome.No_progress { reason = Keeper_tool_outcome.No_work_available }
     ]
 
+let outcome_fields disposition =
+  [ "disposition", Tool_measurement.disposition_to_yojson disposition
+  ; "success", Json_encode.bool_opt (Tool_measurement.terminal_success disposition)
+  ]
+
+let outcome_tag = function
+  | Tool_measurement.Completed -> "success"
+  | Tool_measurement.Deferred -> "deferred"
+  | Tool_measurement.Failed -> "failure"
+
 let is_call_metadata = function
+  | "disposition", raw -> Result.is_ok (Tool_measurement.disposition_of_yojson raw)
+  | "success", `Null -> true
   | ("tool_name" | "source" | "provider" | "keeper_name"), `String _ -> true
   | ("success" | "tool_io_redacted"), `Bool _ -> true
   | ("duration_ms" | "agent_core_turn" | "keeper_turn_id"), (`Int _ | `Null) -> true

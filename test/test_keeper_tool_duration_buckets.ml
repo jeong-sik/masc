@@ -21,7 +21,7 @@ let bucket_count le =
   Metrics.metric_value_or_zero bucket_metric ~labels:(base_labels @ [ "le", le ]) ()
 
 let summary duration_ms =
-  HK.tool_execution_summary ~tool_name:tool ~model:"provider-owned-model" ~success:true
+  HK.tool_execution_summary ~tool_name:tool ~model:"provider-owned-model" ~disposition:Tool_measurement.Completed
     ~duration_ms
 
 let test_record_emits_sum_count_and_cumulative_buckets () =

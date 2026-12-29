@@ -110,7 +110,7 @@ let test_activity_events_leave_out_the_words_of_a_call () =
          (`Assoc [ "name", `String "worker"; "trace_id", `String "trace-worker" ]))
   in
   List.iter (fun (tool_name, task_id, outcome) ->
-    Keeper_tool_activity.emit_tool_exec ~config ~meta ~tool_name ~success:false ~duration_ms:1
+    Keeper_tool_activity.emit_tool_exec ~config ~meta ~tool_name ~disposition:Tool_measurement.Failed ~duration_ms:1
       ~typed_outcome:(Some outcome) ~provider:"in_process" ~keeper_turn_id:(Some 7)
       ~agent_core_turn:2 ~task_id:(Some task_id) ())
     [ "failed", "task-007", Keeper_tool_outcome.Error { reason = words }

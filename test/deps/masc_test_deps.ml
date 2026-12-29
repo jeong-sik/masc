@@ -1824,6 +1824,7 @@ module Audit_rows = struct
     ; outcome =
         (match outcome |> member "status" |> to_string with
          | "success" -> Masc.Audit_log.Success
+         | "deferred" -> Masc.Audit_log.Deferred
          | "failure" ->
            Masc.Audit_log.Failure (outcome |> member "reason" |> to_string)
          | status -> failwith ("Audit_rows.row_of_json: unknown status " ^ status))

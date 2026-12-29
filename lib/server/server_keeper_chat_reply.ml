@@ -185,13 +185,13 @@ let record_call
       ( Tool_result.Failed failure_class
       , Some (failure_class, Keeper_request_failure.summary failure) )
   in
-  let success = Option.is_none failure in
+  let observed = Tool_measurement.disposition disposition in
   let error_detail =
     Option.map
       (fun (_, error_body) -> keeper_tool_failure_error_detail ~duration_ms ~error_body)
       failure
   in
-  Audit_log.log_tool_call config ~agent_id:agent_name ~tool_name ~success
+  Audit_log.log_tool_call config ~agent_id:agent_name ~tool_name ~disposition:observed
     ~error_msg:error_detail ();
   Option.iter
     (fun (failure_class, error_body) ->
@@ -204,12 +204,12 @@ let record_call
          "keeper tool call failed: masc_keeper_msg")
     failure;
   (try
-     Telemetry_eio.track_tool_called config ~tool_name ~agent_id:agent_name ~success
+     Telemetry_eio.track_tool_called config ~tool_name ~agent_id:agent_name ~disposition:observed
        ~duration_ms
        ~source:(Tool_registry.string_of_source Agent_internal)
        ?failure_class:(Option.map fst failure)
        ?error_kind:
-         (if success then None else Telemetry_eio.error_kind_of_string "tool_failure")
+         (Option.bind failure (fun _ -> Telemetry_eio.error_kind_of_string "tool_failure"))
        ?error_message:error_detail ()
    with
    | Eio.Cancel.Cancelled _ as exn -> raise exn

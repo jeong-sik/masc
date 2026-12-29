@@ -35,7 +35,7 @@ type event =
   | Error_occurred of { code: string; message: string; context: string }
   | Tool_called of {
       tool_name: string;
-      success: bool;
+      disposition: Tool_measurement.disposition;
       duration_ms: int;
       agent_id: string option [@default None];
       source: string option [@default None];
@@ -52,8 +52,8 @@ type event =
       error_message: string option [@default None];
       exit_code: int option [@default None];
       stderr_excerpt: string option [@default None];
-      (* Typed failure classification preserved alongside [success].
-         [success = false] without a [failure_class] is now an
+      (* Typed failure classification preserved alongside [disposition].
+         [Failed] without a [failure_class] is now an
          observable gap — a reader takes the class from here and never
          reconstructs it from [error_message] substrings. *)
       failure_class: Tool_result.tool_failure_class option [@default None];
@@ -70,6 +70,7 @@ type tool_usage_stats = {
   count: int;
   success_count: int;
   failure_count: int;
+  deferred_count: int;
   last_used_at: float option;
 }
 
@@ -84,19 +85,24 @@ let empty_tool_usage_stats = {
   count = 0;
   success_count = 0;
   failure_count = 0;
+  deferred_count = 0;
   last_used_at = None;
 }
 
-let update_tool_usage stats_by_tool ~tool_name ~success ~timestamp =
+let update_tool_usage stats_by_tool ~tool_name ~disposition ~timestamp =
   let current =
     match Hashtbl.find_opt stats_by_tool tool_name with
     | Some stats -> stats
     | None -> empty_tool_usage_stats
   in
-  let updated = {
+  let classified =
+    match disposition with
+    | Tool_measurement.Completed -> { current with success_count = current.success_count + 1 }
+    | Tool_measurement.Deferred -> { current with deferred_count = current.deferred_count + 1 }
+    | Tool_measurement.Failed -> { current with failure_count = current.failure_count + 1 }
+  in
+  let updated = { classified with
     count = current.count + 1;
-    success_count = current.success_count + (if success then 1 else 0);
-    failure_count = current.failure_count + (if success then 0 else 1);
     last_used_at =
       Some
         (match current.last_used_at with
@@ -197,9 +203,9 @@ let summarize_tool_usage config : tool_usage_summary =
       let records = read_all_events config in
       List.iter (fun (record : event_record) ->
         match record.event with
-        | Tool_called { tool_name; success; _ } ->
+        | Tool_called { tool_name; disposition; _ } ->
             incr total_calls;
-            update_tool_usage stats_by_tool ~tool_name ~success
+            update_tool_usage stats_by_tool ~tool_name ~disposition
               ~timestamp:record.timestamp
         | Agent_session_bound _ | Task_started _ | Task_completed _
         | Error_occurred _ -> ()
@@ -224,6 +230,7 @@ let tool_usage_fields summary tool_name =
     ("usageCount", `Int stats.count);
     ("usageSuccessCount", `Int stats.success_count);
     ("usageFailureCount", `Int stats.failure_count);
+    ("usageDeferredCount", `Int stats.deferred_count);
     ("usageLastUsedAt",
      match stats.last_used_at with
      | Some timestamp -> `Float timestamp
@@ -248,24 +255,22 @@ let nonempty_error_kind_opt = function
 (** #10358: persist classified tool-call failure diagnostics and
     emit paired [Error_occurred] rows for callers that provide an
     [error_kind]. All diagnostic fields are additive/nullable. *)
-let track_tool_called config ~tool_name ~success ~duration_ms ?agent_id
+let track_tool_called config ~tool_name ~disposition ~duration_ms ?agent_id
     ?source ?session_id ?operation_id ?worker_run_id ?execution_id
     ?failure_class ?error_kind
     ?error_message ?exit_code ?stderr_excerpt () =
-  let failure_class = if success then None else failure_class in
-  let error_kind =
-    if success then None else nonempty_error_kind_opt error_kind
-  in
-  let error_message = if success then None else String_util.option_trim error_message in
-  let exit_code = if success then None else exit_code in
-  let stderr_excerpt =
-    if success then None else String_util.option_trim stderr_excerpt
+  let failure_class, error_kind, error_message, exit_code, stderr_excerpt =
+    match disposition with
+    | Tool_measurement.Completed | Tool_measurement.Deferred -> None, None, None, None, None
+    | Tool_measurement.Failed ->
+        failure_class, nonempty_error_kind_opt error_kind,
+        String_util.option_trim error_message, exit_code, String_util.option_trim stderr_excerpt
   in
   track config
     (Tool_called
        {
          tool_name;
-         success;
+         disposition;
          duration_ms;
          agent_id;
          source;
@@ -279,8 +284,7 @@ let track_tool_called config ~tool_name ~success ~duration_ms ?agent_id
          stderr_excerpt;
          failure_class;
        });
-  if not success then
-    match error_kind with
+  match error_kind with
     | None -> ()
     | Some kind ->
           let trimmed_kind = error_kind_to_string kind in

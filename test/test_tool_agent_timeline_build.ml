@@ -275,7 +275,7 @@ let test_an_unread_store_is_an_error () =
    path emitted [tool.called]; these tests drive the new producer through the
    same end-to-end read path. *)
 
-let emit_keeper_tool_exec config ~keeper_name ~tool_name ~success =
+let emit_keeper_tool_exec config ~keeper_name ~tool_name ~disposition =
   let meta =
     match
       Masc_test_deps.meta_of_json_fixture
@@ -290,7 +290,7 @@ let emit_keeper_tool_exec config ~keeper_name ~tool_name ~success =
   Lib.Keeper_tool_activity.emit_tool_exec ~config
     ~meta
     ~tool_name
-    ~success
+    ~disposition
     ~duration_ms:42
     ~typed_outcome:(Some Keeper_tool_outcome.Progress)
     ~provider:"in_process"
@@ -314,7 +314,7 @@ let test_failed_emit_records_its_gap_under_masc () =
               Dated_jsonl.Store.Root.Activity_events))
         (fun oc -> output_string oc "not a folder");
       emit_keeper_tool_exec config ~keeper_name:"testkeeper"
-        ~tool_name:"masc_status" ~success:true;
+        ~tool_name:"masc_status" ~disposition:Tool_measurement.Completed;
       check int "one gap under .masc" 1
         (List.length (Telemetry_coverage_gap.read_recent ~masc_root ~n:5));
       check bool "nothing beside .masc" false
@@ -327,7 +327,7 @@ let tool_call_events_of json =
 let test_keeper_tool_exec_surfaces_in_timeline () =
   with_config (fun config ->
       emit_keeper_tool_exec config ~keeper_name:"testkeeper"
-        ~tool_name:"masc_status" ~success:true;
+        ~tool_name:"masc_status" ~disposition:Tool_measurement.Completed;
       let json = build config ~agent_name:"testkeeper" in
       check int "keeper in-turn execution counts as a tool call" 1
         (summary_int json "tool_calls");
@@ -345,6 +345,17 @@ let test_keeper_tool_exec_surfaces_in_timeline () =
           (ev_detail_str e "task_id")
       | events -> failf "expected one tool_call event, got %d" (List.length events))
 
+let test_deferred_keeper_tool_in_timeline () =
+  with_config (fun config ->
+      emit_keeper_tool_exec config ~keeper_name:"testkeeper"
+        ~tool_name:"masc_status" ~disposition:Tool_measurement.Deferred;
+      match tool_call_events_of (build config ~agent_name:"testkeeper") with
+      | [ event ] ->
+          check string "deferred is observable" "deferred" (ev_detail_str event "disposition");
+          check (option bool) "no terminal result" None
+            Yojson.Safe.Util.(event |> member "detail" |> member "success" |> to_bool_option)
+      | events -> failf "expected deferred call, got %d events" (List.length events))
+
 let test_tool_call_sources_merge () =
   with_config (fun config ->
       ignore
@@ -355,7 +366,7 @@ let test_tool_call_sources_merge () =
            ~payload:(`Assoc [ ("tool_name", `String "external_tool") ])
            ());
       emit_keeper_tool_exec config ~keeper_name:"testkeeper"
-        ~tool_name:"masc_status" ~success:true;
+        ~tool_name:"masc_status" ~disposition:Tool_measurement.Completed;
       let json = build config ~agent_name:"testkeeper" in
       check int "external and keeper tool events both count" 2
         (summary_int json "tool_calls"))
@@ -363,7 +374,7 @@ let test_tool_call_sources_merge () =
 let test_keeper_tool_exec_excludes_other_keeper () =
   with_config (fun config ->
       emit_keeper_tool_exec config ~keeper_name:"otherkeeper"
-        ~tool_name:"masc_status" ~success:true;
+        ~tool_name:"masc_status" ~disposition:Tool_measurement.Completed;
       let json = build config ~agent_name:"testkeeper" in
       check int "other keeper's execution is excluded" 0
         (summary_int json "tool_calls"))
@@ -436,6 +447,8 @@ let () =
             test_failed_emit_records_its_gap_under_masc;
           test_case "keeper in-turn execution surfaces" `Quick
             test_keeper_tool_exec_surfaces_in_timeline;
+          test_case "keeper deferral stays open in the timeline" `Quick
+            test_deferred_keeper_tool_in_timeline;
           test_case "external and keeper sources merge" `Quick
             test_tool_call_sources_merge;
           test_case "other keeper's execution excluded" `Quick

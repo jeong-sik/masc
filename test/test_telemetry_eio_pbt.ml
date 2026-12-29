@@ -54,7 +54,9 @@ let gen_event : Telemetry_eio.event QCheck.Gen.t =
       return (Telemetry_eio.Error_occurred { code; message; context })
   | _ ->
       let* tool_name = string_small in
-      let* success = bool in
+      let* disposition = oneof
+        [ return Tool_measurement.Completed; return Tool_measurement.Deferred; return Tool_measurement.Failed ]
+      in
       let* duration_ms = nat_small in
       let* agent_id = opt_string in
       let* source = opt_string in
@@ -70,7 +72,7 @@ let gen_event : Telemetry_eio.event QCheck.Gen.t =
         (Telemetry_eio.Tool_called
            {
              tool_name;
-             success;
+             disposition;
              duration_ms;
              agent_id;
              source;
@@ -129,7 +131,7 @@ let saturated_tool_called : Telemetry_eio.event_record =
       Tool_called
         {
           tool_name = "tool_execute";
-          success = false;
+          disposition = Tool_measurement.Failed;
           duration_ms = 658;
           agent_id = Some "keeper-x";
           source = Some "keeper_internal";

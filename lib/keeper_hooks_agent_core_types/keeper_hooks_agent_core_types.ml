@@ -3,13 +3,10 @@
 
     See keeper_hooks_agent_core_types.mli for rationale and contract. *)
 
-type tool_outcome =
-  | Outcome_ok
-  | Outcome_error
-
 let tool_outcome_label = function
-  | Outcome_ok -> "ok"
-  | Outcome_error -> "error"
+  | Tool_measurement.Completed -> "ok"
+  | Tool_measurement.Deferred -> "deferred"
+  | Tool_measurement.Failed -> "error"
 
 (** Keeper-facing telemetry uses a neutral runtime lane.  Concrete
     provider/model identity belongs to AGENT_CORE and lower-level runtime adapters.
@@ -264,15 +261,15 @@ let tool_call_log_line ~keeper_name (f : tool_call_log_fields) =
 type tool_execution_summary =
   { tool_name : string
   ; provider : string
-  ; outcome : tool_outcome
+  ; outcome : Tool_measurement.disposition
   ; duration_ms : float
   }
 
-let tool_execution_summary ~tool_name ~model ~success ~duration_ms :
+let tool_execution_summary ~tool_name ~model ~disposition ~duration_ms :
     tool_execution_summary =
   { tool_name
   ; provider = runtime_lane_of_model model
-  ; outcome = if success then Outcome_ok else Outcome_error
+  ; outcome = disposition
   ; duration_ms = max 0.0 duration_ms
   }
 

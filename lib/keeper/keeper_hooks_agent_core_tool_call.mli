@@ -17,7 +17,7 @@ type on_executed =
   progress_io_fingerprints:Keeper_tool_progress_identity.io_fingerprints option ->
   execution_evidence:Yojson.Safe.t option ->
   observation:Tool_observation.t option ->
-  success:bool ->
+  disposition:Tool_measurement.disposition ->
   duration_ms:float ->
   provider:string ->
   typed_outcome:Keeper_tool_outcome.t option ->

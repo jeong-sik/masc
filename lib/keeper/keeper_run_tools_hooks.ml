@@ -473,7 +473,7 @@ let assemble_hooks
           observation_attribution_for_tool_input ~config ~meta:!meta_ref ~tool_name input)
         ~on_tool_executed:
           (fun
-            ~tool_name ~input ~output_text ~progress_io_fingerprints ~execution_evidence ~observation:_ ~success ~duration_ms
+            ~tool_name ~input ~output_text ~progress_io_fingerprints ~execution_evidence ~observation:_ ~disposition ~duration_ms
             ~provider ~typed_outcome ->
             (* Repairs and parses the whole answer, so a worker does it, and
                before the observer's lock is taken. The tool has already run,
@@ -498,9 +498,7 @@ let assemble_hooks
                  acc.meta <- adopted;
                  meta_ref := adopted
                | None -> ());
-              let execution_outcome =
-                if success then Tool_result.Ok else Tool_result.Error
-              in
+              let execution_outcome = Tool_measurement.terminal_outcome disposition in
               let task_id =
                 Keeper_run_tools_task_scope.task_id_scope_of_tool_call
                   ~tool_name
@@ -540,7 +538,7 @@ let assemble_hooks
                 ~config
                 ~meta:acc.meta
                 ~tool_name
-                ~success
+                ~disposition
                 ~duration_ms:(int_of_float (Float.round duration_ms))
                 ~typed_outcome
                 ~provider

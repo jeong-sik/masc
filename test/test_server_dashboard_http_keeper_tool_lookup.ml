@@ -277,6 +277,35 @@ let test_a_turn_keeps_its_own_calls () =
     Alcotest.(check (list string)) "filter before limiting" [ "wanted" ]
       (member "entries" body |> to_list |> List.map (fun entry -> member "execution_id" entry |> to_string)))
 
+let test_patchbay_receipt_projection () =
+  with_workspace (fun _env _sw state config store ->
+    let keeper = "editor" in
+    calls_at_closing config store keeper;
+    let raw = Keeper_surface_post.ok_json ~surface:"slack" ~message_id:"private-receipt" () in
+    let fields = row ~keeper ~execution_id:"opaque-call" ~ts:1.5 ~output:raw |> to_assoc in
+    let reference = Agent_core_sha256.hex "one-shot" in
+    append store (`Assoc
+      (["tool", `String "keeper_surface_post"; "trace_id", `String "trace-a"; "keeper_turn_id", `Int 1;
+        "disposition", `String "completed"; "post_approval_ref", `String reference]
+       @ List.remove_assoc "tool" fields));
+    let read suffix = get state ("/api/v1/keepers/editor/tool-calls?projection=patchbay" ^ suffix) in
+    let status, body = read "&turn_ref=trace-a%231" in
+    Alcotest.(check int) "reduced turn read" 200 status;
+    let entries = body |> member "entries" |> to_list in
+    Alcotest.(check int) "the same two calls for this turn" 2 (List.length entries);
+    let post = List.find (fun item -> member "tool" item = `String "keeper_surface_post") entries in
+    Alcotest.(check bool) "connector returned an id for this one-shot"
+      true (member "post_approval_ref" post = `String reference
+            && member "has_receipt" (member "post_observation" post) = `Bool true);
+    let response = Yojson.Safe.to_string body in
+    List.iter (fun private_value ->
+        Alcotest.(check bool) "no original input, output, storage or connector identifiers" false
+          (String_util.contains_substring response private_value))
+      ["private-receipt"; "opaque-call"; "story.md"; "message_id"; "durable_store"; "artifact_refs"];
+    List.iter (fun suffix ->
+        Alcotest.(check int) "malformed projection cannot fall through to a full read" 400 (fst (read suffix)))
+      [""; "&turn_ref=trace-a%231&execution_id=wanted"; "&turn_ref=trace-a%231&projection=patchbay"])
+
 let test_store_failure_is_unavailable () =
   with_workspace (fun _env _sw state _config store ->
     let ledger = Dated_jsonl.base_dir store in
@@ -447,6 +476,7 @@ let () =
       ; Alcotest.test_case "ambiguity and invalid query are rejected" `Quick test_ambiguity_and_invalid_query
       ; Alcotest.test_case "a period reads its calls" `Quick test_a_period_reads_its_calls
       ; Alcotest.test_case "a turn keeps its own calls" `Quick test_a_turn_keeps_its_own_calls
+      ; Alcotest.test_case "Patchbay reads receipt evidence without raw payloads" `Quick test_patchbay_receipt_projection
       ; Alcotest.test_case "storage failure remains unavailable" `Quick test_store_failure_is_unavailable
       ; Alcotest.test_case "raw I/O requires an Admin token" `Quick test_raw_io_routes_require_admin
       ; Alcotest.test_case "the chat history body is encoded on the CPU executor" `Quick

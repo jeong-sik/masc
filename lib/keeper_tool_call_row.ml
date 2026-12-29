@@ -268,6 +268,24 @@ let made_attachments_of_row row =
 
 (* {1 Evidence} *)
 
+(* Only the built-in post's completed, Gate-wrapped result can name the
+   one-shot approval for that exact tool call. The approval itself and
+   the producer metadata stay out of the ledger. *)
+let post_fields call =
+  match call.record_kind, call.tool_name, call.typed_result with
+  | Tool_call, "keeper_surface_post", Some (Tool_result.Completed { tool_name = "keeper_surface_post"; metadata = Some metadata; _ }) ->
+      let gate = Safe_ops.json_member_opt "gate" metadata in
+      let field key = Option.bind gate (Safe_ops.json_string_opt key) in
+      (match field "decision", field "authorization_source", field "approval_id" with
+       | Some "allow", Some "one_shot_resolution", Some id when String.trim id <> "" ->
+           ["post_approval_ref", `String (Agent_core_sha256.hex id)]
+       | _ -> [])
+  | Tool_call, "keeper_surface_post", Some (Tool_result.Failed { tool_name = "keeper_surface_post"; effect_disposition; _ }) ->
+      ["post_failure_effect", `String (Tool_result.failure_effect_disposition_to_string effect_disposition)]
+  | (Tool_call | Lifecycle_event), _, (None | Some (Tool_result.Completed _
+      | Tool_result.Failed _ | Tool_result.Deferred _)) -> []
+;;
+
 let board_action_evidence call =
   let given =
     match call.board_action_evidence with
@@ -378,6 +396,7 @@ let to_json ~ts call : Yojson.Safe.t =
      ; "duration_ms", `Float call.duration_ms
      ; "runtime_contract", runtime_contract call
      ]
+     @ post_fields call
      @ List.filter_map
          Fun.id
          [ field

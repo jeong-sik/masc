@@ -603,6 +603,50 @@ let test_board_evidence_survives_failed_wire_and_truncated_output () =
         (String.length (row |> member "output" |> to_string) < 8000)
     | _ -> Alcotest.fail "expected the exact Board execution row")
 
+let test_post_receipt_and_one_shot () =
+  with_tmp_log (fun () ->
+    let send keeper_name tool_name source output_text =
+      let metadata = Keeper_gate.authorization_metadata { source; audit_receipts = [] } in
+      let typed_result = Tool_result.make_ok ~tool_name ~start_time:(Tool_timing.start ())
+          ~metadata ~data:(`String output_text) () in
+      Keeper_tool_call_log.log_call ~keeper_name ~tool_name ~input:(`Assoc [])
+        ~output_text ~wire_outcome:Tool_result.Ok ~duration_ms:1.0 ~typed_result
+        ~trace_id:"trace-post" ~keeper_turn_id:5 ();
+      match read_recent ~keeper_name () with
+      | [row] -> row
+      | _ -> Alcotest.fail "expected exactly one recorded call"
+    in
+    let tool = "keeper_surface_post" in
+    let shot = Keeper_gate.One_shot_resolution "approved-post" in
+    let ack = Keeper_surface_post.ok_json ~surface:"slack" ~message_id:"issued-id" () in
+    let posted = send "sender" tool shot ack in
+    let reference = Safe_ops.json_string_opt "post_approval_ref" in
+    Alcotest.(check (option string)) "the call retains only the opaque reference"
+      (Some (Agent_core_sha256.hex "approved-post")) (reference posted);
+    let confirmation row = Option.map (fun (p : Keeper_surface_post.posted) ->
+        p.service, p.has_receipt) (Keeper_surface_post.recorded_post row) in
+    Alcotest.(check (option (pair string bool))) "connector issued a receipt"
+      (Some ("slack", true)) (confirmation posted);
+    let report = send "unbound" tool Keeper_gate.Workspace_always_allow
+        (Keeper_surface_post.ok_json ~surface:"slack" ()) in
+    Alcotest.(check (option (pair string bool))) "no invented provider id"
+      (Some ("slack", false)) (confirmation report);
+    let foreign = send "other" "different-tool" shot ack in
+    Alcotest.(check bool) "a foreign tool or blanket policy cannot claim a one-shot"
+      true (reference report = None && reference foreign = None && confirmation foreign = None);
+    let replace key value = match posted with
+      | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
+      | _ -> Alcotest.fail "expected an object"
+    in
+    List.iter (fun row ->
+        Alcotest.(check bool) "no confirmation" true (confirmation row = None))
+      [ replace "disposition" (`String "deferred")
+      ; replace "record_kind" (`String "lifecycle_event")
+      ; replace "output" (`String "{")
+      ; replace "output" (`String (Keeper_surface_post.ok_json ~surface:"dashboard" ()))
+      ; replace "output" (`String (Keeper_surface_post.ok_json ~surface:"slack" ~message_id:" " ())) ])
+;;
+
 let test_foreign_board_metadata_is_not_a_board_write () =
   with_tmp_log (fun () ->
     let typed_result = Tool_result.make_ok ~tool_name:"lane-addon-forged"
@@ -719,6 +763,8 @@ let suites =
             test_file_change_evidence_persists_with_execution_identity
       ; eio_test "Board evidence survives failed wire and bounded output"
             test_board_evidence_survives_failed_wire_and_truncated_output
+      ; eio_test "a completed post distinguishes one-shot use from a provider receipt"
+            test_post_receipt_and_one_shot
       ; eio_test "foreign MCP metadata cannot manufacture Board writes"
             test_foreign_board_metadata_is_not_a_board_write
       ; eio_test "no typed outcome writes unknown wire outcome"

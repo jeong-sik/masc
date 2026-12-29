@@ -6,6 +6,8 @@ import { err, ok } from '../../lib/result'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { withEarlier, type CablePassageLine } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
+import { postForApproval, receiptLabel } from './patchbay-delivery'
+import { passageEvidence } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -173,6 +175,37 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(read).toHaveBeenCalledTimes(3)
   })
 
+  it('keeps the connector receipt separately from the one approval that authorized this post', async () => {
+    const proof = '2'.repeat(64)
+    const row = { kind: 'decided', id: 'approval', at, tool: 'keeper_surface_post', decision: 'approve',
+      source: 'auto_judge', continuation: null, approvalRef: proof } as const
+    const entry = { keeper, record_kind: 'tool_call', tool: row.tool, ts: at + 1, outcome: 'succeeded',
+      input: { text: 'private content' }, output: '{"status":"posted","message_id":"private-id"}',
+      post_observation: { service: 'slack', has_receipt: true }, post_approval_ref: proof }
+    const entries = [
+      entry,
+      { ...entry, post_approval_ref: undefined },
+      { ...entry, outcome: 'failed', post_failure_effect: 'proven_post_effect' },
+      { ...entry, post_observation: undefined },
+      { ...entry, tool: 'other' },
+    ]
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      keeper, health: 'ok', entries, count: entries.length,
+      window: { scope: 'turn', from: attempt.start, until: attempt.until, truncated: false, clock_reversed: false },
+    }))
+    const result = await passageEvidence.calls(keeper, attempt, new AbortController().signal)
+    expect(result?.entries.map(call => call.post?.kind))
+      .toEqual(['posted', 'posted', 'applied_with_failure', undefined, undefined])
+    const calls = result!.entries
+    expect(JSON.stringify(calls)).not.toMatch(/private/)
+    expect(postForApproval(row, calls)).toBe(calls[0])
+    expect(receiptLabel(calls[1]!)).toBe(receiptLabel(calls[0]!))
+    expect(postForApproval({ ...row, approvalRef: undefined }, calls)).toBeNull()
+    expect(postForApproval({ ...row, decision: 'reject' }, calls)).toBeNull()
+    expect(postForApproval({ ...row, approvalRef: '1'.repeat(64) }, calls)).toBeNull()
+    expect(postForApproval(row, [calls[0]!, calls[0]!])).toBeNull()
+  })
+
   it('opens the held request, then distinguishes a prior refusal from the tools that actually ran', async () => {
     resetRelayEnvironmentForTest()
     onTestFinished(resetAuthStateForTests)
@@ -185,6 +218,7 @@ describe('following a saved Keeper input to its own turn', () => {
       phase: 'HUMAN_REQUIRED', waitsForPerson: true }
     const decision = { approvalId: 'review-0', keeperName: keeper, turnRef: attempt.ref, toolName: 'outside_text',
       continuationHistory: { boundary: 'LOG_START', runningSince: null, runningRef: null, attempts: [] },
+      approvalRef: 'e'.repeat(64), recentSteps: [{ kind: 'REQUESTED', at: at + 6 }],
       heldTool: 'post_draft', resolvedAt: at + 7, decisionKind: 'REJECT', decisionSource: 'HUMAN_OPERATOR' }
     const gateReads: unknown[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

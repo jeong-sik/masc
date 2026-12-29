@@ -7,6 +7,7 @@ import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import type { PassageAttempt } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
+import { DeliveryTrail, elapsed, receiptLabel, stepLabel } from './patchbay-delivery'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
 
 const outcomes: Record<RecordedToolOutcome, string> = {
@@ -85,7 +86,8 @@ type Entry = { at: number; kind: string; tool?: string; label?: string; href?: s
 
 function callEvents(calls?: TurnCalls | null, linked = false): Entry[] {
   return (calls?.entries ?? []).map(row => ({
-    at: row.at, kind: linked ? '후속 도구 결과' : '도구 결과', tool: row.tool, label: outcomes[row.outcome], linked,
+    at: row.at, kind: linked ? '후속 도구 결과' : '도구 결과', tool: row.tool, linked,
+    label: [outcomes[row.outcome], row.durationMs && elapsed(0, row.durationMs / 1000), receiptLabel(row)].filter(Boolean).join(' · '),
   }))
 }
 
@@ -113,6 +115,9 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
   const nextCalls = useTurnCalls(read, keeper, attempt)
   const records: Entry[] = [
     { at: turn.start, kind: '수신 턴 시작' },
+    ...(gate?.rows ?? []).flatMap(row => row.kind === 'decided' ? (row.steps ?? []).map(step => ({
+      at: step.at, kind: stepLabel[step.kind], tool: row.tool,
+    })) : []),
     ...(gate?.rows ?? []).map(row => ({
       at: row.at, kind: row.kind === 'pending' ? '승인 요청' : '승인 결정',
       tool: row.tool, label: approvalLabel(row),
@@ -149,6 +154,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
       `}
       ${attempt && html`<span>후속 턴 · ${callSummary(nextCalls).value}</span>`}
     </header>
+    <${DeliveryTrail} decisions=${gate?.rows ?? []} calls=${calls} follow=${nextCalls} linked=${next?.decisions} />
     ${gate && selected !== null && !next && html`
       <p role="status">선택한 후속 턴을 현재 기록에서 확인할 수 없습니다.</p>
     `}

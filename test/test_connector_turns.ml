@@ -1079,6 +1079,14 @@ let test_approval_continuations () =
   submit "alpha" 1 [ Turn_log.Connector { attention = "input" } ];
   let operation_id = Keeper_operation_id.of_string "op-approval" |> Result.get_ok in
   let origin = Keeper_approval_origin.direct_operation ~operation_id ~turn_ref:(turn_ref "alpha" 1) in
+  let record ?source_approval_id ?authorization_source ?(extra_fields = [])
+      keeper_name event_type timestamp =
+    ignore (Audit.record ~base_path:ws.config.base_path ~keeper_name ~event_type ~timestamp
+        ~id:decision ~tool_name:"tool_execute" ?authorization_source ?source_approval_id ~extra_fields ()
+      : Audit.receipt)
+  in
+  record "alpha" Audit.Pending (ws.now -. 4.)
+    ~extra_fields:["origin", Keeper_approval_origin.to_yojson origin];
   ignore
     (Audit.record_resolved ~base_path:ws.config.base_path ~attempt:Audit.First_resolved_append
        ~resolved_at:ws.now ~id:decision ~keeper_name:"alpha" ~tool_name:"tool_execute"
@@ -1086,6 +1094,9 @@ let test_approval_continuations () =
        ~summary_status:Rules.Summary_not_requested ~exact_attempt:Rules.Exact_unbound
        ~extra_fields:[ "origin", Keeper_approval_origin.to_yojson origin ] ()
      : Audit.resolved_receipt);
+  record "beta" Audit.Grant_closed_unused ws.now ~source_approval_id:decision;
+  record "alpha" Audit.Grant_consumed ws.now ~source_approval_id:decision;
+  record "alpha" Audit.Gate_allowed ws.now ~source_approval_id:decision ~authorization_source:Rules.One_shot_resolution;
   let taken = Turn_log.Hitl { approval = decision } in
   submit "alpha" 2 [ Turn_log.Connector { attention = decision } ];
   submit "alpha" 3 [ taken; Turn_log.Hitl { approval = "another" } ];
@@ -1096,13 +1107,23 @@ let test_approval_continuations () =
     let read =
       Printf.sprintf {|{ dashboardGate%s {
         recentResolved { ... on DashboardGateRecentResolvedReady {
-          items { continuationHistory { attempts { turnRef } } }
+          items { approvalRef recentSteps { kind at } continuationHistory { attempts { turnRef } } }
         } }
       } }|} args
     in
     match query ws read |> answered "continuation"
           |> path [ "dashboardGate"; "recentResolved"; "items" ] with
-    | `List [item] -> member "continuationHistory" item
+    | `List [item] ->
+        Alcotest.(check bool) "receipt key of the same decision" true
+          (member "approvalRef" item = `String (Agent_core_sha256.hex decision));
+        let steps = member "recentSteps" item in
+        (if args = "" then Alcotest.(check bool) "no unscoped steps" true (steps = `Null)
+         else
+           Alcotest.(check (list string)) "one-shot steps only in this Keeper"
+             ["REQUESTED"; "CONSUMED"; "ALLOWED"]
+             (List.map (fun step -> member "kind" step |> Yojson.Safe.Util.to_string)
+                (Yojson.Safe.Util.to_list steps)));
+        member "continuationHistory" item
     | _ -> Alcotest.fail "missing decision"
   in
   Alcotest.(check bool) "the ordinary history opens no continuation" true (lookup "" = `Null);

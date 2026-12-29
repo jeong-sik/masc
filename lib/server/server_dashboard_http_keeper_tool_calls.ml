@@ -4,6 +4,14 @@ module Http = Http_server_eio
 
 (* The row a client reads. The server judges the outcome from the record's
    disposition and wire outcome, so no client classifies those words itself. *)
+let post_observation row =
+  match Keeper_surface_post.recorded_post row with
+  | Some post ->
+      [ "post_observation",
+        `Assoc ["service", `String post.service; "has_receipt", `Bool post.has_receipt] ]
+  | None -> []
+;;
+
 let public_row row =
   match Keeper_tool_definition_source.annotate_row row with
   | `Assoc fields ->
@@ -12,6 +20,70 @@ let public_row row =
     in
     `Assoc (("outcome", `String outcome) :: fields)
   | other -> other
+;;
+
+(* Do not send the full admin ledger to a Patchbay trace. The regular
+   inspector keeps its existing wire contract. A reduced turn read never
+   copies arbitrary fields, even on a store error. *)
+let trace_row ~keeper_name row =
+  let outcome = Tool_result.recorded_call_outcome row in
+  let receipt = post_observation row in
+  let reference =
+    match receipt, Safe_ops.json_string_opt "post_approval_ref" row with
+    | _ :: _, Some raw ->
+        (match Agent_core_sha256.of_hex raw with
+         | Ok digest -> ["post_approval_ref", `String (Agent_core_sha256.to_hex digest)]
+         | Error _ -> [])
+    | [], _ | _ :: _, None -> []
+  in
+  let failure_effect =
+    match outcome, Safe_ops.json_string_opt "tool" row with
+    | Tool_result.Recorded_failed, Some "keeper_surface_post" ->
+        (match Option.bind (Safe_ops.json_string_opt "post_failure_effect" row)
+                  Tool_result.failure_effect_disposition_of_string with
+         | Some how -> ["post_failure_effect", `String (Tool_result.failure_effect_disposition_to_string how)]
+         | None -> [])
+    | (Recorded_succeeded | Recorded_deferred | Recorded_failed | Recorded_unsettled | Recorded_malformed), _ ->
+        []
+  in
+  let number key =
+    match Safe_ops.json_member_opt key row with
+    | Some (`Float n) when Float.is_finite n -> `Float n
+    | Some (`Int n) -> `Int n
+    | Some _ | None -> `Null
+  in
+  let tool = Json_encode.string_opt (Safe_ops.json_string_opt "tool" row) in
+  `Assoc
+    ([ "keeper", `String keeper_name; "record_kind", `String "tool_call"
+     ; "ts", number "ts"; "tool", tool; "duration_ms", number "duration_ms"
+     ; "outcome", `String (Tool_result.recorded_call_outcome_to_string outcome) ]
+     @ receipt @ reference @ failure_effect)
+;;
+
+let trace_response ~config ~keeper_name req =
+  let invalid detail =
+    Some (`Bad_request, Server_refusal.json
+            ~code:Server_refusal.Code.(Keeper_read Invalid_activity_window) detail)
+  in
+  match Server_keeper_call_window.parse req,
+        Server_utils.int_query_param req "limit" ~default:Keeper_tool_call_view.default_limit with
+  | Error detail, _ | _, Error detail -> invalid detail
+  | Ok selection, Ok limit ->
+      let limit = limit |> max 1 |> min Keeper_tool_call_view.max_limit in
+      match Server_keeper_call_window.read ~config ~scope:`Workspace ~keeper_name ~limit selection with
+      | Error Missing_turn ->
+          Some (`Not_found, Server_refusal.json ~code:Server_refusal.Code.(Keeper_read Tool_call_not_found)
+            "No such finished turn")
+      | Error (Unavailable _) ->
+          Some (`Service_unavailable, Server_refusal.json
+            ~code:Server_refusal.Code.(Keeper_read Tool_call_store_unavailable) "Turn records unavailable")
+      | Ok { rows; period; window } ->
+          let status = Keeper_tool_call_view.source_status ?period ~masc_root:(Workspace.masc_dir config)
+              ~keeper_name ~now:(Time_compat.now ()) rows in
+          let entries = List.map (trace_row ~keeper_name) rows in
+          Some (`OK, `Assoc
+            ([ "keeper", `String keeper_name; "count", `Int (List.length entries)
+             ; "health", `String status.health; "entries", `List entries ] @ window))
 ;;
 
 let keeper_tool_call_lookup_response ~config ~keeper_name req =
@@ -63,6 +135,16 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
       Server_refusal.Code.(Keeper_read Invalid_execution_id)
       "execution_id must occur exactly once with a non-blank value"
   in
+  let projection = List.filter_map (fun (key, values) ->
+      if key = "projection" then Some values else None) query in
+  match projection with
+  | [["patchbay"]] when batch_parameters = [] && execution_parameters = []
+       && List.mem_assoc "turn_ref" query && Keeper_config.validate_name keeper_name ->
+      trace_response ~config ~keeper_name req
+  | _ :: _ ->
+      error `Bad_request Server_refusal.Code.(Keeper_read Invalid_activity_window)
+        "projection=patchbay requires a single turn_ref"
+  | [] ->
   match batch_parameters, execution_parameters with
   | (_ :: _, _ | [], _ :: _) when List.mem_assoc "turn_ref" query ->
     error `Bad_request

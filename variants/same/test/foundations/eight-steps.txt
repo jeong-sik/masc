@@ -1,0 +1,8 @@
+foundation eight-steps
+space
+  hair    = 2px
+  tight   = 6px
+  close   = 12px
+  usual   = 20px..24px
+  apart   = 36px..48px
+  chapter = 72px..120px   because a new thought begins a hand lower

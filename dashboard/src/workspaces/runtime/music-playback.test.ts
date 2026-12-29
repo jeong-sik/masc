@@ -1205,6 +1205,15 @@ it('keeps a stationary entry at its pressed key but cancels an actual drag when 
   pointer('pointermove', 440, 186)
   vi.mocked(roll.getBoundingClientRect).mockReturnValue(new DOMRect(0, 50, 862, 405))
   pointer('pointerup', 440, 186)
+  expect(field('message').textContent).toContain('끌기를 취소')
+  // Inertial scrolling may change only the origin before the first motion.
+  field('message').textContent = ''
+  pointer('pointerdown', 370, 236)
+  vi.mocked(roll.getBoundingClientRect).mockReturnValue(new DOMRect(0, 42, 862, 405))
+  pointer('pointermove', 514, 226)
+  pointer('pointerup', 514, 226)
+  expect(field('message').textContent).toContain('건반 위치')
+  expect(field('tick').valueAsNumber).toBe(1.5)
   field('save').click()
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60], [720, 60]]]))
 })

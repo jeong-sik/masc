@@ -697,7 +697,7 @@ export function pianoRoll(container, palette, actions) {
     if (!state || drag && drag.id !== e.pointerId) return
     const grid = metrics(), p = point(e, grid)
     if (drag && changedBox(grid.rect)) {
-      if (hasMoved(e)) interrupt()
+      if (recordMotion(e)) interrupt(true, 'layout')
       return
     }
     if (!drag) {
@@ -714,8 +714,7 @@ export function pianoRoll(container, palette, actions) {
       else showSelection()
       return
     }
-    drag.moved ||= movedPointer(drag.x, drag.y, p.x, p.y)
-    if (!drag.moved) return
+    if (!recordMotion(e)) return
     if (drag.kind === 'loop') {
       const next = rulerRange(drag.time, onView(p, grid).time)
       if (drag.preview !== undefined && next?.startTick === drag.preview?.startTick && next?.endTick === drag.preview?.endTick) return
@@ -765,21 +764,22 @@ export function pianoRoll(container, palette, actions) {
     return drag.rect.width !== rect.width || drag.rect.height !== rect.height ||
       drag.rect.left !== rect.left || drag.rect.top !== rect.top
   }
-  function hasMoved(event) {
-    return drag.moved || movedPointer(drag.x, drag.y, event.clientX - drag.rect.left, event.clientY - drag.rect.top)
+  function recordMotion(event) {
+    drag.moved ||= movedPointer(drag.x, drag.y, event.clientX - drag.rect.left, event.clientY - drag.rect.top)
+    return drag.moved
   }
-  function interrupt(restore = true) {
+  function interrupt(restore = true, reason) {
     const interrupted = endDrag(restore)
     if (canvas.hasPointerCapture?.(interrupted.id)) canvas.releasePointerCapture(interrupted.id)
-    if (interrupted.moved) actions.interrupted()
+    if (interrupted.moved) actions.interrupted(reason)
   }
   canvas.onpointerup = (e) => {
     if (!drag || drag.id !== e.pointerId || !state) return
     const grid = metrics()
     // A message can change the available space between press and release.
     // A stationary click still belongs to the key where the press landed.
-    const moved = hasMoved(e), changed = changedBox(grid.rect)
-    if (container.hidden || !grid.rect.width || !grid.rect.height || changed && moved) return interrupt()
+    const moved = recordMotion(e), changed = changedBox(grid.rect)
+    if (container.hidden || !grid.rect.width || !grid.rect.height || changed && moved) return interrupt(true, 'layout')
     const p = changed ? drag : point(e, grid), start = endDrag(false)
     if (start.kind === 'loop') {
       if (!moved) actions.seek(Math.round(start.time))

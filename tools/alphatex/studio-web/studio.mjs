@@ -685,7 +685,8 @@ export function mountStudio(host, bridge) {
       show(at?.tick ?? tick, at?.pitch ?? high)
       roll.viewport(first, high, span())
     },
-    interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
+    interrupted: reason => message(notices(reason === 'layout'
+      ? '건반 위치나 크기가 바뀌어 끌기를 취소했습니다.' : '편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: note => editFromRoll(() => addNote(note)),
     pick(ids, audition) {
       if (busy) return

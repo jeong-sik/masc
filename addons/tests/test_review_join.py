@@ -15,17 +15,20 @@ DECLARATION = tomllib.loads((PACKAGE / "example.toml").read_text())
 REGISTER = json.loads((PACKAGE / "example.json").read_text())
 
 
-def read(*sources, binding=DECLARATION["binding"]):
-    calls = [{"jsonrpc": "2.0", "id": i, "method": "tools/call",
-              "params": {"name": "lane_observe", "arguments": {"binding": binding, "sources": [source]}}}
-             for i, source in enumerate(sources)]
+def exchange(calls):
     command = [sys.executable] + [arg.replace("{max_reply_bytes}", str(MANIFEST["resources"]["max_reply_bytes"]))
                                   for arg in MANIFEST["command"][1:]]
     worker = subprocess.run(command, input="".join(json.dumps(call) + "\n" for call in calls),
                             text=True, capture_output=True, check=True, cwd=PACKAGE, timeout=10)
-    replies = {msg["id"]: msg["result"]["structuredContent"]
-               for msg in map(json.loads, worker.stdout.splitlines())}
-    return [replies[i] for i in range(len(sources))]
+    return {msg["id"]: msg["result"] for msg in map(json.loads, worker.stdout.splitlines())}
+
+
+def read(*sources, binding=DECLARATION["binding"]):
+    calls = [{"jsonrpc": "2.0", "id": i, "method": "tools/call",
+              "params": {"name": "lane_observe", "arguments": {"binding": binding, "sources": [source]}}}
+             for i, source in enumerate(sources)]
+    replies = exchange(calls)
+    return [replies[i]["structuredContent"] for i in range(len(sources))]
 
 
 def changed(**fields):
@@ -50,6 +53,20 @@ def state(result):
 
 
 class JointReview(unittest.TestCase):
+    def test_installed_command_identifies_the_read_only_observer(self):
+        replies = exchange([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                        "clientInfo": {"name": "test", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ])
+        self.assertEqual(replies[1]["serverInfo"], {"name": MANIFEST["id"], "version": MANIFEST["revision"]})
+        observer, = replies[2]["tools"]
+        self.assertEqual(observer["name"], "lane_observe")
+        self.assertTrue(observer["annotations"]["readOnlyHint"])
+        self.assertTrue(observer["annotations"]["idempotentHint"])
+
     def test_wait_for_the_requested_revision_and_withdraw_after_agreement(self):
         wrong = [changed(**{key: "other"}) for key in (
             "revision", "tenant", "case_id", "action", "policy", "request_id")]

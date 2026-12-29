@@ -228,4 +228,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--max-reply-bytes", type=int, required=True)
     args = parser.parse_args()
-    serve("review-join", observe, max_reply_bytes=args.max_reply_bytes)
+    serve("review-join", observe, version="0.1.1", max_reply_bytes=args.max_reply_bytes)

@@ -1,6 +1,7 @@
 import { apiMutate } from '../../../core/transport'
 import { asNonEmptyString, asRecord, asSafeInt } from '../../../lib/json-coerce'
 import type { TaskStatus } from '../../work/types'
+import { relatedMemory } from './current-memory'
 import { participants, PLACES_IN_ORDER, trail, type District, type Place, type RecordView, type Scene } from './scene'
 
 export type Mode = 'observe' | 'imagine'
@@ -45,7 +46,7 @@ export function evidence(scene: Scene, pick: Selection | null): RecordView[] {
       const after = laterChange(scene, focus, pick.compareTo)
       return after ? [focus, after] : []
     }
-    return [...trail(scene, focus), ...participants(scene, focus)]
+    return [...trail(scene, focus), ...participants(scene, focus), ...relatedMemory(scene, focus)]
   }
   return PLACES_IN_ORDER.flatMap(place => scene[place].records)
 }
@@ -188,7 +189,7 @@ export function narrate(rows: readonly RecordView[], pick: Selection | null, gap
   return apiMutate<Story>('POST', '/api/v1/dashboard/world-observer', {
     mode, theme, question, focus: pick ? 1 : null, incomplete: gaps,
     ...(pick?.compareTo && { compare_to: 2 }),
-    evidence: rows.map(row => ({
+    evidence: rows.map(row => row.place === 'memory' ? { kind: row.place, ...row.address } : ({
       kind: row.place, state: row.place === 'task' ? taskStatus[row.state] : row.state.toLowerCase(),
       title: row.title, text: excerpt(row),
       actor: row.actor, at: row.at === null ? null : Math.trunc(row.at),

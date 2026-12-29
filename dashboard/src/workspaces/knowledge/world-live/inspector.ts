@@ -6,9 +6,11 @@ import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { matchesSearchQuery } from '../../../lib/shortcut-search'
+import { labelForWorldEdgeKind } from '../memory-graph-model'
 import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
+import { relatedMemory } from './current-memory'
 import { participants, PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
 
 const PAGE = 8
@@ -51,7 +53,9 @@ function Digest({ scene, select }: View) {
         ${district.note && html`<small>${district.note}</small>`}
       </li>`
     })}</ul>
-    <small>기억은 최근 ${PERIOD_WORDS[timeWindow.value]}의 변경입니다. 광장에는 최근 글 중 공개·내부 글만 표시합니다.</small>
+    <small>${scene.memory.memoryScope === 'current'
+      ? '기억은 기간과 관계없이 현재 공유 중인 내용입니다.'
+      : `기억은 최근 ${PERIOD_WORDS[timeWindow.value]}의 변경입니다.`} 광장에는 최근 글 중 공개·내부 글만 표시합니다.</small>
   </section>`
 }
 
@@ -71,12 +75,25 @@ function Replacements({ scene, row, select }: Reading) {
 function Selected({ scene, row, select }: Reading) {
   const [, ...links] = trail(scene, row)
   const group = participants(scene, row)
+  const peers = relatedMemory(scene, row)
   return html`<article className="wl-selected">
     <small>${row.line} ${timestamp(row)}</small>
     ${row.before && html`<p>${row.before}</p><span aria-hidden="true">↓</span>`}
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>
     ${row.detail && html`<p>${row.detail}</p>`}
+    ${row.place === 'memory' && peers.length > 0 && html`<div className="wl-actions">
+      <small>직접 연결된 기억</small>
+      ${peers.map(peer => {
+        const relations = row.peers?.filter(link => link.key === peer.key).map(link => {
+          const relation = labelForWorldEdgeKind(link.kind)
+          if (link.kind === 'contradicts') return relation
+          return link.fromHere ? `선택한 기억이 ${relation}한 문장` : `선택한 기억을 ${relation}한 문장`
+        }) ?? []
+        return html`<button type="button" className="btn-ghost btn-sm" key=${peer.key}
+          onClick=${() => select(choose(peer))}>${[...relations, peer.title].join(' · ')}</button>`
+      })}
+    </div>`}
     <div className="wl-actions">
       <a href=${row.href}>${PLACES[row.place]}에서 열기 →</a>
       <${Replacements} scene=${scene} row=${row} select=${select} />
@@ -93,8 +110,8 @@ function Selected({ scene, row, select }: Reading) {
 
 // Filtering only changes this list. It never changes the records an open
 // question is about, and the search text never travels to the guide.
-function RecordQueue({ rows, focus, select, history }: Pick<View, 'select'> & {
-  rows: readonly RecordView[]; focus: RecordView | null; history: boolean
+function RecordQueue({ rows, focus, select, memory, history }: Pick<View, 'select'> & {
+  rows: readonly RecordView[]; focus: RecordView | null; memory: boolean; history: boolean
 }) {
   const [count, setCount] = useState(PAGE)
   const [filter, setFilter] = useState('')
@@ -102,16 +119,16 @@ function RecordQueue({ rows, focus, select, history }: Pick<View, 'select'> & {
   const term = filter.trim().normalize()
   const found = useMemo(() => {
     if (!term) return rows
-    if (/^r\d+$/i.test(term)) return rows.filter(row => row.key === 'memory:' + term.slice(1))
+    if (history && /^r\d+$/i.test(term)) return rows.filter(row => row.key === 'memory:' + term.slice(1))
     return rows.filter(row => matchesSearchQuery(term,
       [row.line, row.title, row.before, row.opposing, row.detail].map(text => text?.normalize())))
-  }, [rows, term])
+  }, [rows, term, history])
   // A short result or an incoming read must not unmount a focused search.
-  if (!history && rows.length === 0) return null
+  if (!memory && rows.length === 0) return null
   return html`<div>
-    ${history && html`<div className="wl-flex">
-      <input ref=${searchRef} type="search" enterKeyHint="search" aria-label="변경 목록 검색" data-shortcut-search="true"
-        placeholder="내용, Keeper, 기록 번호로 찾기" value=${filter}
+    ${memory && html`<div className="wl-flex">
+      <input ref=${searchRef} type="search" enterKeyHint="search" aria-label=${history ? '변경 목록 검색' : '현재 기억 검색'}
+        data-shortcut-search="true" placeholder=${history ? '내용, Keeper, 기록 번호로 찾기' : '내용이나 Keeper로 찾기'} value=${filter}
         onChange=${(event: ChangeEvent<HTMLInputElement>) => {
           setFilter(event.currentTarget.value)
           setCount(PAGE)
@@ -137,8 +154,7 @@ function RecordQueue({ rows, focus, select, history }: Pick<View, 'select'> & {
     ${(rows.length > 1 || !focus || term) && found.length > 0 && html`<ol className="wl-queue" aria-label="기록 목록">
       ${found.slice(0, count).map(row => html`<li key=${row.key}>
         <button type="button" aria-pressed=${focus === row} onClick=${() => select(choose(row))}>
-          <span>${row.title}</span>
-          <small>${row.line} ${timestamp(row)}</small>
+          <span>${row.title}</span> <small>${row.line} ${timestamp(row)}</small>
         </button>
       </li>`)}
     </ol>`}
@@ -157,11 +173,12 @@ export function Inspector(props: View) {
   const index = focus ? rows.indexOf(focus) : -1
   const older = index < 0 ? undefined : rows[index + 1]
   const newer = index < 1 ? undefined : rows[index - 1]
-  const history = place === 'memory'
+  const memory = place === 'memory'
+  const history = memory && district.memoryScope !== 'current'
   const later = history && pick.key && focus ? laterChange(scene, focus, pick.compareTo) : null
   return html`<section aria-label="장소 기록">
     <div className="wl-flex">
-      <h2>${namesFor(picture)[place]} · ${PLACES[place]}</h2>
+      <h2>${namesFor(picture)[place]} · ${memory && !history ? '현재 공유 기억' : PLACES[place]}</h2>
       <button type="button" className="btn-ghost btn-sm" onClick=${() => select(null)}>전체 장면</button>
     </div>
     ${history && html`<div className="wl-flex">
@@ -195,6 +212,6 @@ export function Inspector(props: View) {
         <${Replacements} scene=${scene} row=${later} select=${select} />
       </div>
     </div>` : html`<p role="status">비교하던 후속 변경을 이 기간에 확인할 수 없습니다.</p>`)}
-    <${RecordQueue} rows=${rows} focus=${focus} select=${select} history=${history} />
+    <${RecordQueue} key=${district.memoryScope} rows=${rows} focus=${focus} select=${select} memory=${memory} history=${history} />
   </section>`
 }

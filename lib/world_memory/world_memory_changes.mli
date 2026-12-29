@@ -85,4 +85,6 @@ val read_balance_snapshot
   -> base_path:string
   -> (balance_snapshot, World_memory_db.error) result
 (** The facts and every retained change, from one read transaction. A change
-    whose fact the check disputes is {!Missing_change_evidence}. *)
+    whose fact the check disputes is {!Missing_change_evidence}. Like the
+    current map this reuses a database snapshot only until the next commit.
+    The visibility decision is made again for each call. *)

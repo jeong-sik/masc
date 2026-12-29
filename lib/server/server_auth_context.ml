@@ -231,12 +231,12 @@ let respond reqd { Login_routes.status; headers; body; refusal } =
 
 let refused status text = Login_routes.json status [ "error", `String text ]
 
-let multi_account_binding_active ~permission binding =
+let active_binding_state ~permission binding =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> false
+  | None -> None
   | Some (zone, now_ms) ->
     (match Authz_zone.read zone with
-     | Error (_ : Authz_zone.uncertain) -> false
+     | Error (_ : Authz_zone.uncertain) -> None
      | Ok trusted ->
        let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        let now_ms = now_ms () in
@@ -262,7 +262,7 @@ let multi_account_binding_active ~permission binding =
            in
            permitted && Authz_state.acts state user_id
        in
-       match binding with
+       let active = match binding with
        | Auth_gate.Player_credential cid ->
          (match
             Authz_player_credential_state.find_active
@@ -309,7 +309,13 @@ let multi_account_binding_active ~permission binding =
             && not (Authz_state.is_held state (Authz_records.Subject.Service_credential scid))
           | Error
               ( Authz_service_credential_state.Unknown
-              | Authz_service_credential_state.Ended ) -> false))
+              | Authz_service_credential_state.Ended ) -> false)
+       in
+       if active then Some state else None)
+;;
+
+let multi_account_binding_active ~permission binding =
+  Option.is_some (active_binding_state ~permission binding)
 ;;
 
 let multi_account_binding_expires_at ~(state : Authz_state.t) = function

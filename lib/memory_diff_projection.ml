@@ -709,6 +709,12 @@ type claim_change_kind =
   | Retracted
 [@@deriving enumerate]
 
+let claim_change_kind_name = function
+  | Added -> "added"
+  | Updated -> "updated"
+  | Retracted -> "retracted"
+;;
+
 type world_claim_change =
   { seq : int
   ; recorded_at : float option

@@ -10,14 +10,16 @@ import { loadKeeperRoster } from '../../keepers/keeper-roster-read'
 import { useRunningTurns } from '../../runtime/use-running-turns'
 import { executionKey, loadTaskSources, planningKey, useWorkTaskSources, type ExecutionTasks, type PlanningTasks } from '../../work/task-sources'
 import { useBoardNotices } from '../board/board-notices'
-import type { WorldMemoryChronology } from '../world-memory-chronology-model'
-import { archive, board, candle, goals, keepers, tasks, unread, type District, type Scene } from './scene'
+import type { WorldMemoryChronology, WorldMemoryNow } from '../world-memory-chronology-model'
+import { currentMemory } from './current-memory'
+import { archive, board, candle, goals, keepers, tasks, unread, type District, type MemoryScope, type Scene } from './scene'
 import { readSquare } from './world-board'
 
 const LEDGER = ['candle_ledger'] as const
 
 export interface LiveWorldProps {
   readonly memory: WorldMemoryChronology | 'loading' | 'unavailable' | 'stale'
+  readonly current: WorldMemoryNow | 'loading' | 'unavailable' | 'stale'
   readonly onRefresh: () => void
 }
 
@@ -37,7 +39,7 @@ function useSnapshot<T>(fetch: (signal: AbortSignal) => Promise<Result<T, ApiErr
   return [value, read] as const
 }
 
-export function useScene({ memory, onRefresh }: LiveWorldProps) {
+export function useScene({ memory, current, onRefresh }: LiveWorldProps, scope: MemoryScope) {
   const { turns, previews } = useRunningTurns()
   useWorkTaskSources(true)
   const execution = resourceCache.observe<ExecutionTasks>(executionKey).value
@@ -57,7 +59,11 @@ export function useScene({ memory, onRefresh }: LiveWorldProps) {
     turn: useMemo(() => keepers({ turns, previews }), [turns, previews]),
     task: useMemo(() => tasks(execution), [execution]),
     goal: useMemo(() => goals(planning), [planning]),
-    memory: useMemo<District>(() => typeof memory === 'string' ? unread(memory) : archive(memory), [memory]),
+    memory: useMemo<District>(() => {
+      if (scope === 'current') return typeof current === 'string'
+        ? { ...unread(current), memoryScope: scope } : currentMemory(current)
+      return typeof memory === 'string' ? unread(memory) : archive(memory)
+    }, [memory, current, scope]),
     board: useMemo(() => board(posts), [posts]),
     candle: useMemo(() => candle(digest, opening), [digest, opening]),
   }

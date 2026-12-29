@@ -16,8 +16,12 @@ operator_surface: primary
 kind는 종류, state는 기록의 상태, ref는 공개 식별자, actor는 작성자 또는 담당자,
 at은 관측한 시각(Unix 밀리초), next는 턴 시작 당시 Task 또는 Task의 Goal 번호입니다.
 counts는 이번 장면에 들어온 종류별 상태 건수이며, incomplete는 일부를 읽지 못한 종류입니다.
-Board는 최근 목록, memory는 조회 기간 안의 변경만 보입니다. 목록은 여러 페이지로
-나뉠 수 있습니다. 이 페이지에서만 고르고, 다른 페이지의 정보는 추정하지 마세요.
+Board는 최근 목록입니다. memory의 scope가 change이면 기간 내 변경이고, current이면
+기간과 상관없이 지금 공유 중인 기억입니다. supporters는 기억을 제안한 Keeper들입니다.
+previous_claim은 바뀌기 전 문장 또는 구체화의 원문이고 opposing_claim은 상충하는 문장입니다.
+incomplete_relations가 참이면 관계의 원문 일부를 확인할 수 없습니다. 그 내용을 추측하지 마세요.
+relations는 두 기록의 번호와 원장에 적힌 관계입니다. contradicts의 양쪽을 확인하세요.
+목록은 여러 페이지로 나뉠 수 있습니다. 이 페이지에서만 고르고, 다른 페이지의 정보는 추정하지 마세요.
 next로 연결된 상위 기록은 서버가 함께 읽습니다. 본문이 있어야 판단할 수 있으면
 관련 있는 제목과 작성자의 기록을 후보에 포함하세요.
 

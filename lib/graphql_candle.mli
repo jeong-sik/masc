@@ -9,6 +9,11 @@
     {!Domain_pool_ref.submit_io_or_inline}. *)
 
 type request
+
+val is_configuration_state : string -> bool
+(** Whether this is the lower-case form of a [CandleConfigurationState]
+    tag used by the Dashboard. *)
+
 val create_request : Workspace.config -> request
 (** Create once per GraphQL request. The first authorized read captures
     the configuration, ledger and observation time for all Candle fields. *)

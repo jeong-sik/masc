@@ -26,11 +26,7 @@ let heat_tier_name = function
   | Mdp.Heat_never -> "NEVER_RETRIEVED"
 ;;
 
-let claim_change_kind_name = function
-  | Mdp.Added -> "ADDED"
-  | Mdp.Updated -> "UPDATED"
-  | Mdp.Retracted -> "RETRACTED"
-;;
+let claim_change_kind_name kind = String.uppercase_ascii (Mdp.claim_change_kind_name kind)
 
 let limit_cause_name = function
   | Mdp.Live_rows -> "LIVE_ROWS"

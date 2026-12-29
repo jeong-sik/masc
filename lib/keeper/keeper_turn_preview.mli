@@ -126,6 +126,9 @@ val activity_to_json : activity -> Yojson.Safe.t
 (** The word of an activity on the observer stream: [preparing], [waiting],
     [streaming], [tool] or [failed]. *)
 
+val activity_of_string : string -> activity option
+(** Decode an activity on the same observer stream. *)
+
 (** A write capability for exactly one preview and its redaction state. Older
     writers never resolve the currently displayed preview by Keeper name. *)
 type writer

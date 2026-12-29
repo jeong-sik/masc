@@ -213,11 +213,22 @@ let nothing =
   }
 ;;
 
-let balance_on ~reads_keeper db =
-  let module Check = World_memory_history_check in
+let checked_history db =
   let* inventory = World_memory_snapshot.on_db ~include_inactive:true db in
   let* events = World_memory_change_log.read db in
-  let+ report = Check.on_db db ~facts:inventory.facts ~events in
+  let+ report = World_memory_history_check.on_db db ~facts:inventory.facts ~events in
+  inventory, events, report
+;;
+
+(* A question can refer to the same history over several provider calls.
+   Only the database read is shared. Applying a reader's current rights
+   to a different reader's already filtered answer would lose changes. *)
+let read_checked =
+  World_memory_db.cached_reader ~load:checked_history ~cacheable:(Fun.const true)
+;;
+
+let balance ~reads_keeper (inventory, events, report) =
+  let module Check = World_memory_history_check in
   let change_of = change_for_reader ~reads_keeper ~history:(Some report) inventory in
   let changes =
     List.map
@@ -248,6 +259,6 @@ let balance_on ~reads_keeper db =
 
 let read_balance_snapshot ~reads_keeper ~base_path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    World_memory_db.read ~base_path (balance_on ~reads_keeper)
-    |> Result.map (Option.value ~default:nothing))
+    let+ checked = read_checked ~base_path in
+    Option.fold checked ~none:nothing ~some:(balance ~reads_keeper))
 ;;

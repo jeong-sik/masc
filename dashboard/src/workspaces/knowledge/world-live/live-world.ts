@@ -11,11 +11,13 @@ import { Guide, type Citation, type Draft } from './guide'
 import { Inspector } from './inspector'
 import { legendFor, VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
+import type { MemoryScope } from './scene'
 import { useScene, type LiveWorldProps } from './use-scene'
 import './live-world.css'
 
 export function LiveWorld(props: LiveWorldProps) {
-  const { scene, refresh } = useScene(props)
+  const [memoryScope, setMemoryScope] = useState<MemoryScope>('changes')
+  const { scene, refresh } = useScene(props, memoryScope)
   const [pick, setPick] = useState<Selection | null>(null)
   const [draft, compose] = useState<Draft | null>(null)
   function select(next: Selection | null) {
@@ -56,6 +58,18 @@ export function LiveWorld(props: LiveWorldProps) {
           }}>
           ${PICTURE_IDS.map(id => html`<option key=${id} value=${id}>${PICTURE_NAMES[id].ko}</option>`)}
         </select>
+        <select aria-label="기억 범위" value=${memoryScope}
+          onChange=${(event: ChangeEvent<HTMLSelectElement>) => {
+            const scope = event.currentTarget.value
+            if (scope !== 'changes' && scope !== 'current') return
+            setMemoryScope(scope)
+            // Keep an unfinished question bound until the reader explicitly
+            // chooses a replacement. Changing scope must never start a call.
+            if (pick?.place === 'memory') setPick({ place: 'memory', key: null })
+          }}>
+          <option value="changes">기간 내 변경</option>
+          <option value="current">현재 공유 기억</option>
+        </select>
         <button type="button" className="btn-ghost btn-sm" onClick=${refresh}>다시 읽기</button>
         ${canAsk && html`<button type="button" className="wl-jump btn-ghost btn-sm" onClick=${() => {
           guide.current?.focus({ preventScroll: true })
@@ -66,7 +80,8 @@ export function LiveWorld(props: LiveWorldProps) {
     <div ref=${map}><${WorldMap} ...${view} citation=${citation} /></div>
     <div className="wl-reading">
       <${Inspector} key=${pick?.place ?? 'all'} ...${view} />
-      ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick])} scene=${scene} pick=${pick} anchor=${guide}
+      ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick, !pick || pick.place === 'memory' ? memoryScope : null])}
+          scene=${scene} pick=${pick} anchor=${guide}
           draft=${draft} compose=${compose}
           theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>

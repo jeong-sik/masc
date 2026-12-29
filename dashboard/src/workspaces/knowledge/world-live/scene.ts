@@ -22,6 +22,15 @@ export const PLACES = {
   turn: 'Keeper', board: 'Board', memory: '월드 메모리', task: 'Task', goal: 'Goal', candle: 'Candle',
 } as const
 export type Place = keyof typeof PLACES
+export type MemoryScope = 'changes' | 'current'
+type MemoryAddress = { readonly seq: number } | { readonly fact_id: string; readonly revision: number }
+export type MemoryPeer = {
+  readonly key: string
+  readonly revision: number
+  readonly kind: WorldEdgeKind
+  readonly seq: number
+  readonly fromHere: boolean
+}
 export const PLACES_IN_ORDER = Object.keys(PLACES) as Place[]
 
 interface SourceState {
@@ -29,7 +38,7 @@ interface SourceState {
   task: TaskStatus
   goal: GoalPhase
   board: 'PUBLIC' | 'INTERNAL'
-  memory: WorldMemoryChronicleEvent['kind'] | WorldEdgeKind
+  memory: WorldMemoryChronicleEvent['kind'] | WorldEdgeKind | 'current'
   candle: PulseCandleDigest['policy_configuration']
 }
 
@@ -38,6 +47,7 @@ interface SourceState {
 export type RecordView = {
   [P in Place]: { readonly place: P; readonly state: SourceState[P] }
     & (P extends 'turn' ? { readonly keeper: string } : unknown)
+    & (P extends 'memory' ? { readonly address: MemoryAddress; readonly peers?: readonly MemoryPeer[] } : unknown)
 }[Place] & {
   readonly key: string
   readonly version: string
@@ -57,6 +67,7 @@ export type RecordView = {
 }
 
 export interface District {
+  readonly memoryScope?: MemoryScope
   readonly records: readonly RecordView[]
   readonly note: string | null
   readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
@@ -67,7 +78,7 @@ export interface District {
 }
 export type Scene = Readonly<Record<Place, District>>
 
-const ready = (records: readonly RecordView[], note: string | null = null, partial = false): District =>
+export const ready = (records: readonly RecordView[], note: string | null = null, partial = false): District =>
   ({ records, note, state: 'ready', partial })
 export function unread(state: Exclude<District['state'], 'ready'>): District {
   return { records: [], note: null, state }
@@ -183,7 +194,7 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
   const { factId, revision, seq, relation, currentClaimId } = event
   const label = relation ? labelForWorldEdgeKind(relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]
   return {
-    key: `memory:${seq}`, place: 'memory',
+    key: `memory:${seq}`, place: 'memory', address: { seq },
     state: relation?.kind ?? event.kind, publicRef: `r${seq}`, actor: event.authorKeeper,
     version: JSON.stringify([factId, revision, event.timestampSec, event.authorKeeper, currentClaimId,
       event.claimLabel, event.previousClaimText, event.summary, relation]),

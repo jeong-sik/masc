@@ -248,10 +248,11 @@ let test_who_may_change_them () =
       ])
 ;;
 
-let test_observer () =
+let test_observer scenario () =
   with_variable "OPENROUTER_API_KEY" "synthetic-loopback"
   @@ fun () ->
-  with_route (fun { fx; post; write; serve; on_disk; _ } ->
+  with_route (fun { fx; post; write; serve; on_disk; base_path; _ } ->
+    Masc_test_rbac_fixture.register_operator_keeper fx "writer";
     let prompts = Masc_test_deps.source_path "config/prompts" in
     Prompt_registry.set_markdown_dir prompts;
     Prompt_registry.load_prompts_from_directory prompts;
@@ -287,7 +288,7 @@ steps = [
     in
     let ask = post ~headers ~path:world_observer in
     let saved = ref None in
-    World_observer_http_cases.run ~serve ~ask ~configure:(fun endpoint ->
+    World_observer_http_cases.run scenario ~base_path ~serve ~ask ~configure:(fun endpoint ->
       configure endpoint;
       saved := Some (on_disk ()));
     check (option string) "observation leaves the model order alone" !saved (Some (on_disk ())))
@@ -997,7 +998,11 @@ credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
 let () =
   run
     "runtime_models_http"
-    [ "world", [ test_case "the observer cites only its scene" `Quick test_observer ]
+    [ "world",
+      [ test_case "reject invalid observations before dispatch" `Quick (test_observer Admission)
+      ; test_case "select, cite and review the offered records" `Quick (test_observer Selection)
+      ; test_case "reread memory rights, versions and conflicts between calls" `Quick (test_observer Memory)
+      ]
     ; ( "the model settings route"
       , [ test_case "who may change them" `Quick test_who_may_change_them
         ; test_case

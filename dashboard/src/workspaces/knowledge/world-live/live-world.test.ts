@@ -18,7 +18,7 @@ import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../..
 import { renderInShell } from '../../../test-support/relay-shell'
 import { RoutedScreen } from '../../../test-support/routed-screen'
 import { addedEdge, claimChange, fakeWorldLog } from '../../../test-support/world-log-graphql'
-import { worldMemoryGraphqlBody } from '../../../test-support/world-memory-graphql'
+import { worldMemoryGraphqlBody, type WorldMemorySaid } from '../../../test-support/world-memory-graphql'
 import { executionKey, planningKey } from '../../work/task-sources'
 import { MemoryTab } from '../memory-tab'
 
@@ -45,7 +45,8 @@ interface RequestBody {
   question: string | null
   focus: number | null
   incomplete: string[]
-  evidence: { kind: string; title: string; ref?: string; text: string; state: string; next?: number }[]
+  evidence: { kind: string; title?: string; ref?: string; text?: string; state?: string; next?: number
+    seq?: number; fact_id?: string; revision?: number }[]
 }
 
 function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
@@ -59,6 +60,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
   ])
   const host = {
     revision,
+    world: { claims: [{ claimId: 'wf-1', claim: '부두 개방' }] } as WorldMemorySaid,
     ledger,
     balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
@@ -73,7 +75,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     if (log.asks(input, init)) return log.answer(input, init)
     switch (graphqlOperation(input, init)) {
       case 'MemoryTabWorldMemoryQuery': return Response.json(worldMemoryGraphqlBody({
-        claims: [{ claimId: 'wf-1', claim: '부두 개방' }],
+        ...host.world,
         log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: host.revision },
       }))
       case 'CuratorConflictsQuery': return Response.json({ data: { workspaceMemoryLedger: {
@@ -262,7 +264,8 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   fireEvent.change(view.getByRole('textbox'), { target: { value: '공사가 늦어졌다면?' } })
   click('가상 장면 보기')
   await view.findByText('사관의 답변')
-  expect(host.requests).toMatchObject([{ mode: 'imagine', evidence: [{ kind: 'memory', title: '부두 공사' }] }])
+  expect(host.requests[0]?.mode).toBe('imagine')
+  expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 1 }])
   expect(source()).toBe(href)
   click('최신 기록 따라가기')
   expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
@@ -296,9 +299,9 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   click('변화 해설')
   await view.findByText('공사 기록 뒤에 항로가 바뀌었습니다.')
   expect(host.requests[1]).toMatchObject({ focus: 1, compare_to: 2 })
-  expect(host.requests[1]?.evidence).toMatchObject([
-    { kind: 'memory', title: '부두 공사' },
-    { kind: 'memory', title: '항로 변경' },
+  expect(host.requests[1]?.evidence).toEqual([
+    { kind: 'memory', seq: 1 },
+    { kind: 'memory', seq: 3 },
   ])
   expect(JSON.stringify(host.requests)).not.toMatch(/wf-1|wf-2|등대 수리/)
   log.changes = log.changes.filter(row => row.seq !== 3)
@@ -350,9 +353,7 @@ it('finds a change beyond the first page and crosses claim ids only for a record
   expect(host.requests).toHaveLength(0)
   click('지금 해설')
   await view.findByText('사관의 답변')
-  expect(host.requests[0]?.evidence).toMatchObject([{
-    kind: 'memory', title: '동쪽 문 개방', text: expect.stringContaining('부두 폐쇄'),
-  }])
+  expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 4 }])
   expect(JSON.stringify(host.requests)).not.toMatch(/검색어|다른 항구/)
   find('r3')
   click(/부두 폐쇄.*r3/)
@@ -365,6 +366,54 @@ it('finds a change beyond the first page and crosses claim ids only for a record
   expect(document.activeElement).toBe(search)
   expect(within(view.getByRole('list', { name: '기록 목록' })).getAllByRole('button')).toHaveLength(2)
   expect(log.faults).toEqual([])
+})
+
+it('reads long-standing claims and their actual conflicts outside the period without silently rebinding a draft', async () => {
+  const { view, host, click } = openWorld()
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  const rule = { claimId: 'wf-old', revision: 6, claim: '봄에는 야간 입항을 멈춘다', supportingKeepers: ['ivy'] }
+  const exception = { claimId: 'wf-other', revision: 2, claim: '봄에도 야간 입항을 허용한다' }
+  host.world = {
+    claims: [rule, exception, { claimId: 'wf-separate', claim: '선박 점검' }],
+    edges: [{ fromFactId: exception.claimId, toFactId: rule.claimId, kind: 'CONTRADICTS', createdSeq: 1 }],
+  }
+  click('다시 읽기')
+  const scope = view.getByRole('combobox', { name: '기억 범위' })
+  fireEvent.change(scope, { target: { value: 'current' } })
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 3건/ }))
+  expect(host.requests).toHaveLength(0)
+  expect(view.getByRole('heading', { name: rule.claim })).toBeTruthy()
+  click(/충돌 · 봄에도/)
+  expect(view.getByRole('heading', { name: exception.claim })).toBeTruthy()
+  fireEvent.change(view.getByRole('searchbox', { name: '현재 기억 검색' }), { target: { value: 'ivy' } })
+  const queue = within(view.getByRole('list', { name: '기록 목록' }))
+  fireEvent.click(queue.getByRole('button', { name: /봄에는 야간 입항을 멈춘다.*6판/ }))
+  const input = view.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '서로 다른 기록이 있어?' } })
+  host.answer = async () => reply('두 문장이 충돌합니다.', [1, 2], [1, 2])
+  click('물어보기')
+  await view.findByText('두 문장이 충돌합니다.')
+  expect(host.requests[0]?.evidence).toEqual([
+    { kind: 'memory', fact_id: 'wf-old', revision: 6 },
+    { kind: 'memory', fact_id: 'wf-other', revision: 2 },
+  ])
+  host.world = { ...host.world, claims: [rule, { ...exception, revision: 3, claim: '밤에만 허용한다' }] }
+  click('다시 읽기')
+  await view.findByRole('button', { name: /충돌 · 밤에만 허용한다/ })
+  expect(view.queryByText('두 문장이 충돌합니다.')).toBeNull()
+  expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(true)
+  click(/질문 대상 변경 · 봄에는/)
+  host.world = { claims: [{ ...rule, revision: 7, claim: '바뀐 규정' }] }
+  click('다시 읽기')
+  await view.findByRole('heading', { name: '바뀐 규정' })
+  expect(view.queryByText('두 문장이 충돌합니다.')).toBeNull()
+  expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(true)
+  click(/질문 대상 변경 · 바뀐 규정/)
+  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('서로 다른 기록이 있어?')
+  expect(host.requests).toHaveLength(1)
+  fireEvent.change(scope, { target: { value: 'changes' } })
+  expect((view.getByRole('button', { name: '물어보기' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(host.requests).toHaveLength(1)
 })
 
 it('anchors an in-progress question to its post and requires an explicit change after an edit or withdrawal', async () => {
@@ -423,6 +472,10 @@ it('withholds unreviewed text and citations outside the selected evidence', asyn
     await view.findByText(error)
     expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
   }
+  host.answer = async () => Response.json({ error: 'invalid evidence', code: 'invalid_request' }, { status: 400 })
+  click('지금 해설')
+  await view.findByText(/화면을 새로고침하고 다시 선택/)
+  expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
 })
 
 it('sends only a visible post and its last reply, and withdraws the answer with the post', async () => {

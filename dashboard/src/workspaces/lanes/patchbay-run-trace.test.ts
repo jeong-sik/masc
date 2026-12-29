@@ -71,6 +71,12 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(withEarlier(complete, covered, { ...page, newest: [failed] })).toBe(complete)
     expect(withEarlier(complete, covered, { ...page, newest: [failed], currentCursor: 'changed' }).kind)
       .toBe('unreadable')
+    const failedAtEdge = { ...failed, event: { ...failed.event!, history: {
+      ...failed.event!.history!, attempts: [], overlaps: [],
+    } } }
+    const recoverable = withEarlier(page, latest, { ...page, newest: [failedAtEdge] })
+    expect(recoverable).toBe(page)
+    expect(latest.event?.history).toMatchObject({ before: 'earlier', waitCoverage: 'EARLIER_NEEDED' })
     const incomplete = withEarlier(page, latest, { ...page, newest: [failed] })
     expect(incomplete.kind === 'lines' && incomplete.newest[0]?.event?.history?.boundary).toBe('READ_ERROR')
     const joined = withEarlier(page, latest, { ...page, newest: [line(false)] })
@@ -159,6 +165,10 @@ describe('following a saved Keeper input to its own turn', () => {
     await press(await log.findByRole('button', { name: '이 실행을 기준으로 고정' }))
     expect(read).toHaveBeenCalledTimes(2)
     await press(log.getByRole('button', { name: '전체 기록 보기' }))
+    // Returning to the list only changes selection. The next actual
+    // read must carry the pin, including a reload without a selection.
+    expect(read).toHaveBeenCalledTimes(2)
+    await press(log.getByTestId('pb-cable-passages-reread'))
     expect(read.mock.calls.at(-1)?.[7]?.pinnedKeeper).toBe(keeper)
     expect(await log.findByRole('button', { name: '기준 해제' })).toBeTruthy()
     await press(await log.findByRole('button', { name: peer + '-run' }))

@@ -224,9 +224,11 @@ export function withEarlier(
   const lost = { kind: 'unreadable', detail: '이전 턴의 기준 기록을 확인할 수 없습니다. 최신 기록부터 다시 열어 주세요.' } as const
   if (!recent || !previous || !line.event || previous.keeper !== recent.keeper || previous.before === recent.before
     || !lines.currentCursor || lines.currentCursor !== outcome.currentCursor) return lost
-  // Keep the verified interval and retry cursor on an optional extension
-  // failure. Only the exact same authorized line and page may be reused.
-  if (previous.boundary === 'READ_ERROR' && recent.waitCoverage === 'REACHED_DELIVERY') return lines
+  // Preserve the retry cursor if the scan failed at its first line. A
+  // partial interval stays partial. Never overwrite an already covered
+  // interval with an optional extension that failed partway through.
+  if (previous.boundary === 'READ_ERROR' && (recent.waitCoverage === 'REACHED_DELIVERY'
+    || (!previous.attempts.length && !previous.overlaps?.length))) return lines
   const attempts = [...previous.attempts, ...recent.attempts]
   const overlaps = [...(previous.overlaps ?? []), ...(recent.overlaps ?? [])]
   const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]

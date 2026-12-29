@@ -79,7 +79,10 @@ function ReadPage({ keeper, parent, visit, before, instance, pin, more }: Target
   if (!page.rows.length) return html`<p>이 턴에서 시작한 조사 분기를 찾지 못했습니다.</p>`
   return html`
     <p>같은 Keeper에서 나눈 조사 작업입니다. 같은 실행 이력과 분기 ID, 결과 영수증이 일치하는 수신 턴 중 확인된 첫 턴을 표시합니다.</p>
-    ${page.turn_log !== 'complete' && page.turn_log !== 'not_needed' && html`
+    ${page.turn_log === 'unavailable' && html`
+      <p role="note">부모의 턴 기록을 읽지 못해 결과 수신 여부를 확인할 수 없습니다.</p>
+    `}
+    ${(page.turn_log === 'tail' || page.turn_log === 'partial') && html`
       <p role="note">확인할 수 있는 턴이 제한되어 더 이른 수신 기록이 빠질 수 있습니다.</p>
     `}
     <ol className="pb-fork-intakes" aria-label="부모 턴에서 시작한 조사 분기">
@@ -92,19 +95,25 @@ function ReadPage({ keeper, parent, visit, before, instance, pin, more }: Target
 
 // Hold the first HTTP page's server instance for the cursor stack, even
 // before the observer has received its first SSE frame.
-function Browser({ target, instance, pin }: { target: Target; instance: string | null; pin: (instance: string) => void }) {
+function Browser({ target, instance, pin, release }: {
+  target: Target; instance: string | null; pin: (instance: string) => void; release: () => void
+}) {
   const [opened, toggle] = useState(false)
   const [cursors, setCursors] = useState<string[]>([])
   const [revision, reload] = useState(0)
   const id = useId()
   const before = cursors.at(-1) ?? null
+  function resetPages() {
+    setCursors([])
+    release()
+  }
   return html`
     <div className="pb-fork-intake">
       <header>
         <button className="pb-btn" type="button" aria-expanded=${opened} aria-controls=${opened ? id : undefined}
-          onClick=${() => { toggle(!opened); setCursors([]) }}>운영 Keeper Fork ${opened ? '접기' : '보기'}</button>
+          onClick=${() => { toggle(!opened); resetPages() }}>운영 Keeper Fork ${opened ? '접기' : '보기'}</button>
         ${opened && html`<button className="pb-btn" type="button" onClick=${() => {
-          setCursors([]); reload(value => value + 1)
+          resetPages(); reload(value => value + 1)
         }}>분기 새로고침</button>`}
         ${opened && before && html`<button className="pb-btn" type="button"
           onClick=${() => setCursors(cursors.slice(0, -1))}>더 최근 분기 보기</button>`}
@@ -128,7 +137,13 @@ function Scope({ target }: { target: Target }) {
   }, [])
   const next = live !== null && live !== scope.instance ? { instance: live, key: live } : scope
   if (next !== scope) setScope(next)
-  return html`<${Browser} key=${next.key} instance=${next.instance} pin=${pin} target=${target} />`
+  // An explicit fresh start discards every cursor. Before the first
+  // stream frame it must also allow the first page to identify itself
+  // again. A known stream identity still wins on every single read.
+  function release() {
+    if (live === null) setScope(old => old.key === null && old.instance !== null ? { ...old, instance: null } : old)
+  }
+  return html`<${Browser} key=${next.key} instance=${next.instance} pin=${pin} release=${release} target=${target} />`
 }
 
 export function ForkIntakeDetails(props: Target) {

@@ -21,11 +21,13 @@ const page: ParentForks = { keeper, turn_ref: parent, schema: 'masc.keeper-turn-
 
 function mockReads(owner = 'OPERATOR', served = 'instance-a') {
   const reads: URL[] = []
+  let instance = 'instance-a'
+  let report = page
   const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const op = parseGraphqlRequest(input, init)
     if (op?.op === 'KeeperForkParentAccessQuery') {
       expect(op.vars).toEqual({ keeper })
-      return Response.json({ data: { keepers: { observerInstanceId: 'instance-a', members: [
+      return Response.json({ data: { keepers: { observerInstanceId: instance, members: [
         { name: keeper, observation: { __typename: 'KeeperRosterReady', ownership: { kind: owner } } },
       ] } } })
     }
@@ -33,10 +35,14 @@ function mockReads(owner = 'OPERATOR', served = 'instance-a') {
     reads.push(url)
     const data = url.searchParams.has('before') ? {
       ...page, next_before: null, rows: [{ ...origin, ticket: '72', first_opening: null, observed_turns: 0 }],
-    } : page
+    } : report
     return Response.json(data, { headers: { 'x-masc-sse-instance-id': served } })
   })
-  return { network, reads }
+  return { network, reads, restart(next: string, replacement: ParentForks) {
+    instance = next
+    served = next
+    report = replacement
+  } }
 }
 
 beforeEach(() => {
@@ -65,6 +71,28 @@ describe('following a parent turn through its own Fork receipts', () => {
       { ...page, rows: [{ ...origin, joined_at: null }] },
     ]) expect(() => decodeParentForks(bad, keeper, parent, null)).toThrow()
     expect(() => decodeParentForks(page, keeper, parent, ticket)).toThrow()
+  })
+
+  it('never carries a cursor across instances and allows an explicit first page before SSE', async () => {
+    const { reads, restart } = mockReads()
+    const ui = render(h(ForkIntakeDetails, { keeper, parent, visit: vi.fn() }))
+    fireEvent.click(ui.getByRole('button', { name: /Fork 보기/ }))
+    await ui.findByRole('button', { name: /research #14/ })
+    restart('instance-b', { ...page, turn_log: 'unavailable', next_before: null,
+      rows: [{ ...origin, first_opening: null, observed_turns: 0 }] })
+    fireEvent.click(ui.getByRole('button', { name: '이전 분기 보기' }))
+    await ui.findByRole('alert')
+    expect(reads).toHaveLength(1)
+    fireEvent.click(ui.getByRole('button', { name: '분기 새로고침' }))
+    await ui.findByText(/턴 기록을 읽지 못해/)
+    expect(ui.queryByRole('button', { name: /research #14/ })).toBeNull()
+    expect(reads).toHaveLength(2)
+    expect(reads[1]!.searchParams.has('before')).toBe(false)
+    restart('instance-c', page)
+    fireEvent.click(ui.getByRole('button', { name: /Fork 접기/ }))
+    fireEvent.click(ui.getByRole('button', { name: /Fork 보기/ }))
+    await ui.findByRole('button', { name: /research #14/ })
+    expect(reads).toHaveLength(3)
   })
 
   it.each(['PERSON', 'UNKNOWN'])('makes no journal read for %s ownership', async owner => {

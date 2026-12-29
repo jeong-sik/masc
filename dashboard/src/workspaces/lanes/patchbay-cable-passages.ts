@@ -251,7 +251,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
         if (!visible && baseline.current?.keeper === selection.keeper) pin(null)
       }
       const stale = load.kind === 'older' && outcome === load.lines
-        ? '이전 턴을 읽지 못했습니다. 전달 시점까지 확인된 구간은 그대로 표시합니다.' : undefined
+        ? '이전 턴을 읽지 못했습니다. 확인된 구간은 유지했습니다. 이전 턴 더 찾기로 다시 시도할 수 있습니다.' : undefined
       setState({ kind: 'read', outcome, stale })
     })
   }, [read, patchId, cableId, fromJack, toJack, pin])

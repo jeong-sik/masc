@@ -348,7 +348,15 @@ let record_reservation db ~event_key ts =
       let* () = bind db st [text event_key; text (Slack_ts.to_string ts)] in
       Sql.done_ ~error:storage_failure db st ~operation)
 
+let reservation_timestamp = function
+  | Webhook _ | Chat { interaction = Message | Ambient | Post _ | Reply _; _ } -> Ok None
+  | Chat { channel; interaction = Not_taken (Bot_thread_reserved ts); _ } ->
+    (match channel with
+     | Slack { team_id = Some team } when not (String.equal team "") -> Ok (Some ts)
+     | Slack _ | Discord _ | Telegram | Imessage -> Error Unavailable)
+
 let write_row ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ?(uploads = []) ?webhook_run event =
+  let* reservation = reservation_timestamp event in
   let service, kind, state, label, installation, http, tenant_id = fields event in
   let visibility = scope owner in
   (* Provider event ids can recur in different workspaces. The reader
@@ -359,8 +367,6 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ?(
     @ Option.to_list tenant_id) in
   let valid_scope = match owner, event with
     | Installation, Chat _ -> false
-    | Keeper _, Chat { channel = Slack { team_id = None } | Discord _ | Telegram | Imessage;
-                       interaction = Not_taken _; _ } -> false
     | Installation, Webhook _ -> true
     | Keeper { name; principal }, (Chat _ | Webhook _) -> name <> "" && principal <> "" in
   let receipt_id =
@@ -408,10 +414,9 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ?(
             optional text receipt_id; optional text detail_str; optional text tenant_id] in
           Sql.done_ ~error:storage_failure db st ~operation) in
         let inserted = Sqlite3.changes db = 1 in
-        let* () = match event with
-          | Chat { interaction = Not_taken (Bot_thread_reserved ts); _ } when inserted ->
-            record_reservation db ~event_key ts
-          | Chat _ | Webhook _ -> Ok () in
+        let* () = match reservation with
+          | Some ts when inserted -> record_reservation db ~event_key ts
+          | Some _ | None -> Ok () in
         let* () = match webhook_run with
           | Some run when inserted ->
               let operation = "index webhook run receipt" in

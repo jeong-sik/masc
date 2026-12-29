@@ -81,6 +81,7 @@ let request_headers { config; auth_headers } ~body =
 type cached_prefix =
   { handle : Gemini_context_cache.handle
   ; plain : Complete_common.serialized_http_request
+  ; confirm_refusal : unit -> bool
   }
 
 type t =
@@ -133,16 +134,28 @@ let after_refusal attempt credential refusal =
       Send_again { attempt with may_renew = false; first = false })
   else (
     match attempt.cached_prefix with
-    | Some { handle; plain } when Gemini_context_cache.is_cached_content_error refusal ->
-      Gemini_context_cache.invalidate ~key:handle.key;
-      Diag.warn
-        "gemini_context_cache"
-        "stale cachedContent %s rejected for model=%s; retrying with implicit caching"
-        handle.resource_name
-        config.model_id;
-      Send_again
-        { request = plain; cached_prefix = None; may_renew = false; first = false }
-    | Some _ | None -> Decided)
+    | None -> Decided
+    | Some { handle; plain; confirm_refusal } ->
+      let retry evidence =
+        Diag.warn
+          "gemini_context_cache"
+          "cachedContent %s rejected for model=%s, retrying with implicit caching"
+          evidence config.model_id;
+        Send_again
+          { request = plain; cached_prefix = None; may_renew = false; first = false }
+      in
+      match Gemini_context_cache.classify_refusal ~handle refusal with
+      | Resource_rejected ->
+        Gemini_context_cache.invalidate handle;
+        retry "resource"
+      | Check_resource ->
+        if confirm_refusal ()
+        then (
+          Gemini_context_cache.invalidate handle;
+          retry "resource lookup")
+        else Decided
+      | Field_rejected -> retry "request field"
+      | Unattributed -> Decided)
 ;;
 
 (* The cached prefix this call may name, created now when there is none yet. *)
@@ -241,5 +254,18 @@ let first
      with
      | Error _ -> Ok plain
      | Ok cached ->
-       Ok { plain with request = cached; cached_prefix = Some { handle; plain = request } })
+       let confirm_refusal () =
+         match remaining () with
+         | Error `Spent -> false
+         | Ok remaining_s ->
+           let timeout_s =
+             Option.bind clock (fun _ ->
+               Deadline_window.shorter config.connect_timeout_s remaining_s)
+           in
+           Gemini_context_cache.confirm_refusal
+             ~net ?clock ?timeout_s ?connection_cache ~config
+             ~auth_headers:credential.auth_headers handle
+       in
+       let cached_prefix = Some { handle; plain = request; confirm_refusal } in
+       Ok { plain with request = cached; cached_prefix })
 ;;

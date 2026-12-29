@@ -3,8 +3,6 @@ module Catalog = Llm_provider.Vendor_error_catalog
 module Wire = Llm_provider.Provider_wire_boundary
 module Retry = Llm_provider.Retry
 module Glm = Llm_provider.Backend_glm
-module Gemini_cache = Llm_provider.Gemini_context_cache
-module Http_error = Llm_provider.Http_error
 
 let read_file path =
   let ic = open_in_bin path in
@@ -52,7 +50,7 @@ invalid_request = ["1301"]
 context_overflow = ["1261"]
 
 [gemini_cached_content]
-markers = ["cachedcontent"]
+fields = ["cachedContent"]
 |}
 ;;
 
@@ -104,7 +102,7 @@ let test_fail_closed_validation () =
   expect_error
     "missing required section"
     (replace_first
-       ~needle:"[gemini_cached_content]\nmarkers = [\"cachedcontent\"]"
+       ~needle:"[gemini_cached_content]\nfields = [\"cachedContent\"]"
        ~replacement:""
        minimal_valid_toml);
   expect_error
@@ -113,8 +111,8 @@ let test_fail_closed_validation () =
   expect_error
     "unknown key in section"
     (replace_first
-       ~needle:"markers = [\"cachedcontent\"]"
-       ~replacement:"markers = [\"cachedcontent\"]\nextra = [\"oops\"]"
+       ~needle:"fields = [\"cachedContent\"]"
+       ~replacement:"fields = [\"cachedContent\"]\nextra = [\"oops\"]"
        minimal_valid_toml);
   expect_error
     "empty array rejected"
@@ -125,26 +123,26 @@ let test_fail_closed_validation () =
   expect_error
     "non-array scalar string rejected"
     (replace_first
-       ~needle:"markers = [\"cachedcontent\"]"
-       ~replacement:"markers = \"cachedcontent\""
+       ~needle:"fields = [\"cachedContent\"]"
+       ~replacement:"fields = \"cachedContent\""
        minimal_valid_toml);
   expect_error
     "blank entry rejected"
     (replace_first
-       ~needle:"markers = [\"cachedcontent\"]"
-       ~replacement:"markers = [\"   \"]"
+       ~needle:"fields = [\"cachedContent\"]"
+       ~replacement:"fields = [\"   \"]"
        minimal_valid_toml);
   expect_error
     "untrimmed entry rejected"
     (replace_first
-       ~needle:"markers = [\"cachedcontent\"]"
-       ~replacement:"markers = [\" cachedcontent \"]"
+       ~needle:"fields = [\"cachedContent\"]"
+       ~replacement:"fields = [\" cachedContent \"]"
        minimal_valid_toml);
   expect_error
-    "uppercase gemini marker rejected"
+    "obsolete prose markers rejected"
     (replace_first
-       ~needle:"markers = [\"cachedcontent\"]"
-       ~replacement:"markers = [\"CachedContent\"]"
+       ~needle:"fields = [\"cachedContent\"]"
+       ~replacement:"markers = [\"cachedcontent\"]"
        minimal_valid_toml);
   expect_error
     "duplicate entry within same table rejected"
@@ -284,26 +282,12 @@ let test_vendor_tokens_classify_identically () =
     (Catalog.is_structured_auth_token "UNAUTHENTICATED");
   check bool "Google PERMISSION_DENIED authorization" true
     (Catalog.is_structured_authorization_token "PERMISSION_DENIED");
-  check
-    (list string)
-    "Gemini cachedContent markers"
-    [ "cachedcontent"; "cached_content"; "cached content" ]
-    (Catalog.gemini_cached_content_markers ());
   List.iter
-    (fun msg ->
-       let err =
-         Http_error.HttpError
-           { code = 400
-           ; body = Http_error.Received (Printf.sprintf {|{"error":{"message":%S}}|} msg)
-           ; retry_after_header = None
-           }
-       in
-       check bool ("Gemini cachedContent marker recognized: " ^ msg) true
-         (Gemini_cache.is_cached_content_error err))
-    [ "CachedContent resource expired"
-    ; "invalid cached_content handle"
-    ; "cached content not found"
-    ];
+    (fun field -> check bool field true (Catalog.is_gemini_cached_content_field field))
+    [ "cachedContent"; "cached_content" ];
+  List.iter
+    (fun field -> check bool field false (Catalog.is_gemini_cached_content_field field))
+    [ "CachedContent"; "cached content"; "cachedContent.foo"; "request.cached_content" ];
   (* Mistral 2303 / billing_api_budget_exhausted *)
   check bool "Mistral 2303 http quota code" true (Catalog.is_http_quota_code "2303");
   check bool "Mistral 2303 structured quota code" true (Catalog.is_structured_quota_code "2303");

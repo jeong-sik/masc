@@ -31,7 +31,7 @@ type t =
   ; structured_authorization_tokens : String_set.t
   ; structured_unavailable_tokens : String_set.t
   ; glm_codes : glm_code_class String_map.t
-  ; gemini_cached_content_markers : string list
+  ; gemini_cached_content_fields : String_set.t
   }
 
 let normalize_lower s = String.lowercase_ascii (String.trim s)
@@ -150,49 +150,6 @@ let parse_string_set ~section ~field ~normalize section_toml =
         else loop (String_set.add canonical seen) rest)
   in
   loop String_set.empty items
-;;
-
-let parse_lowercase_markers ~section ~field section_toml =
-  let* items = parse_non_empty_string_array ~section ~field section_toml in
-  let rec loop seen acc = function
-    | [] -> Ok (List.rev acc)
-    | raw :: rest ->
-      let trimmed = String.trim raw in
-      if trimmed = ""
-      then
-        Error
-          (Printf.sprintf
-             "vendor error catalog [%s].%s entries must not be empty"
-             section
-             field)
-      else if not (String.equal raw trimmed)
-      then
-        Error
-          (Printf.sprintf
-             "vendor error catalog [%s].%s entry %S must not have leading or trailing \
-              whitespace"
-             section
-             field
-             raw)
-      else if not (String.equal raw (String.lowercase_ascii raw))
-      then
-        Error
-          (Printf.sprintf
-             "vendor error catalog [%s].%s entry %S must be lowercase"
-             section
-             field
-             raw)
-      else if String_set.mem raw seen
-      then
-        Error
-          (Printf.sprintf
-             "vendor error catalog [%s].%s contains duplicate entry %S"
-             section
-             field
-             raw)
-      else loop (String_set.add raw seen) (raw :: acc) rest
-  in
-  loop String_set.empty [] items
 ;;
 
 let lowercase_set set =
@@ -413,10 +370,10 @@ let parse_toml (contents : string) : (t, string) result =
     require_section_table
       toml
       ~section:"gemini_cached_content"
-      ~allowed_keys:[ "markers" ]
+      ~allowed_keys:[ "fields" ]
   in
-  let* gemini_cached_content_markers =
-    parse_lowercase_markers ~section:"gemini_cached_content" ~field:"markers" gemini_tbl
+  let* gemini_cached_content_fields =
+    parse_string_set ~section:"gemini_cached_content" ~field:"fields" ~normalize:Fun.id gemini_tbl
   in
   (* Cross-class disjointness invariants *)
   let* () =
@@ -482,7 +439,7 @@ let parse_toml (contents : string) : (t, string) result =
     ; structured_authorization_tokens
     ; structured_unavailable_tokens
     ; glm_codes
-    ; gemini_cached_content_markers
+    ; gemini_cached_content_fields
     }
 ;;
 
@@ -563,6 +520,6 @@ let classify_glm_code ?(catalog = default) code =
   String_map.find_opt code catalog.glm_codes
 ;;
 
-let gemini_cached_content_markers ?(catalog = default) () =
-  catalog.gemini_cached_content_markers
+let is_gemini_cached_content_field ?(catalog = default) field =
+  String_set.mem field catalog.gemini_cached_content_fields
 ;;

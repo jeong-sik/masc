@@ -62,7 +62,8 @@ val first
   -> (t, Http_error.http_error) result
 (** The attempt a call opens with: the request itself or, when [config] opts
     into explicit Gemini caching, the one that names the cached prefix.
-    [remaining] is what the call's budgets have left for creating that prefix.
+    [remaining] is re-evaluated before prefix creation and before checking
+    the prefix after a refusal.
     [Error] when creating it met a 401 and the credential cannot be read
     again. *)
 
@@ -81,7 +82,8 @@ type next =
   | Decided  (** The refusal is the answer of the call. *)
   | Send_again of t
     (** The same request under the credential just read again, or the plain
-        request when the provider no longer knows the cached prefix. *)
+        request when the provider identifies the cache resource or field,
+        including on a direct lookup of that resource. *)
   | Credential_unreadable of Http_error.http_error
 
 val after_refusal : t -> credential -> Http_error.http_error -> next

@@ -2,7 +2,7 @@
 #
 # Single declarative source of truth for external LLM provider wire error codes,
 # types, gRPC statuses, detail reasons, Z.AI/GLM numeric error classes, and
-# Gemini cachedContent markers.
+# Gemini cachedContent field paths.
 #
 # Embedded at compile time into [Llm_provider.Vendor_error_catalog] via
 # [packages/agent_core/lib/llm_provider/dune].
@@ -300,11 +300,6 @@ context_overflow = [
 ]
 
 [gemini_cached_content]
-# Google Gemini / Vertex AI explicit cachedContents invalidation markers
-# matched against lowercased RPC detail/field/message text on HTTP 400/403.
-# Ref: https://ai.google.dev/gemini-api/docs/caching
-markers = [
-  "cachedcontent",
-  "cached_content",
-  "cached content",
-]
+# Exact JSON and proto names in google.rpc.BadRequest.FieldViolation.
+# Ref: https://ai.google.dev/api/generate-content#method:-models.generatecontent
+fields = ["cachedContent", "cached_content"]

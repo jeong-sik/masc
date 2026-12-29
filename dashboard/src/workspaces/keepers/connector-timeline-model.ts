@@ -11,7 +11,7 @@ import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
-import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, isChannel, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -310,7 +310,9 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
 }
 
 export interface TimelineFilters {
-  readonly flow?: Flow
+  // Messages span both directions. They are a filter, never a second count
+  // for a receipt in the activity totals.
+  readonly flow?: Flow | 'messages'
   readonly keepers?: readonly string[]
   readonly services?: readonly string[]
   readonly query?: string
@@ -356,7 +358,9 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const provider = row.connection.providerId
     const keeper = rowKeeper(row)
     const operationId = operationKey(row)
-    const matchesFlow = !filters.flow || row.flow === filters.flow
+    const matchesFlow = filters.flow === 'messages'
+      ? (row.flow === 'in' || row.flow === 'out') && isChannel(row.receipt.service)
+      : !filters.flow || row.flow === filters.flow
     if (operationId !== null && singleService === provider && matchesFlow
       && (row.flow !== 'decision' || row.operationLabel || !tools.has(operationId))) {
       tools.set(operationId, row.flow === 'decision' ? row.operationLabel ?? row.operation : row.operation)

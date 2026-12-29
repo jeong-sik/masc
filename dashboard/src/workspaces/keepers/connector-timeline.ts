@@ -3,7 +3,7 @@ import {
   type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import {
-  BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, MessagesSquare, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
@@ -650,7 +650,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     return { key, label, channel, account: choice ? account : undefined, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
   })
   const recovery = changeRecovery(changes, filters)
-  const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
+  const messagesOnly = filters.flow === 'messages'
+  const incoming = messagesOnly && later.flow === 'messages' && results.length
+    ? results.filter(row => row.flow === 'in').length : null
+  const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out' || messagesOnly)
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || receiptOutcomes.has(filters.outcome))
   const webhookOperation = filters.tool?.startsWith('receipt:webhook_')
@@ -658,7 +661,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     && (!filters.services?.length || filters.services.some(isChannel))
     && (!pickedScopes.length || pickedScopes.some(s => s.channel
       && (!filters.services?.length || filters.services.includes(s.channel))))
-  const canMatchWebhooks = canMatchReceipts && (!filters.tool || webhookOperation)
+  const canMatchWebhooks = !messagesOnly && canMatchReceipts && (!filters.tool || webhookOperation)
     && (!filters.services?.length || filters.services.includes('webhook'))
     && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
   const canPageReceipts = moreReceipts && (canMatchChannels || canMatchWebhooks)
@@ -993,7 +996,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <div className="ct-notice">
         ${preferences && directWebhook && visibility !== 'all' && html`
           <span role="status">이 링크를 보는 동안 웹훅을 모두 표시합니다.</span>`}
-        ${preferences && !directWebhook && !linked && html`
+        ${preferences && !directWebhook && !linked && (messagesOnly || canMatchChannels) && html`
+          <button type="button" className="ct-messages" aria-pressed=${messagesOnly}
+            title="메신저에서 주고받은 기록과 채널 관찰만 표시합니다."
+            onClick=${() => patch({ flow: messagesOnly ? undefined : 'messages' })}>
+            <${MessagesSquare} size=${15} aria-hidden="true" />대화만
+            ${messagesOnly && html`<${X} size=${14} aria-hidden="true" />`}
+          </button>
+          ${incoming !== null && html`<span>수신 ${incoming.toLocaleString()}건 · 발신 ${(results.length - incoming).toLocaleString()}건</span>`}`}
+        ${preferences && !directWebhook && !linked && !messagesOnly && html`
           <div className="ct-webhook-filter">
           <label className="ct-webhook-mode" data-pinned="true" data-quiet=${preferences.view.webhooks !== 'all'}
             title="표시할 기록만 고릅니다. 웹훅 수신·발신과 트리거는 계속 동작합니다.">
@@ -1013,7 +1024,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${visibility === 'problems' ? '모두 보기' : '문제만'}
           </button>
           </div>`}
-        ${hasEventTimes && !linked && html`
+        ${hasEventTimes && !linked && !messagesOnly && html`
           <label className="ct-webhook-mode" data-quiet=${timeBasis === 'occurred'}
             title="불러온 CloudEvents의 정렬, 날짜, 시간대 필터에 적용합니다. 발생 시각이 없으면 수신 시각을 씁니다.">
             <${Clock3} size=${14} aria-hidden="true" />
@@ -1028,10 +1039,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="occurred">발생 시각</option>
             </select>
           </label>`}
-        ${hasEventTimes && timeBasis === 'occurred' && html`<span>불러온 이벤트 기준 · 발생 시각이 없으면 수신 시각을 사용합니다.</span>`}
+        ${hasEventTimes && !messagesOnly && timeBasis === 'occurred' && html`<span>불러온 이벤트 기준 · 발생 시각이 없으면 수신 시각을 사용합니다.</span>`}
         ${preferences && directPatch && preferences.view.patches !== 'all' && html`
           <span role="status">이 링크를 보는 동안 Patchbay를 모두 표시합니다.</span>`}
-        ${preferences && !personal && !directPatch && html`
+        ${preferences && !personal && !directPatch && !messagesOnly && html`
           <label className="ct-webhook-mode" data-pinned=${hidePatches} data-quiet=${hidePatches}
             title="표시할 기록만 고릅니다. 패치 케이블은 계속 신호를 전합니다.">
             <${Cable} size=${14} aria-hidden="true" />
@@ -1046,7 +1057,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </label>`}
         ${preferences && !summaries && directTools && preferences.view.rawTools !== 'all' && html`
           <span role="status">이 링크를 보는 동안 원문 전용 호출을 모두 표시합니다.</span>`}
-        ${preferences && !summaries && !directTools && html`
+        ${preferences && !summaries && !directTools && !messagesOnly && html`
           <label className="ct-webhook-mode" data-quiet=${preferences.view.rawTools !== 'all'}
             title="표시할 기록만 고릅니다. 카드 템플릿이 없는 호출도 계속 기록됩니다.">
             <${FileCode2} size=${14} aria-hidden="true" />

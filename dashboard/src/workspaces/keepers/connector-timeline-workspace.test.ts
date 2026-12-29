@@ -886,6 +886,63 @@ describe('Keeper workspace connector timeline', () => {
     expect(paths).not.toContain('/api/v1/external-activity')
   })
 
+  it('finds both message directions behind webhooks and returns to the same problems cursor', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'problems', filters: {} }))
+    const issue = { ...hook, ts: 400, state: 'unconfirmed', http_status: 503 }
+    const reply = { ...incoming, ts: 300, id: 'e'.repeat(64), label: 'shipping', kind: 'reply', state: 'confirmed' }
+    const activity = vi.fn((url: URL) => {
+      if (url.searchParams.get('webhooks') === 'hidden') return activityPage([incoming, reply])
+      if (url.searchParams.has('before')) return activityPage([incoming])
+      return activityPage([issue], issue.id)
+    })
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 503')
+    fireEvent.click(view.getByRole('button', { name: '대화만' }))
+    await view.findByText('#product-reviews')
+    expect(view.getByText('#shipping')).toBeTruthy()
+    expect(view.queryByText('HTTP 503')).toBeNull()
+    expect(view.queryByRole('button', { name: '이전 수발신 더 보기' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '대화만', pressed: true }))
+    await view.findByText('HTTP 503')
+    fireEvent.click(view.getByRole('button', { name: '이전 수발신 더 보기' }))
+    await view.findByText('#product-reviews')
+    expect(view.queryByText('#shipping')).toBeNull()
+    expect(activity.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      { webhooks: 'problems' }, { webhooks: 'hidden' }, { webhooks: 'problems', before: issue.id },
+    ])
+  })
+
+  it('restores Messages only on a fresh visit and retries from the last channel receipt', async () => {
+    let retry = false
+    const activity = vi.fn((url: URL) => {
+      if (!url.searchParams.has('webhooks')) return activityPage([incoming, hook], hook.id)
+      if (!retry) return Response.json({}, { status: 503 })
+      return activityPage([{ ...incoming, id: 'd'.repeat(64), ts: 200, label: 'older-chat' }])
+    })
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    fireEvent.click(view.getByRole('button', { name: '대화만' }))
+    const again = await view.findByRole('button', { name: '수발신 다시 시도' })
+    expect(view.getByText('#product-reviews')).toBeTruthy()
+    retry = true
+    fireEvent.click(again)
+    await view.findByText('#older-chat')
+    view.unmount()
+    const restored = render(html`<${route} />`)
+    await restored.findByText('#older-chat')
+    expect(restored.getByRole('button', { name: '대화만', pressed: true })).toBeTruthy()
+    expect(restored.queryByText('HTTP 202')).toBeNull()
+    expect(activity.mock.calls.map(([url]) => url.search)).toEqual([
+      '', '?webhooks=hidden&before=' + incoming.id, '?webhooks=hidden&before=' + incoming.id,
+      '', '?webhooks=hidden&before=' + incoming.id,
+    ])
+  })
+
   it('looks past a full Webhook page on a messenger link and restores the unfiltered cursor', async () => {
     const activity = vi.fn((url: URL) => {
       if (url.searchParams.get('webhooks') === 'hidden') return activityPage([incoming])

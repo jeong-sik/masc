@@ -96,6 +96,8 @@ export interface Word {
   readonly frame: string
   /** A position by itself does not identify a drawing. */
   readonly picture?: string
+  /** The element around the innermost one there, by its mark, when the person picked that. */
+  readonly picked?: string
   readonly x: number
   readonly y: number
   readonly say: string
@@ -104,7 +106,7 @@ export interface Word {
 /** A word that the studio keeps. */
 export interface Pin extends Word {
   readonly id: number
-  /** The element that lies there, and the words on it. */
+  /** The element that it is about, and the words on it. */
   readonly mark?: string
   readonly on?: string
   readonly at: number
@@ -288,7 +290,7 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
   || 'The answer names a draft that was not shown'))
 
 const wordFields = {
-  draft: FromOne, frame: Schema.NonEmptyString, picture: Schema.optional(Sha),
+  draft: FromOne, frame: Schema.NonEmptyString, picture: Schema.optional(Sha), picked: Schema.optional(Schema.NonEmptyString),
   x: Schema.NonNegativeInt, y: Schema.NonNegativeInt, say: Schema.String,
 }
 export const readWord = Schema.decodeUnknownSync(Schema.Struct(wordFields))

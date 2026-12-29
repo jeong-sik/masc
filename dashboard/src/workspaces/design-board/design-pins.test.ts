@@ -18,9 +18,12 @@ function page(pins: readonly Pin[] = []) {
   return ok({ status: 'confirmed', result })
 }
 
+/** The Keeper hears of every word at once. */
+const heard = async () => true
+
 function tab(post: Post) {
   const line = openLine(post)
-  return openPins('studio', line, openStore(line))
+  return openPins('studio', line, openStore(line), heard)
 }
 
 async function offlineTab(...words: Word[]) {
@@ -128,7 +131,7 @@ it('withdraws a matching copy saved by another tab after the server pin was show
     return ok({ status: 'confirmed', result: null })
   })
   const store = openStore(line)
-  const here = openPins('studio', line, store)
+  const here = openPins('studio', line, store, heard)
   await store.readDesign(bakery)
   const [shown] = here.of(bakery)
   if (shown?.way.kind !== 'kept') throw new Error('Expected a server pin')
@@ -155,7 +158,7 @@ it('keeps a withdrawal retryable when the browser refuses to remove the saved wo
 it('keeps the other tab’s unsent word when saving and removing a word', async () => {
   const openTab = () => {
     const line = openLine(async () => null)
-    return openPins('studio-two-tabs', line, openStore(line))
+    return openPins('studio-two-tabs', line, openStore(line), heard)
   }
   const a = openTab()
   const b = openTab()
@@ -200,7 +203,7 @@ it('neither shows nor sends to one account what another left in two tabs', async
   const sent: unknown[] = []
   const openTab = (scope: string) => {
     const line = openLine(async (action) => { sent.push(action); return null })
-    return openPins(scope, line, openStore(line))
+    return openPins(scope, line, openStore(line), heard)
   }
   openTab('mina').leave('bakery', remark)
   openTab('mina').leave('bakery', { ...remark, say: '더 크게' })

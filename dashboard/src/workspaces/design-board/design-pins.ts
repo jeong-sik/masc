@@ -1,6 +1,6 @@
-/** The words that people leave at places of the drafts. Each goes to the studio as soon as it is left. Until the studio is
- *  known to have it, this browser keeps it for that person alone (`Board.marksScope`): it is sent once more by itself, and
- *  must not go out as the word of whoever signs in next. */
+/** The words that people leave at places of the drafts. Each goes to the studio as soon as it is left, and from there to
+ *  the Keeper. Until both are known to have it, this browser keeps it for that person alone (`Board.marksScope`): it is sent
+ *  once more by itself, and must not go out as the word of whoever signs in next. */
 
 import { computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { readPersistedValue } from '../../lib/persisted-ui-signal'
@@ -27,10 +27,19 @@ interface Going {
   readonly way: Exclude<Way, { readonly kind: 'kept' }>
 }
 
-/** Only another note on the very same picture can confirm a lost write. */
-const keyOf = ({ draft, frame, x, y, say, picture }: Word) =>
-  JSON.stringify([draft, frame, x, y, say, ...(picture === undefined ? [] : [picture])])
-const wordOf = ({ draft, frame, x, y, say, picture }: Word): Word => ({ draft, frame, x, y, say, picture })
+/** Only another note on the very same picture, about the same element, can confirm a lost write. */
+const keyOf = ({ draft, frame, x, y, say, picture, picked }: Word) =>
+  JSON.stringify([draft, frame, x, y, say, ...(picture === undefined ? [] : [picture]), ...(picked === undefined ? [] : [{ picked }])])
+const wordOf = ({ draft, frame, x, y, say, picture, picked }: Word): Word => ({ draft, frame, x, y, say, picture, picked })
+
+/** Where a word was left, as the tools of a Keeper take it. */
+export function placeOf(design: string, { draft, frame, x, y, mark, picked, on }: Pin): string {
+  const element = mark ?? picked
+  return `${design}/${draft}${element === undefined ? '' : `#${element}`}${on === undefined ? '' : ` (${on})`}, ${frame} 화면의 (${x}, ${y})`
+}
+
+/** Tells the Keeper of a word that the studio keeps. `false` when nothing says whether that arrived. */
+export type Tell = (design: string, pin: Pin) => Promise<boolean>
 
 export interface Pins {
   /** Every word of a design. */
@@ -44,7 +53,7 @@ export interface Pins {
   sendAll(): void
 }
 
-export function openPins(scope: string, line: Line, store: DesignStore): Pins {
+export function openPins(scope: string, line: Line, store: DesignStore, tell: Tell): Pins {
   const going = new Map<string, Signal<readonly Going[]>>()
   /** Every word has an entry of its own: two tabs with one list between them would wipe out each other's words. */
   const wordPrefix = (design: string) => `dashboard:design-pins:${JSON.stringify([scope, design])}:`
@@ -144,9 +153,15 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     // Until the design is known, the word has no other place on the screen.
     if (store.design(design).peek().kind !== 'known') await store.readDesign(design)
     store.amend(design, had => ({ ...had, pins: [...had.pins.filter(({ id }) => id !== pin.id), pin] }))
-    drop(design, keyOf(word))
     // The way is open again, for those that were lost before this one too.
     void send(design)
+    await passOn(design, word, pin)
+  }
+
+  /** On the screen the studio's own pin has taken the place of this copy. It stays until the Keeper has the word, too. */
+  async function passOn(design: string, word: Word, pin: Pin): Promise<void> {
+    if (await tell(design, pin)) drop(design, keyOf(word))
+    else turn(design, word, { kind: 'lost', say: '' })
   }
 
   /** A word whose answer was lost may be there. So the design is read before it is sent once more. */
@@ -157,10 +172,12 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     await store.readDesign(design)
     const known = store.design(design).peek()
     const say = troubleIn(known)
-    const there = new Set(known.kind === 'known' ? known.value.pins.map(keyOf) : [])
+    const there = new Map((known.kind === 'known' ? known.value.pins : []).map(pin => [keyOf(pin), pin]))
     for (const word of words) {
-      if (there.has(keyOf(word))) drop(design, keyOf(word))
-      else if (say !== undefined) turn(design, word, { kind: 'lost', say })
+      const pin = there.get(keyOf(word))
+      if (pin !== undefined) {
+        if (stillPending(design, word)) void passOn(design, word, pin)
+      } else if (say !== undefined) turn(design, word, { kind: 'lost', say })
       else void sendOne(design, word)
     }
   }

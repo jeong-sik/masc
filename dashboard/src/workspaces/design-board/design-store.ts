@@ -189,7 +189,7 @@ export function openStore(line: Line): DesignStore {
   }
 }
 
-const closed = (round: Round) => round.answer !== null || round.withdrawn !== null
+export const isClosed = (round: Round) => round.answer !== null || round.withdrawn !== null
 
 /** One question as the readings have it. A question that was closed never opens again, so a reading that says so wins. */
 export function roundOf(store: DesignStore, design: string, number: number): Round | undefined {
@@ -198,5 +198,5 @@ export function roundOf(store: DesignStore, design: string, number: number): Rou
   const waiting = front.kind === 'known'
     ? front.value.waiting.find(round => round.design === design && round.round === number) : undefined
   const kept = history.kind === 'known' ? history.value.rounds.find(round => round.round === number) : undefined
-  return kept !== undefined && (waiting === undefined || closed(kept)) ? kept : waiting
+  return kept !== undefined && (waiting === undefined || isClosed(kept)) ? kept : waiting
 }

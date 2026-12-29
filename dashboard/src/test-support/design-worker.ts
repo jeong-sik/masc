@@ -225,10 +225,13 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
       }
       case 'pin': {
         const one = designOf(action.design)
-        const { draft, frame, picture, x, y, say } = action as unknown as Pin
+        const { draft, frame, picture, picked, x, y, say } = action as unknown as Pin
         const shot = one.drafts.find(({ n }) => n === draft)?.shots.find(shown => shown.frame === frame)
         if (shot === undefined || x >= shot.width || y >= shot.height) throw new Refused('그런 자리가 없습니다.')
-        const pin: Pin = { id: lastPin += 1, draft, frame, picture, x, y, say, ...pinTarget?.(shot, x, y), at: Date.now() / 1000 }
+        const pin: Pin = {
+          id: lastPin += 1, draft, frame, picture, picked, x, y, say, ...pinTarget?.(shot, x, y),
+          ...(picked === undefined ? {} : { mark: picked }), at: Date.now() / 1000,
+        }
         one.pins = [...one.pins ?? [], pin]
         return pin
       }

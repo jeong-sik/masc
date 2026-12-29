@@ -199,6 +199,14 @@ function decodeRecoveredChatOperation(
   }
 }
 
+/** What became of one message to a Keeper. `not_found`: the server has none with this id. */
+export function readChatOperation(keeper: string, operationId: string, signal?: AbortSignal) {
+  return apiGet(
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/chat/operations/${encodeURIComponent(operationId)}`,
+    { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
+  )
+}
+
 export async function recoverCutReplyFromJournal(
   keeper: string,
   operationId: string,
@@ -230,12 +238,7 @@ export async function recoverCutReplyFromJournal(
   }
   // Observe settlement before reading the journal. If the record was still
   // open, even the final turn on the page cannot prove operation success.
-  const keeperPath = `/api/v1/keepers/${encodeURIComponent(keeper)}/chat`
-  const read = { signal: options?.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }
-  const operation = await apiGet(
-    `${keeperPath}/operations/${encodeURIComponent(operationId)}`,
-    { ...read, decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
-  )
+  const operation = await readChatOperation(keeper, operationId, options?.signal)
   if (!operation.ok) return operation
   const { state } = operation.value
   const hasEnded = state !== 'Queued' && state !== 'Running'
@@ -263,8 +266,8 @@ export async function recoverCutReplyFromJournal(
       params.set('since_offset', String(cursor.nextOffset))
     }
     const res = await apiGet<ChatJournalPage>(
-      `${keeperPath}/events?${params.toString()}`,
-      { ...read, decode: (raw) => decodeChatJournalPage(raw, operationId) },
+      `/api/v1/keepers/${encodeURIComponent(keeper)}/chat/events?${params.toString()}`,
+      { signal: options?.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: (raw) => decodeChatJournalPage(raw, operationId) },
     )
     if (!res.ok) {
       if (res.error.kind === 'epoch_stale' || res.error.kind === 'aborted') return res

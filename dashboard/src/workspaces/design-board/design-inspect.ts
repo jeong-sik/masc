@@ -1,5 +1,5 @@
-/** The pin always points to the same spot. Looking at a parent changes only
- *  the highlighted box and its measurements. */
+/** What lies at a place: the innermost box, and those around it. A new word is
+ *  about the one that is chosen. Looking around changes nothing about a word that was left. */
 import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { html } from '../../lib/html'
@@ -24,13 +24,17 @@ type Properties =
 
 export type Inspection = Properties | { readonly kind: 'changed' } | null
 
+/** The box that a word is about. Until somebody picks another, that is the innermost. */
+const aboutIn = (path: readonly MeasuredElement[], { picked }: Pick<Word, 'picked'>) =>
+  path.find(({ mark }) => mark === picked) ?? path.at(-1)
+
 const none = signal<Inspection>(null)
 const obsolete = signal<Inspection>({ kind: 'changed' })
 
 export function useInspection(
   line: Line, design: string, position: Omit<Word, 'say'> | undefined, shown: string | undefined,
 ): ReadonlySignal<Inspection> {
-  const { draft, frame, x, y, picture } = position ?? {}
+  const { draft, frame, x, y, picture, picked } = position ?? {}
   const changed = picture !== undefined && picture !== shown
   // A late result can only write the signal for its own picture and point.
   // The same drawing may have been made again since the vote opened.
@@ -38,12 +42,12 @@ export function useInspection(
     if (changed || !picture || draft === undefined || frame === undefined || x === undefined || y === undefined) return null
     const fields = { design, draft, frame, picture, x, y }
     const view = signal<Properties>({ kind: 'reading' })
-    return { fields, view }
-  }, [design, draft, frame, picture, x, y, changed])
+    return { fields, picked, view }
+  }, [design, draft, frame, picture, x, y, picked, changed])
 
   useEffect(() => {
     if (!selection) return
-    const { fields, view } = selection
+    const { fields, picked, view } = selection
     let active = true
     void line.inspect(fields, () => active).then(reply => {
       if (!active || reply === null) return
@@ -53,7 +57,7 @@ export function useInspection(
       }
       const { path } = reply.value
       const choose = (item: MeasuredElement) => { view.value = { kind: 'found', path, item, choose, fields, line } }
-      const hit = path.at(-1)
+      const hit = aboutIn(path, { picked })
       if (hit) choose(hit)
       else view.value = { kind: 'empty' }
     })
@@ -121,8 +125,9 @@ function paint(name: string, value: string | undefined) {
   </div>`
 }
 
-export function ElementProperties({ inspection, compact, children }: {
-  inspection: Inspection; compact?: boolean; children?: ReactNode
+/** `word` was left here before. */
+export function ElementProperties({ inspection, word, compact, children }: {
+  inspection: Inspection; word?: Word; compact?: boolean; children?: ReactNode
 }) {
   if (!inspection) return null
   if (inspection.kind === 'changed') return html`<p className="db-inspect" role="status">다른 그림에 남긴 메모입니다.</p>`
@@ -132,7 +137,7 @@ export function ElementProperties({ inspection, compact, children }: {
   const { item, path, choose } = inspection
   const { font } = item
   const ground = font ? background(path, item) : item.fill
-  const leaf = path.at(-1)
+  const about = word && aboutIn(path, word)
   return html`
     <section className="db-inspect" aria-label="요소 속성">
       <div className="db-ancestors" role="group" aria-label="상위 요소와 선택한 요소">
@@ -158,6 +163,6 @@ export function ElementProperties({ inspection, compact, children }: {
         <div className="db-dimensions"><dt>요소 크기</dt><dd>${item.width} × ${item.height} px</dd></div>
         ${item.part && html`<div><dt>컴포넌트</dt><dd>${item.part}</dd></div>`}
       </dl>`}
-      ${leaf && item !== leaf && html`<p>메모 위치 · ${nameOf(leaf)}</p>`}
+      ${about && item !== about && html`<p>메모 위치 · ${nameOf(about)}</p>`}
     </section>`
 }

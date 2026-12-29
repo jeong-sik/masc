@@ -948,22 +948,36 @@ copied from an earlier default file still selects those servers under
 The build supplies no decision server. With neither `order` nor
 `destinations`, only explicit job routes can send.
 
-If the running server cannot read `[system_one]`, follow these steps.
+**Switching to the new build.** If the running server cannot read the
+new table, use this sequence.
 
-1. Let current work finish. [Stop the old server](guides/server-startup-ownership.md#stopping-the-running-server)
-   with `masc stop --base-path <base-path> --port <port>` and wait for it
-   to release the workspace. If another process still owns it, leave the
-   live file alone.
-2. Check for edits made since you prepared the copy. Preserve those edits
-   and keep the old file private for rollback. Replace the live file
-   atomically, keeping its permissions, then install the new build.
-3. Run `masc doctor --base-path <base-path>` with the new build. Resolve
-   any runtime configuration error before starting the server. To go
-   back, restore the matching settings before starting the old executable.
-4. Start the new server with the usual workspace and port. Check
-   `/health/ready`, then inspect `system_one.jobs` in `/health?full=1`.
-   If you configured Board decisions, look for `answered` on a destination
-   after an eligible event. An idle route has no response yet.
+1. Before stopping the server, check the private copy with the incoming
+   build's `preview-runtime-config` command if its deployment helper offers it.
+2. Finish active work and suspend automatic restarts. Stop the old service
+   through its supervisor or run `masc stop --base-path <base-path> --port <port>`.
+   [Confirm the workspace is free](guides/server-startup-ownership.md#stopping-the-running-server).
+   If a process still holds it, leave the live file alone.
+3. Compare the live file with the original you copied. Carry any intervening
+   edits into the proposed file and repeat the preview if available. Keep
+   the old executable and a private backup of its matching configuration.
+4. While stopped, replace the live file atomically, preserving permissions.
+   Install the new build and run the normal deployment checks against the
+   actual workspace. Resolve any configuration errors reported by
+   `masc doctor --base-path <base-path>` before starting the server.
+5. Start the intended version with the usual workspace and port and restore
+   the previous restart policy. Check `/health/ready`, then Keeper counts
+   and `system_one.jobs` in `/health?full=1`. For Board decisions, look for
+   `answered` on a destination after an eligible event. An idle route has
+   no response yet.
+
+**Rolling back.** Suspend automatic restarts again, finish active work,
+stop the new server and confirm it has released the workspace. Before
+restoring anything, check the [release notes](../CHANGELOG.md) for the
+versions involved and the [stored-state compatibility guide](guides/DURABLE-STORE-HARD-CUT.md).
+New writes may be unreadable by the old build. Keep writers stopped
+until you have resolved any incompatibility. Restore the old executable
+and its matching configuration together while stopped. Start that
+version, restore the restart policy and check readiness and Keeper counts.
 
 ### Earlier upgrade steps
 

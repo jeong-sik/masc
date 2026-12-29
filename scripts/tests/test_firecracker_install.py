@@ -302,7 +302,7 @@ class Installation(unittest.TestCase):
             self.assertEqual(argv[-1], self.name)
             self.assertTrue(kwargs["quiet"])
             location = json.loads(argv[argv.index("--set") + 1].split(" = ", 1)[1])
-            self.row["config"] = {**self.config, "images": [{**self.config["images"][0], "location": location}]}
+            self.config["images"] = [{**self.config["images"][0], "location": location}]
 
         mutate = Mock(side_effect=edit)
         with patch.dict(prepare.__globals__, debian_image=disk, capture=mutate, instance=lambda _: self.row):
@@ -316,6 +316,7 @@ class Installation(unittest.TestCase):
                 existing.unlink()
             disk.assert_not_called()
             mutate.assert_not_called()
+
             def disk_appears(_cache):
                 (folder / "basedisk").touch()
                 return path

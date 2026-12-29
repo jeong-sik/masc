@@ -237,7 +237,8 @@ it('measures a milli-Candle against the first reading without rounding a large b
   fireEvent.click(await view.findByRole('button', { name: /· Candle · 유통/ }))
   host.balance = '9007199254740993001'
   click('다시 읽기')
-  await view.findByText(/첫 관측 대비 유통량 \+0\.001/, { selector: 'p' })
+  const district = within(view.getByRole('region', { name: '장소 기록' }))
+  await district.findByText(/첫 관측 대비 유통량 \+0\.001/)
   click('지금 해설')
   await view.findByText('사관의 답변')
   expect(host.requests[0]?.evidence).toMatchObject([{ kind: 'candle', text: expect.stringContaining('+0.001') }])

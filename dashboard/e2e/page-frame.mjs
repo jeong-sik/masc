@@ -14,6 +14,9 @@ import * as playwright from 'playwright'
 
 const SETTLE_MS = 5_000
 const ANSWER_MS = 2_000
+const CLOSE_MS = 10_000
+
+const wait = (ms, value) => new Promise(resolve => setTimeout(resolve, ms, value))
 
 const { values } = parseArgs({ options: { browser: { type: 'string', default: 'chromium' } } })
 const engines = new Map([
@@ -115,8 +118,8 @@ document.body.append(frame)
 </script>`
 
 outside.listen(0)
-const sockets = { framed: await stun('framed'), open: await stun('open') }
 await once(outside, 'listening')
+const sockets = { framed: await stun('framed'), open: await stun('open') }
 const base = `http://127.0.0.1:${outside.address().port}`
 const pages = new Map([
   ['/framed/requests', host(requests('framed', base))],
@@ -146,11 +149,12 @@ async function open(path) {
   const page = await (await browser.newContext()).newPage()
   let crashed = false
   page.on('crash', () => { crashed = true })
-  await page.goto(`http://127.0.0.1:${inside.address().port}${path}`)
-  await new Promise(resolve => setTimeout(resolve, SETTLE_MS))
+  // A page that never stops may keep its load event from coming.
+  await page.goto(`http://127.0.0.1:${inside.address().port}${path}`, { waitUntil: 'commit' })
+  await wait(SETTLE_MS)
   const answer = await Promise.race([
     page.evaluate(() => window.heard ?? []).catch(() => null),
-    new Promise(resolve => setTimeout(resolve, ANSWER_MS, null)),
+    wait(ANSWER_MS, null),
   ])
   return { heard: answer, dashboard: crashed ? 'crashed' : answer === null ? 'does not answer' : 'answers' }
 }
@@ -178,7 +182,9 @@ try {
   assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')
   assert.equal(called.dashboard, 'answers', 'a WebRTC attempt took the dashboard down')
 } finally {
-  await browser.close()
+  // A browser with a page that never stops may not close by itself.
+  await Promise.race([browser.close(), wait(CLOSE_MS)])
   for (const socket of Object.values(sockets)) socket.close()
   for (const http of [inside, outside]) { http.close(); http.closeAllConnections() }
 }
+process.exit()

@@ -5,7 +5,7 @@ import { observerHeaders } from '../fixtures/observer/headers.ts'
 import diff from '../src/__generated__/WorldMemoryDiffReadsQuery.graphql.ts'
 import reader from '../src/__generated__/WorldReaderQuery.graphql.ts'
 import { entityPath, ROUTE } from '../src/routes/paths.ts'
-import { worldMemoryReplyHref } from '../src/routes/world-memory-link.ts'
+import { worldMemoryEventHref } from '../src/routes/world-memory-link.ts'
 import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
@@ -258,6 +258,21 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await index.getByRole('button', { name: /r47 ·/ }).waitFor()
   assert.deepEqual(log.operations, ['WorldReaderQuery'])
   await capture(page, size + '-memory-changes')
+  const byNumber = desk.getByRole('searchbox', { name: '변경 목록 검색' })
+  await byNumber.fill('r46')
+  const work = index.getByRole('button', { name: /r46 ·/ })
+  await work.click()
+  await desk.getByRole('link', { name: '이 변경만 열기 →' }).click()
+  await desk.getByRole('link', { name: '기록된 판 분석 →' }).waitFor()
+  assert.deepEqual(log.askedChanges(), [46])
+  assert.equal(new URL(page.url()).hash, worldMemoryEventHref(46))
+  assert.equal(await desk.getByRole('searchbox').count(), 0)
+  assert.equal(await desk.getByRole('radio', { name: '24시간' }).count(), 0)
+  await capture(page, size + '-memory-one-change')
+  await page.goBack()
+  await work.waitFor()
+  assert.equal(await byNumber.inputValue(), 'r46')
+  assert.equal(await work.getAttribute('aria-pressed'), 'true')
   console.info(size, 'Shared memory held the same heading during and after a delayed read, with no unsolicited source or model request')
   if (size === 'desktop') {
     await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
@@ -378,7 +393,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.deepEqual(questions[1].evidence.map(row => row.kind), ['memory'])
   assert.equal(questions[1].memory_range, undefined)
   const selectedLink = () => world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href')
-  const earlier = worldMemoryReplyHref({ factId: 'pier', revision: 1, updatedSeq: 46 })
+  const earlier = worldMemoryEventHref(46)
   assert.equal(await selectedLink(), earlier)
   await capture(page, size + '-world-history')
   await hit('이후 변화 비교')
@@ -386,7 +401,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
   assert.deepEqual(questions[2].evidence.map(row => row.kind), ['memory', 'memory'])
   assert.deepEqual([questions[2].focus, questions[2].compare_to], [1, 2])
-  const later = worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 47 })
+  const later = worldMemoryEventHref(47)
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await world.getByRole('list', { name: '해설의 근거' }).scrollIntoViewIfNeeded()
   await capture(page, size + '-world-compare')
@@ -456,7 +471,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await selectedLink(), earlier)
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await hit('최신 기록 따라가기')
-  assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
+  assert.equal(await selectedLink(), worldMemoryEventHref(56))
   assert.equal(await search.inputValue(), '')
   await search.fill('r48')
   const withdrawn = world.getByRole('button', { name: /r48 · 철회/ })
@@ -559,20 +574,20 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await words.inputValue(), '이 등불은 점검을 마쳤어?')
   console.info(size, 'World kept r54 under the pointer across ten new changes')
   await queue.getByRole('button', { name: /r66 ·/ }).click()
-  assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'west-9', revision: 1, updatedSeq: 66 }))
+  assert.equal(await selectedLink(), worldMemoryEventHref(66))
   assert.equal(await words.inputValue(), '이 등불은 점검을 마쳤어?')
   assert(await submit.isDisabled())
   assert.equal(questions.length, 4)
   await hit('원래 기록으로')
   assert(await submit.isEnabled())
-  assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
+  assert.equal(await selectedLink(), worldMemoryEventHref(56))
   await hit('물어보기')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.deepEqual(questions[4].evidence, [{ kind: 'memory', seq: 56 }])
   await words.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-pinned')
   await hit('최신 기록 따라가기')
-  assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'west-9', revision: 1, updatedSeq: 66 }))
+  assert.equal(await selectedLink(), worldMemoryEventHref(66))
   assert.equal(questions.length, 5)
   console.info(size, 'World resumed following after a question pinned r56, without another question')
   const historyReads = log.askedPeriods().length

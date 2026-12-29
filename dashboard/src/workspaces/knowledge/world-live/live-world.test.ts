@@ -10,7 +10,8 @@ import { resetTimeWindowForTests } from '../../../core/time-window'
 import { html } from '../../../lib/html'
 import { MEMORY_ANALYSIS_PATH, MEMORY_CONFLICTS_PATH, MEMORY_HISTORY_PATH, MEMORY_RELATIONS_PATH, ROUTE, WORLD_LIVE_PATH } from '../../../routes/paths'
 import { navigate, resetRouterForTests } from '../../../routes/router'
-import { worldMemoryReplyHref } from '../../../routes/world-memory-link'
+import * as clipboard from '../../../components/common/copyable-code'
+import { worldMemoryEventHref, worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { fakeBoard, fakeComment, fakePost } from '../../../test-support/board-graphql'
 import { gqlCandleLedgerReady, gqlCandleLedgerUnavailable } from '../../../test-support/candle-graphql'
@@ -222,6 +223,76 @@ it('lets a whole-world question reach a later Keeper and Goal, then sends every 
   const participants = host.requests[1]!.evidence.filter(row => row.kind === 'turn')
   expect(participants.map(row => row.title).sort()).toEqual(crew)
   expect(participants.every(row => row.next === 1)).toBe(true)
+})
+
+it('opens a single recorded event outside the period without substituting a present claim or a different event', async () => {
+  resetRouterForTests(MEMORY_HISTORY_PATH)
+  const { view, host, log, click } = openWorld()
+  await view.findByRole('heading', { name: '부두 개방' })
+  const search = view.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '공사' } })
+  click(/부두 공사.*r1/)
+  const paper = () => within(view.getByRole('region', { name: '기억 본문' }))
+  const event = paper().getByRole('link', { name: /이 변경만 열기/ })
+  expect(event.getAttribute('href')).toBe('#/knowledge/memory?section=history&change=1')
+  const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+  try {
+    click('기록 링크 복사')
+    const link = new URL(copy.mock.calls[0]![0])
+    expect(link.hash).toBe(event.getAttribute('href'))
+    expect(link.search).toBe('')
+    expect(decodeURI(link.href)).not.toContain('공사')
+  } finally { copy.mockRestore() }
+  const at = '2026-10-24T08:00:00Z'
+  log.changes = [
+    ...log.changes,
+    claimChange({ at, seq: 48, revision: 4, claimId: 'night-shift', kind: 'RETRACTED', claim: '야간 출항 금지' }),
+    addedEdge({ at, seq: 49, fromFactId: 'night-enabled', replacement: {
+      predecessorFactId: 'night-shift', predecessorClaim: '야간 출항 금지', successorClaim: '신호등을 켜면 출항 가능',
+    } }),
+  ]
+  log.observedRev = 49
+  const visit = (seq: number) => act(() => { navigate(worldMemoryEventHref(seq).slice(1)) })
+  visit(48)
+  await view.findByRole('heading', { name: '야간 출항 금지' })
+  expect(paper().queryByRole('link', { name: /기록된 판 분석/ })).toBeNull()
+  expect(view.queryByRole('radio', { name: '24시간' })).toBeNull()
+  expect(view.queryByRole('searchbox')).toBeNull()
+  visit(49)
+  await view.findByRole('heading', { name: '신호등을 켜면 출항 가능' })
+  expect(paper().getByText('야간 출항 금지')).toBeTruthy()
+  visit(48)
+  await view.findByRole('heading', { name: '야간 출항 금지' })
+  expect(view.queryByText('신호등을 켜면 출항 가능')).toBeNull()
+  log.changes = log.changes.filter(row => row.seq !== 48)
+  click('다시 읽기')
+  await view.findByText(/r48 기록을 확인할 수 없습니다/)
+  expect(view.queryByText('야간 출항 금지')).toBeNull()
+  expect(view.queryByRole('button', { name: '기록 링크 복사' })).toBeNull()
+  visit(1)
+  await view.findByRole('heading', { name: '부두 공사' })
+  expect(paper().getByRole('link', { name: /기록된 판 분석/ }).getAttribute('href'))
+    .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 }))
+  expect(log.askedChanges()).toEqual([48, 49, 48, 48, 1])
+  expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
+  expect(host.maps).toEqual([])
+  expect(log.faults).toEqual([])
+  act(() => { navigate(MEMORY_HISTORY_PATH) })
+  await view.findByRole('heading', { name: '부두 공사' })
+  expect(view.getByRole('searchbox')).toHaveProperty('value', '공사')
+  expect(host.requests).toEqual([])
+})
+
+it('rejects a malformed event link before dispatching a log or map request', async () => {
+  resetRouterForTests(MEMORY_HISTORY_PATH + '&change=0')
+  const { view, host, log } = openWorld()
+  for (const value of ['0', '48xyz', '2147483648', '-1']) {
+    act(() => { navigate(MEMORY_HISTORY_PATH + '&change=' + value) })
+    expect(view.getByRole('alert').textContent).toMatch(/주소/)
+  }
+  expect(host.maps).toEqual([])
+  expect(log.operations).toEqual([])
+  expect(host.requests).toEqual([])
 })
 
 it('opens current memory alone, keeps the chosen sentence across sections and separates recorded and classified conflicts', async () => {
@@ -525,7 +596,7 @@ it('rereads writer health without interrupting a live search and revalidates rea
     fireEvent.change(search, { target: { value: 'r2' } })
     const source = () => view.queryByRole('link', { name: /월드 메모리에서 열기/ })
     const original = source()!
-    expect(original.getAttribute('href')).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 2, updatedSeq: 2 }))
+    expect(original.getAttribute('href')).toBe(worldMemoryEventHref(2))
     notify(2, health)
     await waitFor(() => expect(observerLastEventId.value).toBe('2'))
     expect(source()).toBe(original)
@@ -558,7 +629,7 @@ it('rereads writer health without interrupting a live search and revalidates rea
     expect(view.queryByText('사관의 답변')).toBeNull()
     expect(view.getByRole('button', { name: '지금 해설' })).toHaveProperty('disabled', true)
     click('최신 기록 따라가기')
-    expect(source()?.getAttribute('href')).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
+    expect(source()?.getAttribute('href')).toBe(worldMemoryEventHref(3))
   } finally {
     release?.()
     await close()
@@ -783,7 +854,7 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   const { view, host, log, click } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
   click('← 이전 기록')
-  const href = worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 })
+  const href = worldMemoryEventHref(1)
   const source = () => view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href')
   expect(source()).toBe(href)
   log.changes = [...log.changes, change(3, '항로 변경')]
@@ -800,7 +871,7 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 1 }])
   expect(source()).toBe(href)
   click('최신 기록 따라가기')
-  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
+  expect(source()).toBe(worldMemoryEventHref(3))
   // A question pins the record being followed, even though the last
   // explicit navigation was to follow. The visible button must resume it.
   fireEvent.change(view.getByRole('textbox'), { target: { value: '새 항로는 어디로 가?' } })
@@ -808,16 +879,16 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   log.observedRev = host.revision = 4
   click('다시 읽기')
   await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
-  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
+  expect(source()).toBe(worldMemoryEventHref(3))
   click('최신 기록 따라가기')
-  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 4, updatedSeq: 4 }))
+  expect(source()).toBe(worldMemoryEventHref(4))
   expect(view.getByRole('button', { name: '이 기록 고정' })).toBeTruthy()
   expect(view.getByRole('textbox')).toHaveProperty('value', '')
   log.changes = [...log.changes, change(5, '서쪽 항구 출항')]
   log.observedRev = host.revision = 5
   click('다시 읽기')
   await view.findByRole('button', { name: /· 월드 메모리 · 5건/ })
-  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 5, updatedSeq: 5 }))
+  expect(source()).toBe(worldMemoryEventHref(5))
   expect(host.requests).toHaveLength(1)
   expect(log.faults).toEqual([])
 })
@@ -864,7 +935,7 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
   click('이후 변화 비교')
   const later = () => view.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href')
-  const third = worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 })
+  const third = worldMemoryEventHref(3)
   expect(later()).toBe(third)
   click('변화 해설')
   await view.findByText(/두 변경을 모두 인용한 해설/)
@@ -890,7 +961,7 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   expect((view.getByRole('button', { name: '변화 해설' }) as HTMLButtonElement).disabled).toBe(true)
   click('변경 하나만 보기')
   expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))
-    .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 }))
+    .toBe(worldMemoryEventHref(1))
   expect(host.requests).toHaveLength(2)
   expect(log.faults).toEqual([])
 })
@@ -961,7 +1032,7 @@ it('finds a change beyond the first page and crosses claim ids only for a record
   find('외부로 나가지 않을 검색어')
   expect(view.queryByRole('list', { name: '기록 목록' })).toBeNull()
   expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))
-    .toBe(worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 3 }))
+    .toBe(worldMemoryEventHref(3))
   click('후속 기억 · 동쪽 문 개방')
   expect(host.requests).toHaveLength(0)
   click('지금 해설')

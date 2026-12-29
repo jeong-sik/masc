@@ -19,6 +19,7 @@ import { readSquare } from './world-board'
 const LEDGER = ['candle_ledger'] as const
 
 export interface LiveWorldProps {
+  readonly sequence?: number
   readonly lastRead: { readonly at: number; readonly failed: boolean } | null
   readonly scope: MemoryScope
   readonly setScope: (scope: MemoryScope) => void

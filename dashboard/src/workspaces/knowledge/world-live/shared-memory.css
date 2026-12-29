@@ -42,6 +42,10 @@
   grid-template-rows: minmax(0, 1fr);
   gap: clamp(1rem, 2cqi, 2rem);
 }
+.wr-root .wl-browser[data-single="true"] {
+  grid-template-columns: minmax(0, 56rem);
+  justify-content: center;
+}
 .wr-root .wl-archive :is(.wl-index, .wl-detail) { height: auto; min-height: 0; }
 .wr-root :is(.wl-index, .wl-detail) > .wl-flex { min-height: 2.85rem; }
 .wr-root .wl-archive .wl-paper { padding: clamp(1rem, 2.4cqi, 2.25rem); }

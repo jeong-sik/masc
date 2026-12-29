@@ -5,14 +5,14 @@ import { worldMemoryHash } from '../world-memory-location'
 import { archive, ready, unread, type District, type MemoryPeer, type RecordView, type Scene } from './scene'
 import type { LiveWorldProps } from './use-scene'
 
-export function useMemoryDistrict({ memory, current, scope, lastRead }: LiveWorldProps): District {
+export function useMemoryDistrict({ memory, current, scope, lastRead, sequence }: LiveWorldProps): District {
   const onlyAdditions = !!lastRead
   return useMemo(() => {
     const snapshot = scope === 'current'
       ? typeof current === 'string' ? { ...unread(current), memoryScope: scope } : currentMemory(current)
-      : typeof memory === 'string' ? unread(memory) : archive(memory)
+      : typeof memory === 'string' ? unread(memory) : archive(memory, sequence)
     return onlyAdditions ? { ...snapshot, onlyAdditions } : snapshot
-  }, [memory, current, scope, onlyAdditions])
+  }, [memory, current, scope, onlyAdditions, sequence])
 }
 
 /** The current shared claims are a separate read from the period's log.

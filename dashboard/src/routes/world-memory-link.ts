@@ -1,3 +1,16 @@
+import { MEMORY_HISTORY_PATH } from './paths'
+
+/** An event is a log position. It need not be a claim revision. */
+export function worldMemoryEventHref(seq: number) {
+  return `#${MEMORY_HISTORY_PATH}&change=${seq}`
+}
+
+export function readWorldMemoryEvent(value: string): number | null {
+  const seq = coordinate(value)
+  // worldMemoryDiff uses GraphQL Int for both ends of its inclusive range.
+  return seq !== null && seq <= 2_147_483_647 ? seq : null
+}
+
 interface WorldMemoryLinkVersion {
   readonly revision: number
   readonly seq: number

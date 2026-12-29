@@ -2,7 +2,7 @@ import type { Observed } from '../../../core/resource-cache'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
 import { formatTimestampKo, readInstantMs } from '../../../lib/format-time'
 import { entityPath, keeperPath, ROUTE } from '../../../routes/paths'
-import { worldMemoryReplyHref } from '../../../routes/world-memory-link'
+import { worldMemoryEventHref, worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import { observedTurn } from '../../keepers/fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing } from '../../keepers/turn-doing'
 import type { TurnActivity } from '../../keepers/types'
@@ -61,6 +61,9 @@ export type RecordView = {
   readonly detail?: string | null
   readonly at: number | null
   readonly href: string
+  /** A precise revision for an answer, or its current neighbour on the graph. */
+  readonly versionHref?: string
+  readonly graphHref?: string
   readonly next?: string
   /** Claim identity stays here, even if two sentences are identical. */
   readonly memory?: { readonly factId: string; readonly revision: number; readonly retracted: boolean }
@@ -236,12 +239,14 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
     detail: missingRelation(event) ? RELATION_GAP_NOTICE
       : relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
     at: event.timestampSec * 1000,
-    href: revision !== null ? worldMemoryReplyHref({ factId, revision, updatedSeq: seq })
-      : currentClaimId ? worldMemoryHash({ kind: 'claim', id: currentClaimId }) : `#${ROUTE.knowledgeMemory}`,
+    href: worldMemoryEventHref(seq),
+    ...(revision !== null && event.kind !== 'retracted'
+      && { versionHref: worldMemoryReplyHref({ factId, revision, updatedSeq: seq }) }),
+    ...(currentClaimId && { graphHref: worldMemoryHash({ kind: 'claim', id: currentClaimId }) }),
   }
 }
 
-export function archive(history: WorldMemoryChronology): District {
+export function archive(history: WorldMemoryChronology, sequence?: number): District {
   const { events, missingEvidence, rangeStartSec, rangeEndSec } = history
   let first: number | null = null
   let last: number | null = null
@@ -256,8 +261,9 @@ export function archive(history: WorldMemoryChronology): District {
     first, last, missing: missingEvidence,
   }
   const notes = []
-  if (!memoryPeriod) notes.push('변경 기록의 조회 기간을 확인할 수 없습니다.')
-  if (missingEvidence) notes.push(`이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.`)
+  if (!memoryPeriod && sequence === undefined) notes.push('변경 기록의 조회 기간을 확인할 수 없습니다.')
+  if (missingEvidence) notes.push(sequence === undefined
+    ? `이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.` : '이 기록의 원문 근거를 더 이상 확인할 수 없습니다.')
   if (gaps) notes.push(`관계 ${gaps}건은 기록 당시의 두 문장을 확인할 수 없습니다.`)
   return { ...ready(events.map(change), notes.join(' ') || null, notes.length > 0), memoryPeriod }
 }

@@ -62,10 +62,12 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
-import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH, MEMORY_SECTION_QUERY, ROUTE } from '../../routes/paths'
+import {
+  MEMORY_ANALYSIS_PATH, MEMORY_HISTORY_PATH, MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH, MEMORY_SECTION_QUERY, ROUTE,
+} from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import { jobWords } from '../models/words'
-import { readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
+import { readWorldMemoryEvent, readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
 import { normalizeCategory, prepareWorldRelationGraph, type WorldMemoryEdge } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { BoardPostMemories } from './board-post-memories'
@@ -523,10 +525,10 @@ async function readCurrent(signal: AbortSignal): Promise<Result<CurrentReading, 
   })
 }
 
-function ReadingTab({ section }: { section: ReaderSection | 'live' }) {
+function ReadingTab({ section, sequence }: { section: ReaderSection | 'live'; sequence?: number }) {
   const root = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(root)
-  const reader = useWorldReader(readCurrent, section === 'live' ? undefined : section === 'history' ? 'changes' : 'current')
+  const reader = useWorldReader(readCurrent, section === 'live' ? undefined : section === 'history' ? 'changes' : 'current', sequence)
   useLayoutEffect(() => {
     // A later refusal or removal in this reader supersedes the closed
     // analysis view, even on a quick return within its TTL.
@@ -544,7 +546,15 @@ function ReadingTab({ section }: { section: ReaderSection | 'live' }) {
 export function MemoryTab(props: WorkspaceViewProps) {
   const section = memorySurface(props.route)
   if (canAccessMemberWorkspace(authSession.value) && section !== 'analysis') {
-    return html`<${ReadingTab} key=${sessionEpoch.value} section=${section} />`
+    const value = props.route.query.change
+    const sequence = value === undefined ? undefined : readWorldMemoryEvent(value)
+    if (sequence === null || (sequence !== undefined && section !== 'history')) {
+      return html`<div className="kn-scroll-body">
+        <p role="alert">변경 기록 주소가 올바르지 않습니다.</p>
+        <a href=${'#' + MEMORY_HISTORY_PATH}>변경 이력으로 돌아가기</a>
+      </div>`
+    }
+    return html`<${ReadingTab} key=${sessionEpoch.value} section=${section} sequence=${sequence} />`
   }
   return html`<${MemoryAnalysis} key=${sessionEpoch.value} ...${props} />`
 }

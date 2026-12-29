@@ -71,13 +71,19 @@ type tool_usage_stats = {
   success_count: int;
   failure_count: int;
   deferred_count: int;
+  unknown_count: int;
   last_used_at: float option;
 }
 
 type usage_coverage =
   | Store_missing
   | Store_unreadable
-  | Scanned of { skipped_rows : int; truncated : bool }
+  | Scanned of {
+      skipped_rows : int;
+      truncated : bool;
+      conflicting_executions : int;
+      unattributed_calls : int;
+    }
 
 type tool_usage_summary = {
   telemetry_path: string;
@@ -91,6 +97,7 @@ let empty_tool_usage_stats = {
   success_count = 0;
   failure_count = 0;
   deferred_count = 0;
+  unknown_count = 0;
   last_used_at = None;
 }
 
@@ -102,9 +109,10 @@ let update_tool_usage stats_by_tool ~tool_name ~disposition ~timestamp =
   in
   let classified =
     match disposition with
-    | Tool_measurement.Completed -> { current with success_count = current.success_count + 1 }
-    | Tool_measurement.Deferred -> { current with deferred_count = current.deferred_count + 1 }
-    | Tool_measurement.Failed -> { current with failure_count = current.failure_count + 1 }
+    | Some Tool_measurement.Completed -> { current with success_count = current.success_count + 1 }
+    | Some Deferred -> { current with deferred_count = current.deferred_count + 1 }
+    | Some Failed -> { current with failure_count = current.failure_count + 1 }
+    | None -> { current with unknown_count = current.unknown_count + 1 }
   in
   let updated = { classified with
     count = current.count + 1;
@@ -142,9 +150,20 @@ let report_telemetry_drop ~count ~reason ~path ~detail =
 
 type unreadable = Invalid_json | Invalid_record
 
+let valid_identity = function
+  | Tool_called { execution_id; tool_name; _ } ->
+    String.trim tool_name <> ""
+    && Option.for_all (fun id -> String.trim id <> "") execution_id
+  | Agent_session_bound _ | Task_started _ | Task_completed _ | Error_occurred _ -> true
+
 let parse_entry = function
   | Dated_jsonl.Parsed json ->
-      Result.map_error (fun _ -> Invalid_record) (event_record_of_yojson json)
+      (match event_record_of_yojson json with
+       | Error _ -> Error Invalid_record
+       | Ok { timestamp; event } when not (Float.is_finite timestamp)
+                                      || timestamp < 0. || not (valid_identity event) ->
+         Error Invalid_record
+       | Ok record -> Ok record)
   | Dated_jsonl.Malformed_json _ -> Error Invalid_json
 
 let event_to_json event =
@@ -154,11 +173,15 @@ let event_to_json event =
   } in
   event_record_to_yojson record
 
+let tool_usage_cache : (string, tool_usage_summary) File_version_cache.Strict.Paths.t =
+  File_version_cache.Strict.Paths.create ~max_entries:1 ()
+
 (** Track an event - appends to date-split telemetry store.
     Thread-safe via Dated_jsonl internal mutex. *)
 let track config event : unit =
   let store = get_telemetry_store config in
   Fun.protect ~finally:(fun () ->
+    File_version_cache.Strict.Paths.forget tool_usage_cache (Dated_jsonl.base_dir store);
     Dashboard_observation_commit.written ~base_path:config.Workspace_utils.base_path
       ~scope:`Workspace `Telemetry)
     (fun () -> Dated_jsonl.append store (event_to_json event))
@@ -192,69 +215,90 @@ let recent_events store =
       in
       report invalid_json Read_drop_reason.Json_syntax_error;
       report invalid_records Read_drop_reason.Invalid_payload;
-      Scanned { skipped_rows = invalid_json + invalid_records; truncated }, List.rev events
+      Scanned { skipped_rows = invalid_json + invalid_records; truncated;
+                conflicting_executions = 0; unattributed_calls = 0 }, List.rev events
 
 let read_all_events config = snd (recent_events (get_telemetry_store config))
 
-(* ── Tool usage summary cache ──────────────────────────────────────
-   The dashboard refreshes Tool Monitor / Fleet Health / Tool Quality
-   surfaces every 30 s. Each surface calls [summarize_tool_usage] on
-   the same store, opening and counting every day-file. With 30
-   day-files × 15 MB this becomes a hot read-side load.
-   Cache TTL matches the dashboard refresh interval. *)
-
-type tool_usage_cache_entry = {
-  telemetry_path : string;
-  cached_summary : tool_usage_summary;
-  cached_at : float;
+(* Read only once per observed store version. The physical receipt log
+   stays intact. Per-agent rollups share the trajectory settlement rule. *)
+type usage_receipt = {
+  name : string;
+  observed : Tool_measurement.disposition;
+  at : float;
 }
 
-let tool_usage_cache : tool_usage_cache_entry option Atomic.t = Atomic.make None
-let tool_usage_cache_ttl = 30.0  (* seconds *)
-
-let clone_tool_usage_summary (summary : tool_usage_summary) =
-  { summary with stats_by_tool = Hashtbl.copy summary.stats_by_tool }
+let usage_of_records ~telemetry_path coverage records =
+  let module Receipts = Tool_measurement.Receipts in
+  let stats_by_tool = Hashtbl.create 32 in
+  let known = Hashtbl.create 128 in
+  let total_calls = ref 0 and conflicts = ref 0 and unattributed = ref 0 in
+  let count receipt disposition =
+    update_tool_usage stats_by_tool ~tool_name:receipt.name ~disposition ~timestamp:receipt.at
+  in
+  List.iter (fun (record : event_record) ->
+    match record.event with
+    | Tool_called { tool_name; disposition; execution_id; agent_id; _ } ->
+      let receipt = { name = tool_name; observed = disposition; at = record.timestamp } in
+      (match execution_id with
+       | None ->
+         incr total_calls;
+         count receipt (Some disposition)
+       | Some id ->
+         let key = agent_id, id in
+         let next =
+           match Hashtbl.find_opt known key with
+           | None -> Receipts.first receipt
+           | Some previous ->
+             Receipts.add previous receipt ~timestamp:(fun r -> r.at)
+               ~same_tool:(fun a b -> String.equal a.name b.name)
+               ~disposition:(fun r -> Some r.observed)
+         in
+         Hashtbl.replace known key next)
+    | Agent_session_bound _ | Task_started _ | Task_completed _ | Error_occurred _ -> ()
+  ) records;
+  Hashtbl.iter (fun _ (identity : usage_receipt Receipts.t) ->
+    match identity.decision with
+    | Resolved receipt -> count receipt (Some receipt.observed)
+    | Outcome_conflict -> incr conflicts; count identity.latest None
+    | Tool_conflict -> incr conflicts; incr unattributed) known;
+  let coverage = match coverage with
+    | Scanned scan ->
+      Scanned { scan with conflicting_executions = !conflicts; unattributed_calls = !unattributed }
+    | Store_missing | Store_unreadable -> coverage
+  in
+  { telemetry_path; coverage; total_calls = !total_calls + Hashtbl.length known; stats_by_tool }
 
 let summarize_tool_usage config : tool_usage_summary =
-  let now = Time_compat.now () in
   let store = get_telemetry_store config in
   let telemetry_path = Dated_jsonl.base_dir store in
-  match Atomic.get tool_usage_cache with
-  | Some entry
-    when String.equal entry.telemetry_path telemetry_path
-         && now >= entry.cached_at
-         && now -. entry.cached_at < tool_usage_cache_ttl ->
-      clone_tool_usage_summary entry.cached_summary
-  | _ ->
-      let coverage, records = recent_events store in
-      let stats_by_tool = Hashtbl.create 32 in
-      let total_calls = ref 0 in
-      List.iter (fun (record : event_record) ->
-        match record.event with
-        | Tool_called { tool_name; disposition; _ } ->
-            incr total_calls;
-            update_tool_usage stats_by_tool ~tool_name ~disposition
-              ~timestamp:record.timestamp
-        | Agent_session_bound _ | Task_started _ | Task_completed _
-        | Error_occurred _ -> ()
-      ) records;
-      let summary = {
-        telemetry_path;
-        coverage;
-        total_calls = !total_calls;
-        stats_by_tool;
-      } in
-      Atomic.set tool_usage_cache
-        (Some { telemetry_path; cached_summary = summary; cached_at = now });
-      clone_tool_usage_summary summary
+  let summary =
+    File_version_cache.Strict.Paths.load tool_usage_cache telemetry_path
+      ~paths:(fun () -> Dated_jsonl.paths store)
+      ~decode:(fun () ->
+        let coverage, records = recent_events store in
+        let summary = usage_of_records ~telemetry_path coverage records in
+        match coverage with
+        | Scanned _ -> Ok summary
+        | Store_missing | Store_unreadable -> Error summary)
+    |> Result.fold ~ok:Fun.id ~error:Fun.id
+  in
+  { summary with stats_by_tool = Hashtbl.copy summary.stats_by_tool }
+
+let complete = function
+  | Store_missing | Store_unreadable -> false
+  | Scanned { skipped_rows; truncated; conflicting_executions; unattributed_calls = _ } ->
+    skipped_rows = 0 && not truncated && conflicting_executions = 0
 
 let coverage_fields = function
   | Store_missing -> [ "usageCoverage", `String "missing" ]
   | Store_unreadable -> [ "usageCoverage", `String "unreadable" ]
-  | Scanned { skipped_rows; truncated } ->
-      [ "usageCoverage", `String (if skipped_rows > 0 || truncated then "partial" else "complete")
+  | Scanned { skipped_rows; truncated; conflicting_executions; unattributed_calls } as coverage ->
+      [ "usageCoverage", `String (if complete coverage then "complete" else "partial")
       ; "usageSkippedRows", `Int skipped_rows
-      ; "usageTruncated", `Bool truncated ]
+      ; "usageTruncated", `Bool truncated
+      ; "usageConflictingExecutions", `Int conflicting_executions
+      ; "usageUnattributedCalls", `Int unattributed_calls ]
 
 let count_field coverage n =
   match coverage with
@@ -262,11 +306,7 @@ let count_field coverage n =
   | Scanned _ -> `Int n
 
 let usage_summary_fields (summary : tool_usage_summary) =
-  let available =
-    match summary.coverage with
-    | Store_missing | Store_unreadable -> false
-    | Scanned { skipped_rows; truncated } -> skipped_rows = 0 && not truncated
-  in
+  let available = complete summary.coverage in
   [ "usageTelemetryAvailable", `Bool available
   ; "usageTelemetryPath", `String summary.telemetry_path
   ; "usageTotalCalls", count_field summary.coverage summary.total_calls ]
@@ -283,6 +323,7 @@ let tool_usage_fields summary tool_name =
     ("usageSuccessCount", count_field summary.coverage stats.success_count);
     ("usageFailureCount", count_field summary.coverage stats.failure_count);
     ("usageDeferredCount", count_field summary.coverage stats.deferred_count);
+    ("usageUnknownCount", count_field summary.coverage stats.unknown_count);
     ("usageLastUsedAt",
      match stats.last_used_at with
      | Some timestamp -> `Float timestamp

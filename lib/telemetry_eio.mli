@@ -78,13 +78,19 @@ type tool_usage_stats = {
   success_count : int;
   failure_count : int;
   deferred_count : int;
+  unknown_count : int;
   last_used_at : float option;
 }
 
 type usage_coverage =
   | Store_missing
   | Store_unreadable
-  | Scanned of { skipped_rows : int; truncated : bool }
+  | Scanned of {
+      skipped_rows : int;
+      truncated : bool;
+      conflicting_executions : int;
+      unattributed_calls : int;
+    }
 
 type tool_usage_summary = {
   telemetry_path : string;
@@ -104,10 +110,14 @@ val event_to_json : event -> Yojson.Safe.t
     payload shape directly. *)
 
 val summarize_tool_usage : config -> tool_usage_summary
+(** Count an execution once per agent and nonempty execution ID. Calls
+    without an ID stand alone. Different terminal outcomes for one call
+    contribute one unknown, conflicting names have no per-tool attribution.
+    Reuses a summary only while the observed store is unchanged. *)
 
 val usage_summary_fields : tool_usage_summary -> (string * Yojson.Safe.t) list
-(** Report dropped physical rows and any older data outside the observation
-    window. Counts cover the readable rows only. *)
+(** Report unreadable rows, truncation, conflicting execution IDs and
+    calls with no unique tool name. Counts cover the readable rows only. *)
 
 val tool_usage_fields :
   tool_usage_summary -> string -> (string * Yojson.Safe.t) list

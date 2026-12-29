@@ -17,6 +17,23 @@ val terminal_success : disposition -> bool option
 val terminal_outcome : disposition -> Tool_result.tool_call_outcome
 (** For consumers that know only terminal outcomes, [Deferred] is [Unknown]. *)
 
+module Receipts : sig
+  type 'a decision = Resolved of 'a | Outcome_conflict | Tool_conflict
+  type 'a t = private { latest : 'a; decision : 'a decision }
+
+  val first : 'a -> 'a t
+
+  val add :
+    timestamp:('a -> float) ->
+    same_tool:('a -> 'a -> bool) ->
+    disposition:('a -> disposition option) ->
+    'a t -> 'a -> 'a t
+  (** Combine observations of one execution. A terminal observation takes
+      precedence over deferral, which takes precedence over an unknown result.
+      Conflicts persist. Keep the latest observation even when it did not
+      decide the outcome, so conflict time is independent of arrival order. *)
+end
+
 val valid_duration : float -> bool
 (** A measured duration can be zero. Negative or non-finite values do not
     describe a latency sample. *)

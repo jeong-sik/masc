@@ -253,7 +253,17 @@ export function useFeedRead(keepers: readonly string[] | null) {
       looking = true
       while (due && !document.hidden && !stopped.signal.aborted) {
         due = false
-        await new Promise(resolve => { setTimeout(resolve, NEWS_DELAY_MS) })
+        await new Promise<void>(resolve => {
+          const onAbort = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(() => {
+            stopped.signal.removeEventListener('abort', onAbort)
+            resolve()
+          }, NEWS_DELAY_MS)
+          stopped.signal.addEventListener('abort', onAbort, { once: true })
+        })
         if (!stopped.signal.aborted) await readAbove(stopped.signal)
       }
       looking = false

@@ -132,7 +132,7 @@ function ChangeDraft({ board, designs, choice }: StartProps & { choice: Signal<O
     </div>
     ${!designs.length && html`<p>먼저 새 화면이나 기본 컴포넌트를 요청해 주세요.</p>`}
     ${reading?.kind === 'unread' && html`<p role="status">시안을 읽고 있습니다.</p>`}
-    ${error && html`<p role="alert">${error} <button type="button" onClick=${board.refresh}>다시 읽기</button></p>`}
+    ${error && html`<p><span role="alert">${error}</span> <button type="button" onClick=${board.refresh}>다시 읽기</button></p>`}
     ${loaded && selected && html`
       <a href=${'#' + designDraftLink(board.installationId, design, selected.n)}>시안 ${selected.n} 보기</a>
       <${RevisionRequest} board=${board} design=${loaded} draft=${selected.n} reference=${referenceOf(board, design).value} />`}
@@ -238,13 +238,13 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
       </div>
       ${loading && html`<p role="status">Goal을 읽고 있습니다.</p>`}
       ${!loading && (unavailable || missing) && html`
-        <p role="alert">Goal을 확인하지 못했습니다. Goal 없이 요청할 수 있습니다.
+        <p><span role="alert">Goal을 확인하지 못했습니다. Goal 없이 요청할 수 있습니다.</span>
           <button type="button" onClick=${() => { void goalsRead.refresh('manual') }}>Goal 다시 읽기</button>
         </p>`}
       ${goal && html`<a href=${`#${entityPath(ROUTE.workGoals, goal.goalId)}`}>Goal 보기 · ${goal.title}</a>`}
       ${roster.kind === 'loading' ? html`<p role="status">Keeper를 읽고 있습니다.</p>`
         : roster.kind !== 'value' || people.length === 0
-          ? html`<p role="alert">${roster.kind === 'value' ? '대화할 수 있는 Keeper가 없습니다.' : 'Keeper 목록을 읽지 못했습니다.'}
+          ? html`<p><span role="alert">${roster.kind === 'value' ? '대화할 수 있는 Keeper가 없습니다.' : 'Keeper 목록을 읽지 못했습니다.'}</span>
               <button type="button" onClick=${() => { void loadKeeperRosterSource('listing', 'manual') }}>Keeper 다시 읽기</button>
             </p>`
           : state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`}

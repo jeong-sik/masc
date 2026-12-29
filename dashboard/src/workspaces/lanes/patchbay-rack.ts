@@ -1462,8 +1462,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       `}
 
       ${(loadError !== null || writes.notice !== null) && !presetSheet.opened && html`
-        <div className="pb-alert" role="alert" data-testid="patchbay-error">
-          <span>${writes.notice ?? loadError}</span>
+        <div className="pb-alert" data-testid="patchbay-error">
+          <span role="alert">${writes.notice ?? loadError}</span>
           ${writes.notice !== null && html`
             <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setNotice(null)}>×</button>
           `}
@@ -1475,7 +1475,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       `}
 
       ${showToml && draft !== null && html`
-        <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
+        <pre className="pb-toml-drawer mono" tabIndex=${0} role="region" aria-label="패치 TOML 미리보기" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
       `}
 
       ${sheetPreset !== null && presetApplication.plan !== null && html`

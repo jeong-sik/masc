@@ -66,8 +66,19 @@ export function useJackDrag(heldJack: string | null, callbacks: JackDragCallback
   const stopListening = useRef<(() => void) | null>(null)
   const pressed = useRef<Press | null>(null)
   const clickAfterDrag = useRef(false)
+  const clickAfterDragTimer = useRef<number | null>(null)
 
-  useEffect(() => () => stopListening.current?.(), [])
+  const clearClickAfterDragTimer = () => {
+    if (clickAfterDragTimer.current !== null) {
+      window.clearTimeout(clickAfterDragTimer.current)
+      clickAfterDragTimer.current = null
+    }
+  }
+
+  useEffect(() => () => {
+    stopListening.current?.()
+    clearClickAfterDragTimer()
+  }, [])
 
   useEffect(() => {
     const current = pressed.current
@@ -77,6 +88,8 @@ export function useJackDrag(heldJack: string | null, callbacks: JackDragCallback
   const press = (jack: string, event: ReactPointerEvent<HTMLElement>) => {
     if (!event.isPrimary || event.button !== 0 || event.shiftKey) return
     stopListening.current?.()
+    clearClickAfterDragTimer()
+    clickAfterDrag.current = false
     // A touch pointer is captured by the element it went down on. Let it go,
     // so the jack under the finger is the one that hears the release.
     const jackEl = event.currentTarget
@@ -118,8 +131,10 @@ export function useJackDrag(heldJack: string | null, callbacks: JackDragCallback
       stop()
       if (!current.dragging) return
       clickAfterDrag.current = true
+      clearClickAfterDragTimer()
       // The click that follows a release is dispatched in the same task.
-      window.setTimeout(() => {
+      clickAfterDragTimer.current = window.setTimeout(() => {
+        clickAfterDragTimer.current = null
         clickAfterDrag.current = false
       }, 0)
       if (!current.abandoned) latest.current.onDrop(current.jack, inJackUnder(e.target))

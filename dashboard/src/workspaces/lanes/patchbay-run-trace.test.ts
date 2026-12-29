@@ -400,4 +400,53 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(calls.mock.calls.map(args => args[0])).toEqual(['alice', 'bob'])
     expect(approvals.mock.calls.map(args => args[0])).toEqual(['alice', 'bob'])
   })
+
+  it('keeps page navigation controls available when page 2+ returns an empty passage slice', async () => {
+    const pageOneLine: CablePassageLine = {
+      at, subjectKey: 'newest-row', keeperName: keeper, channelId: null, inQueue: false,
+      outcome: { kind: 'delivered' }, event: { ref: event, verificationId: null, history: null },
+    }
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>()
+      .mockImplementation(async (_patch, _cable, _from, _to, _limit, _signal, _selected, request) => {
+        if (request?.page?.cursor === 'second') {
+          return ok({
+            kind: 'lines', total: 1, newest: [], unreadQueues: [], waiting: null,
+            currentCursor: 'second', nextCursor: null,
+          })
+        }
+        return ok({
+          kind: 'lines', total: 1, newest: [pageOneLine], unreadQueues: [], waiting: null,
+          currentCursor: 'first', nextCursor: 'second',
+        })
+      })
+    const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue(null)
+    const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue(null)
+    await mountRack(snapshot(), {
+      transport: { ...makeMockTransport([]), cablePassages: read, passageEvidence: { calls, approvals } },
+    })
+    const rack = within(container)
+    await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
+    const log = within(await rack.findByTestId('pb-cable-passages'))
+    expect(await log.findByRole('button', { name: 'newest-row' })).toBeTruthy()
+
+    // Navigate to page 2 which returns newest: [] -> pagination controls stay usable instead of stranding the user.
+    await press(log.getByRole('button', { name: '다음 페이지' }))
+    await waitFor(() => {
+      expect(log.getByRole('status').textContent).toContain('이 페이지에 표시할 통과 기록이 없습니다.')
+    })
+    const prevBtn = log.getByRole('button', { name: '이전 페이지' }) as HTMLButtonElement
+    const newestBtn = log.getByRole('button', { name: '최신 기록부터' }) as HTMLButtonElement
+    expect(prevBtn.disabled).toBe(false)
+    expect(newestBtn.disabled).toBe(false)
+
+    // Return to page 1 via 이전 페이지.
+    await press(prevBtn)
+    expect(await log.findByRole('button', { name: 'newest-row' })).toBeTruthy()
+
+    // Return to newest page from an empty page 2 via 최신 기록부터.
+    await press(log.getByRole('button', { name: '다음 페이지' }))
+    await waitFor(() => expect(log.queryByRole('button', { name: 'newest-row' })).toBeNull())
+    await press(log.getByRole('button', { name: '최신 기록부터' }))
+    expect(await log.findByRole('button', { name: 'newest-row' })).toBeTruthy()
+  })
 })

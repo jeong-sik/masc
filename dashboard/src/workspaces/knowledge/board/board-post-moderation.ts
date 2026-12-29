@@ -1,10 +1,11 @@
 /** What an administrator does with a post: keep it at the top, or take it off the Board. */
 
-import { type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react'
 import { graphql, useFragment, useMutation } from 'react-relay'
 import type { BoardPostModerationDeleteMutation } from '../../../__generated__/BoardPostModerationDeleteMutation.graphql'
 import type { BoardPostModerationPinMutation } from '../../../__generated__/BoardPostModerationPinMutation.graphql'
 import type { BoardPostModeration_post$key } from '../../../__generated__/BoardPostModeration_post.graphql'
+import { canRestoreFocus, deepestActiveElement } from '../../../lib/focus-scope'
 import { html } from '../../../lib/html'
 import { isDismissEscape, preventRepeatedEnter } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
@@ -80,6 +81,21 @@ export function BoardPostDeletion(props: {
   const { id } = useFragment(moderationFragment, props.post)
   const [commit, deleting] = useMutation<BoardPostModerationDeleteMutation>(deleteMutation)
   const { tellError, tellFailure } = useBoardWriteFeedback()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const cancelBtnRef = useRef<HTMLButtonElement>(null)
+  const wasDeletingRef = useRef(false)
+  useEffect(() => {
+    const wasDeleting = wasDeletingRef.current
+    wasDeletingRef.current = deleting
+    if (!wasDeleting || deleting) return
+    const cancelBtn = cancelBtnRef.current
+    if (!cancelBtn?.isConnected || cancelBtn.disabled) return
+    const active = deepestActiveElement()
+    const dialog = dialogRef.current
+    if ((dialog !== null && active !== null && dialog.contains(active)) || canRestoreFocus(cancelBtn)) {
+      cancelBtn.focus()
+    }
+  }, [deleting])
   const remove = () => commit({
     variables: { input: { postId: id }, connections: [...props.connections] },
     onError: (error) => tellError('게시글 삭제 실패', error),
@@ -106,6 +122,7 @@ export function BoardPostDeletion(props: {
   })
   return html`
     <div
+      ref=${dialogRef}
       role="alertdialog"
       aria-label="게시글 삭제 확인"
       data-testid="board-delete-confirm"
@@ -121,7 +138,7 @@ export function BoardPostDeletion(props: {
     >
       <span>이 글을 지웁니다. 되돌릴 수 없습니다.</span>
       <div className="kn-actions">
-        <button type="button" className="btn-ghost" autoFocus=${true} disabled=${deleting} onClick=${props.onCancel}>취소</button>
+        <button ref=${cancelBtnRef} type="button" className="btn-ghost" autoFocus=${true} disabled=${deleting} onClick=${props.onCancel}>취소</button>
         <button
           type="button"
           className="kn-btn-danger"

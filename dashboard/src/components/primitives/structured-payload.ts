@@ -963,6 +963,9 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
               <pre
                 className=${`kp-block-pre spv-pre ${wrap ? 'spv-pre--wrap' : 'spv-pre--nowrap'}`}
                 data-testid=${bodyTestId ?? 'spv-raw'}
+                tabIndex=${0}
+                role="region"
+                aria-label="원본 페이로드"
               >${rawTokenRows && rawTokenClass
                 ? rawTokenRows.map((row, idx) => html`<span key=${idx} className="spv-raw-line">${row.map((tok, ti) => {
                     const cls = rawTokenClass(tok.kind)

@@ -21,6 +21,7 @@ function useTapOrStay(tap: () => void, stay: () => void, letGo: () => void) {
   return {
     onPointerDown(event: PointerEvent<HTMLButtonElement>) {
       if (event.button !== 0) return
+      clearTimeout(timer.current)
       stayed.current = false
       event.currentTarget.setPointerCapture(event.pointerId)
       timer.current = setTimeout(() => { stayed.current = true; stay() }, STAYS_MS)

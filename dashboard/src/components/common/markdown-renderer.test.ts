@@ -1033,4 +1033,47 @@ describe('MarkdownContent collapsible long code blocks', () => {
       container.remove()
     }
   })
+
+  it('marks markdown-table-scroll containers keyboard-accessible post-DOMPurify while keeping user tabindex/role stripped in chat mode', () => {
+    for (const documentMode of [false, true]) {
+      const container = window.document.createElement('div')
+      try {
+        render(h(MarkdownContent, {
+          document: documentMode,
+          text: [
+            '| col1 | col2 |',
+            '|------|------|',
+            '| v1   | v2   |',
+            '',
+            '<div class="user-raw" tabindex="999" role="button">plain</div>',
+            '<div class="markdown-table-scroll forged-scroll">not a table</div>',
+          ].join('\n'),
+        }), { container })
+
+        const table = container.querySelector('table')
+        const scrollBox = table?.parentElement
+        expect(scrollBox?.classList.contains('markdown-table-scroll')).toBe(true)
+        expect(scrollBox?.getAttribute('tabindex')).toBe('0')
+        expect(scrollBox?.getAttribute('role')).toBe('region')
+        expect(scrollBox?.getAttribute('aria-label')).toBe('표')
+
+        // A div with the scroll class but no direct table child is not promoted to a keyboard region.
+        const forged = container.querySelector('.forged-scroll')
+        expect(forged).not.toBeNull()
+        expect(forged?.getAttribute('tabindex')).toBeNull()
+        expect(forged?.getAttribute('role')).toBeNull()
+        expect(forged?.getAttribute('aria-label')).toBeNull()
+
+        // Chat mode's explicit ALLOWED_ATTR continues stripping user-authored tabindex/role.
+        if (!documentMode) {
+          const userRaw = container.querySelector('.user-raw')
+          expect(userRaw).not.toBeNull()
+          expect(userRaw?.getAttribute('tabindex')).toBeNull()
+          expect(userRaw?.getAttribute('role')).toBeNull()
+        }
+      } finally {
+        render(null, { container })
+      }
+    }
+  })
 })

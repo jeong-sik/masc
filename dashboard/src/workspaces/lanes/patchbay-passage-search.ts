@@ -45,7 +45,7 @@ export function PassageSearch({ page, open }: {
     <form key=${revision} className="pb-history-search" aria-label="실행 이력 검색" onSubmit=${submit}
       onInput=${(e: FormEvent<HTMLFormElement>) => e.currentTarget.querySelector<HTMLInputElement>('[name="until"]')?.setCustomValidity('')}>
       <label>기록 검색
-        <input name="search" type="search" autoComplete="off" defaultValue=${filters.search ?? ''}
+        <input name="search" type="search" enterKeyHint="search" autoComplete="off" defaultValue=${filters.search ?? ''}
           placeholder="Keeper, 채널 ID, 대상, 사건 참조값" />
       </label>
       <label>전달 결과

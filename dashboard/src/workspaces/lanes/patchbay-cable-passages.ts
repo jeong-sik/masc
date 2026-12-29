@@ -280,8 +280,17 @@ export function CablePassageLog(props: CablePassageLogProps) {
           return html`<p className="pb-cable-passages-note" role="alert">${cablePassagesFailedText(outcome.detail)}</p>`
         }
         if (event === null && outcome.newest.length === 0) {
-          return html`<p className="pb-cable-passages-note" role="status">${Object.keys(page.filters).length
-            ? '조건에 맞는 통과 기록이 없습니다.' : CABLE_PASSAGES_TEXT.none}</p>${recordNoteLines}`
+          return html`
+            ${page.cursors.length > 0 && html`
+              <${PassagePages} page=${page} cursor=${outcome.currentCursor} next=${outcome.nextCursor} open=${openPage} />
+            `}
+            <p className="pb-cable-passages-note" role="status">${page.cursors.length > 0
+              ? '이 페이지에 표시할 통과 기록이 없습니다.'
+              : Object.keys(page.filters).length
+                ? '조건에 맞는 통과 기록이 없습니다.'
+                : CABLE_PASSAGES_TEXT.none}</p>
+            ${recordNoteLines}
+          `
         }
         const visible = event === null ? outcome.newest : outcome.newest.filter(line => line.event?.ref === event)
         return html`

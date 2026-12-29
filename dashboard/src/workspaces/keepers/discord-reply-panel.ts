@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
 import { isImeComposing } from '../../lib/keyboard'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import {
   AttachmentComposer,
   readyAttachmentsOf,
@@ -223,6 +223,9 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
     setNotObserved(false)
     setError(null)
   }
+  const voiceErrId = useId()
+  const tooLongErrId = useId()
+  const errorId = useId()
   const resumeDraft = notObserved && attempt !== null && !attempt.receipt && attempt.body === undefined
   const receipt = attempt?.receipt
   const terminal = receipt?.state === 'delivered' || receipt?.state === 'refused'
@@ -230,6 +233,13 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
   const ready = readyAttachmentsOf(files)
   const voiceOffered = files.length === 1 && ready.length === 1 && discordVoiceSource(ready[0]?.mime_type ?? '')
   const voice = voiceOffered && asVoice
+  const voiceConflict = voice && draft.trim() !== ''
+  const describedBy = [
+    voiceConflict ? voiceErrId : null,
+    tooLong ? tooLongErrId : null,
+    error ? errorId : null,
+  ].filter((id): id is string => id !== null).join(' ') || undefined
+  const invalid = voiceConflict || tooLong || Boolean(error)
   // A file still uploading or failed holds the reply back rather than leaving it out.
   const body = ready.length === files.length
     ? discordReplyBody(draft, ready.map(file => file.id), voice)
@@ -255,6 +265,8 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
         <${AttachmentComposer} items=${files} onChange=${setFiles} maxItems=${DISCORD_REPLY_FILE_LIMIT}
           triggerLabel="파일 첨부" disabled=${pending} onError=${setError}>
           <textarea className="kp-textarea" aria-label="Discord 답장 내용" rows="3" ref=${inputRef}
+            aria-invalid=${invalid ? 'true' : undefined}
+            aria-describedby=${describedBy}
             value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
             onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
               if (isImeComposing(event) || event.repeat || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
@@ -268,9 +280,9 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
             onChange=${(event: SyntheticEvent) => setAsVoice((event.currentTarget as HTMLInputElement).checked)} />
             음성 메시지로 보내기</label>
         `}
-        ${voice && draft.trim() !== '' && html`<p role="alert">음성 메시지에는 글을 함께 보낼 수 없습니다.</p>`}
+        ${voiceConflict && html`<p id=${voiceErrId} role="alert">음성 메시지에는 글을 함께 보낼 수 없습니다.</p>`}
         ${repeatsAttachment(ready.map(file => file.id)) && html`<p role="alert">내용이 같은 파일이 두 번 들어 있습니다. 하나를 빼 주세요.</p>`}
-        ${tooLong && html`<p role="alert">Discord 답장은 2,000자까지 보낼 수 있습니다.</p>`}
+        ${tooLong && html`<p id=${tooLongErrId} role="alert">Discord 답장은 2,000자까지 보낼 수 있습니다.</p>`}
         <button className="btn-primary" type="submit" disabled=${!canSend}>${resumeDraft ? '같은 작업으로 다시 보내기' : 'Discord로 보내기'}</button>
       `}
       ${attempt && html`
@@ -294,7 +306,7 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
           <p>앞서 보낸 요청이 서버에 늦게 도착하면 답장이 두 번 올라갈 수 있습니다. Discord 원본을 확인한 뒤 버리세요.</p>
         `}
       `}
-      ${error && html`<div className="ap-error" role="alert">${error}</div>`}
+      ${error && html`<div id=${errorId} className="ap-error" role="alert">${error}</div>`}
     </form>
   `
 }

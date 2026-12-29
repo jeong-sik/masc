@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { canRestoreFocus } from '../../lib/focus-scope'
 import { useDeliverySummaries, WebhookReceiptRow } from '../keepers/connector-webhook-receipt'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
@@ -128,6 +129,9 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
   const [filter, setFilter] = useState<TriggerLogFilter>('all')
   const [installScope, setInstallScope] = useState<string>(defaultInstallationId ?? '')
   const [openRow, setOpenRow] = useState<string | null>(null)
+  const allTabRef = useRef<HTMLButtonElement>(null)
+  const installSelectRef = useRef<HTMLSelectElement>(null)
+  const resetFilterBtnRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     setInstallScope(defaultInstallationId ?? '')
@@ -330,6 +334,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
           ]).map((tab) => html`
             <button
               key=${tab.id}
+              ref=${tab.id === 'all' ? allTabRef : undefined}
               type="button"
               aria-pressed=${filter === tab.id}
               className="pb-wh-tab"
@@ -343,6 +348,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
         </div>
         <div className="pb-logs-controls">
           <select
+            ref=${installSelectRef}
             className="pb-logs-select mono"
             aria-label="설치 모듈 필터"
             data-testid="pb-log-install-select"
@@ -390,12 +396,16 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
           ${rows.length > 0 && visibleRows.length === 0 && html`
             <div style=${{ marginTop: 'var(--sp-2)' }}>
               <button
+                ref=${resetFilterBtnRef}
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--quiet"
                 data-testid="pb-log-reset-filter"
                 onClick=${() => {
+                  const shouldRestore = canRestoreFocus(resetFilterBtnRef.current)
+                  const focusTarget = filter !== 'all' ? allTabRef.current : installSelectRef.current
                   setFilter('all')
                   setInstallScope('')
+                  if (shouldRestore) focusTarget?.focus()
                 }}
               >필터 초기화</button>
             </div>

@@ -9,7 +9,7 @@
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
-import { useEffect, useRef, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type { SkillsTabQuery, SkillsTabQuery$data } from '../../__generated__/SkillsTabQuery.graphql'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -213,6 +213,7 @@ export function SkillsTab() {
   const canReadMember = canAccessMemberWorkspace(session)
   const canEdit = canAccessAdmin(session)
   const epoch = sessionEpoch.value
+  const errId = useId()
   const skillsSplitRef = useRef<HTMLDivElement>(null)
   const { size: skillsListWidth, setSize: setSkillsListWidth } = useSplitSize({
     id: 'knowledge-skills',
@@ -369,7 +370,7 @@ export function SkillsTab() {
             ${!canEdit
               ? html`<div className="dtable-absent" data-testid="skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
               : html`
-                  ${editor.error && html`<div role="alert" className="ap-error">${editor.error}</div>`}
+                  ${editor.error && html`<div id=${errId} role="alert" className="ap-error">${editor.error}</div>`}
                   ${draft?.note && html`<div className="mono" role="status">${draft.note}</div>`}
                   ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
                   ${draft
@@ -378,6 +379,8 @@ export function SkillsTab() {
                       : html`
                         <textarea
                           aria-label="SKILL.md 원문"
+                          aria-invalid=${editor.error ? 'true' : undefined}
+                          aria-describedby=${editor.error ? errId : undefined}
                           rows=${14}
                           readOnly=${!draft.writable}
                           value=${draft.source}

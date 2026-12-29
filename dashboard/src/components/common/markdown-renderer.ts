@@ -452,8 +452,9 @@ function normalizeSanitizedHtml(sanitizedHtml: string, normalizeLinks: boolean):
   const needsImgPass = sanitizedHtml.includes('<img')
   const needsDataPass = sanitizedHtml.includes('data-masc-')
   const needsLinkPreviewPass = sanitizedHtml.includes('masc-link-preview-slot')
+  const needsTableScrollPass = sanitizedHtml.includes('markdown-table-scroll')
   const needsLinkPass = normalizeLinks && sanitizedHtml.includes('<a') && !allDocumentLinksAlreadyNormalized(sanitizedHtml)
-  if (!needsImgPass && !needsDataPass && !needsLinkPreviewPass && !needsLinkPass) return sanitizedHtml
+  if (!needsImgPass && !needsDataPass && !needsLinkPreviewPass && !needsTableScrollPass && !needsLinkPass) return sanitizedHtml
 
   const template = window.document.createElement('template')
   template.innerHTML = sanitizedHtml
@@ -545,6 +546,15 @@ function normalizeSanitizedHtml(sanitizedHtml: string, normalizeLinks: boolean):
         for (const attr of MASC_EMBED_DATA_ATTRS) el.removeAttribute(attr)
         el.classList.remove('masc-embed-card', 'masc-embed-card--wiki', 'masc-embed-card--artifact', 'masc-youtube-slot')
       }
+    }
+  }
+
+  if (needsTableScrollPass) {
+    for (const el of template.content.querySelectorAll('div.markdown-table-scroll')) {
+      if (!Array.from(el.children).some((child) => child.tagName === 'TABLE')) continue
+      el.setAttribute('tabindex', '0')
+      el.setAttribute('role', 'region')
+      el.setAttribute('aria-label', '표')
     }
   }
 

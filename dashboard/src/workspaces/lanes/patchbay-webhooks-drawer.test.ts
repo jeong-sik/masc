@@ -787,8 +787,21 @@ describe('the webhook drawer', () => {
     expect(view.getByTestId('pb-wiz-choice-wh-github')).not.toBeNull()
 
     await act(async () => { fireEvent.input(searchInput, { target: { value: 'zzz-no-trigger-match' } }) })
+    expect(view.getByTestId('pb-wiz-reset-search').textContent?.trim()).toBe('검색어 지우기')
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-reset-search')) })
     expect(searchInput.value).toBe('')
+    expect(view.getByTestId('pb-wiz-cat-popular').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(searchInput)
+    expect(view.getByTestId('pb-wiz-choice-wh-github')).not.toBeNull()
+
+    // From a specific category tab (http_webhook), 1-click reset clears search AND switches back to 'all'.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
+    expect(view.getByTestId('pb-wiz-cat-http_webhook').getAttribute('aria-selected')).toBe('true')
+    await act(async () => { fireEvent.input(searchInput, { target: { value: 'zzz-no-trigger-match' } }) })
+    expect(view.getByTestId('pb-wiz-reset-search').textContent?.trim()).toBe('필터 초기화')
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-reset-search')) })
+    expect(searchInput.value).toBe('')
+    expect(view.getByTestId('pb-wiz-cat-all').getAttribute('aria-selected')).toBe('true')
     expect(document.activeElement).toBe(searchInput)
     expect(view.getByTestId('pb-wiz-choice-wh-github')).not.toBeNull()
 
@@ -819,5 +832,71 @@ describe('the webhook drawer', () => {
     expect(targetSearch.value).toBe('')
     expect(document.activeElement).toBe(targetSearch)
     expect(view.getByTestId('pb-wiz-target-keeper-k1')).not.toBeNull()
+  })
+
+  it('restores focus to the filter tab or installation select when pb-log-reset-filter clears an empty log view', async () => {
+    const idIn = '1'.repeat(64)
+    const otherDecl: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'other-hook',
+      fileName: 'other-hook.toml',
+      sourcePath: '/cfg/lane-addons/other-hook.toml',
+      bindings: [],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/external-activity') {
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: idIn,
+            ts: 1_760_000_300,
+            service: 'webhook',
+            kind: 'webhook_in',
+            state: 'received',
+            installation: 'webhook',
+            label: 'gh-pr',
+            keeper: null,
+            http_status: null,
+            receipt_id: null,
+            detail: null,
+          }],
+          next: null,
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="logs"
+        declarations=${[multiPortWebhookDecl, otherDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await vi.waitFor(() => expect(view.getByTestId(`pb-log-row-${idIn}`)).not.toBeNull())
+
+    // Filtering by category (errors -> 0 rows) restores focus to pb-log-filter-all on reset.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-log-filter-errors')) })
+    const resetByTab = view.getByTestId('pb-log-reset-filter') as HTMLButtonElement
+    resetByTab.focus()
+    await act(async () => { fireEvent.click(resetByTab) })
+    expect(view.getByTestId(`pb-log-row-${idIn}`)).not.toBeNull()
+    expect(document.activeElement).toBe(view.getByTestId('pb-log-filter-all'))
+
+    // Filtering solely by installation select restores focus to pb-log-install-select on reset.
+    const installSelect = view.getByTestId('pb-log-install-select') as HTMLSelectElement
+    await act(async () => { fireEvent.change(installSelect, { target: { value: 'other-hook' } }) })
+    const resetBySelect = view.getByTestId('pb-log-reset-filter') as HTMLButtonElement
+    resetBySelect.focus()
+    await act(async () => { fireEvent.click(resetBySelect) })
+    expect(view.getByTestId(`pb-log-row-${idIn}`)).not.toBeNull()
+    expect(document.activeElement).toBe(installSelect)
   })
 })

@@ -222,6 +222,19 @@ function PeleDiagramView({
   const [loading, setLoading] = useState(true)
   const [zoomOpen, setZoomOpen] = useState(false)
   const [copiedSource, setCopiedSource] = useState(false)
+  const mountedRef = useRef(true)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -289,7 +302,7 @@ function PeleDiagramView({
         <div className="rich-code-error" role="alert">
           <strong>다이어그램 렌더링 오류:</strong> ${renderError ?? '유효하지 않은 다이어그램 문법입니다.'}
         </div>
-        <pre className="rich-code-source-fallback"><code>${source}</code></pre>
+        <pre className="rich-code-source-fallback" tabIndex=${0} role="region" aria-label=${`${badgeLabel} 다이어그램 원본 소스`}><code>${source}</code></pre>
       </div>
     `
   }
@@ -306,8 +319,13 @@ function PeleDiagramView({
             className="rich-code-btn"
             onClick=${async () => {
               if (await copyToClipboard(source)) {
+                if (!mountedRef.current) return
                 setCopiedSource(true)
-                setTimeout(() => setCopiedSource(false), 1500)
+                if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+                copyTimerRef.current = setTimeout(() => {
+                  copyTimerRef.current = null
+                  if (mountedRef.current) setCopiedSource(false)
+                }, 1500)
               }
             }}
             aria-label="다이어그램 코드 복사"
@@ -391,13 +409,14 @@ export function RichCodePreviewCard({
   lang,
   showSourceToggle = true,
 }: RichCodePreviewCardProps) {
+  const parsedChart = useMemo(() => (kind === 'chart' ? parseChartFenceJson(source) : null), [kind, source])
+
   if (kind === 'alphatex') {
     return html`<${AlphaTexScoreView} source=${source} showSourceToggle=${showSourceToggle} />`
   }
 
   if (kind === 'chart') {
-    const parsed = useMemo(() => parseChartFenceJson(source), [source])
-    if (!parsed) {
+    if (!parsedChart) {
       return html`
         <div className="rich-code-card is-error" data-kind="chart" data-testid="chart-error-card">
           <div className="rich-code-toolbar">
@@ -406,13 +425,13 @@ export function RichCodePreviewCard({
           <div className="rich-code-error" role="alert">
             차트로 읽을 수 없는 내용입니다. <code>title</code>과 <code>series</code>가 있어야 하고, 계열마다 <code>label</code>과 빠진 값이 없는 숫자 <code>values</code>가 있어야 합니다. <code>type</code>은 line·bar·area·pie 가운데 하나입니다. 원본 코드를 표시합니다.
           </div>
-          <pre className="rich-code-source-fallback"><code>${source}</code></pre>
+          <pre className="rich-code-source-fallback" tabIndex=${0} role="region" aria-label="차트 원본 JSON"><code>${source}</code></pre>
         </div>
       `
     }
     return html`
       <div className="rich-code-card" data-kind="chart" data-testid="chart-preview-card">
-        <${StructuredChartView} block=${parsed} />
+        <${StructuredChartView} block=${parsedChart} />
         ${showSourceToggle && html`
           <details className="rich-code-source">
             <summary>원본 차트 JSON 보기</summary>
@@ -496,6 +515,18 @@ export function HighlightedCodeBlock({
   const tokens = useCodeTokens(normalized, rawLang === '' ? null : rawLang)
   const [wrapped, setWrapped] = useState(false)
   const [copied, setCopied] = useState(false)
+  const mountedRef = useRef(true)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
   const isDiff = rawLang === 'diff' || rawLang === 'patch' || rawLang.startsWith('diff:')
 
   const badge = rawLang ? rawLang.toUpperCase() : 'CODE'
@@ -535,8 +566,13 @@ export function HighlightedCodeBlock({
             data-testid="rich-code-copy-btn"
             onClick=${async () => {
               if (await copyToClipboard(normalized)) {
+                if (!mountedRef.current) return
                 setCopied(true)
-                setTimeout(() => setCopied(false), 1500)
+                if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+                copyTimerRef.current = setTimeout(() => {
+                  copyTimerRef.current = null
+                  if (mountedRef.current) setCopied(false)
+                }, 1500)
               }
             }}
           >
@@ -544,7 +580,7 @@ export function HighlightedCodeBlock({
           </button>
         </div>
       </div>
-      <pre className="rich-code-pre mono" ref=${preRef}><code>${plainLines.map((line, idx) => {
+      <pre className="rich-code-pre mono" ref=${preRef} tabIndex=${0} role="region" aria-label=${`${badge} 코드`}><code>${plainLines.map((line, idx) => {
         const diffKind = classifyDiffLineRow(line, isDiff)
         const base = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
         const cls = idx === targetRow ? `${base} is-marked` : base

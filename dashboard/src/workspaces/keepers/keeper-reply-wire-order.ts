@@ -26,7 +26,9 @@ function WireArchiveInputs({ row, snapshot, target, selectedIndex, onOpenInput }
   const selectedOffset = row.parts.findIndex((part) => part.index === selectedIndex)
   const selectedStart = selectedOffset < 0 ? 0 : Math.floor(selectedOffset / PAGE_SIZE) * PAGE_SIZE
   const [position, setPosition] = useState({ target, selectedStart, offset: selectedStart })
-  const offset = position.target === target && position.selectedStart === selectedStart ? position.offset : selectedStart
+  const maxOffset = row.parts.length === 0 ? 0 : Math.floor((row.parts.length - 1) / PAGE_SIZE) * PAGE_SIZE
+  const rawOffset = position.target === target && position.selectedStart === selectedStart ? position.offset : selectedStart
+  const offset = Math.min(Math.max(0, rawOffset), maxOffset)
   return html`
     <ul className="kp-wire-inputs" aria-label="이 메시지의 보관 입력" role="list">
       ${row.parts.slice(offset, offset + PAGE_SIZE).map((part) => {
@@ -44,10 +46,10 @@ function WireArchiveInputs({ row, snapshot, target, selectedIndex, onOpenInput }
     ${row.parts.length > PAGE_SIZE && html`
       <div className="kp-wire-input-pages" role="group" aria-label="이 메시지의 보관 입력 범위">
         <button type="button" className="btn-ghost" disabled=${offset === 0}
-          onClick=${() => setPosition({ target, selectedStart, offset: offset - PAGE_SIZE })}>이전 입력</button>
+          onClick=${() => setPosition({ target, selectedStart, offset: Math.max(0, offset - PAGE_SIZE) })}>이전 입력</button>
         <span className="tnum">${offset + 1}–${Math.min(offset + PAGE_SIZE, row.parts.length)} / ${row.parts.length}</span>
         <button type="button" className="btn-ghost" disabled=${offset + PAGE_SIZE >= row.parts.length}
-          onClick=${() => setPosition({ target, selectedStart, offset: offset + PAGE_SIZE })}>다음 입력</button>
+          onClick=${() => setPosition({ target, selectedStart, offset: Math.min(maxOffset, offset + PAGE_SIZE) })}>다음 입력</button>
       </div>
     `}
   `
@@ -69,7 +71,8 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState(0)
   const pages = Math.ceil(rows.length / PAGE_SIZE)
-  const start = page * PAGE_SIZE
+  const activePage = Math.min(Math.max(0, page), Math.max(0, pages - 1))
+  const start = activePage * PAGE_SIZE
   useLayoutEffect(() => {
     if (!target || !details.current) return
     details.current.open = true
@@ -83,7 +86,7 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
     reached.current = target
     row.focus({ preventScroll: true })
     row.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
-  }, [target, open, page])
+  }, [target, open, activePage])
   return html`
     <details className="kp-wire-order" ref=${details}
       onToggle=${(event: SyntheticEvent) => {
@@ -126,9 +129,9 @@ export function KeeperReplyWireOrder({ rows, snapshot, omitted, target, selected
           `}
           ${pages > 1 && html`
             <div className="kp-wire-order-pages" role="group" aria-label="요청 메시지 범위">
-              <button type="button" className="btn-ghost" disabled=${page === 0} onClick=${() => setPage(page - 1)}>이전 메시지</button>
+              <button type="button" className="btn-ghost" disabled=${activePage === 0} onClick=${() => setPage(Math.max(0, activePage - 1))}>이전 메시지</button>
               <span className="tnum">${start + 1}–${Math.min(start + PAGE_SIZE, rows.length)} / ${rows.length}</span>
-              <button type="button" className="btn-ghost" disabled=${page + 1 >= pages} onClick=${() => setPage(page + 1)}>다음 메시지</button>
+              <button type="button" className="btn-ghost" disabled=${activePage + 1 >= pages} onClick=${() => setPage(Math.min(pages - 1, activePage + 1))}>다음 메시지</button>
             </div>
           `}
         </div>

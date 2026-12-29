@@ -1335,6 +1335,19 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
   const [zoomOpen, setZoomOpen] = useState(false)
   const zoomButton = useRef<HTMLButtonElement>(null)
   const [copiedSource, setCopiedSource] = useState(false)
+  const mountedRef = useRef(true)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -1401,7 +1414,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
             </ul>
           `}
         </div>
-        <pre className="rich-code-source-fallback"><code>${source}</code></pre>
+        <pre className="rich-code-source-fallback" tabIndex=${0} role="region" aria-label="AlphaTex 원본 소스"><code>${source}</code></pre>
       </div>
     `
   }
@@ -1435,8 +1448,13 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
             data-testid="alphatex-copy-source"
             onClick=${async () => {
               if (await copyToClipboard(source)) {
+                if (!mountedRef.current) return
                 setCopiedSource(true)
-                setTimeout(() => setCopiedSource(false), 1500)
+                if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+                copyTimerRef.current = setTimeout(() => {
+                  copyTimerRef.current = null
+                  if (mountedRef.current) setCopiedSource(false)
+                }, 1500)
               }
             }}
           >

@@ -45,6 +45,7 @@ function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
   /** What of the field was sent. It stays there until it has arrived, so that nobody has to look for it again. */
   const out = useRef('')
   const id = useId()
+  const errId = useId()
   useEffect(() => {
     // It can arrive after the press was called a failure. What arrives after a key was sent is that key.
     if (sent.kind === 'delivered' && field.current?.value === out.current) field.current.value = ''
@@ -57,16 +58,27 @@ function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
     out.current = field.current.value
     onSay({ kind: 'text', text: line })
   }
+  const hasError = sent.kind === 'not_sent'
   return html`
     <form className="mdl-key-form" autoComplete="off" onSubmit=${(event: SyntheticEvent) => { event.preventDefault(); send() }}>
       <label className="mdl-hint" htmlFor=${id}>${drawsScreen
         ? say('위에서 물으면 여기에 적으세요.', 'If it asks for something above, write it here.')
         : say('브라우저가 코드를 보여 주면 여기에 붙여 넣으세요.', 'If the browser shows a code, paste it here.')}</label>
       <div className="mdl-key-line">
-        <input id=${id} ref=${field} className="ap-input" type="text" autoComplete="off" autoCapitalize="off" spellCheck=${false} />
+        <input
+          id=${id}
+          ref=${field}
+          className="ap-input"
+          type="text"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck=${false}
+          aria-invalid=${hasError ? 'true' : undefined}
+          aria-describedby=${hasError ? errId : undefined}
+        />
         <${Press} isSubmit=${true} isWaiting=${sent.kind === 'sending'}>${say('보내기', 'Send')}<//>
       </div>
-      ${sent.kind === 'not_sent' && html`<p className="ap-field-error" role="alert">${say('보내지 못했습니다.', 'Could not send it.')} ${sent.why}</p>`}
+      ${sent.kind === 'not_sent' && html`<p id=${errId} className="ap-field-error" role="alert">${say('보내지 못했습니다.', 'Could not send it.')} ${sent.why}</p>`}
     </form>
   `
 }

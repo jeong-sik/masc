@@ -425,6 +425,7 @@ export function WorldMemoryChronology({
   const formats = chronologyFormatsByLanguage[currentUiLang()]
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
   const heading = useRef<HTMLHeadingElement>(null)
+  const kindSelectRef = useRef<HTMLSelectElement>(null)
   const focusAction = useChronicleActionFocus(heading)
   const slicePosition = useRef<WorldMemoryTimeSlicePosition>({})
   const lanePosition = useRef<WorldMemoryKeeperLanePosition>({})
@@ -541,7 +542,7 @@ export function WorldMemoryChronology({
             <div className="wc-filters">
               <span className=${kind || category ? "wc-filter-count" : "sr-only"} role="status">${formats.number.format(matches.length)}건</span>
               <label className="sr-only" htmlFor="wc-chronology-kind">변경 유형</label>
-              <select id="wc-chronology-kind" value=${kind} onChange=${(event: SyntheticEvent) => {
+              <select ref=${kindSelectRef} id="wc-chronology-kind" value=${kind} onChange=${(event: SyntheticEvent) => {
                 const selected = (event.currentTarget as HTMLSelectElement).value
                 const next = KINDS.find((option) => option === selected) ?? ''
                 setFilter({ kind: next, category, page: 0 })
@@ -580,7 +581,24 @@ export function WorldMemoryChronology({
             <p className="wc-coverage" role="status">이 조회 결과에 선택한 기억의 변경 기록이 없습니다.</p>
           `}
           ${view === 'list' && html`
-            ${days.length === 0 ? html`<p className="wc-empty">선택한 범위에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
+            ${days.length === 0 ? html`
+              <div className="wc-empty" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                <p style=${{ margin: 0 }}>선택한 범위에서 확인할 수 있는 변경 기록이 없습니다.</p>
+                ${matches.length === 0 && (kind || category) && html`
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    data-testid="wc-chronology-filter-reset"
+                    onClick=${() => {
+                      setFilter(EMPTY_FILTER)
+                      if (kindSelectRef.current?.isConnected) kindSelectRef.current.focus()
+                    }}
+                  >
+                    필터 초기화
+                  </button>
+                `}
+              </div>
+            ` : html`
               <div className="wc-days">
                 ${days.map(({ key, date, events: dayEvents }) => html`
                   <section className="wc-day" key=${key}>

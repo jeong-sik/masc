@@ -143,10 +143,11 @@ export function useConnectorSwitch({
           aria-label=${`${name} 끄기 확인`}
           data-testid=${`${testPrefix}-disable-confirm-bar`}
           onKeyDown=${(e: ReactKeyboardEvent) => {
-            if (!isDismissEscape(e) || busy) return
+            if (!isDismissEscape(e)) return
             e.preventDefault()
             e.stopPropagation()
             e.nativeEvent.stopPropagation()
+            if (busy) return
             cancelAsking()
           }}
         >

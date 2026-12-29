@@ -6631,4 +6631,87 @@ describe('workspaces/work', () => {
       expect(container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')).not.toBeNull()
     })
   })
+
+  it('TasksTab restores focus to Delete Task on failed delete without stealing external focus', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let resolveDelete: ((res: Response) => void) | null = null
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/tasks/delete')) {
+        return new Promise<Response>((resolve) => {
+          resolveDelete = resolve
+        })
+      }
+      if (isTaskInspectionGql(url)) {
+        return taskInspectionResponse('task-past', 'backlog', {
+          task: gqlTask({ id: 'task-past', title: 'Finished last week', status: 'done', assignee: null, priority: 2, goalId: null }),
+        })
+      }
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-active-1', title: 'Active task', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
+        ])
+      }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await vi.waitFor(() => expect(container.querySelectorAll('.md-master .wk-row-btn')).toHaveLength(1))
+
+    const getDeleteTrigger = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((b) => b.textContent?.trim() === 'Delete Task')!
+
+    // Failed delete closes confirm and returns focus to Delete Task when focus was not moved away
+    fireEvent.click(getDeleteTrigger())
+    const dialog1 = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLElement>('.md-detail [data-testid="task-delete-confirm"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const confirm1 = [...dialog1.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === '삭제 확인')!
+    confirm1.focus()
+    fireEvent.click(confirm1)
+    await vi.waitFor(() => expect(resolveDelete).not.toBeNull())
+    const fail1 = resolveDelete!
+    resolveDelete = null
+    await act(async () => {
+      fail1(jsonResponse({ ok: false, error: 'backend refused delete' }, 500))
+    })
+    await vi.waitFor(() => {
+      expect(container.querySelector('.md-detail [data-testid="task-delete-confirm"]')).toBeNull()
+      expect(document.activeElement).toBe(getDeleteTrigger())
+    })
+
+    // Failed delete does NOT steal focus if user moved focus elsewhere while delete was in flight
+    fireEvent.click(getDeleteTrigger())
+    const dialog2 = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLElement>('.md-detail [data-testid="task-delete-confirm"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const confirm2 = [...dialog2.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === '삭제 확인')!
+    fireEvent.click(confirm2)
+    await vi.waitFor(() => expect(resolveDelete).not.toBeNull())
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="Task 검색"]')!
+    searchInput.focus()
+    expect(document.activeElement).toBe(searchInput)
+
+    const fail2 = resolveDelete!
+    resolveDelete = null
+    await act(async () => {
+      fail2(jsonResponse({ ok: false, error: 'still refused' }, 500))
+    })
+    await vi.waitFor(() => {
+      expect(container.querySelector('.md-detail [data-testid="task-delete-confirm"]')).toBeNull()
+    })
+    expect(document.activeElement).toBe(searchInput)
+  })
 })

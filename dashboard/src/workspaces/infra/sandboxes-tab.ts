@@ -231,6 +231,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
                 <input
                   ref=${filterInputRef}
                   type="search"
+                  enterKeyHint="search"
                   className="ap-input sbx-filter-query"
                   data-testid="sandbox-filter-input"
                   data-shortcut-search="true"

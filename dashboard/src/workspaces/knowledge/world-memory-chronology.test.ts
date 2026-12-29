@@ -157,3 +157,38 @@ it('starts another period unfiltered, also when the reader comes back to the fir
   expect(kind().value).toBe('')
   expect(screen.getByText('기억 2')).toBeTruthy()
 })
+
+it('offers a 1-click filter reset when an active filter yields zero matches and returns focus to kind select', () => {
+  const now = Date.parse('2026-12-02T12:00:00Z') / 1000
+  const addedFact: WorldMemoryChronicleEvent = {
+    kind: 'added', seq: 1, timestampSec: now, factId: 'fact-1', revision: 1, currentClaimId: null,
+    claimLabel: '추가된 사실', previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'fact',
+  }
+  const updatedDecision: WorldMemoryChronicleEvent = {
+    kind: 'updated', seq: 2, timestampSec: now - 60, factId: 'fact-2', revision: 1, currentClaimId: null,
+    claimLabel: '수정된 결정', previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'decision',
+  }
+  const view = (events: readonly WorldMemoryChronicleEvent[]) => html`
+    <${WorldMemoryChronology} chronology=${chronologyOf(events, now - 3600, now)} window="24h" status="ready" view="list"
+      onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()} selectedChange=${null} selectedClaimId=${null} />
+  `
+  const rendered = render(view([addedFact, updatedDecision]))
+  const kind = screen.getByRole<HTMLSelectElement>('combobox', { name: '변경 유형' })
+  const category = screen.getByRole<HTMLSelectElement>('combobox', { name: '현재 기억의 카테고리' })
+  fireEvent.change(kind, { target: { value: 'updated' } })
+  fireEvent.change(category, { target: { value: 'fact' } })
+  expect(screen.getByText('선택한 범위에서 확인할 수 있는 변경 기록이 없습니다.')).toBeTruthy()
+  const resetBtn = screen.getByTestId('wc-chronology-filter-reset')
+  expect(resetBtn.textContent?.trim()).toBe('필터 초기화')
+  fireEvent.click(resetBtn)
+  expect(kind.value).toBe('')
+  expect(category.value).toBe('')
+  expect(screen.getByText('추가된 사실')).toBeTruthy()
+  expect(screen.getByText('수정된 결정')).toBeTruthy()
+  expect(document.activeElement).toBe(kind)
+
+  // Truly empty chronology without an active filter does not show the filter reset button
+  rendered.rerender(view([]))
+  expect(screen.getByText('이 기간에 기록된 변경이 없습니다.')).toBeTruthy()
+  expect(screen.queryByTestId('wc-chronology-filter-reset')).toBeNull()
+})

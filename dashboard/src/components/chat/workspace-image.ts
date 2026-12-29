@@ -99,6 +99,8 @@ export function WorkspaceChatImage({
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<'id' | 'url' | null>(null)
+  const mountedRef = useRef(true)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const releaseThumbLease = useCallback(() => {
     const prev = thumbLeaseRef.current
@@ -113,7 +115,13 @@ export function WorkspaceChatImage({
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
       releaseThumbLease()
       releaseFullLease()
     }
@@ -235,18 +243,24 @@ export function WorkspaceChatImage({
         mime_type: mimeLabel ?? 'image/png',
         filename: attachment?.filename ?? null,
       })
+      if (!mountedRef.current) return
       if (!res.ok) setDownloadError(res.error.message)
     } finally {
-      setDownloading(false)
+      if (mountedRef.current) setDownloading(false)
     }
   }
 
   const handleCopy = async (kind: 'id' | 'url') => {
     const value = kind === 'id' ? attachmentId : resolveWorkspaceUrl(path)
     const copied = await copyToClipboard(value)
+    if (!mountedRef.current) return
     if (copied) {
       setCopiedKey(kind)
-      setTimeout(() => setCopiedKey((cur) => (cur === kind ? null : cur)), 1500)
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null
+        if (mountedRef.current) setCopiedKey((cur) => (cur === kind ? null : cur))
+      }, 1500)
     }
   }
 

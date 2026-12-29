@@ -115,25 +115,28 @@ export function WizardPick(props: WizardPickProps) {
       `}
 
       ${choices.length === 0
-        ? html`
-            <div className="pb-wh-empty">
-              <span>"${search}"에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.</span>
-              <div style=${{ marginTop: 'var(--sp-2)' }}>
-                <button
-                  type="button"
-                  className="pb-btn pb-btn--sm pb-btn--quiet"
-                  data-testid="pb-wiz-reset-search"
-                  onClick=${() => {
-                    props.onSearch('')
-                    if (props.category !== 'all') props.onCategory('all')
-                    searchRef.current?.focus()
-                  }}
-                >
-                  ${props.category !== 'all' ? '필터 초기화' : '검색어 지우기'}
-                </button>
+        ? (() => {
+            const categoryFiltered = props.category !== 'all' && props.category !== 'popular'
+            return html`
+              <div className="pb-wh-empty">
+                <span>"${search}"에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.</span>
+                <div style=${{ marginTop: 'var(--sp-2)' }}>
+                  <button
+                    type="button"
+                    className="pb-btn pb-btn--sm pb-btn--quiet"
+                    data-testid="pb-wiz-reset-search"
+                    onClick=${() => {
+                      props.onSearch('')
+                      if (categoryFiltered) props.onCategory('all')
+                      searchRef.current?.focus()
+                    }}
+                  >
+                    ${categoryFiltered ? '필터 초기화' : '검색어 지우기'}
+                  </button>
+                </div>
               </div>
-            </div>
-          `
+            `
+          })()
         : html`
             <div className="pb-wiz-grid">
               ${choices.map((choice) => html`<${TriggerCard} key=${choice.id} ...${props} choice=${choice} />`)}

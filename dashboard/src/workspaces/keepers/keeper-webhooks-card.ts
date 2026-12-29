@@ -8,7 +8,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Webhook } from 'lucide-react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -54,6 +54,8 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
   const [keyGenerated, setKeyGenerated] = useState(false)
   const [keyBusy, setKeyBusy] = useState(false)
   const [keyError, setKeyError] = useState<string | null>(null)
+  const keyReasonId = useId()
+  const keyErrId = useId()
 
   const abortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -352,6 +354,11 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                           autoComplete="off"
                           spellCheck=${false}
                           aria-label=${`${conn.bindingId} 서명 키`}
+                          aria-invalid=${(key !== null && !key.ok) || keyError !== null ? 'true' : undefined}
+                          aria-describedby=${[
+                            key !== null && !key.ok ? keyReasonId : null,
+                            keyError !== null ? keyErrId : null,
+                          ].filter((id): id is string => id !== null).join(' ') || undefined}
                           placeholder=${protoInfo.keyPlaceholder}
                           value=${keyInput}
                           disabled=${keyBusy}
@@ -385,8 +392,8 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                       ${keyGenerated && html`
                         <div className="rack-wh-key-note">${prompt.hint}</div>
                       `}
-                      ${key !== null && !key.ok && html`<div className="rack-reason">${key.error}</div>`}
-                      ${keyError !== null && html`<div className="ap-error" role="alert">${keyError}</div>`}
+                      ${key !== null && !key.ok && html`<div id=${keyReasonId} className="rack-reason">${key.error}</div>`}
+                      ${keyError !== null && html`<div id=${keyErrId} className="ap-error" role="alert">${keyError}</div>`}
                       <div className="rack-wh-key-foot">
                         <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${closeKeyDrawer}>취소</button>
                         <button

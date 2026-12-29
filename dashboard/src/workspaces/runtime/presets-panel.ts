@@ -30,7 +30,7 @@ import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '.
 import { html } from '../../lib/html'
 import { isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { listNavDelta, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type { PresetDetailOverrides_catalog$key } from '../../__generated__/PresetDetailOverrides_catalog.graphql'
 import type {
@@ -160,6 +160,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
   const [unreadableDelete, setUnreadableDelete] = useState<string | null>(null)
   const filterInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const nameErrId = useId()
   // Kept outside this component: the answer can arrive after the operator
   // left the page, and the form's own fields are gone by then.
   const { busy, taken } = presetWriteState(epoch)
@@ -346,6 +347,8 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
         >
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
             <input aria-label="새 프리셋 이름" placeholder="이름 (영문)" value=${name} disabled=${busy}
+              aria-invalid=${trimmed !== '' && !nameOk ? 'true' : undefined}
+              aria-describedby=${trimmed !== '' && !nameOk ? nameErrId : undefined}
               onInput=${(e: SyntheticEvent) => { setName((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
               style=${{ ...fieldStyle, minWidth: 0, flex: '1 1 8rem' }} />
             <input aria-label="새 프리셋 설명" placeholder="설명 (선택)" value=${description} disabled=${busy}
@@ -353,7 +356,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
               style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
             <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
           </div>
-          ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
+          ${trimmed !== '' && !nameOk && html`<div id=${nameErrId} role="alert" className="ap-field-error" style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
           ${taken !== null && html`
             <div className="ap-inline-panel ap-inline-panel--err" data-testid="preset-taken">
               <span role="alert" style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>

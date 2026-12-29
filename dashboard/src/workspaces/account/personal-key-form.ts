@@ -17,6 +17,7 @@ export interface PersonalKeyFormProps {
 
 export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
   const inputId = useId()
+  const errId = useId()
   return html`
     <form className="ap-key-form" data-testid="personal-key-form" onSubmit=${props.onSubmit}>
       <label htmlFor=${inputId}>${resolveCopy({ ko: `${props.service} API 키`, en: `API key of ${props.service}` })}</label>
@@ -28,6 +29,8 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
           autoComplete="off"
           autoFocus
           value=${props.secret}
+          aria-invalid=${props.failure !== null ? 'true' : undefined}
+          aria-describedby=${props.failure !== null ? errId : undefined}
           onInput=${(e: SyntheticEvent) => props.onSecret((e.target as HTMLInputElement).value)}
           required
         />
@@ -36,7 +39,7 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
         </button>
         <button type="button" className="btn-ghost" disabled=${props.saving} onClick=${props.onClose}>${resolveCopy({ ko: '닫기', en: 'Close' })}</button>
       </div>
-      ${props.failure !== null && html`<div className="ap-error" role="alert">${props.failure}</div>`}
+      ${props.failure !== null && html`<div id=${errId} className="ap-error" role="alert">${props.failure}</div>`}
     </form>
   `
 }

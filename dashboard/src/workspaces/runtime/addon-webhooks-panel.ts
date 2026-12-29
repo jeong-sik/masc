@@ -8,7 +8,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { copyWithToast } from '../../shell/copy-with-toast'
@@ -178,6 +178,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   const [keyGenerated, setKeyGenerated] = useState(false)
   const [keyBusy, setKeyBusy] = useState(false)
   const [keyError, setKeyError] = useState<string | null>(null)
+  const keyFormatErrId = useId()
+  const keySaveErrId = useId()
 
   const [curlOpenId, setCurlOpenId] = useState<string | null>(null)
   const [pokeOpenId, setPokeOpenId] = useState<string | null>(null)
@@ -726,78 +728,88 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                       <strong>${binding.id} 로컬 테스트 명령 (${binding.protocol})</strong>
                       <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyWithToast('curl 명령', curlSnippet)}>명령 복사</button>
                     </div>
-                    <pre className="rack-wh-curl-pre"><code>${curlSnippet}</code></pre>
+                    <pre className="rack-wh-curl-pre" tabIndex=${0} role="region" aria-label="Webhook 테스트 cURL 명령"><code>${curlSnippet}</code></pre>
                   </div>
                 `}
 
-                ${keyOpen && canSaveKeyNow && html`
-                  <form
-                    className="rack-wh-key-drawer"
-                    data-testid=${`webhook-key-form-${binding.id}`}
-                    onSubmit=${(event: SyntheticEvent) => {
-                      event.preventDefault()
-                      if (key?.ok) void handleProvisionKey(binding, key.value)
-                    }}
-                  >
-                    <div className="rack-wh-key-head">
-                      <strong>${binding.id} 서명 키 저장 (Write-only)</strong>
-                      <span className="rack-wh-key-note">저장된 키는 다시 표시되지 않습니다.</span>
-                    </div>
-                    <div className="rack-wh-key-note">${protoInfo.keyHint}</div>
-                    <div className="rack-wh-key-row">
-                      <input
-                        type=${keyVisible ? 'text' : 'password'}
-                        className="mono"
-                        autoComplete="off"
-                        spellCheck=${false}
-                        aria-label=${`${binding.id} 서명 키`}
-                        placeholder=${protoInfo.keyPlaceholder}
-                        value=${keyValue}
-                        disabled=${keyBusy}
-                        onInput=${(event: SyntheticEvent) => {
-                          setKeyValue((event.currentTarget as HTMLInputElement).value)
-                          setKeyGenerated(false)
-                          setKeyError(null)
-                        }}
-                      />
-                      <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => setKeyVisible((v) => !v)}>
-                        ${keyVisible ? '숨기기' : '보기'}
-                      </button>
-                      ${prompt.action && html`<button
-                        type="button"
-                        className="btn-ghost"
-                        data-testid=${`webhook-key-generate-${binding.id}`}
-                        disabled=${keyBusy}
-                        onClick=${() => {
-                          const generated = generateWebhookKey(binding.protocol)
-                          setKeyValue(generated)
-                          setKeyVisible(true)
-                          setKeyGenerated(true)
-                          setKeyError(null)
-                        }}
-                      >${prompt.action}</button>`}
-                      ${key?.ok && html`
-                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', key.value)}>
-                          키 복사
+                ${keyOpen && canSaveKeyNow && (() => {
+                  const keyFormatInvalid = key !== null && !key.ok
+                  const keyInvalid = keyFormatInvalid || keyError !== null
+                  const keyDescribedBy = [
+                    keyFormatInvalid ? keyFormatErrId : null,
+                    keyError !== null ? keySaveErrId : null,
+                  ].filter((id): id is string => id !== null).join(' ') || undefined
+                  return html`
+                    <form
+                      className="rack-wh-key-drawer"
+                      data-testid=${`webhook-key-form-${binding.id}`}
+                      onSubmit=${(event: SyntheticEvent) => {
+                        event.preventDefault()
+                        if (key?.ok) void handleProvisionKey(binding, key.value)
+                      }}
+                    >
+                      <div className="rack-wh-key-head">
+                        <strong>${binding.id} 서명 키 저장 (Write-only)</strong>
+                        <span className="rack-wh-key-note">저장된 키는 다시 표시되지 않습니다.</span>
+                      </div>
+                      <div className="rack-wh-key-note">${protoInfo.keyHint}</div>
+                      <div className="rack-wh-key-row">
+                        <input
+                          type=${keyVisible ? 'text' : 'password'}
+                          className="mono"
+                          autoComplete="off"
+                          spellCheck=${false}
+                          aria-label=${`${binding.id} 서명 키`}
+                          aria-invalid=${keyInvalid ? 'true' : undefined}
+                          aria-describedby=${keyDescribedBy}
+                          placeholder=${protoInfo.keyPlaceholder}
+                          value=${keyValue}
+                          disabled=${keyBusy}
+                          onInput=${(event: SyntheticEvent) => {
+                            setKeyValue((event.currentTarget as HTMLInputElement).value)
+                            setKeyGenerated(false)
+                            setKeyError(null)
+                          }}
+                        />
+                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => setKeyVisible((v) => !v)}>
+                          ${keyVisible ? '숨기기' : '보기'}
                         </button>
+                        ${prompt.action && html`<button
+                          type="button"
+                          className="btn-ghost"
+                          data-testid=${`webhook-key-generate-${binding.id}`}
+                          disabled=${keyBusy}
+                          onClick=${() => {
+                            const generated = generateWebhookKey(binding.protocol)
+                            setKeyValue(generated)
+                            setKeyVisible(true)
+                            setKeyGenerated(true)
+                            setKeyError(null)
+                          }}
+                        >${prompt.action}</button>`}
+                        ${key?.ok && html`
+                          <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', key.value)}>
+                            키 복사
+                          </button>
+                        `}
+                      </div>
+                      ${keyGenerated && html`
+                        <div className="rack-wh-key-note">${prompt.hint}</div>
                       `}
-                    </div>
-                    ${keyGenerated && html`
-                      <div className="rack-wh-key-note">${prompt.hint}</div>
-                    `}
-                    ${key !== null && !key.ok && html`<div className="rack-reason">${key.error}</div>`}
-                    ${keyError !== null && html`<div className="ap-error" role="alert">${keyError}</div>`}
-                    <div className="rack-wh-key-foot">
-                      <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${closeKeyDrawer}>취소</button>
-                      <button
-                        type="submit"
-                        className="btn-primary"
-                        data-testid=${`webhook-key-submit-${binding.id}`}
-                        disabled=${keyBusy || !key?.ok}
-                      >${keyBusy ? '저장 중...' : '키 저장'}</button>
-                    </div>
-                  </form>
-                `}
+                      ${keyFormatInvalid && html`<div id=${keyFormatErrId} className="rack-reason">${key.error}</div>`}
+                      ${keyError !== null && html`<div id=${keySaveErrId} className="ap-error" role="alert">${keyError}</div>`}
+                      <div className="rack-wh-key-foot">
+                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${closeKeyDrawer}>취소</button>
+                        <button
+                          type="submit"
+                          className="btn-primary"
+                          data-testid=${`webhook-key-submit-${binding.id}`}
+                          disabled=${keyBusy || !key?.ok}
+                        >${keyBusy ? '저장 중...' : '키 저장'}</button>
+                      </div>
+                    </form>
+                  `
+                })()}
               </li>
             `
           })}

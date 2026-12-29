@@ -216,10 +216,11 @@ export function RepoDetail(props: {
                     ref=${confirmWrapRef}
                     style=${{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}
                     onKeyDown=${(e: ReactKeyboardEvent) => {
-                      if (!isDismissEscape(e) || props.removing) return
+                      if (!isDismissEscape(e)) return
                       e.preventDefault()
                       e.stopPropagation()
                       e.nativeEvent.stopPropagation()
+                      if (props.removing) return
                       cancelRemove()
                     }}
                   >

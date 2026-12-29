@@ -780,4 +780,52 @@ describe('Settings → presets', () => {
     await flushUi()
     expect(current()).toBe('default')
   })
+
+  it('wires aria-invalid/aria-describedby on invalid preset name, scopes role="alert" off confirm/refusal buttons, and prevents repeated Enter on delete', async () => {
+    serve(() => jsonResponse({ ok: false, error: 'preset default not found' }, 404))
+    await open('default')
+
+    // Invalid preset name links aria-invalid + aria-describedby to the live error element.
+    const nameInput = container.querySelector<HTMLInputElement>('input[aria-label="새 프리셋 이름"]')!
+    expect(nameInput.getAttribute('aria-invalid')).toBeNull()
+    expect(nameInput.getAttribute('aria-describedby')).toBeNull()
+
+    await typeInto('새 프리셋 이름', 'bad name')
+    expect(nameInput.getAttribute('aria-invalid')).toBe('true')
+    const describedBy = nameInput.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    const errorEl = document.getElementById(describedBy!)
+    expect(errorEl).not.toBeNull()
+    expect(errorEl?.getAttribute('role')).toBe('alert')
+    expect(errorEl?.textContent).toContain('영문, 숫자, 점, 밑줄, 하이픈')
+
+    await typeInto('새 프리셋 이름', 'valid-name')
+    expect(nameInput.getAttribute('aria-invalid')).toBeNull()
+    expect(nameInput.getAttribute('aria-describedby')).toBeNull()
+
+    // Delete confirm scopes role="alert" to warning text only and prevents repeated Enter on preset-delete-go.
+    click('[data-testid="preset-delete"]')
+    await flushUi()
+    const confirmBox = container.querySelector<HTMLElement>('[data-testid="preset-delete-confirm"]')!
+    expect(confirmBox).not.toBeNull()
+    expect(confirmBox.getAttribute('role')).toBeNull()
+    expect(confirmBox.querySelector('[role="alert"]')?.textContent).toContain('default')
+    const deleteGo = confirmBox.querySelector<HTMLButtonElement>('[data-testid="preset-delete-go"]')!
+    expect(deleteGo.closest('[role="alert"]')).toBeNull()
+    for (const btn of confirmBox.querySelectorAll('button')) {
+      expect(btn.closest('[role="alert"]')).toBeNull()
+    }
+    const repeatedEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    deleteGo.dispatchEvent(repeatedEnter)
+    expect(repeatedEnter.defaultPrevented).toBe(true)
+
+    // Refusal banner scopes role="alert" to text only so dismiss button is outside [role="alert"].
+    click('[data-testid="preset-delete-go"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')).not.toBeNull())
+    const refusalBox = container.querySelector<HTMLElement>('[data-testid="preset-refusal"]')!
+    expect(refusalBox.getAttribute('role')).toBeNull()
+    expect(refusalBox.querySelector('[role="alert"]')?.textContent).toContain('preset default not found')
+    const dismissBtn = refusalBox.querySelector<HTMLButtonElement>('[data-testid="preset-refusal-dismiss"]')!
+    expect(dismissBtn.closest('[role="alert"]')).toBeNull()
+  })
 })

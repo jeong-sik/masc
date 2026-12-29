@@ -33,7 +33,7 @@ from clock_shadow import ClockShadow
 from daily_studio import daily_loop
 from host_priority import hold_clock_priority
 from hub import BroadcastHub
-from inputs import Refusal, fields, require_bool, require_enum, require_int, require_str
+from inputs import GuestQuestionFields, Refusal, fields, require_bool, require_enum, require_int, require_str
 from listener_tally import SECONDS_PER_HOUR, ListenerSampler, hour_start
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
@@ -852,6 +852,8 @@ class RadioWorker:
             code = exc.code if isinstance(exc, Refusal) else ("unavailable" if unknown else "refused")
             message = "Radio service temporarily unavailable" if unknown else str(exc)[:240]
             payload = {"code": code, "message": message}
+            if not unknown and isinstance(exc, GuestQuestionFields):
+                payload["question_fields"] = exc.question_fields
             if operator:
                 return tool_result({
                     "status": "outcome_unknown" if unknown else "failed_before_effect",

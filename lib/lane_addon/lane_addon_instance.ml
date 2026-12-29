@@ -96,6 +96,7 @@ type host_listing =
   | From_start
   | Continue_after of { id : string; revisit : bool }
   | Recheck_head of { resume_after : string }
+  | Resume_tail of { id : string; head_pending : bool }
 (* A cycle-wide failure, or the first request-local failure in the last cycle. *)
 type host_issue =
   | Listing_failed of string
@@ -416,14 +417,13 @@ let host_event e event =
     e.coalesced_wakes <- e.coalesced_wakes + 1;
   set_host_progress e next
 let wake_host e =
-  (match e.host_listing with
-   | From_start | Recheck_head _ -> ()
-   | Continue_after page ->
-       match e.host_progress with
-       | Quiet | Finishing false -> e.host_listing <- Recheck_head {resume_after=page.id}
-       | Requested | Finishing true ->
-           e.host_listing <- Continue_after {page with revisit=true}
-       | Walking _ | Batching _ | Retired -> ());
+  (match e.host_progress with
+   | Walking _ | Batching _ | Retired -> ()
+   | Quiet | Requested | Finishing _ ->
+       match e.host_listing with
+       | From_start | Recheck_head _ -> ()
+       | Continue_after page -> e.host_listing <- Recheck_head {resume_after=page.id}
+       | Resume_tail tail -> e.host_listing <- Resume_tail {tail with head_pending=true});
   host_event e Host_progress.Request
 let clear_wake e =
   let promise, resolver = Eio.Promise.create () in

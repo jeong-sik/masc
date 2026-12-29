@@ -142,11 +142,11 @@
 .ct-day::after { content: ''; height: 1px; background: var(--line-1); flex: 1; }
 /* Only reserve a selection column when the reader can attach records.
    Rows the reader cannot select still share the same time and content edges. */
-.ct-list {
+:is(.ct-list, .ct-cited-outside) {
   --ct-pick-space: 0px;
   --ct-leading: calc(var(--ct-pick-space) + max(5.8rem, 6 * var(--fs-13) + var(--sp-3)));
 }
-.ct-list:has(.ct-stamp > .ct-attach) { --ct-pick-space: calc(var(--ct-hit) + var(--sp-2)); }
+:is(.ct-list, .ct-cited-outside):has(.ct-stamp > .ct-attach) { --ct-pick-space: calc(var(--ct-hit) + var(--sp-2)); }
 .ct-stamp {
   display: inline-flex;
   align-items: center;
@@ -157,13 +157,13 @@
   font-size: var(--fs-13);
 }
 .ct-stamp time { white-space: nowrap; }
-.ct-list .ct-stamp {
+:is(.ct-list, .ct-cited-outside) .ct-stamp {
   display: grid;
   grid-template-columns: var(--ct-pick-space) auto;
   gap: 0;
   width: calc(var(--ct-leading) - var(--sp-3));
 }
-.ct-list .ct-stamp > :last-child { grid-column: 2; }
+:is(.ct-list, .ct-cited-outside) .ct-stamp > :last-child { grid-column: 2; }
 .ct-row, .ct-conversation { display: grid; grid-template-columns: var(--ct-leading) minmax(0, 1fr); }
 .ct-row { scroll-margin-top: 11rem; }
 .ct-list > div + div > .ct-row:only-child { border-block-start: 1px solid var(--ct-rule); }
@@ -246,7 +246,7 @@
 .ct-next { display: flex; margin: var(--sp-2) auto; }
 @container connector-feed (max-width: 52rem) {
   .ct-row, .ct-conversation { display: block; }
-  .ct-list .ct-stamp { width: auto; }
+  :is(.ct-list, .ct-cited-outside) .ct-stamp { width: auto; }
   .ct-line { gap: var(--sp-1) var(--sp-3); }
   .ct-search { max-width: none; flex: 1 0 100%; }
   .ct-options { gap: var(--sp-2); }

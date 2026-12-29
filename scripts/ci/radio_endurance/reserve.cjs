@@ -21,10 +21,43 @@ async function run(){
     await ctx.addInitScript(()=>{
       const connect=AudioNode.prototype.connect;
       window.probe=[];
+      // Observe timing. Neither alter playback nor attach any media.
+      window.timings=[];
+      const log=(action,fields={})=>window.timings.push({action,at:performance.now(),ctx:window.meter?.context.currentTime,...fields});
+      const read=window.fetch;
+      window.fetch=async function(url,...args){
+        const audio=typeof url==="string"&&url.startsWith("/voice/");
+        if(audio)log("get");
+        const result=await read.call(this,url,...args);
+        if(audio)log("headers");
+        return result;
+      };
+      const bytes=Response.prototype.arrayBuffer;
+      Response.prototype.arrayBuffer=async function(){
+        const data=await bytes.call(this);
+        if(new URL(this.url,location.href).pathname.startsWith("/voice/"))log("bytes",{bytes:data.byteLength});
+        return data;
+      };
+      const decode=BaseAudioContext.prototype.decodeAudioData;
+      BaseAudioContext.prototype.decodeAudioData=function(data,...args){
+        const size=data.byteLength;
+        log("decode",{size});
+        const pending=decode.call(this,data,...args);
+        pending?.then(x=>log("decoded",{duration:x.duration,size}),()=>log("error"));
+        return pending;
+      };
+      const stop=AudioBufferSourceNode.prototype.stop;
+      AudioBufferSourceNode.prototype.stop=function(...args){
+        if(this.buffer?.duration>1)log("stop",{scheduled:args[0]??this.context.currentTime,duration:this.buffer.duration});
+        return stop.apply(this,args);
+      };
       const start=AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start=function(...args){
         const result=start.apply(this,args);
-        if(this.buffer?.duration>1)window.currentVoice=this;
+        if(this.buffer?.duration>1){
+          window.currentVoice=this;
+          log("start",{scheduled:args[0]??this.context.currentTime,duration:this.buffer.duration,offset:args[1]});
+        }
         return result;
       };
       AudioNode.prototype.connect=function(...args){
@@ -116,6 +149,24 @@ async function run(){
     throw e;
   } finally {
     for(const {page,ctx,name} of all) {
+      const times=await page.evaluate(()=>window.timings);
+      const gaps=[];
+      for(let i=0;i<times.length;i++)if(times[i].action==="stop"){
+        const end=times[i];
+        const span=times.slice(i+1);
+        const next=span.find(r=>r.action==="start");
+        if(!next)continue;
+        const bytes=span.find(r=>r.action==="bytes");
+        const decode=span.find(r=>r.action==="decode");
+        const decoded=span.find(r=>r.action==="decoded");
+        const headers=span.find(r=>r.action==="headers");
+        const get=span.find(r=>r.action==="get");
+        gaps.push({from:end.duration,to:next.duration,scheduledMs:(next.scheduled-end.scheduled)*1000,
+          requestMs:headers?.at-get?.at,bytes:bytes?.bytes,bodyMs:bytes?.at-headers?.at,
+          decodingMs:decoded?.at-decode?.at,submitMs:next.at-end.at});
+      }
+      console.error(JSON.stringify({name,gaps}));
+      (results.handover??={})[name]={gaps,times};
       results.signals.push([name,await page.evaluate(()=>window.probe)]);
       await ctx.close();
     }

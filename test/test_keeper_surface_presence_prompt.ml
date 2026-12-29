@@ -404,7 +404,7 @@ let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
 ;;
 
 let test_delegate_receipts_survive_success_grouping () =
-  let module Operation = Masc.Keeper_chat_operation in
+  let module Operation = Masc.Keeper_owner.Chat_operation in
   let row ?(tool = "masc_keeper_delegate") ?(disposition = "completed")
       ?(state = Operation.state_to_string Queued)
       ?(preview = false) ?(extra = []) ?(peer = "beta") id existing =

@@ -62,6 +62,7 @@ def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
         seconds = 4 if interrupted else 16
         if receipt["name"] in ("rtmp", "rtmp-slow"):
             assert receipt["sender"]["reply_drain_s"] is not None, receipt
+            assert receipt["sender"]["forwarded_bytes"] > 0, receipt
         for kind, rate in (("audio", 48000 / 1024), ("video", fps)):
             assert receipt[kind]["received"] == round(seconds * rate), receipt
             assert receipt[kind]["contiguous_matches"] == receipt[kind]["received"], receipt

@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import time
 from datetime import UTC, datetime
@@ -52,7 +53,27 @@ async def stop(process: asyncio.subprocess.Process) -> None:
         await process.wait()
 
 
-async def finish_rtmp(listener: socket.socket, target: int) -> float:
+def rtmp_complete(tail: bytes, channel: str) -> bool:
+    """Verify the two final AMF0 calls from FFmpeg's native RTMP writer."""
+    # deleteStream(string), transaction(number), null, stream ID(number).
+    # Its transaction follows FCUnpublish's and ends the byte stream.
+    delete = struct.Struct(">16sd2sd")
+    if len(tail) < delete.size:
+        return False
+    name, call, types, stream = delete.unpack(tail[-delete.size:])
+    if (name != b"\x02\x00\x0cdeleteStream\x00" or types != b"\x05\x00"
+            or not call.is_integer() or call < 2 or not stream.is_integer() or stream < 0):
+        return False
+    # Both commands fit one native chunk even for a 64-byte channel.
+    # The intervening RTMP chunk header takes between 1 and 18 bytes.
+    unpublish = (b"\x02\x00\x0bFCUnpublish\x00" + struct.pack(">d", call - 1)
+                 + b"\x05\x02" + struct.pack(">H", len(channel)) + channel.encode("ascii"))
+    prior = tail[:-delete.size]
+    at = prior.rfind(unpublish)
+    return at >= 0 and 1 <= len(prior) - at - len(unpublish) <= 18
+
+
+async def finish_rtmp(listener: socket.socket, target: int, channel: str) -> tuple[float, int]:
     """Let a local reader finish acknowledging a bounded RTMP stream after FFmpeg exits."""
     loop = asyncio.get_running_loop()
     incoming, _ = await loop.sock_accept(listener)
@@ -62,20 +83,27 @@ async def finish_rtmp(listener: socket.socket, target: int) -> float:
         receiver.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         await loop.sock_connect(receiver, ("127.0.0.1", target))
 
-        async def publish() -> None:
+        async def publish() -> tuple[bool, int]:
+            reset = False
+            tail = b""
+            forwarded = 0
             while True:
                 try:
                     chunk = await loop.sock_recv(incoming, 65536)
                 except ConnectionResetError:
-                    # A local FFmpeg can exit with unread receiver replies.
-                    # Its exit status and final timestamp are checked separately.
+                    # FFmpeg may still report success after abandoning the
+                    # final packet. Drain what arrived and fail the relay.
+                    reset = True
                     break
                 if not chunk:
                     break
                 await loop.sock_sendall(receiver, chunk)
+                forwarded += len(chunk)
+                tail = (tail + chunk[-256:])[-256:]
             # Send FIN only in the programme direction. A receiver still
             # reading its queue can send RTMP acknowledgements until EOF.
             receiver.shutdown(socket.SHUT_WR)
+            return not reset and rtmp_complete(tail, channel), forwarded
 
         async def replies() -> None:
             forwarding = True
@@ -94,10 +122,12 @@ async def finish_rtmp(listener: socket.socket, target: int) -> float:
             if not packets.done():
                 await feedback
                 raise RuntimeError("RTMP receiver closed before the publisher")
-            await packets
+            clean, forwarded = await packets
             started = time.monotonic()
             await feedback
-            return time.monotonic() - started
+            if not clean:
+                raise RuntimeError("RTMP publisher did not complete its closing commands")
+            return time.monotonic() - started, forwarded
         finally:
             packets.cancel()
             feedback.cancel()
@@ -109,7 +139,7 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
     if not 0 < target < 65536 or port == target:
         raise ValueError("Choose a separate receiver port between 1 and 65535")
     started = time.monotonic()
-    drain = None
+    drain = forwarded = None
     if protocol == "rtmp" and seconds is not None:
         # Only a timed relay can end cleanly. Own the final TCP shutdown
         # for that connection. Accept one local FFmpeg, then close the port.
@@ -118,11 +148,12 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
             listener.listen(1)
             listener.setblocking(False)
             inlet = listener.getsockname()[1]
-            finishing = asyncio.create_task(finish_rtmp(listener, target))
+            finishing = asyncio.create_task(finish_rtmp(listener, target, channel))
             try:
                 out_us = await transmit(port, channel, seconds, protocol, inlet)
                 try:
-                    drain = round(await asyncio.wait_for(finishing, 8), 3)
+                    waited, forwarded = await asyncio.wait_for(finishing, 8)
+                    drain = round(waited, 3)
                 except TimeoutError as exc:
                     raise TimeoutError("RTMP receiver did not finish") from exc
             finally:
@@ -132,7 +163,7 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
         out_us = await transmit(port, channel, seconds, protocol, target)
     # Sender timestamps and orderly shutdown cannot confirm remote decoding.
     print(json.dumps({"protocol": protocol, "out_time_us": out_us, "reply_drain_s": drain,
-                      "elapsed": round(time.monotonic() - started, 3)}))
+                      "forwarded_bytes": forwarded, "elapsed": round(time.monotonic() - started, 3)}))
 
 
 async def transmit(port: int, channel: str, seconds: int | None, protocol: str, target: int) -> int:
@@ -145,10 +176,11 @@ async def transmit(port: int, channel: str, seconds: int | None, protocol: str, 
             mux = ("-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1", url)
         case "rtmp":
             url = f"rtmp://127.0.0.1:{target}/live/{channel}"
-            # Push each FLV packet to the loopback receiver promptly.
-            # Even the final progress timestamp is only a sender receipt.
+            # FFmpeg 6.1 checks for RTMP replies at this packet interval.
+            # Read them promptly. Closing with unread replies can reset
+            # the socket before the receiver gets the last picture.
             mux = ("-f", "flv", "-flvflags", "no_duration_filesize",
-                   "-flush_packets", "1", "-tcp_nodelay", "1", url)
+                   "-flush_packets", "1", "-tcp_nodelay", "1", "-rtmp_flush_interval", "1", url)
         case _:
             raise ValueError("Unknown relay")
     # Never accept arbitrary URLs or keys. Copy existing H.264 and AAC with

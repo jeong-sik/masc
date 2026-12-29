@@ -1016,7 +1016,10 @@ one second for unsent data when closing a timed relay. See the
 [FFmpeg SRT options](https://ffmpeg.org/ffmpeg-protocols.html#srt).
 For RTMP the relay requests [per-packet flushing](https://ffmpeg.org/ffmpeg-formats.html#Format-Options)
 and [TCP_NODELAY](https://ffmpeg.org/ffmpeg-protocols.html#rtmp).
-It publishes FLV to
+It sets the reply interval to one packet. The
+[FFmpeg 6.1 RTMP writer](https://ffmpeg.org/doxygen/6.1/rtmpproto_8c_source.html#l03094)
+uses this option when checking for replies. Confirm receipt with your
+version of FFmpeg. The relay publishes FLV to
 `rtmp://127.0.0.1:1935/live/main` in this example. Both copy the H.264
 and AAC tracks at playback speed from the newest complete HLS segment.
 Allow for segmentation and player buffering. Only loopback is supported.
@@ -1027,8 +1030,11 @@ Add `--seconds 60` for a bounded run. A timed RTMP relay accepts one
 local FFmpeg connection on a temporary loopback port. After sending
 the final packet it closes the write side and lets the receiver finish
 acknowledging queued data for up to eight seconds. The elapsed time
-includes this wait. A receiver that closes early or fails to finish
-makes the command fail. An open-ended relay stops on
+includes this wait. The relay checks the native FFmpeg writer's final
+`FCUnpublish` and `deleteStream` commands, including the channel name and
+transaction order. A reset, missing commands, early receiver close or
+timeout fails the command. The forwarded byte count includes RTMP
+control traffic. An open-ended relay stops on
 Ctrl+C, publisher loss, revoked output, stalled transmission or downstream
 failure. Start a new relay explicitly to follow a new sender. One failed
 downstream leaves the other receivers independent. Sender statistics

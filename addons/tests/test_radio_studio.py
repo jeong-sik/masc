@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import runpy
 import shutil
+import socket
+import struct
 import sys
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,6 +42,59 @@ WAVE = "/studio/wave.mjs"
 # real canvas JPEGs, decoded on a second browser context.
 FIRST = b"\xff\xd8\xffone\xff\xd9"
 SECOND = b"\xff\xd8\xffsecond\xff\xd9"
+
+
+class RelayEnd(unittest.IsolatedAsyncioTestCase):
+    async def test_forwarding_bytes_requires_an_ordered_close_for_this_channel(self) -> None:
+        script = Path(__file__).resolve().parents[2] / "scripts" / "radio-aircheck.py"
+        finish = runpy.run_path(str(script))["finish_rtmp"]
+        received: list[bytes] = []
+        loop = asyncio.get_running_loop()
+
+        async def send(body: bytes) -> int:
+            with socket.socket() as inlet, socket.socket() as destination:
+                for port in (inlet, destination):
+                    port.bind(("127.0.0.1", 0))
+                    port.listen(1)
+                    port.setblocking(False)
+                pending = asyncio.create_task(finish(inlet, destination.getsockname()[1], "main"))
+                try:
+                    reader, client = await asyncio.open_connection(*inlet.getsockname())
+                    target, _ = await loop.sock_accept(destination)
+                    with target:
+                        try:
+                            client.write(body[:19])
+                            await client.drain()
+                            client.write(body[19:])
+                            client.write_eof()
+                            data = bytearray()
+                            while block := await loop.sock_recv(target, 128):
+                                data.extend(block)
+                            received.append(bytes(data))
+                            await loop.sock_sendall(target, b"last reply")
+                            self.assertEqual(await reader.readexactly(10), b"last reply")
+                        finally:
+                            client.close()
+                            await client.wait_closed()
+                    return (await pending)[1]
+                finally:
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+
+        # Two AMF0 calls with consecutive transaction IDs. The receipt of
+        # payload bytes alone must not credit a truncated or foreign close.
+        first = b"\x02\x00\x0bFCUnpublish\x00" + struct.pack(">d", 6) + b"\x05\x02\x00\x04main"
+        last = b"\x02\x00\x0cdeleteStream\x00" + struct.pack(">d", 7) + b"\x05\x00" + struct.pack(">d", 1)
+        end = first + b"\x43\x00\x00\x00\x00\x00\x22\x14" + last
+        async with asyncio.timeout(5):
+            whole = b"payload" * 100 + end
+            self.assertEqual(await send(whole), len(whole))
+            self.assertEqual(received[-1], whole)
+            out_of_order = end.replace(struct.pack(">d", 7), struct.pack(">d", 8))
+            for broken in (end[:-1], end.replace(b"main", b"news"), out_of_order):
+                with self.assertRaises(RuntimeError):
+                    await send(broken)
+                self.assertEqual(received[-1], broken)
 
 
 class LocalStudio(receiver.StationCase):

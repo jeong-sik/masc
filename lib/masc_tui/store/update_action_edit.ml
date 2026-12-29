@@ -11,7 +11,7 @@ let export ~now (m : Model.t) (artifact : Wire_artifacts.artifact_entry) =
     Wire_artifacts.artifact_extension (Wire_artifacts.artifact_format_of_entry artifact)
   in
   let content_opt =
-    Option.map (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
+    Option.map Wire_artifacts.content_to_save
       (Knowledge_documents_store.artifact_detail_for_entry artifact m.knowledge)
   in
   ( info ~now

@@ -940,9 +940,15 @@ let test_feature_wave1_wire_decoders () =
   in
   Alcotest.(check string) "detail content"
     "<!doctype html><h1>Weekly Full HTML</h1>" detail.content;
-  Alcotest.(check bool) "a page with scripts reads as HTML" true
+  Alcotest.(check bool) "each revision keeps the format it was published as" true
     (List.map (fun (r : Wire_artifacts.artifact_revision_summary) -> r.revision, r.format) detail.revisions
-     = [ 2, `Html; 3, `Html ]);
+     = [ 2, `Html; 3, `Html_with_scripts ]);
+  Alcotest.(check bool) "a page that carries scripts is not written to a file" true
+    (Result.is_error (Wire_artifacts.content_to_save detail));
+  Alcotest.(check (result string string)) "an earlier page without scripts is"
+    (Ok detail.content)
+    (Wire_artifacts.content_to_save
+       { detail with artifact = { detail.artifact with revision = 2 } });
   Alcotest.(check string) "detail revision body sha" "prevsha"
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"

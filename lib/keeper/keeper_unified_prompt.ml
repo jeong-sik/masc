@@ -1133,7 +1133,7 @@ let format_completion_authority_rejection_observations
          | Keeper_world_observation.Completion_authority_rejected rejection ->
            Some
              (format_prompt_row
-                [ "post_id", event.post_id
+                [ event_reference event
                 ; "task_id", rejection.Keeper_event_queue.car_task_id
                 ; "verification_id", rejection.car_verification_id
                 ; ( "authority_kind"
@@ -1184,7 +1184,7 @@ let format_task_outcome_observations
          | Keeper_world_observation.Task_outcome outcome ->
            Some
              (format_prompt_row
-                [ "post_id", event.post_id
+                [ event_reference event
                 ; "task_id", outcome.Keeper_event_queue.to_task_id
                 ; "verification_id", outcome.to_verification_id
                 ; ( "authority_kind"
@@ -1236,7 +1236,7 @@ let format_task_cancellation_observations
          match event.event_kind with
          | Keeper_world_observation.Task_cancelled cancellation ->
            let identity =
-             [ "post_id", event.post_id
+             [ event_reference event
              ; "task_id", cancellation.Keeper_event_queue.tc_task_id
              ; "cancelled_by", cancellation.tc_cancelled_by
              ]

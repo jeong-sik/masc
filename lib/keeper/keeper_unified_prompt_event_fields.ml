@@ -18,6 +18,18 @@ let board_event_kind_label = function
   | Keeper_world_observation.Ask_answered_row _ -> "ask_answered"
 ;;
 
+let event_reference (event : Keeper_world_observation.pending_board_event) =
+  (* The queue's [post_id] slot also carries keys for events with no post.
+     A delegate's result can share the Board Activity section with a post. *)
+  let open Keeper_world_observation in
+  match event.event_kind with
+  | Board_post_created _ | Board_post_updated _ | Board_comment_added _
+  | Board_reaction_changed _ | Board_vote_cast _ -> "post_id", event.post_id
+  | Schedule_due _ | External_attention _ | Completion_authority_rejected _
+  | Task_outcome _ | Task_cancelled _ | Work_event _ | Delegate_completed _
+  | Fork_completed _ | Ask_answered_row _ -> "event_id", event.post_id
+;;
+
 let quote_prompt_field value =
   let buf = Buffer.create (String.length value + 2) in
   Buffer.add_char buf '"';
@@ -160,7 +172,7 @@ let board_event_fields
   let event_label = board_event_kind_label event.event_kind in
   let fields =
     [ "event", event_label
-    ; "post_id", event.post_id
+    ; event_reference event
     ; "post_kind", Board.post_kind_to_string event.post_kind
     ]
     @ (match event.title with

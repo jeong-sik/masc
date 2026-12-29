@@ -1099,8 +1099,25 @@ let test_board_rows_bring_the_whole_text () =
           }
     ; title = Some "delegate replied"
     ; preview = Some reply
+    ; post_id = "valid-looking-key"
     }
   in
+  (* Both keys pass Board's syntax check. Only the comment has a post. *)
+  let candidates =
+    List.map Masc.Keeper_unified_prompt.For_testing.board_event_fields
+      [comment 0 "reference"; answer]
+  in
+  let board_targets =
+    List.filter_map (List.assoc_opt "post_id") candidates
+    |> List.map (fun target ->
+        match Masc.Board.Post_id.of_string target with
+        | Ok post -> Masc.Board.Post_id.to_string post
+        | Error _ -> fail "a projected Board target must be usable by Board tools")
+  in
+  check (list string) "only the comment refers to a Board post"
+    [sample_board_event.post_id] board_targets;
+  check (list string) "only the answer carries a notification key"
+    [answer.post_id] (List.filter_map (List.assoc_opt "event_id") candidates);
   let all = List.init 32 Fun.id in
   let { Masc.Keeper_unified_prompt.world_state; _ } =
     render (List.map (fun index -> comment index (words index)) all @ [ answer ])
@@ -1190,7 +1207,29 @@ let test_approved_outcome_renders_once_without_a_rejection () =
     (contains_sub "### Approved Task Outcomes (1)" only_approved);
   check bool "approval does not also create a decisions section" false
     (contains_sub "### Completion Authority Decisions" only_approved);
-  let mixed = render [approved; sample_completion_authority_rejection] in
+  let cancellation : Keeper_event_queue.task_cancellation =
+    { tc_task_id = "task-withdrawn"; tc_cancelled_by = "operator"; tc_reason = None } in
+  let stimulus : Keeper_event_queue.stimulus =
+    { post_id = Keeper_event_queue.task_cancellation_post_id cancellation
+    ; urgency = Keeper_event_queue.Immediate
+    ; arrived_at = 42.
+    ; payload = Keeper_event_queue.Task_cancelled cancellation } in
+  let cancelled =
+    match WO.pending_board_event_of_stimulus
+            ~base_path:(Filename.get_temp_dir_name ()) ~meta:minimal_meta stimulus with
+    | Ok (Some event) -> event
+    | Ok None | Error _ -> fail "the cancellation must project without a Board lookup"
+  in
+  let notifications = [approved; sample_completion_authority_rejection; cancelled] in
+  let mixed = render (sample_board_event :: notifications) in
+  List.iter (fun (event : WO.pending_board_event) ->
+      check bool "notification keeps its correlation key" true
+        (contains_sub (Printf.sprintf "event_id=%S" event.post_id) mixed);
+      check bool "notification supplies no Board target" false
+        (contains_sub (Printf.sprintf "post_id=%S" event.post_id) mixed))
+    notifications;
+  check bool "the accompanying post remains addressable" true
+    (contains_sub (Printf.sprintf "post_id=%S" sample_board_event.post_id) mixed);
   check bool "mixed decisions count only the rejection" true
     (contains_sub "### Completion Authority Decisions (1)" mixed);
   check bool "mixed outcomes count the approval" true
@@ -1427,8 +1466,9 @@ let test_answered_ask_survives_later_turns_and_checkpoint_reload () = Eio_main.r
   check bool "answer is durable input" true
     (contains_sub "2026-10-17" prompt.user_message);
   check bool "answer provenance is durable" true
-    (contains_sub "post_id=\"keeper-ask:schedule\"" prompt.user_message);
+    (contains_sub "event_id=\"keeper-ask:schedule\"" prompt.user_message);
   let fields = Masc.Keeper_unified_prompt.For_testing.board_event_fields answered in
+  check (option string) "an Ask answer has no Board post" None (List.assoc_opt "post_id" fields);
   let origin = List.assoc "ask_origin" fields |> Yojson.Safe.from_string in
   check string "original Task is retained after current Task changed" "task-101"
     Yojson.Safe.Util.(origin |> member "task_id" |> to_string);

@@ -262,7 +262,8 @@ Latest transition note, proof verdict and measurement of Goals open to progress 
 ### Board Activity ({{count}} new)
 
 ### world.board_activity.intro
-Rows below are Board context. Judge relevance and response from the content and current Keeper/Goal/Task context; external effects cross the Gate.
+Only rows with post_id identify a Board post. An event_id links a notification to its source. Use post_id for Board tools.
+Judge relevance and response from the content and current Keeper/Goal/Task context. External effects cross the Gate.
 
 ### world.completion_authority.heading (vars: count)
 ### Completion Authority Decisions ({{count}})

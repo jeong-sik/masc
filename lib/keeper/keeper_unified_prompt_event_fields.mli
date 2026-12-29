@@ -1,5 +1,9 @@
 (** Pure field selection, quoting and grouping; no prompt catalog or observation acquisition. *)
 val format_prompt_row : (string * string) list -> string
+val event_reference : Keeper_world_observation.pending_board_event -> string * string
+(** Only events backed by a Board post supply a [post_id] to the model.
+    Other rows retain their correlation key as [event_id]. The queue keeps
+    the same key for acknowledgement and recovery. *)
 val approval_observation_fields : Keeper_world_observation.pending_approval_observation -> (string * string) list
 val board_event_fields : Keeper_world_observation.pending_board_event -> (string * string) list
 (** The fields of one row. [content] is the event's [preview] as it is; an

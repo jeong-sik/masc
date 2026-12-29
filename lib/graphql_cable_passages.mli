@@ -69,7 +69,7 @@ type cable_passage_view = {
 
 type passage_line_view = {
   passage_line : Patchbay_passage.t;
-  turn : Keeper_patchbay_turns.t;
+  turn_history : Keeper_patchbay_turns.history option;
   in_queue : bool option;
       (* [None]: the line added no row to a Keeper's queue, or that queue was
          not read. *)

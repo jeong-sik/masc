@@ -185,7 +185,7 @@ type cable_passage_view = {
    line added, read when the log is asked for. *)
 type passage_line_view = {
   passage_line : Patchbay_passage.t;
-  turn : Keeper_patchbay_turns.t;
+  turn_history : Keeper_patchbay_turns.history option;
   in_queue : bool option;
       (* [None]: the line added no row to a Keeper's queue, or that queue was
          not read. *)
@@ -407,7 +407,7 @@ let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~patch_id 
                   (fun passage_line ->
                     {
                       passage_line;
-                      turn = turn passage_line;
+                      turn_history = turn passage_line;
                       in_queue = line_in_queue passages passage_line;
                     })
                   lines.newest;

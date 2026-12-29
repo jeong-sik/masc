@@ -103,6 +103,31 @@ val failed_in_window : now:float -> pulse -> int
 (** The [failed] turns of the same slots {!turns_in_window} counts: what a
     Pulse fail chip shows for the keeper. *)
 
+type coverage =
+  { as_of : float
+  ; window_start : float
+  ; target_keepers : int
+  ; invalid_declarations : int
+  ; observed_keepers : int
+  ; complete_keepers : int
+  ; latest_known_since : float option
+  ; observed_turns : int option
+  ; slot_turns : int list option
+  }
+
+val coverage :
+  base_path:string -> now:float -> keepers:string list -> invalid_declarations:int -> coverage
+(** Capture the eligible Keeper names once from one immutable pulse map.
+    [target_keepers] includes refused declarations, which never contribute.
+    [latest_known_since] is the start of the shortest observed history.
+    [observed_turns] sums executed turns over the aligned window, including
+    partial histories. It is absent when no history is available.
+    [slot_turns] holds the contributing half-hour counts, oldest first,
+    only when every target is observed for the whole window. *)
+
+val complete_turns : coverage -> int option
+(** Only a nonempty roster observed throughout the window supplies a total. *)
+
 val pulse_to_json : known_since:float -> slot list -> Yojson.Safe.t
 (** [{known_since, slots}] with one object per slot, newest first. *)
 
@@ -125,7 +150,8 @@ val seed_from_decision_log :
 
     [known_since] is the window start when a row older than the window was
     read. Otherwise it is the oldest row read, of any event, since the logs
-    hold every turn after it; with no row read it is [now]. A decision log that
+    hold every turn after it. With no row read or a damaged decision in the
+    window, only live coverage from [now] is certain. A decision log that
     exists but cannot be read leaves the keeper unseeded, so [get] stays
     [None]. *)
 

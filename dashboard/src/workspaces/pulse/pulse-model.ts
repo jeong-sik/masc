@@ -10,7 +10,6 @@ import type uPlot from 'uplot'
 import { isKeeperPathResting, keeperOperatorAction, NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP } from '../../api/keeper-diagnostics'
 import {
   observedAbsent,
-  observedFailed,
   observedLoading,
   observedUnreported,
   observedValue,
@@ -19,7 +18,7 @@ import {
 } from '../../core/resource-cache'
 import type { TimeWindow } from '../../core/time-window'
 import { earliestFirst } from '../../lib/earliest-first'
-import { formatRelativeUntilSec } from '../../lib/format-time'
+import { formatDuration, formatRelativeUntilSec } from '../../lib/format-time'
 import type { PendingApprovalItem, PendingAskItem } from '../../shell/shell-state'
 import type {
   AttentionCause,
@@ -234,90 +233,69 @@ export function buildPulseKpis(params: {
     }
   }
 
-  // 3. Turns / 24h (honestly scoped to 24h — server scorecard & recent_turns cap at 86400s)
-  let turnsTotal: number | null = null
-  let totalTokens: number | null = null
-  let unreadKeepers = 0
-  if (shell.kind === 'value' && shell.data.scorecard.turns_24h !== null) {
-    turnsTotal = shell.data.scorecard.turns_24h
-  } else if (keepers.kind === 'value') {
-    let sum = 0
-    let anyPulse = false
-    for (const k of keepers.data) {
-      if (k.recent_turns) {
-        anyPulse = true
-        for (const slot of k.recent_turns.slots) {
-          sum += slot.ok + slot.rested + slot.failed
-        }
-      }
-    }
-    if (anyPulse) turnsTotal = sum
+  return [activeKpi, tasksKpi, turnKpi(shell, costs)]
+}
+
+function turnKpi(
+  shell: Observed<PulseShellSnapshot>,
+  costs: Observed<readonly PulseKeeperCostRow[]>,
+): PulseKpiCard {
+  const base: PulseKpiCard = {
+    id: 'turns_24h', label: HERO_LABELS.turns, route: ROUTE.runtimeUsage,
+    value: observedUnreported(), exactTooltip: null, secondary: null, tone: 'default',
   }
+  if (shell.kind === 'failed') {
+    return { ...base, value: shell, tone: 'bad', exactTooltip: shell.error.message, secondary: '조회 실패' }
+  }
+  if (shell.kind !== 'value') return { ...base, value: shell }
+  const { turns_24h: total, turns_coverage: coverage } = shell.data.scorecard
+  const retained = shell.refreshError ? ' · ' + RETAINED_VALUE_NOTE : ''
+  if (coverage === null) {
+    return { ...base, secondary: 'Keeper 목록 미확인' + retained }
+  }
+  const { targetKeepers, observedKeepers, completeKeepers, invalidDeclarations,
+    latestKnownSince, observedTurns, asOf, windowStart } = coverage
+  const scope = `Keeper ${observedKeepers}/${targetKeepers}명 관측`
+  const notes = [
+    scope,
+    invalidDeclarations > 0 ? `설정 오류 ${invalidDeclarations}개` : '',
+    observedKeepers + invalidDeclarations < targetKeepers
+      ? `기록 없음 ${targetKeepers - observedKeepers - invalidDeclarations}명` : '',
+    observedKeepers > completeKeepers ? `기간 부족 ${observedKeepers - completeKeepers}명` : '',
+    latestKnownSince !== null ? `최단 관측 ${formatDuration(asOf - Math.max(windowStart, latestKnownSince))}` : '',
+  ].filter(Boolean).join(' · ')
+  if (observedTurns === null) {
+    return { ...base, secondary: (targetKeepers === 0 ? '등록된 Keeper 없음' : scope) + retained, exactTooltip: notes + retained }
+  }
+  const turns = formatCompactCount(observedTurns)
+  const value = { ...shell, data: turns.short }
+  if (total === null) {
+    return {
+      ...base, value, label: '24시간 턴 · 부분 집계', tone: 'warn', secondary: scope + retained,
+      exactTooltip: `관측된 턴 ${turns.exact} · ${notes}${retained}`,
+    }
+  }
+
+  // The token subtotal has its own source and refresh state.
+  let tokens: number | null = null
+  let unread = 0
   if (costs.kind === 'value') {
-    let tokSum = 0
-    let anyTok = false
-    for (const c of costs.data) {
-      if (c.total_tokens !== null) {
-        tokSum += c.total_tokens
-        anyTok = true
-      }
+    for (const row of costs.data) {
+      if (row.total_tokens !== null) tokens = (tokens ?? 0) + row.total_tokens
+      if (row.records_missing) unread += 1
     }
-    if (anyTok) totalTokens = tokSum
-    unreadKeepers = costs.data.filter((c) => c.records_missing).length
   }
-
-  const turnsKpi: PulseKpiCard = turnsTotal === null && (shell.kind === 'loading' || keepers.kind === 'loading')
-    ? {
-        id: 'turns_24h',
-        label: HERO_LABELS.turns,
-        value: observedLoading(),
-        exactTooltip: null,
-        secondary: null,
-        tone: 'default',
-        route: ROUTE.runtimeUsage,
-      }
-    : turnsTotal === null && shell.kind === 'failed' && keepers.kind === 'failed'
-      ? {
-          id: 'turns_24h',
-          label: HERO_LABELS.turns,
-          value: observedFailed(shell.error),
-          exactTooltip: shell.error.message,
-          secondary: '조회 실패',
-          tone: 'bad',
-          route: ROUTE.runtimeUsage,
-        }
-    : turnsTotal === null
-      ? {
-          id: 'turns_24h',
-          label: HERO_LABELS.turns,
-          value: observedAbsent(),
-          exactTooltip: null,
-          secondary: null,
-          tone: 'default',
-          route: ROUTE.runtimeUsage,
-        }
-      : (() => {
-          const turnsFmt = formatCompactCount(turnsTotal)
-          const tokFmt = totalTokens !== null ? formatCompactCount(totalTokens) : null
-          // The turn count does not come from the costs answer; the token sum does.
-          const tokNote = [
-            costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : '',
-            unreadKeepers > 0 ? ` (못 읽은 기록이 있는 Keeper ${unreadKeepers}개)` : '',
-          ].join('')
-          return {
-            id: 'turns_24h',
-            label: HERO_LABELS.turns,
-            value: observedValue(turnsFmt.short),
-            exactTooltip: `24h 턴 ${turnsFmt.exact}${tokFmt ? ` · 24h 토큰 ${tokFmt.exact}${tokNote}` : ''}`,
-            secondary: tokFmt ? `${tokFmt.short} tokens${tokNote}`
-              : costs.kind === 'failed' ? '토큰 조회 실패'
-              : `토큰 미보고${tokNote}`,
-            tone: 'brass',
-            route: ROUTE.runtimeUsage,
-          }
-        })()
-
-  return [activeKpi, tasksKpi, turnsKpi]
+  const tokFmt = tokens === null ? null : formatCompactCount(tokens)
+  const tokNote = [
+    costs.kind === 'value' && costs.refreshError ? ` (${RETAINED_VALUE_NOTE})` : '',
+    unread > 0 ? ` (못 읽은 기록이 있는 Keeper ${unread}개)` : '',
+  ].join('')
+  const secondary = tokFmt ? `${tokFmt.short} tokens${tokNote}`
+    : costs.kind === 'failed' ? '토큰 조회 실패' : `토큰 미보고${tokNote}`
+  return {
+    ...base, value, tone: 'brass', secondary: secondary + retained,
+    exactTooltip: `24h 턴 ${turns.exact} · ${notes}${retained}${tokFmt ? ` · 24h 토큰 ${tokFmt.exact}${tokNote}` : ''}`,
+  }
 }
 
 /** What a failing Keeper's row says ahead of the cause: how many turns in a
@@ -519,16 +497,19 @@ export function attentionEntryRows(entries: readonly AttentionEntry[]): number {
 
 /**
  * Builds wall-time anchored 24h `uPlot.AlignedData` (48 half-hour slots) for a group of Keepers.
- * Server `recent_turns.slots` is strictly a 24h rolling pulse (`window_seconds = 86400`),
- * and slots prior to `known_since` emit `null` (unobserved gap, NEVER fabricated `0`).
+ * A point needs every group member to have reported the entire slot.
+ * Retain the independently observed subtotal even when the trend has gaps.
  */
 export function buildGroupSparklineData(
   keepers: readonly PulseKeeperRow[],
   _win: TimeWindow,
   nowSec: number,
+  targetKeepers = keepers.length,
 ): {
   readonly aligned: uPlot.AlignedData
-  readonly totalTurns: number
+  readonly totalTurns: number | null
+  readonly observedTurns: number | null
+  readonly completeKeepers: number
   readonly okTurns: number
   readonly restedTurns: number
   readonly failedTurns: number
@@ -537,49 +518,34 @@ export function buildGroupSparklineData(
   const bucketCount = 48
   const currentBucket = Math.floor(nowSec / bucketSeconds) * bucketSeconds
   const startBucket = currentBucket - (bucketCount - 1) * bucketSeconds
-
-  let earliestKnownSince: number | null = null
-  for (const k of keepers) {
-    if (!k.recent_turns) continue
-    const ks = k.recent_turns.known_since
-    if (earliestKnownSince === null || ks < earliestKnownSince) {
-      earliestKnownSince = ks
-    }
-  }
-
-  const xs = new Array<number>(bucketCount)
-  const ys = new Array<number | null>(bucketCount)
-
-  for (let i = 0; i < bucketCount; i += 1) {
-    const ts = startBucket + i * bucketSeconds
-    xs[i] = ts
-    // Emit `null` (gap) before `known_since` or when no keeper reported a turn pulse
-    const observed = earliestKnownSince !== null && ts + bucketSeconds > earliestKnownSince
-    ys[i] = observed ? 0 : null
-  }
-
-  let totalTurns = 0
+  const histories = keepers.flatMap((k) => {
+    const recent = k.recent_turns
+    return recent && Number.isFinite(recent.known_since) && recent.known_since <= nowSec ? [recent] : []
+  })
+  const completeKeepers = histories.filter((h) => h.known_since <= startBucket).length
+  const commonStart = histories.length > 0 && histories.length === targetKeepers
+    ? histories.reduce((start, h) => Math.max(start, h.known_since), startBucket)
+    : Infinity
+  const xs = Array.from({ length: bucketCount }, (_, i) => startBucket + i * bucketSeconds)
+  const ys = xs.map<number | null>((ts) => ts >= commonStart ? 0 : null)
   let okTurns = 0
   let restedTurns = 0
   let failedTurns = 0
-  for (let ki = 0; ki < keepers.length; ki += 1) {
-    const recent = keepers[ki]!.recent_turns
-    if (!recent) continue
-    const slots = recent.slots
-    for (let si = 0; si < slots.length; si += 1) {
-      const slot = slots[si]!
-      const idx = Math.floor((slot.starts_at - startBucket) / bucketSeconds)
-      if (!(idx >= 0 && idx < bucketCount)) continue
-      const count = slot.ok + slot.rested + slot.failed
-      ys[idx] = (ys[idx] ?? 0) + count
-      totalTurns += count
+  for (const recent of histories) {
+    for (const slot of recent.slots) {
+      const idx = (slot.starts_at - startBucket) / bucketSeconds
+      if (!Number.isInteger(idx) || idx < 0 || idx >= bucketCount) continue
+      const point = ys[idx]
+      if (point != null) ys[idx] = point + slot.ok + slot.failed
       okTurns += slot.ok
       restedTurns += slot.rested
       failedTurns += slot.failed
     }
   }
 
-  return { aligned: [xs, ys], totalTurns, okTurns, restedTurns, failedTurns }
+  const observedTurns = histories.length > 0 ? okTurns + failedTurns : null
+  const totalTurns = completeKeepers === targetKeepers && keepers.length === targetKeepers ? observedTurns : null
+  return { aligned: [xs, ys], totalTurns, observedTurns, completeKeepers, okTurns, restedTurns, failedTurns }
 }
 
 export function buildCompanyFleetGroups(params: {
@@ -590,7 +556,9 @@ export function buildCompanyFleetGroups(params: {
 }): readonly PulseFleetGroup[] {
   const { keepers, shellGroups, window: win, nowSec } = params
   const groupByKeeper = new Map<string, KeeperGroupName>()
+  const groupSize = new Map<KeeperGroupName, number>()
   for (const g of shellGroups) {
+    groupSize.set(g.group, g.keeper_count)
     for (const name of g.keepers) {
       groupByKeeper.set(name, g.group)
     }
@@ -607,7 +575,9 @@ export function buildCompanyFleetGroups(params: {
   const groups: PulseFleetGroup[] = []
   for (const [group, list] of buckets.entries()) {
     const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
-    const { aligned, totalTurns, okTurns, restedTurns, failedTurns } = buildGroupSparklineData(sorted, win, nowSec)
+    const targetKeepers = group === undefined ? sorted.length : (groupSize.get(group) ?? sorted.length)
+    const { aligned, totalTurns, observedTurns, completeKeepers, okTurns, restedTurns, failedTurns } =
+      buildGroupSparklineData(sorted, win, nowSec, targetKeepers)
     let activeCount = 0
     let failingCount = 0
     let restingCount = 0
@@ -627,7 +597,10 @@ export function buildCompanyFleetGroups(params: {
       activeCount,
       failingCount,
       restingCount,
-      turnsInWindow: totalTurns,
+      turnsInWindow: group === undefined ? null : totalTurns,
+      observedTurns,
+      completeKeepers,
+      targetKeepers,
       okTurnsInWindow: okTurns,
       restedTurnsInWindow: restedTurns,
       failedTurnsInWindow: failedTurns,

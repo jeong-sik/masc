@@ -584,13 +584,25 @@ let test_v25_data_pipeline_decoders () =
                     "verificationsRejected24h": null,
                     "boardPosts24h": null,
                     "turns24h": 3,
+                    "turns24hCoverage": {
+                      "asOf": 1795252000.0, "windowStart": 1795167000.0,
+                      "targetKeepers": 1, "invalidDeclarations": 0, "observedKeepers": 1,
+                      "completeKeepers": 1, "latestKnownSince": 1795166000.0, "observedTurns": 3,
+                      "slotTurns": [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]
+                    },
                     "cost24hUsd": null
                   },
-                  "groups": []
+                  "keeperDirectory": { "groups": [{ "group": null, "keeperCount": 1, "keepers": ["alpha"] }] }
                 }
               }
             }|}))
   in
+  Alcotest.(check bool) "missing Task counts do not erase Keeper membership" true
+    (Option.is_some uncounted_shell.groups);
+  let coverage = Option.get (Observed.to_option uncounted_shell.scorecard_24h.turns_coverage) in
+  Alcotest.(check (option (list int))) "the scorecard owns its complete pulse trend"
+    (Some (List.init Wire_turn_pulse.pulse_window_slots_24h
+       (function 2 -> 1 | 45 -> 2 | _ -> 0))) coverage.slot_turns;
   Alcotest.(check (option int)) "Tasks nobody counted are not zero Tasks" None
     (Observed.to_option uncounted_shell.scorecard_24h.tasks_done_24h);
   Alcotest.(check (option int)) "the turns beside them still show" (Some 3)

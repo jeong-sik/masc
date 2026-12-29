@@ -209,23 +209,22 @@ let infra_tag ~sandboxes (g : Keeper_companies.company_group) =
 let least_cost_shown_usd = 0.005
 
 (* What the company spent today, or else the turns or the Tasks it did. *)
-let output ~done_24h (g : Keeper_companies.company_group) =
+let output ~lang ~done_24h (g : Keeper_companies.company_group) =
   let turns n = Format_val.format_value Format_val.Count (float_of_int n) ^ "t" in
   let total of_keeper = List.fold_left (fun n k -> n + of_keeper k) 0 g.keepers in
   let done_tasks (k : Wire_keepers_roster.keeper_summary) =
     match Lazy.force done_24h with None -> 0 | Some done_by -> done_by k.name
   in
-  let all_turns (k : Wire_keepers_roster.keeper_summary) =
-    Option.value ~default:0 (Observed.to_option k.total_turns)
-  in
   if g.cost_24h_usd > least_cost_shown_usd then
     Format_val.format_value Format_val.Usd g.cost_24h_usd
-  else if g.turns_24h > 0 then turns g.turns_24h
+  else if g.turns_24h > 0 then
+    let prefix = if g.turns_complete then "" else Say.resolve lang (Say.make ~ko:"부분 " ~en:"part ") in
+    prefix ^ turns g.turns_24h
   else
-    match (total done_tasks, total all_turns) with
-    | tasks, _ when tasks > 0 -> "+" ^ Render_util.int_s tasks ^ "t"
-    | _, all when all > 0 -> turns all
-    | _, _ -> Glyph.to_utf8 Glyph.Missing_absent
+    let tasks = total done_tasks in
+    if tasks > 0 then "+" ^ Render_util.int_s tasks ^ "t"
+    else if g.turns_complete then turns 0
+    else Glyph.to_utf8 Glyph.Missing_absent
 
 (* ---------- Where the columns are ---------- *)
 
@@ -304,7 +303,7 @@ let draw_header grid ~(inner : Rect.t) ~(theme : Theme.t) ~(model : Model.t) ~co
   Option.iter (label (say ~ko:"인프라" ~en:"Infra")) columns.infra;
   label output { x = columns.right - output_w; w = output_w }
 
-let draw_company grid ~(theme : Theme.t) ~columns ~sandboxes ~done_24h (row : Pulse_card.row)
+let draw_company grid ~lang ~(theme : Theme.t) ~columns ~sandboxes ~done_24h (row : Pulse_card.row)
     (g : Keeper_companies.company_group) =
   let { Pulse_card.clip; bg; focused } = row in
   let status ~bold tone = Typography.status ~bg ~bold theme tone in
@@ -347,7 +346,7 @@ let draw_company grid ~(theme : Theme.t) ~columns ~sandboxes ~done_24h (row : Pu
   Option.iter draw_counts columns.counts;
   Option.iter draw_spark columns.spark;
   Option.iter (put structure (infra_tag ~sandboxes g)) columns.infra;
-  let output = Grapheme.truncate_to_width ~max_width:columns.output.w (output ~done_24h g) in
+  let output = Grapheme.truncate_to_width ~max_width:columns.output.w (output ~lang ~done_24h g) in
   let w = Grapheme.display_width output in
   put
     (if g.cost_24h_usd > least_cost_shown_usd then primary else structure)
@@ -394,7 +393,7 @@ let draw_companies grid ~(inner : Rect.t) ~theme ~(model : Model.t) ~groups ~has
            Pulse_card.row grid ~inner ~theme ~y:(inner.y + above + i)
              ~chosen:(Int.equal (first + i) chosen) ~has_keys
          in
-         draw_company grid ~theme ~columns ~sandboxes ~done_24h row group)
+         draw_company grid ~lang:model.lang ~theme ~columns ~sandboxes ~done_24h row group)
 
 let draw_trouble grid ~(inner : Rect.t) ~theme (tone, text) =
   let y = Rect.bottom inner - 1 in

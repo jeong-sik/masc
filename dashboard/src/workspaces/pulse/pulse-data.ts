@@ -79,6 +79,7 @@ import type {
   PulseKeeperRow,
   PulseShellSnapshot,
   PulseTurnFailureStreak,
+  PulseTurnCoverage,
   PulseWorldMemory,
 } from './types'
 import { isRecord } from '../../lib/type-guards'
@@ -106,9 +107,6 @@ const pulseDataShellQuery = graphql`
         project
         version
       }
-      counts {
-        configuredKeepers
-      }
       scorecard24h {
         tasksDone24h
         tasksAwaitingVerification
@@ -116,29 +114,62 @@ const pulseDataShellQuery = graphql`
         unansweredRejections
         oldestUnansweredRejectionAt
         turns24h
+        turns24hCoverage {
+          asOf
+          windowStart
+          targetKeepers
+          invalidDeclarations
+          observedKeepers
+          completeKeepers
+          latestKnownSince
+          observedTurns
+        }
         verificationsPassed24h
         verificationsRejected24h
       }
-      groups {
-        group
-        keeperCount
-        keepers
+      keeperDirectory {
+        configuredKeepers
+        groups {
+          group
+          keeperCount
+          keepers
+        }
       }
     }
   }
 `
 
+function validTurnCoverage(total: number | null, coverage: PulseTurnCoverage | null): boolean {
+  if (coverage === null) return total === null
+  if (!isRecord(coverage)) return false
+  const { asOf, windowStart, targetKeepers, invalidDeclarations, observedKeepers, completeKeepers, latestKnownSince, observedTurns } = coverage
+  if (![targetKeepers, invalidDeclarations, observedKeepers, completeKeepers].every((n) => Number.isSafeInteger(n) && n >= 0)
+    || observedKeepers + invalidDeclarations > targetKeepers || completeKeepers > observedKeepers
+    || !Number.isFinite(asOf) || !Number.isFinite(windowStart) || windowStart > asOf) return false
+  if (observedKeepers === 0) return observedTurns === null && latestKnownSince === null && total === null
+  return observedTurns !== null && Number.isSafeInteger(observedTurns) && observedTurns >= 0
+    && latestKnownSince !== null && Number.isFinite(latestKnownSince) && latestKnownSince <= asOf
+    && (latestKnownSince <= windowStart) === (completeKeepers === observedKeepers)
+    && total === (completeKeepers === targetKeepers ? observedTurns : null)
+}
+
 export function mapRelayPulseShell(
   shell: PulseDataShellQuery$data['dashboardShell'] | null | undefined,
 ): Result<PulseShellSnapshot, ApiError> {
   if (
-    !shell || !isRecord(shell.status) || !isRecord(shell.counts) || !isRecord(shell.scorecard24h)
-    || !Array.isArray(shell.groups as unknown)
+    !shell || !isRecord(shell.status) || !isRecord(shell.scorecard24h)
   ) {
     return err(decodeFailed('Query.dashboardShell 응답 형식이 잘못되었습니다.', 'invalid_dashboard_shell'))
   }
+  const directory = shell.keeperDirectory
+  if (directory !== null && (
+    !isRecord(directory) || !Array.isArray(directory.groups as unknown)
+    || !Number.isSafeInteger(directory.configuredKeepers) || directory.configuredKeepers < 0
+  )) {
+    return err(decodeFailed('Invalid Keeper directory', 'invalid_dashboard_shell'))
+  }
   const groups: DashboardShellGroup[] = []
-  for (const row of shell.groups) {
+  for (const row of directory?.groups ?? []) {
     if (
       !isRecord(row)
       || !(row.group === null || (typeof row.group === 'string' && row.group.trim().length > 0))
@@ -156,22 +187,31 @@ export function mapRelayPulseShell(
     })
   }
   const scorecard = shell.scorecard24h
+  const total = scorecard.turns24h ?? null
+  const raw = scorecard.turns24hCoverage
+  const coverage = raw == null ? null : {
+    ...raw, latestKnownSince: raw.latestKnownSince ?? null, observedTurns: raw.observedTurns ?? null,
+  }
+  if (!validTurnCoverage(total, coverage) || (directory === null && coverage !== null)) {
+    return err(decodeFailed('턴 수와 관측 범위가 일치하지 않습니다.', 'invalid_dashboard_shell'))
+  }
   return ok({
     generated_at: asNonEmptyString(shell.generatedAt),
     project: asNonEmptyString(shell.status.project),
     version: asNonEmptyString(shell.status.version),
-    configured_keepers: asFiniteNumber(shell.counts.configuredKeepers),
+    configured_keepers: directory?.configuredKeepers ?? null,
     scorecard: {
       tasks_done_24h: asFiniteNumber(scorecard.tasksDone24h),
       tasks_awaiting_verification: asFiniteNumber(scorecard.tasksAwaitingVerification),
       tasks_in_progress: asFiniteNumber(scorecard.tasksInProgress),
       unanswered_rejections: asFiniteNumber(scorecard.unansweredRejections),
       oldest_unanswered_rejection_at: asNonEmptyString(scorecard.oldestUnansweredRejectionAt),
-      turns_24h: asFiniteNumber(scorecard.turns24h),
+      turns_24h: total,
+      turns_coverage: coverage,
       verifications_passed_24h: asFiniteNumber(scorecard.verificationsPassed24h),
       verifications_rejected_24h: asFiniteNumber(scorecard.verificationsRejected24h),
     },
-    groups,
+    groups: directory === null ? null : groups,
   })
 }
 

@@ -54,6 +54,17 @@ export interface PulseKeeperRow {
   readonly boot_refusal: string | null
 }
 
+export interface PulseTurnCoverage {
+  readonly asOf: number
+  readonly windowStart: number
+  readonly targetKeepers: number
+  readonly invalidDeclarations: number
+  readonly observedKeepers: number
+  readonly completeKeepers: number
+  readonly latestKnownSince: number | null
+  readonly observedTurns: number | null
+}
+
 export interface PulseShellSnapshot {
   readonly generated_at: string | null
   readonly project: string | null
@@ -68,10 +79,11 @@ export interface PulseShellSnapshot {
     readonly unanswered_rejections: number | null
     readonly oldest_unanswered_rejection_at: string | null
     readonly turns_24h: number | null
+    readonly turns_coverage: PulseTurnCoverage | null
     readonly verifications_passed_24h: number | null
     readonly verifications_rejected_24h: number | null
   }
-  readonly groups: readonly DashboardShellGroup[]
+  readonly groups: readonly DashboardShellGroup[] | null
 }
 
 export interface PulseKeeperCostRow {
@@ -198,10 +210,13 @@ export interface PulseFleetGroup {
   readonly activeCount: number
   readonly failingCount: number
   readonly restingCount?: number
-  readonly turnsInWindow: number
-  readonly okTurnsInWindow?: number
-  readonly restedTurnsInWindow?: number
-  readonly failedTurnsInWindow?: number
+  readonly turnsInWindow: number | null
+  readonly observedTurns: number | null
+  readonly completeKeepers: number
+  readonly targetKeepers: number
+  readonly okTurnsInWindow: number
+  readonly restedTurnsInWindow: number
+  readonly failedTurnsInWindow: number
   readonly sparklineData: uPlot.AlignedData
   readonly window: '24h'
 }

@@ -29,6 +29,7 @@ type company_group = {
   ssh_count : int;
   docker_count : int;
   turns_24h : int;
+  turns_complete : bool;
   cost_24h_usd : float;
   sparkline_24h : float list;
 }

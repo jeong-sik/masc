@@ -19,6 +19,14 @@ import { RUNTIME_ACCOUNTS_GQL_OP, runtimeAccountsGqlBody } from './runtime-accou
 import { runtimeResolvedGqlBody } from './runtime-resolved-graphql'
 
 // Fragment aliases and ownership markers exist on Relay's reader, not on the wire.
+export function completeCoverage(observedTurns: number, targetKeepers = 1) {
+  return {
+    asOf: 1_795_252_000, windowStart: 1_795_167_000,
+    targetKeepers, invalidDeclarations: 0, observedKeepers: targetKeepers,
+    completeKeepers: targetKeepers, latestKnownSince: 1_795_166_000, observedTurns,
+  }
+}
+
 type Loop = Extract<pulseTaskLoopResult_result$data, { __typename: 'TaskLoopSnapshot' }>
 type Snapshot = Omit<Loop, ' $fragmentType' | 'primary' | 'details'>
   & Omit<pulseTaskLoopPrimary_snapshot$data, ' $fragmentType'>
@@ -80,13 +88,12 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
         dashboardShell: {
           generatedAt: '2026-12-07T00:00:00Z',
           status: { project: 'masc', version: null },
-          counts: { configuredKeepers: 0 },
           scorecard24h: {
-            turns24h: null, tasksDone24h: null, tasksInProgress: null, tasksAwaitingVerification: null,
+            turns24h: null, turns24hCoverage: null, tasksDone24h: null, tasksInProgress: null, tasksAwaitingVerification: null,
             verificationsPassed24h: null, verificationsRejected24h: null,
             unansweredRejections: null, oldestUnansweredRejectionAt: null,
           },
-          groups: [],
+          keeperDirectory: { configuredKeepers: 0, groups: [] },
         },
       })
     case 'PulseDataWorldMemoryQuery':

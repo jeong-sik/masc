@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { completeCoverage } from '../../test-support/pulse-graphql'
 import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
 import {
   mapRelayPulseGoals,
@@ -117,12 +118,12 @@ describe('tool approvals', () => {
   })
 })
 
+
 describe('mapRelayPulseShell', () => {
   it('maps full DashboardShell fields including counts, scorecard24h, and groups', () => {
     const res = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: '0.12.0' },
-      counts: { configuredKeepers: 5 },
       scorecard24h: {
         tasksDone24h: 4,
         tasksAwaitingVerification: 2,
@@ -130,13 +131,14 @@ describe('mapRelayPulseShell', () => {
         unansweredRejections: 1,
         oldestUnansweredRejectionAt: '2026-12-06T22:00:00Z',
         turns24h: 320,
+        turns24hCoverage: completeCoverage(320, 5),
         verificationsPassed24h: 7,
         verificationsRejected24h: 2,
       },
-      groups: [
+      keeperDirectory: { configuredKeepers: 5, groups: [
         { group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] },
         { group: null, keeperCount: 1, keepers: ['gamma'] },
-      ],
+      ] },
     })
     expect(res).toEqual({
       ok: true,
@@ -152,6 +154,7 @@ describe('mapRelayPulseShell', () => {
           unanswered_rejections: 1,
           oldest_unanswered_rejection_at: '2026-12-06T22:00:00Z',
           turns_24h: 320,
+          turns_coverage: completeCoverage(320, 5),
           verifications_passed_24h: 7,
           verifications_rejected_24h: 2,
         },
@@ -171,15 +174,15 @@ describe('mapRelayPulseShell', () => {
       unansweredRejections: null,
       oldestUnansweredRejectionAt: null,
       turns24h: null,
+      turns24hCoverage: null,
       verificationsPassed24h: null,
       verificationsRejected24h: null,
     }
     const notCounted = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: null },
-      counts: { configuredKeepers: 0 },
       scorecard24h: uncounted,
-      groups: [],
+      keeperDirectory: { configuredKeepers: 0, groups: [] },
     })
     expect(notCounted.ok).toBe(true)
     if (notCounted.ok) {
@@ -188,12 +191,41 @@ describe('mapRelayPulseShell', () => {
       expect(notCounted.value.scorecard.turns_24h).toBeNull()
     }
 
+    const noRoster = mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: null },
+      scorecard24h: { ...uncounted, tasksDone24h: 3 },
+      keeperDirectory: null,
+    })
+    expect(noRoster).toMatchObject({
+      ok: true,
+      value: { groups: null, configured_keepers: null, scorecard: { tasks_done_24h: 3, turns_coverage: null } },
+    })
+    if (notCounted.ok) {
+      expect(notCounted.value.groups).toEqual([])
+      expect(notCounted.value.configured_keepers).toBe(0)
+    }
+
+    const readTurns = (turns24h: number | null) => mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: null },
+      scorecard24h: {
+        ...uncounted, turns24h,
+        turns24hCoverage: { ...completeCoverage(0), targetKeepers: 2 },
+      },
+      keeperDirectory: { configuredKeepers: 2, groups: [] },
+    })
+    expect(readTurns(null)).toMatchObject({
+      ok: true,
+      value: { scorecard: { turns_24h: null, turns_coverage: { observedTurns: 0, observedKeepers: 1 } } },
+    })
+    expect(readTurns(0).ok).toBe(false)
+
     const mismatchedGroup = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: null },
-      counts: { configuredKeepers: 0 },
       scorecard24h: uncounted,
-      groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha'] }],
+      keeperDirectory: { configuredKeepers: 0, groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha'] }] },
     })
     expect(mismatchedGroup.ok).toBe(false)
     if (!mismatchedGroup.ok) expect(mismatchedGroup.error.code).toBe('invalid_dashboard_shell')
@@ -201,9 +233,8 @@ describe('mapRelayPulseShell', () => {
     const blankGroupName = mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: null },
-      counts: { configuredKeepers: 0 },
       scorecard24h: uncounted,
-      groups: [{ group: '   ', keeperCount: 1, keepers: ['alpha'] }],
+      keeperDirectory: { configuredKeepers: 0, groups: [{ group: '   ', keeperCount: 1, keepers: ['alpha'] }] },
     })
     expect(blankGroupName.ok).toBe(false)
 

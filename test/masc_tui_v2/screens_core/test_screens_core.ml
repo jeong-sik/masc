@@ -146,6 +146,7 @@ let populated_model ~cols ~rows ~lang =
       verifications_passed_24h = obs 31;
       verifications_rejected_24h = obs 3;
       board_posts_24h = obs 19;
+      turns_coverage = Observed.unreported;
       turns_24h = obs 1420;
       cost_24h_usd = obs 108.78;
     }
@@ -157,7 +158,7 @@ let populated_model ~cols ~rows ~lang =
       version = Some "0.77.1";
       scorecard_24h = scorecard;
       tasks_done_24h_by_assignee = None;
-      groups = [];
+      groups = Some [];
     }
   in
   let fleet_reading : Wire_fleet_stream.fleet_stream_reading =

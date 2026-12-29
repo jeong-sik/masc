@@ -551,6 +551,63 @@ let test_turns_in_window_uses_now () =
     (Pulse.turns_in_window ~now:(at_slot (101 + slots_per_day + 48)) pulse)
 ;;
 
+let test_coverage () =
+  with_workspace (fun config log_path ->
+    let base_path = config.Masc.Workspace.base_path in
+    let coverage ?(invalid_declarations = 0) keepers =
+      Pulse.coverage ~base_path ~now ~keepers ~invalid_declarations
+    in
+    let names = [ "one"; "two" ] in
+    List.iter (fun name ->
+      Fs_compat.mkdir_p (log_path name);
+      ignore (seeded config name)) names;
+    let missing = coverage names in
+    Alcotest.(check (option int)) "both logs unreadable" None missing.observed_turns;
+    Alcotest.(check (option int)) "unseen is not zero" None (Pulse.complete_turns missing);
+    let first = Float.of_int (Pulse.window_first_slot ~now) in
+    let record keeper_name at outcome = Pulse.record ~base_path ~keeper_name ~at outcome in
+    record "one" first Turn_rested;
+    let partial = coverage names in
+    Alcotest.(check int) "one complete history" 1 partial.complete_keepers;
+    Alcotest.(check (option int)) "no execution yet in measured history" (Some 0)
+      partial.observed_turns;
+    Alcotest.(check (option int)) "one missing" None (Pulse.complete_turns partial);
+    record "two" (now -. 600.) Turn_failed;
+    let recent = coverage names in
+    Alcotest.(check int) "both observed" 2 recent.observed_keepers;
+    Alcotest.(check (option (float 0.001))) "shortest history" (Some (now -. 600.))
+      recent.latest_known_since;
+    Alcotest.(check (option int)) "failure counted, rest excluded" (Some 1)
+      recent.observed_turns;
+    Alcotest.(check (option int)) "short history" None (Pulse.complete_turns recent);
+    record "three" (first -. 1.) Turn_ok;
+    let full = [ "one"; "three"; "one" ] in
+    Alcotest.(check (option int)) "quiet day" (Some 0) (Pulse.complete_turns (coverage full));
+    record "one" now Turn_ok;
+    record "three" now Turn_failed;
+    Alcotest.(check (option int)) "one copy of each" (Some 2)
+      (Pulse.complete_turns (coverage full));
+    Alcotest.(check (option (list int))) "one snapshot retains both current executions"
+      (Some (List.init 48 (fun index -> if index = 47 then 2 else 0)))
+      (coverage full).slot_turns;
+    Alcotest.(check (option (list int))) "no complete series for a short reading"
+      None recent.slot_turns;
+    Alcotest.(check (option int)) "refused declaration" None
+      (Pulse.complete_turns (coverage ~invalid_declarations:1 full));
+    record "future" (now +. 1.) Turn_ok;
+    Alcotest.(check (option int)) "future history" None (coverage ["future"]).observed_turns;
+    List.iteri (fun i bad ->
+      let name = Printf.sprintf "damaged-%d" i in
+      write_lines (log_path name)
+        [ turn_line (window_start -. 1.); bad; turn_line (at_slot 90) ];
+      check_known "live coverage only" now (seeded config name);
+      let c = coverage [name] in
+      Alcotest.(check (option int)) "retained turn" (Some 1) c.observed_turns;
+      Alcotest.(check (option int)) "damage leaves a partial history" None (Pulse.complete_turns c))
+      [ "{"; {|{"event":"turn"}|};
+        Printf.sprintf {|{"event":"turn","ts_unix":%.1f,"outcome":"bad"}|} (at_slot 80) ])
+;;
+
 let () =
   Alcotest.run
     "keeper_turn_pulse"
@@ -567,6 +624,7 @@ let () =
             test_a_late_turn_lands_in_its_own_slot
         ; Alcotest.test_case "pulses are kept per workspace and keeper" `Quick
             test_pulses_are_kept_per_workspace_and_keeper
+        ; Alcotest.test_case "coverage of an aligned window" `Quick test_coverage
         ; Alcotest.test_case "turns_in_window filters by current time" `Quick
             test_turns_in_window_uses_now
         ] )

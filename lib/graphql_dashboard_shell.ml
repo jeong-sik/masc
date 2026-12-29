@@ -13,7 +13,7 @@ type shell =
   { config : Workspace.config
   ; now : float
   ; backlog : backlog option Eio.Lazy.t
-  ; declared : Keeper_types_profile.keeper_profile_snapshot Eio.Lazy.t
+  ; declared : Keeper_types_profile.keeper_profile_snapshot option Eio.Lazy.t
   }
 
 (* [None] leaves the Task numbers null, as any number here that was not counted.
@@ -32,12 +32,15 @@ let shell_of_config (config : Workspace.config) =
   ; backlog = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> read_backlog config)
   ; declared =
       Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path)
+        match Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path:config.base_path with
+        | Ok snapshot -> Some snapshot
+        | Error detail ->
+            Log.Dashboard.warn "Shell could not read Keeper declarations: %s" detail;
+            None)
   }
 
-let declared_names shell =
-  (Keeper_types_profile.snapshot_configured_keeper_names (Eio.Lazy.force shell.declared)
-    :> string list)
+let declared_names snapshot =
+  (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
 
 let day_start shell = shell.now -. Masc_time_constants.day
 
@@ -136,7 +139,7 @@ type counts =
   { agents : int
   ; tasks : int option
   ; keepers : int
-  ; configured_keepers : int
+  ; configured_keepers : int option
   }
 
 (* Agent records other than those a Keeper writes for itself. *)
@@ -153,7 +156,8 @@ let read_counts shell =
         (fun (backlog : backlog) -> List.length backlog.tasks)
         (Eio.Lazy.force shell.backlog)
   ; keepers = Keeper_registry.count_running ~base_path:shell.config.base_path ()
-  ; configured_keepers = List.length (declared_names shell)
+  ; configured_keepers =
+      Option.map (fun snapshot -> List.length (declared_names snapshot)) (Eio.Lazy.force shell.declared)
   }
 
 (* ── scorecard ──────────────────────────────────────────────── *)
@@ -161,21 +165,31 @@ let read_counts shell =
 type scorecard =
   { tasks : task_counts option
   ; rejections : Workspace.unanswered_rejection list option
-  ; turns_24h : int option
+  ; turns_24h : Keeper_turn_pulse.coverage option
   ; verdicts_24h : Dashboard_task_loop.t option
   ; board_posts_24h : int option
   ; cost_24h_usd : float option
   }
 
-(* [None] while no Keeper's turns have been counted. *)
-let turns_24h shell =
-  declared_names shell
-  |> List.filter_map (fun keeper_name ->
-       Keeper_turn_pulse.get ~base_path:shell.config.base_path ~keeper_name
-       |> Option.map (Keeper_turn_pulse.turns_in_window ~now:shell.now))
-  |> function
-  | [] -> None
-  | turns -> Some (List.fold_left ( + ) 0 turns)
+(* Count each declaration file once. A mismatched name can produce two
+   refused identities but cannot supply a second seat or a previous pulse. *)
+let turns_24h (shell : shell) =
+  let module Profile = Keeper_types_profile in
+  Eio.Lazy.force shell.declared
+  |> Option.map (fun snapshot ->
+       let keepers, invalid_declarations =
+         List.fold_left
+           (fun ((keepers, invalid) as acc) (name, declaration) ->
+             if not (Profile.snapshot_has_file snapshot name) then acc
+             else
+               match declaration with
+               | Ok _ -> name :: keepers, invalid
+               | Error _ -> keepers, invalid + 1)
+           ([], List.length (Profile.snapshot_invalid_file_names snapshot))
+           (Profile.snapshot_declarations snapshot)
+       in
+       Keeper_turn_pulse.coverage ~base_path:shell.config.base_path ~now:shell.now
+         ~keepers ~invalid_declarations)
 
 (* A log with a row that does not read would count short, so it counts as not
    measured. *)
@@ -214,10 +228,18 @@ let read_scorecard shell =
 
 (* ── groups ─────────────────────────────────────────────────── *)
 
-let read_groups shell =
-  Keeper_types_profile.snapshot_keeper_groups
+let read_directory shell =
+  Option.map
+    (fun snapshot ->
+      let names = declared_names snapshot in
+      List.length names, Keeper_types_profile.snapshot_keeper_groups snapshot names)
     (Eio.Lazy.force shell.declared)
-    (declared_names shell)
+
+(* [groups] and [configuredKeepers] are non-null in deployed queries.
+   When they are selected their answer must be a measurement or an error.
+   A reader needing independent counts can select [keeperDirectory]. *)
+let require_declarations value =
+  Option.to_result ~none:(Gql_field_error.failed "Keeper declarations unavailable") value
 
 (* ── GraphQL types ──────────────────────────────────────────── *)
 
@@ -247,7 +269,8 @@ let counts_typ () =
       [ required "agents" (fun counts -> counts.agents)
       ; field "tasks" Schema.int (fun (counts : counts) -> counts.tasks)
       ; required "keepers" (fun counts -> counts.keepers)
-      ; required "configuredKeepers" (fun counts -> counts.configured_keepers)
+      ; Schema.io_field "configuredKeepers" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+          ~resolve:(fun _ (counts : counts) -> require_declarations counts.configured_keepers)
       ]
 
 let assignee_tasks_typ () =
@@ -255,6 +278,22 @@ let assignee_tasks_typ () =
     ~fields:
       [ required "assigneeName" Schema.string (fun (assignee, _) -> assignee)
       ; required "done24h" Schema.int (fun (_, count) -> count)
+      ]
+
+let turn_coverage_typ () =
+  let field name typ (read : Keeper_turn_pulse.coverage -> _) = field name typ read in
+  let count name read = field name (Schema.non_null Schema.int) read in
+  Schema.obj "DashboardShellTurnCoverage"
+    ~fields:
+      [ field "asOf" (Schema.non_null Schema.float) (fun c -> c.as_of)
+      ; field "windowStart" (Schema.non_null Schema.float) (fun c -> c.window_start)
+      ; count "targetKeepers" (fun c -> c.target_keepers)
+      ; count "invalidDeclarations" (fun c -> c.invalid_declarations)
+      ; count "observedKeepers" (fun c -> c.observed_keepers)
+      ; count "completeKeepers" (fun c -> c.complete_keepers)
+      ; field "latestKnownSince" Schema.float (fun c -> c.latest_known_since)
+      ; field "observedTurns" Schema.int (fun c -> c.observed_turns)
+      ; field "slotTurns" (Schema.list (Schema.non_null Schema.int)) (fun c -> c.slot_turns)
       ]
 
 let scorecard_typ () =
@@ -284,7 +323,9 @@ let scorecard_typ () =
           Option.map List.length card.rejections)
       ; field "oldestUnansweredRejectionAt" Schema.string (fun card ->
           Option.bind card.rejections oldest_rejection_at)
-      ; field "turns24h" Schema.int (fun card -> card.turns_24h)
+      ; field "turns24h" Schema.int (fun card ->
+          Option.bind card.turns_24h Keeper_turn_pulse.complete_turns)
+      ; field "turns24hCoverage" (turn_coverage_typ ()) (fun card -> card.turns_24h)
       ; verdicts "verificationsPassed24h" (fun loop -> loop.approved)
       ; verdicts "verificationsRejected24h" (fun loop -> loop.rejected)
       ; field "boardPosts24h" Schema.int (fun card -> card.board_posts_24h)
@@ -307,11 +348,22 @@ let group_typ () =
 
 let shell_typ () =
   (* Every member reads files, so it reads them on a pool worker. *)
-  let member name typ read =
+  let read_field name typ read =
     let pool_name = "Graphql_dashboard_shell." ^ name in
-    Schema.io_field name ~typ:(Schema.non_null typ) ~args:Arg.[]
+    Schema.io_field name ~typ ~args:Arg.[]
       ~resolve:(fun _ (shell : shell) ->
-        Ok (Domain_pool_ref.submit_io_or_inline ~name:pool_name (fun () -> read shell)))
+        Domain_pool_ref.submit_io_or_inline ~name:pool_name (fun () -> read shell))
+  in
+  let member name typ read =
+    read_field name (Schema.non_null typ) (fun shell -> Ok (read shell))
+  in
+  let group_list = Schema.list (Schema.non_null (group_typ ())) in
+  let directory =
+    Schema.obj "DashboardShellKeeperDirectory"
+      ~fields:
+        [ required "configuredKeepers" Schema.int fst
+        ; required "groups" group_list snd
+        ]
   in
   Schema.obj "DashboardShell"
     ~fields:
@@ -321,7 +373,9 @@ let shell_typ () =
       ; member "paths" (paths_typ ()) read_paths
       ; member "counts" (counts_typ ()) read_counts
       ; member "scorecard24h" (scorecard_typ ()) read_scorecard
-      ; member "groups" (Schema.list (Schema.non_null (group_typ ()))) read_groups
+      ; read_field "groups" (Schema.non_null group_list) (fun shell ->
+          require_declarations (Option.map snd (read_directory shell)))
+      ; read_field "keeperDirectory" directory (fun shell -> Ok (read_directory shell))
       ]
 
 let make_field ~authorize =

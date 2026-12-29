@@ -185,6 +185,76 @@ let count_in_window ~now count (pulse : pulse) =
 let turns_in_window ~now pulse = count_in_window ~now (fun tally -> tally.ok + tally.failed) pulse
 let failed_in_window ~now pulse = count_in_window ~now (fun tally -> tally.failed) pulse
 
+type coverage =
+  { as_of : float
+  ; window_start : float
+  ; target_keepers : int
+  ; invalid_declarations : int
+  ; observed_keepers : int
+  ; complete_keepers : int
+  ; latest_known_since : float option
+  ; observed_turns : int option
+  ; slot_turns : int list option
+  }
+
+let coverage ~base_path ~now ~keepers ~invalid_declarations =
+  let pulses = Atomic.get state in
+  let first = window_first_slot ~now in
+  let window_start = Float.of_int first in
+  let current_slot = slot_start now in
+  let bins = Array.make Half_hour_slots.per_day 0 in
+  let add_slot (slot : slot) =
+    if slot.starts_at >= first && slot.starts_at <= current_slot then
+      let i = (slot.starts_at - first) / slot_seconds in
+      bins.(i) <- bins.(i) + slot.tally.ok + slot.tally.failed
+  in
+  let collect counts name =
+    match KeyMap.find_opt (base_path, name) pulses with
+    | Some pulse
+      when Float.is_finite pulse.known_since && pulse.known_since <= now
+           && (match pulse.slots with
+               | [] -> true
+               | newest :: _ -> newest.starts_at <= current_slot) ->
+      let latest = Option.value ~default:pulse.known_since counts.latest_known_since in
+      List.iter add_slot pulse.slots;
+      { counts with
+        observed_keepers = counts.observed_keepers + 1
+      ; complete_keepers = counts.complete_keepers + Bool.to_int (pulse.known_since <= window_start)
+      ; latest_known_since = Some (Float.max latest pulse.known_since)
+      }
+    | Some _ | None -> counts
+  in
+  let keepers = List.sort_uniq String.compare keepers in
+  let counts = List.fold_left collect
+    { as_of = now
+    ; window_start
+    ; target_keepers = List.length keepers + invalid_declarations
+    ; invalid_declarations
+    ; observed_keepers = 0
+    ; complete_keepers = 0
+    ; latest_known_since = None
+    ; observed_turns = None
+    ; slot_turns = None
+    }
+    keepers
+  in
+  if counts.observed_keepers = 0 then counts
+  else
+    { counts with
+      observed_turns = Some (Array.fold_left (+) 0 bins)
+    ; slot_turns =
+        if counts.complete_keepers = counts.target_keepers
+        then Some (Array.to_list bins)
+        else None
+    }
+;;
+
+let complete_turns coverage =
+  if coverage.complete_keepers = coverage.target_keepers
+  then coverage.observed_turns
+  else None
+;;
+
 let slot_to_json { starts_at; tally = { ok; rested; failed }; causes } =
   let { scheduled; reacted; chat; own; unknown } = causes in
   `Assoc
@@ -490,15 +560,28 @@ let read_seed ~now ~config ~keeper_name =
   (* The turn log is read only for a scheduled decision that needs input evidence. *)
   let schedules = lazy (logged_schedules ~config ~keeper_name ~window_start) in
   let schedule_of_turn turn_ref = Hashtbl.find_opt (Lazy.force schedules) turn_ref in
+  let damaged = ref false in
+  let reject () =
+    damaged := true;
+    None
+  in
   let item = function
-    | Unparsable_line | Row { at = None; _ } -> None
-    | Row { fields; at = Some at } -> sample_of_row ~schedule_of_turn ~at (`Assoc fields)
+    | Unparsable_line | Row { at = None; _ } -> reject ()
+    | Row { fields; at = Some at } ->
+      let row = `Assoc fields in
+      (match Json_util.get_string row "event" with
+       | Some "turn" ->
+         (match sample_of_row ~schedule_of_turn ~at row with
+          | Some _ as sample -> sample
+          | None -> reject ())
+       | None | Some "" -> reject ()
+       | Some _ -> None)
   in
   match
     read_decision_logs ~site:"keeper_turn_pulse_seed" ~item ~now ~window_start ~config
       ~keeper_name
   with
-  | Ok reading -> Some reading
+  | Ok (since, samples) -> Some ((if !damaged then now else since), samples)
   | Error (_ : Keeper_memory_recall_exn_class.t) -> None
 ;;
 

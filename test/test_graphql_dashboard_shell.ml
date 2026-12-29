@@ -97,6 +97,10 @@ let shell_query =
         unansweredRejections
         oldestUnansweredRejectionAt
         turns24h
+        turns24hCoverage {
+          asOf windowStart targetKeepers invalidDeclarations observedKeepers
+          completeKeepers latestKnownSince observedTurns slotTurns
+        }
         verificationsPassed24h
         verificationsRejected24h
         boardPosts24h
@@ -106,6 +110,10 @@ let shell_query =
         group
         keeperCount
         keepers
+      }
+      keeperDirectory {
+        configuredKeepers
+        groups { group keeperCount keepers }
       }
     }
   }|}
@@ -177,7 +185,11 @@ let read_shell ~config =
 let test_each_read_answers_from_its_sources () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
+  let file = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha" in
+  Fs_compat.mkdir_p (Filename.dirname file);
   let first = read_shell ~config in
+  Alcotest.(check bool) "a readable empty directory has no groups" true
+    (first |> member "groups" = `List []);
   Alcotest.(check string) "status version is the running build's"
     (Masc.Build_identity.current ()).release_version
     (first |> member "status" |> member "version" |> to_string);
@@ -208,9 +220,21 @@ let test_each_read_answers_from_its_sources () =
     (card next "tasksTodo" |> to_int);
   Alcotest.(check int) "it counts the declared Keepers" 2
     (count next "configuredKeepers");
+  let directory = member "keeperDirectory" next in
+  Alcotest.(check int) "configured count shares the same directory" 2
+    (directory |> member "configuredKeepers" |> to_int);
+  Alcotest.(check bool) "both selections report the same groups" true
+    (member "groups" directory = member "groups" next);
   Alcotest.(check int) "none of them runs" 0 (count next "keepers");
-  Alcotest.(check int) "it counts the recorded turn" 1
-    (card next "turns24h" |> to_int);
+  let coverage = card next "turns24hCoverage" in
+  Alcotest.(check (option int)) "a partial roster has no total" None
+    (card next "turns24h" |> to_int_option);
+  Alcotest.(check int) "retains the recorded turn" 1 (coverage |> member "observedTurns" |> to_int);
+  Alcotest.(check int) "roster size" 2 (coverage |> member "targetKeepers" |> to_int);
+  Alcotest.(check int) "one reading" 1 (coverage |> member "observedKeepers" |> to_int);
+  Alcotest.(check int) "no complete day" 0 (coverage |> member "completeKeepers" |> to_int);
+  Alcotest.(check (float 0.001)) "history starts now" now
+    (coverage |> member "latestKnownSince" |> to_float);
   Alcotest.(check (float 0.001)) "it shows the stored cost" 1.25
     (card next "cost24hUsd" |> to_float);
   Alcotest.(check (list (pair (option string) (list string))))
@@ -223,6 +247,62 @@ let test_each_read_answers_from_its_sources () =
          (group |> member "keeperCount" |> to_int);
        ( group |> member "group" |> to_string_option
        , group |> member "keepers" |> to_list |> List.map to_string )))
+
+let test_complete_and_refused_declarations () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let card () = read_shell ~config |> member "scorecard24h" in
+  let now = Time_compat.now () in
+  List.iter (fun name ->
+    declare_keeper ~base_path name;
+    Masc.Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name:name
+      ~at:(now -. 86400.) Turn_rested)
+    [ "alpha"; "beta" ];
+  Alcotest.(check (option int)) "complete, quiet" (Some 0)
+    (card () |> member "turns24h" |> to_int_option);
+  Masc.Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name:"alpha" ~at:now Turn_ok;
+  let complete = card () in
+  Alcotest.(check (option int)) "complete activity" (Some 1)
+    (complete |> member "turns24h" |> to_int_option);
+  let measured = member "turns24hCoverage" complete in
+  let trend = member "slotTurns" measured |> to_list in
+  let first = member "windowStart" measured |> to_number |> int_of_float in
+  let slot = (Masc.Keeper_turn_pulse.slot_start now - first) / Masc.Keeper_turn_pulse.slot_seconds in
+  Alcotest.(check (list int)) "trend and total count one executed turn in the same window"
+    (List.init 48 (fun i -> if i = slot then 1 else 0)) (List.map to_int trend);
+  let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha" in
+  Out_channel.with_open_bin path (fun out -> output_string out "[");
+  let partial = card () in
+  let coverage = member "turns24hCoverage" partial in
+  Alcotest.(check (option int)) "invalid profile no longer contributes" None
+    (partial |> member "turns24h" |> to_int_option);
+  Alcotest.(check int) "refusal is visible" 1 (coverage |> member "invalidDeclarations" |> to_int);
+  Alcotest.(check int) "old pulse excluded" 0 (coverage |> member "observedTurns" |> to_int);
+  Alcotest.(check bool) "no fleet trend for partial data" true (member "slotTurns" coverage = `Null);
+  let dir = Filename.dirname path in
+  Sys.rename dir (dir ^ ".moved");
+  Out_channel.with_open_bin dir (fun out -> output_string out "no directory");
+  List.iter (fun selection ->
+    let response = exec_ok ~config ("{ dashboardShell { " ^ selection ^ " } }") in
+    Alcotest.(check bool) "required declarations produce a field error" true
+      (response |> member "errors" |> to_list <> []))
+    [ "groups { group }"; "counts { configuredKeepers }" ];
+  let response = exec_ok ~config
+    {|{ dashboardShell {
+          keeperDirectory { configuredKeepers groups { keepers } }
+          counts { tasks }
+          scorecard24h { turns24h turns24hCoverage { observedKeepers } }
+        } }|} in
+  Alcotest.(check bool) "optional directory doesn't suppress other measurements" true
+    (member "errors" response = `Null);
+  let shell = response |> member "data" |> member "dashboardShell" in
+  Alcotest.(check bool) "unreadable directory has no snapshot" true
+    (member "keeperDirectory" shell = `Null);
+  let counts = member "counts" shell in
+  Alcotest.(check int) "independent count retained" 0 (member "tasks" counts |> to_int);
+  let unavailable = member "scorecard24h" shell in
+  Alcotest.(check bool) "an unreadable roster has no coverage" true
+    (member "turns24hCoverage" unavailable = `Null && member "turns24h" unavailable = `Null)
 
 let test_an_unreadable_backlog_hides_only_the_tasks () =
   with_workspace @@ fun ~base_path ~config ->
@@ -321,6 +401,8 @@ let () =
             test_authz_and_field_permissions
         ; Alcotest.test_case "each read answers from its sources" `Quick
             test_each_read_answers_from_its_sources
+        ; Alcotest.test_case "turn coverage follows the declared roster" `Quick
+            test_complete_and_refused_declarations
         ; Alcotest.test_case "an unreadable backlog hides only the Tasks" `Quick
             test_an_unreadable_backlog_hides_only_the_tasks
         ; Alcotest.test_case "hostDisk says how full the disk is" `Quick

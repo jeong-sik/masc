@@ -1,4 +1,4 @@
-import { QUIET_LOOP, quietPulseResponse } from '../../test-support/pulse-graphql'
+import { QUIET_LOOP, completeCoverage, quietPulseResponse } from '../../test-support/pulse-graphql'
 import { pulseKeeperRows } from '../../test-support/keeper-rows'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import type { PulseDataWorldMemoryQuery$data } from '../../__generated__/PulseDataWorldMemoryQuery.graphql'
@@ -87,12 +87,14 @@ const NO_REJECTIONS = {
   unansweredRejections: 0,
   oldestUnansweredRejectionAt: null,
   turns24h: null,
+  turns24hCoverage: null,
   verificationsPassed24h: null,
   verificationsRejected24h: null,
 }
 import type { ProviderUsageScope, RuntimeAccountsPayload, RuntimeResolvedPayload } from '../runtime/types'
 import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
+
 
 function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
   return {
@@ -228,6 +230,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
           unanswered_rejections: null,
           oldest_unanswered_rejection_at: null,
           turns_24h: 400_000,
+          turns_coverage: completeCoverage(400_000, 4),
           verifications_passed_24h: 10,
           verifications_rejected_24h: 1,
         },
@@ -258,6 +261,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         unanswered_rejections: null,
         oldest_unanswered_rejection_at: null,
         turns_24h: null,
+        turns_coverage: null,
         verifications_passed_24h: null,
         verifications_rejected_24h: rejected,
       },
@@ -345,11 +349,58 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0]!.group).toBe('Reviewers')
     expect(groups[0]!.window).toBe('24h')
-    expect(groups[0]!.turnsInWindow).toBe(5)
+    expect(groups[0]!.turnsInWindow).toBeNull()
+    expect(groups[0]!.observedTurns).toBe(4)
+    expect(groups[0]!.restedTurnsInWindow).toBe(1)
+    expect(groups[0]!.completeKeepers).toBe(0)
     expect(groups[0]!.sparklineData[0]).toHaveLength(48)
     // Prior unobserved slots before known_since must be null (gap), NEVER fabricated 0
     expect(groups[0]!.sparklineData[1]![0]).toBeNull()
-    expect(groups[0]!.sparklineData[1]![47]).toBe(5)
+    expect(groups[0]!.sparklineData[1]![47]).toBeNull()
+  })
+
+  it('keeps missing, shortened, quiet and complete turn histories distinct', () => {
+    const nowSec = 1_795_252_000
+    const end = Math.floor(nowSec / 1800) * 1800
+    const start = end - 47 * 1800
+    const recorded = (name: string, known_since: number) => makeKeeper({
+      name, recent_turns: { known_since, slots: [] },
+    })
+    const group = (...keepers: PulseKeeperRow[]) => buildCompanyFleetGroups({
+      keepers, shellGroups: [{ group: 'A', keeper_count: 2, keepers: ['a', 'b'] }],
+      window: '24h', nowSec,
+    })[0]!
+    const a = recorded('a', start)
+    expect(group(a, recorded('b', start)).turnsInWindow).toBe(0)
+    expect(group(a)).toMatchObject({ observedTurns: 0, turnsInWindow: null, targetKeepers: 2 })
+    const gap = group(a, recorded('b', start + 1))
+    expect(gap.turnsInWindow).toBeNull()
+    expect(gap.sparklineData[1]![0]).toBeNull()
+    expect(gap.sparklineData[1]![1]).toBe(0)
+    expect(group(makeKeeper({ name: 'a' })).observedTurns).toBeNull()
+    const keepers = observedValue([a])
+    const costs = observedAbsent()
+    const shell = {
+      generated_at: null, version: null, project: null, configured_keepers: 2, groups: [],
+      scorecard: {
+        tasks_done_24h: null, tasks_awaiting_verification: null, tasks_in_progress: null,
+        unanswered_rejections: null, oldest_unanswered_rejection_at: null,
+        verifications_passed_24h: null, verifications_rejected_24h: null, turns_24h: null,
+        turns_coverage: { ...completeCoverage(0), targetKeepers: 2, latestKnownSince: nowSec - 600, completeKeepers: 0 },
+      },
+    }
+    const card = buildPulseKpis({ shell: observedValue(shell), keepers, costs })[2]!
+    expect(card.tone).toBe('warn')
+    expect(formatObserved(card.value)).toBe('0')
+    expect(card.exactTooltip).toContain('1/2')
+    expect(card.exactTooltip).toContain('10분')
+    const error = { kind: 'server' as const, status: 503, code: null, message: 'unavailable', retryable: true }
+    const failed = buildPulseKpis({ shell: observedFailed(error), keepers, costs })[2]!
+    expect(failed.value.kind).toBe('failed')
+    const retained = buildPulseKpis({
+      shell: { kind: 'value', data: shell, stale: true, updatedAt: 1, refreshError: error }, keepers, costs,
+    })[2]!
+    expect(retained.value).toMatchObject({ kind: 'value', stale: true, updatedAt: 1 })
   })
 
   it('keeps named, unassigned, and unobserved group identities separate', () => {
@@ -386,6 +437,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         unanswered_rejections: null,
         oldest_unanswered_rejection_at: null,
         turns_24h: 10,
+        turns_coverage: completeCoverage(10),
         verifications_passed_24h: 1,
         verifications_rejected_24h: 0,
       },
@@ -677,7 +729,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.1.0' },
-              counts: { configuredKeepers: 2 },
               scorecard24h: {
                 tasksDone24h: 9,
                 tasksAwaitingVerification: 2,
@@ -685,10 +736,11 @@ describe('PulseWorkspace DOM Integration', () => {
                 unansweredRejections: 0,
                 oldestUnansweredRejectionAt: null,
                 turns24h: 1250,
+                turns24hCoverage: completeCoverage(1250),
                 verificationsPassed24h: null,
                 verificationsRejected24h: null,
               },
-              groups: [{ group: 'Core', keeperCount: 2, keepers: ['code-reviewer-sister', 'e-masc-the-leader'] }],
+              keeperDirectory: { configuredKeepers: 2, groups: [{ group: 'Core', keeperCount: 2, keepers: ['code-reviewer-sister', 'e-masc-the-leader'] }] },
             },
           },
         })
@@ -970,7 +1022,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: { configuredKeepers: 0 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -978,10 +1029,11 @@ describe('PulseWorkspace DOM Integration', () => {
                 unansweredRejections: 0,
                 oldestUnansweredRejectionAt: null,
                 turns24h: null,
+                turns24hCoverage: null,
                 verificationsPassed24h: null,
                 verificationsRejected24h: null,
               },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 0, groups: [] },
             },
           },
         })
@@ -1167,9 +1219,8 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: { configuredKeepers: 1 },
               scorecard24h: { ...NO_REJECTIONS, unansweredRejections: null },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 1, groups: [] },
             },
           },
         })
@@ -1290,9 +1341,8 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: { configuredKeepers: 0 },
               scorecard24h: own.scorecard ?? NO_REJECTIONS,
-              groups: [],
+              keeperDirectory: { configuredKeepers: 0, groups: [] },
             },
           },
         })
@@ -2243,7 +2293,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { configuredKeepers: 2 },
               scorecard24h: {
                 tasksDone24h: 3,
                 tasksAwaitingVerification: 1,
@@ -2251,10 +2300,11 @@ describe('PulseWorkspace DOM Integration', () => {
                 unansweredRejections: 1,
                 oldestUnansweredRejectionAt: '2026-12-06T20:00:00Z',
                 turns24h: 88,
+                turns24hCoverage: completeCoverage(88),
                 verificationsPassed24h: 5,
                 verificationsRejected24h: 1,
               },
-              groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] }],
+              keeperDirectory: { configuredKeepers: 2, groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] }] },
             },
           },
         })
@@ -2331,7 +2381,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { configuredKeepers: 1 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -2339,10 +2388,11 @@ describe('PulseWorkspace DOM Integration', () => {
                 unansweredRejections: 0,
                 oldestUnansweredRejectionAt: null,
                 turns24h: 0,
+                turns24hCoverage: completeCoverage(0),
                 verificationsPassed24h: 0,
                 verificationsRejected24h: 0,
               },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 1, groups: [] },
             },
           },
         })
@@ -2441,7 +2491,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { configuredKeepers: 1 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -2449,10 +2498,11 @@ describe('PulseWorkspace DOM Integration', () => {
                 unansweredRejections: 0,
                 oldestUnansweredRejectionAt: null,
                 turns24h: 0,
+                turns24hCoverage: completeCoverage(0),
                 verificationsPassed24h: 0,
                 verificationsRejected24h: 0,
               },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 1, groups: [] },
             },
           },
         })

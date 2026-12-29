@@ -8,6 +8,7 @@ type pulse_hero_metrics = {
   total_keepers : int;
   failing_keepers : int;
   turns_24h : int Observed.t;
+  turns_coverage : Wire_dashboard_shell.turn_coverage Observed.t;
   tool_calls_24h : int Observed.t;
   tool_error_rate_pct : float Observed.t;
   p95_latency_ms : float Observed.t;
@@ -26,8 +27,8 @@ type pulse_hero_metrics = {
 }
 
 val effective_scorecard : Model.t -> Wire_dashboard_shell.daily_scorecard
-(** Use the shell's Board count, including its read state. Feed pages
-    cannot answer the full Board window. Supplement current Task counts
+(** Use the shell's Board count and turn coverage, including their read
+    state. Feed pages and roster rows cannot answer either full window. Supplement current Task counts
     and spend from the corresponding live readings. *)
 
 val pulse_hero_metrics : Model.t -> pulse_hero_metrics

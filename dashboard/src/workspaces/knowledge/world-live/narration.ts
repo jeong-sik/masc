@@ -1,6 +1,6 @@
 import { apiMutate } from '../../../core/transport'
 import { asNonEmptyString, asRecord, asSafeInt } from '../../../lib/json-coerce'
-import { excerpt, participants, PLACES_IN_ORDER, trail, type Place, type RecordView, type Scene } from './scene'
+import { participants, PLACES_IN_ORDER, trail, type Place, type RecordView, type Scene } from './scene'
 
 export type Mode = 'observe' | 'imagine'
 export interface Selection {
@@ -39,10 +39,10 @@ export function description(row: RecordView) {
   return [
     when,
     row.line,
-    row.before && `앞 문장 «${excerpt(row.before)}»`,
-    row.opposing && `충돌하는 주장 «${excerpt(row.opposing)}»`,
-    excerpt(row.title),
-    row.detail && excerpt(row.detail),
+    row.title,
+    row.before && `이전 문장 «${row.before}»`,
+    row.opposing && `충돌하는 주장 «${row.opposing}»`,
+    row.detail,
   ].filter(Boolean).join(' · ')
 }
 

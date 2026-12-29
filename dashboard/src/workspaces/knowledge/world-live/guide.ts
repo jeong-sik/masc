@@ -102,7 +102,9 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
         setEdition({ story: result.value, rows, mode, started, question })
       } else {
         setAutomatic(false)
-        setProblem(result.error.kind === 'decode' ? result.error.message : '해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
+        if (result.error.status === 413) setProblem('자료가 너무 큽니다. 장소나 기록을 하나 골라 질문해 주세요.')
+        else if (result.error.kind === 'decode') setProblem(result.error.message)
+        else setProblem('해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
       }
     })
   }
@@ -139,7 +141,8 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
         ? html`<${Report} edition=${edition} scene=${scene} point=${point} />`
         : html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`)}
       ${problem && html`<p className="wl-warning">${problem}</p>`}
-      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button></p>`}
+      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button>
+        <small>중단해도 서버에서 후속 모델을 호출할 수 있습니다.</small></p>`}
     </div>
     <form onSubmit=${(event: SubmitEvent<HTMLFormElement>) => {
       event.preventDefault()
@@ -158,12 +161,12 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
             setProblem(null)
           }} /> 가정해 보기</label>
       </div>
-      <textarea id="wl-question" rows="2" value=${words}
+      <textarea id="wl-question" rows="2" maxLength=${2048} value=${words}
         placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?' : '여기서 지금 무슨 일이 일어나고 있어?'}
         onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setWords(event.currentTarget.value)} />
       <div className="wl-flex">
         <details>
-          <summary>모델에 보낼 발췌 ${rows.length}건</summary>
+          <summary>해설 서버에 보낼 기록 ${rows.length}건</summary>
           <ol>${rows.map(row => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row)}</li>`)}</ol>
         </details>
         <button type="submit" className="btn-primary" disabled=${!ready || loading || (blank && mode === 'imagine')}>
@@ -171,6 +174,6 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
         </button>
       </div>
     </form>
-    <small>기본 모델에 위 발췌와 질문을 보냅니다. ${!pick && '실시간 해설은 켜 둔 동안 변화가 생기면 분당 최대 한 번 요청합니다. ' }모델 사용료가 들 수 있습니다.</small>
+    <small>기본 모델에 기록별 최대 720자와 질문을 보냅니다. ${!pick && '실시간 해설은 켜 둔 동안 변화가 생기면 분당 최대 한 번 요청합니다. ' }모델 사용료가 들 수 있습니다.</small>
   </section>`
 }

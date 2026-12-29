@@ -100,16 +100,11 @@ export function goals(obs: Observed<PlanningTasks>): District {
   }))))
 }
 
-export function excerpt(text: string) {
-  const chars = Array.from(text.trim())
-  return chars.length > 240 ? chars.slice(0, 240).join('') + '…' : text.trim()
-}
-
 export function board(obs: Observed<Square>): District {
   return district(obs, ({ posts, note }) => ready(posts.map((post): RecordView => ({
     key: `board:${post.id}`, place: 'board', title: post.title,
     line: `${post.author} · 댓글 ${post.replies}개`,
-    detail: post.reply && `${post.reply.author}의 댓글 · ${excerpt(post.reply.text)}`,
+    detail: post.reply && `${post.reply.author}의 댓글 · ${post.reply.text}`,
     at: post.updated * 1000, href: `#${entityPath(ROUTE.knowledgeBoard, post.id)}`,
   })).sort(recent), note))
 }

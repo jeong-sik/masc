@@ -292,19 +292,30 @@ steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
     let saved = on_disk () in
     let ask = post ~headers ~path:world_observer in
     let scene ?(mode = "observe") ?(focus = 2) ?(question = `Null) ?(kind = "memory") () =
+      let post =
+        Yojson.Safe.to_string
+          (`Assoc
+             [ "password", `String ("synthetic-private" ^ String.make 800 'x')
+             ; "topic", `String "open-topic"
+             ])
+      in
       Yojson.Safe.to_string
         (`Assoc
            [ "mode", `String mode; "theme", `String "사관"; "question", question; "focus", `Int focus
            ; ( "evidence"
              , `List
-                 [ `Assoc [ "kind", `String "board"; "text", `String {|{"password":"synthetic-private"}|} ]
+                 [ `Assoc [ "kind", `String "board"; "text", `String post ]
                  ; `Assoc [ "kind", `String kind; "text", `String "r8" ]
                  ] )
            ])
     in
     List.iter
       (fun body -> check int "a malformed scene is refused" 400 (fst (ask body)))
-      [ "{}"; scene ~focus:3 (); scene ~kind:"private" (); scene ~mode:"imagine" () ];
+      [ "{}"; scene ~focus:3 (); scene ~kind:"private" (); scene ~mode:"imagine" ()
+      ; scene ~question:(`String (String.make 2049 'q')) ()
+      ];
+    check int "a large scene is rejected at the HTTP reader" 413
+      (fst (ask (scene ~question:(`String (String.make 65536 'q')) ())));
     check int "nothing sent" 0 (List.length !calls);
     let status, answer = ask (scene ~mode:"imagine" ~question:(`String "바뀐다면?") ()) in
     check int (Yojson.Safe.to_string answer) 200 status;
@@ -327,7 +338,9 @@ steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
        check string "mode reached the model" "imagine" Json.(member "mode" sent |> to_string);
        check int "recorded position" 2 Json.(member "evidence" sent |> index 1 |> member "n" |> to_int);
        check bool "protected fields are masked" false
-         (String_util.contains_substring words "synthetic-private")
+         (String_util.contains_substring words "synthetic-private");
+       check bool "masking a long value keeps the public field after it" true
+         (String_util.contains_substring words "open-topic")
      | other -> failf "%d requests for one scene" (List.length other));
     List.iter
       (fun refs ->

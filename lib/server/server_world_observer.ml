@@ -3,6 +3,7 @@ module Refusal = Server_refusal
 module Slots = Exact_lane_slots
 module Walk = Exact_lane_walk
 module Exact = Agent_core.Exact_output
+module Failure = Exact_lane_failure
 
 open Result.Syntax
 
@@ -21,8 +22,8 @@ let mask text = Secret_key_name.mask_read_text ~redact:Prose_text_mask.redact te
 
 let nonblank json name =
   let* value = Fields.required_string_field json name in
-  if String.equal (String.trim value) ""
-  then Error (name ^ " must not be blank")
+  if String.equal (String.trim value) "" || not (String.is_valid_utf_8 value)
+  then Error (name ^ " must be nonblank text")
   else Ok (mask value)
 ;;
 
@@ -32,7 +33,9 @@ let excerpt json =
   match kind with
   | "turn" | "task" | "goal" | "memory" | "board" | "candle" ->
     let+ text = nonblank json "text" in
-    kind, text
+    (* Mask the entire record before fitting its title, change and detail
+       into a model excerpt. A secret can straddle the cut. *)
+    kind, String_util.(utf8_truncate ~max_chars:720 ~suffix:"…" text |> to_string)
   | _ -> Error "unknown world source"
 ;;
 
@@ -62,8 +65,13 @@ let question body =
   let* rows = Fields.required_list_field json "evidence" in
   let* rows = Fields.decode_list "evidence" excerpt rows in
   let count = List.length rows in
-  if count = 0 || Option.exists (fun n -> n < 1 || n > count) focus
+  (* The front page has at most three Keeper → Task → Goal paths, three
+     memory changes, and one leading Board post, Task, Goal and ledger. *)
+  if count = 0 || count > 16 || Option.exists (fun n -> n < 1 || n > count) focus
   then Error "the scene needs evidence and its focus must be in that evidence"
+  else if String_util.utf8_length theme > 128
+          || Option.exists (fun text -> not (String.is_valid_utf_8 text) || String_util.utf8_length text > 2048) words
+  then Error "expected a short title and question"
   else (
     let+ task =
       match mode, words with
@@ -132,6 +140,43 @@ let proceed _ =
   Ok ()
 ;;
 
+(* Never log model text, provider error bodies or the question. The class
+   tells the operator whether to look at access, the input or the answer. *)
+let reason = function
+  | Failure.Transient -> "transient"
+  | Failure.Auth_refused -> "authentication"
+  | Failure.Configuration_refused -> "configuration"
+  | Failure.Input_refused _ -> "input"
+  | Failure.Output_unusable -> "unusable output"
+  | Failure.Output_limit -> "output limit"
+;;
+
+let http_failure = function
+  | Exact.Flow_semantic_candidates_exhausted _ -> "answer or citation rejected"
+  | Exact.Flow_execution_terminal { cause; _ } ->
+    (match cause with
+     | Exact.Flow_exact_execution_failed { cause; _ } -> reason (Failure.execution cause.cause)
+     | Exact.Flow_candidates_exhausted { rejection; _ } -> reason (Failure.candidate rejection)
+     | Exact.Flow_attempt_already_started _ | Exact.Flow_attempt_start_failed _
+     | Exact.Flow_measurement_start_failed _ | Exact.Flow_before_measurement_dispatch_callback_failed _
+     | Exact.Flow_measurement_terminal_callback_failed _ | Exact.Flow_before_dispatch_callback_failed _
+     | Exact.Flow_before_advance_callback_failed _ -> "dispatch")
+;;
+
+let on_failed ~failed =
+  let slot, why =
+    match failed with
+    | Slots.Http_failed { slot_id; error } -> slot_id, http_failure error
+    | Slots.Http_unfit { slot_id; _ } -> slot_id, "configuration"
+    | Slots.Cli_failed { runtime_id; failure } -> runtime_id, reason (Failure.cli_failure failure)
+    | Slots.Cli_rejected { runtime_id; _ } -> runtime_id, "answer or citation rejected"
+    | Slots.Cli_unfit { runtime_id } -> runtime_id, "input"
+    | Slots.Cli_seats_unpublished { runtime_id; _ } -> runtime_id, "no seats"
+  in
+  Log.Server.warn "world observer model=%s failure=%s" slot why;
+  proceed ()
+;;
+
 let answer ~base_path body =
   let* { message; count; focus } =
     question body |> Result.map_error (fun _ -> Refusal.make Refusal.Code.Invalid_request "장면과 질문을 확인해 주세요.")
@@ -170,7 +215,7 @@ let answer ~base_path body =
          ~validate_http
          ~validate_cli:validate
          ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
-         ~on_failed:(fun ~failed:_ -> proceed ())
+         ~on_failed
          ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
          slots
      with
@@ -180,6 +225,9 @@ let answer ~base_path body =
        Ok (result runtime_id accepted)
      | Walk.Exhausted { standing = Walk.Every_slot_resting; _ } ->
        Error (unavailable "현재 해설을 맡을 모델이 모두 쉬고 있습니다.")
-     | Walk.Exhausted { standing = Walk.Not_every_slot_resting; _ } | Walk.Stopped _ ->
+     | Walk.Stopped { slot; _ } ->
+       Log.Server.warn "world observer model=%s dispatch stopped" (Slots.id slot);
+       Error (unavailable "해설 요청이 중단되었습니다.")
+     | Walk.Exhausted { standing = Walk.Not_every_slot_resting; _ } ->
        Error (unavailable "이 장면의 근거를 인용한 해설을 받지 못했습니다."))
 ;;

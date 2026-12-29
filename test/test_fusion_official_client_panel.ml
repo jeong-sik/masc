@@ -797,7 +797,7 @@ command = %S
           | None -> fail "no Codex fixture"
         in
         match in_eio_context (fun () ->
-          Masc.Keeper_lane_cli_oneshot.isolated_runner ~base_dir:root ~runtime
+          Masc.Keeper_lane_cli_oneshot.official_runner ~codex_tools:`None ~images:[] ~base_dir:root ~runtime
             ~system_prompt:"Summarize" ~output_schema:(`Assoc [ "type", `String "object" ])
             ~prompt:"Read these excerpts")
         with

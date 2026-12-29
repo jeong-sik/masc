@@ -157,6 +157,32 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   await outcome('passed')
 
   const cable = await wire.elementHandle()
+  const onJacks = path => {
+    if (!path.isConnected) return false
+    const plugs = document.querySelectorAll('[data-pb-jack][data-wired="true"]')
+    return plugs.length === 2 && [...plugs].every((jack, i) => {
+      const p = path.getPointAtLength(i * path.getTotalLength()).matrixTransform(path.getScreenCTM())
+      const box = jack.getBoundingClientRect()
+      return p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom
+    })
+  }
+  if (size === 'phone') {
+    const portrait = page.viewportSize()
+    for (const viewport of [{ width: 700, height: 390 }, portrait]) {
+      await page.setViewportSize(viewport)
+      // Wait for the socket measurement too. A scaled SVG can fit the
+      // page before its coordinates follow the new positions of the jacks.
+      await page.waitForFunction(({ cable, width }) => {
+        const svg = cable.ownerSVGElement
+        const rack = svg.parentElement.getBoundingClientRect()
+        const box = svg.viewBox.baseVal
+        return innerWidth === width && document.documentElement.scrollWidth <= width + 1
+          && Math.abs(box.width - rack.width) <= 1 && Math.abs(box.height - rack.height) <= 1
+      }, { cable, width: viewport.width })
+      assert(await cable.evaluate(onJacks), 'Rotating moved the selected wire off a jack at ' + viewport.width)
+    }
+    await outcome('passed')
+  }
   for (const theme of THEME_PRESETS) {
     await choose('테마', theme)
     await page.waitForFunction(({ name, picture }) => {
@@ -164,15 +190,7 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
       if (picture) return root.dataset.dashboardLook === name && getComputedStyle(root).getPropertyValue('--look-panorama').includes('data:image/')
       return !root.dataset.dashboardLook && (name === 'system' || root.dataset.themePreset === name)
     }, { name: theme, picture: isPictureTheme(theme) })
-    assert(await cable.evaluate(path => {
-      if (!path.isConnected) return false
-      const plugs = document.querySelectorAll('[data-pb-jack][data-wired="true"]')
-      return plugs.length === 2 && [...plugs].every((jack, i) => {
-        const p = path.getPointAtLength(i * path.getTotalLength()).matrixTransform(path.getScreenCTM())
-        const box = jack.getBoundingClientRect()
-        return p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom
-      })
-    }), 'The selected wire moved off a jack in ' + theme)
+    assert(await cable.evaluate(onJacks), 'The selected wire moved off a jack in ' + theme)
   }
   await cable.dispose()
   await choose('테마', 'machine')

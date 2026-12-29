@@ -183,18 +183,46 @@ interface Event {
   readonly second: number
 }
 
-function lineOf(events: readonly Event[], end: number, pulses?: readonly PulseMark[]): Line {
-  const time = new Int32Array(events.length)
-  const messages = new Uint8Array(MESSAGE * events.length)
-  events.forEach(({ at, port, status, first, second }, index) => {
-    time[index] = at
-    messages.set([port, status, first, second], MESSAGE * index)
-  })
+// SMF messages already follow tick order. Mapping ticks to frames preserves
+// that order, including two different ticks rounded to the same frame.
+function lineOf(clicks: readonly Event[], end: number, pulses?: readonly PulseMark[],
+  score?: { messages: readonly Message[]; map: TempoMap }): Line {
+  const size = clicks.length + (score?.messages.length ?? 0)
+  const time = new Int32Array(size)
+  const messages = new Uint8Array(MESSAGE * size)
+  let index = 0, last = 0
+  function put(frame: number, event: Omit<Message, 'tick'>) {
+    const offset = MESSAGE * index
+    time[index++] = frame
+    last = frame
+    messages[offset] = event.port
+    messages[offset + 1] = event.status
+    messages[offset + 2] = event.first
+    messages[offset + 3] = event.second
+  }
+  let click = 0
+  if (score) {
+    let tick = -1, frame = 0
+    for (const message of score.messages) {
+      if (tick !== message.tick) {
+        tick = message.tick
+        frame = score.map.frameAt(tick)
+        // As in the stable sort, the click comes before all notes at a tie.
+        while (click < clicks.length && clicks[click]!.at <= frame) {
+          const event = clicks[click++]!
+          put(event.at, event)
+        }
+      }
+      put(frame, message)
+    }
+  }
+  for (; click < clicks.length; click++) {
+    const event = clicks[click]!
+    put(event.at, event)
+  }
   // A note can end on the last tick, and that is heard as well.
-  return { time, messages, end: Math.max(end, (events.at(-1)?.at ?? 0) + 1), ...(pulses && { pulses }) }
+  return { time, messages, end: Math.max(end, last + 1), ...(pulses && { pulses }) }
 }
-
-const inOrder = (events: readonly Event[]) => [...events].sort((a, b) => a.at - b.at)
 
 // ---- Clicks ----
 
@@ -230,7 +258,8 @@ type ClickSettings = ReturnType<typeof clickSettings>
 // Both the SMF port event and a Line carry a single byte. After the last
 // port, use a gap in the file instead of wrapping onto somebody's drums.
 function clickPort(messages: readonly Message[]): number {
-  const ports = new Set(messages.map(message => message.port))
+  const ports = new Set<number>()
+  for (const message of messages) ports.add(message.port)
   const last = 0xff
   const next = Math.max(0, ...ports) + 1
   if (next <= last) return next
@@ -321,12 +350,13 @@ export function excerptClocks(song: Song) {
 
 function linesOf(smf: Smf, map: TempoMap, wish: LiveClicks, tick: number, excerpt: boolean,
   settings = clickSettings(smf, wish)) {
-  const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
   const sound = wish.metronome && settings.velocity > 0 ? settings : null
   const pulses: PulseMark[] | undefined = settings.visual ? [] : undefined
   const clicks = sound || pulses ? metronome(smf, map, sound, pulses, excerpt ? tick : undefined) : []
+  // A short beat can release after the next one has already started.
+  clicks.sort((a, b) => a.at - b.at)
   return {
-    line: lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end), pulses),
+    line: lineOf(clicks, map.frameAt(smf.end), pulses, { messages: smf.messages, map }),
     countIn: wish.countIn ? countIn(smf, map, settings, tick, excerpt) : NO_COUNT_IN,
   }
 }
@@ -382,14 +412,14 @@ export function instrumentsOf({ line, repeat, countIn: before }: Song): Instrume
   const asked = new Set<number>()
   for (const { messages } of repeat?.between ? [before, line, repeat.between] : [before, line]) {
     for (let at = 0; at < messages.length; at += MESSAGE) {
-      const [port, status, first, second] = [messages[at]!, messages[at + 1]!, messages[at + 2]!, messages[at + 3]!]
+      const port = messages[at]!, status = messages[at + 1]!, second = messages[at + 3]!
       const channel = port * 256 + (status & 15)
       if (status >> 4 === NOTE_ON >> 4) {
         if (second === 0 || asked.has(channel)) continue
         asked.add(channel)
       } else if (status >> 4 !== NOTE_OFF >> 4) asked.delete(channel)
       else continue
-      uses.hear(port, status, first, second)
+      uses.hear(port, status, messages[at + 2]!, second)
     }
   }
   return uses.list().map(([bank, program]) => ({ bank, program }))

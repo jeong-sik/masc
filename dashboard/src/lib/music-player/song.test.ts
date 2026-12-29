@@ -120,6 +120,31 @@ describe('a song', () => {
     expect(muted.countIn.pulses?.at(-1)?.value).toEqual({ counting: true, beat: 4, beats: 4, bar: 4, bars: 4 })
   })
 
+  it('places the click first at a tie, then preserves MIDI order across tracks and a tempo change', () => {
+    const file = midiFile(480, 1440,
+      [tempo(480, 250_000), said(0, 0xc0, 7), ...note(480, 480, 60)],
+      [said(0, 0xff, 0x21, 1, 4), said(480, 0xc1, 5), ...note(480, 480, 60, 73, 1)])
+    const { song } = songIn(file, { metronome: true })
+    expect(heard(song.line)).toEqual([
+      [0, 5, 0x99, 33, 127], [0, 0, 0xc0, 7, 0], [12_000, 5, 0x89, 33, 0],
+      [24_000, 5, 0x99, 33, 127], [24_000, 0, 0x90, 60, 100],
+      [24_000, 4, 0xc1, 5, 0], [24_000, 4, 0x91, 60, 73], [30_000, 5, 0x89, 33, 0],
+      [36_000, 5, 0x99, 33, 127], [36_000, 0, 0x80, 60, 0],
+      [36_000, 4, 0x81, 60, 0], [42_000, 5, 0x89, 33, 0],
+    ])
+    expect(song.line.end).toBe(48_000)
+  })
+
+  it('retains the last release even when multiple beats share a frame', () => {
+    const file = midiFile(480, 1440, [tempo(0, 5), ...note(1, 1439, 60)])
+    const { song } = songIn(file, { metronome: true })
+    expect(heard(song.line)).toEqual([
+      ...Array(3).fill([0, 1, 0x99, 33, 127]), [0, 0, 0x90, 60, 100],
+      ...Array(3).fill([1, 1, 0x89, 33, 0]), [1, 0, 0x80, 60, 0],
+    ])
+    expect(song.line.end).toBe(2)
+  })
+
   it('counts the loop at its first meter and tempo, independently of the opening seek', () => {
     const file = midiFile(480, 2160, [meter(0, 3, 3), meter(1200, 2, 2), tempo(1200, 1_000_000)])
     const { song } = songIn(file, { repeat: { startTick: 120, endTick: 2160 }, countIn: true,

@@ -72,6 +72,20 @@ describe('plugging cables on the rack', () => {
     await act(async () => { fireEvent.pointerLeave(repeatedReceiver, { pointerType: 'touch' }) })
     expect(document.activeElement).toBe(repeatedReceiver)
     expect(within(guide).getByRole('status').dataset.compat).toBe('no')
+
+    const alternateReceiver = jackEl('group:reviewers.in.dispatch_one')!
+    await act(async () => {
+      fireEvent.pointerMove(alternateReceiver, pointerAt(160, 280))
+      fireEvent.pointerEnter(alternateReceiver, { pointerType: 'mouse' })
+    })
+    expect(within(guide).getByRole('status').dataset.compat).toBe('yes')
+    await act(async () => {
+      fireEvent.pointerLeave(alternateReceiver, { pointerType: 'mouse' })
+      fireEvent.pointerMove(chassisEl(), pointerAt(170, 250))
+    })
+    expect(document.activeElement).toBe(repeatedReceiver)
+    expect(within(guide).getByRole('status').dataset.compat).toBe('no')
+    expect(rack.getByTestId('patchbay-ghost-wire').classList.contains('pb-ghost--bad')).toBe(false)
     expect(cableCount()).toBe(1)
     expect(chassisEl().dataset.patching).toBe('true')
     await click(within(guide).getByRole('button', { name: '케이블 내려놓기' }))

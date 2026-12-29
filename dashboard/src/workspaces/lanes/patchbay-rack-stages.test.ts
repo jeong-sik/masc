@@ -66,15 +66,25 @@ describe('the stages and pictures of a patch', () => {
     // The stored patch came with its layout: the server is not asked again.
     expect(asked).toEqual([])
 
-    // A cable picked on the stages opens the same settings as on the shelf,
-    // and taking it out there sends the edited document to be laid out.
+    // A cable picked on the stages opens the same settings as on the shelf.
+    const rack = within(container)
+    const wire = rack.getByTestId('pb-stage-wire-c1')
+    await act(async () => { fireEvent.click(wire) })
     await act(async () => {
-      fireEvent.click(onRack('pb-stage-wire-c1')!)
+      fireEvent.click(rack.getByRole('button', { name: '선택한 연결 보기' }))
     })
-    expect(onRack('patchbay-cable-strip')).not.toBeNull()
+    const inspector = rack.getByRole('complementary', { name: '선택한 연결' })
+    expect(document.activeElement).toBe(inspector)
+    await act(async () => { fireEvent.keyDown(inspector, { key: 'Escape' }) })
+    expect(rack.queryByRole('complementary', { name: '선택한 연결' })).toBeNull()
+    expect(document.activeElement).toBe(wire)
+
+    // Taking out the wire sends the edited document to be laid out.
+    await act(async () => { fireEvent.keyDown(wire, { key: 'Enter' }) })
     await act(async () => {
       fireEvent.click(onRack('pb-cable-unplug')!)
     })
+    expect(document.activeElement).toBe(rack.getByRole('heading', { name: '배선 랙' }))
     await waitFor(() => {
       expect(asked).toHaveLength(1)
     })

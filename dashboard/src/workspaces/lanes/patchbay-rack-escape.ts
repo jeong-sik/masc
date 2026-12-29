@@ -13,6 +13,7 @@ export interface RackEscapeInput {
   readonly presetSheet: PresetSheetState
   readonly keeperCard: { readonly id: string; readonly open: boolean; readonly close: () => void }
   readonly focus: CableFocus
+  readonly dismissCableSettings: () => void
   readonly desk: RackDraft
   readonly forms: RackForms
   readonly walkFormOpen: boolean
@@ -29,7 +30,8 @@ export function useRackEscape(input: RackEscapeInput): void {
   const { yields, practising, walkFormOpen, leaveSandbox, fullscreen, closeFullscreen } = input
   const { opened: sheetOpened, close: closeSheet } = input.presetSheet
   const { id: keeperCardId, open: keeperCardOpen, close: closeKeeperCard } = input.keeperCard
-  const { armedOutJack, dropCable, selectedCableId, pinnedFlowId, selectCable } = input.focus
+  const { armedOutJack, dropCable, selectedCableId, pinnedFlowId } = input.focus
+  const { dismissCableSettings } = input
   const { confirmsDelete, dropDelete } = input.desk
   const { setNewPatch, closeRename, closeNewGroup, closeWalk } = input.forms
   const renaming = input.forms.rename !== null
@@ -53,7 +55,7 @@ export function useRackEscape(input: RackEscapeInput): void {
       } else if (armedOutJack !== null) dropCable()
       else if (confirmsDelete) dropDelete()
       else if (keeperCardOpen) closeKeeperCard()
-      else if (selectedCableId !== null || pinnedFlowId !== null) selectCable(null)
+      else if (selectedCableId !== null || pinnedFlowId !== null) dismissCableSettings()
       else if (renaming) closeRename()
       else if (namingPatch) setNewPatch(null)
       else if (namingGroup) closeNewGroup()
@@ -77,7 +79,7 @@ export function useRackEscape(input: RackEscapeInput): void {
     dropDelete,
     selectedCableId,
     pinnedFlowId,
-    selectCable,
+    dismissCableSettings,
     renaming,
     closeRename,
     namingPatch,

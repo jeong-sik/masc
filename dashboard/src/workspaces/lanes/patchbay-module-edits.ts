@@ -52,9 +52,16 @@ export function moduleEdits(input: {
     const picked = cables.find((c) => c.id === selectedCableId)
     if (picked !== undefined && cableTouches(picked, addresses)) selectCable(null)
     const source = focus.armedOutJack === null ? null : splitOutJack(focus.armedOutJack)
-    const target = focus.hoveredInJack === null ? null : splitInJack(focus.hoveredInJack)
-    if (source !== null && addresses.has(source.module)) focus.dropCable()
-    else if (target !== null && addresses.has(target.module)) focus.setHoveredInJack(null)
+    if (source !== null && addresses.has(source.module)) {
+      focus.dropCable()
+      return
+    }
+    for (const input of ['pointer', 'focus'] as const) {
+      const jack = focus.receivingJacks[input]
+      if (jack === null) continue
+      const target = splitInJack(jack)
+      if (target !== null && addresses.has(target.module)) focus.leaveInJack(input, jack)
+    }
   }
 
   return {

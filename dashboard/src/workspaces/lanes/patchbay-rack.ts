@@ -245,6 +245,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [showAllFlows, setShowAllFlows] = useState(false)
   const [guideAt, setGuideAt] = useState<string | null>(null)
   const [traceAt, setTraceAt] = useState<string | null>(null)
+  const rackPanelRef = useRef<HTMLDivElement>(null)
   const rackTitleRef = useRef<HTMLHeadingElement>(null)
   const tracePickerRef = useRef<HTMLSelectElement>(null)
   const focusTracePicker = useRef(false)
@@ -305,6 +306,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const onPickCable = useCallback((id: string) => cablePickPolicy.current(id), [])
   const focus = useCableFocus([epoch, draftId, presetId, walkthroughId, rackView].join('|'), onPickCable)
   const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
+  const closeCableSettings = useCallback((returnFocus: boolean) => {
+    if (returnFocus) {
+      const wire = rackPanelRef.current?.querySelector<SVGElement>('[data-pb-wire][aria-pressed="true"]')
+      wire?.focus()
+      if (wire == null || wire.ownerDocument.activeElement !== wire) rackTitleRef.current?.focus()
+    }
+    selectCable(null)
+  }, [selectCable])
+  const dismissCableSettings = useCallback(() => {
+    const inspector = cableInspectorRef.current
+    closeCableSettings(inspector !== null && inspector.contains(inspector.ownerDocument.activeElement))
+  }, [closeCableSettings])
   // A cable in hand hides the module card: it would sit over the jacks being aimed at.
   const moduleSummary = useModuleSummary(armedOutJack !== null)
   useEffect(() => {
@@ -369,6 +382,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     presetSheet,
     keeperCard: { id: keeperCard.cardId, open: keeperCard.openKey !== null, close: keeperCard.close },
     focus,
+    dismissCableSettings,
     desk,
     forms,
     walkFormOpen,
@@ -762,8 +776,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       else connection.begin(jack)
     },
     onPulse: previewJack,
-    onEnterIn: (jack) => { if (armedOutJack !== null) focus.setHoveredInJack(jack) },
-    onLeaveIn: (jack) => { if (focus.hoveredInJack === jack) focus.setHoveredInJack(null) },
+    onEnterIn: focus.enterInJack,
+    onLeaveIn: focus.leaveInJack,
     onClickIn: (jack) => { if (armedOutJack !== null) connection.connect(armedOutJack, jack) },
   }
   const keeperCards: KeeperCards = {
@@ -953,7 +967,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [tracing, traceChoices])
   const toggleRackCable = (id: string) => {
     menu.close()
-    focus.disarm()
+    dropCable()
     inspectorFocus.current = null
     focus.toggleCable(id)
   }
@@ -1160,7 +1174,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return html`
         <${ArmedBar}
           from=${shortJackLabel(armedOutJack, groupNameById, utilById)}
-          to=${focus.hoveredInJack === null ? null : shortJackLabel(focus.hoveredInJack, groupNameById, utilById)}
+          to=${guideTarget === null ? null : shortJackLabel(guideTarget.jack, groupNameById, utilById)}
           onPreview=${() => previewJack(armedOutJack)}
           onDrop=${dropCable}
         />
@@ -1196,8 +1210,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
           walkthroughTarget=${pointedTestId}
           onChange=${modules.changePickedCable}
           onPreview=${() => requestPreview({ kind: 'cable', cableId: selectedCable.id })}
-          onUnplug=${modules.unplugPickedCable}
-          onClose=${() => selectCable(null)}
+          onUnplug=${() => {
+            rackTitleRef.current?.focus()
+            modules.unplugPickedCable()
+          }}
+          onClose=${() => closeCableSettings(true)}
         />
       `
     }
@@ -1330,7 +1347,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       <div className="pb-deck">
         <div className="pb-deck-layout" data-inspector=${inspecting ? 'true' : undefined}>
-          <div className="pb-deck-rack">
+          <div className="pb-deck-rack" ref=${rackPanelRef}>
             <header className="pb-deck-head">
               <div className="pb-deck-legend">
                 <h2 ref=${rackTitleRef} tabIndex=${-1}>배선 랙</h2>

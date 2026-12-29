@@ -3,11 +3,16 @@
 import { useCallback, useLayoutEffect, useState } from 'react'
 import type { Point2D } from './patchbay-cables-svg'
 
+export type ReceivingJackInput = 'pointer' | 'focus'
+
+type ReceivingJacks = Readonly<Record<ReceivingJackInput, string | null>>
+const NO_RECEIVING_JACKS: ReceivingJacks = { pointer: null, focus: null }
+
 export interface CableFocus {
   /** The 내보냄 jack whose cable is in hand, or null. */
   readonly armedOutJack: string | null
-  /** The 받음 jack under the pointer while a cable is in hand. */
-  readonly hoveredInJack: string | null
+  /** The 받음 jacks pointed at and focused while a cable is in hand. */
+  readonly receivingJacks: ReceivingJacks
   readonly pointer: Point2D | null
   readonly selectedCableId: string | null
   readonly hoveredCableId: string | null
@@ -17,9 +22,8 @@ export interface CableFocus {
   readonly takeCable: (outJack: string) => void
   /** Puts the cable in hand down and forgets where it was held. */
   readonly dropCable: () => void
-  /** Puts the cable in hand down because another one was picked. */
-  readonly disarm: () => void
-  readonly setHoveredInJack: (inJack: string | null) => void
+  readonly enterInJack: (input: ReceivingJackInput, jack: string) => void
+  readonly leaveInJack: (input: ReceivingJackInput, jack: string) => void
   readonly setPointer: (at: Point2D) => void
   /** Picks one cable, with no flow pinned. Null puts the picked cable and the pinned flow down. */
   readonly selectCable: (cableId: string | null) => void
@@ -40,17 +44,20 @@ export interface CableFocus {
 export function useCableFocus(scene: string, onPick: (cableId: string) => void): CableFocus {
   const [armedOutJack, setArmedOutJack] = useState<string | null>(null)
   const [pointer, setPointer] = useState<Point2D | null>(null)
-  const [hoveredInJack, setHoveredInJack] = useState<string | null>(null)
+  const [receivingJacks, setReceivingJacks] = useState<ReceivingJacks>(NO_RECEIVING_JACKS)
   const [picked, setPicked] = useState<{ readonly cableId: string | null; readonly flowId: string | null }>({
     cableId: null, flowId: null,
   })
   const [hoveredCableId, setHoveredCableId] = useState<string | null>(null)
-  useLayoutEffect(() => { setHoveredCableId(null) }, [scene])
+  useLayoutEffect(() => {
+    setHoveredCableId(null)
+    setReceivingJacks(NO_RECEIVING_JACKS)
+  }, [scene])
   const [hoveredFlowId, setHoveredFlowId] = useState<string | null>(null)
 
   const dropCable = useCallback(() => {
     setArmedOutJack(null)
-    setHoveredInJack(null)
+    setReceivingJacks(NO_RECEIVING_JACKS)
     setPointer(null)
   }, [])
   const selectCable = useCallback((cableId: string | null) => {
@@ -64,7 +71,7 @@ export function useCableFocus(scene: string, onPick: (cableId: string) => void):
 
   return {
     armedOutJack,
-    hoveredInJack,
+    receivingJacks,
     pointer,
     selectedCableId: picked.cableId,
     hoveredCableId,
@@ -72,11 +79,18 @@ export function useCableFocus(scene: string, onPick: (cableId: string) => void):
     pinnedFlowId: picked.flowId,
     takeCable: (outJack) => {
       setArmedOutJack(outJack)
-      setHoveredInJack(null)
+      setReceivingJacks(NO_RECEIVING_JACKS)
+      setPointer(null)
     },
     dropCable,
-    disarm: () => setArmedOutJack(null),
-    setHoveredInJack,
+    enterInJack: (input, jack) => {
+      if (armedOutJack !== null) {
+        setReceivingJacks(current => current[input] === jack ? current : { ...current, [input]: jack })
+      }
+    },
+    leaveInJack: (input, jack) => {
+      setReceivingJacks(current => current[input] === jack ? { ...current, [input]: null } : current)
+    },
     setPointer,
     selectCable,
     deselectCable: () => setPicked((prev) => ({ ...prev, cableId: null })),
@@ -89,7 +103,7 @@ export function useCableFocus(scene: string, onPick: (cableId: string) => void):
     leaveFlow: (flowId) => setHoveredFlowId((current) => (current === flowId ? null : current)),
     pinFlow: (flowId, cableId) => {
       onPick(cableId)
-      setArmedOutJack(null)
+      dropCable()
       // The cable strip replaces the chip row under the pointer, so its
       // mouseleave never comes; a kept hover would hold the highlight after Esc.
       setHoveredFlowId(null)

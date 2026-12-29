@@ -57,7 +57,7 @@ export function useCableConnection(input: CableConnectionInput) {
     producedByJack, blockedReason, groupNameById, utilById, chassisEl,
   } = input
   const { draft } = desk
-  const { armedOutJack, hoveredInJack, pointer, dropCable } = focus
+  const { armedOutJack, receivingJacks, pointer, dropCable } = focus
   const blockedToastRef = useRef<number | null>(null)
 
   /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.
@@ -89,9 +89,10 @@ export function useCableConnection(input: CableConnectionInput) {
     }),
     [utilities, cables, isAdmin, owned, peerEnabledPatches],
   )
-  const target = useMemo(() => armedOutJack === null || hoveredInJack === null
-    ? null : { jack: hoveredInJack, compatibility: check(armedOutJack, hoveredInJack) },
-  [armedOutJack, hoveredInJack, check])
+  const receiver = receivingJacks.pointer ?? receivingJacks.focus
+  const target = useMemo(() => armedOutJack === null || receiver === null
+    ? null : { jack: receiver, compatibility: check(armedOutJack, receiver) },
+  [armedOutJack, receiver, check])
 
   /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
    *  False when the pair is refused; the reason is then shown. */
@@ -142,13 +143,16 @@ export function useCableConnection(input: CableConnectionInput) {
   /** The cable in hand, drawn from its jack to the pointer. */
   const ghostWire = useMemo<GhostWireState | null>(() => {
     if (armedOutJack === null) return null
+    // The guide can return to the focused jack after the pointer leaves.
+    // Once the cord follows the pointer, only a jack under it can catch it.
+    const ghostTarget = pointer === null || receivingJacks.pointer !== null ? target : null
     return {
       fromJack: armedOutJack,
       pointer,
-      snappedInJack: target?.compatibility.ok ? target.jack : null,
-      compatible: target?.compatibility.ok ?? true,
+      snappedInJack: ghostTarget?.compatibility.ok ? ghostTarget.jack : null,
+      compatible: ghostTarget?.compatibility.ok ?? true,
     }
-  }, [armedOutJack, pointer, target])
+  }, [armedOutJack, pointer, receivingJacks.pointer, target])
 
   return { begin, check, connect, trackPointer, drag, ghostWire, target }
 }

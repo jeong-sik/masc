@@ -139,10 +139,14 @@ let record_of_json json =
     | Some `Null -> Ok None | Some (`String id) when String.trim id <> "" -> Ok (Some id)
     | None | Some _ -> Error "Invalid criterion review predecessor" in
   let* phase = field "phase" fields |> decode phase_of_json in
-  let* audit_pending = match List.assoc_opt "audit_pending" fields, phase with
-    | None, _ -> Ok false
-    | Some (`Bool true), (Reviewed _ | Deferred _ | Superseded _) -> Ok true
-    | Some _, _ -> Error "Invalid pending Goal review event" in
+  let* audit_pending = match List.assoc_opt "audit_pending" fields with
+    | None -> Ok false
+    | Some (`Bool true) ->
+      (match phase with
+       | Reviewed _ | Deferred _ | Superseded _ -> Ok true
+       | Pending _ | Dispatching _ | Judged _ | Execution_unknown _ ->
+         Error "Pending Goal review event requires a settled judgment")
+    | Some _ -> Error "Invalid pending Goal review event" in
   if String.trim request_id = "" || String.trim requested_by = "" || String.trim requested_at = ""
   then Error "Criterion review identity is blank"
   else Ok {goal_id; request_id; criterion; requested_by; requested_at; supersedes; phase; audit_pending}

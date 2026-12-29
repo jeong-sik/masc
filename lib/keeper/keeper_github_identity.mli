@@ -369,4 +369,24 @@ val run_cli_status : observe:(unit -> (observation, string) result) -> int
     Remote_ssh Keeper answers from its endpoint. Answers 0 only when it
     could be read. *)
 
-val run_cli_logout : config:Workspace.config -> keeper_name:string -> hostname:string -> int
+val logout_version_argv : string list
+val logout_argv :
+  hostname:string -> user:string option -> version:string -> (string list, string) result
+(** Remove only the saved login, without revoking a token at GitHub or
+    asking Git's credential helpers to erase another user's login. [version]
+    is the successful local [gh --version] output of the target machine.
+    Only known local-only versions may omit [--no-revoke]. *)
+
+val verify_logout :
+  no_saved_login:(unit -> bool) ->
+  (observation, string) result ->
+  (observation, string) result
+(** After a successful logout command, a failed probe can stand for an
+    absent login only if the same machine confirms the saved login is
+    gone. A projected credential still has to answer for itself. *)
+
+val local_logout :
+  config:Workspace.config -> keeper_name:string -> hostname:string ->
+  user:string option -> (observation, string) result
+(** Remove a login from an existing host directory and report the identities
+    that remain. The CLI resolves the Keeper's machine before calling this. *)

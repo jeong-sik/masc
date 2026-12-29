@@ -97,7 +97,7 @@ let stub_main () =
   | Error error ->
     write_all Unix.stderr ("ssh stub: " ^ error);
     exit 1
-  | Ok (request, _stdin) ->
+  | Ok (request, input) ->
     let record tag = save (frame_path ~dir tag) frame in
     (match request.argv with
      | argv
@@ -128,10 +128,39 @@ let stub_main () =
            wait ())
        in
        wait ()
+     | [ "gh"; "--version" ] ->
+       record "version";
+       if Sys.file_exists (Filename.concat dir "unsupported")
+       then write_all Unix.stdout "unrecognized build\n"
+       else if Sys.file_exists (Filename.concat dir "legacy")
+       then write_all Unix.stdout "gh version 2.105.0 (fixture)\n"
+       else write_all Unix.stdout "gh version 2.106.0 (fixture)\n";
+       write_all Unix.stderr (trailer 0)
+     | [ "env"; "GIT_CONFIG_COUNT=1"; "GIT_CONFIG_KEY_0=credential.helper"; "GIT_CONFIG_VALUE_0="
+       ; "gh"; "auth"; "logout"; "--hostname"; host; "--user"; "former" ]
+       when String.equal host hostname && Sys.file_exists (Filename.concat dir "legacy") ->
+       record "remove-former";
+       write_all Unix.stderr (trailer 0)
+     | [ "env"; "GIT_CONFIG_COUNT=1"; "GIT_CONFIG_KEY_0=credential.helper"; "GIT_CONFIG_VALUE_0="
+       ; "gh"; "auth"; "logout"; "--no-revoke"; "--hostname"; host ] when String.equal host hostname ->
+       record "logout";
+       if Sys.file_exists (Filename.concat dir "reject-logout")
+       then write_all Unix.stderr ("unknown flag" ^ trailer 1)
+       else (
+         save (Filename.concat dir "removed") "yes";
+         write_all Unix.stderr (trailer 0))
+     | [ "cmp"; "-s"; path; "-" ] when String.equal path (expected_gh_dir ^ "/hosts.yml") ->
+       record "empty-check";
+       let removed = Sys.file_exists (Filename.concat dir "removed") in
+       write_all Unix.stderr (trailer (if removed && String.equal input "{}\n" then 0 else 1))
      | argv
        when List.equal String.equal argv (Keeper_github_identity.auth_probe_argv ~hostname)
        ->
        record "probe";
+       if Sys.file_exists (Filename.concat dir "removed")
+       then (write_all Unix.stderr ("no saved login" ^ trailer 4); exit 0);
+       if Sys.file_exists (Filename.concat dir "probe-error")
+       then (write_all Unix.stderr ("GitHub unavailable" ^ trailer 1); exit 0);
        if Sys.file_exists (Filename.concat dir "fail-transport")
        then (
          (* The host goes away: no trailer, and exit 255, as ssh's own. *)
@@ -610,6 +639,69 @@ let test_remote_observe_reads_the_endpoint_and_writes_nothing () =
     (Sys.file_exists (Keeper_github_identity.config_dir ~config ~keeper_name))
 ;;
 
+let test_logout_stays_on_endpoint () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let dir = temp_dir () in
+  write_runtime_toml ~base_path;
+  write_keeper_toml ~base_path;
+  with_stub_ssh ~dir @@ fun () ->
+  let config = workspace ~base_path in
+  let meta = meta ~sandbox:Keeper_types_profile_sandbox.Remote_ssh in
+  let logout ?user () = Keeper_github_login_lane.logout ~config ~meta ~hostname ~user in
+  let unsupported = Filename.concat dir "unsupported" in
+  save unsupported "yes";
+  check bool "unknown version fails closed" true (Result.is_error (logout ()));
+  check bool "unknown version did not try logout" false (Sys.file_exists (frame_path ~dir "logout"));
+  Sys.remove unsupported;
+  let refused = Filename.concat dir "reject-logout" in
+  save refused "yes";
+  check bool "logout itself failed" true (Result.is_error (logout ()));
+  check bool "no second command without the flag" false
+    (Sys.file_exists (frame_path ~dir "unexpected"));
+  check bool "no success probe after a refusal" false
+    (Sys.file_exists (frame_path ~dir "probe"));
+  Sys.remove refused;
+  let legacy = Filename.concat dir "legacy" in
+  save legacy "yes";
+  let offline = Filename.concat dir "fail-transport" in
+  save offline "yes";
+  (match logout ~user:"former" () with
+   | Ok _ -> fail "lost observation reported a checked status"
+   | Error _ ->
+     check bool "the removal completed before the status read failed" true
+       (Sys.file_exists (frame_path ~dir "remove-former")));
+  Sys.remove offline;
+  let api_down = Filename.concat dir "probe-error" in
+  save api_down "yes";
+  check int "a completed SSH request with a failed API probe needs operator attention" 1
+    (Keeper_github_identity.run_cli_status ~observe:(fun () -> logout ~user:"former" ()));
+  let empty_check = frame_path ~dir "empty-check" in
+  check bool "checked whether any login remained on the endpoint" true (Sys.file_exists empty_check);
+  Sys.remove api_down;
+  Sys.remove empty_check;
+  Sys.remove (frame_path ~dir "remove-former");
+  (match logout ~user:"former" () with
+   | Error detail -> fail detail
+   | Ok observed ->
+     check (option string) "the other account stays signed in" (Some probe_login) observed.stored.login);
+  check bool "legacy CLI removed just the selected user" true
+    (Sys.file_exists (frame_path ~dir "remove-former"));
+  Sys.remove legacy;
+  (match logout () with
+   | Error detail -> fail detail
+   | Ok observed ->
+     check string "same endpoint directory" expected_gh_dir observed.config_dir;
+     check bool "the next probe observes the removal" false observed.stored.authenticated);
+  check bool "endpoint received the logout" true (Sys.file_exists (frame_path ~dir "logout"));
+  check bool "the last login left a confirmed empty mapping" true (Sys.file_exists empty_check);
+  check bool "no host fallback" false
+    (Sys.file_exists (Keeper_github_identity.config_dir ~config ~keeper_name));
+  List.iter (fun tag ->
+    check bool ("no bootstrap " ^ tag) false (Sys.file_exists (frame_path ~dir tag)))
+    [ "mkdir"; "mkdir-root"; "login" ]
+;;
+
 (* A probe that never reached the endpoint is not a logged-out endpoint. Read
    as an exit status it became "unauthenticated", and the tab told an operator
    with a working login to log in again. *)
@@ -775,6 +867,8 @@ let () =
               "remote observe reads the endpoint and writes nothing"
               `Quick
               test_remote_observe_reads_the_endpoint_and_writes_nothing
+          ; test_case "logout uses only the endpoint and never revokes" `Quick
+              test_logout_stays_on_endpoint
           ; test_case
               "remote observe names an unreachable endpoint"
               `Quick

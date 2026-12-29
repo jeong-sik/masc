@@ -167,6 +167,10 @@ val gh_config_dir : t -> string
     [<keeper_control_root>/.config/gh] for OpenSSH, the mounted snapshot path
     for a guest. *)
 
+val empty_logout_mapping : t -> bool
+(** True only when the endpoint confirms the whole GitHub hosts file is
+    the empty mapping left by [gh auth logout]. No file bytes leave it. *)
+
 val transport : t -> transport
 
 (** Guest-local execution through this Keeper microVM runner is unavailable
@@ -302,7 +306,9 @@ val check_preflight :
 
 val check_admission_preflight : t -> (unit, string) result
 (** Refresh the write preflight and verify the endpoint's provisioned GitHub
-    login, if any. The login verdict is uncached and applies only to admission. *)
+    login, if any. An endpoint with gh's empty post-logout mapping has no
+    login to verify. An inconclusive probe cannot supply that evidence.
+    The login verdict is uncached and applies only to admission. *)
 
 val check_endpoint_preflight : t -> (unit, string) result
 (** Uncached endpoint-root half of the OpenSSH preflight. GitHub login uses

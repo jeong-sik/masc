@@ -89,6 +89,17 @@ if [ -n "${KEEP_SECRET-}" ]; then
   exit 42
 fi
 case "${1-}:${2-}" in
+  --version:) echo "gh version 2.106.0 (2026-11-25)" ;;
+  auth:logout)
+    [ "$3" = "--no-revoke" ] && [ "$4" = "--hostname" ] && [ "$5" = "github.com" ] || exit 63
+    [ "$GIT_CONFIG_KEY_0" = credential.helper ] && [ "$GIT_CONFIG_VALUE_0" = "" ] || exit 62
+    if [ "${6-}" = "--user" ] && [ "${7-}" = "former" ]; then
+      printf '%s\n' "removed" > "$GH_CONFIG_DIR/former-removed"
+      exit 0
+    fi
+    printf '{}\n' > "$GH_CONFIG_DIR/hosts.yml"
+    rm "$GH_CONFIG_DIR/stored-login"
+    ;;
   auth:login)
     if [ -n "${GH_TOKEN-}${GITHUB_TOKEN-}${GH_ENTERPRISE_TOKEN-}${GITHUB_ENTERPRISE_TOKEN-}" ]; then
       echo "token leaked into login" >&2
@@ -104,6 +115,10 @@ case "${1-}:${2-}" in
     printf '%s\n' "github.com:" "  user: stored-user" "  oauth_token: fixture-token" > "$GH_CONFIG_DIR/hosts.yml"
     ;;
   api:--hostname)
+    if [ -f "$GH_CONFIG_DIR/probe-error" ]; then
+      echo "GitHub unavailable" >&2
+      exit 1
+    fi
     # [--include] puts the status line and headers first, as real gh does.
     # The projected token answers like a fine-grained PAT: no scopes header.
     if [ -n "${GH_TOKEN-}" ]; then
@@ -210,6 +225,41 @@ let test_fake_gh_set_token () =
               (Some "stored-user") observation.stored.login);
          Alcotest.(check int) "run_cli_set_token exits 0" 0
            (Github.run_cli_set_token ~lane ~token:"github_pat_second_secret"))
+;;
+
+let test_local_logout_preserves_other_logins () =
+  with_temp_base @@ fun base_path config ->
+  let fake_bin = Filename.concat base_path "fake-bin" in
+  let fake_gh = Filename.concat fake_bin "gh" in
+  write_file fake_gh fake_gh_script;
+  Unix.chmod fake_gh 0o700;
+  let previous_path = Sys.getenv "PATH" in
+  Unix.putenv "PATH" (fake_bin ^ ":" ^ previous_path);
+  Fun.protect ~finally:(fun () -> Unix.putenv "PATH" previous_path) (fun () ->
+    let hostname = "github.com" in
+    let first = "first-user" and other = "other-user" in
+    let require = function Ok v -> v | Error detail -> Alcotest.fail detail in
+    List.iter (fun keeper_name ->
+      let lane = require (Github.local_lane ~config ~keeper_name ~hostname) in
+      let status, _, _ = lane.run_login ~scopes:[] ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore in
+      Alcotest.check process_status_testable "fixture signed in" (Unix.WEXITED 0) status;
+      require (lane.secure_after_login ())) [first; other];
+    let dir = Github.config_dir ~config ~keeper_name:first in
+    let outage = Filename.concat dir "probe-error" in
+    write_file outage "offline";
+    Alcotest.(check int) "an unverified remaining login fails the CLI" 1
+      (Github.run_cli_status ~observe:(fun () ->
+         Github.local_logout ~config ~keeper_name:first ~hostname ~user:(Some "former")));
+    Alcotest.(check bool) "the removal itself succeeded" true
+      (Sys.file_exists (Filename.concat dir "former-removed"));
+    Sys.remove outage;
+    let remaining = require (Github.observe ~config ~keeper_name:first ~hostname) in
+    Alcotest.(check bool) "the next status reads the remaining login" true
+      remaining.stored.authenticated;
+    let observed = require (Github.local_logout ~config ~keeper_name:first ~hostname ~user:None) in
+    Alcotest.(check bool) "selected login is gone" false observed.stored.authenticated;
+    let unchanged = require (Github.observe ~config ~keeper_name:other ~hostname) in
+    Alcotest.(check bool) "other Keeper stays signed in" true unchanged.stored.authenticated)
 ;;
 
 let test_config_dir_does_not_chmod_ancestor () =
@@ -1475,6 +1525,8 @@ let () =
             test_fake_gh_set_token
         ; Alcotest.test_case "login requires both accounts" `Quick
             test_login_must_verify_both_accounts
+        ; Alcotest.test_case
+            "logout changes only the Keeper's directory" `Quick test_local_logout_preserves_other_logins
         ; Alcotest.test_case
             "config directory keeps ancestor mode"
             `Quick

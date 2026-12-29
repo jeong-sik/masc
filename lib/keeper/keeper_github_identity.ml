@@ -1032,7 +1032,40 @@ let login_with_token_argv ~hostname =
   ]
 ;;
 
-let logout_argv ~hostname = [ "gh"; "auth"; "logout"; "--hostname"; hostname ]
+(* gh can revoke OAuth tokens and clear HTTPS credentials from configured
+   Git helpers during logout. This action owns just the Keeper's gh login.
+   An empty helper resets Git's inherited helper list on this invocation. *)
+let logout_version_argv = [ "gh"; "--version" ]
+
+let logout_argv ~hostname ~user ~version =
+  (* GitHub CLI 2.106.0 introduced revocation and --no-revoke together.
+     Only a stable 2.x version before that boundary can safely omit it.
+     Never retry a failed logout with weaker arguments. *)
+  let digit_part s = s <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) s in
+  let malformed = Error "Cannot establish local-only logout support from gh --version" in
+  let* flags =
+    let line = match String.split_on_char '\n' version with line :: _ -> line | [] -> "" in
+    match String.split_on_char ' ' (String.trim line) with
+    | "gh" :: "version" :: release :: _ ->
+      (match String.split_on_char '.' release with
+       | [major; minor; patch] when List.for_all digit_part [major; minor; patch] ->
+         (match int_of_string_opt major, int_of_string_opt minor with
+          | Some 2, Some n when n < 106 -> Ok []
+          | Some n, Some _ when n >= 2 -> Ok ["--no-revoke"]
+          | _ -> malformed)
+       | _ -> malformed)
+    | _ -> malformed
+  in
+  let* selected =
+    match user with
+    | None -> Ok []
+    | Some login when String.trim login <> "" -> Ok ["--user"; String.trim login]
+    | Some _ -> Error "GitHub logout user must not be empty"
+  in
+  Ok ([ "env"; "GIT_CONFIG_COUNT=1"; "GIT_CONFIG_KEY_0=credential.helper"
+      ; "GIT_CONFIG_VALUE_0="; "gh"; "auth"; "logout" ]
+      @ flags @ ["--hostname"; hostname] @ selected)
+;;
 
 (* Only the GitHub token names: the observer reads nothing else from the
    Keeper's secrets, and the scrubbed host environment never holds them.
@@ -1517,10 +1550,6 @@ let print_observation_result = function
     true
 ;;
 
-let print_observation ~config ~keeper_name ~hostname =
-  print_observation_result (observe ~config ~keeper_name ~hostname)
-;;
-
 let run_inherited ~timeout_sec ~env = function
   | [] -> Unix.WEXITED 127
   | command :: _ as argv ->
@@ -1647,20 +1676,44 @@ let run_cli_status ~observe =
   if print_observation_result (observe ()) then 0 else 1
 ;;
 
-let run_cli_logout ~config ~keeper_name ~hostname =
-  match login_env ~config ~keeper_name with
-  | Error message ->
-    prerr_endline message;
-    1
-  | Ok env ->
-    let status = run_inherited ~timeout_sec:600.0 ~env (logout_argv ~hostname) in
-    let logged_out =
-      match status with
-      | Unix.WEXITED 0 -> true
-      | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-        prerr_endline ("gh auth logout failed: " ^ Process_exit_text.short status);
-        false
+(* A status command that ran and failed is an observation too. Its failure
+   alone cannot tell an empty configuration from an unreachable GitHub. *)
+let verify_logout ~no_saved_login = function
+  | Ok ({ stored; effective; projected_token_env_names; _ } as observed)
+    when stored.authenticated && effective.authenticated
+         || (not stored.authenticated
+             && (effective.authenticated || List.is_empty projected_token_env_names)
+             && no_saved_login ()) ->
+    Ok observed
+  | Ok _ | Error _ ->
+    Error
+      "Login removed. Could not verify the remaining GitHub identities. Check keeper-github status."
+;;
+
+let local_logout ~config ~keeper_name ~hostname ~user =
+  let* existing = existing_config_dir ~config ~keeper_name in
+  match existing with
+  | None -> Error "Keeper GitHub CLI login is not configured on this host"
+  | Some config_dir ->
+    let env = overlay_config_env ~config_dir (minimal_host_process_env ()) in
+    let* version =
+      match run_capture ~env logout_version_argv with
+      | Unix.WEXITED 0, version, _ -> Ok version
+      | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _ ->
+        Error "gh --version failed. No login was removed."
     in
-    let observed = print_observation ~config ~keeper_name ~hostname in
-    if logged_out && observed then 0 else 1
+    let* argv = logout_argv ~hostname ~user ~version in
+    match run_inherited ~timeout_sec:login_timeout_sec ~env argv with
+    | Unix.WEXITED 0 ->
+      let no_saved_login () =
+        match existing_logins ~config ~keeper_name with
+        | Ok None -> true
+        | Ok (Some (_, logins)) ->
+          not (List.exists (fun { host; _ } -> String.equal host hostname) logins)
+        | Error _ -> false
+      in
+      observe ~config ~keeper_name ~hostname
+      |> verify_logout ~no_saved_login
+    | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status ->
+      Error ("gh auth logout failed: " ^ Process_exit_text.short status)
 ;;

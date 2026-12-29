@@ -31,6 +31,19 @@ val observe
     reading. [meta] comes from {!Keeper_meta_store.read_effective_meta}, for the
     reason {!for_keeper} gives. *)
 
+val logout
+  :  config:Workspace.config
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> hostname:string
+  -> user:string option
+  -> (Keeper_github_identity.observation, string) result
+(** Remove a saved login on the same machine as {!observe}, then observe that
+    same location. No bootstrap, host fallback or token revocation. [user]
+    selects one account when the Keeper has several saved on this host.
+    An unknown version refuses the operation before any change. If the login
+    was removed but the remaining state cannot be confirmed, the error calls
+    for a status check. *)
+
 type account = { host : string; login : string }
 (** Public account identity observed by the caller. The host is compared
     with the declared provider. It never chooses a destination. *)

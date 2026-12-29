@@ -217,25 +217,40 @@ let for_keeper ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
   | Keeper_types_profile_sandbox.Remote_ssh -> remote_lane ~config ~keeper_name ~hostname
 ;;
 
-let observe ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
+let inspect_or_logout ~action ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
   let keeper_name = meta.Keeper_meta_contract.name in
+  let hostname = String.trim hostname in
+  if String.equal hostname ""
+  then Error "GitHub hostname must not be empty"
+  else
   match
     (meta.Keeper_meta_contract.sandbox_profile
       : Keeper_types_profile_sandbox.sandbox_profile)
   with
   | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm ->
-    Keeper_github_identity.observe ~config ~keeper_name ~hostname
+    (match action with
+     | `Observe -> Keeper_github_identity.observe ~config ~keeper_name ~hostname
+     | `Logout user -> Keeper_github_identity.local_logout ~config ~keeper_name ~hostname ~user)
   | Keeper_types_profile_sandbox.Remote_ssh ->
-    let hostname = String.trim hostname in
-    if String.equal hostname ""
-    then Error "GitHub hostname must not be empty"
-    else
-      let* endpoint = resolve ~config ~keeper_name in
-      remote_observation
-        ~base_path:config.Workspace.base_path
-        ~keeper_name
-        ~hostname
-        endpoint
+    let* endpoint = resolve ~config ~keeper_name in
+    let base_path = config.Workspace.base_path in
+    let inspect () = remote_observation ~base_path ~keeper_name ~hostname endpoint in
+    match action with
+    | `Observe -> inspect ()
+    | `Logout user ->
+      let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+      let* version = step ~redaction endpoint ~argv:Keeper_github_identity.logout_version_argv in
+      let* argv = Keeper_github_identity.logout_argv ~hostname ~user ~version in
+      let* (_ : string) = step ~redaction endpoint ~argv in
+      Keeper_sandbox_remote.invalidate_preflight endpoint;
+      inspect ()
+      |> Keeper_github_identity.verify_logout
+           ~no_saved_login:(fun () -> Keeper_sandbox_remote.empty_logout_mapping endpoint)
+;;
+
+let observe = inspect_or_logout ~action:`Observe
+let logout ~config ~meta ~hostname ~user =
+  inspect_or_logout ~action:(`Logout user) ~config ~meta ~hostname
 ;;
 
 type account = { host : string; login : string }

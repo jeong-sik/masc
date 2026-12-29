@@ -33,7 +33,7 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   Fs_compat.save_file host_path "changed bytes";
   let render ~search ~reader ~now =
     Masc.Keeper_memory_os_recall.render_if_enabled
-      ~memory_search_available:search ~artifact_reader_available:reader
+      ~memory_search_route:(if search then Direct else Unavailable) ~artifact_reader_available:reader
       ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now () |> Option.get in
   let prompt = render ~search:true ~reader:true ~now:100. in
   Alcotest.(check bool) "notice injects frozen-epoch Tier-1 ordinary digest" true
@@ -59,9 +59,9 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
      && not (contains ~needle:"bodies omitted" no_tools));
   List.iter (fun text -> Alcotest.(check bool) "retrieval-less fallback omits deferred source claims" false
       (contains ~needle:text no_tools)) [source_claim; source_path];
-  Alcotest.(check bool) "retrieval-less state explicitly withdraws prior authority" true
-    (contains ~needle:"Memory retrieval is unavailable" no_tools
-     && contains ~needle:"this notice verifies no claim" no_tools);
+  Alcotest.(check bool) "inline identity remains available without an unusable search tool" true
+    (contains ~needle:memory_id no_tools
+     && not (contains ~needle:"keeper_memory_search" no_tools));
   Alcotest.(check string) "notice is independent of wall clock" prompt
     (render ~search:true ~reader:true ~now:300.);
   let cache_path =
@@ -94,15 +94,26 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
        excluded_keepers=(if excluded then [meta.name] else []);
        destinations=({Runtime_schema.endpoint="http://127.0.0.1:1";
                       model="notice-only"; api_key_env=key},[])} f in
+  let offers_selection () =
+    let authority =
+      Masc.Keeper_turn_tool_authority.capture_with_exports
+        ~config ~keeper_name:meta.name ~exports:[]
+    in
+    List.exists
+      (fun (descriptor : Masc.Keeper_tool_descriptor.t) ->
+        descriptor.runtime_handler = Masc.Keeper_tool_descriptor.Tool_memory_select)
+      authority.descriptors
+  in
   let notice ~offered ~loader_alive ~search ~reader =
     let access = Masc.Keeper_request_tool_access.create ~offered
         ~deferred_names:["keeper_memory_select"] ~loader_alive in
     Masc.Keeper_memory_os_recall.render_if_enabled
       ~memory_select_route:(Masc.Keeper_request_tool_access.route access
         ~name:"keeper_memory_select")
-      ~memory_search_available:search ~artifact_reader_available:reader
+      ~memory_search_route:(if search then Direct else Unavailable) ~artifact_reader_available:reader
       ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:300. () |> Option.get in
   with_policy ~enabled:true ~excluded:false (fun () ->
+    Alcotest.(check bool) "an admitted selector is callable on this turn" true (offers_selection ());
     let direct = notice ~offered:[select] ~loader_alive:false ~search:false ~reader:true in
     Alcotest.(check bool) "select-only request offers purpose-scoped selection" true
       (contains ~needle:"Use keeper_memory_select" direct
@@ -111,7 +122,7 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
       (contains ~needle:"keeper_memory_search" direct);
     let both = notice ~offered:[select] ~loader_alive:false ~search:true ~reader:false in
     Alcotest.(check bool) "selection also describes available lexical history" true
-      (contains ~needle:"keeper_memory_search remains available for lexical lookup" both);
+      (contains ~needle:"keeper_memory_search" both);
     let discoverable = notice ~offered:[loader] ~loader_alive:true ~search:false ~reader:true in
     Alcotest.(check bool) "live offered loader gives truthful discovery instruction" true
       (contains ~needle:"load keeper_memory_select, then call it" discoverable);
@@ -132,11 +143,22 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
       [direct; both; discoverable]);
   List.iter (fun (enabled, excluded) ->
     with_policy ~enabled ~excluded (fun () ->
+      Alcotest.(check bool) "a disabled or excluded selector is absent from turn authority"
+        false (offers_selection ());
       Alcotest.(check string) "policy denial preserves lexical fallback" prompt
         (notice ~offered:[select] ~loader_alive:false ~search:true ~reader:true);
       Alcotest.(check string) "policy denial cannot advertise selection without other tools" no_tools
         (notice ~offered:[loader] ~loader_alive:true ~search:false ~reader:false)))
     [(false,false);(true,true)];
+  let discovery = Masc.Keeper_request_tool_access.create ~offered:[loader]
+      ~deferred_names:["keeper_memory_search"] ~loader_alive:true in
+  let deferred = Masc.Keeper_memory_os_recall.render_if_enabled_with_delivered
+      ~memory_search_route:(Masc.Keeper_request_tool_access.route discovery
+        ~name:"keeper_memory_search")
+      ~artifact_reader_available:true ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:300. ()
+      |> Option.get in
+  Alcotest.(check (list string)) "loadable search takes the digest path without publishing an artifact"
+    [memory_id] deferred.inline_memory_ids;
   Alcotest.(check string) "all selection notices leave changed-source state untouched"
     before (Fs_compat.load_file source_file);
   List.iter (fun path -> Alcotest.(check bool) "notice creates no artifact or evaluation journal"
@@ -144,10 +166,22 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
     [Filename.concat keeper_dir "memory-recall-current.json";
      Filename.concat keeper_dir "memory-selection-evaluations.jsonl";
      Tool_blob_store.root_dir (Tool_blob_store.create ~base_path)];
-  let search = Runtime.keeper_memory_search_json ~config ~meta
-      ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
-      ~args:(`Assoc ["query", `String "deployment"; "limit", `Int 10])
-      |> Yojson.Safe.from_string in
+  let ctx_work = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"" in
+  let query = "query", `String "deployment" in
+  List.iter (fun fields ->
+    let rejected =
+      Runtime.keeper_memory_search_with_outcome ~config ~meta ~ctx_work ~args:(`Assoc fields) ()
+    in
+    Alcotest.(check bool) "malformed lookup is refused without changing memory" true
+      (rejected.disposition = Tool_result.Failed Tool_result.Policy_rejection
+       && rejected.failure_effect_disposition = Tool_result.Proven_pre_effect))
+    [ []; ["query", `List []]; [query; query]; [query; "source", `Null];
+      [query; "cursor", `Null]; [query; "limit", `String "5"]; [query; "limit", `Int 0];
+      [query; "limit", `Int 11] ];
+  Alcotest.(check string) "invalid lookups never revoke changed file claims"
+    before (Fs_compat.load_file source_file);
+  let search = Runtime.keeper_memory_search_json ~config ~meta ~ctx_work
+      ~args:(`Assoc [query; "limit", `Int 10]) |> Yojson.Safe.from_string in
   Alcotest.(check (list string)) "demand search withholds changed source and keeps ordinary fact"
     [claim] (match_texts search);
   Alcotest.(check bool) "lookup revalidates and updates the changed source" false
@@ -308,7 +342,7 @@ let test_recall_artifacts_follow_history_retention () =
   let store = Tool_blob_store.create ~base_path in
   let write content = ignore (seed_current ~config ~meta content) in
   let render now =
-    Masc.Keeper_memory_os_recall.render_if_enabled ~memory_search_available:false
+    Masc.Keeper_memory_os_recall.render_if_enabled ~memory_search_route:Unavailable
       ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now () |> Option.get
   in
   let artifact prompt =
@@ -374,7 +408,7 @@ let test_superseded_recall_pin_releases_only_after_history_retention () =
        seeds the current fact the pin is rendered from. *)
     let memory_id = seed_current ~config ~meta "Memory later becomes historical." in
     let render search = Masc.Keeper_memory_os_recall.render_if_enabled
-        ~memory_search_available:search ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:1. ()
+        ~memory_search_route:(if search then Direct else Unavailable) ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:1. ()
         |> Option.get in
     let prompt = render false in
     let reference = List.hd (List.rev (String.split_on_char '\n' prompt)) |> Yojson.Safe.from_string in
@@ -587,7 +621,7 @@ let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
   in
   let render () =
     let observed = Masc.Keeper_recall_artifact.observe_current ~config ~keeper_id ~kind:Memory_os in
-    Recall.render_demand_notice ~memory_select_route:Unavailable ~memory_search_available:true
+    Recall.render_demand_notice ~memory_select_route:Unavailable ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id ~observed
   in
   let proof_for (rendered : Recall.rendered_recall) =

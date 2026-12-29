@@ -593,6 +593,8 @@ val keeper_context_memory_os_recall_source_summary : string
 val keeper_context_memory_os_recall_source_absent : string
 val keeper_context_memory_os_recall_source_unavailable : string
 val keeper_context_memory_os_recall_retrieval_search : string
+val keeper_context_memory_os_recall_retrieval_discoverable : string
+val keeper_context_memory_os_recall_retrieval_unavailable : string
 val keeper_context_memory_os_recall_lookup_scope : string
 val keeper_context_memory_os_recall_disabled : string
 val keeper_context_workspace_memory_available : string

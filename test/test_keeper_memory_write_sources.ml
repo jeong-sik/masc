@@ -184,7 +184,7 @@ let test_source_bound_write_discards_stale_claim_and_recreates () =
   in
   let render_prompt ~now =
     Masc.Keeper_memory_os_recall.render_if_enabled
-      ~memory_search_available:false
+      ~memory_search_route:Unavailable
       ~config
       ~meta
       ~keepers_dir
@@ -275,7 +275,7 @@ let test_source_bound_write_discards_stale_claim_and_recreates () =
   Alcotest.(check bool) "missing reader does not fall back to full injection" false
     (contains ~needle:"deployment region is us-west-1" no_reader);
   let no_tools = Masc.Keeper_memory_os_recall.render_if_enabled
-    ~artifact_reader_available:false ~memory_search_available:false
+    ~artifact_reader_available:false ~memory_search_route:Unavailable
     ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:(Time_compat.now ()) ()
     |> Option.value ~default:"" in
   Alcotest.(check bool) "a tool-less runtime does not bulk-inject its snapshot" false
@@ -753,7 +753,7 @@ let test_source_invalidation_committed_turn_retirement () =
   let render_demand ~now =
     match
       Recall.render_if_enabled_with_delivered
-        ~memory_search_available:true ~artifact_reader_available:false
+        ~memory_search_route:Direct ~artifact_reader_available:false
         ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now ()
     with
     | Some rendered -> rendered
@@ -905,7 +905,7 @@ let test_source_invalidation_committed_turn_retirement () =
   Unix.symlink keepers_dir alias;
   let latest =
     match Recall.render_if_enabled_with_delivered
-      ~memory_search_available:false ~artifact_reader_available:true ~config ~meta
+      ~memory_search_route:Unavailable ~artifact_reader_available:true ~config ~meta
       ~keepers_dir:alias ~keeper_id:meta.name ~now:repeated () with
     | Some rendered -> rendered.delivered_invalidations
     | None -> Alcotest.fail "expected revalidated recall"

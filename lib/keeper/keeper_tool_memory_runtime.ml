@@ -685,8 +685,8 @@ type search_answer =
 (* The cursor names a current corpus and a position in its ordered answer.
    It carries no fact bodies and never authorizes mutation. *)
 let current_cursor_of_json = function
-  | `Null -> Ok None
-  | `String raw ->
+  | None -> Ok None
+  | Some (`String raw) ->
     (match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet raw with
      | Error _ -> Error Cursor_invalid
      | Ok bytes ->
@@ -736,6 +736,53 @@ let current_page_cursor ~revision ~offset =
        (`Assoc [ "revision", `String revision; "offset", `Int offset ]))
 ;;
 
+(* A blank query deliberately browses the stores. Treating a missing or
+   malformed query as blank could revalidate and withdraw unrelated files. *)
+let search_request args =
+  let open Result.Syntax in
+  let invalid message =
+    error_json ~fields:[ "error_kind", `String "invalid_memory_search_arguments" ] message
+  in
+  let* fields =
+    Json_decode_fields.object_fields ~context:"keeper_memory_search"
+      ~required:[ "query" ] ~optional:[ "source"; "limit"; "cursor" ] args
+    |> Result.map_error invalid
+  in
+  let* query =
+    match List.assoc "query" fields with
+    | `String text -> Ok (String.trim text)
+    | _ -> Error (invalid "query must be a string")
+  in
+  let* limit =
+    match List.assoc_opt "limit" fields with
+    | None -> Ok 5
+    | Some (`Int n) when n >= 1 && n <= 10 -> Ok n
+    | Some _ -> Error (invalid "limit must be an integer from 1 through 10")
+  in
+  let* source =
+    match List.assoc_opt "source" fields with
+    | None -> Ok Current
+    | Some value ->
+      let parsed, raw =
+        match value with
+        | `String text -> memory_search_source_of_string_opt text, text
+        | _ -> None, Yojson.Safe.to_string value
+      in
+      (match parsed with
+       | Some scope -> Ok scope
+       | None ->
+         Error
+           (error_json
+              ~fields:
+                [ "error_kind", `String "invalid_memory_search_source"
+                ; "provided_source", `String raw
+                ; "supported_sources", `List (List.map (fun s -> `String s) valid_memory_search_source_strings)
+                ]
+              "invalid keeper_memory_search source"))
+  in
+  Ok (query, limit, source, List.assoc_opt "cursor" fields)
+;;
+
 let keeper_memory_search_with_outcome
       ?turn_ref
       ~(config : Workspace.config)
@@ -744,40 +791,9 @@ let keeper_memory_search_with_outcome
       ~(args : Yojson.Safe.t)
       ()
   =
-  let query = Safe_ops.json_string ~default:"" "query" args |> String.trim in
-  let limit = max 1 (min 10 (Safe_ops.json_int ~default:5 "limit" args)) in
-  (* [Safe_ops.json_string] returns its default for an absent key and for a key
-     whose value is not a string, so {"source": ["current"]} could otherwise
-     reach Current
-     while the merely misspelled {"source": "currnt"} was refused below. Read the
-     member so a non-string lands on the same rejection a bad string does; the
-     schema documents "current" as the default for absence only. *)
-  let source_member = Safe_ops.safe_member "source" args in
-  let source_raw =
-    match source_member with
-    | `Null -> memory_search_source_to_string Current
-    | `String raw -> raw
-    | other -> Yojson.Safe.to_string other
-  in
-  let parsed_source =
-    match source_member with
-    | `Null -> Some Current
-    | `String raw -> memory_search_source_of_string_opt raw
-    | _ -> None
-  in
-  match parsed_source with
-  | None ->
-    Keeper_tool_execution.failure
-      ~class_:Tool_result.Policy_rejection
-      (error_json
-         ~fields:
-           [ "error_kind", `String "invalid_memory_search_source"
-           ; "provided_source", `String source_raw
-           ; ( "supported_sources"
-             , `List (List.map (fun s -> `String s) valid_memory_search_source_strings) )
-           ]
-         "invalid keeper_memory_search source")
-  | Some source ->
+  match search_request args with
+  | Error message -> Keeper_tool_execution.refused message
+  | Ok (query, limit, source, cursor_arg) ->
     let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
     let keepers_dir = binding.keepers_dir in
     let source_label = memory_search_source_to_string source in
@@ -980,10 +996,9 @@ let keeper_memory_search_with_outcome
              ~matched_memory_ids:memory_ids ~verification_report:Keeper_memory_search_verification.empty ~observed_search:None)
     in
     let result =
-      match source, Safe_ops.safe_member "cursor" args with
-      | (Absorbed | Dropped | History | All), (`String _ | `Int _ | `Intlit _ | `Bool _ | `Float _ | `List _ | `Assoc _) ->
-        Error Cursor_scope_unsupported
-      | (Current | Absorbed | Dropped | History | All), _ ->
+      match source, cursor_arg with
+      | (Absorbed | Dropped | History | All), Some _ -> Error Cursor_scope_unsupported
+      | Current, _ | (Absorbed | Dropped | History | All), None ->
       match source with
       | History ->
         let history = search_history ~config ~meta ~ctx_work ~query ~limit in
@@ -1022,7 +1037,7 @@ let keeper_memory_search_with_outcome
           , List.length left.absorbed
           , coverage ))
       | Current ->
-        (match current_cursor_of_json (Safe_ops.safe_member "cursor" args) with
+        (match current_cursor_of_json cursor_arg with
          | Error _ as error -> error
          | Ok cursor -> current_stores cursor)
     in

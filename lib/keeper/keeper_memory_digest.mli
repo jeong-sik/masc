@@ -44,10 +44,10 @@ type inline =
 val suffix : string
 
 val max_rendered_bytes : unit -> int
-(** The most bytes a digest takes, [memory_os.digest_max_bytes]. Facts past it
-    are counted in one line that points to [keeper_memory_search]. The value is
-    an input of [digest_sha256], so a digest made under another value is
-    another digest. *)
+(** Target bytes of the ordinary digest, [memory_os.digest_max_bytes]. See
+    {!compile} for the minimum header and overflow space. Omitted facts are
+    counted. The requesting surface supplies its own retrieval instructions.
+    Changing this value changes [digest_sha256]. *)
 
 val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 

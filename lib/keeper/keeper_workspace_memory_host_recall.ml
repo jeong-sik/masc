@@ -356,17 +356,25 @@ let prepare ~config ~keeper_id ~purpose =
     let projection = { payload = `Null; selected_world_facts = []; rendered = without_evidence text } in
     {projection=Atomic.make projection;validate=(fun _ -> Ok ());
     retain=(fun ~reason:_ ~payload:_ -> Error "no selected memory")} in
-  match
-    start_read ~reads_keeper:(Keeper_access.reads_in_turn_of keeper_id)
-      ~base_path:config.Workspace.base_path
-  with
-  | Error _ -> empty "\n\nShared memory is unavailable; no selected evidence was retrieved."
-  | Ok (initial, read_phase) ->
-    let open Yojson.Safe.Util in
-    if member "status" initial.summary = `String "missing"
-       || (member "claims" initial.summary = `List [] && member "conflicts" initial.summary = `List [])
-    then empty ""
-    else prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase
+  (* A disabled selector has no consumer. Avoid resolving every candidate
+     and its sources. Admission is checked again after I/O before evaluation. *)
+  match Typesafeai_config.workspace_memory_selection_destinations ~keeper_id with
+  | Error (Workspace_memory_selection_disabled | Keeper_excluded) -> empty ""
+  | Error reason ->
+    empty ("\n\nShared memory selection unavailable: "
+           ^ Typesafeai_config.unavailable_reason_to_string reason)
+  | Ok _ ->
+    (match
+       start_read ~reads_keeper:(Keeper_access.reads_in_turn_of keeper_id)
+         ~base_path:config.Workspace.base_path
+     with
+     | Error _ -> empty "\n\nShared memory is unavailable. No selected evidence was retrieved."
+     | Ok (initial, read_phase) ->
+       let open Yojson.Safe.Util in
+       if member "status" initial.summary = `String "missing"
+          || (member "claims" initial.summary = `List [] && member "conflicts" initial.summary = `List [])
+       then empty ""
+       else prepare_available ~config ~keeper_id ~purpose ~initial ~read_phase)
 
 module For_testing = struct
   let prepare_projection = make_prepared ~selected_world_facts:[]

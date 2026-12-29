@@ -1,4 +1,4 @@
-(** Render the exact LLM-selected current Memory OS snapshot and its availability. *)
+(** Render the current ordinary digest and describe the retrieval routes of this request. *)
 
 
 type unavailable_reason =
@@ -162,7 +162,7 @@ let prove_ordinary_digest ~snapshot_revision ~snapshot_digest emitted =
 ;;
 
 let render_demand_notice_if_current ~writer_current
-    ~memory_select_route ~memory_search_available ~config ~keepers_dir ~keeper_id
+    ~memory_select_route ~memory_search_route ~config ~keepers_dir ~keeper_id
     ~observed =
   let ordinary_state =
     read_ordinary_with Keeper_memory_os_current.read_with_deferred_snapshot_digest
@@ -220,19 +220,28 @@ let render_demand_notice_if_current ~writer_current
           List.map Keeper_memory_source_current.render_invalidation invalidations
         in
         summary ^ "\n" ^ String.concat "\n" lines, delivered in
-  let selection_guidance access =
-      access ^ " with a purpose describing the current question or decision and its event/environment when known. It selects current memory on demand and preserves current_decision versus comparison roles. Comparison material describes other events. Deferred or unavailable selection is an evidence gap."
-      ^ (if memory_search_available then
-          " keeper_memory_search remains available for lexical lookup and explicit absorbed/dropped history; check historical scope before use."
-         else "") in
-  let retrieval = match memory_select_route with
-    | Keeper_request_tool_access.Direct -> selection_guidance "Use keeper_memory_select"
-    | Discoverable -> selection_guidance
-        "Use the offered tool discovery facility to load keeper_memory_select, then call it"
-    | Unavailable when memory_search_available ->
-      fragment Prompt_names.keeper_context_memory_os_recall_retrieval_search []
-    | Unavailable ->
-      "Memory retrieval is unavailable on this tool surface. No stored claim bodies are included. Continue from original admitted inputs; ask for retrieval capability if historical memory is required." in
+  let selection =
+    match memory_select_route with
+    | Keeper_request_tool_access.Direct -> Some "Use keeper_memory_select"
+    | Discoverable -> Some "Use the offered tool discovery facility to load keeper_memory_select, then call it"
+    | Unavailable -> None
+  in
+  let search =
+    match memory_search_route with
+    | Keeper_request_tool_access.Direct ->
+      Some (fragment Prompt_names.keeper_context_memory_os_recall_retrieval_search [])
+    | Discoverable ->
+      Some (fragment Prompt_names.keeper_context_memory_os_recall_retrieval_discoverable [])
+    | Unavailable -> None
+  in
+  let retrieval =
+    match selection, search with
+    | None, None -> fragment Prompt_names.keeper_context_memory_os_recall_retrieval_unavailable []
+    | None, Some lookup -> lookup
+    | Some access, lookup ->
+      access ^ " with the decision and event as purpose. Keep current_decision versus comparison roles separate. Deferred evidence is unresolved."
+      ^ Option.fold ~none:"" ~some:(fun text -> " " ^ text) lookup
+  in
   let after_digest = [source; retrieval; current_lookup_scope ()] in
   let memory_block =
     Option.map
@@ -253,12 +262,12 @@ let render_demand_notice_if_current ~writer_current
   }
 ;;
 
-let render_demand_notice ~memory_select_route ~memory_search_available ~config ~keepers_dir
+let render_demand_notice ~memory_select_route ~memory_search_route ~config ~keepers_dir
     ~keeper_id ~observed =
   render_demand_notice_if_current
     ~writer_current:(fun () -> true)
     ~memory_select_route
-    ~memory_search_available
+    ~memory_search_route
     ~config
     ~keepers_dir
     ~keeper_id
@@ -270,8 +279,7 @@ type artifact_publication =
   | Writer_changed
   | Publication_failed of string
 
-let render_with_source_revalidation ~writer_current ~memory_search_available
-    ~artifact_reader_available ~config ~meta ~keepers_dir ~keeper_id ~now ~observed =
+let render_with_source_revalidation ~writer_current ~config ~meta ~keepers_dir ~keeper_id ~now ~observed =
   let source_state, delivered =
     match Keeper_memory_source_current.revalidate_for_recall ~config ~meta ~keepers_dir ~now () with
     | Error message ->
@@ -319,9 +327,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
             Some (render_deferred { source_path = fact.source.path;
               source_sha256 = fact.source.sha256; reason = Source_unreadable_this_turn })
           else None) projection.facts in
-  let search_notice = if memory_search_available then
-      "Use keeper_memory_search for relevant current facts."
-    else "Memory search is unavailable on this tool surface." in
+  let search_notice = "Memory search is unavailable on this tool surface." in
   let fallback reason =
     { text =
         block ([ordinary_notice; source_notice; reason; search_notice;
@@ -341,8 +347,6 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
     ; delivered_invalidations = []
     }
   end
-  else if not artifact_reader_available then
-    fallback "Current memory artifact retrieval is unavailable on this tool surface."
   else
     let unavailable_result =
       { text = block [ordinary_text Unavailable; source_text Unavailable]
@@ -390,7 +394,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
 let enabled () = Env_config.KeeperMemoryOs.recall_enabled ()
 
 let render_if_enabled_with_delivered_checked ~writer_current
-    ?(artifact_reader_available = true) ?(memory_search_available = true)
+    ?(artifact_reader_available = true) ?(memory_search_route = Keeper_request_tool_access.Direct)
     ?(memory_select_route = Keeper_request_tool_access.Unavailable) ~config ~meta ~keepers_dir ~keeper_id ~now () =
   if not (enabled ())
   then
@@ -411,13 +415,14 @@ let render_if_enabled_with_delivered_checked ~writer_current
              (match Typesafeai_config.workspace_memory_selection_destinations ~keeper_id with
               | Ok _ -> memory_select_route
               | Error _ -> Keeper_request_tool_access.Unavailable) in
-         if memory_select_route <> Keeper_request_tool_access.Unavailable
-            || memory_search_available || not artifact_reader_available then
-           render_demand_notice_if_current ~writer_current ~memory_select_route ~memory_search_available ~config ~keepers_dir
-             ~keeper_id ~observed
-         else
-           render_with_source_revalidation ~writer_current ~memory_search_available ~artifact_reader_available
-             ~config ~meta ~keepers_dir ~keeper_id ~now ~observed
+         (match memory_select_route, memory_search_route, artifact_reader_available with
+          | Unavailable, Unavailable, true ->
+            render_with_source_revalidation ~writer_current
+              ~config ~meta ~keepers_dir ~keeper_id ~now ~observed
+          | (Direct | Discoverable), _, _ | Unavailable, (Direct | Discoverable), _
+          | Unavailable, Unavailable, false ->
+            render_demand_notice_if_current ~writer_current ~memory_select_route ~memory_search_route
+              ~config ~keepers_dir ~keeper_id ~observed)
        with
        | exn ->
          Llm_provider.Reserved_exn.reraise_if_reserved exn;
@@ -432,12 +437,12 @@ let render_if_enabled_with_delivered_checked ~writer_current
          })
 ;;
 
-let render_if_enabled_with_delivered ?artifact_reader_available ?memory_search_available
+let render_if_enabled_with_delivered ?artifact_reader_available ?memory_search_route
     ?memory_select_route ~config ~meta ~keepers_dir ~keeper_id ~now () =
   render_if_enabled_with_delivered_checked
     ~writer_current:(fun () -> true)
     ?artifact_reader_available
-    ?memory_search_available
+    ?memory_search_route
     ?memory_select_route
     ~config
     ~meta
@@ -448,7 +453,7 @@ let render_if_enabled_with_delivered ?artifact_reader_available ?memory_search_a
 ;;
 
 let render_if_enabled_for_workspace_with_delivered
-      ?artifact_reader_available ?memory_search_available ?memory_select_route
+      ?artifact_reader_available ?memory_search_route ?memory_select_route
       ~(config : Workspace.config) ~meta ~keeper_id ~now () =
   let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
   let writer_current () = Keeper_memory_writers.current ~base_path:config.base_path binding in
@@ -457,7 +462,7 @@ let render_if_enabled_for_workspace_with_delivered
     (render_if_enabled_with_delivered_checked
        ~writer_current
        ?artifact_reader_available
-       ?memory_search_available
+       ?memory_search_route
        ?memory_select_route
        ~config
        ~meta
@@ -467,13 +472,13 @@ let render_if_enabled_for_workspace_with_delivered
        ())
 ;;
 
-let render_if_enabled ?artifact_reader_available ?memory_search_available
+let render_if_enabled ?artifact_reader_available ?memory_search_route
     ?memory_select_route ~config ~meta ~keepers_dir ~keeper_id ~now () =
   Option.map
     (fun rendered -> rendered.text)
     (render_if_enabled_with_delivered
        ?artifact_reader_available
-       ?memory_search_available
+       ?memory_search_route
        ?memory_select_route
        ~config
        ~meta

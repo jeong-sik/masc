@@ -1762,7 +1762,7 @@ let test_automatic_reply_memory_formation () =
   let snapshot = current () in
   let observed = Keeper_recall_artifact.observe_current ~config ~keeper_id:keeper_name ~kind:Memory_os in
   let rendered = Recall.render_demand_notice ~memory_select_route:Unavailable
-      ~memory_search_available:true ~config ~keepers_dir ~keeper_id:keeper_name ~observed in
+      ~memory_search_route:Direct ~config ~keepers_dir ~keeper_id:keeper_name ~observed in
   let proof =
     match rendered.ordinary_digest with
     | Some proof -> proof

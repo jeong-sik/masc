@@ -246,8 +246,8 @@ let test_checkpoint_compaction_and_digest_and_fts () =
   in
   check bool "bounded digest fits with exact fact identities" true
     (String.length d_bounded.rendered <= max_bytes);
-  check bool "bounded digest includes overflow search pointer" true
-    (String_util.string_contains_substring ~needle:"keeper_memory_search" d_bounded.rendered);
+  check bool "the bounded digest exposes only the ids of the facts that fit" true
+    (List.length d_bounded.inline_memory_ids < d_bounded.fact_count);
   check bool "bounded digest gives the fact made last" true
     (String_util.string_contains_substring ~needle:"lossless non-blocking loop" d_bounded.rendered);
   let config = Masc.Workspace.default_config root in
@@ -257,7 +257,7 @@ let test_checkpoint_compaction_and_digest_and_fts () =
   let rendered_recall =
     Recall.render_demand_notice
       ~memory_select_route:Unavailable
-      ~memory_search_available:true
+      ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id ~observed
   in
   check bool "recall contains actual digest fact body" true

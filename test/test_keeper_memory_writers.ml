@@ -1221,7 +1221,7 @@ let test_recall_and_secondary_reads_follow_writer_binding () =
   let captured_dir, rendered =
     match
       Recall.render_if_enabled_for_workspace_with_delivered
-        ~memory_search_available:true
+        ~memory_search_route:Direct
         ~artifact_reader_available:false
         ~config
         ~meta
@@ -1439,7 +1439,7 @@ let test_recall_withholds_stale_cache_when_writer_changes () =
     Recall.render_demand_notice_if_current
       ~writer_current:(fun () -> false)
       ~memory_select_route:Unavailable
-      ~memory_search_available:true
+      ~memory_search_route:Direct
       ~config
       ~keepers_dir
       ~keeper_id

@@ -1,80 +1,30 @@
 name = "keeper_memory_search"
 domain = "memory"
 description = """
-Search durable Memory OS facts or raw conversation history, case-insensitively.
-
-Scope: source=current, the default, reads only current facts. absorbed finds \
-facts that left for another one (how: merged, revised or superseded): into is \
-the claim now holding it, and into_current=false means that claim is not \
-current either. dropped finds removed claims that nothing replaced, with the \
-removal and its reason; check that reason and the original evidence before \
-using one or writing it again. history reads what was said in the running \
-conversation, which starts at the last history clear: author=this_keeper is \
-your own reply or what you wrote in a turn of your own, and author=other_side \
-is what was said to you, by a person, by another Keeper or by the server that \
-woke you. It holds no tool inputs or results. all reads every scope. Search \
-never restores memory.
-
-Matching: whole query first in store order, then every literal term in any \
-order, then partial hits. BM25 orders hits inside each of the last two groups. \
-For current results check selection_evidence.match_reasons in returned order. \
-A partial hit (query_terms) can concern a different event. Terms match inside words, except that \
-ASCII terms of 1-2 characters match at ASCII word boundaries. A file claim also matches its exact, \
-case-sensitive path or basename. History needs a non-empty query, matched \
-whole or by every term. What was said to you comes first and your own words \
-after it, each roughly newest first, so an answer as long as limit may leave \
-out some of your own words.
-
-Using a fact: each names its store and original basis. Current facts carry \
-first_seen (UTC ISO 8601). Ordinary ones also carry memory_id, category, \
-origin and last_seen (latest re-observation); use that ID to supersede the \
-claim, whatever its origin. File-bound ones carry source_path and \
-source_sha256. Use a memory_id as a derived conclusion's premise_id only for \
-store='current_memory_snapshot'.
-
-Paging: source=current only. When truncated=true, pass next_cursor as cursor \
-with the same query. If the corpus, query or ranking coverage changed, the \
-cursor is rejected; restart without it.
-
-An empty answer is not always proof. ranking_unavailable=true means a partial \
-text scan in store order. source_verification.status='incomplete' means \
-matching file-bound claims were withheld because their sources could not be \
-verified. absorbed and dropped read the Memory commit log, which lacks facts \
-removed before it started and may have memory_log_unreadable_lines. \
-total_candidates counts stored claims, not verified results.
-
-Only matching file-bound claims are checked against their files. \
-source_verification.invalidated_sources lists the ones this lookup removed, \
-with previous_sha256 and reason; when invalidated_sources_total exceeds limit, \
-read invalidated_sources_artifact with keeper_artifact_read."""
+Search Keeper memory. Nothing is restored. Check dates, scope, basis and original evidence before use.
+Whole query first, then all terms, then partial hits, ranked within the latter groups. On current pages, selection_evidence.match_reasons follows result order. query_terms is partial. Short ASCII names (1–2 letters/digits) require word boundaries. Exact file path or basename is case-sensitive.
+Ordinary current facts have memory_id for supersession. Use only current_memory_snapshot IDs as derivation premises. first_seen and last_seen record observations. Matching file claims are rechecked. source_verification.invalidated_sources reports removals. Page invalidated_sources_artifact with keeper_artifact_read if needed.
+Check ranking_unavailable, incomplete source_verification and memory_log_unreadable_lines before inferring absence. total_candidates counts stored claims. Removed facts pre-dating the commit log are missing."""
 
 [[params]]
 name = "query"
 type = "string"
 required = true
-description = "case-insensitive text; terms split on ASCII whitespace"
+description = "Case-insensitive terms separated by ASCII whitespace. An explicit blank browses durable stores."
 
 [[params]]
 name = "limit"
 type = "integer"
-description = """
-max results (1-10, default 5). Must be a bare integer (e.g. 5); a quoted \
-value is rejected."""
+description = "Max results, integer 1–10 (default 5). Quoted numbers are rejected."
 
 [[params]]
 name = "source"
 type = "string"
 enum = ["current", "absorbed", "dropped", "history", "all"]
 description = """
-Search scope: current (default, ordinary and source-bound current facts), \
-absorbed (facts \
-that left for another fact), dropped (removed claims nothing replaced), \
-history (what was said in the running conversation), or all"""
+current (default) has ordinary and file claims. absorbed points to a replacement (check into_current). dropped includes removal reasons. history searches messages since clear by whole query or all terms, other_side before this_keeper, recent first, excluding tool I/O. all combines scopes."""
 
 [[params]]
 name = "cursor"
 type = "string"
-description = """
-Opaque next_cursor from a truncated source=current response. Continue with \
-the same query. If current memory or ranking coverage changes, restart without cursor. \
-Historical scopes do not accept cursors."""
+description = "For truncated current results, pass next_cursor with the same query. Restart without it if memory or ranking coverage changes."

@@ -713,13 +713,13 @@ let test_full_living_memory_circulation () =
   let recall_turn_1 =
     Recall.render_demand_notice
       ~memory_select_route:Unavailable
-      ~memory_search_available:true
+      ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id:"keeper-alpha" ~observed
   in
   let recall_turn_2 =
     Recall.render_demand_notice
       ~memory_select_route:Unavailable
-      ~memory_search_available:true
+      ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id:"keeper-alpha" ~observed
   in
   check string "Per-Keeper Memory Digest is 100% byte-identical across turns within epoch"

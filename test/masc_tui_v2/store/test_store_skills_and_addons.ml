@@ -168,6 +168,71 @@ let test_preset_denial_refresh () =
     (denied_again.runtime.presets_auth_denied &&
      not (List.mem get (View_fetches.fetches_for_current_view denied_again)))
 
+let check_browser_receipts ~now (opened : Model.t) =
+  let open Wire_browser_lane in
+  let send (m : Model.t) =
+    let pending, commands = Update.step ~now m (Msg.Key_event (key Keymap.Input.Enter)) in
+    let identity = List.find_map (function
+      | Cmd.Http_post { req = Cmd.Post_browser_interact
+           { modal_submission_id = Some id; client_id; tab_id; expected_url; action;
+             selector = Some "#go"; _ }; _ } ->
+          Some (id, Interaction { client_id; tab_id; expected_url; action })
+      | _ -> None) commands in
+    match identity with
+    | Some (id, request) -> pending, id, request
+    | None -> Alcotest.fail "expected the browser form to dispatch the selected interaction"
+  in
+  let selection = Option.get opened.inline_modal
+    |> Modal_form.modal_cycle_field ~delta:1
+    |> Modal_form.modal_update_active_field (fun _ -> "#go")
+  in
+  let pending, id, request = send { opened with inline_modal = Some selection } in
+  let answer (m : Model.t) owner operation result =
+    let reply = Msg.Reply_browser_op_receipt { modal_submission_id = owner; request = operation; result } in
+    let next, commands = Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply }) in
+    Alcotest.(check bool) "no implicit replay" false
+      (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands);
+    next
+  in
+  let result json =
+    decode_browser_op_receipt ~request (Yojson.Safe.from_string json)
+    |> Result.map_error (fun s -> Msg.Decode_error s)
+  in
+  let reply json = answer pending (Some id) request (result json) in
+  let success (m : Model.t) =
+    match m.toast with Some { level = Model.Toast_success; _ } -> true | Some _ | None -> false
+  in
+  let require_open label (m : Model.t) =
+    match m.inline_modal with
+    | Some modal ->
+        Alcotest.(check (pair bool bool)) label (false,true)
+          (modal.submitting, Option.is_some modal.error);
+        Alcotest.(check bool) "no success notice" false (success m)
+    | None -> Alcotest.fail "unconfirmed interaction closed the form"
+  in
+  let denied = reply {|{"ok":false,"error":"not available"}|} in
+  require_open "refusal" denied;
+  require_open "deferred" (reply {|{"ok":false,"status":"deferred"}|});
+  require_open "malformed success" (reply {|{"ok":"true","data":{}}|});
+  require_open "different tab"
+    (reply {|{"ok":true,"data":{"clientId":"cl-1","tabId":3,"action":"click"}}|});
+  require_open "another workspace"
+    (reply {|{"ok":true,"data":{"clientId":"cl-1","browserSpace":{"id":5},"tabId":7,"action":"click"}}|});
+  let confirmed = result {|{"ok":true,"data":{"clientId":"cl-1","tabId":7,"action":"click"}}|} in
+  let done_ = answer pending (Some id) request confirmed in
+  Alcotest.(check (pair bool bool)) "only its own confirmation closes the form" (true,true)
+    (Option.is_none done_.inline_modal, success done_);
+  let later, later_id, _ = send denied in
+  Alcotest.(check bool) "same action has a new identity" false (id = later_id);
+  let still_waiting (m : Model.t) =
+    Option.exists (fun (modal : Model.inline_modal_state) ->
+      modal.submitting && modal.submission_id = later_id) m.inline_modal
+  in
+  Alcotest.(check bool) "old receipt cannot close a later submission" true
+    (still_waiting (answer later (Some id) request confirmed));
+  Alcotest.(check bool) "a slash command has no form" true
+    (still_waiting (answer later None Command (Ok Command_completed)))
+
 let suites =
   [ ( "runtime_editor_authority"
     , [ Alcotest.test_case "Declaration reads and writes belong to one submission" `Quick test_declaration_submissions
@@ -1142,6 +1207,7 @@ let suites =
                     } ->
                     true
                 | _ -> false);
+              check_browser_receipts ~now:t0 m_br_c;
               (* P1-1: stale Reply_lane_addon_declaration ignored when not pending *)
               let m_decl_stale, _ =
                 Update.step ~now:t0 m_ab
@@ -1181,10 +1247,10 @@ let suites =
                              client_id = "other-client";
                              tab_id = 7;
                              result =
-                               Ok
+                               Ok (Wire_browser_lane.View_read
                                  {
                                    document_id = "d1";
-                                   tab_id = Some 7;
+                                   target = { target_client = "other-client"; target_space = None; target_tab = 7 };
                                    url = "https://other.test";
                                    title = "Other";
                                    width = 100.0;
@@ -1195,7 +1261,7 @@ let suites =
                                    truncated = false;
                                    elapsed_ms = None;
                                    nodes = [];
-                                 };
+                                 });
                            };
                      })
               in

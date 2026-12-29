@@ -347,7 +347,8 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
             ~ko:(Printf.sprintf "브라우저 인터랙션 실행 중 (%s · #%d)…" action tab_id)
             ~en:(Printf.sprintf "Running browser interact (%s · #%d)…" action tab_id)
             (Post_browser_interact
-               { client_id; tab_id; expected_url; action; selector; text; x = None; y }))
+               { client_id; tab_id; expected_url; action; selector; text; x = None; y;
+                 modal_submission_id = None }))
   | Browser_command raw -> (
       match Yojson.Safe.from_string raw with
       | `Assoc _ as arguments ->

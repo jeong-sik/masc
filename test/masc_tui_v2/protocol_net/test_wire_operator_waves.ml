@@ -1105,41 +1105,104 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check string) "browser scene lane" "live"
     (sc_req |> member "lane" |> to_string);
   Alcotest.(check int) "browser scene tabId" 7
-    (sc_req |> member "tabId" |> to_int);
-  let sc =
-    expect_ok "decode_browser_scene_response"
-      (Wire_browser_lane.decode_browser_scene_response
-         (parse_json
-            {|{"documentId":"doc-1","tabId":7,"url":"https://example.com","title":"Ex",
-               "viewport":{"width":1280,"height":720,"scrollX":0,"scrollY":0},
-               "view":"regions","truncated":false,
-               "nodes":[{"nodeId":"n1","kind":"button","tag":"button","text":"Go","clickable":true,"editable":false}]}|}))
+    (sc_req |> member "tabId" |> to_int)
+
+let test_browser_view_receipts () =
+  let open Wire_browser_lane in
+  let client_id, tab_id = "cl-1", 7 in
+  let view = `Regions in
+  let read_scene = decode_browser_scene_response ~client_id ~tab_id ~view in
+  let read_shot = decode_browser_screenshot_response ~client_id ~tab_id in
+  let body fields = `Assoc ["ok", `Bool true; "data", `Assoc fields] in
+  let connection =
+    ["clientId", `String client_id; "tabId", `Int tab_id; "browserSpace", `Assoc ["id", `Int 3];
+     "url", `String "about:blank"; "title", `String ""]
   in
-  Alcotest.(check int) "browser scene nodes" 1 (List.length sc.nodes);
-  Alcotest.(check (float 0.01)) "browser scene viewport width" 1280.0 sc.width;
-  let sh =
-    expect_ok "decode_browser_screenshot_response"
-      (Wire_browser_lane.decode_browser_screenshot_response
-         (parse_json
-            {|{"ok":true,"data":{"tabId":7,"url":"https://example.com","title":"Ex","mimeType":"image/png","data":"AAAA"}}|}))
+  let replace name value rows = (name, value) :: List.remove_assoc name rows in
+  let read label = function
+    | View_read value -> value
+    | View_deferred | View_refused _ -> Alcotest.fail label
   in
-  Alcotest.(check int) "browser screenshot base64 len" 4 sh.base64_bytes;
-  let op =
-    expect_ok "decode_browser_op_receipt"
-      (Wire_browser_lane.decode_browser_op_receipt
-         (parse_json {|{"ok":true,"action":"click","status":"done"}|}))
+  let viewport = `Assoc ["width", `Int 1280; "height", `Int 720; "scrollX", `Int 0; "scrollY", `Int 0] in
+  let control =
+    ["nodeId", `String "n1"; "kind", `String "control"; "tag", `String "button";
+     "text", `String "Go"; "clickable", `Bool true; "editable", `Bool false; "disabled", `Bool false]
   in
-  Alcotest.(check bool) "browser op receipt ok" true op.ok;
-  let op_inner_err =
-    expect_ok "decode_browser_op_receipt inner isError"
-      (Wire_browser_lane.decode_browser_op_receipt
-         (parse_json
-            {|{"ok":true,"data":{"isError":true,"content":[{"type":"text","text":"tab closed"}]}}|}))
+  let scene =
+    connection @ ["schema", `String "masc.browser.scene.v1"; "documentId", `String "doc";
+      "view", `String "regions"; "viewport", viewport; "truncated", `Bool true;
+      "nodes", `List [`Assoc control]]
   in
-  Alcotest.(check bool) "browser op inner isError marks ok=false" false
-    op_inner_err.ok;
-  Alcotest.(check (option string)) "browser op inner error text" (Some "tab closed")
-    op_inner_err.error
+  let sc = read "scene" (expect_ok "scene" (read_scene (body scene))) in
+  Alcotest.(check (option int)) "space ID" (Some 3) sc.target.target_space;
+  Alcotest.(check (float 0.)) "viewport width" 1280. sc.width;
+  Alcotest.(check bool) "partial scene" true sc.truncated;
+  let node = List.hd sc.nodes in
+  (match node.kind with
+   | Control { clickable; editable; disabled } ->
+       Alcotest.(check (triple bool bool bool)) "control fields" (true,false,false)
+         (clickable,editable,disabled)
+   | Text | Region | Raster -> Alcotest.fail "expected control");
+  List.iter (fun fields ->
+    ignore (expect_err "invalid scene" (read_scene (body fields)) : string))
+    [ replace "clientId" (`String "other") scene; replace "tabId" (`Int 6) scene
+    ; replace "view" (`String "content") scene; List.remove_assoc "truncated" scene
+    ; List.remove_assoc "viewport" scene; List.remove_assoc "nodes" scene
+    ; replace "nodes" (`List [`Assoc (List.remove_assoc "editable" control)]) scene ];
+  let png = expect_ok "encode PNG" (Rgb_png.encode ~width:1 ~height:1 ~rgb:"abc") in
+  let shot = ("mimeType", `String "image/png") :: ("data", `String (Base64.encode_string png)) :: connection in
+  let sh = read "shot" (expect_ok "screenshot" (read_shot (body shot))) in
+  Alcotest.(check int) "decoded PNG bytes" (String.length png) sh.image_bytes;
+  Alcotest.(check int) "tab ID" tab_id sh.target.target_tab;
+  List.iter (fun fields ->
+    ignore (expect_err "invalid capture" (read_shot (body fields)) : string))
+    [ replace "clientId" (`String "other") shot; replace "tabId" (`Int 8) shot
+    ; List.remove_assoc "data" shot; List.remove_assoc "mimeType" shot
+    ; replace "data" (`String "AAAA") shot; replace "data" (`String "!") shot
+    ; replace "data" (`String (Base64.encode_string (String.sub png 0 (String.length png - 1)))) shot ];
+  let bad = `Assoc ["ok", `String "yes"; "data", `Assoc scene] in
+  ignore (expect_err "bad status" (read_scene bad) : string);
+  ignore (expect_err "missing status" (read_shot (`Assoc ["data", `Assoc shot])) : string);
+  let pending = `Assoc ["ok", `Bool false; "status", `String "deferred"] in
+  (match expect_ok "pending read" (read_shot pending) with
+   | View_deferred -> ()
+   | View_read _ | View_refused _ -> Alcotest.fail "capture not yet confirmed")
+
+let test_browser_operation_receipts () =
+  let open Wire_browser_lane in
+  let decode = decode_browser_op_receipt ~request:Command in
+  let envelope data = `Assoc ["ok", `Bool true; "data", `Assoc data] in
+  let command status ok =
+    let payload = `Assoc ["ok", `Bool ok; "data", `Assoc []] in
+    let answer = `Assoc ["status", `String status; "payload", payload] in
+    let value = `Assoc ["reply", `String "issue"; "answer", answer] in
+    envelope ["isError", `Bool false; "structuredContent", value]
+  in
+  let confirmed = expect_ok "browser command" (decode (command "answered" true)) in
+  Alcotest.(check bool) "the tool and browser confirmed" true (confirmed = Command_completed);
+  List.iter (fun value ->
+    ignore (expect_err "missing or contradictory command outcome" (decode value) : string))
+    [ `Assoc []; `Assoc ["ok", `Bool true]; `Assoc ["ok", `String "true"; "data", `Assoc []]
+    ; envelope ["isError", `String "false"]; envelope ["isError", `Bool false]
+    ; command "timed_out" true; command "answered" false ];
+  let failed = envelope ["isError", `Bool true;
+                         "content", `List [`Assoc ["type", `String "text"; "text", `String "tab closed"]]] in
+  Alcotest.(check bool) "inner MCP error survives HTTP acceptance" true
+    (expect_ok "tool failure" (decode failed) = Operation_failed "tab closed");
+  let request = Interaction { client_id = "cl-1"; tab_id = 7; action = "click"; expected_url = None } in
+  let interact = decode_browser_op_receipt ~request in
+  let pending = `Assoc ["ok", `Bool false; "status", `String "deferred"] in
+  Alcotest.(check bool) "deferred action" true
+    (expect_ok "deferred" (interact pending) = Operation_deferred);
+  let action client tab name = envelope
+    ["clientId", `String client; "tabId", `Int tab; "action", `String name] in
+  let clicked = expect_ok "click" (interact (action "cl-1" 7 "click")) in
+  Alcotest.(check bool) "interaction belongs to the pinned tab" true
+    (clicked = Interaction_completed { target_client = "cl-1"; target_space = None; target_tab = 7 });
+  List.iter (fun value ->
+    ignore (expect_err "interaction without its own receipt" (interact value) : string))
+    [ envelope []; action "other" 7 "click"; action "cl-1" 8 "click";
+      action "cl-1" 7 "fill"; command "answered" true ]
 
 let test_study_observation () =
   let open Wire_study in
@@ -1226,6 +1289,10 @@ let suites =
             test_wave4_layer3_wire_codecs
       ; Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick
             test_wave4_layer4_wire_codecs
+      ; Alcotest.test_case "Browser views belong to the requested page and carry measured bytes" `Quick
+            test_browser_view_receipts
+      ; Alcotest.test_case "Browser actions require positive receipts" `Quick
+            test_browser_operation_receipts
       ; Alcotest.test_case "Study answers and citations belong to the live installation" `Quick
             test_study_observation
       ; Alcotest.test_case "Read the published quiz and its review" `Quick

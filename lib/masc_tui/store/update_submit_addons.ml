@@ -180,9 +180,10 @@ let interact_with_browser form ~client_id ~tab_id ~expected_url =
     then Some typed
     else None
   in
-  Form.post form
-    (Cmd.Post_browser_interact
+  Form.post_numbered form (fun id ->
+    Cmd.Post_browser_interact
        {
+         modal_submission_id = Some id;
          client_id;
          tab_id;
          expected_url;

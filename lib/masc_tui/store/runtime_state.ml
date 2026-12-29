@@ -117,8 +117,8 @@ type t = {
   addon_pending_actions : pending_action list;
   addon_action_visit : (int * action_intent) option;
   addon_operator_preview : (string * string * string) option;
-  browser_scene : (int * Wire_browser_lane.browser_scene_snapshot) Observed.t;
-  browser_screenshot : (int * Wire_browser_lane.browser_screenshot_meta) Observed.t;
+  browser_scene : Wire_browser_lane.browser_scene_snapshot Observed.t;
+  browser_screenshot : Wire_browser_lane.browser_screenshot_meta Observed.t;
   browser_last_receipt : Wire_browser_lane.browser_op_receipt Observed.t;
   models : Models_store.t;
   tool_usage : Tool_usage.t;
@@ -168,6 +168,8 @@ type t = {
   connector_names : Wire_connectors.connector_names_page Observed.t Connector_names_map.t;
   browser_lane : Wire_browser_lane.browser_lane_status Observed.t;
   browser_tabs : Wire_browser_lane.browser_tabs_response Observed.t String_map.t;
+  pending_tab_reads : int String_map.t;
+  next_tab_read : int;
   lane_addons : Wire_lane_addons.lane_addons_snapshot Observed.t;
   machine_view : machine_view option;
   next_machine_view_id : int;
@@ -329,6 +331,8 @@ let empty =
     connector_names = Connector_names_map.empty;
     browser_lane = Observed.unreported;
     browser_tabs = String_map.empty;
+    pending_tab_reads = String_map.empty;
+    next_tab_read = 0;
     lane_addons = Observed.unreported;
     machine_view = None;
     next_machine_view_id = 0;

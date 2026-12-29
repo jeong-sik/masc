@@ -79,33 +79,23 @@ let browser_lane ~now
         ~source:(Health.Source_runtime "browser") ~ko:"브라우저 레인 조회"
         ~en:"Browser lane fetch" err m
 
-let browser_tabs ~now ~client_id
+let browser_tabs ~now ~client_id ~generation
     (result : (Wire_browser_lane.browser_tabs_response, Msg.http_error) result) (m : Model.t) =
-  match result with
-  | Ok resp ->
-      (* Guard against stale tab responses after the operator selected another client. *)
-      let matches_selected =
-        match Runtime_browser_store.selected_browser_client m.runtime with
-        | Some cl -> String.equal cl.client_id client_id
-        | None -> false
-      in
-      if not matches_selected then (m, [])
-      else
-        ( {
-            m with
-            runtime =
-              Runtime_browser_store.apply_browser_tabs ~observed_at:now ~client_id resp
-                m.runtime;
-          }
-        , [] )
-  | Error err ->
-      let matches_selected =
-        match Runtime_browser_store.selected_browser_client m.runtime with
-        | Some cl -> String.equal cl.client_id client_id
-        | None -> false
-      in
-      if not matches_selected then (m, [])
-      else
+  let pending = Runtime_state.String_map.find_opt client_id m.runtime.pending_tab_reads in
+  let selected =
+    match Runtime_browser_store.selected_browser_client m.runtime with
+    | Some cl -> String.equal cl.client_id client_id
+    | None -> false
+  in
+  if not (selected && Option.exists (Int.equal generation) pending) then m, []
+  else
+    match result with
+    | Ok resp ->
+        let runtime =
+          Runtime_browser_store.apply_browser_tabs ~observed_at:now ~client_id resp m.runtime
+        in
+        { m with runtime }, []
+    | Error err ->
         let retryable =
           match err with
           | Msg.Transport _ -> true
@@ -567,100 +557,82 @@ let lane_addon_operator ~now ~instance_id ~mode_label
           (Msg.http_error_summary err) next
       , cmds )
 
-let browser_scene ~now ~client_id ~tab_id
-    (result : (Wire_browser_lane.browser_scene_snapshot, Msg.http_error) result) (m : Model.t) =
-  match result with
-  | Ok sc ->
-      let matches_selection =
-        match
-          ( Runtime_browser_store.selected_browser_client m.runtime
-          , Runtime_browser_store.selected_browser_tab m.runtime )
-        with
-        | Some cl, Some tb ->
-            String.equal cl.client_id client_id && Int.equal tb.id tab_id
-        | Some cl, None -> String.equal cl.client_id client_id
-        | None, _ -> true
-      in
-      if not matches_selection then (m, [])
-      else
-        let runtime =
-          Runtime_browser_store.apply_browser_scene ~observed_at:now ~tab_id sc
-            m.runtime
+let browser_view ~now ~client_id ~tab_id ~ko ~en ~target ~publish ~clear ~fail
+    (result : ('a Wire_browser_lane.browser_view, Msg.http_error) result) (m : Model.t) =
+  let current =
+    match Runtime_browser_store.selected_browser_client m.runtime with
+    | Some client when String.equal client.client_id client_id ->
+        (match Runtime_browser_store.selected_browser_tab m.runtime with
+         | None -> true
+         | Some tab -> Int.equal tab.id tab_id)
+    | None | Some _ -> false
+  in
+  if not current then m, []
+  else
+    match result with
+    | Error err ->
+        Update_reply_failure.read_err_reply ~now ~fail ~source:(Health.Source_runtime "browser")
+          ~ko ~en err m
+    | Ok (View_read view) ->
+        let page : Wire_browser_lane.browser_target = target view in
+        if String.equal page.target_client client_id && Int.equal page.target_tab tab_id
+           && Runtime_browser_store.target_is_current page m.runtime
+        then publish view
+        else m, []
+    | Ok View_deferred ->
+        let toast = Say.make ~ko:(ko ^ " 보류") ~en:(en ^ " deferred") in
+        Model.with_toast ~now ~level:Model.Toast_info toast (on_runtime clear m), []
+    | Ok (View_refused reason) ->
+        let detail = match reason with
+          | None -> ""
+          | Some text -> " · " ^ Chat_secrets.scrub_secrets_in_text text
         in
-        let toast =
-          Say.make
-            ~ko:
-              (Printf.sprintf "브라우저 장면 로드 (#%d · 노드 %d개)" tab_id
-                 (List.length sc.nodes))
-            ~en:
-              (Printf.sprintf "Browser scene loaded (#%d · %d nodes)" tab_id
-                 (List.length sc.nodes))
-        in
-        ({ m with runtime } |> Model.with_toast ~now ~level:Model.Toast_info toast, [])
-  | Error err ->
-      let matches_selection =
-        match Runtime_browser_store.selected_browser_client m.runtime with
-        | Some cl -> String.equal cl.client_id client_id
-        | None -> true
-      in
-      if not matches_selection then (m, [])
-      else
-        Update_reply_failure.read_err_reply ~now
-          ~fail:
-            (fun { settle_failed_read } ->
-              (on_runtime (fun (x : Runtime_state.t) ->
-                 { x with browser_scene = settle_failed_read x.browser_scene })))
-          ~source:(Health.Source_runtime "browser")
-          ~ko:(Printf.sprintf "브라우저 장면 조회 (#%d)" tab_id)
-          ~en:(Printf.sprintf "Browser scene fetch (#%d)" tab_id) err m
+        let toast = Say.make ~ko:(ko ^ " 거절" ^ detail) ~en:(en ^ " refused" ^ detail) in
+        Model.with_toast ~now ~level:Model.Toast_warning toast (on_runtime clear m), []
 
-let browser_screenshot ~now ~client_id ~tab_id
-    (result : (Wire_browser_lane.browser_screenshot_meta, Msg.http_error) result) (m : Model.t) =
-  match result with
-  | Ok shot ->
-      let matches_selection =
-        match
-          ( Runtime_browser_store.selected_browser_client m.runtime
-          , Runtime_browser_store.selected_browser_tab m.runtime )
-        with
-        | Some cl, Some tb ->
-            String.equal cl.client_id client_id && Int.equal tb.id tab_id
-        | Some cl, None -> String.equal cl.client_id client_id
-        | None, _ -> true
-      in
-      if not matches_selection then (m, [])
-      else
-        let runtime =
-          Runtime_browser_store.apply_browser_screenshot ~observed_at:now ~tab_id shot
-            m.runtime
-        in
-        let toast =
-          Say.make
-            ~ko:
-              (Printf.sprintf "스크린샷 캡처 완료 (#%d · %s · %dB)" tab_id
-                 shot.mime_type shot.base64_bytes)
-            ~en:
-              (Printf.sprintf "Screenshot captured (#%d · %s · %dB)" tab_id
-                 shot.mime_type shot.base64_bytes)
-        in
-        ( { m with runtime } |> Model.with_toast ~now ~level:Model.Toast_success toast
-        , [] )
-  | Error err ->
-      let matches_selection =
-        match Runtime_browser_store.selected_browser_client m.runtime with
-        | Some cl -> String.equal cl.client_id client_id
-        | None -> true
-      in
-      if not matches_selection then (m, [])
-      else
-        Update_reply_failure.read_err_reply ~now
-          ~fail:
-            (fun { settle_failed_read } ->
-              (on_runtime (fun (x : Runtime_state.t) ->
-                 {
-                   x with
-                   browser_screenshot = settle_failed_read x.browser_screenshot;
-                 })))
-          ~source:(Health.Source_runtime "browser")
-          ~ko:(Printf.sprintf "브라우저 스크린샷 (#%d)" tab_id)
-          ~en:(Printf.sprintf "Browser screenshot (#%d)" tab_id) err m
+let browser_scene ~now ~client_id ~tab_id result (m : Model.t) =
+  let publish (sc : Wire_browser_lane.browser_scene_snapshot) =
+    let runtime = Runtime_browser_store.apply_browser_scene ~observed_at:now sc m.runtime in
+    let count = List.length sc.nodes in
+    let toast =
+      Say.make
+        ~ko:(Printf.sprintf "브라우저 장면 (#%d · 노드 %d개%s)" tab_id count
+               (if sc.truncated then " · 일부" else ""))
+        ~en:(Printf.sprintf "Browser scene (#%d · %d nodes%s)" tab_id count
+               (if sc.truncated then " · partial" else ""))
+    in
+    Model.with_toast ~now ~level:Model.Toast_info toast { m with runtime }, []
+  in
+  browser_view ~now ~client_id ~tab_id
+    ~ko:(Printf.sprintf "브라우저 장면 조회 (#%d)" tab_id)
+    ~en:(Printf.sprintf "Browser scene fetch (#%d)" tab_id)
+    ~target:(fun (sc : Wire_browser_lane.browser_scene_snapshot) -> sc.target)
+    ~publish
+    ~clear:(fun rt -> { rt with browser_scene = Observed.unreported })
+    ~fail:(fun { settle_failed_read } ->
+      on_runtime (fun rt ->
+        { rt with browser_scene = settle_failed_read (Observed.without_value rt.browser_scene) }))
+    result m
+
+let browser_screenshot ~now ~client_id ~tab_id result (m : Model.t) =
+  let publish (shot : Wire_browser_lane.browser_screenshot_meta) =
+    let runtime = Runtime_browser_store.apply_browser_screenshot ~observed_at:now shot m.runtime in
+    let toast =
+      Say.make
+        ~ko:(Printf.sprintf "스크린샷 캡처 완료 (#%d · %s · %dB)" tab_id
+               shot.mime_type shot.image_bytes)
+        ~en:(Printf.sprintf "Screenshot captured (#%d · %s · %dB)" tab_id
+               shot.mime_type shot.image_bytes)
+    in
+    Model.with_toast ~now ~level:Model.Toast_success toast { m with runtime }, []
+  in
+  browser_view ~now ~client_id ~tab_id
+    ~ko:(Printf.sprintf "브라우저 스크린샷 (#%d)" tab_id)
+    ~en:(Printf.sprintf "Browser screenshot (#%d)" tab_id)
+    ~target:(fun (shot : Wire_browser_lane.browser_screenshot_meta) -> shot.target)
+    ~publish
+    ~clear:(fun rt -> { rt with browser_screenshot = Observed.unreported })
+    ~fail:(fun { settle_failed_read } ->
+      on_runtime (fun rt ->
+        { rt with browser_screenshot = settle_failed_read (Observed.without_value rt.browser_screenshot) }))
+    result m

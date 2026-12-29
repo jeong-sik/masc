@@ -19,6 +19,8 @@
    test_wire_values
    test_wire_work_and_board)
  (libraries
+  base64
+  masc.masc_compression
   bigstringaf
   decompress.de
   decompress.gz

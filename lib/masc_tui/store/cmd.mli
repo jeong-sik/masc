@@ -411,7 +411,7 @@ type post_request =
       verdict : [ `Approve | `Reject ];
       reason : string;
     }
-  | Post_browser_tabs of { client_id : string }
+  | Post_browser_tabs of { client_id : string; generation : int }
   | Post_oauth_login of { keeper : string; provider : string }
   | Post_oauth_identity_refresh of {
       keeper : string;
@@ -637,6 +637,7 @@ type post_request =
   | Post_browser_screenshot of { client_id : string; tab_id : int }
   | Post_browser_command of { arguments : Yojson.Safe.t }
   | Post_browser_interact of {
+      modal_submission_id : int option;
       client_id : string;
       tab_id : int;
       expected_url : string option;

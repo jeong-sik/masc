@@ -2641,7 +2641,8 @@ let test_wave2_tools_artifacts_board_renders () =
            };
          ]
     |> Runtime_browser_store.apply_browser_op_receipt ~observed_at:now_mono
-         { ok = true; summary = "click done"; data_json = None; error = None }
+         (Wire_browser_lane.Interaction_completed
+            { target_client = "ego-space-1"; target_space = Some 1; target_tab = 42 })
   in
   let g_erd =
     render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->

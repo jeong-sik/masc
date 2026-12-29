@@ -150,12 +150,13 @@ let test_feature_wave1_store_and_polish_nits () =
   in
   Alcotest.(check int) "Runtime_addons_browser has 2 focusable panes" 2
     (Pane_layout.focusable_pane_count m_ab);
-  let _, cmds_t = Update.step ~now:t1 m_ab (Msg.Key_event (char_key "t")) in
+  let m_ab, cmds_t = Update.step ~now:t1 m_ab (Msg.Key_event (char_key "t")) in
+  let generation = Runtime_state.String_map.find "ego-1" m_ab.runtime.pending_tab_reads in
   Alcotest.(check bool) "[t] emits Post_browser_tabs for selected client" true
     (has_cmd
        (function
-         | Cmd.Http_post { req = Cmd.Post_browser_tabs { client_id = "ego-1" }; _ } ->
-             true
+         | Cmd.Http_post { req = Cmd.Post_browser_tabs { client_id = "ego-1"; generation = sent }; _ } ->
+             Int.equal generation sent
          | _ -> false)
        cmds_t);
   (* Stale Reply_browser_tabs for wrong client_id must be ignored *)
@@ -167,7 +168,7 @@ let test_feature_wave1_store_and_polish_nits () =
            reply =
              Msg.Reply_browser_tabs
                {
-                 client_id = "other-client";
+                 client_id = "other-client"; generation;
                  result =
                    Ok
                      (Wire_browser_lane.Tabs_read {
@@ -191,7 +192,7 @@ let test_feature_wave1_store_and_polish_nits () =
            reply =
              Msg.Reply_browser_tabs
                {
-                 client_id = "ego-1";
+                 client_id = "ego-1"; generation;
                  result =
                    Ok
                      (Wire_browser_lane.Tabs_read {
@@ -695,6 +696,8 @@ let test_pr54465_p2_fixes () =
         |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl;
     }
   in
+  let m_bl, _ = Update.step ~now:t1 m_bl (Msg.Key_event (char_key "t")) in
+  let generation = Runtime_state.String_map.find "ego-a" m_bl.runtime.pending_tab_reads in
   let m_bl_err, _ =
     Update.step ~now:t1 m_bl
       (Msg.Http_reply
@@ -703,7 +706,7 @@ let test_pr54465_p2_fixes () =
            reply =
              Msg.Reply_browser_tabs
                {
-                 client_id = "ego-a";
+                 client_id = "ego-a"; generation;
                  result =
                    Error
                      (Msg.Http_error

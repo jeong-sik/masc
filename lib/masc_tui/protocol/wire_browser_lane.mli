@@ -104,18 +104,33 @@ val encode_browser_tabs_request : client_id:string -> Yojson.Safe.t
 val decode_browser_tabs_response :
   Yojson.Safe.t -> (browser_tabs_response, string) result
 
+type 'a browser_view =
+  | View_read of 'a
+  | View_deferred
+  | View_refused of string option
+
+type browser_target = {
+  target_client : string;
+  target_space : int option;
+  target_tab : int;
+}
+
+type node_kind =
+  | Text
+  | Raster
+  | Region
+  | Control of { clickable : bool; editable : bool; disabled : bool }
+
 type browser_scene_node_summary = {
   node_id : string;
-  kind : string;
+  kind : node_kind;
   tag : string;
   text : string;
-  clickable : bool;
-  editable : bool;
 }
 
 type browser_scene_snapshot = {
   document_id : string;
-  tab_id : int option;
+  target : browser_target;
   url : string;
   title : string;
   width : float;
@@ -132,22 +147,25 @@ val encode_browser_scene_request :
   client_id:string -> tab_id:int -> view:[ `Content | `Regions ] -> Yojson.Safe.t
 
 val decode_browser_scene_response :
-  Yojson.Safe.t -> (browser_scene_snapshot, string) result
+  client_id:string -> tab_id:int -> view:[ `Content | `Regions ] ->
+  Yojson.Safe.t -> (browser_scene_snapshot browser_view, string) result
 
 type browser_screenshot_meta = {
-  tab_id : int;
+  target : browser_target;
   url : string;
   title : string;
   mime_type : string;
-  base64_bytes : int;
+  image_bytes : int;
   elapsed_ms : float option;
 }
 
 val encode_browser_screenshot_request :
   client_id:string -> tab_id:int -> Yojson.Safe.t
 
+(** Check the requested tab, declared type, Base64, PNG dimensions and chunks.
+    [image_bytes] measures the decoded payload. *)
 val decode_browser_screenshot_response :
-  Yojson.Safe.t -> (browser_screenshot_meta, string) result
+  client_id:string -> tab_id:int -> Yojson.Safe.t -> (browser_screenshot_meta browser_view, string) result
 
 val encode_browser_interact_request :
   client_id:string ->
@@ -161,12 +179,22 @@ val encode_browser_interact_request :
   unit ->
   Yojson.Safe.t
 
-type browser_op_receipt = {
-  ok : bool;
-  summary : string;
-  data_json : Yojson.Safe.t option;
-  error : string option;
-}
+type browser_operation =
+  | Command
+  | Interaction of {
+      client_id : string;
+      tab_id : int;
+      action : string;
+      expected_url : string option;
+    }
 
+type browser_op_receipt =
+  | Command_completed
+  | Interaction_completed of browser_target
+  | Operation_deferred
+  | Operation_failed of string
+
+(** A command needs the browser's answer inside the MCP result. An
+    interaction needs a receipt for its own client, tab and action. *)
 val decode_browser_op_receipt :
-  Yojson.Safe.t -> (browser_op_receipt, string) result
+  request:browser_operation -> Yojson.Safe.t -> (browser_op_receipt, string) result

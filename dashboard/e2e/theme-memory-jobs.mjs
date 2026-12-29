@@ -1,6 +1,7 @@
 // Navigate from the actual reader. The two job reads and notices use the
 // gallery's local server. There is no model call or workspace mutation.
 import assert from 'node:assert/strict'
+import diff from '../src/__generated__/WorldMemoryDiffReadsQuery.graphql.ts'
 import { MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH, modelJobPath, ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
@@ -137,12 +138,14 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const periods = []
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
-    const init = { body: req.postData() }
-    const query = parseGraphqlRequest(req.url(), init)
+    const query = parseGraphqlRequest(req.url(), { body: req.postData() })
     if (query?.op === 'WorldMemoryDiffReadsQuery') {
       periods.push(query.vars.window)
       if (query.vars.window !== 'WINDOW_7D') {
-        return route.fulfill({ json: await log.answer(req.url(), init).json() })
+        // A production Relay request can carry just the document id.
+        // Execute the corresponding compiled document with its actual variables.
+        const body = JSON.stringify({ operationName: query.op, query: diff.params.text, variables: query.vars })
+        return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
       }
     } else if (query?.op !== 'MemoryTabWorldMemoryQuery') return route.fallback()
     return route.fulfill({ status: 503, json: { error: 'store unavailable' } })

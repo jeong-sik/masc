@@ -1,4 +1,5 @@
 // Production lifecycle decisions with synthetic audio/MIDI effects. No device is opened.
+import { sourcePaths } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -15,7 +16,7 @@ import AVFoundation
 import CoreAudio
 var reviewHost: UInt64 = 1_000_000_000
 var epochReplies:[[String:Any]]=[]
-func audioEmit(_ event:[String:Any])throws{epochReplies.append(event)}
+func emit(_ event:[String:Any])throws{epochReplies.append(event)}
 func report(_ value:String){FileHandle.standardError.write(Data((value+"\\n").utf8))}
 final class FakeTimer {
  var handler:(()->Void)?,cancelled=false
@@ -289,7 +290,7 @@ print("ARRANGEMENT_CLOCK_DECISIONS_PASS: fresh successful render fence, stale/er
 const dir=await mkdtemp(join(process.env.TMPDIR ?? '/tmp','masc-arrangement-clock-'))
 try {
 await writeFile(join(dir,'main.swift'),swift)
-let result=spawnSync('xcrun',['swiftc',join(dir,'main.swift'),new URL('CaptureAudioClock.swift',import.meta.url).pathname,new URL('PulseAudioClock.swift',import.meta.url).pathname,'-module-cache-path',join(dir,'modules'),'-o',join(dir,'probe'),'-framework','AVFoundation'],{encoding:'utf8'})
+let result=spawnSync('xcrun',['swiftc',join(dir,'main.swift'),...sourcePaths(['AudioFailure','CaptureAudioClock','PulseAudioClock']),'-module-cache-path',join(dir,'modules'),'-o',join(dir,'probe'),'-framework','AVFoundation'],{encoding:'utf8'})
 assert.equal(result.status,0,result.stderr)
 result=spawnSync(join(dir,'probe'),[],{encoding:'utf8'})
 assert.equal(result.status,0,result.stderr)

@@ -1,10 +1,5 @@
 import Synchronization
 
-struct PcmFailure: Error, CustomStringConvertible {
-    let description: String
-    init(_ message: String) { description = message }
-}
-
 // One audio-thread writer publishes an immutable frame/host pair. Observers
 // acquire the publication before reading either field; no callback IO or lock.
 @available(macOS 15.0, *)
@@ -40,7 +35,7 @@ final class PcmRing {
     let anchor = PcmRenderAnchor()
 
     init(capacity: Int) throws {
-        guard capacity > 0, capacity <= Int.max / 2 else { throw PcmFailure("invalid PCM queue capacity") }
+        guard capacity > 0, capacity <= Int.max / 2 else { throw AudioFailure("invalid PCM queue capacity") }
         self.capacity = capacity
         samples = .allocate(capacity: capacity * 2)
         samples.initialize(repeating: 0, count: capacity * 2)
@@ -55,11 +50,11 @@ final class PcmRing {
         fault.store(2, ordering: .releasing)
     }
     func append(_ values: [Float]) throws {
-        guard !stopped.load(ordering: .acquiring), fault.load(ordering: .acquiring) == 0 else { throw PcmFailure("PCM output is retired") }
-        guard !values.isEmpty, values.count % 2 == 0, values.allSatisfy(\.isFinite) else { throw PcmFailure("invalid finite stereo PCM") }
+        guard !stopped.load(ordering: .acquiring), fault.load(ordering: .acquiring) == 0 else { throw AudioFailure("PCM output is retired") }
+        guard !values.isEmpty, values.count % 2 == 0, values.allSatisfy(\.isFinite) else { throw AudioFailure("invalid finite stereo PCM") }
         let count = values.count / 2, start = written.load(ordering: .relaxed)
         let (end, overflow) = start.addingReportingOverflow(UInt64(count))
-        guard !overflow, UInt64(count) <= UInt64(capacity) - available else { throw PcmFailure("PCM producer exceeded output capacity") }
+        guard !overflow, UInt64(count) <= UInt64(capacity) - available else { throw AudioFailure("PCM producer exceeded output capacity") }
         for index in 0..<count {
             let slot = Int((start + UInt64(index)) % UInt64(capacity)) * 2
             samples[slot] = values[index * 2]; samples[slot + 1] = values[index * 2 + 1]

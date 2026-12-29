@@ -2,13 +2,16 @@ import Foundation
 
 // What every music program does around its own work: one JSON object per line
 // on stdout, commands as lines on stdin, and a stop instead of a sudden end.
-func emit(_ value: [String: Any]) throws {
-    var bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
-    bytes.append(10); try FileHandle.standardOutput.write(contentsOf: bytes)
+func encoded(_ value: [String: Any]) throws -> Data {
+    var line = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    line.append(10)
+    return line
 }
-func diagnostic(_ error: Error) {
-    try? FileHandle.standardError.write(contentsOf: Data("\(error)\n".utf8))
+func emit(_ value: [String: Any]) throws { try FileHandle.standardOutput.write(contentsOf: encoded(value)) }
+func report(_ message: String) {
+    try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8))
 }
+func diagnostic(_ error: Error) { report(String(describing: error)) }
 
 // The caller keeps the returned sources for as long as it wants the signals.
 func onStopSignals(on queue: DispatchQueue = .main, _ stop: @escaping () -> Void) -> [DispatchSourceSignal] {

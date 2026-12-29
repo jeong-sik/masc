@@ -43,5 +43,5 @@ for fraction in [("0","1"),("01","1"),("2","2"),("1","1000000000"),(String(UInt1
 }
 print("PRACTICE_CLOCK_PASS absolute rational beats, bar accents, partial buffers, far seek, final sample, sample-resolution and overflow rejection")
 `)
-  console.log(runSwift([main, ...sourcePaths(['CaptureAudioClock', 'PulseAudioClock'])], binary))
+  console.log(runSwift([main, ...sourcePaths(['AudioFailure', 'CaptureAudioClock', 'PulseAudioClock'])], binary))
 } finally { await rm(directory, { recursive: true, force: true }) }

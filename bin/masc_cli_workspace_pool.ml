@@ -122,27 +122,32 @@ let status ~opted_out pool =
 ;;
 
 let with_selection_lock disabled run =
-  let fd = Unix.openfile (disabled ^ ".lock") [Unix.O_WRONLY; Unix.O_CREAT; Unix.O_CLOEXEC] 0o600 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
-    Unix.lockf fd Unix.F_LOCK 0;
-    run ())
+  match File_lock_eio.with_durable_lock_observed ~lock_path:(disabled ^ ".lock") run with
+  | Lock_not_acquired error -> Error (File_lock_eio.durable_lock_error_to_string error)
+  | Body_completed { value; release_error } ->
+    Option.iter (fun error ->
+      prerr_endline (File_lock_eio.durable_lock_error_to_string error)) release_error;
+    value
 ;;
 
 let opt_out_revision path =
-  match Unix.lstat path with
-  | stat -> Some (stat.Unix.st_dev, stat.st_ino, stat.st_ctime)
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+  match Fs_compat.load_owned_regular_file_with_snapshot ~single_link:true
+          ~owner_uid:(Unix.geteuid ()) ~ownership_root:(Filename.dirname path) path with
+  | Ok None -> Ok None
+  | Ok (Some marker) when String.equal marker.content "off\n" -> Ok (Some marker.snapshot)
+  | Ok (Some _) -> Error "unrecognized workspace pool opt-out file. Preserved the selection."
+  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
 ;;
 
 let configure ~base_path ~port mode =
   let runtime_config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  let* text = Runtime_config_file.load_file_result runtime_config_path in
-  let* expected = Config.workspace_pool text in
-  let save = publish ~base_path ~port ~runtime_config_path ~expected in
   (* Before the first endpoint exists there is no default_for_new_keepers
      field to turn off. Remember the choice without creating a dummy route. *)
   let disabled = Filename.concat base_path ".masc/workspace-pool.disabled" in
-  let initial_opt_out = opt_out_revision disabled in
+  let* initial_opt_out = opt_out_revision disabled in
+  let* text = Runtime_config_file.load_file_result runtime_config_path in
+  let* expected = Config.workspace_pool text in
+  let save = publish ~base_path ~port ~runtime_config_path ~expected in
   let remember_off () = Fs_compat.save_file_atomic_strict disabled "off\n" in
   match mode, expected with
   | Status, _ -> Ok (status ~opted_out:(Option.is_some initial_opt_out) expected)
@@ -173,11 +178,13 @@ let configure ~base_path ~port mode =
     let* worker_port = prepare ~base_path ~expected_port in
     let* () =
       with_selection_lock disabled (fun () ->
-        if opt_out_revision disabled <> initial_opt_out then
+        let* current_opt_out = opt_out_revision disabled in
+        if not (Option.equal Fs_compat.equal_owned_regular_file_snapshot current_opt_out initial_opt_out) then
           Error "workspace pool preference changed during setup. Preserved the selection."
         else
           let* () = save ~worker_port ~selected:true in
-          if mode = Firecracker && Option.is_some initial_opt_out then Unix.unlink disabled;
+          if mode = Firecracker && Option.is_some initial_opt_out
+          then ignore (Fs_compat.unlink_if_exists disabled : bool);
           Ok ())
     in
     Ok (Printf.printf

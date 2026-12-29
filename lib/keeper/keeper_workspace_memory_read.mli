@@ -9,8 +9,10 @@ val handle
     Their ids answer like missing ids. [view=conflicts] lists the same
     visible pairs or groups as [view=index], without claims or resources.
     Search and detail reads report the distinct states of a World fact's
-    original ordinary sources. This separate observation does not verify
-    meaning. Bulk inventories, briefings and turn preparation do not open
+    original ordinary sources. [curator_sources] reports their classification
+    from one separately observed reader-visible Curator ledger per page. An
+    unreadable ledger gives no evidence. Neither check verifies meaning.
+    Bulk inventories, briefings and turn preparation do not open
     the proposing Keepers' stores. The briefing shows the World digest for
     this reader and stays pending when only the Curator ledger exists.
     {!World_memory_types.scrub_fact} shows the Keeper the source fact ids

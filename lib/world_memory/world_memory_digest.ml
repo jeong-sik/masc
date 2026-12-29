@@ -45,8 +45,7 @@ let one_line = String.map (fun c -> if Char.code c < 0x20 || Char.code c = 0x7f 
 
 (* Keep the lifecycle ordering, including when the omission count needs
    more space. Do not format the tail of a large workspace for every turn. *)
-let within ~bytes ~rest ~render rows =
-  let size line = 1 + String.length line in
+let within ?(size = fun line -> 1 + String.length line) ~bytes ~rest ~render rows =
   let rec finish shown used count =
     let notice = Printf.sprintf "- ... (+%d more %s)" count rest in
     if used + size notice <= bytes

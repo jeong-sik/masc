@@ -401,9 +401,20 @@ World proposals are never counted as Curator classifications. Its briefing body
 is available on demand via `view=briefing`. World Memory lists visible
 facts by lifecycle and latest write within a lifecycle. A `Canonical`
 label can come from a joint Keeper proposal. It does not prove the
-underlying claim. The Librarian can separately receive a 4 KiB index
-of readable canonical facts and resource counts as untrusted notes
-when its question includes memory. An isolated item lacks that index.
+underlying claim. When a Librarian question includes memory, it may
+also include a preview of readable canonical facts and resource counts.
+It pairs each claim with its scope, the two inputs that identify a
+possible duplicate. A promotion cites local memory names.
+The 4 KiB limit covers the entire `world_index:` line, including the
+untrusted notice, JSON escaping and final newline. The exact line is
+part of the question ID. An isolated item lacks that index. Omission
+from this preview cannot establish novelty or corroborate a proposal.
+
+The next Keeper turn may receive all, part or none of its ordinary
+memory. The Librarian carries forward the scope, timing and evidence
+needed for pending decisions in `working_state`. A name such as `m3`
+only identifies a fact in its own question. Valid user and safety
+constraints remain in ordinary memory as well.
 
 `view=conflicts` returns only visible conflict pairs or Curator groups.
 Open World endpoints individually by `id`. `view=index` also includes
@@ -415,6 +426,11 @@ list. Edges are read separately.
 
 The Curator file uses strict atomic replacement and schema decoding. A
 missing file is a separate discovery state.
+
+The dashboard can compare a current World revision to its sources through
+`worldProposal`. Its reader and the Keeper use the same Curator membership
+index. The dashboard can display the reader's enriched member rows. Keeper
+responses expose only the source states and classification for a fact.
 
 Opening a World fact or getting it in a search page reports `source_states`.
 The host first obtains the visible World revision. It then consults the
@@ -434,6 +450,17 @@ another Keeper's source IDs, texts or the number of sources.
 A fact can have several states. None authorizes an action or a lifecycle
 change. Discovery, index and briefing do not read these source stores.
 Use the returned revision to detect changes between search and detail.
+
+When a World page names ordinary sources, a single separate read of the
+Curator ledger supplies `curator_sources` for the page. The host applies
+the reader's permissions to every member of each group first. `one_claim`
+uses the same grouping rule as promotion. `multiple_claims` means every
+source was classified but the claims differ. Any visible conflict yields
+`in_conflict` even if another source has no classification. Missing,
+hidden, excluded or unreadable classifications otherwise give `unresolved`.
+No group IDs or Curator text are included. A Curator conflict does not
+create a World edge or change its conflict count. The Curator, original
+stores and World revision can change independently between observations.
 
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and

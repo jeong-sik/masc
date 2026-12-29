@@ -428,6 +428,14 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
   Fs_compat.mkdir_p keepers_dir;
   Fs_compat.mkdir_p turns_dir;
   let keeper_id = "keeper-live-molt" in
+  let world_index =
+    let guide : Masc.World_memory_types.index_entry =
+      { entry_id = "wiki:guide"; kind = Wiki_page; title = "Guide"; uri = "masc://wiki/guide"
+      ; summary = "Shared invariant"; facets = []; sha256 = None; updated_seq = 1 }
+    in
+    Masc.World_memory_snapshot.visible ~reads_keeper:(Fun.const true) ~facts:[] ~entries:[ guide ]
+    |> Masc.World_memory_librarian_index.of_visible |> Option.get
+  in
   let turns_path =
     Masc.Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id
   in
@@ -493,7 +501,7 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
     (* Build the REAL wire question with molt_trigger + world_index! *)
     let room =
       Masc.Librarian_question.make_room
-        ~world_index:"[world] shared invariant"
+        ~world_index
         ?molt_trigger:input.asked.molt_trigger
         ~lane:input.lane.question
         ~from:tail

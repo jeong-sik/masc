@@ -22,7 +22,7 @@ let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
 (* A proposal names local facts at promotion time. Check their identities
    only for the requested page, after the World read transaction has closed.
    Share no source text, paths, IDs, counts or per-proposer breakdown. *)
-let source_states ~reads_keeper ~base_path facts =
+let source_fields ~reads_keeper ~base_path facts =
   let module World = World_memory_types in
   let proposals (fact : World.world_fact) = World.proposals_of_provenance fact.provenance in
   let sources =
@@ -30,9 +30,26 @@ let source_states ~reads_keeper ~base_path facts =
     |> List.concat_map (fun (p : World.proposal) ->
       List.map (fun id -> p.keeper_id, id) p.source_fact_ids)
   in
-  let observe =
+  let module Sources = World_memory_sources in
+  let observe, curator =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Workspace_memory_context.observe_originals ~base_path ~reads_keeper ~sources)
+      let observe = Workspace_memory_context.observe_originals ~base_path ~reads_keeper ~sources in
+      let curator =
+        if List.exists (fun (_, id) -> Keeper_memory_os_types.is_ordinary_memory_id id) sources
+        then
+          match Workspace_memory_ledger.read_curator_for_reader ~reads_keeper ~base_path with
+          | Ok ledger -> Some (Sources.of_ledger ledger)
+          | Error _ -> None
+        else None
+      in
+      observe, curator)
+  in
+  let alignment fact =
+    match Option.fold ~none:Sources.Unresolved ~some:(fun t -> Sources.alignment t fact) curator with
+    | One_claim -> "one_claim"
+    | Multiple_claims -> "multiple_claims"
+    | In_conflict -> "in_conflict"
+    | Unresolved -> "unresolved"
   in
   let of_proposal (p : World.proposal) =
     match p.source_fact_ids with
@@ -48,7 +65,9 @@ let source_states ~reads_keeper ~base_path facts =
   in
   fun fact ->
     let states = List.concat_map of_proposal (proposals fact) in
-    `List (List.map (fun state -> `String (name state)) (List.sort_uniq compare states))
+    [ "source_states", `List (List.map (fun state -> `String (name state)) (List.sort_uniq compare states))
+    ; "curator_sources", `String (alignment fact)
+    ]
 ;;
 
 let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
@@ -126,15 +145,15 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
              | Resource_hit _ -> None)
            hits
        in
-       let states = source_states ~reads_keeper ~base_path facts in
+       let fields = source_fields ~reads_keeper ~base_path facts in
        let hit_json = function
          | World_memory_search.Resource_hit row -> `Assoc (World_memory_types.search_hit_fields row)
          | Fact_hit (row, fact) ->
            `Assoc
              (World_memory_types.search_hit_fields row
               @ [ "revision", `Int fact.revision
-                ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
-                ; "source_states", states fact ])
+                ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle) ]
+              @ fields fact)
        in
        ok_data
          (`Assoc
@@ -158,15 +177,14 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
      with
      | Ok None -> ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
-       let states = source_states ~reads_keeper ~base_path [fact] in
+       let fields = source_fields ~reads_keeper ~base_path [fact] in
        ok_data
          (`Assoc
-            [ "found", `Bool true
-            ; "fact", fact_json fact
-            ; "source_states", states fact
-            ; "semantic_verification", `String "not_performed"
-            ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
-            ])
+            ([ "found", `Bool true
+             ; "fact", fact_json fact
+             ; "semantic_verification", `String "not_performed"
+             ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
+             ] @ fields fact))
      | Error e -> err_of e)
 
 let handle_curator ~reads_keeper ~base_path selection =

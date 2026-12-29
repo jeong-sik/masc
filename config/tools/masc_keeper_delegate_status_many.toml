@@ -7,7 +7,8 @@ masc_keeper_delegate_status takes, and the targets may differ. The result \
 lists one entry per element in the order given: data holds what \
 masc_keeper_delegate_status returns for that operation, error holds the error \
 it would return. An operation that cannot be read does not stop the others. \
-A malformed element rejects the whole call and names its index."""
+A malformed element rejects the whole call and names its index. For failed \
+entries, check each issue and effect_notice independently before any handoff."""
 
 # Held back from the request until the model asks for it by name, as
 # masc_keeper_delegate_status is. A Keeper reads several operations at once

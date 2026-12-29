@@ -9,6 +9,11 @@ Keeper is inside a turn, the result also carries target_turn_age_s, the \
 seconds that turn has run. To read several operations in one call, use \
 masc_keeper_delegate_status_many.
 
+For a failed operation, check issue and effect_notice before handing off \
+work. With check_effect, verify changes with the original target or the \
+authoritative destination first. With effect_committed, preserve completed \
+changes. Failure to get a reply does not show that nothing happened.
+
 For a succeeded operation, completed_reply returns the original full assistant \
 reply for its exact outcome_ref, or an explicit unavailable reason. Do not \
 delegate again or relay it through Board merely to retrieve the existing answer."""

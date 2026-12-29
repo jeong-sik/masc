@@ -45,7 +45,7 @@ beforeEach(() => {
     drafts: [aDraft(2, [shot]), aDraft(1, [shot])],
     pins: [
       pin, { ...pin, id: 3, say: '선택 해제' }, { ...pin, id: 4, draft: 1, say: '다른 시안' },
-      { ...pin, id: 5, say: '점수가 먼저 보입니다\n시간은 작습니다', who: 'scout' },
+      { ...pin, id: 5, on: '경기\n점수판', say: '점수가 먼저 보입니다\n시간은 작습니다', who: 'scout' },
     ],
   }] })
   upload = () => Response.json(attachment)
@@ -323,7 +323,7 @@ it('queues the chosen pins for the design owner with no implicit transfer or ans
   for (const omit of ['선택 해제', '다른 시안', original]) expect(text).not.toContain(omit)
   // Its reader can tell the words of another Keeper from those of the person.
   const lineOf = (say: string) => String(text).split('\n').find(line => line.includes(say))
-  expect(lineOf('시간은 작습니다')).toContain('scout의 메모 — 점수가 먼저 보입니다 시간은 작습니다')
+  expect(lineOf('시간은 작습니다')).toMatch(/scout의 메모.*경기 점수판.*점수가 먼저 보입니다/)
   expect(lineOf(pin.say)).not.toContain('scout')
   expect(messages[0]).not.toHaveProperty('attachments')
   expect(messages[0]).not.toHaveProperty('admission_intent')

@@ -23,7 +23,6 @@ export const PROMPT_BLOCK_IDS = [
   'recalled_memory_status',
   'operator_note',
   'arrived_stimuli',
-  'waiting_operations',
   'meter',
 ] as const
 

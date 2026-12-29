@@ -16,8 +16,7 @@ export const BLOCK_NAMES: Readonly<Record<PromptBlockId, { readonly label: strin
   recalled_memory_status: { label: '회상 판정', what: '판정 결과, 그 턴, 가져온 id' },
   operator_note: { label: '운영자가 전한 말', what: '운영자가 이 턴에 한 번 전한 말' },
   arrived_stimuli: { label: '턴 중 도착', what: '턴이 시작된 뒤 대기열에 들어온 항목. 도구 결과 뒤 라운드에만 실립니다' },
-  waiting_operations: { label: '대기 중인 대화', what: '시작 가능한 요청이 있을 때 표시하는 대기 중인 전체 대화 요청 수' },
-  meter: { label: '계기판', what: '이번 턴의 요청 순번, 직전 요청 크기, 토큰·비용, 경과 시간 한 줄' },
+  meter: { label: '계기판', what: '시작할 수 있는 대화가 있으면 대기 건수를 표시합니다. 사용량 표시를 켜면 요청 순번, 직전 요청 크기, 토큰·비용과 경과 시간도 보입니다.' },
 }
 
 export const MEMORY_BLOCK_IDS: ReadonlySet<PromptBlockId> = new Set([

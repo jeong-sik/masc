@@ -49,16 +49,12 @@
     the next provider round that follows tool results, once, and the row stays
     queued.
 
-    [Waiting_operations] carries only the host's count of queued chat
-    operations when one is eligible. No outside writer or message content
-    comes with the count.
-
-    [Meter] is one line of the Keeper's own readings: which provider request
-    of its turn this is, the previous request's input size, this turn's
-    tokens and cost, and the time since the turn began
-    ([Keeper_turn_meter]). Only a Keeper whose TOML sets
-    [keeper.meter = true] has it, and only on an Agent Core attempt
-    (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). *)
+    [Meter] carries the host's current readings on Agent Core attempts.
+    It includes a count of queued chat operations when one is eligible
+    (docs/rfc/RFC-backlog-never-preempts-a-running-turn.md). No outside
+    writer or message content comes with the count. Only [keeper.meter = true]
+    adds request number, previous request size, tokens, cost and elapsed
+    time ([Keeper_turn_meter], docs/rfc/RFC-keeper-sees-a-meter-each-step.md). *)
 
 type t =
   | Keeper_instructions
@@ -75,7 +71,6 @@ type t =
   | Recalled_memory_status
   | Operator_note
   | Arrived_stimuli
-  | Waiting_operations
   | Meter
 
 val equal : t -> t -> bool
@@ -162,12 +157,9 @@ val injected_on_post_tool_round : t -> bool
     [Arrived_stimuli] answers [true]. Each event row is listed only once
     after tool results.
 
-    [Waiting_operations] answers [true]. The independent chat count is
-    available from the first request. Request-only contexts need a fresh
-    reading on each request. Retained attempts tell a count on a rise.
-
-    [Meter] answers [true]: it is a new reading on each request, not state
-    told again. A Keeper whose TOML sets [keeper.meter = true] carries it on
+    [Meter] answers [true]. The chat count is available from the first
+    request. Request-only contexts need a fresh reading on each request.
+    Retained attempts report a rise. The optional usage line is fresh on
     every request of an Agent Core attempt.
 
     [Temporal_summary] is one of those first-round blocks for the same
@@ -200,9 +192,8 @@ val resent_when_held : t -> bool
     source name the same admitted operation. A different operation changes
     the observation bytes and is delivered independently.
 
-    [Arrived_stimuli] and [Waiting_operations] answer [false]. An
-    official-client resume carries neither. [Meter] answers [false] for
-    the same reason: it is produced only on an Agent Core attempt.
+    [Arrived_stimuli] and [Meter] answer [false]. An official-client
+    resume carries neither.
 
     [Recalled_memory_status] answers [true]: each turn's line names its own
     turn, so an unchanged copy is still a new line, and the session reads the

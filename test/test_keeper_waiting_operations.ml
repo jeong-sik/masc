@@ -177,7 +177,7 @@ let test_request_carriers () =
     let post_tool_round = Option.is_some !previous in
     let checkpoint_owner = Runtime_execution.Masc_agent_core in
     let block =
-      Keeper_run_tools_hooks.request_queue_blocks tracker ~checkpoint_owner
+      Keeper_run_tools_hooks.request_readings tracker ~checkpoint_owner ~usage_line:None
         ~request_only_context ~post_tool_round
         ~arrived:(fun () ->
           if not post_tool_round then Alcotest.fail "the first intake already read events";
@@ -213,7 +213,7 @@ let test_request_carriers () =
   check_notice "no duplicate in retained history" Waiting.Not_waiting (retained ~queued:3 ~ready:true);
   check_notice "nothing is left behind" Waiting.Not_waiting (fresh ~queued:0 ~ready:false);
   let blocks =
-    Keeper_run_tools_hooks.request_queue_blocks tracker
+    Keeper_run_tools_hooks.request_readings tracker ~usage_line:None
       ~checkpoint_owner:Runtime_execution.Masc_agent_core ~request_only_context:true
       ~post_tool_round:true ~arrived:(fun () -> Some "arrival-673")
       ~read:(fun () -> projection 7) ~on_unavailable:unexpected
@@ -242,7 +242,7 @@ let test_unreadable_retry_confirms_no_count () =
 ;;
 
 let test_client_seed_does_not_read_the_queue () =
-  let block = Keeper_run_tools_hooks.request_queue_blocks (Waiting.create_tracker ())
+  let block = Keeper_run_tools_hooks.request_readings (Waiting.create_tracker ()) ~usage_line:None
       ~checkpoint_owner:Runtime_execution.Official_client ~request_only_context:false
       ~post_tool_round:false ~arrived:(fun () -> Alcotest.fail "no arrived rows")
       ~read:(fun () -> Alcotest.fail "no frozen chat count")

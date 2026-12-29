@@ -125,7 +125,6 @@ let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
       | (Block (Prompt_block_id.Recalled_memory_status), _)
       | (Block (Prompt_block_id.Operator_note), _)
       | (Block (Prompt_block_id.Arrived_stimuli), _)
-      | (Block (Prompt_block_id.Waiting_operations), _)
       | (Block (Prompt_block_id.Meter), _) -> Not_applicable in
     spans :=
       { kind
@@ -314,7 +313,6 @@ let block_author = function
   | Prompt_block_id.Constitution_amendments
   | Prompt_block_id.Temporal_summary
   | Prompt_block_id.Recalled_memory_status
-  | Prompt_block_id.Waiting_operations
   | Prompt_block_id.Meter -> Keeper_context_layers.Host_state
   | Prompt_block_id.Active_goals
   | Prompt_block_id.Direct_input_source

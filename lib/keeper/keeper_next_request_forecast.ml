@@ -307,7 +307,6 @@ let read_composition (components : Turn_record.input_component list) =
              | Prompt_block_id.Recalled_memory_status
              | Prompt_block_id.Operator_note
              | Prompt_block_id.Arrived_stimuli
-             | Prompt_block_id.Waiting_operations
              | Prompt_block_id.Meter ) as id) ->
           ( instructions
           , schemas

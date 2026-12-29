@@ -28,18 +28,25 @@ let create_tool_observer_serialization () : tool_observer_serialization =
 
 (* Event rows belong to the turn's intake. The owner inventory is separate:
    a direct request may be waiting before any tool has run. *)
-let request_queue_blocks tracker ~checkpoint_owner ~request_only_context ~post_tool_round
-    ~arrived ~read ~on_unavailable =
+let request_readings tracker ~checkpoint_owner ~request_only_context ~post_tool_round
+    ~arrived ~usage_line ~read ~on_unavailable =
   let arrivals = if post_tool_round then arrived () else None in
   let waiting =
     Keeper_waiting_operations.block tracker ~checkpoint_owner ~request_only_context
       ~read ~on_unavailable
   in
-  (* Only the event rows may carry someone else's text. Counting eligible
-     work must not attribute a new writer to this conversation. *)
+  (* A single Meter holds the host's readings, whether either or both
+     are present. Persisted turn readers reject duplicate and unknown ids.
+     Only the event rows may carry someone else's text. *)
+  let meter =
+    match waiting, usage_line with
+    | Some count, Some usage -> Some (count ^ "\n" ^ usage)
+    | Some _, None -> waiting
+    | None, _ -> usage_line
+  in
   let block id = function None -> [] | Some text -> [id, text] in
   block Prompt_block_id.Arrived_stimuli arrivals
-  @ block Prompt_block_id.Waiting_operations waiting
+  @ block Prompt_block_id.Meter meter
 ;;
 
 type agent_setup =
@@ -351,8 +358,8 @@ let assemble_hooks
           Log.Keeper.warn ~keeper_name:meta.name
             "arrived stimuli unavailable; this round carries none: %s" detail)
     in
-    let queue_blocks ~checkpoint_owner ~post_tool_round =
-      request_queue_blocks !waiting_tracker ~checkpoint_owner ~post_tool_round
+    let readings ~checkpoint_owner ~post_tool_round ~usage_line =
+      request_readings !waiting_tracker ~checkpoint_owner ~post_tool_round ~usage_line
         ~request_only_context:!request_only_context ~arrived
         ~read:(fun () ->
           match
@@ -788,28 +795,19 @@ let assemble_hooks
                    record_block Prompt_block_id.Librarian_working_context
                      (Yojson.Safe.to_string (`Assoc
                         ["status", `String "unavailable"; "guidance_error", `String detail])));
-                (* Last in assembly order. It is the most recent fact
-                   the keeper has, and when it disagrees with an earlier block
-                   the later text is the one that reads as current. Stamped
-                   consumed only after the block is assembled, so a turn that
-                   fails before this point does not burn the note. *)
+                let usage_line =
+                  match profile_defaults.Keeper_types_profile_defaults.meter, !usage_report_of_attempt with
+                  | Some true, Some Runtime_execution.Each_agent_core_response ->
+                    Some (Keeper_turn_meter.render
+                            acc.Keeper_run_tools_hook_accumulator.meter
+                            ~now:(Mtime_clock.now ()))
+                  | Some true, (Some Runtime_execution.Client_usage_stream | None)
+                  | (Some false | None), (Some _ | None) -> None
+                in
                 List.iter (fun (id, text) -> record_block id text)
-                  (queue_blocks ~checkpoint_owner ~post_tool_round);
-                (* The Keeper's own readings for this turn, on every request,
-                   when its TOML sets [meter = true]. Only an Agent Core
-                   attempt carries the line: an official client takes this
-                   assembly once and runs its own tool loop on it, so the line
-                   would hold one stale reading, and that client's usage
-                   arrives in its own scope. *)
-                (match profile_defaults.Keeper_types_profile_defaults.meter, !usage_report_of_attempt with
-                 | Some true, Some Runtime_execution.Each_agent_core_response ->
-                   record_block
-                     Prompt_block_id.Meter
-                     (Keeper_turn_meter.render
-                        acc.Keeper_run_tools_hook_accumulator.meter
-                        ~now:(Mtime_clock.now ()))
-                 | Some true, (Some Runtime_execution.Client_usage_stream | None)
-                 | (Some false | None), (Some _ | None) -> ());
+                  (readings ~checkpoint_owner ~post_tool_round ~usage_line);
+                (* Last in assembly order. Mark the operator note consumed
+                   only once the request has been assembled. *)
                 let rendered_operator_note =
                   match Keeper_operator_note.pending ~config ~keeper:meta.name with
                   | None -> None

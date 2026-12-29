@@ -233,6 +233,81 @@ let test_multi_turn_history_and_read_turn () =
         (Yojson.Safe.Util.(index_json |> member "schema" |> to_string)))
 ;;
 
+(* Exercise both strict readers with a pre-change row, a queue reading,
+   and a reading that also carries metered usage. The persisted block ids
+   and both readers are identical to those on the previous server. *)
+let test_queue_readings_in_mixed_history () =
+  with_workspace (fun config ->
+    let module Turns = Masc.Server_keeper_turn_records in
+    let module Waiting = Masc.Keeper_waiting_operations in
+    let original =
+      In_channel.with_open_text "../dashboard/src/api/fixtures/turn-record-writer.jsonl"
+        input_line
+      |> Yojson.Safe.from_string
+    in
+    let old =
+      match Turn_record.of_json original with
+      | Ok row -> row
+      | Error detail -> Alcotest.fail detail
+    in
+    let keeper = old.keeper and trace_id = old.trace_id in
+    let store = Masc.Keeper_types_support.keeper_turn_record_store config keeper in
+    Dated_jsonl.append store original;
+    Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id
+      ~absolute_turn:old.absolute_turn ~blocks:[Block_id.Keeper_instructions, "prior"]
+      ~assembled:(Some "prior");
+    let next absolute_turn usage_line =
+      let blocks =
+        Masc.Keeper_run_tools_hooks.request_readings (Waiting.create_tracker ())
+          ~checkpoint_owner:Runtime_execution.Masc_agent_core ~request_only_context:true
+          ~post_tool_round:false ~arrived:(fun () -> Alcotest.fail "first round reread events")
+          ~usage_line ~read:(fun () -> Ok (Waiting.Waiting { queued = 2 }))
+          ~on_unavailable:(fun detail -> Alcotest.fail detail)
+      in
+      let assembled =
+        match blocks with
+        | [Block_id.Meter, text] -> Some text
+        | _ -> Alcotest.fail "the readings must share one host block"
+      in
+      Capture.write ~ordinary_memory_ids:None ~system_prompt:None ~config ~keeper ~trace_id
+        ~absolute_turn ~blocks ~assembled;
+      let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+      let blocks =
+        List.map (fun (block, text) ->
+          { Turn_record.block; bytes = String.length text; digest = Agent_core_sha256.hex text })
+          blocks
+      in
+      Dated_jsonl.append store (Turn_record.to_json { old with absolute_turn; turn_ref; blocks });
+      turn_ref, assembled
+    in
+    let count = next (old.absolute_turn + 1) None in
+    let both = next (old.absolute_turn + 2) (Some "usage") in
+    let expected = [both; count; old.turn_ref, Some "prior"] in
+    let check_refs label actual =
+      Alcotest.(check (list string)) label
+        (List.map (fun (turn_ref, _) -> Ids.Turn_ref.to_string turn_ref) expected)
+        (List.map Ids.Turn_ref.to_string actual)
+    in
+    (match Turns.read ~store ~limit:3 with
+     | Ok (records, 0) ->
+       check_refs "turn list (chronological)" (List.rev_map (fun row -> row.Turn_record.turn_ref) records)
+     | Ok _ | Error _ -> Alcotest.fail "turn list dropped a row");
+    (match Capture.list_recent ~config ~keeper ~limit:3 with
+     | Ok page ->
+       Alcotest.(check int) "no capture skipped" 0 page.ip_skipped_rows;
+       check_refs "capture list" (List.map (fun entry ->
+         Ids.Turn_ref.make ~trace_id ~absolute_turn:entry.Capture.ie_absolute_turn) page.ip_entries)
+     | Error error -> Alcotest.fail (Capture.read_error_to_string error));
+    List.iter (fun (turn_ref, assembled) ->
+      (match Turns.read_exact ~store ~keeper ~turn_ref with
+       | Ok (Some row, 0) ->
+         Alcotest.(check bool) "direct turn" true (Ids.Turn_ref.equal row.turn_ref turn_ref)
+       | Ok _ | Error _ -> Alcotest.fail "direct turn unavailable");
+      match Capture.read_turn ~config ~keeper ~turn_ref with
+      | Ok row -> Alcotest.(check (option string)) "direct capture" assembled row.assembled
+      | Error error -> Alcotest.fail (Capture.read_error_to_string error)) expected)
+;;
+
 let test_captured_client_cache () =
   with_workspace (fun config ->
     let module R = Masc.Keeper_usage_resolution in
@@ -637,7 +712,7 @@ let test_the_meter_sits_behind_every_block_but_the_operator_note () =
       | Block_id.Goals_awaiting_proof | Block_id.Constitution_amendments
       | Block_id.Temporal_summary | Block_id.Memory_os_recall
       | Block_id.Librarian_working_context | Block_id.Recalled_memory
-      | Block_id.Recalled_memory_status | Block_id.Arrived_stimuli | Block_id.Waiting_operations ->
+      | Block_id.Recalled_memory_status | Block_id.Arrived_stimuli ->
         Alcotest.(check bool)
           (Printf.sprintf "%s is assembled before the meter" (Block_id.to_string block))
           true
@@ -690,6 +765,8 @@ let () =
     ; ( "multi-turn history"
       , [ Alcotest.test_case "turns accumulate and read back by turn_ref" `Quick
             test_multi_turn_history_and_read_turn
+        ; Alcotest.test_case "queue readings coexist with prior turns" `Quick
+            test_queue_readings_in_mixed_history
         ; Alcotest.test_case "structural and line-level diff across turns" `Quick
             test_diff_turns_structural_and_line_hunks
         ; Alcotest.test_case "pair a capture with resolved client usage only" `Quick

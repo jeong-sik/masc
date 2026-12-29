@@ -132,13 +132,16 @@ export function arrangementPanel(panel, port, studio) {
     writeLabel(el.detail, detail.filter(Boolean).join(' · '))
     updateControl(el.notify, { hidden: !waiting || delivery === 'ended', disabled: !compatible })
     updateControl(el.original, { hidden: !proposed, disabled: !compatible, pressed: listening === 'original' })
-    updateControl(el.take, { hidden: !proposed, disabled: !compatible, pressed: listening === 'take' })
+    // Bars that are to be replaced are heard that way, not twice at once.
+    updateControl(el.take, { hidden: !proposed || !!record.replace, disabled: !compatible, pressed: listening === 'take' })
     const replaces = proposed && !!studio.canReplace?.(record)
     updateControl(el.swap, { hidden: !replaces, disabled: !compatible, pressed: listening === 'swap' })
     updateControl(el.put, { hidden: !replaces, disabled: !compatible })
     updateControl(el.stop, { hidden: !proposed, disabled: listening === null })
     updateControl(el.apply, {
-      hidden: !proposed && !checking && !(record.state === 'applied' && song.revision === record.expected_revision),
+      // Other drums would sound on the channel of the drums that stay.
+      hidden: proposed && !!record.replace && !!record.new_part?.percussion ||
+        !proposed && !checking && !(record.state === 'applied' && song.revision === record.expected_revision),
       disabled: !ready || (proposed && !compatible),
     })
     writeLabel(el.apply, checking || record.state === 'applied' ? '적용 결과 확인' : '새 파트로 추가')
@@ -382,12 +385,12 @@ export function arrangementPanel(panel, port, studio) {
       panel.open = true
       instruction.focus()
     },
-    // Asks a Keeper about the bars that are selected, and shows how it goes.
+    // Asks a Keeper for other notes in the bars that are selected, and shows how it goes.
     // It settles when the request is kept, or when it is known that it is not.
     async ask({ keeper: name, instruction: text }) {
       if (working) throw new Error('앞의 요청을 보내는 중입니다. 잠시 뒤에 다시 맡기세요.')
       if (!song || !part || !selection || dirty || editorBusy) throw new Error('곡을 저장하고 마디를 고른 뒤에 맡기세요.')
-      const input = { project_id: song.id, expected_revision: song.revision, part_id: part.id,
+      const input = { project_id: song.id, expected_revision: song.revision, part_id: part.id, replace: true,
         start_tick: selection.startTick, end_tick: selection.endTick, keeper: name, instruction: text }
       await new Promise((resolve, reject) => {
         const kept = { resolve, reject }

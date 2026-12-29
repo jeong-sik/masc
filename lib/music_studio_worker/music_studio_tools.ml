@@ -139,7 +139,8 @@ let exports = [
     (song "edit_audio" audio_edit);
   export "music_get_arrangement" Laws.Only_reads
     "Read the assigned range and instructions. source.notes are overlapping notes in project ticks; source.timing gives active tempo/meter and changes; source.bars gives Guitar Pro score bars in playback order. Page each via its next_offset using offset, timing_offset, or bars_offset respectively. \
-     When the source is a Cubase audio track, source.events lists its events overlapping the range instead of notes; read its sound over the range with music_read_waveform and source.track.index."
+     When the source is a Cubase audio track, source.events lists its events overlapping the range instead of notes; read its sound over the range with music_read_waveform and source.track.index. \
+     With replace:true the phrase takes the place of the source's notes that start in the range, in the source's own sound; without it the phrase is a part of its own."
     (closed (
         let+ project = project
         and+ request = request_id
@@ -147,7 +148,8 @@ let exports = [
         let from = List.filter (fun (key, _) -> not (List.mem key [ "project_id"; "request_id" ])) from in
         In_a_song (project, Read_request (request, from))));
   export "music_propose_arrangement" Laws.May_change
-    "Submit a new MIDI part for audition. Supply absolute ticks wholly inside the assigned half-open range, and either a GM program or percussion:true for drums. This does not save the song."
+    "Submit a new MIDI part for audition. Supply absolute ticks wholly inside the assigned half-open range, and either a GM program or percussion:true for drums. \
+     For a request with replace:true, hand in every note that the range should hold, those that stay as they are included, with percussion:true if its source is drums. This does not save the song."
     (closed (
         let+ project = project and+ request = request_id and+ phrase = Request.phrase in
         In_a_song (project, Hand_in (request, phrase)))) ]

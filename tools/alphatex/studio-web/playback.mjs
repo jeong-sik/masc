@@ -29,22 +29,23 @@ export function playbackMix() {
 // Keep the requests separate and transfer only the newly encoded result.
 export function playbackPreparation(start = () =>
   new Worker(new URL('./playback-worker.mjs', import.meta.url), { type: 'module', name: 'Music Studio MIDI' })) {
-  let worker, unavailable = false, closed = false, serial = 0
+  let worker, onPage, closed = false, serial = 0
   const pending = new Map()
   function terminate() {
     worker?.terminate()
     worker = undefined
   }
   function fallback(stage) {
-    unavailable = true
+    // Reuse the same track encoder for edits after a worker failure.
+    onPage = playbackMix()
     terminate()
-    for (const { request, resolve } of pending.values()) resolve(playbackBytes(request))
+    for (const { request, resolve } of pending.values()) resolve(onPage(request))
     pending.clear()
     // Keep the draft, filename and any URLs out of the console.
     console.warn('[Music Studio] Preparing MIDI on the page. Worker unavailable during ' + stage + '.')
   }
   function open() {
-    if (closed || unavailable || worker) return
+    if (closed || onPage || worker) return
     try {
       const current = start()
       worker = current
@@ -75,12 +76,15 @@ export function playbackPreparation(start = () =>
   function reset() {
     cancel()
     terminate()
+    // Stop and replay keep the current encoder. A new project releases
+    // its predecessor's tracks and gets a fresh attempt on first play.
+    onPage = undefined
   }
   return {
     async make(request) {
       if (closed) throw cancelled()
       open()
-      if (!worker) return playbackBytes(request)
+      if (onPage) return onPage(request)
       const id = ++serial
       return new Promise((resolve, reject) => {
         pending.set(id, { request, resolve, reject })

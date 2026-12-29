@@ -112,8 +112,10 @@ val render :
       operator.
     - Every tag value is quoted, ids included, so no value can end the tag
       or start a line.
-    - [host_preface] is host guidance for the whole turn. Only a connector
-      turn has one, and it is written once, before the first input.
+    - [host_preface] is connector guidance for the whole turn. In its
+      absence, when every input comes from and replies to the same Keeper,
+      the host explains how the answer reaches that Keeper. Either kind of
+      guidance comes once, before the first input.
     - Text blocks that touch are joined with a blank line. A turn without
       media is therefore one text block, and every runtime sends it as the
       same bytes. *)

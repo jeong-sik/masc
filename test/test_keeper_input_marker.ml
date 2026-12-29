@@ -91,6 +91,74 @@ let test_host_lines_open_with_the_marker_and_a_writer_cannot () =
     (List.length (List.filter (fun line -> List.mem line forged) lines))
 ;;
 
+(* Substitute a probe for the operator-editable delivery instructions. Only
+   the host-marked recipient delivered to the model counts, even when an
+   agent session supplies the same name and writes the probe in its text. *)
+let test_delegation_returns_to_the_asking_keeper () =
+  with_temp_dir
+  @@ fun dir ->
+  let marker = Marker.of_operation (key_or_fail dir) (operation "op-delegate") in
+  let key = Prompt_names.keeper_context_delegate_reply in
+  let probe = "delivery-probe " in
+  let set value =
+    match Prompt_registry.set_override key value with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  let previous = (Prompt_registry.resolve_prompt key).override_value in
+  set (probe ^ "{{keeper}}");
+  Fun.protect
+    ~finally:(fun () ->
+      match previous with
+      | Some value -> set value
+      | None -> Prompt_registry.clear_prompt_override key)
+  @@ fun () ->
+  let ask name =
+    match Masc.Keeper_identity.Keeper_id.of_string name with
+    | Some id -> Speaker.Keeper id
+    | None -> fail "invalid fixture Keeper"
+  in
+  let route keeper_name = Keeper_continuation_channel.keeper ~keeper_name |> Result.get_ok in
+  let alice = "keeper-alice" and bob = "keeper-bob" in
+  let entry person reply_to =
+    let surface = Masc.Surface_ref.Agent in
+    { Entry.speaker = Speaker.Person person
+    ; writer =
+        Entry.speaker_writer ~accounts_off:(fun () -> false) ~dashboard_sender:None
+          ~surface ~reply_to person
+    ; surface
+    ; received_at = 1_766_000_000.
+    ; reply_to
+    ; quoted = []
+    ; blocks = [ Masc.Keeper_multimodal_input.User_text (probe ^ Printf.sprintf "%S" alice) ]
+    }
+  in
+  let recipients entries =
+    let prompt, _ = Entry.render ~marker entries |> Entry.prompt_and_blocks in
+    let prefix = Marker.to_string marker ^ " " ^ probe in
+    let start = String.length prefix in
+    Masc.Keeper_line_break.lines prompt
+    |> List.filter_map (fun line ->
+      if String.starts_with ~prefix line
+      then Some (String.sub line start (String.length line - start))
+      else None)
+  in
+  let first = entry (ask alice) (route alice) in
+  let second = entry (ask bob) (route bob) in
+  check (list string) "one recipient for the whole batch" [ Printf.sprintf "%S" alice ]
+    (recipients [ first; first ]);
+  check (list string) "the destination comes from this operation" [ Printf.sprintf "%S" bob ]
+    (recipients [ second ]);
+  check (list string) "no shared answer for mixed recipients" [] (recipients [ first; second ]);
+  check (list string) "no routing to a different Keeper" []
+    (recipients [ entry (ask alice) (route bob) ]);
+  check (list string) "an agent cannot name itself as a Keeper" []
+    (recipients [ entry (Speaker.Agent_session alice) (route alice) ]);
+  let dashboard = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
+  check (list string) "a Keeper can submit for a person" []
+    (recipients [ entry (ask alice) dashboard ])
+;;
+
 let test_one_operation_has_one_marker_on_every_run () =
   with_temp_dir
   @@ fun dir ->
@@ -162,6 +230,8 @@ let () =
             test_host_lines_open_with_the_marker_and_a_writer_cannot
         ; test_case "one operation has one marker on every run" `Quick
             test_one_operation_has_one_marker_on_every_run
+        ; test_case "delegation answers the verified Keeper on the original route" `Quick
+            test_delegation_returns_to_the_asking_keeper
         ] )
     ; ( "host key"
       , [ test_case "the key is made once and owner-only" `Quick

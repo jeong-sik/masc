@@ -233,12 +233,46 @@ let join_touching_text blocks =
     | (Input.User_image _ | Input.User_document _ | Input.User_audio _ | Input.User_attachment _), _ ->
       block :: acc) blocks []
 
+(* One final response serves the whole turn. Only describe it as a reply to
+   the asking Keeper when every input has that speaker and that route. A
+   Keeper acting for a person can have the person's channel instead. *)
+let delegate_preface entries =
+  let module Id = Keeper_identity.Keeper_id in
+  let asker entry =
+    match entry.surface with
+    | Surface_ref.Agent ->
+      let open Keeper_input_speaker in
+      (match entry.speaker with
+       | Person (Keeper id) ->
+         if Channel.is_lane_of ~keeper_name:(Id.to_string id) entry.reply_to
+         then Some id
+         else None
+       | Person (Owner | Owner_account _ | External _ | Guest _ | Agent_session _)
+       | Host_prompt _ -> None)
+    | Surface_ref.Dashboard _ | Slack _ | Discord _ | Webhook _ | Broadcast | Gate _ ->
+      None
+  in
+  match entries with
+  | [] -> None
+  | first :: rest ->
+    (match asker first with
+     | Some id when List.for_all (fun e -> Option.equal Id.equal (Some id) (asker e)) rest ->
+       Some
+         [ host_line Prompt_names.keeper_context_delegate_reply
+             [ "keeper", Printf.sprintf "%S" (Id.to_string id) ] ]
+     | None | Some _ -> None)
+
 let render ~marker ?host_preface entries =
   let total = List.length entries in
   let inputs =
     List.concat (List.mapi (fun i entry -> entry_blocks ~marker ~index:(i + 1) ~total entry) entries)
   in
-  let preface = match host_preface with
+  let guidance =
+    match host_preface with
+    | Some _ -> host_preface
+    | None -> delegate_preface entries
+  in
+  let preface = match guidance with
     | None -> []
     | Some lines when List.for_all (fun line -> String.equal (String.trim line) "") lines -> []
     | Some lines ->

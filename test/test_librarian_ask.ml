@@ -456,6 +456,63 @@ let test_a_slot_answers () =
   | bodies -> failf "%d requests reached the provider" (List.length bodies)
 ;;
 
+(* A provider stop is evidence even when the body is empty. Neither a
+   complete JSON value nor the declared reserve establishes usage. *)
+let test_output_limit_usage () =
+  let complete = `Assoc [ "prompt_tokens", `Int 27; "completion_tokens", `Int 14 ] in
+  let partial = `Assoc [ "prompt_tokens", `Int 29 ] in
+  let reply ~usage ~content _ _ =
+    let message = `Assoc [ "role", `String "assistant"; "content", `String content ] in
+    let choice =
+      `Assoc [ "index", `Int 0; "message", message; "finish_reason", `String "length" ]
+    in
+    `OK, Yojson.Safe.to_string
+      (`Assoc [ "id", `String "limit"; "model", `String "fixture"
+              ; "choices", `List [ choice ]; "usage", usage ])
+  in
+  let check_stop ~content ~usage ~reported =
+    with_fixture (reply ~usage ~content)
+    @@ fun fixture ->
+    let state = boot fixture in
+    let visits outcome coverage =
+      reading_metric ~outcome MemoryModelVisits ("coverage", coverage) ()
+    in
+    let tokens field =
+      reading_metric ~outcome:"output_limit" MemoryModelTokens ("field", field) ()
+    in
+    let sample () =
+      [ visits "output_limit" "reported"; visits "output_limit" "unreported"
+      ; visits "failed" "reported"; visits "failed" "unreported"
+      ; tokens "input"; tokens "output" ]
+    in
+    let prior = sample () in
+    let ask = input fixture (tail_of state) in
+    let first = Ask.run fixture.env ask in
+    let bottom =
+      match first with
+      | No_answer { question; slots = ([ _, Refused (Sized Output_over_reserve) ] as slots) } ->
+        Librarian_bottom.learn Librarian_bottom.empty With_memory question.id slots
+      | _ -> failf "unexpected terminal outcome: %s" (result_text first)
+    in
+    let expected =
+      if reported then [ 1.; 0.; 0.; 0.; 27.; 14. ] else [ 0.; 1.; 0.; 0.; 0.; 0. ]
+    in
+    let check_counts () =
+      check (list (float 0.)) "only the reported pair enters the output-limit subtotal"
+        expected (List.map2 ( -. ) (sample ()) prior)
+    in
+    check_counts ();
+    (match Ask.run fixture.env { ask with bottom } with
+     | No_answer { slots = [ _, Refused (Sized Output_over_reserve) ]; _ } -> ()
+     | _ -> fail "the same question lost its remembered output stop");
+    check int "remembering this stop consumes no second visit" 1 (Fixture.post_count fixture.server);
+    check_counts ()
+  in
+  check_stop ~content:"" ~usage:complete ~reported:true;
+  check_stop ~content:"{}" ~usage:complete ~reported:true;
+  check_stop ~content:"{" ~usage:partial ~reported:false
+;;
+
 let test_a_size_refusal_is_the_slots_outcome () =
   with_fixture (refuse `Request_entity_too_large)
   @@ fun fixture ->
@@ -822,6 +879,7 @@ let () =
   run "librarian_ask"
     [ ( "slots"
       , [ test_case "a slot answers" `Quick test_a_slot_answers
+        ; test_case "provider output stops and missing usage" `Quick test_output_limit_usage
         ; test_case "CLI outcomes and missing usage" `Quick test_cli_outcomes
         ; test_case "a size refusal is the slot's outcome" `Quick test_a_size_refusal_is_the_slots_outcome
         ; test_case "a slot with a fact is not called" `Quick test_a_slot_with_a_fact_is_not_called

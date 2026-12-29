@@ -1,5 +1,6 @@
 module Capture = Exact_lane_slot_capture
 module Slot = Exact_lane_slot_observation
+module Failure = Keeper_exact_walk_failure
 
 type operation =
   | Read_range
@@ -33,8 +34,13 @@ let record labels (visit : Slot.t) =
     | Accepted -> "accepted"
     | Semantic_rejected -> "rejected"
     | Admission_rejected _ -> "not_admitted"
-    | Cli_failed cause when Keeper_exact_walk_failure.cli_domain_rejected cause -> "rejected"
-    | Execution_failed _ | Cli_failed _ -> "failed"
+    | Execution_failed cause ->
+      if Failure.api_observation_is_output_limit cause then "output_limit" else "failed"
+    | Cli_failed cause ->
+      (match Failure.cli_failure_kind cause with
+       | Held_until_reset -> "held"
+       | Domain_rejected -> "rejected"
+       | Client_unavailable | Client_failed -> "failed")
     | Unresolved -> "unresolved"
   in
   let labels = labels @ [ "transport", transport; "outcome", outcome ] in

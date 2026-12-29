@@ -209,24 +209,28 @@ let test_a_run_capture_records_each_unknown_runtime_as_not_run () =
 let test_memory_capture_unwinds () =
   Eio_main.run
   @@ fun env ->
-  let labels =
-    [ "lane", "librarian_memory"; "operation", "make_room"; "transport", "cli"
-    ; "outcome", "failed"; "coverage", "not_dispatched" ]
-  in
-  let visits () =
+  let count outcome =
+    let labels =
+      [ "lane", "librarian_memory"; "operation", "make_room"; "transport", "cli"
+      ; "outcome", outcome; "coverage", "not_dispatched" ]
+    in
     Otel_metric_store.metric_value_or_zero Keeper_metrics.(to_string MemoryModelVisits) ~labels ()
   in
+  let visits () = count "failed" in
   let tokens () = Otel_metric_store.metric_total Keeper_metrics.(to_string MemoryModelTokens) in
-  let before, reported = visits (), tokens () in
+  let before, held, reported = visits (), count "held", tokens () in
   let visit () = walk_counting env [ unknown_runtime "ghost.a"; unknown_runtime "ghost.b" ] in
   let exception Stop in
   let stop () =
+    Exact_lane_slot_capture.cli_not_run
+      (Keeper_lane_cli_oneshot.Held { runtime_id = "held"; until = 500. });
     let _, ran = visit () in
     check int "no client started" 0 ran;
     raise Stop
   in
   check_raises "the producer's exception reaches its caller" Stop
     (fun () -> Memory_lane_usage.observe Make_room stop);
+  check (float 0.) "the provider hold is separate" 1. (count "held" -. held);
   check (float 0.) "both observed skips survive" 2. (visits () -. before);
   check (float 0.) "no usage was invented" reported (tokens ());
   let _, _ = visit () in

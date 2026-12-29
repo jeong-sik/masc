@@ -325,11 +325,17 @@ about usage.
 | `workspace_memory_curator` | `plan_search`, `classify` |
 
 Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
-`outcome` (`accepted`, `rejected` for domain validation, `not_admitted`,
-`failed` or `unresolved`). An accepted response can still lose a race to
-commit. When a CLI returns valid JSON that the lane declines, the outcome
-is `rejected`. Invalid JSON counts as `failed`. A narrower batch or a
-second candidate can incur its own cost.
+`outcome`. A narrower batch or a second candidate can incur its own cost.
+
+| Outcome | Evidence |
+| --- | --- |
+| `accepted` | The response passed domain validation. A later commit can still lose a race. |
+| `rejected` | The lane declined a parsed answer, including a CLI response. |
+| `output_limit` | The HTTP provider reported an output stop, including when it returned no visible content. Count only the usage it reported. |
+| `held` | The walk passed a CLI candidate until a provider-stated time. This visit contributes to `not_dispatched` only. |
+| `not_admitted` | The HTTP candidate was declined before dispatch. |
+| `failed` | Another failure occurred, such as invalid JSON or a missing client. |
+| `unresolved` | The capture lacks a terminal verdict. |
 
 - `masc_keeper_memory_model_visits_total` adds `coverage`. For the observed
   dispatches, compare `reported` to the sum of `reported` and `unreported`.
@@ -343,7 +349,10 @@ second candidate can incur its own cost.
   decoded usage, including usage from semantically rejected answers. Read
   `input`, `output`, `cache_read` and `cache_creation` separately. Providers
   can include cached tokens in input. Missing reports contribute no sample.
-  An individual field missing from a decoded report may normalize to zero.
+  Exact needs both input and output counts for a subtotal. An incomplete
+  report contributes to `unreported` even if it names one count. An absent
+  cache field in a decoded report can normalize to zero. Reusing a remembered
+  refusal without dispatch contributes no new token usage.
 
 These best-effort counters measure neither the Keeper turn prompt nor the
 separate working-context Librarian. They carry no prompt, query, identity

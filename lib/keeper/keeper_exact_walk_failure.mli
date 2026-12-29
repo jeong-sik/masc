@@ -61,6 +61,9 @@ val api_observation_to_yojson : api_observation -> Yojson.Safe.t
 val api_observation_of_yojson : Yojson.Safe.t -> (api_observation,string) result
 val api_observation_is_body_deadline : api_observation -> bool
 (** True only for the body deadline that followed successful HTTP headers. *)
+val api_observation_is_output_limit : api_observation -> bool
+(** A generated response terminated at the output limit, even if no visible
+    text was left. Neither a full context window nor an input refusal. *)
 val of_api_observation : api_observation -> t
 val dispatched_valid_output_failure : api_observation -> bool
 
@@ -85,9 +88,10 @@ val cli_observation_of_yojson : Yojson.Safe.t -> (cli_observation,string) result
 val of_cli_observation : cli_observation -> t
 val cli_input_answer : cli_observation -> input_answer
 val cli_observation_slot : cli_observation -> string
-val cli_domain_rejected : cli_observation -> bool
-(** The client returned JSON and the lane declined its contents.
-    A syntax error or a runner failure does not count as a domain rejection. *)
+type cli_failure_kind = Held_until_reset | Client_unavailable | Domain_rejected | Client_failed
+val cli_failure_kind : cli_observation -> cli_failure_kind
+(** A provider-stated hold and a missing client both precede invocation.
+    Only a parsed answer declined by the lane is a [Domain_rejected]. *)
 val cli_was_dispatched : cli_observation -> bool
 (** The original per-slot runner observes dispatch before native execution or
     output validation, but never for an unresolved/non-official runtime or a

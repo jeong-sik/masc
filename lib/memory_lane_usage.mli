@@ -13,5 +13,7 @@ val observe : operation -> (unit -> 'a) -> 'a
 (** Scope to one producer's walk. Include earlier visits even when a later
     slot answers. A launched CLI is an invocation of a local client and
     provides no provider usage. Unreported usage contributes no token
-    samples. Only bounded labels and counts leave this scope.
+    samples. An HTTP output stop uses the provider's reported counts,
+    never the configured reserve. A held CLI did not run. Only bounded
+    labels and counts leave this scope.
     Results, exceptions and cancellation belong to the caller. *)

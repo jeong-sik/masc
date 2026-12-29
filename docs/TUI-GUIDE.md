@@ -236,7 +236,7 @@ Type a `/` command in the focused composer and press `Enter`
 | `/skill <subcmd>` | Skill catalog & SKILL.md editor (`refresh`, `new`, `read`, `edit`, `delete`) |
 | `/prompt <subcmd>` | System prompt overrides (`set`, `clear`) |
 | `/preset <subcmd>` | Workspace preset management (`list`, `show`, `save`, `create`, `restore`, `delete`) |
-| `/addon <subcmd>` | Lane Add-on operator controls (`attach`, `detach`, `observe`, `retain`, `act`, `evidence`, `decl-read`, `decl-new`, `slice`, `asks`, `answer`, `operator`) |
+| `/addon <subcmd>` | Lane Add-on operator controls (`attach`, `detach`, `observe`, `retain`, `act`, `status`, `forget`, `evidence`, `decl-read`, `decl-new`, `slice`, `asks`, `answer`, `operator`) |
 | `/browser <subcmd>` | Browser (Ego) operator controls (`scene`, `screenshot`, `interact`, `command`) |
 | `/tools [compact\|results\|full]` | Cycle or set tool call detail mode |
 | `/clear` | Clear active composer draft and reset chat scroll (also clears active view filter when draft is empty) |
@@ -776,6 +776,21 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      pending addon asks). Operator hotkeys: `n` attach, `e` declaration create/save,
      `c` execute addon action, `O` observe, `D` inspect slice, `x` open detach confirmation and enter the instance ID, `y`
      copy ID (full CLI via `/addon`).
+     The action form and `/addon act` share pending requests. The detail pane
+     shows `/addon status <instance_id> <request_id>` for a read-only check.
+     The TUI rechecks queued and running requests on Add-on updates. Repeating
+     the same input on the same worker checks the old request first. A known
+     queued request that has finished allows a new execution. After a lost
+     response, a lookup rejected with HTTP 400 can lead to admission under
+     the original ID, only when you resubmit that input. The server decides
+     whether it already accepted it.
+     Pending IDs and input digests survive a reconnect to the same account,
+     credentials and workspace in this process. A change of owner or workspace,
+     signing out or closing the TUI clears them. An `outcome_unknown` result
+     may already have had an effect. After checking the external result,
+     `/addon forget <instance_id> <request_id> --allow-duplicate` drops only
+     the local record. It cannot cancel the action. A new execution may
+     duplicate it.
    - **Right pane — Browser Clients & Open Tabs**: top table shows connected
      clients (`GET /api/v1/dashboard/browser-lane/clients`) plus
      `inventoryIssues` warning rails; bottom table shows per-tab listings

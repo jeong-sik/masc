@@ -171,11 +171,22 @@ let worker_lines ~width (m : Model.t) (inst : Wire_lane_addons.addon_instance) =
      | Action_choices _ ->
          row (say "실행 명령" "Actions")
            (String.concat ", " (List.map fst (Nav.addon_action_options inst.action_selector))))
+  @ (match m.runtime.addon_operator_preview with
+     | Some (worker, mode, preview) when String.equal worker inst.instance_id ->
+         row (say "운영자 요청" "Operator request") (mode ^ " · " ^ preview)
+     | Some _ | None -> [])
   @ (match Observed.to_option m.runtime.addon_last_action_receipt with
      | Some receipt when String.equal receipt.instance_id inst.instance_id ->
          row (say "최근 요청" "Last request")
-           (String.concat " · " ([receipt.request_id; receipt.state] @ Option.to_list receipt.detail))
+           (String.concat " · " ([receipt.request_id; Wire_lane_addons.action_state_name receipt.state]
+             @ List.map Chat_secrets.scrub_secrets_in_text (Option.to_list receipt.detail)))
      | Some _ | None -> [])
+  @ List.concat_map (fun (item : Runtime_state.pending_action) ->
+      if not (String.equal item.worker inst.instance_id) then [] else
+      row (say "결과 조회" "Check result") (Printf.sprintf "/addon status %s %s" item.worker item.request)
+      @ row (say "추적 종료 · 재실행 시 중복 위험" "Stop tracking · risk of duplicate execution")
+          (Printf.sprintf "/addon forget %s %s --allow-duplicate" item.worker item.request))
+      m.runtime.addon_pending_actions
 
 let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declaration) instance =
   let lang = m.lang in

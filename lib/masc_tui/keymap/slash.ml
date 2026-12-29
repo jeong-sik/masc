@@ -123,6 +123,7 @@ type addon_action =
     }
   | Addon_operator of { instance_id : string; args_json : string option }
   | Addon_status of { instance_id : string; request_id : string }
+  | Addon_forget of { instance_id : string; request_id : string }
 
 type browser_action =
   | Browser_scene of {
@@ -380,6 +381,11 @@ let addon_status arg =
   | [ _; _; left_over ] -> Error (Left_over left_over)
   | _ -> expected (Say.literal "<instance_id> <request_id>") arg
 
+let addon_forget arg =
+  match pieces 4 arg with
+  | [ instance_id; request_id; "--allow-duplicate" ] -> Ok (Addon_forget { instance_id; request_id })
+  | _ -> expected (Say.literal "<instance_id> <request_id> --allow-duplicate") arg
+
 let addon =
   let instance_id = Say.literal "<instance_id>" in
   subcommands
@@ -402,6 +408,7 @@ let addon =
       , word_and_rest (Say.literal "<instance_id> [args_json]") (fun instance_id args_json ->
             Addon_operator { instance_id; args_json }) );
       ("status", addon_status);
+      ("forget", addon_forget);
     ]
 
 let browser_scene arg =

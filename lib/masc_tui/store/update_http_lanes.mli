@@ -83,12 +83,6 @@ val lane_addon_declaration :
   Model.t ->
   Model.t * Cmd.t list
 
-val lane_addon_action_status :
-  now:Clock.Mono.t ->
-  (Wire_lane_addons.addon_action_receipt, Msg.http_error) result ->
-  Model.t ->
-  Model.t * Cmd.t list
-
 val lane_addon_slice :
   now:Clock.Mono.t ->
   (Wire_lane_addons.addon_slice_snapshot, Msg.http_error) result ->

@@ -839,10 +839,13 @@ type http_reply =
       file_name : string;
       result : (Wire_lane_addons.addon_declaration_receipt, http_error) result;
     }
-  | Reply_lane_addon_action_receipt of
-      (Wire_lane_addons.addon_action_receipt, http_error) result
-  | Reply_lane_addon_action_status of
-      (Wire_lane_addons.addon_action_receipt, http_error) result
+  | Reply_lane_addon_action_receipt of {
+      instance_id : string;
+      request_id : string;
+      submission_id : int;
+      operation : [ `Post | `Lookup ];
+      result : (Wire_lane_addons.addon_action_receipt, http_error) result;
+    }
   | Reply_lane_addon_slice of
       (Wire_lane_addons.addon_slice_snapshot, http_error) result
   | Reply_lane_addon_mutation of {

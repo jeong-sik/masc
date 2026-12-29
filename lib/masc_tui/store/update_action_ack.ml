@@ -16,11 +16,7 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
       String.equal current acknowledged
   | Some (Nav.Addon_detach_confirm { target = acknowledged; _ }),
     Nav.Addon_detach_confirm { target; _ } -> target = acknowledged
-  | Some (Nav.Addon_invoke_action { instance_id = acknowledged; _ }),
-    Nav.Addon_invoke_action { instance_id; _ } ->
-      String.equal instance_id acknowledged
-  | Some (Nav.Harness_overrule _ | Nav.Addon_detach_confirm _ | Nav.Addon_invoke_action _), _ ->
-      false
+  | Some (Nav.Harness_overrule _ | Nav.Addon_detach_confirm _), _ -> false
   | Some
       (( Nav.Btw_query
        | Nav.Gate_reject _
@@ -61,6 +57,7 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
        | Nav.Prompt_override_form _
        | Nav.Preset_create_form
        | Nav.Addon_decl_form _
+       | Nav.Addon_invoke_action _
        | Nav.Addon_act_form _
        | Nav.Browser_interact_form _
        | Nav.Ma_provider_login_form

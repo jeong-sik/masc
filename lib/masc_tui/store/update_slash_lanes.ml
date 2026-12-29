@@ -71,27 +71,9 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
   | Slash.Addon_act { instance_id; action_json = Some raw } -> (
       match Yojson.Safe.from_string raw with
       | `Assoc _ as action ->
-          let runtime, request_id =
-            Runtime_addons_store.next_addon_request_id m.runtime
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("Add-on 액션 실행 중: " ^ instance_id)
-                 ~en:("Running addon action: " ^ instance_id))
-              { m with runtime }
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_lane_addon_act
-                      {
-                        instance_id;
-                        expected_incarnation = instance_id;
-                        request_id;
-                        action;
-                      };
-                };
-            ] )
+          (match Update_submit_addons.submit_action ~instance_id ~expected_incarnation:instance_id action m with
+           | Ok submitted -> submitted
+           | Error detail -> Model.with_toast ~now ~level:Model.Toast_error (Say.literal detail) m, [])
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
       | `List _ ->
           ( Model.with_toast ~now ~level:Model.Toast_error
@@ -206,7 +188,22 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                  ~en:("answers JSON error: " ^ clean))
               m
           , [] ))
+  | Slash.Addon_forget { instance_id; request_id } ->
+      let keep (item : Runtime_state.pending_action) =
+        not (String.equal instance_id item.worker && String.equal request_id item.request) in
+      let pending = m.runtime.addon_pending_actions in
+      if List.for_all keep pending then
+        Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make ~ko:"추적 중인 요청을 찾지 못했습니다." ~en:"No such tracked request.") m, []
+      else
+        let runtime = { m.runtime with addon_pending_actions = List.filter keep pending } in
+        Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make ~ko:"추적을 종료했습니다. 기존 작업은 취소되지 않으며 다시 실행하면 중복될 수 있습니다."
+             ~en:"Stopped tracking. The action was not cancelled. Repeating it may duplicate the effect.")
+          { m with runtime }, []
   | Slash.Addon_status { instance_id; request_id } ->
+      let submission_id, m = Model.next_modal_submission_id m in
+      let m = { m with runtime = { m.runtime with addon_action_visit = Some (submission_id, Runtime_state.Check_action) } } in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
              ~ko:(Printf.sprintf "Add-on 액션 상태 조회 중: %s (%s)" instance_id request_id)
@@ -217,7 +214,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
             {
               epoch = m.epoch;
               req =
-                Cmd.Get_lane_addon_action_status { instance_id; request_id };
+                Cmd.Get_lane_addon_action_status { instance_id; request_id; submission_id };
             };
         ] )
   | Slash.Addon_operator { instance_id; args_json = None } ->

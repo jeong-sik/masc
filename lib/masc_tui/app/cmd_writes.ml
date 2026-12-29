@@ -387,12 +387,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
         label; ack_scope = Ack_close_modal_and_refresh;
         for_modal = Some (Nav.Addon_detach_confirm { target; title = "" });
         result = Result.map (fun _ -> ()) answer })
-  | Post_lane_addon_action { instance_id; _ } ->
-      from_modal
-        (Nav.Addon_invoke_action { instance_id; action_selector = Nav.No_action_schema })
-        (Say.make
-           ~ko:("Add-on 액션 호출됨: " ^ instance_id)
-           ~en:("Lane addon action queued: " ^ instance_id))
+  | Post_lane_addon_action { instance_id; request_id; submission_id; _ } ->
+      let result = read (Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id) in
+      say (Reply_lane_addon_action_receipt { instance_id; request_id; submission_id; operation = `Post; result })
   | Post_lane_addon_ask_answer { declaration_id; ask_id; _ } ->
       let result = read Wire_lane_addons.decode_lane_addon_ask_answer in
       say (Reply_lane_addon_ask_answer { declaration_id; ask_id; result })
@@ -530,8 +527,6 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_lane_addon_evidence { instance_id; _ } ->
       addon_changed instance_id ~refresh_addons:false ~ko:"Add-on 증거 보존/전달 완료"
         ~en:"Add-on evidence preserved/delivered"
-  | Post_lane_addon_act _ ->
-      say (Reply_lane_addon_action_receipt (read Wire_lane_addons.decode_addon_action_receipt))
   | Post_lane_addon_operator { instance_id; mode; _ } ->
       let mode_label =
         match mode with Operator_describe -> "describe" | Operator_invoke _ -> "invoke"

@@ -211,15 +211,21 @@ val encode_addon_evidence :
   unit ->
   Yojson.Safe.t
 
+type action_state = Lane_action_wire.state =
+  | Queued | Running | Confirmed | Failed_before_effect | Outcome_unknown
+
 type addon_action_receipt = {
   instance_id : string;
   request_id : string;
-  state : string;
+  state : action_state;
+  action_digest : Agent_core_sha256.t;
   detail : string option;
   result_json : Yojson.Safe.t option;
 }
 
+val action_state_name : action_state -> string
 val decode_addon_action_receipt :
+  instance_id:string -> request_id:string ->
   Yojson.Safe.t -> (addon_action_receipt, string) result
 
 type addon_slice_snapshot = {

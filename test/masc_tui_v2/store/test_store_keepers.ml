@@ -1027,6 +1027,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   let act_req =
     Cmd.Post_lane_addon_action
       {
+        submission_id = 1;
         instance_id = "inst-1";
         expected_incarnation = "inst-1";
         request_id = "req-1";

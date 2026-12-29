@@ -404,10 +404,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_lanes.lane_addon_declaration ~now ~source_path result m
   | Msg.Reply_lane_addon_declaration_saved { file_name; result } ->
       Update_reply_runtime.declaration ~now ~file_name result m
-  | Msg.Reply_lane_addon_action_status result ->
-      Update_http_lanes.lane_addon_action_status ~now result m
-  | Msg.Reply_lane_addon_action_receipt result ->
-      Update_reply_runtime.addon_action ~now result m
+  | Msg.Reply_lane_addon_action_receipt { instance_id; request_id; submission_id; operation; result } ->
+      Update_reply_runtime.addon_action ~now ~instance_id ~request_id ~submission_id ~operation result m
   | Msg.Reply_lane_addon_slice result ->
       Update_http_lanes.lane_addon_slice ~now result m
   | Msg.Reply_lane_addon_mutation { label; refresh_addons; result } ->

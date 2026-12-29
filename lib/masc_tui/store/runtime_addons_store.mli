@@ -94,5 +94,3 @@ val apply_addon_action_receipt :
 
 val apply_addon_slice :
   observed_at:Clock.Mono.t -> Wire_lane_addons.addon_slice_snapshot -> Runtime_state.t -> Runtime_state.t
-
-val next_addon_request_id : Runtime_state.t -> Runtime_state.t * string

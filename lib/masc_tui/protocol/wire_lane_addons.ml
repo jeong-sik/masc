@@ -629,34 +629,41 @@ let encode_addon_evidence ~instance_id ~row_ids ?keeper_name ?broadcast
   in
   `Assoc (base @ opt)
 
+type action_state = Lane_action_wire.state =
+  | Queued | Running | Confirmed | Failed_before_effect | Outcome_unknown
+
 type addon_action_receipt = {
   instance_id : string;
   request_id : string;
-  state : string;
+  state : action_state;
+  action_digest : Agent_core_sha256.t;
   detail : string option;
   result_json : Yojson.Safe.t option;
 }
 
-let decode_addon_action_receipt json =
+let action_state_name = Lane_action_wire.state_name
+
+let decode_addon_action_receipt ~instance_id ~request_id json =
   let* _, body = unwrap_v2_or_raw json in
-  let* instance_id = required_nonblank_string body "instance_id" in
-  let* request_id = required_nonblank_string body "request_id" in
-  let state =
-    match optional_nonblank_string body "state" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "unknown"
+  let* worker = required_nonblank_string body "instance_id" in
+  let* incarnation = required_nonblank_string body "incarnation" in
+  let* id = required_nonblank_string body "request_id" in
+  let* () =
+    if String.equal instance_id worker && String.equal instance_id incarnation && String.equal request_id id
+    then Ok () else Error "Receipt belongs to another Add-on action"
   in
-  let detail =
-    match optional_nonblank_string body "detail" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let result_json =
-    if has_field body "result" then
-      match member "result" body with `Null -> None | v -> Some v
-    else None
-  in
-  Ok { instance_id; request_id; state; detail; result_json }
+  let* state = Lane_action_wire.state_of_json (member "state" body) in
+  let* action = match member "action" body with
+    | `Assoc _ as value -> Lane_action_wire.canonical value
+    | _ -> Error "Missing Add-on action input" in
+  let action_digest = Agent_core_sha256.digest_string (Yojson.Safe.to_string action) in
+  let* detail = optional_nonblank_string body "detail" in
+  let* result_json = match member "result" body, state with
+    | (`Assoc _ as result), _ -> Ok (Some result)
+    | `Null, (Queued | Running | Failed_before_effect | Outcome_unknown) -> Ok None
+    | `Null, Confirmed -> Error "Missing confirmed Add-on result"
+    | (`List _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Bool _), _ -> Error "Invalid Add-on result" in
+  Ok { instance_id; request_id; state; action_digest; detail; result_json }
 
 type addon_slice_snapshot = {
   raw_json : Yojson.Safe.t;

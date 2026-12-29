@@ -208,6 +208,7 @@ type get_request =
   | Get_goal_confirmation of { goal_id : string; node_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
+      submission_id : int;
       instance_id : string;
       request_id : string;
     }
@@ -475,6 +476,7 @@ type post_request =
     }
   | Post_lane_addon_detach of Nav.addon_removal
   | Post_lane_addon_action of {
+      submission_id : int;
       instance_id : string;
       expected_incarnation : string;
       request_id : string;
@@ -595,12 +597,6 @@ type post_request =
       keeper_name : string option;
       broadcast : bool;
       request_id : string option;
-    }
-  | Post_lane_addon_act of {
-      instance_id : string;
-      expected_incarnation : string;
-      request_id : string;
-      action : Yojson.Safe.t;
     }
   | Post_lane_addon_operator of {
       instance_id : string;
@@ -974,7 +970,7 @@ let get_request_path = function
       Wire_goal_confirmation.read_path ~node_id
   | Get_lane_addon_declaration { source_path } ->
       Wire_lane_addons.lane_addon_declaration_read_path ~source_path
-  | Get_lane_addon_action_status { instance_id; request_id } ->
+  | Get_lane_addon_action_status { instance_id; request_id; _ } ->
       Wire_lane_addons.lane_addon_action_status_path ~instance_id ~request_id
   | Get_lane_addon_slice { run_id; instance_id; lane_id } ->
       Wire_lane_addons.lane_addon_slice_path ?run_id ?instance_id ?lane_id ()
@@ -1098,7 +1094,6 @@ let post_request_path = function
   | Post_lane_addon_observe _ -> Wire_lane_addons.lane_addon_observe_path
   | Post_lane_addon_retain _ -> Wire_lane_addons.lane_addon_retain_path
   | Post_lane_addon_evidence _ -> Wire_lane_addons.lane_addon_evidence_path
-  | Post_lane_addon_act _ -> Wire_lane_addons.lane_addon_actions_path
   | Post_lane_addon_operator _ -> Wire_lane_addons.lane_addon_operator_path
   | Post_browser_scene _ -> Wire_browser_lane.browser_lane_scene_path
   | Post_browser_screenshot _ -> Wire_browser_lane.browser_lane_screenshot_path
@@ -1198,7 +1193,6 @@ let mcp_tool_name_of_post_request = function
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _
   | Post_lane_addon_evidence _
-  | Post_lane_addon_act _
   | Post_lane_addon_operator _
   | Post_browser_scene _
   | Post_browser_screenshot _
@@ -1389,7 +1383,7 @@ let post_request_body = function
       Wire_lane_addons.encode_lane_addon_detach ~instance_id
   | Post_lane_addon_detach (Nav.Remove_inactive file) -> Wire_addon_detach.remove_body file
   | Post_lane_addon_action
-      { instance_id; expected_incarnation; request_id; action } ->
+      { instance_id; expected_incarnation; request_id; action; _ } ->
       Wire_lane_addons.encode_lane_addon_action ~instance_id ~expected_incarnation
         ~request_id ~action
   | Post_lane_addon_ask_answer { declaration_id; ask_id; answers } ->
@@ -1461,10 +1455,6 @@ let post_request_body = function
       { instance_id; row_ids; keeper_name; broadcast; request_id } ->
       Wire_lane_addons.encode_addon_evidence ~instance_id ~row_ids ?keeper_name
         ~broadcast ?request_id ()
-  | Post_lane_addon_act
-      { instance_id; expected_incarnation; request_id; action } ->
-      Wire_lane_addons.encode_lane_addon_action ~instance_id ~expected_incarnation
-        ~request_id ~action
   | Post_lane_addon_operator { instance_id; expected_incarnation; mode } ->
       Wire_lane_addons.encode_addon_operator ~instance_id ~expected_incarnation
         ~mode
@@ -1747,7 +1737,6 @@ let wait_for_post : post_request -> post_wait = function
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _
   | Post_lane_addon_evidence _
-  | Post_lane_addon_act _
   | Post_lane_addon_operator _ ->
       Within standard_timeout_sec
   (* Heavy tier: probes, config patches, memory recovery,
@@ -1881,7 +1870,6 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _
   | Post_lane_addon_evidence _
-  | Post_lane_addon_act _
   | Post_lane_addon_operator _
   | Post_browser_scene _
   | Post_browser_screenshot _

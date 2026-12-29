@@ -194,7 +194,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_action _
   | Cmd.Post_lane_addon_observe _
   | Cmd.Post_lane_addon_evidence _
-  | Cmd.Post_lane_addon_act _
   (* Which Keepers this account answers is on their rows
      ([Rbac.Keeper_answer]), read before the command is made. *)
   | Cmd.Post_ask_answer _
@@ -539,7 +538,7 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Addon_status _ ) ->
       Rbac.Workspace_read
   | Slash.Addon
-      (Slash.Addon_observe _ | Slash.Addon_act _ | Slash.Addon_evidence _) ->
+      (Slash.Addon_observe _ | Slash.Addon_act _ | Slash.Addon_forget _ | Slash.Addon_evidence _) ->
       Rbac.Workspace_write
   | Slash.Addon
       ( Slash.Addon_attach _

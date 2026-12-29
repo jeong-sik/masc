@@ -178,9 +178,46 @@ let test_interrupted_upload () =
       Alcotest.(check string) "the same sender can send the saved text" "unfinished" tx.body;
       Alcotest.(check int) "only the completed upload is sent" 1 (List.length tx.attachments)
 
+let test_action_owner () =
+  let module Slash = Masc_tui_keymap.Slash in
+  let command = match Slash.parse {|/addon act worker-1 {"kind":"increment"}|} with
+    | Ok parsed -> parsed | Error _ -> Alcotest.fail "valid Add-on action" in
+  let send m = Update.execute_slash ~now:t2 m command in
+  let first, _ = Model.initial () |> health (sample_health ()) |> identify operator in
+  let posting, requests = send first in
+  let request_id, submission_id = match requests with
+    | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {request_id;submission_id;_};_}] -> request_id, submission_id
+    | _ -> Alcotest.fail "expected an initial action request" in
+  let reply = Msg.Reply_lane_addon_action_receipt {instance_id="worker-1";request_id;submission_id;
+    operation=`Post;result=Error (Msg.Transport (Health.Other_io "connection lost"))} in
+  let lost, _ = Update.step ~now:t2 posting (Msg.Http_reply {epoch=posting.epoch;reply}) in
+  let restarted, _ = Update.step ~now:t2 lost (Msg.Server_start_result (Ok ())) in
+  let probing = health (sample_health ()) restarted in
+  let resumed, _ = identify operator probing in
+  let _, commands = send resumed in
+  Alcotest.(check bool) "same owner on reconnect checks the original request" true
+    (match commands with
+     | [Cmd.Http_get {req=Cmd.Get_lane_addon_action_status {request_id=id;_};_}] -> String.equal id request_id
+     | _ -> false);
+  let different (m, _) =
+    Alcotest.(check int) "the previous owner's receipts were cleared" 0
+      (List.length m.Model.runtime.addon_pending_actions);
+    let _, commands = send m in
+    Alcotest.(check bool) "a separate owner gets a separate action" true
+      (match commands with
+       | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {request_id=id;_};_}] -> not (String.equal id request_id)
+       | _ -> false) in
+  different (identify colleague probing);
+  let health0 = sample_health () in
+  let scope = match health0.scope with
+    | Wire_common.Public_health -> Alcotest.fail "this test needs a workspace"
+    | Wire_common.Full_health ws -> Wire_common.Full_health {ws with workspace_sha256=Some "another-workspace"} in
+  different (identify operator (health {health0 with scope} restarted))
+
 let suites =
   [ "chat owner",
-    [ Alcotest.test_case "a second administrator" `Quick test_identity_switch;
+    [ Alcotest.test_case "an unresolved Add-on action follows its owner through a reconnect" `Quick test_action_owner;
+      Alcotest.test_case "a second administrator" `Quick test_identity_switch;
       Alcotest.test_case "a new identity after a health probe" `Quick test_identity_after_health;
       Alcotest.test_case "a different workspace" `Quick test_workspace_change;
       Alcotest.test_case "changing credentials and signing out" `Quick test_credentials;

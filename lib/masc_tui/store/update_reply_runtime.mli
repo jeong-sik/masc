@@ -16,7 +16,8 @@ val declaration :
   Model.t -> Model.t * Cmd.t list
 
 val addon_action :
-  now:Clock.Mono.t ->
+  now:Clock.Mono.t -> instance_id:string -> request_id:string -> submission_id:int ->
+  operation:[ `Post | `Lookup ] ->
   (Wire_lane_addons.addon_action_receipt, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 

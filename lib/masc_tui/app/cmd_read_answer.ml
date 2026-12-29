@@ -656,8 +656,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_lane_addon_declaration { source_path } ->
       let result = read Wire_lane_addons.decode_addon_declaration_document in
       reply (Reply_lane_addon_declaration { source_path; result })
-  | Get_lane_addon_action_status _ ->
-      reply (Reply_lane_addon_action_status (read Wire_lane_addons.decode_addon_action_receipt))
+  | Get_lane_addon_action_status { instance_id; request_id; submission_id } ->
+      let result = read (Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id) in
+      reply (Reply_lane_addon_action_receipt { instance_id; request_id; submission_id; operation = `Lookup; result })
   | Get_lane_addon_slice _ ->
       reply (Reply_lane_addon_slice (read Wire_lane_addons.decode_addon_slice))
   | Get_lane_addon_asks _ ->

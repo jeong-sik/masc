@@ -49,8 +49,8 @@ let dispatched row =
           Safe_ops.json_string_opt "state" output,
           Safe_ops.json_member_opt "queued_count" output with
     | None, Some (`Bool false),
-      Some ("queued" | "running" | "succeeded" | "failed" | "cancelled"), Some (`Int n)
-      when n >= 0 -> Some ()
+      Some state, Some (`Int n)
+      when n >= 0 && Result.is_ok (Operation.State_name.of_wire state) -> Some ()
     | _ -> None
   in
   let* id = Safe_ops.json_string_opt "operation_id" output in

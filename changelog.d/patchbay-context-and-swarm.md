@@ -1,1 +1,3 @@
-Patchbay에서 수신 턴을 열면 입력 블록별 크기, 요청에 포함된 기억의 버전, 다른 Keeper에 위임한 작업과 결과를 돌려받은 순서를 확인할 수 있습니다. 실행 시간이 겹친 구간과 확인할 수 없는 기록도 구분합니다.
+### Added
+
+- Inspect the size of each prompt block, the versions of memories included in a recorded model request and the overlap between delegated Keeper turns in Patchbay. Follow a delegation to its executing turn and the turn that received its answer.

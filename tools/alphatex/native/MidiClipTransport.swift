@@ -258,7 +258,7 @@ final class MidiClipTransport {
             var args = Array(CommandLine.arguments.dropFirst())
             if args == ["destinations"] {
                 let catalog: [[String: Any]] = try destinations().map { destination in
-                    ["kind": "midi", "protocol": 2, "nativeProtocol": try umpNativeProtocol(String(destination.uid)).rawValue,
+                    ["kind": "midi", "protocol": 2, "nativeProtocol": try MidiDriver.nativeProtocol(destination.endpoint).rawValue,
                      "id": String(destination.uid), "name": destination.name]
                 }
                 try emit(["kind": "destinations", "destinations": catalog]); return

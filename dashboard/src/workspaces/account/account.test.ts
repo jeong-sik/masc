@@ -595,6 +595,17 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   describe('letting somebody in with a permission set', () => {
+    const observer = { read_memory: 'allowed', ask_observer: 'outside_role' }
+    const blocked = { read_memory: 'outside_permission_set', ask_observer: 'outside_role' }
+    const admin = { read_memory: 'allowed', ask_observer: 'allowed' }
+    const catalog = (access: unknown = blocked) => ({
+      ...wirePermissionSets(wirePermissionSet('ps-1', {
+        name: '월드 읽기', permissions: ['CanReadState'], revocation_pending: true, world_access: access,
+      })),
+      world_access: { admin, member: observer },
+    })
+    const decisions = () => Array.from(container.querySelectorAll('[data-testid="world-access"] dd'),
+      item => item.getAttribute('data-decision'))
     const SET = { permission_set_id: 'ps-1', name: '읽기만' }
     const INVITE = {
       invite_id: 'inv-1',
@@ -612,9 +623,9 @@ describe('Unified /account wire parsers & workspace surface', () => {
       status: 'open',
     }
 
-    const open = async (subroute: string) => {
+    const open = async (subroute: string, permissions: () => Response = () => answer(catalog())) => {
       const sent = answering({
-        'GET /api/v1/auth/permission-sets': () => answer(wirePermissionSets(wirePermissionSet('ps-1'))),
+        'GET /api/v1/auth/permission-sets': permissions,
         'GET /api/v1/auth/invites': () => answer({ invites: [INVITE] }),
         'POST /api/v1/auth/invites': () =>
           answer({ invite_id: 'inv-1', role: 'member', expires_at_ms: 1_800_000_000_000, link: '/accounts/invite#token-of-inv-1' }),
@@ -635,7 +646,10 @@ describe('Unified /account wire parsers & workspace surface', () => {
 
     it('sends the set with an invitation, and shows it on the row', async () => {
       const posted = await open('invites')
+      expect(decisions()).toEqual(['allowed', 'outside_role'])
       await choose('permission_set_id', 'ps-1')
+      expect(decisions()).toEqual(['outside_permission_set', 'outside_role'])
+      expect(posted()).toEqual([])
       await submit()
       await waitFor(() => expect(posted()).toEqual(['{"role":"member","permission_set_id":"ps-1"}']))
       expect(container.querySelector('[data-invite-id="inv-1"] [data-entry-permission-set="ps-1"]')).not.toBeNull()
@@ -646,6 +660,10 @@ describe('Unified /account wire parsers & workspace surface', () => {
       const posted = await open('invites')
       await choose('permission_set_id', 'ps-1')
       await choose('role', 'admin')
+      expect(decisions()).toEqual(['allowed', 'allowed'])
+      await choose('role', 'member')
+      expect(decisions()).toEqual(['outside_permission_set', 'outside_role'])
+      await choose('role', 'admin')
       await submit()
       await waitFor(() => expect(posted()).toEqual(['{"role":"admin"}']))
     })
@@ -653,6 +671,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     it('sends the set with an allowlist entry, and shows it on the row', async () => {
       const posted = await open('allowlist')
       await choose('permission_set_id', 'ps-1')
+      expect(decisions()).toEqual(['outside_permission_set', 'outside_role'])
       await act(async () => {
         fireEvent.input(container.querySelector('form input')!, { target: { value: '10987654321' } })
       })
@@ -660,6 +679,28 @@ describe('Unified /account wire parsers & workspace surface', () => {
       await waitFor(() =>
         expect(posted()).toEqual(['{"provider":"google","sub":"10987654321","permission_set_id":"ps-1"}']))
       expect(container.querySelector('[data-allowlist-id="reg-1"] [data-entry-permission-set="ps-1"]')).not.toBeNull()
+    })
+
+    it('keeps the selected id without showing unrestricted access when the list fails or loses that set', async () => {
+      let next = () => answer(catalog())
+      const posted = await open('invites', () => next())
+      await choose('permission_set_id', 'ps-1')
+      const refresh = async (response: unknown, status = 200) => {
+        next = () => answer(response, status)
+        await act(async () => { fireEvent.click(container.querySelector('form section button')!) })
+        expect((container.querySelector('select[name="permission_set_id"]') as HTMLSelectElement).value).toBe('ps-1')
+      }
+      await refresh({ error: 'unavailable' }, 503)
+      expect(decisions()).toEqual([])
+      await refresh({ ...catalog(), permission_sets: [] })
+      expect(decisions()).toEqual([])
+      await refresh(catalog({ ...blocked, read_memory: 'future_decision' }))
+      expect(decisions()).toEqual(['unrecognised', 'outside_role'])
+      await refresh(wirePermissionSets(wirePermissionSet('ps-1')))
+      expect(decisions()).toEqual([])
+      expect(posted()).toEqual([])
+      await submit()
+      await waitFor(() => expect(posted()).toEqual(['{"role":"member","permission_set_id":"ps-1"}']))
     })
   })
 

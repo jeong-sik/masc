@@ -5,7 +5,7 @@ import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import * as observer from '../../core/observer'
-import { keeperPath, patchbayPath } from '../../routes/paths'
+import { keeperPath, patchbayPath, ROUTE } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute } from '../../routes/router'
 import { hitlSourceStatus, pendingGateApprovals, resetShellStateForTests, shellToasts, type PendingGateItem } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -267,6 +267,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     const rack = () => view.getByRole('link')
     await waitFor(() => expect(button(view.container, 'take-code')).toBeTruthy())
     expect(rack().getAttribute('href')).toBe(`#${patchbayPath()}`)
+    expect(view.getByTestId('slack-guest-dashboard').querySelector('a')).toBeNull()
     expect(rack().getAttribute('target')).toBe('_blank')
     expect(rack().getAttribute('rel')?.split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']))
     // Exercise the link without letting happy-dom navigate away from the test.
@@ -294,6 +295,14 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" ownership=${{ kind: 'operator' }} />`)
     await view.findByText(PERSON.slack_user_id)
+    const dashboardLinks = view.getByTestId('slack-guest-dashboard').querySelectorAll('a')
+    expect(Array.from(dashboardLinks, link => link.getAttribute('href'))).toEqual([
+      '#' + ROUTE.accountMembers, '#' + ROUTE.accountInvites,
+    ])
+    dashboardLinks.forEach(link => {
+      link.addEventListener('click', event => event.preventDefault(), { once: true })
+      fireEvent.click(link)
+    })
     fireEvent.click(button(view.container, 'revoke')!)
     expect(view.getByTestId('slack-guest-revoke-confirm').textContent).toContain('멘션 허용 목록')
     expect(sent.map(r => r.method)).toEqual(['GET'])
@@ -301,7 +310,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     await view.findByTestId('slack-guest-empty')
     expect(view.queryByText(PERSON.slack_user_id)).toBeNull()
     expect(view.getByTestId('slack-guest-status').textContent).toContain('직접 멘션')
-    expect(view.getByRole('link').getAttribute('href')).toBe(`#${patchbayPath('partner-requests')}`)
+    expect(view.getByTestId('slack-guest-mentions').querySelector('a')?.getAttribute('href')).toBe(`#${patchbayPath('partner-requests')}`)
     expect(sent.filter(r => r.method !== 'GET').map(r => r.url)).toEqual([`${SLACK_GUESTS_PATH}/guest-a?keeper=sangsu`])
   })
 

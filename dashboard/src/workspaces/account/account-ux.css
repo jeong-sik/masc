@@ -3,6 +3,90 @@
  * Phone overrides live strictly under :where(:root[data-mobile="true"]).
  */
 
+.ap-entry-form,
+.ap-entry-scope,
+.ap-world-access {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.ap-entry-form {
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+
+.ap-entry-form > .ap-form-row {
+  align-self: stretch;
+}
+
+.ap-entry-form .ap-field {
+  max-width: 100%;
+}
+
+.ap-entry-scope {
+  align-self: stretch;
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  font-size: var(--fs-13);
+}
+
+.ap-entry-scope header,
+.ap-world-access dl,
+.ap-world-access dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.ap-entry-scope header {
+  justify-content: space-between;
+}
+
+.ap-world-access dl {
+  gap: var(--sp-2) var(--sp-5);
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.ap-world-access dd {
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--chip-radius);
+  color: var(--fg-2);
+  background: var(--bg-1);
+  font-size: var(--fs-12);
+}
+
+.ap-world-access dd[data-decision="allowed"] {
+  background-color: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.ap-world-access p,
+.ap-entry-scope p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-entry-scope a,
+.ap-world-access a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--info-fg);
+  min-height: var(--btn-h);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+:where(:root[data-mobile="true"]) .ap-entry-form :is(.ap-field, button[type="submit"]) {
+  width: 100%;
+}
+
 .ap-key-form {
   display: flex;
   flex: 1 1 100%;

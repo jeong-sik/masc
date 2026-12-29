@@ -19,7 +19,7 @@ import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '
 import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
-import { EntrySetBadge, NoSignInYet, PermissionSetField, nobodyCanComeIn } from './way-in'
+import { EntryForm, EntrySetBadge, NoSignInYet, nobodyCanComeIn } from './way-in'
 import { allowlistStatusWords, consumedBy } from './words'
 import {
   GOOGLE_SUB_RE,
@@ -206,13 +206,18 @@ export function AllowlistTab(): ReactElement {
         </header>
 
         ${nobodyCanComeIn(authSession.value) ? html`<${NoSignInYet} />` : html`
-          <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}>
+          <${EntryForm} role="member" value=${permissionSetId} onChange=${setPermissionSetId} busy=${submitting}
+            onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}
+            submit=${html`<button type="submit" className="btn-primary" disabled=${submitting} aria-busy=${submitting}>
+              ${submitting ? '추가하는 중…' : '추가'}
+            </button>`}>
             <label className="ap-field">
               <span>로그인 제공자</span>
               <select
                 className="ap-input"
                 name="provider"
                 value=${provider}
+                disabled=${submitting}
                 onChange=${(e: SyntheticEvent) => {
                   setProvider((e.currentTarget as HTMLSelectElement).value as 'google' | 'github')
                   setRawIdentifier('')
@@ -228,6 +233,7 @@ export function AllowlistTab(): ReactElement {
               <span>${provider === 'google' ? 'Google sub' : 'GitHub 숫자 user_id'}</span>
               <input
                 ref=${identifierInputRef}
+                readOnly=${submitting}
                 type="text"
                 className="ap-input mono"
                 spellCheck=${false}
@@ -239,13 +245,7 @@ export function AllowlistTab(): ReactElement {
                 onInput=${(e: SyntheticEvent) => setRawIdentifier((e.currentTarget as HTMLInputElement).value)}
               />
             </label>
-
-            <${PermissionSetField} value=${permissionSetId} onChange=${setPermissionSetId} />
-
-            <button type="submit" className="btn-primary" disabled=${submitting} aria-busy=${submitting}>
-              ${submitting ? '추가하는 중…' : '추가'}
-            </button>
-          </form>
+          <//>
         `}
       </section>
 

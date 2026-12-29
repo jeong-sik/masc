@@ -10,7 +10,7 @@
 
 import { html } from '../../lib/html'
 import type { ReactElement, ReactNode } from 'react'
-import { accessPath, useAccessRead, type MemberAccess } from './member-access'
+import { useAccessRead, type MemberAccess } from './member-access'
 
 export type Leaving = 'disable' | 'delete'
 
@@ -65,7 +65,7 @@ export function MemberLeavingLists({ userId, leaving }: {
   readonly userId: string
   readonly leaving: Leaving
 }): ReactElement {
-  const shown = useAccessRead(accessPath(userId))
+  const { shown } = useAccessRead(userId)
   switch (shown.kind) {
     case 'reading':
       return html`<p className="ap-muted" data-testid="member-leaving">무엇이 끝나고 무엇이 남는지 읽는 중…</p>`

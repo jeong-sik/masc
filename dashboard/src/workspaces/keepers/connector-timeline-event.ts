@@ -7,7 +7,7 @@ import { IdentityMark } from '../../components/common/identity-mark'
 import { isOperatorKeeper } from './keeper-access'
 import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
-import { outcomes } from './connector-timeline-labels'
+import { clock, outcomes } from './connector-timeline-labels'
 import type { DecisionControls } from './connector-decision-read'
 import { ACTIVITY_DETAIL_LABELS, receiptDelivery, type ChatFile, type ChatMessage } from './external-activity'
 import { formatBytes } from '../knowledge/types'
@@ -18,6 +18,7 @@ import { UploadDetails } from './connector-upload-details'
 import { MessageSource } from './connector-message-source'
 import { MessageBody } from './connector-message-body'
 import { Clamped } from './connector-clamp'
+import { TimelinePick } from './connector-timeline-selection'
 
 const outcomeIcon = {
   waiting: Clock3, judging: CircleDashed, queued: Clock3, answered: CircleCheck, approved: CircleCheck,
@@ -34,7 +35,6 @@ export function ServiceMark({ id, label }: { id: string; label: string }) {
     : html`<${IdentityMark} providerId=${id} providerLabel=${label} />`
 }
 
-export const clock = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 type RenderResult = (row: TimelineCall) => ReactNode
 const millis = new Intl.NumberFormat('ko-KR', { style: 'unit', unit: 'millisecond', maximumFractionDigits: 1 })
 const seconds = new Intl.NumberFormat('ko-KR', { style: 'unit', unit: 'second', maximumFractionDigits: 2 })
@@ -74,6 +74,7 @@ interface EventProps {
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
   selected?: boolean
+  cited?: boolean
   cursor?: boolean
   remember: ReturnType<typeof useDeliverySummaries>['remember']
   byOccurrence: boolean
@@ -144,7 +145,7 @@ export function eventStatus(row: TimelineRow) {
   return row.flow === 'decision' || row.flow === 'change' ? outcomes[row.outcome] : '호출 ' + outcomes[row.outcome]
 }
 
-export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, selected, cursor,
+export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, selected, cursor, cited,
   patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
@@ -173,9 +174,10 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const eventLabel = [actor, label, request?.connection.providerLabel, operation, labelOverride]
     .filter(Boolean).join(' · ')
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${selected ? 'location' : undefined}
+    <article className="ct-row" data-cited=${cited || undefined} tabIndex=${outcome === 'waiting' || cited ? -1 : undefined} aria-current=${selected ? 'location' : undefined}
       data-kbd-cursor=${cursor || undefined} data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
+        <${TimelinePick} rows=${[row]} />
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>
           ${receipt && instant && !selected
             ? html`<a className="ct-receipt-link"

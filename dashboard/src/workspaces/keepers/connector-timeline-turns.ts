@@ -1,4 +1,4 @@
-import type { TimelineCall, TimelineReceipt, TimelineRow } from './connector-timeline-model'
+import { newestFirst, type TimelineCall, type TimelineReceipt, type TimelineRow } from './connector-timeline-model'
 
 // One Keeper turn often calls the same connectors several times within a few
 // seconds; a schedule then repeats the same turn every few minutes. On
@@ -28,7 +28,14 @@ export interface ChatGroup {
   readonly rows: [ChatReceiptRow, ...ChatReceiptRow[]]
 }
 
-export type StreamGroup = TurnGroup | ChatGroup
+type DecisionRow = Extract<TimelineRow, { flow: 'decision' }>
+export interface ApprovalGroup {
+  readonly kind: 'approvals'
+  readonly id: string
+  readonly rows: [DecisionRow, ...DecisionRow[]]
+}
+
+export type StreamGroup = TurnGroup | ChatGroup | ApprovalGroup
 export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | StreamGroup
 
 export function streamItemId(item: StreamItem) {
@@ -54,7 +61,34 @@ const conversationKey = (row: TimelineReceipt) => 'chat:' + row.id
 // can contain several previously open runs. A named thread has its own ID.
 export function expansionKeys(group: StreamGroup) {
   if (group.kind === 'turn') return [group.id, ...group.rows.map(row => row.id)]
+  if (group.kind === 'approvals') return [group.id, ...group.rows.map(row => 'approvals:' + row.id)]
   return group.scope === 'thread' ? [group.id] : group.rows.map(conversationKey)
+}
+
+// Establish adjacency on loaded activity before applying search, the service
+// picker or paging. Filtering out a refusal must never join two approval runs.
+export function approvalRuns(rows: readonly TimelineRow[]) {
+  const runs = new Map<string, string>()
+  if (!rows.some(row => row.flow === 'decision' && row.outcome === 'approved')) return runs
+  let last: { key: string; id: string } | undefined
+  for (const row of [...rows].sort(newestFirst)) {
+    if (row.flow !== 'decision' || !row.instant || row.outcome !== 'approved'
+      || row.decision.kind !== 'resolved' || row.decision.item.decision_source !== 'auto_judge') {
+      last = undefined
+      continue
+    }
+    const { item, identity } = row.decision
+    if ((item.exact_attempt.state === 'bound' && item.exact_attempt.status !== 'completed')
+      || (item.tool_name === 'identity_call' && !identity)) {
+      last = undefined
+      continue
+    }
+    const key = JSON.stringify([row.day, row.keeper, item.tool_name, identity?.provider, identity?.name,
+      item.task_id, item.goal_id])
+    if (last?.key !== key) last = { key, id: 'approvals:' + row.id }
+    runs.set(row.id, last.id)
+  }
+  return runs
 }
 
 // Context is issued for one Keeper, tenant and channel on the server.
@@ -114,14 +148,26 @@ function byTurn(rows: readonly TimelineRow[]) {
   return turns
 }
 
-/** A turn with two or more shown calls becomes one item where its first shown
- *  call stands; a turn with one call, and every other row, stays as it is. */
-export function streamItems(rows: readonly TimelineRow[], groupChats = true): StreamItem[] {
+/** Group visible members only. Turns and threads can span intervening
+ *  activity. Automatic approvals must be consecutive in the original stream. */
+export function streamItems(rows: readonly TimelineRow[], groupChats = true, runs = approvalRuns(rows)): StreamItem[] {
   const turns = byTurn(rows)
   const chats = groupChats ? chatGroups(rows) : undefined
   const placed = new Set<string>()
   const items: StreamItem[] = []
   for (const row of rows) {
+    const run = runs.get(row.id)
+    if (run && row.flow === 'decision') {
+      const last = items.at(-1)
+      if (last?.kind === 'approvals' && last.id === run) {
+        last.rows.push(row)
+        continue
+      }
+      if (last?.kind === 'row' && last.row.flow === 'decision' && runs.get(last.row.id) === run) {
+        items[items.length - 1] = { kind: 'approvals', id: run, rows: [last.row, row] }
+        continue
+      }
+    }
     const chat = chats?.get(row.id)
     if (chat && chat.rows.length > 1) {
       if (chat.rows[0].id === row.id) items.push(chat)

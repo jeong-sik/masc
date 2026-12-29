@@ -4,11 +4,14 @@ import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { newestFirst, rowKeeper, type TimelineRow } from './connector-timeline-model'
 import { displayZone } from './connector-timeline-facets'
+import type { KeeperOwnership } from './types'
 import './connector-timeline-columns.css'
 
 export type ColumnMode = 'keeper' | 'service' | 'account' | 'runtime'
 export type TimeScale = 'second' | 'minute' | 'ten_minutes' | 'hour'
 export interface TimelineAccounts {
+  /** The private readers for this account, including Keepers with no connected tools. */
+  readonly ownership?: ReadonlyMap<string, KeeperOwnership | undefined>
   readonly mine: string
   readonly operators: ReadonlySet<string>
   readonly personal: ReadonlyMap<string, string>

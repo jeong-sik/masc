@@ -127,6 +127,7 @@ function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: Signe
     return account ? [[keeper.name, account] as const] : []
   }))
   const accounts: TimelineAccounts = {
+    ownership: new Map(readers.map(k => [k.name, k.ownership])),
     mine: session.displayName, operators: new Set(operators), nextAccounts,
     personal: new Map(readers.filter(k => k.ownership?.kind === 'person').map(k => [k.name, k.name])),
   }
@@ -150,7 +151,8 @@ function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; sess
     <button type="button" onClick=${retry}>연결 다시 확인</button></span>` : null
   return html`<${ConnectedTimeline} owners=${JSON.stringify(owners)} route=${route} personal=${true}
     accountLabel=${session.displayName} preferenceKey=${key && key + '.personal'} toolScope=${JSON.stringify(scope)}
-    accounts=${{ mine: session.displayName, operators: new Set(), personal: read.names, runtime: new Map() }}
+    accounts=${{ mine: session.displayName, operators: new Set(), personal: read.names, nextAccounts: new Map(),
+      ownership: new Map([...read.names.keys()].map(name => [name, { kind: 'person', ownerAccountId: session.accountId }])) }}
     operators=${[]} readers=${[...read.names.keys()]} sourceNotice=${notice} unavailable=${read.connectionFailure}
     resolving=${false} sources=${read.sources} back=${back} retryRoster=${retry}
     onKeeper=${(name: string) => {

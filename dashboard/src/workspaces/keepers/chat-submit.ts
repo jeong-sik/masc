@@ -21,10 +21,17 @@ export type SteerTarget =
   | { readonly kind: 'operation'; readonly operationId: string }
   | { readonly kind: 'autonomous_turn'; readonly interruptToken: string }
 
+/** Co-view fields consumed by Keeper_turn.surface_context_to_instructions. */
+export interface ChatSurfaceContext {
+  readonly label: string
+  readonly scene: string
+  readonly fields: readonly { readonly k: string; readonly v: Readonly<Record<string, string | number | null>> }[]
+}
+
 export type ChatSubmitMode =
   | { readonly kind: 'queue' }
   | { readonly kind: 'steer'; readonly controlToken: string; readonly target: SteerTarget | null }
-  | { readonly kind: 'btw' }
+  | { readonly kind: 'btw'; readonly surfaceContext?: ChatSurfaceContext }
 
 /**
  * Builds the `Origin_bare` POST payload for `/api/v1/keepers/chat/stream`.
@@ -61,6 +68,7 @@ export function buildChatStreamRequestBody(params: {
     }
   } else if (params.mode.kind === 'btw') {
     body.turn_instructions = 'Answer concisely as an ephemeral /btw side-query.'
+    if (params.mode.surfaceContext) body.surface_context = params.mode.surfaceContext
   }
   if (params.attachments && params.attachments.length > 0) {
     const userBlocks: Record<string, unknown>[] = []

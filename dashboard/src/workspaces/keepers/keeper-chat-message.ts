@@ -19,6 +19,7 @@ import { providerRetryLabel, runtimeAttemptLabel, streamNoticePrefix } from './c
 import { turnToolsKey } from './chat-tool-reading'
 import { DiscordReplyPanel } from './discord-reply-panel'
 import type { DiscordReply } from './keeper-chat-discord-reply'
+import { KeeperChatDelegations, type DelegationSource } from './keeper-chat-delegations'
 import { OpenWorkRows } from './keeper-chat-live-turn'
 import type { ChatSidePanel } from './keeper-chat-side-panel'
 import { isToolGroupOpen, KeptDetails, ToolCardList, type ChatToolCards } from './keeper-chat-tool-card'
@@ -40,6 +41,7 @@ interface MessageProps {
   readonly names: CallNames | null
   readonly cards: ChatToolCards
   readonly cacheHit: TurnCacheHitMetric | null
+  readonly delegation?: DelegationSource
   readonly panel: ChatSidePanel
   readonly discord: DiscordReply
   readonly turn: LiveTurn
@@ -264,6 +266,7 @@ export function KeeperChatMessage(props: MessageProps) {
       />
       <${MessageTrace} entry=${entry} prefs=${props.prefs} cards=${props.cards} />
       <${MessageBody} entry=${entry} turn=${props.turn} isTurnCardShown=${props.isTurnCardShown} />
+      ${props.delegation && html`<${KeeperChatDelegations} source=${props.delegation} />`}
       ${attachments.length > 0 && html`
         <${AttachmentGallery}
           attachments=${attachments}

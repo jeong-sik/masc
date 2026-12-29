@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import type { CollaborationBranch } from '../../api/keeper-turn-collaboration'
+import { currentSessionEpoch } from '../../core/auth'
+import { observerConnected, startObserverStream } from '../../core/observer'
+import { html } from '../../lib/html'
+import { parseChatMessageBlocks } from './chat-blocks'
+import { delegationAnchors, KeeperChatDelegations } from './keeper-chat-delegations'
+import { KeeperChatTab } from './keeper-chat-tab'
+import { finishObserver, makeRosterKeeper, queuedOperations, setUpKeeperScreens } from './keeper-screens.test-fixture'
+import type { ChatTranscriptEntry } from './types'
+
+const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
+const turn = 'direct#41'
+const operation = 'a'.repeat(64)
+const span = (turnRef: string) => ({ turnRef, openedAt: 11, closedAt: 17 })
+const dispatched: CollaborationBranch = {
+  peer: 'beta', operationRef: operation, relation: 'DISPATCHED', state: 'RUNNING',
+  createdAt: 4, startedAt: 5, settledAt: null, execution: null, returns: [],
+}
+const done: CollaborationBranch = {
+  ...dispatched, state: 'SUCCEEDED', settledAt: 17, execution: span('beta#6'), returns: [span('direct#508')],
+}
+const status = (branches: CollaborationBranch[], partial = false) =>
+  json({ data: { keeperTurnCollaboration: { branches, partial } } })
+const reply = (replyText: string | null) => json({ data: { keeperTurnCollaboration: { replyText } } })
+
+describe('following a delegation at the original reply', () => {
+  setUpKeeperScreens()
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('only selects a visible private reply of the exact direct turn with typed tool evidence', () => {
+    const tool: ChatTranscriptEntry = {
+      role: 'tool', id: 'call', ts: 1, turnRef: turn, toolName: 'masc_keeper_delegate', content: '{}',
+    }
+    const assistant: ChatTranscriptEntry = { role: 'assistant', id: 'answer', ts: 2, turnRef: turn, content: 'Sent' }
+    const visible = [assistant, { ...assistant, id: 'echo' }].map(msg => ({ msg, blocks: parseChatMessageBlocks(msg) }))
+    expect([...delegationAnchors([tool, tool, assistant], visible, true)]).toEqual(['answer'])
+    expect(delegationAnchors([tool, assistant], visible, false).size).toBe(0)
+    expect(delegationAnchors([tool, assistant], [], true).size).toBe(0)
+    expect(delegationAnchors([
+      { ...tool, turnRef: 'other#41' }, { ...tool, toolName: 'masc_keeper_delegate_status' },
+      { ...assistant, content: 'masc_keeper_delegate', toolCalls: [{ name: 'masc_keeper_delegate', inferredName: true }] },
+    ], visible, true).size).toBe(0)
+    expect([...delegationAnchors([{ ...assistant, toolCalls: [{ name: 'masc_keeper_delegate' }] }], visible, true)])
+      .toEqual(['answer'])
+  })
+
+  it('loads once on sight, follows both sides and sends only the selected identity for private text', async () => {
+    const keeper = makeRosterKeeper({ name: 'alpha' })
+    let observer: ReadableStreamDefaultController<Uint8Array> | undefined
+    let show: (() => void) | undefined
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private readonly see: (events: { isIntersecting: boolean }[]) => void) {}
+      observe(node: Element) {
+        if (node.classList.contains('kp-chat-delegations')) show = () => this.see([{ isIntersecting: true }])
+      }
+      disconnect() {}
+      unobserve() {}
+    })
+    const calls: { operationName: string; variables: object; cache?: string }[] = []
+    const cancelled: CollaborationBranch = { ...dispatched, peer: 'gamma', operationRef: 'b'.repeat(64), state: 'CANCELLED' }
+    const incoming: CollaborationBranch = { ...dispatched, operationRef: 'c'.repeat(64), relation: 'RECEIVED' }
+    let edge = dispatched
+    let allowed = true
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(new ReadableStream<Uint8Array>({
+        start: c => { observer = c },
+      }), { headers: observerHeaders })
+      if (url.includes('/chat/history/page')) return json({ messages: [
+        { id: 'first', role: 'assistant', ts: 1, turn_ref: 'direct#40', content: 'masc_keeper_delegate' },
+        { id: 'call', role: 'tool', ts: 2, turn_ref: turn, tool_call_name: 'masc_keeper_delegate', content: '{}',
+          delivery_key: { kind: 'operation_native', operation_id: 'first', continuation_id: 'after-approval' },
+          transcript_slot: { kind: 'tool_call', execution_id: 'exec', ordinal: 0 } },
+        { id: 'answer', role: 'assistant', ts: 3, turn_ref: turn, content: 'Asked the team',
+          delivery_key: { kind: 'operation', operation_id: 'first' }, transcript_slot: { kind: 'terminal_result' } },
+      ], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      if (url.endsWith('/graphql') && init?.method === 'POST') {
+        const { operationName, variables } = JSON.parse(String(init.body))
+        if (operationName === 'KeeperTurnCollaborationQuery' || operationName === 'KeeperChatDelegationReplyQuery') {
+          calls.push({ operationName, variables, cache: init.cache })
+          if (operationName === 'KeeperChatDelegationReplyQuery') return reply('<img src="/must-not-load">')
+          return allowed ? status([edge, incoming, cancelled]) : status([], true)
+        }
+      }
+      return json({ rows: [] })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const screen = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    await waitFor(() => expect(show).toBeDefined())
+    expect(calls).toHaveLength(0)
+    act(() => show?.())
+    const list = await screen.findByRole('list', { name: '위임한 작업' })
+    expect(list.closest('article')?.querySelector('.kp-msg-body')?.textContent).toContain('Asked the team')
+    const states = () => within(list).getAllByRole('listitem').map(row => row.dataset.state)
+    expect(states()).toEqual(['RUNNING', 'CANCELLED'])
+    expect(calls).toEqual([{ operationName: 'KeeperTurnCollaborationQuery', variables: { keeper: 'alpha', turn }, cache: 'no-store' }])
+    const succeeded = (name: string) => observer?.enqueue(new TextEncoder().encode(
+      'data: ' + JSON.stringify({ type: 'keeper_turn_succeeded', name, elapsed_ms: 22, ts_unix: 18 }) + '\n\n'))
+    edge = { ...done, returns: [] }
+    await act(async () => { succeeded('unrelated'); succeeded('beta') })
+    await waitFor(() => expect(states()).toEqual(['SUCCEEDED', 'CANCELLED']))
+    expect(calls).toHaveLength(2)
+    expect(within(list).queryByRole('button', { name: /수신 턴 보기/ })).toBeNull()
+    edge = done
+    await act(async () => { succeeded('alpha') })
+    await within(list).findByRole('button', { name: /수신 턴 보기/ })
+    expect(calls).toHaveLength(3)
+    fireEvent.click(within(list).getByRole('button', { name: '동료 답변 보기' }))
+    const text = await within(list).findByRole('region', { name: 'beta의 답변' })
+    expect(text.querySelector('img')).toBeNull()
+    expect(text.textContent).toBe('<img src="/must-not-load">')
+    expect(calls[3]).toEqual({ operationName: 'KeeperChatDelegationReplyQuery', cache: 'no-store',
+      variables: { keeper: 'alpha', turn, peer: 'beta', operation, execution: 'beta#6' } })
+    allowed = false
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    await waitFor(() => expect(list.isConnected).toBe(false))
+    expect(text.isConnected).toBe(false)
+    screen.unmount()
+    await finishObserver(observer, stream)
+  })
+
+  it('rejects a late reply after a session change, retries missing text, and opens the exact receiving turn', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    let release: ((response: Response) => void) | undefined
+    let signal: AbortSignal | null | undefined
+    let opens = 0
+    vi.stubGlobal('fetch', vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {
+      const { operationName } = JSON.parse(String(init?.body))
+      if (operationName === 'KeeperTurnCollaborationQuery') return status([done])
+      opens++
+      if (opens === 1) {
+        signal = init?.signal
+        return new Promise<Response>(resolve => { release = resolve })
+      }
+      return reply(opens === 2 ? null : 'current')
+    }))
+    const openTurn = vi.fn()
+    const show = (epoch: number) => html`<${KeeperChatDelegations} source=${{ keeper: 'alpha', turn, epoch, openTurn }} />`
+    const epoch = currentSessionEpoch()
+    const screen = render(show(epoch))
+    const open = () => screen.findByRole('button', { name: '동료 답변 보기' })
+    fireEvent.click(await open())
+    await waitFor(() => expect(release).toBeDefined())
+    screen.rerender(show(epoch + 1))
+    await waitFor(() => expect(signal?.aborted).toBe(true))
+    await act(async () => release?.(reply('stale')))
+    fireEvent.click(await open())
+    fireEvent.click(await screen.findByRole('button', { name: '답변 다시 조회' }))
+    const text = await screen.findByRole('region', { name: 'beta의 답변' })
+    expect(text.textContent).toBe('current')
+    expect(screen.queryByText('stale')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /수신 턴 보기/ }))
+    expect(openTurn).toHaveBeenCalledWith('direct#508')
+    fireEvent.click(screen.getByRole('button', { name: '답변 접기' }))
+    expect(text.isConnected).toBe(false)
+  })
+})

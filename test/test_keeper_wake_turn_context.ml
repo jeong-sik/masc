@@ -1654,8 +1654,9 @@ let test_direct_delegation_receipts () =
     | Error detail -> fail detail
   in
   let log ?(tool = "masc_keeper_delegate") number name operation =
+    let state = Keeper_chat_operation.state_to_string Queued in
     let output_text = Yojson.Safe.to_string (`Assoc [
-        "operation_id", `String operation; "state", `String "Queued";
+        "operation_id", `String operation; "state", `String state;
         "queued_count", `Int 1; "existing", `Bool false]) in
     Keeper_tool_call_log.log_call ~keeper_name ~tool_name:tool
       ~execution_id:(Ids.Execution_id.of_string name)

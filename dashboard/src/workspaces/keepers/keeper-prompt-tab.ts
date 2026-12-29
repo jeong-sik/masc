@@ -26,6 +26,7 @@ import { ROUTE } from '../../routes/paths'
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -150,6 +151,12 @@ type TurnLimit = (typeof LIMIT_STEPS)[number]
 
 const HISTORY_READS = ['keeper_prompts'] as const
 const HISTORY_TOPICS = noticeNamesFor(HISTORY_READS)
+type PromptReadReason = 'mount' | 'manual' | 'sse'
+
+function retryableDetail(key: string, detail: Observed<unknown>) {
+  return detail.kind === 'failed' && detail.retryable && !resourceCache.accessDenied(key)
+}
+
 const indexKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-captures:${limit}`
 const turnRecordsKey = (keeper: string, limit: number) => keeperTurnRecordsCacheKey(keeper, limit)
 // A retry can replace the first-round capture without changing the turn.
@@ -167,7 +174,7 @@ function providerKey(keeper: string, turn: TimelineTurn | null) {
   return `keeper:${keeper}:provider-input:${turn.turnRef}@${version}`
 }
 
-function loadIndex(keeper: string, limit: number, reason: 'mount' | 'manual' | 'sse') {
+function loadIndex(keeper: string, limit: number, reason: PromptReadReason) {
   return resourceCache.fetch<PromptCaptureIndexPage>(
     indexKey(keeper, limit),
     (signal) => fetchKeeperPromptCapturesApi(keeper, limit, signal),
@@ -175,7 +182,7 @@ function loadIndex(keeper: string, limit: number, reason: 'mount' | 'manual' | '
   )
 }
 
-function loadTurnRecords(keeper: string, limit: number, reason: 'mount' | 'manual' | 'sse') {
+function loadTurnRecords(keeper: string, limit: number, reason: PromptReadReason) {
   return resourceCache.fetch<TurnRecordsResponse>(
     turnRecordsKey(keeper, limit),
     (signal) => fetchKeeperTurnRecordsApi(keeper, limit, signal),
@@ -183,7 +190,7 @@ function loadTurnRecords(keeper: string, limit: number, reason: 'mount' | 'manua
   )
 }
 
-function loadCapture(keeper: string, entry: PromptCaptureIndexEntry, reason: 'mount' | 'manual') {
+function loadCapture(keeper: string, entry: PromptCaptureIndexEntry, reason: PromptReadReason) {
   return resourceCache.fetch<PromptCapture>(
     captureKey(keeper, entry),
     (signal) => fetchKeeperPromptCaptureApi(keeper, entry.turn_ref, signal),
@@ -191,7 +198,7 @@ function loadCapture(keeper: string, entry: PromptCaptureIndexEntry, reason: 'mo
   )
 }
 
-function loadDiff(keeper: string, from: PromptCaptureIndexEntry, to: PromptCaptureIndexEntry, reason: 'mount' | 'manual') {
+function loadDiff(keeper: string, from: PromptCaptureIndexEntry, to: PromptCaptureIndexEntry, reason: PromptReadReason) {
   return resourceCache.fetch<PromptDiff>(
     diffKey(keeper, from, to),
     (signal) => fetchKeeperPromptDiffApi(keeper, from.turn_ref, to.turn_ref, signal),
@@ -199,7 +206,7 @@ function loadDiff(keeper: string, from: PromptCaptureIndexEntry, to: PromptCaptu
   )
 }
 
-function loadProviderInput(keeper: string, turn: TimelineTurn, reason: 'mount' | 'manual') {
+function loadProviderInput(keeper: string, turn: TimelineTurn, reason: PromptReadReason) {
   return resourceCache.fetch<ProviderInputSnapshot>(
     providerKey(keeper, turn),
     (signal) => fetchKeeperProviderInputApi(keeper, turn.turnRef, signal),
@@ -331,9 +338,11 @@ function providerSummary(obs: Observed<ProviderInputSnapshot>): string {
 function TurnTimeline({
   turns,
   selectedTurnRef,
+  following,
   keeper,
   compareBaseRef,
   compareBaseMode,
+  missingBase,
   capturedTurns,
   indexStatus,
   nextLimit,
@@ -344,23 +353,37 @@ function TurnTimeline({
 }: {
   readonly turns: readonly TimelineTurn[]
   readonly selectedTurnRef: string | null
+  readonly following: boolean
   readonly keeper: string
   readonly compareBaseRef: string | null
   readonly compareBaseMode: 'auto' | string
+  readonly missingBase: boolean
   readonly capturedTurns: readonly TimelineTurn[]
   readonly indexStatus: Observed<PromptCaptureIndexPage>['kind']
   readonly nextLimit: TurnLimit | null
   readonly loadingMore: boolean
   readonly onLoadMore: () => void
-  readonly onSelectTurn: (turnRef: string) => void
+  readonly onSelectTurn: (turnRef: string | null) => void
   readonly onChangeCompareBase: (mode: 'auto' | string) => void
 }) {
   const timelineRef = useRef<HTMLDivElement>(null)
+  const newest = turns[0]?.turnRef
+  // Keep the selected chip in sight when a turn is inserted to its left.
+  // A notice must not scroll the page away from the text being inspected.
+  useLayoutEffect(() => {
+    const list = timelineRef.current
+    const selected = list?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!list || !selected) return
+    const viewport = list.getBoundingClientRect()
+    const item = selected.getBoundingClientRect()
+    if (item.left < viewport.left) list.scrollLeft += item.left - viewport.left
+    else if (item.right > viewport.right) list.scrollLeft += item.right - viewport.right
+  }, [newest, selectedTurnRef, following])
   const known = indexStatus === 'value' || indexStatus === 'absent'
   const count = known ? `${capturedTurns.length}건` : indexStatus === 'loading' ? '확인 중' : '미상'
   const handleKeyDown = (e: ReactKeyboardEvent) => {
     if (!isUnmodifiedKeyDown(e) || turns.length === 0) return
-    const idx = Math.max(0, turns.findIndex((t) => t.turnRef === selectedTurnRef))
+    const idx = turns.findIndex((t) => t.turnRef === selectedTurnRef)
     let nextIdx: number | null = null
     if (e.key === 'ArrowLeft') nextIdx = Math.max(0, idx - 1)
     else if (e.key === 'ArrowRight') nextIdx = Math.min(turns.length - 1, idx + 1)
@@ -368,12 +391,7 @@ function TurnTimeline({
     else if (e.key === 'End') nextIdx = turns.length - 1
     if (nextIdx !== null && nextIdx !== idx) {
       e.preventDefault()
-      const nextRef = turns[nextIdx]!.turnRef
-      onSelectTurn(nextRef)
-      const nextChip = Array.from(
-        timelineRef.current?.querySelectorAll<HTMLElement>('[data-turn-ref]') ?? [],
-      ).find((el) => el.dataset.turnRef === nextRef)
-      nextChip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      onSelectTurn(turns[nextIdx]!.turnRef)
     }
   }
 
@@ -385,6 +403,11 @@ function TurnTimeline({
           <span className="kpt-note-muted">← 최신 · 이전 턴 →</span>
         </span>
         <div className="kpt-compare-controls">
+          <label className="kpt-follow">
+            <input type="checkbox" checked=${following} data-testid="keeper-prompt-follow"
+              onChange=${(e: SyntheticEvent<HTMLInputElement>) => onSelectTurn(e.currentTarget.checked ? null : selectedTurnRef)} />
+            최신 턴 따라가기
+          </label>
           ${(loadingMore || nextLimit !== null) && html`
             <button
               type="button"
@@ -396,7 +419,7 @@ function TurnTimeline({
               ${loadingMore ? '이전 턴 불러오는 중…' : `이전 턴 더 보기 (${nextLimit}턴)`}
             </button>
           `}
-          ${capturedTurns.length >= 2 && html`
+          ${(capturedTurns.length >= 2 || compareBaseMode !== 'auto') && html`
             <label className="kpt-compare-controls">
               <span>비교 기준:</span>
               <select
@@ -407,6 +430,7 @@ function TurnTimeline({
                 onChange=${(e: SyntheticEvent) => onChangeCompareBase((e.currentTarget as HTMLSelectElement).value)}
               >
                 <option value="auto">자동 (같은 트레이스의 직전 캡처)</option>
+                ${missingBase && html`<option disabled value=${compareBaseMode}>선택한 기준 턴이 목록에 없습니다</option>`}
                 ${capturedTurns
                   .filter((t) => t.turnRef !== selectedTurnRef)
                   .map((t) => html`
@@ -1361,28 +1385,30 @@ export function KeeperPromptView({
     setLimit(nextLimit)
   }
 
-  const activeTurn = useMemo(() => {
-    if (timeline.length === 0) return null
-    if (selectedTurnRef !== null) {
-      const found = timeline.find((t) => t.turnRef === selectedTurnRef)
-      if (found) return found
-    }
-    return capturedTurns[0] ?? timeline[0] ?? null
-  }, [timeline, capturedTurns, selectedTurnRef])
-
+  const activeTurn = selectedTurnRef === null
+    ? capturedTurns[0] ?? timeline[0] ?? null
+    : timeline.find(t => t.turnRef === selectedTurnRef) ?? null
   const activeTurnRef = activeTurn?.turnRef ?? null
-
-  const compareBaseRef = useMemo(() => {
-    if (activeTurn === null || activeTurn.indexEntry === null) return null
-    if (compareBaseMode !== 'auto') {
-      const explicit = capturedTurns.find((t) => t.turnRef === compareBaseMode && t.turnRef !== activeTurn.turnRef)
-      if (explicit) return explicit.turnRef
-    }
-    return activeTurn.prevCapturedRef
-  }, [activeTurn, compareBaseMode, capturedTurns])
-
+  // Inspecting what is on screen selects that turn even if the operator
+  // entered directly on the latest one and never clicked its card.
+  const pinTurn = () => {
+    if (activeTurnRef !== null) setSelectedTurnRef(activeTurnRef)
+  }
+  const inspect = (next: View) => {
+    pinTurn()
+    setView(next)
+  }
+  const filterBlocks = (next: BlockFilter) => {
+    pinTurn()
+    setBlockFilter(next)
+  }
+  const baseMode = compareBaseMode === activeTurnRef ? 'auto' : compareBaseMode
+  const requestedBase = baseMode === 'auto' ? activeTurn?.prevCapturedRef : baseMode
+  const listedBase = requestedBase ? capturedTurns.find(t => t.turnRef === requestedBase)?.indexEntry : null
+  const missingBase = baseMode !== 'auto' && !listedBase
   const currentEntry = activeTurn?.indexEntry ?? null
-  const baseEntry = capturedTurns.find(t => t.turnRef === compareBaseRef)?.indexEntry ?? null
+  const baseEntry = currentEntry ? listedBase ?? null : null
+  const compareBaseRef = baseEntry?.turn_ref ?? null
   const activeIndexDelta = useMemo(() =>
     baseEntry && currentEntry ? compareIndexEntries(baseEntry, currentEntry) : null, [baseEntry, currentEntry])
 
@@ -1393,8 +1419,8 @@ export function KeeperPromptView({
   const rawProvider = resourceCache.observe<ProviderInputSnapshot>(providerId).value
   const diffObs = resourceCache.observe<PromptDiff>(diffId).value
 
-  // A notice updates the two lists, not every large body in them. Only a
-  // change in which preparation we are showing calls for another body.
+  // Keep a successful detail while the two lists update. A new preparation
+  // has a different key, even when it retries the same turn.
   const readCapture = useEffectEvent(() => {
     if (currentEntry) void loadCapture(keeperName, currentEntry, 'mount')
   })
@@ -1450,6 +1476,17 @@ export function KeeperPromptView({
       resourceCache.invalidateKey(recordsId)
       void loadTurnRecords(keeperName, limit, 'sse')
     }
+    // One chance per group of notices for a temporary detail failure.
+    // Don't reopen other turns, a closed diff, or a denied or missing read.
+    if (currentEntry && retryableDetail(captureId, captureObs)) {
+      void loadCapture(keeperName, currentEntry, 'sse')
+    }
+    if (activeTurn && retryableDetail(providerId, rawProvider)) {
+      void loadProviderInput(keeperName, activeTurn, 'sse')
+    }
+    if (view === 'diff' && currentEntry && baseEntry && retryableDetail(diffId, diffObs)) {
+      void loadDiff(keeperName, baseEntry, currentEntry, 'sse')
+    }
   }, keeperName)
 
   const refreshError = !lostAccess && ((rawIndexObs.kind === 'value' && rawIndexObs.refreshError)
@@ -1484,9 +1521,30 @@ export function KeeperPromptView({
     expandErrorMessages.push(`턴 기록(${rawTurnsObs.error.message})`)
   }
 
+  const missingSelection = (which: 'turn' | 'base' | 'capture') => html`
+    <div className="kp-empty" data-testid=${`keeper-prompt-missing-${which}`}>
+      <div role="status">
+        ${which === 'turn'
+          ? '선택한 턴이 현재 목록에 없습니다. 다른 턴을 선택하거나 최신 턴 따라가기를 켜세요.'
+          : which === 'base'
+            ? '선택한 기준 턴이 현재 캡처 목록에 없습니다. 비교 기준을 바꿀 수 있습니다.'
+            : '선택한 턴의 캡처가 없어 지정한 기준과 비교할 수 없습니다.'}
+      </div>
+      ${isLoadingMore
+        ? html`<span>이전 턴을 불러오는 중…</span>`
+        : nextLimit !== null && html`
+          <button type="button" className="btn-ghost btn-sm" onClick=${handleLoadMore}>
+            이전 턴 더 보기 (${nextLimit}턴)
+          </button>
+        `}
+    </div>
+  `
+
   return html`
     <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
-      <div className="kp-card kpt-card">
+      <div className="kp-card kpt-card" onClickCapture=${(event: SyntheticEvent) => {
+        if (event.target instanceof Element && event.target.closest('details:not([open]) > summary')) pinTurn()
+      }}>
         <div className="kp-card-head">
           <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
           <${RefreshButton} onRefresh=${handleRefresh} />
@@ -1521,22 +1579,29 @@ export function KeeperPromptView({
           <div className="kp-empty">서버가 이 Keeper의 프롬프트를 알려 주지 않았습니다${effectiveIndexObs.reason ? `: ${effectiveIndexObs.reason}` : '.'}</div>
         `}
 
-        ${timeline.length > 0 && activeTurn !== null && html`
+        ${timeline.length > 0 && html`
           <${TurnTimeline}
             turns=${timeline}
-            selectedTurnRef=${activeTurn.turnRef}
+            selectedTurnRef=${activeTurnRef}
+            following=${selectedTurnRef === null}
             keeper=${keeperName}
             compareBaseRef=${compareBaseRef}
-            compareBaseMode=${compareBaseMode}
+            compareBaseMode=${baseMode}
+            missingBase=${missingBase}
             capturedTurns=${capturedTurns}
             indexStatus=${effectiveIndexObs.kind}
             nextLimit=${nextLimit}
             loadingMore=${isLoadingMore}
             onLoadMore=${handleLoadMore}
-            onSelectTurn=${(ref: string) => setSelectedTurnRef(ref)}
-            onChangeCompareBase=${(mode: 'auto' | string) => setCompareBaseMode(mode)}
+            onSelectTurn=${setSelectedTurnRef}
+            onChangeCompareBase=${(mode: string) => {
+              pinTurn()
+              setCompareBaseMode(mode)
+            }}
           />
-
+          ${!activeTurn && missingSelection('turn')}
+        `}
+        ${activeTurn !== null && html`
           <div className="kpt-head-meta">
             <strong>Turn #${activeTurn.absoluteTurn}</strong>
             <span>· ${new Date(activeTurn.ts * 1000).toLocaleString('ko-KR')}</span>
@@ -1584,7 +1649,7 @@ export function KeeperPromptView({
                   data-view=${id}
                   aria-pressed=${view === id}
                   className=${`ap-viewbtn ${view === id ? 'on' : ''}`}
-                  onClick=${() => setView(id)}
+                  onClick=${() => inspect(id)}
                 >
                   ${label}
                 </button>
@@ -1594,30 +1659,36 @@ export function KeeperPromptView({
 
           ${view === 'blocks' && capture !== null && html`
             <${Blocks}
+              key=${captureId}
               capture=${capture}
               indexDelta=${activeIndexDelta}
               filter=${blockFilter}
-              onChangeFilter=${setBlockFilter}
-              onOpenDiff=${() => setView('diff')}
+              onChangeFilter=${filterBlocks}
+              onOpenDiff=${() => inspect('diff')}
             />
           `}
           ${view === 'blocks' && activeTurn.indexEntry === null && html`
             <${TurnRecordBlocks}
               turnRow=${activeTurn.turnRow}
               filter=${blockFilter}
-              onChangeFilter=${setBlockFilter}
-              onOpenDiff=${() => setView('diff')}
-              onOpenSystem=${() => setView('system')}
-              onOpenProvider=${() => setView('provider')}
+              onChangeFilter=${filterBlocks}
+              onOpenDiff=${() => inspect('diff')}
+              onOpenSystem=${() => inspect('system')}
+              onOpenProvider=${() => inspect('provider')}
             />
           `}
-          ${view === 'diff' && !diffChanged && !captureChanged && html`
-            <${PromptDiffView}
-              diffObs=${compareBaseRef !== null ? diffObs : null}
-              selectedTurn=${activeTurn}
-              compareBaseRef=${compareBaseRef}
-            />
-          `}
+          ${view === 'diff' && !diffChanged && !captureChanged && (
+            baseMode !== 'auto' && !baseEntry
+              ? missingSelection(missingBase ? 'base' : 'capture')
+              : html`
+                <${PromptDiffView}
+                  key=${diffId}
+                  diffObs=${compareBaseRef !== null ? diffObs : null}
+                  selectedTurn=${activeTurn}
+                  compareBaseRef=${compareBaseRef}
+                />
+              `
+          )}
           ${view === 'assembled' && capture !== null && (capture.assembled === null
             ? html`<div className="kp-empty">이 턴은 추가 맥락을 남기지 않았습니다.</div>`
             : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label="조립된 추가 맥락 원문" data-testid="keeper-prompt-assembled">${capture.assembled}</pre>`)}
@@ -1629,7 +1700,7 @@ export function KeeperPromptView({
                   type="button"
                   className="btn-ghost btn-sm"
                   data-testid="keeper-prompt-open-provider"
-                  onClick=${() => setView('provider')}
+                  onClick=${() => inspect('provider')}
                 >
                   제공자 요청 메시지 보기 →
                 </button>

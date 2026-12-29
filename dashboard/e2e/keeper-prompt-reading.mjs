@@ -135,14 +135,20 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   const entries = captures.map(item => item.index)
   let records = turns
   let nextBodyReads = 0
+  let bodyReads = 0
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
     const url = new URL(route.request().url())
     switch (url.pathname.slice(base.length)) {
-      case 'turn-records': return route.fulfill({ json: records })
+      case 'turn-records': {
+        // The records endpoint lists the requested window oldest first.
+        const rows = records.entries.slice(0, Number(url.searchParams.get('limit') ?? records.count)).reverse()
+        return route.fulfill({ json: { ...records, entries: rows, count: rows.length } })
+      }
       case 'prompt-captures': return route.fulfill({ json: {
         schema: 'masc.prompt-capture-index.v1', keeper, count: entries.length, skipped_rows: 0, entries,
       } })
       case 'prompt-capture': {
+        bodyReads++
         if (url.searchParams.get('turn_ref') === next.body.turn_ref) {
           nextBodyReads++
           return route.fulfill({ json: next.body })
@@ -171,8 +177,15 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await delta.waitFor()
   await page.getByTestId('keeper-prompt-block').waitFor()
   const timeline = page.getByTestId('keeper-prompt-timeline')
+  const follow = page.getByTestId('keeper-prompt-follow')
+  assert(await follow.isChecked())
   const selectionFits = () => timeline.getByRole('option', { selected: true }).evaluate(option =>
     option.offsetWidth <= option.parentElement.clientWidth && option.scrollWidth <= option.clientWidth)
+  const selectionInView = () => timeline.getByRole('option', { selected: true }).evaluate(option => {
+    const viewport = option.parentElement.getBoundingClientRect()
+    const bounds = option.getBoundingClientRect()
+    return Math.round(bounds.left) >= Math.floor(viewport.left) && Math.round(bounds.right) <= Math.ceil(viewport.right)
+  })
   assert(await selectionFits())
   await panel.scrollIntoViewIfNeeded()
   const geometry = await meter.evaluate(el => ({
@@ -193,6 +206,7 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   if (size === 'phone') await older.tap()
   else await timeline.press('ArrowRight')
   await panel.locator('[role="meter"][aria-valuenow="0"]').waitFor()
+  assert.equal(await follow.isChecked(), false)
   await panel.getByRole('note').waitFor()
   assert.equal(await delta.count(), 0)
   await panel.scrollIntoViewIfNeeded()
@@ -242,10 +256,16 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(await edge('last', 200_000), 189_000)
   assert.equal(await meter.getAttribute('aria-valuenow'), '288000')
   await capture(page, size + '-keeper-prompt-delivery')
-  await select(7, 3_049_233, 3_077_585)
+  // Return to automatic selection, then open the comparison without
+  // choosing its turn card. Inspecting this view should pin it.
+  await follow.check()
+  await panel.locator('[role="meter"][aria-valuenow="3049233"]').waitFor()
+  assert(await follow.isChecked())
+  assert(await selectionInView())
   assert.equal(await panel.locator('[data-codex-resume]').count(), 0)
   assert.equal(await start.count(), 0)
   await page.locator('button[data-view="diff"]').click()
+  assert.equal(await follow.isChecked(), false)
   const diff = page.getByTestId('keeper-prompt-diff-view')
   const details = diff.locator('details[data-carrier="assembled"]')
   await details.scrollIntoViewIfNeeded()
@@ -272,10 +292,15 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#7')
   assert(await diff.isVisible())
   assert.equal(nextBodyReads, 0)
+  assert(await selectionInView())
+  await timeline.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-pinned')
   await page.locator('button[data-view="blocks"]').click()
-  if (size === 'phone') await newTurn.tap()
-  else await newTurn.click()
+  if (size === 'phone') await follow.tap()
+  else await follow.check()
   await page.getByTestId('keeper-prompt-no-usage').waitFor()
+  assert(await follow.isChecked())
+  assert(await selectionInView())
   await page.getByTestId('keeper-prompt-block').waitFor()
   assert.equal(await newTurn.locator('data').count(), 0)
   entries[0] = next.settled
@@ -297,6 +322,72 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(await meter.getAttribute('aria-valuemax'), '668816')
   assert.equal(nextBodyReads, 1)
   assert(await selectionFits())
+  assert(await selectionInView())
   await panel.scrollIntoViewIfNeeded()
   await capture(page, size + '-keeper-prompt-settled')
+
+  // A previous trace reused turn numbers. Only 52 preparations are
+  // available across the 60, 180 and 500 record windows.
+  const readsBeforeExpansion = bodyReads
+  const olderRows = Array.from({ length: 500 - records.count }, (_, i) => {
+    const absolute_turn = 500 - records.count - i
+    const identity = { absolute_turn, trace_id: 'earlier', turn_ref: 'earlier#' + absolute_turn }
+    const ts = template.ts - turns.count - i
+    if (entries.length < 52) entries.push({
+      ...captures[1].index, ...identity, captured_at: ts - 1, client_cache: { state: 'unreported' },
+    })
+    return { diff_vs_prev: null, record: {
+      ...template, ...identity, ts, ...counts(997, 0, 0),
+    } }
+  })
+  // The first archived record without a capture arrives late. Its
+  // arrival pushes the selected last row out of the 60-turn window.
+  const firstMissing = entries.length - records.count
+  const recent = records.entries
+  const partial = olderRows.filter((_, index) => index !== firstMissing)
+  records = { ...records, entries: [...recent, ...partial], count: recent.length + partial.length }
+  announce()
+  const more = page.getByTestId('keeper-prompt-load-more')
+  const options = timeline.getByRole('option')
+  await options.nth(59).waitFor({ state: 'attached' })
+  await more.waitFor()
+  const oldestCapture = entries.at(-1).turn_ref
+  await page.getByTestId('keeper-prompt-compare-select')
+    .locator(`option[value="${oldestCapture}"]`).waitFor({ state: 'attached' })
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
+  assert.equal(await meter.getAttribute('aria-valuenow'), '547559')
+  await timeline.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-history')
+  await timeline.press('End')
+  await page.getByTestId('keeper-prompt-turn-uncaptured').waitFor()
+  const displaced = await panel.getAttribute('data-turn-ref')
+  assert.equal(displaced, records.entries[59].record.turn_ref)
+  records = { ...records, entries: [...recent, ...olderRows], count: recent.length + olderRows.length }
+  announce()
+  const recover = page.getByTestId('keeper-prompt-missing-turn').getByRole('button')
+  await recover.waitFor()
+  assert.equal(await panel.count(), 0)
+  await recover.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-recover')
+  await recover.click()
+  await options.nth(179).waitFor({ state: 'attached' })
+  await page.getByTestId('keeper-prompt-turn-uncaptured').waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), displaced)
+  assert(await selectionInView())
+  await more.click()
+  await options.nth(499).waitFor({ state: 'attached' })
+  await more.waitFor({ state: 'detached' })
+  assert.equal(await panel.getAttribute('data-turn-ref'), displaced)
+  await timeline.press('End')
+  await page.locator('[data-testid="keeper-cache-panel"][data-turn-ref="earlier#1"]').waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'earlier#1')
+  assert.equal(await meter.getAttribute('aria-valuenow'), '0')
+  assert.equal(await meter.getAttribute('aria-valuemax'), '997')
+  assert.equal(await page.getByTestId('keeper-prompt-block').count(), 0)
+  assert(await selectionInView())
+  await follow.check()
+  await panel.locator('[role="meter"][aria-valuenow="547559"]').waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
+  assert.equal(bodyReads, readsBeforeExpansion)
+  assert(await selectionInView())
 }

@@ -69,6 +69,21 @@
   color: var(--fg-2);
 }
 
+.kpt-follow {
+  display: inline-flex;
+  gap: var(--sp-1);
+  align-items: center;
+  min-height: 32px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.kpt-follow input {
+  margin: 0;
+  accent-color: var(--info-fg);
+  cursor: pointer;
+}
+
 .kpt-compare-select {
   max-width: 100%;
   min-height: 32px;
@@ -702,6 +717,7 @@ summary.kpt-diff-card-head {
 
 :where(:root[data-mobile="true"]) {
   .kpt-turn-option,
+  .kpt-follow,
   .kpt-compare-select,
   .kpt-companion-turn-btn {
     min-height: var(--mobile-touch-target-min, 44px);

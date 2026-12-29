@@ -395,7 +395,9 @@ describe('Keeper → Prompt Time-Machine', () => {
     await waitFor(() => expect(textOf('keeper-prompt-context-strip')).toContain('14 B'))
     const readNote = () => container.querySelector('[data-testid="keeper-cache-panel"] [role="note"]')
     expect(client()).toBeNull()
-    expect(Boolean(readNote())).toBe(state === 'unreadable')
+    expect(readNote()).not.toBeNull()
+    expect(meter()?.getAttribute('aria-valuenow')).toBe('186601')
+    expect(meter()?.getAttribute('aria-valuemax')).toBe('187087')
     complete(jsonResponse(capture7({
       client_cache: {
         state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a',
@@ -460,6 +462,171 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(server.count(CAPTURE_7)).toBe(1)
     expect(server.count(CAPTURE_6)).toBe(0)
     expect(server.count(PROVIDER_7)).toBe(2)
+  })
+
+  it('pins an opened block, follows again on request and never substitutes a different turn for a missing selection', async () => {
+    const changed = turnNotices()
+    const page = indexTwoTurns()
+    const older = page.entries.slice(1)
+    let entries = older
+    const server = serve({
+      index: () => jsonResponse({ ...page, entries, count: entries.length }),
+      providerInput: () => jsonResponse({ error: 'not captured' }, 404),
+    })
+    mount()
+    const follow = '[data-testid="keeper-prompt-follow"]'
+    const follows = () => container.querySelector<HTMLInputElement>(follow)?.checked
+    const selected = () => container.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.dataset.turnRef
+    const block = '[data-testid="keeper-prompt-block"] summary'
+    await waitFor(() => expect(container.querySelector(block)).not.toBeNull())
+    expect(follows()).toBe(true)
+    click(block)
+    expect(follows()).toBe(false)
+    entries = page.entries
+    await changed('albini')
+    await waitFor(() => expect(container.querySelector('[data-turn-ref="trace-one#7"]')).not.toBeNull())
+    expect(selected()).toBe('trace-one#6')
+    expect(container.querySelector('[data-testid="keeper-prompt-block"] details')?.hasAttribute('open')).toBe(true)
+    expect(server.count(CAPTURE_7)).toBe(0)
+    click(follow)
+    await waitFor(() => expect(selected()).toBe('trace-one#7'))
+    expect(follows()).toBe(true)
+    click('[data-view="system"]')
+    await waitFor(() => expect(textOf('keeper-prompt-system')).toBe(SYSTEM_7))
+    expect(follows()).toBe(false)
+    entries = older
+    await changed('albini')
+    await waitFor(() => expect(selected()).toBeUndefined())
+    expect(container.querySelector('[data-testid="keeper-prompt-system"]')).toBeNull()
+    expect(container.querySelector('[role="status"]')).not.toBeNull()
+    click(follow)
+    await waitFor(() => expect(textOf('keeper-prompt-system')).toBe(SYSTEM_6))
+    entries = page.entries
+    await changed('albini')
+    await waitFor(() => expect(textOf('keeper-prompt-system')).toBe(SYSTEM_7))
+    expect(server.count(CAPTURE_7)).toBe(1)
+  })
+
+  it('never replaces a missing explicit comparison with the new automatic predecessor', async () => {
+    const changed = turnNotices()
+    const page = indexTwoTurns()
+    const server = serve({ index: () => jsonResponse(page) })
+    mount()
+    const base = () => container.querySelector<HTMLSelectElement>('[data-testid="keeper-prompt-compare-select"]')
+    await waitFor(() => expect(base()).not.toBeNull())
+    fireEvent.change(base()!, { target: { value: 'trace-one#6' } })
+    expect(container.querySelector<HTMLInputElement>('[data-testid="keeper-prompt-follow"]')?.checked).toBe(false)
+    click('[data-view="diff"]')
+    const diff = () => container.querySelector('[data-testid="keeper-prompt-diff-view"]')
+    await waitFor(() => expect(diff()).not.toBeNull())
+    const prior = page.entries[1]!
+    page.entries[1] = { ...prior, absolute_turn: 5, turn_ref: 'trace-one#5' }
+    await changed('albini')
+    await waitFor(() => expect(diff()).toBeNull())
+    expect(base()?.value).toBe('trace-one#6')
+    expect(container.querySelector('[data-testid="keeper-prompt-missing-base"] button')).toBeNull()
+    expect(server.reads.filter(url => url.includes('/prompt-diff?'))).toEqual([DIFF_6_7])
+    page.entries[1] = prior
+    await changed('albini')
+    await waitFor(() => expect(diff()).not.toBeNull())
+    expect(server.count(DIFF_6_7)).toBe(1)
+  })
+
+  it.each(['turn', 'base'] as const)('restores the same %s from its out-of-window notice', async which => {
+    const changed = turnNotices()
+    const initial = indexTwoTurns()
+    const latest = initial.entries[0]!
+    const arrivals = Array.from({ length: 59 }, (_, offset) => {
+      const absolute_turn = 66 - offset
+      return { ...latest, absolute_turn, turn_ref: 'trace-one#' + absolute_turn,
+        captured_at: latest.captured_at + absolute_turn }
+    })
+    let advanced = false
+    const server = serve({
+      index: (url) => {
+        const limit = Number(url.split('limit=')[1])
+        const entries = advanced ? [...arrivals, ...initial.entries].slice(0, limit) : initial.entries
+        return jsonResponse({ ...initial, entries, count: entries.length })
+      },
+      providerInput: () => jsonResponse({ error: 'not captured' }, 404),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-block"]')).not.toBeNull())
+    const base = () => container.querySelector<HTMLSelectElement>('[data-testid="keeper-prompt-compare-select"]')
+    if (which === 'turn') {
+      click('[data-turn-ref="trace-one#6"]')
+      click('[data-view="system"]')
+    } else {
+      fireEvent.change(base()!, { target: { value: 'trace-one#6' } })
+      click('[data-view="diff"]')
+    }
+    const detail = () => container.querySelector(which === 'turn'
+      ? '[data-testid="keeper-prompt-system"]' : '[data-testid="keeper-prompt-diff-view"]')
+    await waitFor(() => expect(detail()).not.toBeNull())
+    advanced = true
+    await changed('albini')
+    const restore = `[data-testid="keeper-prompt-missing-${which}"] button`
+    await waitFor(() => expect(container.querySelector(restore)).not.toBeNull())
+    expect(detail()).toBeNull()
+    click(restore)
+    await waitFor(() => expect(detail()).not.toBeNull())
+    expect(server.count('/api/v1/keepers/albini/prompt-captures?limit=180')).toBe(1)
+    expect(container.querySelector('[data-testid="keeper-prompt-follow"]:checked')).toBeNull()
+    const selected = container.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+    if (which === 'turn') {
+      expect(selected?.dataset.turnRef).toBe('trace-one#6')
+      expect(detail()?.textContent).toBe(SYSTEM_6)
+      expect(server.count(CAPTURE_6)).toBe(1)
+    } else {
+      expect(selected?.dataset.turnRef).toBe('trace-one#7')
+      expect(base()?.value).toBe('trace-one#6')
+      expect(server.count(DIFF_6_7)).toBe(1)
+    }
+  })
+
+  it('retries visible transient details once per notice burst, leaving successful reads alone', async () => {
+    const changed = turnNotices()
+    let busy = true
+    const detail = (value: unknown) => busy ? jsonResponse({ error: 'busy' }, 503) : jsonResponse(value)
+    const server = serve({
+      capture7: () => detail(capture7()),
+      providerInput: () => detail(manifest7),
+      diff: () => detail(diff6To7),
+    })
+    mount()
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    click('[data-view="diff"]')
+    await waitFor(() => expect(container.querySelectorAll('[role="alert"]')).toHaveLength(2))
+    const reads = () => [CAPTURE_7, PROVIDER_7, DIFF_6_7].map(server.count)
+    busy = false
+    await changed('another-keeper')
+    expect(reads()).toEqual([1, 1, 1])
+    await changed('albini', 'albini')
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="keeper-prompt-diff-view"]')).not.toBeNull()
+      expect(textOf('keeper-prompt-flow-provider')).toContain('model-seven')
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+    await changed('albini')
+    expect(reads()).toEqual([2, 2, 2])
+    expect(server.count(CAPTURE_6)).toBe(0)
+  })
+
+  it('does not automatically retry denied input, an absent capture or a hidden diff', async () => {
+    const changed = turnNotices()
+    const server = serve({
+      capture7: () => jsonResponse({ error: 'gone' }, 404),
+      providerInput: () => jsonResponse({ error: 'forbidden' }, 403),
+      diff: () => jsonResponse({ error: 'busy' }, 503),
+    })
+    mount()
+    await waitFor(() => expect(server.count(PROVIDER_7)).toBe(1))
+    click('[data-view="diff"]')
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    click('[data-view="blocks"]')
+    await changed('albini')
+    expect(server.count(INDEX)).toBe(2)
+    expect([CAPTURE_7, PROVIDER_7, DIFF_6_7].map(server.count)).toEqual([1, 1, 1])
   })
 
   it('refreshes after a notice during the first read, retaining the chosen comparison through a transient failure', async () => {
@@ -613,13 +780,13 @@ describe('Keeper → Prompt Time-Machine', () => {
     })
   })
 
-  it('does not present an echoed last request as this turn’s cache read', async () => {
+  it.each([undefined, 'resumed', 'fresh'] as const)('rejects an echoed last request with zero input increase (position %s)', async position => {
     const page = indexTwoTurns()
     serve({
       turnRecords: () => jsonResponse(measuredTurns()),
       index: () => jsonResponse({ ...page, entries: page.entries.map(entry => ({
         ...entry, client_cache: {
-          state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a', position: 'resumed',
+          state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a', position,
           input_tokens: entry.absolute_turn === 7 ? 0 : 100,
           cache_read_input_tokens: entry.absolute_turn === 7 ? 0 : 20,
         },

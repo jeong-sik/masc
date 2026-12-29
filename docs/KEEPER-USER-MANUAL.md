@@ -1441,11 +1441,19 @@ absolute turn together — rather than joining nearby timestamps.
   The first difference refers to the prepared blocks. The provider can apply
   other tools, instructions and history before that content.
 - While **받은 프롬프트** is open, notices about this Keeper's turns refresh
-  the capture index and turn records together. A turn you selected remains
-  selected while it is in the list. If a retry replaces the preparation,
-  its blocks and provider input are read again. A temporary failure marks
-  the previous values on screen. An access refusal withdraws both lists
-  until the refused read succeeds again.
+  the capture index and turn records together. **최신 턴 따라가기** starts
+  on. Selecting a turn, filtering blocks, opening a block or inspecting
+  another view such as **턴 비교 Diff** keeps that turn in view. Check
+  **최신 턴 따라가기** to return to the most recent capture. A selection
+  outside the list stays unavailable until you bring it back into range
+  or pick another one. Use **이전 턴 더 보기** in the notice to search
+  a larger window when available. The comparison reopens when both
+  chosen turns return. A missing explicit baseline never silently changes
+  to a different turn.
+  If a retry replaces the preparation, its blocks and provider input are
+  read again. A temporary list failure marks the previous values on screen.
+  A failed detail read can recover with the next turn notice while open.
+  An access refusal withdraws both lists until the refused read succeeds again.
   You can also use **새로고침** to reload the selected details.
 - **Prompt Cache** divides cache reads by total input tokens. Input already
   includes reads and writes. Output is separate. For example, reading 186,601
@@ -1461,7 +1469,8 @@ absolute turn together — rather than joining nearby timestamps.
   A settled capture may arrive before the matching turn record. In that case
   the panel can show the total and any measured first request. The context
   window, latency and last request need the turn record. A repeated session
-  counter with no input increase supplies no read percentage for this turn.
+  counter with no input increase supplies no read percentage for this turn,
+  including older records without a session start or resume marker.
   For direct calls, the first and last requests must fit together in the
   reported sum and leave room for any intervening requests. If the last
   request disagrees, the page keeps the verified sum and withholds that

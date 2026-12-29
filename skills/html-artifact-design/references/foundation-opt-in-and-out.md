@@ -17,3 +17,70 @@
   }
 </style>
 ```
+
+## 자동 브리지 토큰 (미스타일 HTML · MASC 옵트인 문서에서 다크/라이트·프리셋 실시간 추적)
+
+대시보드 OKLCH 다크/라이트·프리셋 테마의 실시간 자동 추적은 **별도 색상 지정이 없는 HTML**과 **MASC 옵트인 HTML**(`<html data-masc-foundation="on">`, `.masc-*` 프리미티브 클래스, `@layer masc-fallback`, 또는 작성자가 직접 선언하지 않은 정확한 MASC 색·표면 토큰 `var(--bg-1)` 등)에 적용된다. 옵트인 없이 자체 색상 CSS나 고정색 인라인 SVG를 쓴 HTML은 **색상 보존 모드(color-preserving mode)**로 유지되어 작성자 색을 건드리지 않으며, 자동 합성 차트 카드에는 대비가 짝지어진 라이트 기본 토큰만 제공한다.
+
+- **배경·표면**: `--bg-0` (페이지), `--bg-1` (카드/표), `--bg-2` (보조 표면/헤더), `--bg-3` (상승), `--bg-4` (강조)
+- **전경·경계**: `--fg-1` (제목/강조), `--fg-2` (본문), `--fg-3` (보조/라벨), `--fg-4` (비활성), `--line-1`..`--line-3`
+- **의미 색**: `--brass-1` (핵심 액센트), `--ok` / `--ok-fg`, `--warn` / `--warn-fg`, `--err` / `--err-fg`, `--info` / `--info-fg`, `--stalled` / `--stalled-fg` (각 `*-soft`, `*-border` 포함)
+- **다계열 팔레트**: `--k-1`..`--k-12`
+- **타이포·간격**: `--font-sans` (Pretendard/한글 시스템 산세리프), `--font-mono` (JetBrains Mono/고정폭), `.tnum` (고정폭 숫자 `tabular-nums slashed-zero`), `--sp-0`..`--sp-6`, `--radius-xs`..`--radius-pill`
+
+## 시맨틱 프리미티브 클래스
+
+| 클래스 | 용도 | 주요 속성/조합 |
+|---|---|---|
+| `.masc-doc` | 문서 중앙 컨테이너 (`max-width: 860px`, 바로 붙은 `.masc-section` 사이에 구분선) | `<main class="masc-doc">` |
+| `.masc-hero` | 문서 머리. 상자 없이 제목·부제 아래에 가는 선 | `.masc-eyebrow`, `<h1>`, `.masc-subtitle`, `.masc-meta` |
+| `.masc-section` | 섹션 블록 (수직 간격 일관화) | `<h2>` + 본문/카드/표 |
+| `.masc-grid` | 반응형 카드 그리드 | `data-cols="2\|3\|4"` (좁은 화면 자동 축소) |
+| `.masc-split` | 2열 비교 레이아웃 (720px 이하 1열) | 전후 비교·대안 대조 |
+| `.masc-card` | 표면 카드 (`--bg-1` + `--line-1`) | 일반 섹션/비교 블록 |
+| `.masc-action` | `data-masc-surfaces`를 켠 문서의 버튼 색과 키보드 포커스 표시 | `<summary class="masc-action">` |
+| `.masc-kpi` | 핵심 지표 타일 | `.masc-kpi-label`, `.masc-kpi-value`, `.masc-kpi-delta[data-tone]` |
+| `.masc-badge` | 상태·분류 필 배지 | `data-tone="ok\|warn\|err\|info\|brass\|neutral"` |
+| `.masc-callout` | 결론·경고 박스. 톤은 옅은 바탕색과 테두리로 | `data-tone="ok\|warn\|err\|info\|brass"` |
+| `.masc-bar` / `.masc-bar-fill` | 순수 CSS 가로 비율·진행 막대 | `style="--fill: 82%"` + `data-tone="ok\|warn\|err\|info\|brass"` |
+| `.masc-timeline` / `.masc-step` | 세로 연결 점·레일 타임라인 | `data-tone="ok\|warn\|err\|info"` |
+| `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
+| `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임 | 가로 스크롤 안전·중앙 정렬 |
+| `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
+| `<div role="region">` | 넓은 표를 감싸는 가로 스크롤 칸. 안의 셀은 단어를 중간에서 자르지 않는다 | `<div role="region" tabindex="0" aria-label="…"><table>…</table></div>` |
+
+## 카드 질감과 버튼 색을 함께 쓰기
+
+첫 `<html>` 태그에 `data-masc-foundation="on"`과 `data-masc-surfaces`를 함께 쓴다.
+`"theme"`은 `"on"`과 같다. 어느 쪽이든 `data-masc-surfaces`는 값 없이 붙인다.
+기존 모양을 유지하려면 이 속성을 뺀다. `data-masc-surfaces="false"`도 켜진 상태다.
+
+```html
+<!doctype html>
+<html lang="ko" data-masc-foundation="on" data-masc-surfaces>
+  <head><meta charset="utf-8"><title>측정 기록</title></head>
+  <body>
+    <article class="masc-card">
+      <h1>첫 화면 열기</h1>
+      <details>
+        <summary class="masc-action">측정 조건 보기</summary>
+        <p>브라우저 캐시를 비우고 첫 화면을 열었다.</p>
+      </details>
+    </article>
+  </body>
+</html>
+```
+
+예시에서 내용을 펼치고 접는 동작은 `<details>`가 맡는다.
+미리보기와 다운로드에는 대시보드에서 고른 카드 질감과 그림자, 버튼 색이 들어간다.
+공유 링크의 기본 카드는 질감과 그림자가 없다. 버튼 색은 읽는 사람의 라이트·다크 설정을 따른다.
+
+직접 CSS를 쓸 때는 공유 링크에 없는 값도 고려한다.
+
+| 쓰는 곳 | 대시보드 변수 | 공유 링크의 기본값 |
+|---|---|---|
+| 카드 질감과 그림자 | `--look-panel`, `--look-shadow` | 둘 다 `none` |
+| 버튼 배경과 글자 | `--cta-bg`, `--cta-fg` | `--brass-1`, `--bg-0` |
+| 버튼에 마우스를 올릴 때와 키보드로 선택할 때 | `--cta-bg-hover`, `--focus` | `--brass-2`, `--brass-1` |
+
+버튼 배경은 `var(--cta-bg, var(--brass-1))`, 글자는 `var(--cta-fg, var(--bg-0))`으로 짝지어 쓴다.

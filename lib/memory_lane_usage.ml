@@ -33,6 +33,7 @@ let record labels (visit : Slot.t) =
     | Accepted -> "accepted"
     | Semantic_rejected -> "rejected"
     | Admission_rejected _ -> "not_admitted"
+    | Cli_failed cause when Keeper_exact_walk_failure.cli_domain_rejected cause -> "rejected"
     | Execution_failed _ | Cli_failed _ -> "failed"
     | Unresolved -> "unresolved"
   in

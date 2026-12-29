@@ -354,12 +354,68 @@ let answered = Printf.sprintf "answered by %s with 0 ops" slot_id
 
 (* --- The cases --- *)
 
-let reading_metric ?(operation = "read_range") ~outcome metric detail () =
+let reading_metric ?(operation = "read_range") ?(transport = "http") ~outcome metric detail () =
   let labels =
-    [ "lane", "librarian_memory"; "operation", operation; "transport", "http"
+    [ "lane", "librarian_memory"; "operation", operation; "transport", transport
     ; "outcome", outcome; detail ]
   in
   Otel_metric_store.metric_value_or_zero (Keeper_metrics.to_string metric) ~labels ()
+;;
+
+(* Run through the real seat, one-shot parser, lane validator and capture.
+   Only the command that would contact a supplier is replaced. *)
+let test_cli_outcomes () =
+  let module Slots = Exact_lane_slots in
+  let module Exact = Agent_core.Exact_output in
+  let exception Interrupted in
+  with_fixture ~cli:"/usr/bin/true" echo
+  @@ fun fixture ->
+  let slots = Librarian_memory_lane.matching_slots fixture.lane fixture.resolved
+    |> List.filter (function Slots.Cli_slot _ -> true | Http_slot _ -> false)
+  in
+  let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax in
+  let proceed _ = Ok () in
+  let invoke answer =
+    let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Ok (answer ()) in
+    Memory_lane_usage.observe Read_range (fun () ->
+      Slots.walk ~runner ~net:fixture.env.net ~clock:fixture.env.clock ~base_dir:fixture.env.base_dir
+        ~admission_class:Llm_provider.Admission_class.Standard ~messages:[] ~requirement
+        ~cli_request:(Some { Slots.system_prompt = ""; prompt = "Return the decision." })
+        ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
+        ~before_dispatch:proceed
+        ~validate_http:(fun _ -> Exact.Reject_and_advance "unused")
+        ~validate_cli:(fun json -> if json = `Assoc [] then Ok () else Error "unexpected key")
+        ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+        ~on_failed:(fun ~failed:_ -> Ok ()) ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
+        slots)
+  in
+  let outcomes = [ "accepted"; "rejected"; "failed"; "unresolved" ] in
+  let read coverage outcome =
+    reading_metric ~transport:"cli" ~outcome MemoryModelVisits ("coverage", coverage) ()
+  in
+  let expect label f =
+    let deltas coverage =
+      let before = List.map (read coverage) outcomes in
+      fun () -> List.map2 (fun outcome n -> read coverage outcome -. n) outcomes before
+    in
+    let unreported, reported = deltas "unreported", deltas "reported" in
+    f ();
+    check (list (float 0.)) "the local runner supplies no usage" [0.; 0.; 0.; 0.] (reported ());
+    check (list (float 0.)) ("one unreported visit, " ^ label)
+      (List.map (fun name -> if String.equal name label then 1. else 0.) outcomes)
+      (unreported ())
+  in
+  expect "rejected" (fun () -> ignore (invoke (fun () -> {|{"extra":1}|})));
+  expect "failed" (fun () -> ignore (invoke (fun () -> "invalid JSON")));
+  expect "unresolved" (fun () ->
+    check_raises "an interrupted client still raises" Interrupted
+      (fun () -> ignore (invoke (fun () -> raise Interrupted))));
+  expect "accepted" (fun () ->
+    match invoke (fun () -> "{}") with
+    | Exact_lane_walk.Answered { value = Slots.Cli_answered _; _ } -> ()
+    | Answered { value = Http_answered _; _ } | Exhausted _ | Stopped _ ->
+      fail "the accepted CLI answer did not reach the caller");
+  check int "no fallback or extra HTTP cost" 0 (Fixture.post_count fixture.server)
 ;;
 
 let test_a_slot_answers () =
@@ -681,20 +737,30 @@ let test_an_ask_makes_its_question_on_the_pool () =
     (jobs_of (fun () ->
        check string "the slot answers" answered
          (result_text (Ask.run fixture.env (input fixture tail)))));
-  check (list int) "an ask that makes room: Memory, then the question" [ 1; 0; 1; 0; 0 ]
-    (jobs_of (fun () ->
-       match
-         Ask.run_room fixture.env
-           { place = fixture.place
-           ; tail
-           ; lane = fixture.lane
-           ; resolved = fixture.resolved
-           ; asked = { trace = session; molt_trigger = None; category_filter = None }
-           }
-       with
-       | Room_answered { slot; _ } -> check string "the slot answers" slot_id slot
-       | Room_not_answered _ | Room_memory_diverged _ | Room_snapshot_fault _ | Room_failed _ ->
-         fail "the question that makes room was not answered"));
+  let ask_room operation molt_trigger =
+    let visits =
+      reading_metric ~operation ~outcome:"accepted" MemoryModelVisits ("coverage", "reported")
+    in
+    let before = visits () in
+    let ask () =
+      match
+        Ask.run_room fixture.env
+          { place = fixture.place
+          ; tail
+          ; lane = fixture.lane
+          ; resolved = fixture.resolved
+          ; asked = { trace = session; molt_trigger; category_filter = None }
+          }
+      with
+      | Room_answered { slot; _ } -> check string "the slot answers" slot_id slot
+      | Room_not_answered _ | Room_memory_diverged _ | Room_snapshot_fault _ | Room_failed _ ->
+        fail "the question that makes room was not answered"
+    in
+    check (list int) (operation ^ ": Memory, then the question") [ 1; 0; 1; 0; 0 ] (jobs_of ask);
+    check (float 0.) (operation ^ " has its own usage") 1. (visits () -. before)
+  in
+  ask_room "make_room" None;
+  ask_room "molt" (Some (Librarian_lifecycle.Compaction_epoch_advanced {epoch_id = 1}));
   check bool "the tail is read where the ask runs" true
     (List.for_all (fun domain -> domain = asking) !tail_domains)
 ;;
@@ -756,6 +822,7 @@ let () =
   run "librarian_ask"
     [ ( "slots"
       , [ test_case "a slot answers" `Quick test_a_slot_answers
+        ; test_case "CLI outcomes and missing usage" `Quick test_cli_outcomes
         ; test_case "a size refusal is the slot's outcome" `Quick test_a_size_refusal_is_the_slots_outcome
         ; test_case "a slot with a fact is not called" `Quick test_a_slot_with_a_fact_is_not_called
         ; test_case "question ids across a direct write" `Quick test_question_id_and_snapshot_after_a_write

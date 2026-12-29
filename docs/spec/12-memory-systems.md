@@ -327,17 +327,23 @@ about usage.
 Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
 `outcome` (`accepted`, `rejected` for domain validation, `not_admitted`,
 `failed` or `unresolved`). An accepted response can still lose a race to
-commit. A narrower batch or a second candidate can incur its own cost.
+commit. When a CLI returns valid JSON that the lane declines, the outcome
+is `rejected`. Invalid JSON counts as `failed`. A narrower batch or a
+second candidate can incur its own cost.
 
 - `masc_keeper_memory_model_visits_total` adds `coverage`. For the observed
   dispatches, compare `reported` to the sum of `reported` and `unreported`.
   Track `not_dispatched` separately. A CLI dispatch means the local client
-  was invoked. Its remote usage is unknown. A slot filtered before the walk
-  contributes no observation.
+  was invoked. Its remote usage is unknown. Slots filtered before a walk
+  contribute no observation. Even within a walk, the capture records a
+  full HTTP slot and a held CLI slot, but omits held HTTP slots, full CLI
+  slots, clients with unpublished seats and invalid HTTP declarations that
+  never enter a flow. Do not compare `not_dispatched` rates across transports.
 - `masc_keeper_memory_model_tokens_total` adds `field`. It counts only
   decoded usage, including usage from semantically rejected answers. Read
   `input`, `output`, `cache_read` and `cache_creation` separately. Providers
   can include cached tokens in input. Missing reports contribute no sample.
+  An individual field missing from a decoded report may normalize to zero.
 
 These best-effort counters measure neither the Keeper turn prompt nor the
 separate working-context Librarian. They carry no prompt, query, identity

@@ -37,6 +37,10 @@ FAKE_MASC = '''#!{python}
 import json, sys
 from pathlib import Path
 here = Path(sys.argv[0]).resolve().parent
+if sys.argv[1:2] == ["setup"] and "--workspace-pool" in sys.argv:
+    with open(here / "pool-calls", "a") as log:
+        log.write(json.dumps(sys.argv[1:]) + "\\n")
+    sys.exit(1 if "interrupted-pool" in sys.argv[3] and not (here / "recovered").exists() else 0)
 if sys.argv[1:2] == ["carried-addon-setup"]:
     with open(here / "setup-calls", "a") as log:
         log.write(json.dumps(sys.argv[1:]) + "\\n")
@@ -171,6 +175,32 @@ def workspace(root):
 
 
 class LocalBuildInstall(unittest.TestCase):
+    def test_an_interrupted_pool_can_resume_without_running_the_installer_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            binaries(build)
+            fake_masc(build / "main_eio.exe")
+            preflight_helper(build)
+            prefix = root / "test prefix"
+            base = root / "interrupted-pool '$workspace'"
+            base.mkdir()
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build), "--prefix", str(prefix),
+                 "--base-path", str(base), "--workspace-pool", "firecracker"],
+                env=unnamed_env(root), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertTrue((prefix / "masc").is_file())
+            self.assertNotIn("finished the steps above", result.stdout)
+            (prefix / "recovered").touch()
+            retry = result.stderr.strip().splitlines()[-1]
+            subprocess.run(["bash", "-c", retry], check=True)
+            calls = (prefix / "pool-calls").read_text().splitlines()
+            self.assertEqual([json.loads(line) for line in calls],
+                             [["setup", "--base-path", str(base), "--workspace-pool", "firecracker"]] * 2)
+            self.assertEqual(len(setup_calls(prefix)), 1)
+
     # Every browser route runs in the browser Add-on, so its programs come with
     # masc from the same build, and the masc just installed declares the Add-on
     # for the selected workspace.

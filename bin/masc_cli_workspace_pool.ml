@@ -179,6 +179,7 @@ let configure ~base_path ~port mode =
       match expected with Managed_pool pool -> pool.port | No_pool | Operator_pool _ -> 0
     in
     let* worker_port = prepare ~base_path ~expected_port in
+    prerr_endline "  Firecracker  Guest check passed. Saving the default for new Keepers.";
     let* () =
       with_selection_lock disabled (fun () ->
         let* current_opt_out = opt_out_revision disabled in
@@ -193,7 +194,9 @@ let configure ~base_path ~port mode =
           Ok ())
     in
     Ok (Printf.printf
-      "Verified Firecracker workspace pool %s on port %d. New Keepers get an offline guest on demand.\n"
+      "Verified Firecracker workspace pool %s on port %d.\n\
+       New Keepers get an offline guest on demand. Existing Keepers are unchanged.\n\
+       Guests stop after 30s idle. The Linux worker stays on.\n%!"
       Config.workspace_pool_name worker_port)
 ;;
 

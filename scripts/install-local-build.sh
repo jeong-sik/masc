@@ -1423,19 +1423,31 @@ if [ -f "$repo/scripts/install-radio.py" ] && [ -f "$workspace_root/.masc/config
     echo "install-local-build: WARN the radio station of $workspace_root was not replaced by the one of this build; the lines above say why" >&2
 fi
 step_done "radio station"
-echo "install-local-build: finished the steps above in ${SECONDS}s"
 
 if [ "$addon_failed" = true ]; then
   echo "install-local-build: the browser Add-on of $workspace_root is not set up; the programs above are installed" >&2
   exit 1
 fi
 
+setup_workspace_pool() {
+  if "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool "$workspace_pool"; then
+    step_done "workspace pool"
+    return 0
+  fi
+  printf 'install-local-build: MASC installed in %ss. Workspace pool setup is incomplete.\n' "$SECONDS" >&2
+  printf 'Resume just this step without reinstalling MASC:\n ' >&2
+  printf ' %q' "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool "$workspace_pool" >&2
+  printf '\n' >&2
+  # The automatic offer is optional. Explicit choices must report failure.
+  [ "$workspace_pool" = auto ] && exit 0
+  exit 1
+}
+
 case "$workspace_pool" in
   auto)
     if [ "$workspace_kind" = directory ] && [ "$(uname -s)" = Darwin ] && command -v limactl >/dev/null 2>&1; then
       if [ -x "$workspace_shim_dir/masc-exec-shim" ]; then
-        "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool auto ||
-          echo "install-local-build: WARN worker setup incomplete. Retry with masc setup --workspace-pool firecracker --base-path \"$workspace_root\"" >&2
+        setup_workspace_pool
       else
         echo "install-local-build: workspace pool skipped. Use --guest-shim-artifact with this build's clean Linux arm64 shim." >&2
       fi
@@ -1445,8 +1457,9 @@ case "$workspace_pool" in
       echo "install-local-build: workspace pool setup needs an initialized workspace" >&2
       exit 1
     fi
-    "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool "$workspace_pool" ;;
+    setup_workspace_pool ;;
 esac
+echo "install-local-build: finished the steps above in ${SECONDS}s"
 
 # Keep this checkout's incremental output for the next build. Installation
 # already copied its executables; reclaiming build storage is an explicit

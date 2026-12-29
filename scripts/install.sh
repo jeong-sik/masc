@@ -1462,8 +1462,9 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
     auto)
       if [ "${PLATFORM_SUFFIX:-}" = macos-arm64 ] && [ "${GUEST_SHIM:-0}" -eq 1 ]; then
         if command -v limactl >/dev/null 2>&1; then
-          "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool auto ||
-            warn "Linux worker setup incomplete. Retry with masc setup --workspace-pool firecracker --base-path \"$BASE_PATH\""
+          if ! "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool auto; then
+            pool_setup_failed=1
+          fi
         else
           log "No Lima installation found. To use a Firecracker workspace pool, install Lima 2 and run masc setup --workspace-pool firecracker."
         fi
@@ -1471,10 +1472,16 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
     firecracker|off)
       if ! "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL"; then
         pool_setup_failed=1
-        warn "workspace pool setup failed. See the messages above before retrying."
       fi ;;
   esac
 fi
-finish_model_step
-[ "$pool_setup_failed" -eq 0 ] || die "MASC is installed, but the requested workspace pool setup failed."
+model_status=0
+finish_model_step || model_status=$?
+if [ "$pool_setup_failed" -ne 0 ]; then
+  warn "MASC is installed. Workspace pool setup is incomplete. Resume just this step without reinstalling:"
+  printf '  ' >&2
+  print_workspace_command setup --workspace-pool "${WORKSPACE_POOL:-auto}" >&2
+  [ "${WORKSPACE_POOL:-auto}" = auto ] || die "The requested workspace pool setup failed."
+fi
+[ "$model_status" -eq 0 ] || exit "$model_status"
 print_install_summary

@@ -233,6 +233,20 @@ uses no Docker daemon. It downloads a pinned Debian image, kernel and
 Firecracker release. Debian installs tools from its signed package sources
 inside the dedicated VM. No Mac directory or SSH agent is shared.
 
+Follow the four stages in the installer. It checks the Firecracker archive and
+kernel, connects to the Linux worker, prepares the offline image, then runs a
+command inside a guest. Only a successful guest check and configuration save
+produce the final **Verified Firecracker workspace pool** message. The Linux
+worker can be running while the pool is still being prepared.
+
+If a transfer stalls, the installer shows the saved byte count and retries.
+Run the printed recovery command to continue just this step. For a default
+install that command is `masc setup --base-path "$workspace" --workspace-pool auto`.
+It respects a saved opt-out. The pinned files in `.masc/cache/firecracker/`
+are checked for length and SHA-256 before use. A server that cannot resume
+a partial file triggers a fresh transfer of that file. There is no need to
+delete the worker, repeat the entire install or log into Lima.
+
 `--workspace-pool auto` is the install default. A missing prerequisite or
 failed guest check leaves the existing selection alone and reports the
 problem. Use `--workspace-pool firecracker` to require success or

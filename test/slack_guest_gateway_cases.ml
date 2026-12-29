@@ -270,10 +270,8 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
 ;;
 
 let mention_patch (rig : Rig.t) ~enabled ~selection =
-  let base_path = rig.fixture.base_path in
-  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-  let path = Patchbay_toml.patch_file_path ~config_root ~id:"partner-requests" in
-  Fs_compat.mkdir_p (Filename.dirname path);
+  let config = Workspace.default_config rig.fixture.base_path in
+  let owner = Patchbay_toml.Owner.of_string (Authz_types.User_id.to_string rig.fixture.admin_user_id) in
   let toml = Printf.sprintf {|[patch]
 name = "Partner requests"
 operator_authority = true
@@ -290,9 +288,13 @@ to = "keeper:luna.in.connector_reply"
 when = "writer:guest"
 review = ""
 |} enabled selection in
-  match Fs_compat.save_file_atomic path toml with
-  | Ok () -> ()
-  | Error detail -> fail detail
+  match Patchbay_patch_store.save ~config ~caller:(Patchbay_toml.Operator owner)
+          ~id:"partner-requests" ~replaces:Whatever_is_stored ~toml with
+  | Saved _ -> ()
+  | Save_validation_failure detail | Save_authority_denied detail | Save_jack_refused detail
+  | Save_already_exists detail | Save_revision_conflict detail -> fail detail
+  | Save_walk_law_failure _ -> fail "invalid guest path"
+  | Save_storage_failure _ -> fail "guest path could not be stored"
 ;;
 
 let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.team)
@@ -311,6 +313,85 @@ let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.t
           ~event_type:"app_mention" ~payload with
   | Ok event -> event
   | Error detail -> fail detail
+;;
+
+let mention_receipts_follow_patch_reads () =
+  Rig.with_rig @@ fun rig ->
+  let base_path = rig.fixture.base_path in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let dir = Patchbay_toml.patches_dir ~config_root in
+  let selection = "writer:guest;slack_mention:C123:U0ROBOT,U0NEW" in
+  mention_patch rig ~enabled:true ~selection;
+  let acks = ref [] in
+  let send envelope event =
+    Slack_socket_client.For_testing.deliver ~admit:rig.with_bot
+      ~send_ack:(fun id -> acks := id :: !acks)
+      { envelope_id = Some envelope; event }
+    |> Rig.receipt_label
+  in
+  let bot = bot_mention "1710000000.000810" in
+  let human = Rig.message ~user_id:"U0NEW" ~thread_ts:None ~mentions_bot:true
+      ~conversation:(Some Gw.Public_channel) ~ts:"1710000000.000811" () in
+  let unreadable f =
+    let away = dir ^ ".away" in
+    Unix.rename dir away;
+    Out_channel.with_open_bin dir ignore;
+    Fun.protect ~finally:(fun () -> Unix.unlink dir; Unix.rename away dir) f
+  in
+  unreadable (fun () ->
+    check string "bot retry" "retryable" (send "bot" bot);
+    check string "human retry" "retryable" (send "human" human));
+  check (list string) "no positive receipt for I/O failure" [] !acks;
+  let broken = Filename.concat dir "broken.toml" in
+  Out_channel.with_open_bin broken (fun out -> output_string out "[patch");
+  check string "invalid wiring calls for repair" "sender_unjudged" (send "invalid" bot);
+  check string "no invitation suggestion on invalid wiring" "sender_unjudged" (send "bad" human);
+  Unix.unlink broken;
+  rig.drain ();
+  check (list string) "only static refusals acknowledged" ["bad"; "invalid"] !acks;
+  check (list string) "no notice" [] !(rig.ephemerals);
+  check int "no original or bot reservation" 0 (fst (rig.kept ()));
+  check string "same bot event can recover" "durable" (send "retry" bot);
+  check string "repeat after lost ACK" "durable" (send "duplicate" bot);
+  check string "human can recover" "durable" (send "person" human);
+  rig.drain ();
+  check int "one original per event" 2 (fst (rig.kept ()));
+  check (list string) "successful receipts" ["person"; "duplicate"; "retry"; "bad"; "invalid"] !acks;
+  unreadable (fun () ->
+    check bool "queued writers could not be verified" true
+      (List.for_all (String.equal "zone unreadable") (judged_at_turn_start rig)));
+  check bool "unchanged registration still usable after recovery" true
+    (List.for_all (String.equal "guest") (judged_at_turn_start rig))
+;;
+
+let a_mention_grant_has_one_lifetime () =
+  Rig.with_rig @@ fun rig ->
+  let first = "writer:guest,linked_person;slack_mention:C123,G456:U0ROBOT,U0NEW" in
+  let save selection = mention_patch rig ~enabled:true ~selection in
+  let send ts = Rig.receipt_label (rig.with_bot (bot_mention ts)) in
+  let may_answer (asked : Rig.asked) =
+    Slack_sender_access.may_post_guest_reply (Runtime_account_access.keeper_access_environment ())
+      ~keeper:Rig.keeper ~app_workspace:(Some Rig.team) asked.delivery.continuation_channel
+  in
+  save first;
+  check string "admitted" "durable" (send "1710000000.000820");
+  rig.drain ();
+  let original = List.hd !(rig.asked) in
+  save "writer:linked_person,guest;slack_mention:G456,C123:U0NEW,U0ROBOT";
+  check bool "order does not revoke an answer" true (may_answer original);
+  check (list string) "order does not revoke a queued turn" ["guest"] (judged_at_turn_start rig);
+  save "writer:guest,linked_person;slack_mention:C123,G456:U0NEW";
+  save first;
+  check (list string) "restore before the next read cannot revive the turn"
+    ["refused"] (judged_at_turn_start rig);
+  check bool "restoring cannot revive an answer" false (may_answer original);
+  check string "a fresh turn in another thread" "durable" (send "1710000000.000821");
+  rig.drain ();
+  let current = List.hd !(rig.asked) in
+  check bool "new grant" true (may_answer current);
+  mention_patch rig ~enabled:false ~selection:first;
+  save first;
+  check bool "off and on is a new lifetime" false (may_answer current)
 ;;
 
 let bot_handoff () =
@@ -479,6 +560,8 @@ let cases =
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
   ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
   ; test_case "one listed bot handoff in a Slack thread" `Quick bot_handoff
+  ; test_case "ACK follows patch read and recovery" `Quick mention_receipts_follow_patch_reads
+  ; test_case "one lifetime per effective mention selection" `Quick a_mention_grant_has_one_lifetime
   ; test_case "a G id needs Slack channel facts" `Quick channels_are_not_group_messages
   ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations
   ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join

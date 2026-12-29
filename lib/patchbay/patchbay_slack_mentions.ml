@@ -1,4 +1,4 @@
-type t = { channels : string list; members : string list }
+type t = { channels : string list; members : string list; generation : string option }
 
 let separator = ";slack_mention:"
 
@@ -22,11 +22,17 @@ let of_value raw =
            else if List.compare_lengths members sorted <> 0 then
              Error "duplicate Slack member id"
            else
-             Ok { channels = List.sort String.compare channels; members = sorted })
+             Ok { channels = List.sort String.compare channels; members = sorted; generation = None })
   | _ -> Error "expected slack_mention:<channel ids>:<member ids>"
 
-let to_value { channels; members } =
+let to_value { channels; members; _ } =
   String.concat "," channels ^ ":" ^ String.concat "," members
 
-let allows { channels; members } ~channel_id ~user_id =
+let allows { channels; members; _ } ~channel_id ~user_id =
   List.mem channel_id channels && List.mem user_id members
+
+let generation t = t.generation
+let selection t = { t with generation = None }
+
+let restore_generation t value =
+  Result.map (fun id -> { t with generation = Some id }) (Random_id.parse_uuid_v7 value)

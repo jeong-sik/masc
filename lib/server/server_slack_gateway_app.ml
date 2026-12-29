@@ -42,7 +42,7 @@ let control_authority (app : gateway_app) ~event_team_id ~sender_team_id ~user_i
   match decision with
   | Zone_uncertain uncertain -> Error (Authz_zone.uncertain_to_string uncertain)
   | Linked_and_allowed _ | Linked_not_allowed _ | Guest _ | Guest_refused _
-  | Not_linked | Test_operator | No_access_environment | Wrong_installation ->
+  | Not_linked | Test_operator | No_access_environment | Wrong_installation | Mention_path_unread _ ->
     let same_team = Option.equal String.equal event_team_id (Some app.team_id) in
     match socket_status app with
     | Rechecking when same_team -> Error "Slack app verification pending"

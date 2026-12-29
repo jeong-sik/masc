@@ -38,6 +38,7 @@
   otoml
   masc.otoml_strings
   masc.agent_core.digest
+  masc.masc_random_id
   masc.patchbay_heard_at_laws
   ; Which deliveries follow one another with no Keeper choosing it.
   masc.patchbay_loop_laws

@@ -150,8 +150,8 @@ let refused_files (scan : T.scan_result) =
 
 (* By the rules and the law that a turn reads before each call
    ({!Keeper_outside_text}). *)
-let guest_asks ~config_root ~keeper_name =
-  match T.outside_text_rules_for ~config_root ~keeper_name with
+let guest_asks ~scan ~keeper_name =
+  match T.cable_rules_for scan ~keeper_name with
   | Outside_text_laws.Rules_unread -> Routes.Asks_unread
   | Rules_read rules ->
     Asks
@@ -165,50 +165,27 @@ let guest_asks ~config_root ~keeper_name =
 let path_state ~base_path engine_name =
   let keeper_name = Authz_types.Engine_name.to_string engine_name in
   let config_root = Store.config_root_of (Workspace.default_config base_path) in
-  let scan, read, asks =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let reads side =
-        Result.is_ok
-          (Patchbay_connector_path.read
-             ~config_root
-             ~keeper_name
-             ~writer:Outside_text_laws.Guest
-             side)
-      in
-      ( T.scan_dir ~config_root
-      , reads `Message && reads `Answer
-      , guest_asks ~config_root ~keeper_name ))
-  in
-  if not read
-  then Routes.Path_unreadable (refused_files scan)
-  else (
-    match Patchbay_connector_gate.connector_path_shut ~keeper_name scan.T.active_patches with
-    | None ->
-      (match
-         Patchbay_connector_path.message_path ~keeper_name ~writer:Guest scan.T.active_patches,
-         Patchbay_connector_path.answer_path ~keeper_name ~writer:Guest scan.T.active_patches
-       with
-       | Patchbay_connector_path.Carried { patch; cable = request }, Carried { cable; _ } ->
-         Routes.Path_open
-           { patch_id = patch.T.id
-           ; mention_list = Option.is_some (Patchbay_signal.slack_mentions request.filter)
-           ; asks
-           ; reviewed =
-               Option.is_some (Patchbay_first_class.connector_review cable.Patchbay_signal.from_jack)
-           }
-       | Filtered patch, _ | _, Filtered patch -> Path_writer_filtered { patch_id = patch.T.id }
-       | Turned_off patch, _ | _, Turned_off patch -> Path_off { patch_id = patch.T.id }
-       | Not_wired, _ | _, Not_wired -> Path_not_wired)
-    | Some Patchbay_connector_gate.Connector_path_unread -> Path_unreadable (refused_files scan)
-    | Some Connector_path_not_wired ->
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let scan = T.scan_cables ~config_root in
+    let refused () = refused_files (T.cable_status scan) in
+    match Patchbay_connector_gate.read_guest_path ~keeper_name scan with
+    | Ok { request_patch_id; request; answer } ->
+      Routes.Path_open
+        { patch_id = request_patch_id
+        ; mention_list = Option.is_some (Patchbay_signal.slack_mentions request.filter)
+        ; asks = guest_asks ~scan ~keeper_name
+        ; reviewed = Option.is_some (Patchbay_first_class.connector_review answer.from_jack)
+        }
+    | Error Patchbay_connector_gate.Connector_path_unread -> Routes.Path_unreadable (refused ())
+    | Error Connector_path_not_wired ->
       (* {!opened} saves no path while a file is refused. *)
-      (match refused_files scan with
-       | [] -> Path_not_wired
+      (match refused () with
+       | [] -> Routes.Path_not_wired
        | files -> Path_unreadable files)
-    | Some (Connector_path_off { patch_id }) -> Path_off { patch_id }
-    | Some (Connector_path_not_vouched { patch_id; reason }) ->
+    | Error (Connector_path_off { patch_id }) -> Routes.Path_off { patch_id }
+    | Error (Connector_path_not_vouched { patch_id; reason }) ->
       if reason = Patchbay_passage.Writer_filtered
-      then Path_writer_filtered { patch_id }
+      then Routes.Path_writer_filtered { patch_id }
       else Path_not_vouched { patch_id })
 ;;
 

@@ -36,9 +36,9 @@ val answer_path :
     whether an answer waits for it. *)
 
 val read :
-  config_root:string -> keeper_name:string -> writer:Outside_text_laws.standing ->
-  [ `Message | `Answer ] -> (path, unit) result
-(** [Error ()] if the scan cannot rule out a refused cable for this
+  scan:Patchbay_toml.cable_scan -> keeper_name:string -> writer:Outside_text_laws.standing ->
+  [ `Message | `Answer ] -> (path, Patchbay_toml.cable_read_error) result
+(** [Error _] if the scan cannot rule out a refused cable for this
     Keeper, direction and writer. [Ok Not_wired] is a known absence. *)
 
 val choose :

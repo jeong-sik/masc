@@ -149,15 +149,18 @@ val refused_patch_may_have_judges : string -> bool
 
 val parse_stored : id:string -> string -> (patch_doc, parse_error) result
 (** {!parse_toml} for a patch file. A [Shared] patch that wires a connector path
-    is [Invalid_schema]: it vouches for no Keeper, and no save writes one. *)
+    is [Invalid_schema]: it vouches for no Keeper, and no save writes one.
+    Stored Slack mention cables may carry a server-issued generation.
+    Drafts cannot supply it. A save keeps it only while the enabled state,
+    cable identity and route remain the same. *)
 
 val connector_path_keepers : patch_doc -> string list
 (** The Keepers whose connector jacks the patch wires, on or off, at either end of
     a cable. Sorted, each once. *)
 
 val to_toml_string : patch_doc -> string
-(** Render a canonical TOML 1.0 document that round-trips through
-    {!parse_toml}. *)
+(** Render the editable TOML 1.0 document that round-trips through
+    {!parse_toml}. Internal Slack mention generations stay on disk. *)
 
 (** Who saves or deletes a patch. *)
 type caller =
@@ -296,17 +299,30 @@ val scan_with_rules :
   config_root:string -> scan_result * string Outside_text_laws.rules_state
 (** Use the same file reads for the rack and its policy status. *)
 
+type cable_read_error = Storage_unavailable | Wiring_rejected
+(** An I/O failure may clear on another delivery. Invalid or conflicting
+    wiring needs a configuration change. Neither authorizes a request. *)
+
+type cable_scan
+(** One request's directory read, including evidence from refused files.
+    Never reuse across admission, turn start or delivery. *)
+
+val scan_cables : config_root:string -> cable_scan
+val cable_status : cable_scan -> scan_result
+val cable_rules_for :
+  cable_scan -> keeper_name:string -> string Outside_text_laws.rules_state
+
 val scan_for_cable :
-  config_root:string ->
+  cable_scan ->
   concerns:(from_jack:Patchbay_first_class.out_jack option ->
             to_jack:Patchbay_first_class.in_jack option ->
             filter:Patchbay_signal.cable_filter option -> bool) ->
-  (patch_doc list, unit) result
-(** Read the directory once. A rejected cable may prevent an ordinary
+  (patch_doc list, cable_read_error) result
+(** A rejected cable may prevent an ordinary
     route from bypassing a gate. [concerns] sees only typed evidence
     from refused documents, with [None] for fields that could not be
     read. Every table there with a [from] or a [to] is such evidence, under
-    whatever name it stands and whether or not the header can be read. [Error ()]
+    whatever name it stands and whether or not the header can be read. [Error _]
     means a file or directory was unreadable, a refused document is no TOML, or a
     rejected cable may apply. Rejected cables never grant passage. A file whose
     name is no patch id is a refused document too. *)

@@ -108,8 +108,10 @@ setTimeout(() => {
 /** On a page of its own: a refused move replaces the document that would try this next. */
 const popup = (from, base) => `<!doctype html><meta charset="utf-8"><body><script>
 setTimeout(() => {
-  const opened = open('${base}/${from}/popup')
-  top.postMessage({ said: opened ? 'opened' : 'refused' }, '*')
+  let said
+  // Firefox throws where the others answer null.
+  try { said = open('${base}/${from}/popup') ? 'opened' : 'refused' } catch (cause) { said = cause.name }
+  top.postMessage({ said }, '*')
 }, 500)
 </script>`
 

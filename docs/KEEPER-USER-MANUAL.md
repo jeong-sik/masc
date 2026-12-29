@@ -1859,7 +1859,8 @@ The reader never runs the scripts of an `html` artifact. One stored as
 **멈추기** takes it away again. It then runs in a frame that has no sign-in
 session and cannot reach the dashboard. The notice beside the button says what may
 still leave your browser. A shared link opens the same way, with the same button, for a
-reader who is not signed in. Its downloaded file has the scripts turned off, and it is not
+reader who is not signed in. Stopping the share refuses new visits; a tab that is already
+open keeps the page and its button. Its downloaded file has the scripts turned off, and it is not
 exported as HTML.
 
 To revise a report, supply its `id` and latest `expected_revision` together with

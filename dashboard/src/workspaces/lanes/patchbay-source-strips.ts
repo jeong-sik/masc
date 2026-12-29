@@ -49,10 +49,7 @@ export interface DomainStripProps {
   readonly goalTitleById: ReadonlyMap<string, string>
 }
 
-export function DomainStrip(props: DomainStripProps) {
-  const { look, jacks, viewing, cables, sources, goalSources, goalTitleById } = props
-  const goalOptions = goalSources.filter((source) => source.offered)
-  const selected = goalOptions.find((source) => source.address === props.selectedGoalSource) ?? goalOptions[0]
+export function domainBayPorts({ jacks, cables, sources }: Pick<DomainStripProps, 'jacks' | 'cables' | 'sources'>) {
   const allPorts: BayPort[] = []
   for (const dom of sources) {
     const key = dom.address
@@ -61,6 +58,14 @@ export function DomainStrip(props: DomainStripProps) {
       if (shown.wired || !inactiveOutput(shown.jack, jacks.producedByJack)) allPorts.push(shown)
     }
   }
+  return allPorts
+}
+
+export function DomainStrip(props: DomainStripProps) {
+  const { look, jacks, viewing, goalSources, goalTitleById } = props
+  const goalOptions = goalSources.filter((source) => source.offered)
+  const selected = goalOptions.find((source) => source.address === props.selectedGoalSource) ?? goalOptions[0]
+  const allPorts = domainBayPorts(props)
   for (const source of goalSources) {
     for (const jack of source.jacks) {
       const wired = jacks.wired.has(jack)
@@ -111,23 +116,34 @@ export function DomainStrip(props: DomainStripProps) {
 
 const FUSION_OUT_PORTS = ['settled', 'degraded', 'all'] as const
 
+export function fusionBayPorts(id: string, wired: RackJacks['wired']) {
+  const address = fusionKey(id)
+  const input = bayInPort(wired, address, 'deliberate', shortPortLabel('deliberate'), 'blue')
+  const out = FUSION_OUT_PORTS.map((port) => bayOutPort(wired, address, port, shortPortLabel(port), 'blue'))
+  return { inPorts: [input], outPorts: out }
+}
+
 export function FusionStrip({ look, jacks, id }: {
   readonly look: StripLook
   readonly jacks: RackJacks
   readonly id: string
 }) {
   const address = fusionKey(id)
-  const input = bayInPort(jacks.wired, address, 'deliberate', shortPortLabel('deliberate'), 'blue')
-  const out = FUSION_OUT_PORTS.map((port) => bayOutPort(jacks.wired, address, port, shortPortLabel(port), 'blue'))
+  const ports = fusionBayPorts(id, jacks.wired)
   return html`
     <article className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
       data-unused=${look.unused ? 'true' : 'false'} data-dimmed=${look.dimmed ? 'true' : 'false'}>
       <div className="pb-strip-body"><span className="pb-kicker">패널 심의</span><h2 className="pb-strip-title">${id}</h2></div>
-      <${JackBay} shelf="top" module=${`패널 심의 ${id}`} inPorts=${[input]} outPorts=${out} jacks=${jacks} />
+      <${JackBay} shelf="top" module=${`패널 심의 ${id}`} ...${ports} jacks=${jacks} />
     </article>`
 }
 
 const SCHEDULE_OUT_PORTS = ['tick', 'all'] as const
+
+export function scheduleBayPorts(id: string, wired: RackJacks['wired']) {
+  const address = scheduleKey(id)
+  return SCHEDULE_OUT_PORTS.map((port) => bayOutPort(wired, address, port, shortPortLabel(port), 'blue'))
+}
 
 export function ScheduleStrip({ look, jacks, id }: {
   readonly look: StripLook
@@ -135,7 +151,7 @@ export function ScheduleStrip({ look, jacks, id }: {
   readonly id: string
 }) {
   const address = scheduleKey(id)
-  const outputs = SCHEDULE_OUT_PORTS.map((port) => bayOutPort(jacks.wired, address, port, shortPortLabel(port), 'blue'))
+  const outputs = scheduleBayPorts(id, jacks.wired)
   return html`
     <article className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
       data-unused=${look.unused ? 'true' : 'false'} data-dimmed=${look.dimmed ? 'true' : 'false'}>
@@ -157,21 +173,25 @@ export interface ToolsStripProps {
   readonly onFilter: (next: string) => void
 }
 
-export function ToolsStrip(props: ToolsStripProps) {
-  const { look, jacks, viewing } = props
-  // The search narrows the 편집 shelf only, so it opens the card only there.
-  const isFiltering = !viewing && props.filter.trim().length > 0
+export function toolBayPorts({ tools, jacks, cables }: Pick<ToolsStripProps, 'tools' | 'jacks' | 'cables'>) {
   const allPorts: BayPort[] = []
-  for (const tool of props.tools) {
+  for (const tool of tools) {
     const key = toolKey(tool)
     const owner = humanToolName(tool.toolName)
-    for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, props.cables))) {
+    for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, cables))) {
       const shown = bayOutPort(jacks.wired, key, port, shortPortLabel(port), 'ochre')
       if (port === 'called' && !shown.wired && inactiveOutput(shown.jack, jacks.producedByJack)) continue
       allPorts.push({ ...shown, owner })
     }
   }
-  const { visible, hiddenCount } = foldPorts(allPorts, jacks, {
+  return allPorts
+}
+
+export function ToolsStrip(props: ToolsStripProps) {
+  const { look, jacks, viewing } = props
+  // The search narrows the 편집 shelf only, so it opens the card only there.
+  const isFiltering = !viewing && props.filter.trim().length > 0
+  const { visible, hiddenCount } = foldPorts(toolBayPorts(props), jacks, {
     expanded: look.expanded || isFiltering, keepOne: true, keepWalkthroughTarget: true,
   })
   return html`

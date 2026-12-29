@@ -3,21 +3,36 @@
 import { useState } from 'react'
 import { defaultRackMode, type RackMode } from './patchbay-rack-scope'
 
-/** 보기 shows what the patch does; 편집 shows every module to wire it. Each patch put on the rack
- *  opens in its own default mode, and the reader's choice holds until another one is put there. */
+/** A patch opened for reading keeps its wired ends in sight on the first edit.
+ *  A restored draft can have unfinished modules, so it resumes on the full shelves. */
 export function useRackMode(input: {
   /** Names what is on the rack: the patch, and the preset or walkthrough it is seen in. */
   readonly shownKey: string
   readonly patch: Parameters<typeof defaultRackMode>[0]
   /** A worked example or a stored patch the server does not let this reader edit. */
   readonly viewOnly: boolean
-}): { readonly mode: RackMode; readonly choose: (mode: RackMode) => void } {
+}) {
   const { shownKey } = input
   const ownDefault = defaultRackMode(input.patch)
-  const [chosen, setChosen] = useState<{ readonly key: string; readonly mode: RackMode }>(
-    () => ({ key: shownKey, mode: ownDefault }),
-  )
-  if (chosen.key !== shownKey) setChosen({ key: shownKey, mode: ownDefault })
-  const mode = chosen.key === shownKey ? chosen.mode : ownDefault
-  return { mode: input.viewOnly ? 'view' : mode, choose: (next) => setChosen({ key: shownKey, mode: next }) }
+  const initial = {
+    key: shownKey, mode: ownDefault,
+    connected: { view: false, edit: ownDefault === 'view' },
+  }
+  const [chosen, setChosen] = useState(initial)
+  const current = chosen.key === shownKey ? chosen : initial
+  if (chosen.key !== shownKey) setChosen(initial)
+  else if (input.patch.cableCount === 0 && (current.connected.edit || current.connected.view)) {
+    // Removing the last cable opens the shelves. Stay there when the next cable is plugged in.
+    setChosen({ ...current, connected: { view: false, edit: false } })
+  }
+  const mode = input.viewOnly ? 'view' : current.mode
+  const canFocus = !input.patch.sandbox && input.patch.cableCount > 0
+  return {
+    mode,
+    choose: (next: RackMode) => setChosen(prev => ({ ...prev, mode: next })),
+    canFocus,
+    connected: canFocus && current.connected[mode],
+    showConnected: (connected: boolean, forMode: RackMode = mode) =>
+      setChosen(prev => ({ ...prev, connected: { ...prev.connected, [forMode]: connected } })),
+  }
 }

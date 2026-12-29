@@ -1,6 +1,6 @@
 /** The popover menus of the rack's header: presets, walkthroughs, 추가, 분류 and the shown modules. */
 
-import { useCallback, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useCallback, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { PopoverMenu, type PopoverMenuControls, type PopoverMenuProps } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
@@ -301,12 +301,50 @@ export function AddMenu(props: AddMenuProps) {
   `
 }
 
-export function FilterMenu(props: {
-  readonly menu: OpenMenu
+interface GoalChoices {
   readonly view: ShelfView
   readonly goalIds: readonly string[]
   readonly goalTitleById: ReadonlyMap<string, string>
-}) {
+}
+
+/** The query belongs to the open menu. Only the chosen goal filters the patch. */
+function GoalFilter({ view, goalIds, goalTitleById }: GoalChoices) {
+  const [query, setQuery] = useState('')
+  const term = query.trim().normalize().toLowerCase()
+  const matches = term === '' ? goalIds : goalIds.filter(id =>
+    [id, goalTitleById.get(id)].some(text => text?.normalize().toLowerCase().includes(term)))
+  return html`
+    <div className="pb-pop-section pb-goal-filter">
+      <div className="pb-goal-filter-head">
+        <span className="pb-bar-label">목표별 집중</span>
+        <button type="button" className="pb-seg-item" aria-pressed=${view.focusedGoalId === null}
+          onClick=${() => { view.focusGoal(null); setQuery('') }}>모든 목표</button>
+      </div>
+      <input className="pb-quiet-input" type="search" aria-label="목표 이름 또는 ID 검색"
+        placeholder="목표 이름 또는 ID 검색" value=${query}
+        onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
+      <div className="pb-goal-options" role="group" aria-label="목표 선택">
+        ${matches.length === 0 && html`<p className="pb-pop-desc" role="status">일치하는 목표가 없습니다.</p>`}
+        ${matches.map(id => {
+          const name = goalTitleById.get(id) || id
+          const selected = view.focusedGoalId === id
+          return html`
+            <button key=${id} type="button" className="pb-pop-item" data-testid=${`pb-goal-chip-${id}`}
+              aria-pressed=${selected} data-selected=${selected} title=${id} onClick=${() => view.toggleGoal(id)}>
+              <span className="pb-pop-check-mark" aria-hidden="true">${selected ? '✓' : ''}</span>
+              <span>${name}
+                ${name !== id && term && id.normalize().toLowerCase().includes(term)
+                  ? html`<small className="pb-pop-desc">${id}</small>` : null}
+              </span>
+            </button>
+          `
+        })}
+      </div>
+    </div>
+  `
+}
+
+export function FilterMenu(props: GoalChoices & { readonly menu: OpenMenu }) {
   const { view, goalIds, goalTitleById } = props
   const activeCount = (view.category !== 'all' ? 1 : 0) + (view.focusedGoalId !== null ? 1 : 0)
   const label = activeCount > 0 ? `분류 (${activeCount})` : '분류'
@@ -316,7 +354,7 @@ export function FilterMenu(props: {
       menu=${props.menu}
       triggerClassName="pb-btn pb-btn--quiet"
       triggerTestId="pb-filter-menu-btn"
-      popoverClassName="pb-popover pb-popover--wide"
+      popoverClassName="pb-popover pb-popover--wide pb-popover--filter"
       triggerLabel=${label}
       ariaLabel=${label}
       role="dialog"
@@ -341,34 +379,7 @@ export function FilterMenu(props: {
             `)}
           </div>
         </div>
-        ${goalIds.length > 0 && html`
-          <div className="pb-pop-section">
-            <span className="pb-bar-label">목표별 집중</span>
-            <div className="pb-pop-chips">
-              <button
-                type="button"
-                className="pb-seg-item"
-                aria-pressed=${view.focusedGoalId === null}
-                onClick=${() => view.focusGoal(null)}
-              >
-                모든 목표
-              </button>
-              ${goalIds.map((gid) => html`
-                <button
-                  key=${gid}
-                  type="button"
-                  className="pb-seg-item"
-                  data-testid=${`pb-goal-chip-${gid}`}
-                  aria-pressed=${view.focusedGoalId === gid}
-                  title=${goalTitleById.get(gid) ?? gid}
-                  onClick=${() => view.toggleGoal(gid)}
-                >
-                  ${goalTitleById.get(gid) ?? gid}
-                </button>
-              `)}
-            </div>
-          </div>
-        `}
+        ${goalIds.length > 0 && html`<${GoalFilter} view=${view} goalIds=${goalIds} goalTitleById=${goalTitleById} />`}
       `}
     <//>
   `

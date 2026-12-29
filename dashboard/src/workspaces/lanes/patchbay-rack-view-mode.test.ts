@@ -1,3 +1,4 @@
+import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -120,6 +121,9 @@ describe('보기 and 편집', () => {
     expect(onRack('patchbay-delete-btn')).toBeNull()
     expect(onRack('patchbay-save-btn')).toBeNull()
 
+    await press('pb-view-horizontal')
+    expect(onRack('pb-connected')).not.toBeNull()
+    expect(onRack('pb-connect-search')).toBeNull()
     // A jack does not pick up a cable here, and says how to change that.
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await press('pb-jack-domain:verifier.out.verdict_approved')
@@ -206,7 +210,12 @@ describe('보기 and 편집', () => {
       ['wkbl-handoff', ['keeper:wkbl-front']],
     ]))
 
-    // 편집 draws every module, and there is nothing to hide there.
+    await press('pb-view-horizontal')
+    expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).toBeNull()
+    expect(onRack('patchbay-cable-c2')).toBeNull()
+    expect(onRack('patchbay-cable-c3')).not.toBeNull()
+
+    // A viewing preference never hides an endpoint in the editor.
     await press('pb-mode-toggle')
     expect(mode()).toBe('edit')
     expect(onRack('pb-jack-keeper:wkbl-front.in.inbox')).not.toBeNull()
@@ -292,9 +301,165 @@ describe('보기 and 편집', () => {
     expect(container.querySelector('.pb-cable--focused')).toBeNull()
   })
 
-  it('draws the whole rack in 편집 and marks the modules the patch does not use', async () => {
-    await mountRack(handoffSnapshot())
+  it('edits the three branches in place, then wires a new receiver from search without changing the others', async () => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    const saved: Array<{ id: string; toml: string }> = []
+    await mountRack(snapshot, { savedCalls: saved })
     await startEditing(container)
+    const rack = within(container)
+    const from = patch.cables[0]!.fromJack
+    const extra = 'keeper:music-keeper.in.inbox'
+    expect(onRack('pb-connected-only')?.getAttribute('aria-pressed')).toBe('true')
+    // The same source really is one socket shared by the three paths.
+    expect(rack.getByTestId(`pb-jack-${from}`)).toBeTruthy()
+    for (const cable of patch.cables) {
+      expect(onRack(`patchbay-cable-${cable.id}`)).not.toBeNull()
+      expect(onRack(`pb-jack-${cable.toJack}`)).not.toBeNull()
+    }
+    expect(onRack(`pb-jack-${extra}`)).toBeNull()
+    await press('pb-all-modules')
+    expect(onRack(`pb-jack-${extra}`)).not.toBeNull()
+    await press('pb-connected-only')
+    expect(onRack(`pb-jack-${extra}`)).toBeNull()
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+
+    await press('pb-connect-search')
+    expect(document.activeElement).toBe(rack.getByRole('searchbox', { name: '내보낼 잭 검색' }))
+    await press(`pb-wire-option-${from}`)
+    const alreadyWired = onRack(`pb-wire-option-${patch.cables[0]!.toJack}`)
+    expect(alreadyWired).toHaveProperty('disabled', true)
+    expect(alreadyWired?.textContent).toContain(patch.cables[0]!.toJack)
+    const query = rack.getByRole('searchbox', { name: '받는 잭 검색' })
+    expect(document.activeElement).toBe(query)
+    await act(async () => { fireEvent.input(query, { target: { value: 'MUSIC' } }) })
+    expect(onRack(`pb-wire-option-${patch.cables[0]!.toJack}`)).toBeNull()
+    await press(`pb-wire-option-${extra}`)
+    expect(document.activeElement).toBe(onRack('pb-connect-search'))
+    expect(onRack('patchbay-armed-strip')).toBeNull()
+    expect(onRack(`pb-jack-${extra}`)?.dataset.wired).toBe('true')
+    expect(onRack('patchbay-cable-strip')).not.toBeNull()
+    expect(saved).toEqual([])
+    await press('patchbay-save-btn')
+    await waitFor(() => expect(saved[0]?.id).toBe(patch.id))
+    expect(parseToml(saved[0]!.toml).cables).toEqual([
+      ...patch.cables.map(c => expect.objectContaining({ id: c.id, from: c.fromJack, to: c.toJack })),
+      expect.objectContaining({ from, to: extra }),
+    ])
+  })
+
+  it.each([
+    ['utility:release-gate.out.fire', 'keeper:music-keeper.in.inbox'],
+    ['keeper:wkbl-data.out.connector_message', 'keeper:wkbl-data.in.connector_turn'],
+    ['keeper:wkbl-data.out.tool_input', 'keeper:wkbl-data.in.tool_run'],
+    ['schedule:morning.out.tick', 'keeper:music-keeper.in.inbox'],
+    ['tool:masc_transition.out.succeeded', 'keeper:music-keeper.in.inbox'],
+  ])('wires an unused endpoint from connected-only search: %s', async (from, to) => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    await mountRack({
+      ...snapshot,
+      outJacks: [...snapshot.outJacks, { jack: 'keeper:wkbl-data.out.connector_message', produced: true }],
+      patches: [{
+        ...patch,
+        mounted: ['schedule:morning'],
+        utilities: [{ id: 'release-gate', kind: 'GATE', gate: 'true', branches: [] }],
+        cables: [...patch.cables, { ...patch.cables[0]!, id: 'gate-input', toJack: 'utility:release-gate.in.trigger' }],
+      }, ...snapshot.patches.slice(1)],
+    })
+    await startEditing(container)
+    const rack = within(container)
+    expect(onRack('pb-connected-only')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onRack(`pb-jack-${to}`)).toBeNull()
+    await press('pb-connect-search')
+    const sourceSearch = rack.getByRole('searchbox', { name: '내보낼 잭 검색' })
+    await act(async () => { fireEvent.input(sourceSearch, { target: { value: from } }) })
+    expect(onRack(`pb-wire-option-${from}`)).toHaveProperty('disabled', false)
+    await press(`pb-wire-option-${from}`)
+    const targetSearch = rack.getByRole('searchbox', { name: '받는 잭 검색' })
+    await act(async () => { fireEvent.input(targetSearch, { target: { value: to } }) })
+    expect(onRack(`pb-wire-option-${to}`)).toHaveProperty('disabled', false)
+    await press(`pb-wire-option-${to}`)
+    expect(onRack(`pb-jack-${to}`)?.dataset.wired).toBe('true')
+  })
+
+  it.each([false, true])('limits Keeper ports in the catalog to those on the shelf for a member (owned: %s)', async (owned) => {
+    const snapshot = handoffSnapshot()
+    const access = { editable: true, deletable: true, owner: owned ? { id: 'me', mine: true } : null }
+    const channel = 'keeper:wkbl-data.out.connector_message'
+    const tool = 'keeper:wkbl-data.out.tool_input'
+    await mountRack({
+      ...snapshot, patches: [{ ...snapshot.patches[0]!, access }],
+      outJacks: [channel, tool].map(jack => ({ jack, produced: true })),
+    }, { isAdmin: false })
+    await startEditing(container)
+    const rack = within(container)
+    await press('pb-connect-search')
+    expect(onRack(`pb-wire-option-${tool}`)).toBeNull()
+    expect(onRack(`pb-wire-option-${channel}`) !== null).toBe(owned)
+    await press('pb-wire-option-domain:tasks.out.task_submitted')
+    expect(onRack('pb-wire-option-keeper:wkbl-data.in.tool_run')).toBeNull()
+    expect(onRack('pb-wire-option-keeper:wkbl-data.in.connector_turn') !== null).toBe(owned)
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: '전체 모듈 펼치기' })) })
+    expect(document.activeElement).toBe(rack.getByRole('heading', { name: '배선 랙' }))
+    expect(onRack('pb-all-modules')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onRack('patchbay-armed-strip')).not.toBeNull()
+    await press('pb-jack-keeper:music-keeper.in.inbox')
+    expect(onRack('pb-jack-keeper:music-keeper.in.inbox')?.dataset.wired).toBe('true')
+  })
+
+  it('stays on the full shelves when rewiring after removing the last cable', async () => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    const cable = patch.cables[0]!
+    await mountRack({ ...snapshot, patches: [{ ...patch, cables: [cable] }] })
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-cable-unplug')
+    expect(onRack('pb-connected')).toBeNull()
+    await press(`pb-jack-${cable.fromJack}`)
+    await press('pb-jack-keeper:music-keeper.in.inbox')
+    expect(onRack('pb-jack-keeper:music-keeper.in.inbox')?.dataset.wired).toBe('true')
+    expect(onRack('pb-all-modules')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('searches goals by title and ID, keeps both ends of matching wires and recovers an empty selection', async () => {
+    await act(async () => {
+      render(h(PatchbayRack, {
+        isAdmin: true, canWrite: true, initialSnapshot: makeFixtureSnapshot(), transport: makeMockTransport([]),
+        goals: [
+          { id: 'g-alpha', title: '기능 검토와 회귀 확인', phase: 'Executing' },
+          { id: 'outside', title: '다른 팀 작업', phase: 'Executing' },
+        ],
+      }), { container })
+    })
+    await startEditing(container)
+    const rack = within(container)
+    await press('pb-filter-menu-btn')
+    const query = rack.getByRole('searchbox', { name: '목표 이름 또는 ID 검색' })
+    const search = (value: string) => act(async () => { fireEvent.input(query, { target: { value } }) })
+    await search('회귀')
+    expect(onRack('pb-goal-chip-outside')).toBeNull()
+    await press('pb-goal-chip-g-alpha')
+    expect(onRack('patchbay-cable-submit-to-gate')).not.toBeNull()
+    expect(onRack('patchbay-cable-tool-to-refresh')).toBeNull()
+    await search('OUTSIDE')
+    await press('pb-goal-chip-outside')
+    expect(onRack('patchbay-cable-submit-to-gate')).toBeNull()
+    await act(async () => { fireEvent.keyDown(query, { key: 'Escape' }) })
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: '분류 해제' })) })
+    await press('pb-filter-menu-btn')
+    await press('pb-cat-tools')
+    expect(onRack('pb-jack-tool:masc_transition.out.succeeded')).not.toBeNull()
+    expect(onRack('pb-jack-addon:run1/wkbl.in.refresh')).not.toBeNull()
+    expect(onRack('patchbay-cable-tool-to-refresh')).not.toBeNull()
+    expect(onRack('patchbay-cable-submit-to-gate')).toBeNull()
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+  })
+
+  it('offers the whole rack in 편집 and marks the modules the patch does not use', async () => {
+    await mountRack(handoffSnapshot())
+    await startEditing(container, 'all')
     expect(onRack('pb-mode-toggle')?.textContent?.trim()).toBe('보기로 돌아가기')
 
     expect(onRack('pb-mod-domain')?.dataset.unused).toBe('false')
@@ -398,7 +563,7 @@ describe('보기 and 편집', () => {
     expect(onRack('pb-group-keepers-builders')).toBeNull()
     expect(onRack('pb-mod-group-empty-crew')?.querySelector('button[title="그룹 삭제"]')).toBeNull()
 
-    await startEditing(container)
+    await startEditing(container, 'all')
     expect(onRack('pb-group-keepers-builders')).not.toBeNull()
     expect(onRack('pb-mod-group-empty-crew')?.querySelector('button[title="그룹 삭제"]')).not.toBeNull()
     await press('pb-mode-toggle')
@@ -418,7 +583,7 @@ describe('보기 and 편집', () => {
     await mountRack(handoffWithGroups())
     expect(onRack(wiredTool)).not.toBeNull()
 
-    await startEditing(container)
+    await startEditing(container, 'all')
     await searchTools('zzz')
     expect(onRack(wiredTool)).toBeNull()
     await press('pb-mode-toggle')
@@ -426,7 +591,7 @@ describe('보기 and 편집', () => {
     expect(onRack(wiredTool)).not.toBeNull()
     expect(onRack('pb-tool-filter')).toBeNull()
 
-    await startEditing(container)
+    await startEditing(container, 'all')
     expect((onRack('pb-tool-filter') as HTMLInputElement).value).toBe('zzz')
     expect(onRack(wiredTool)).toBeNull()
   })
@@ -438,7 +603,7 @@ describe('보기 and 편집', () => {
     await mountRack({ ...snap, patches: [oldRoute, handoff] })
     expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe('old-route')
 
-    await startEditing(container)
+    await startEditing(container, 'all')
     await searchTools('zzz')
     await press('patchbay-delete-btn')
     await press('patchbay-delete-btn')
@@ -451,7 +616,7 @@ describe('보기 and 편집', () => {
 
   it('draws the wired tool when closing a preset preview brings the rack back to 보기', async () => {
     await mountRack(handoffWithGroups())
-    await startEditing(container)
+    await startEditing(container, 'all')
     await searchTools('zzz')
     await press('pb-preset-menu-btn')
     await press(`pb-preset-${PATCHBAY_PRESETS[0]!.id}`)
@@ -769,7 +934,7 @@ describe('보기 and 편집', () => {
 
     it('opens in 편집 too, and a group card gives its duty as the line under the title', async () => {
       await mountAt(addonRoute())
-      await startEditing(container)
+      await startEditing(container, 'all')
       await act(async () => {
         fireEvent.mouseEnter(onRack(ADDON_CARD)!)
       })
@@ -788,7 +953,7 @@ describe('보기 and 편집', () => {
     it('gives the card back to the focused module when the pointer leaves another one', async () => {
       await mountAt(addonRoute())
       // 편집 draws the groups this patch does not use.
-      await startEditing(container)
+      await startEditing(container, 'all')
       const addon = onRack(ADDON_CARD)!
       const group = onRack('pb-mod-group-builders')!
       await act(async () => {
@@ -809,7 +974,7 @@ describe('보기 and 편집', () => {
 
     it('names the card in aria-describedby only while it is drawn, and a cable in hand hides it', async () => {
       await mountAt(addonRoute())
-      await startEditing(container)
+      await startEditing(container, 'all')
       await press('pb-jack-addon:run1/wkbl.out.summary')
       const addon = onRack(ADDON_CARD)!
       await act(async () => {
@@ -847,7 +1012,7 @@ describe('보기 and 편집', () => {
 
     it('leaves Esc to a text field and to an IME composition, and closes on the next plain Esc', async () => {
       await mountAt(addonRoute())
-      await startEditing(container)
+      await startEditing(container, 'all')
       if (onRack('pb-tool-filter') === null) await press('pb-expand-tools')
       await act(async () => {
         fireEvent.mouseEnter(onRack(ADDON_CARD)!)

@@ -44,6 +44,9 @@ import { useCableHighlight } from './patchbay-cable-highlight'
 import { CableStrip, SavedCableLog } from './patchbay-cable-strip'
 import { RunGuide } from './patchbay-run-order'
 import { PatchbayCablesSvg } from './patchbay-cables-svg'
+import { connectionsInCategory } from './patchbay-connected-layout'
+import { ConnectedShelf, type WiringOverlay } from './patchbay-connected-shelf'
+import { WirePicker } from './patchbay-wire-picker'
 import { useCanvasPoke } from './patchbay-canvas-poke'
 import { RackDiagram } from './patchbay-diagram-view'
 import { editRights, storedTarget } from './patchbay-edit-rights'
@@ -85,6 +88,7 @@ import {
   type PatchbayAddonPort,
   type PatchbayCable,
   type PatchbayGroup,
+  type PatchbayControlKind,
   type PatchbayJudge,
   type PatchbayPatch,
   type PatchbaySnapshot,
@@ -121,7 +125,7 @@ import { firstOnRack, useKeptEdits, useRestoredPatch, useShownPatchReport } from
 import { useRackSandbox } from './patchbay-rack-sandbox'
 import { usePatchSaves, type LatestRack } from './patchbay-rack-save'
 import { rackScopeOf, type RackMode, type RackView } from './patchbay-rack-scope'
-import { BottomShelf, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
+import { BottomShelf, shelfJacks, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
 import { useRackSignals } from './patchbay-rack-signals'
 import { PreviewBranches, TracePicker, WiringGuide } from './patchbay-rack-workspace'
 import { useRackSnapshot } from './patchbay-rack-snapshot'
@@ -290,7 +294,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const target = savedPatchId === null ? null : storedTarget(wiring.savedPatch)
   const viewOnly = target?.block != null
   const shown = useRackMode({
-    shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
+    shownKey: JSON.stringify([epoch, presetId, walkthroughId, draftId]),
     patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
     viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
   })
@@ -310,7 +314,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // scope even when the picker was invoked by an older render.
   const cablePickPolicy = useRef<(id: string) => void>(() => {})
   const onPickCable = useCallback((id: string) => cablePickPolicy.current(id), [])
-  const rackScene = [epoch, draftId, presetId, walkthroughId, rackView].join('|')
+  const rackScene = [epoch, draftId, presetId, walkthroughId, rackView, shown.connected].join('|')
   const focus = useCableFocus(rackScene, onPickCable)
   const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
   const closeCableSettings = useCallback((returnFocus: boolean) => {
@@ -461,6 +465,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const deckScene = sceneOf(draftId)
   const offersGuide = onLivePatch && (draft === null ? canBeginCable : !rights.readOnly)
   const guiding = offersGuide && guideAt === deckScene && rackView === 'shelf' && canBeginCable
+  const offersConnected = onLivePatch && rackView === 'shelf' && shown.canFocus && !guiding && !walkFormOpen
+  const connected = offersConnected && shown.connected
   const offersTrace = onLivePatch && wiring.savedCables.length > 0 && transport.cablePassages !== undefined
   const tracing = offersTrace && traceAt === deckScene
   if (guideAt !== null && guideAt !== deckScene) setGuideAt(null)
@@ -492,10 +498,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const slackChannels = useSlackAppChannels(cables)
   const channelNamesFor = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
 
-  const goalScope = useMemo(
-    () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId),
-    [draft, cables, groups, view.focusedGoalId],
-  )
+  const goalScope = useMemo(() => {
+    const scoped = filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId)
+    return connected
+      ? { ...scoped, visibleCables: connectionsInCategory(scoped.visibleCables, view.category) }
+      : scoped
+  }, [draft, cables, groups, view.focusedGoalId, connected, view.category])
   const { visibleCables } = goalScope
   const flowChips = useMemo(
     () => buildFlowSummaryChips(visibleCables, groups, utilities),
@@ -506,6 +514,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
   const hiddenShelf = useHiddenShelf({ savedPatchId, cables, wired: wiredModuleKeys, selectedCableId })
+  const drawnConnections = useMemo(() => {
+    if (!connected || !viewing || hiddenShelf.modules.size === 0) return visibleCables
+    const hidden = (jack: string) => {
+      const key = extractJackModuleKey(jack)
+      return key !== null && hiddenShelf.modules.has(key)
+    }
+    return visibleCables.filter(cable => !hidden(cable.fromJack) && !hidden(cable.toJack))
+  }, [connected, viewing, visibleCables, hiddenShelf.modules])
   const moduleItems = useMemo(() => moduleListItems(wiredModuleKeys, groupNameById), [wiredModuleKeys, groupNameById])
   const highlight = useCableHighlight({ focus, chips: flowChips, cables, goalScope, hiddenModules: hiddenShelf.modules })
   const wiredJacks = useMemo(() => new Set(cables.flatMap((c) => [c.fromJack, c.toJack])), [cables])
@@ -538,8 +554,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     groups,
     keeperNames: workspaceKeeperNames,
     rackMode: shown.mode,
-    category: view.category,
-    toolFilter: view.toolFilter,
+    // In the connected layout the category filters wires. Search still offers the full shelf.
+    category: connected ? 'all' : view.category,
+    toolFilter: connected ? '' : view.toolFilter,
     walkthrough,
     handoffOnly: practice === 'course-1',
     writesWalks: walkVocabulary !== null,
@@ -647,6 +664,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onRefused: setNotice,
     onConnected: (patchId) => {
       if (guiding) setGuideAt(sceneOf(patchId))
+      if (connected) {
+        view.setCategory('all')
+        view.focusGoal(null)
+      }
     },
   })
   const wizard = useWizardWiring({
@@ -720,16 +741,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setGuideAt(null)
     dropCable()
   }
+  const openShelves = () => {
+    menu.close()
+    shown.showConnected(false, 'edit')
+    view.setCategory('all')
+    view.setToolFilter('')
+    view.focusGoal(null)
+    showRackView('shelf')
+  }
   const openGuide = () => {
     if (forms.keepBeforeMove({ keepsRule: true })) return
     menu.close()
     selectCable(null)
     setTraceAt(null)
     switchMode('edit')
-    showRackView('shelf')
-    view.setCategory('all')
-    view.focusGoal(null)
-    view.setToolFilter('')
+    openShelves()
     setGuideAt(deckScene)
   }
   const focusGuideJack = (direction: 'out' | 'in') => {
@@ -787,7 +813,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     && (view.category === 'all' || view.category === 'groups')
     && snapshot !== null && !loading && shelf.directKeepers.length === 0
   const keepersTitle = useKeepersTitleFocus(shelf.keepers.length > 0)
-  keeperCard.keepOnly(drawnKeeperCards(rackView, groups, draft?.cables ?? NO_CABLES, shelf))
+  keeperCard.keepOnly(connected ? new Set() : drawnKeeperCards(rackView, groups, draft?.cables ?? NO_CABLES, shelf))
 
   const jacks: RackJacks = {
     armed: armedOutJack,
@@ -824,12 +850,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     },
     onClose: keeperCard.close,
   }
-  const addonCardOf = (addon: PatchbayAddonPort) =>
-    addonCard(addon, webhooks.byModule.get(addonKey(addon)) ?? null, cables, wiredJacks, view.expanded.has(addonKey(addon)))
+  const addonCardOf = (addon: PatchbayAddonPort, expanded = view.expanded.has(addonKey(addon))) =>
+    addonCard(addon, webhooks.byModule.get(addonKey(addon)) ?? null, cables, wiredJacks, expanded)
   const groupCardOf = (group: PatchbayGroup) =>
     groupCard(group, roleByGroupId?.get(group.id), view.quorumOf(group.id), cables, wiredJacks)
   // The modules whose summary opens on hover, as the shelves draw them.
-  const summaryModules = new Map<string, ModuleSummaryInput>(rackView !== 'shelf' ? [] : [
+  const summaryModules = new Map<string, ModuleSummaryInput>(connected || rackView !== 'shelf' ? [] : [
     ...[...shelf.topAddons, ...shelf.botAddons].map((addon) => {
       const card = addonCardOf(addon)
       return [card.key, addonSummary(addon, card)] as const
@@ -1142,15 +1168,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
             ? {
                 readOnly: rights.readOnly,
                 pointedAt: pointedTestId === 'pb-add-menu-btn',
-                onAddControl: modules.addControl,
+                onAddControl: (kind: PatchbayControlKind) => {
+                  if (connected) openShelves()
+                  modules.addControl(kind)
+                },
                 onAddWalk: walkVocabulary !== null && draft !== null
                   ? () => {
                       // A walk is written on the shelf, so the form opens there from the other two views as well.
-                      setRackView('shelf')
+                      openShelves()
                       forms.openWalk(draft.id)
                     }
                   : null,
-                onAddGroup: isAdmin && !inWalkthrough ? naming.openNewGroup : null,
+                onAddGroup: isAdmin && !inWalkthrough ? () => {
+                  if (connected) openShelves()
+                  naming.openNewGroup()
+                } : null,
                 holdsGroupDraft: forms.holdsGroupDraft,
               }
             : null}
@@ -1294,6 +1326,91 @@ export function PatchbayRack(input: PatchbayRackProps) {
     `
   }
 
+  const shelfCanvas = (overlay?: WiringOverlay) => html`
+    <div
+      className="pb-chassis"
+      data-testid="patchbay-chassis"
+      data-loading=${loading ? 'true' : 'false'}
+      data-patching=${armedOutJack !== null ? 'true' : 'false'}
+      ref=${setChassisEl}
+      onPointerMove=${(e: ReactPointerEvent<HTMLDivElement>) => {
+        if (armedOutJack !== null) connection.trackPointer(e.clientX, e.clientY)
+      }}
+      onClickCapture=${(e: ReactMouseEvent<HTMLDivElement>) => {
+        if (connection.drag.isClickAfterDrag()) e.stopPropagation()
+      }}
+      onClick=${() => {
+        menu.close()
+        if (armedOutJack !== null) dropCable()
+        else if (selectedCableId !== null || focus.pinnedFlowId !== null) selectCable(null)
+        desk.dropDelete()
+      }}
+    >
+      ${overlay?.cards ?? html`
+        <${TopShelf} ...${topShelf} />
+
+        <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
+          ${visibleCables.length === 0 && html`
+            <span className="pb-corridor-hint" data-testid="pb-corridor-hint">
+              ${rights.blockedReason ?? '내보냄(↑) 잭에서 받음(↓) 잭으로 끌어다 놓거나, 차례로 눌러 연결하세요'}
+            </span>
+          `}
+        </div>
+
+        <${BottomShelf} ...${bottomShelf} />
+      `}
+
+      <${PatchbayCablesSvg}
+        chassisEl=${chassisEl}
+        cables=${drawnConnections}
+        utilities=${utilities}
+        groupNameById=${groupNameById}
+        gateContext=${gateContext}
+        producedByJack=${producedByJack}
+        nowSec=${nowSec}
+        selectedCableId=${selectedCableId}
+        hoveredCableId=${focus.hoveredCableId}
+        focusedCableIds=${highlight.cableIds}
+        unsavedCableIds=${wiring.unsavedIds}
+        ghostWire=${connection.ghostWire}
+        activity=${activity}
+        previewStops=${previewStops}
+        workByCable=${workByCable}
+        horizontal=${overlay?.shape}
+        layoutSignature=${overlay?.layoutKey ?? shelfLayoutSignature({
+          mode: shown.mode,
+          wiredJacks,
+          shelf,
+          presetId,
+          draft,
+          view,
+          showsAllFlows: showAllFlows,
+          armedOutJack,
+          selectedCableId,
+          groups,
+        })}
+        onSelectCable=${toggleRackCable}
+        onHoverCable=${focus.setHoveredCableId}
+      />
+    </div>
+  `
+
+  const picker = connected && canBeginCable && html`
+    <${WirePicker}
+      menu=${menu}
+      jacks=${jacks}
+      label=${(jack: string) => shortJackLabel(jack, groupNameById, utilById)}
+      begin=${connection.begin}
+      connect=${connection.connect}
+      drop=${dropCable}
+      openShelves=${() => {
+        openShelves()
+        rackTitleRef.current?.focus()
+      }}
+      options=${(direction: 'in' | 'out') => shelfJacks(direction, topShelf, bottomShelf, snapshot?.outJacks ?? [])}
+    />
+  `
+
   return html`
     <section
       className="pb-root"
@@ -1403,6 +1520,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
               <span className="pb-deck-picture" aria-hidden="true"></span>
               <div className="pb-deck-actions">
+                ${offersConnected && viewing && html`
+                  <button type="button" className="pb-btn" data-testid="pb-view-horizontal" aria-pressed=${connected}
+                    onClick=${() => shown.showConnected(!connected)}>좌우 배선</button>
+                `}
+                ${offersConnected && !viewing && html`
+                  <div className="pb-seg-group" role="group" aria-label="편집할 모듈">
+                    <button type="button" className="pb-seg-item" data-testid="pb-connected-only" aria-pressed=${connected}
+                      onClick=${() => {
+                        if (connected || forms.keepBeforeMove({ keepsRule: true })) return
+                        dropCable()
+                        shown.showConnected(true)
+                      }}>연결된 모듈만</button>
+                    <button type="button" className="pb-seg-item" data-testid="pb-all-modules" aria-pressed=${!connected}
+                      onClick=${() => { if (connected) openShelves() }}>전체 모듈</button>
+                  </div>
+                `}
                 ${offersGuide && html`
                   <button type="button" className="pb-btn" aria-expanded=${guiding}
                     onClick=${guiding ? closeGuide : openGuide}>한 가닥 잇기</button>
@@ -1527,71 +1660,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 states=${cableStates}
               />
             `}
-            ${rackView === 'shelf' && html`
-            <div
-              className="pb-chassis"
-              data-testid="patchbay-chassis"
-              data-loading=${loading ? 'true' : 'false'}
-              data-patching=${armedOutJack !== null ? 'true' : 'false'}
-              ref=${setChassisEl}
-              onPointerMove=${(e: ReactPointerEvent<HTMLDivElement>) => {
-                if (armedOutJack !== null) connection.trackPointer(e.clientX, e.clientY)
-              }}
-              onClickCapture=${(e: ReactMouseEvent<HTMLDivElement>) => {
-                if (connection.drag.isClickAfterDrag()) e.stopPropagation()
-              }}
-              onClick=${() => {
-                menu.close()
-                if (armedOutJack !== null) dropCable()
-                else if (selectedCableId !== null || focus.pinnedFlowId !== null) selectCable(null)
-                desk.dropDelete()
-              }}
-            >
-              <${TopShelf} ...${topShelf} />
-
-              <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
-                ${visibleCables.length === 0 && html`
-                  <span className="pb-corridor-hint" data-testid="pb-corridor-hint">
-                    ${rights.blockedReason ?? '내보냄(↑) 잭에서 받음(↓) 잭으로 끌어다 놓거나, 차례로 눌러 연결하세요'}
-                  </span>
-                `}
-              </div>
-
-              <${BottomShelf} ...${bottomShelf} />
-
-              <${PatchbayCablesSvg}
-                chassisEl=${chassisEl}
-                cables=${visibleCables}
-                utilities=${utilities}
-                groupNameById=${groupNameById}
-                gateContext=${gateContext}
-                producedByJack=${producedByJack}
-                nowSec=${nowSec}
-                selectedCableId=${selectedCableId}
-                hoveredCableId=${focus.hoveredCableId}
-                focusedCableIds=${highlight.cableIds}
-                unsavedCableIds=${wiring.unsavedIds}
-                ghostWire=${connection.ghostWire}
-                activity=${activity}
-                previewStops=${previewStops}
-                workByCable=${workByCable}
-                layoutSignature=${shelfLayoutSignature({
-                  mode: shown.mode,
-                  wiredJacks,
-                  shelf,
-                  presetId,
-                  draft,
-                  view,
-                  showsAllFlows: showAllFlows,
-                  armedOutJack,
-                  selectedCableId,
-                  groups,
-                })}
-                onSelectCable=${toggleRackCable}
-                onHoverCable=${focus.setHoveredCableId}
+            ${rackView === 'shelf' && (connected ? html`
+              <${ConnectedShelf}
+                key=${deckScene} cables=${drawnConnections} groups=${groupNameById} utilities=${utilById}
+                jacks=${jacks} canvas=${shelfCanvas} onPick=${toggleRackCable} picker=${picker}
+                showHidden=${visibleCables.length > 0 && drawnConnections.length === 0 ? hiddenShelf.showAll : null}
+                onClearFilters=${() => { view.setCategory('all'); view.focusGoal(null) }}
               />
-            </div>
-            `}
+            ` : shelfCanvas())}
             ${rackView !== 'diagram' && previewStops.size > 1 && html`
               <${PreviewBranches} picked=${selectedCableId} onPick=${toggleRackCable}
                 choices=${visibleCables.flatMap(cable => {
@@ -1685,7 +1761,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 editable=${isAdmin && !rights.shapeLocked && !owned}
                 onChange=${modules.changeSeat}
                 onAdd=${(panel: string, kind: PanelMemberKind) => {
-                  showRackView('shelf')
+                  openShelves()
                   modules.addMember(panel, kind)
                 }}
                 onRemove=${modules.removeControl}

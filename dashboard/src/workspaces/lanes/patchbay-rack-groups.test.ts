@@ -110,7 +110,7 @@ describe('groups on the rack', () => {
       expect(container.querySelector('[data-testid="pb-mod-group-reviewers"] [data-testid="pb-group-checks"]')).toBeNull()
       // Stopping a run is a 편집 step, like moving members.
       expect(stopButton()).toBeNull()
-      await startEditing(container)
+      await startEditing(container, 'all')
       await act(async () => {
         fireEvent.click(stopButton()!)
       })
@@ -120,7 +120,7 @@ describe('groups on the rack', () => {
     it('offers no stop to a reader who is not the operator', async () => {
       const cancelCheckRun = vi.fn(async (_runId: string) => ok('stop_requested' as const))
       await mountWithChecks(false, cancelCheckRun)
-      await startEditing(container)
+      await startEditing(container, 'all')
       expect(container.querySelector('[data-testid="pb-mod-group-builders"] [data-testid="pb-group-check-run-run-live"]')).not.toBeNull()
       expect(stopButton()).toBeNull()
     })

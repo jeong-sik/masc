@@ -114,6 +114,10 @@ describe('unsaved edits on the rack', () => {
     expect(saveButton().disabled).toBe(false)
     // The rack around the patch is the one just loaded.
     expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
+    // A deliberate switch to the connected layout still keeps the unsaved cable across a refresh.
+    await act(async () => { fireEvent.click(q('pb-connected-only')!) })
+    expect(q('pb-connected')).not.toBeNull()
+    expect(cableCount()).toBe(1)
 
     // A refresh reads the list again and leaves the edits where they are.
     // Toasts expire and the shell keeps only the last few, so the check reads
@@ -121,6 +125,7 @@ describe('unsaved edits on the rack', () => {
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await mountLoading(1)
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+    expect(q('pb-connected')).not.toBeNull()
     expect(cableCount()).toBe(1)
     expect(leavePage()).toBe(true)
     expect(

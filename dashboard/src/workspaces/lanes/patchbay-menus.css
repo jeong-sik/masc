@@ -145,6 +145,55 @@
   gap: var(--sp-1);
 }
 
+.pb-popover--filter {
+  --pm-preferred-width: 396px;
+  --pm-preferred-height: 496px;
+  padding: var(--sp-3);
+}
+
+.pb-goal-filter {
+  min-height: 0;
+  border-top: 1px solid var(--pb-hairline);
+  padding-top: var(--sp-2);
+}
+
+.pb-goal-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pb-popover--filter .pb-quiet-input { width: 100%; max-width: none; height: 34px; flex: none; }
+.pb-goal-options {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 4rem;
+  max-height: 18rem;
+  padding: var(--sp-1);
+}
+
+.pb-goal-options .pb-pop-item {
+  flex-direction: row;
+  gap: var(--sp-2);
+  text-align: start;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.pb-goal-options small { display: block; }
+.pb-goal-options [aria-pressed="true"] { color: var(--pb-orange); }
+
+.pb-port-options .pb-pop-item {
+  flex-direction: column;
+  gap: var(--sp-0);
+}
+
+.pb-port-options .pb-pop-item:disabled { opacity: 1; color: var(--pb-muted); }
+.pb-port-refusal { color: var(--pb-ochre); }
+
 /* ── Quiet Flat Buttons & Segmented Controls ────────────────────────── */
 
 .pb-bar-label {

@@ -67,7 +67,7 @@ describe('the signals of a saved cable', () => {
     await act(async () => { fireEvent.click(trace) })
     const picker = rack.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' })
     await act(async () => { fireEvent.change(picker, { target: { value: snapshot.patches[0]!.cables[0]!.id } }) })
-    await startEditing(container)
+    await startEditing(container, 'all')
     await connectByDrag()
     expect(read.mock.calls[0]![5]?.aborted).toBe(true)
     expect(trace.getAttribute('aria-expanded')).toBe('false')

@@ -1,7 +1,5 @@
 /**
- * DOM-measured SVG overlay for matte silicone patch cords routed strictly
- * inside the Central Open Patch Corridor between Row 1 (top shelf) and
- * Row 2 (bottom shelf).
+ * DOM-measured SVG overlay for the two shelves or the connected columns.
  *
  * Jacks can wrap onto several rows. Wires pass behind their labels and
  * meet in the open corridor where captions and stop marks can be read.
@@ -53,6 +51,7 @@ export interface GhostWireState {
 
 export interface PatchbayCablesSvgProps {
   readonly chassisEl: HTMLDivElement | null
+  readonly horizontal?: 'step' | 'curve'
   readonly cables: readonly PatchbayCable[]
   readonly utilities: readonly PatchbayUtility[]
   readonly groupNameById: ReadonlyMap<string, string>
@@ -197,6 +196,47 @@ export function computeCableGeometry(
 export interface SocketMeasurement {
   readonly point: Point2D
   readonly shelf: JackShelf
+}
+
+/** Both turns stay in the clear space shared by every row, even after an individual card moves. */
+function columnGap(sockets: ReadonlyMap<string, SocketMeasurement>) {
+  let left = -Infinity
+  let right = Infinity
+  for (const { shelf, point } of sockets.values()) {
+    if (shelf === 'top') left = Math.max(left, point.x)
+    else right = Math.min(right, point.x)
+  }
+  return { left, right }
+}
+
+function acrossColumns(
+  from: Point2D, to: Point2D, gap: ReturnType<typeof columnGap>, lane: number, shape: 'step' | 'curve',
+): ReturnType<typeof computeCableGeometry> {
+  const width = gap.right - gap.left
+  const y = (from.y + to.y) / 2
+  const mid = { x: (from.x + to.x) / 2, y }
+  // The loose end can be anywhere, including over the sender or an empty receiving bank.
+  if (from.x > gap.left || to.x < gap.right || width < 1 || !Number.isFinite(width)) {
+    const toMid = `M ${xy(from)} L ${xy(mid)}`
+    return { pathD: `${toMid} L ${xy(to)}`, toMid, mid, arrow: { ...mid, deg: 0 }, isFeedback: false }
+  }
+  const laneOffset = [0, 1, -1, 2, -2][lane % 5]! * Math.min(16, width / 10)
+  const x = (gap.left + gap.right) / 2 + laneOffset
+  const dy = to.y - from.y
+  const radius = Math.min(14, Math.abs(dy) / 2, width / 8)
+  const turn = Math.sign(dy) * radius
+  const step = shape === 'step'
+  const start = `M ${xy(from)} H ${fmt(gap.left)}`
+  const toMid = step
+    ? `${start} H ${fmt(x - radius)} Q ${fmt(x)} ${fmt(from.y)} ${fmt(x)} ${fmt(from.y + turn)} V ${fmt(y)}`
+    : `${start} C ${fmt(x)} ${fmt(from.y)}, ${fmt(x)} ${fmt(from.y)}, ${fmt(x)} ${fmt(y)}`
+  const finish = step
+    ? `V ${fmt(to.y - turn)} Q ${fmt(x)} ${fmt(to.y)} ${fmt(x + radius)} ${fmt(to.y)}`
+    : `S ${fmt(x)} ${fmt(to.y)}, ${fmt(gap.right)} ${fmt(to.y)}`
+  const arrow = step
+    ? { x: (x + radius + to.x) / 2, y: to.y, deg: 0 }
+    : cubicPointAndAngle({ x, y }, { x, y: to.y }, { x, y: to.y }, { x: gap.right, y: to.y }, 0.8)
+  return { pathD: `${toMid} ${finish} H ${fmt(to.x)}`, toMid, mid: { x, y }, arrow, isFeedback: false }
 }
 
 interface MeasuredLayout {
@@ -365,7 +405,9 @@ function cableColorTone(
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   const layout = useMeasuredSockets(props.chassisEl, props.layoutSignature)
   const prefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const clips = useMemo(() => cableClips(layout, props.cables, prefix), [layout, props.cables, prefix])
+  const gap = props.horizontal ? columnGap(layout.sockets) : null
+  const clips = useMemo(() => cableClips(layout, props.horizontal ? [] : props.cables, prefix),
+    [layout, props.horizontal, props.cables, prefix])
   const utilById = new Map(props.utilities.map((u) => [u.id, u]))
   const drawContext: CableDrawContext = {
     utilities: props.utilities,
@@ -402,15 +444,10 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     const isSelected = props.selectedCableId === cable.id
     const isHovered = props.hoveredCableId === cable.id
     const isChipFocused = props.focusedCableIds?.has(cable.id) ?? false
-    const geom = computeCableGeometry(
-      fromSock.point,
-      toSock.point,
-      fromSock.shelf,
-      toSock.shelf,
-      lane,
-      layout.corridor,
-      isSelected || isHovered || isChipFocused,
-    )
+    const geom = gap && props.horizontal
+      ? acrossColumns(fromSock.point, toSock.point, gap, lane, props.horizontal)
+      : computeCableGeometry(fromSock.point, toSock.point, fromSock.shelf, toSock.shelf,
+          lane, layout.corridor, isSelected || isHovered || isChipFocused)
     const pulses = props.activity.byCable.get(cable.id)
     const { kind, gateState, flowState } = drawnCableState(cable, drawContext, props.activity.observedIds.has(cable.id))
     const tone = cableColorTone(cable, kind, utilById)
@@ -473,15 +510,9 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       const targetShelf: JackShelf = snapSock
         ? snapSock.shelf
         : (targetPt.y >= (layout.corridor.top + layout.corridor.bottom) / 2 ? 'bot' : 'top')
-      ghostPath = computeCableGeometry(
-        startSock.point,
-        targetPt,
-        startSock.shelf,
-        targetShelf,
-        0,
-        layout.corridor,
-        true,
-      ).pathD
+      ghostPath = gap && props.horizontal
+        ? acrossColumns(startSock.point, targetPt, gap, 0, props.horizontal).pathD
+        : computeCableGeometry(startSock.point, targetPt, startSock.shelf, targetShelf, 0, layout.corridor, true).pathD
     }
   }
 

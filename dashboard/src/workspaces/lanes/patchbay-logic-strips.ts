@@ -56,14 +56,21 @@ export interface WalkStripProps {
   readonly onRemove: () => void
 }
 
+export function walkBayPorts({ walk, walks, cables, jacks, wired: hasCable }:
+  Pick<WalkStripProps, 'walk' | 'walks' | 'cables' | 'jacks' | 'wired'>) {
+  // A walk used only for review takes no cable. Keep a jack a cable already touches.
+  if (!hasCable && onlyReviews(walk, walks, cables)) return null
+  const address = walkKey(walk.id)
+  const { wired } = jacks
+  const input = bayInPort(wired, address, 'run', portLabelOn('walk', 'run'), 'blue')
+  const out = WALK_OUT_PORTS.map((port) => bayOutPort(wired, address, port, portLabelOn('walk', port), 'blue'))
+  return { inPorts: [input], outPorts: out }
+}
+
 export function WalkStrip(props: WalkStripProps) {
   const { walk, walks, cables, look, jacks, vocabulary, refusedFor } = props
   const address = walkKey(walk.id)
-  const input = bayInPort(jacks.wired, address, 'run', portLabelOn('walk', 'run'), 'blue')
-  const out = WALK_OUT_PORTS.map((port) => bayOutPort(jacks.wired, address, port, portLabelOn('walk', port), 'blue'))
-  // A walk that only reviews is run by the walk it reviews and takes no cable, so its strip offers no jack
-  // unless a cable already touches one.
-  const takesCables = !onlyReviews(walk, walks, cables) || props.wired
+  const ports = walkBayPorts(props)
   // A walk another walk or an answer cable names as its reviewer is in use though no cable touches it.
   const reviews = isReviewer(walk, walks, cables)
   return html`
@@ -94,8 +101,8 @@ export function WalkStrip(props: WalkStripProps) {
           </ul>
         `}
       </div>
-      ${takesCables && html`
-        <${JackBay} shelf="top" module=${`walk ${walk.id}`} inPorts=${[input]} outPorts=${out} jacks=${jacks} />
+      ${ports && html`
+        <${JackBay} shelf="top" module=${`walk ${walk.id}`} ...${ports} jacks=${jacks} />
       `}
     </article>`
 }
@@ -122,16 +129,22 @@ export interface UtilityStripProps {
   readonly onRemove: () => void
 }
 
+export function utilityBayPorts(util: PatchbayUtility, wired: RackJacks['wired'], branches = parseSwitchBranches(util)) {
+  const key = utilityKey(util.id)
+  const inPorts: BayPort[] = util.kind === 'FUSION_INPUT' ? []
+    : [bayInPort(wired, key, 'trigger', '입력', util.kind === 'GATE' ? 'green' : 'blue')]
+  const outPorts: BayPort[] = util.kind === 'FUSION_OUTPUT' ? [] : util.kind === 'SWITCH'
+    ? branches.map(({ name }) => bayOutPort(wired, key, `branch:${name}`, shortPortLabel(`branch:${name}`), 'blue'))
+    : [bayOutPort(wired, key, 'fire', '통과', 'green')]
+  return { inPorts, outPorts }
+}
+
 export function UtilityStrip(props: UtilityStripProps) {
   const { util, look, jacks, gateChoices } = props
   const key = utilityKey(util.id)
   const gateState = util.kind === 'GATE' ? props.stopped ?? previewGateState(util.gate, props.gateContext) : 'open'
   const branches = util.kind === 'SWITCH' ? parseSwitchBranches(util) : []
-  const inPorts: BayPort[] = util.kind === 'FUSION_INPUT' ? []
-    : [bayInPort(jacks.wired, key, 'trigger', '입력', util.kind === 'GATE' ? 'green' : 'blue')]
-  const outPorts: BayPort[] = util.kind === 'FUSION_OUTPUT' ? [] : util.kind === 'SWITCH'
-    ? branches.map(({ name }) => bayOutPort(jacks.wired, key, `branch:${name}`, shortPortLabel(`branch:${name}`), 'blue'))
-    : [bayOutPort(jacks.wired, key, 'fire', '통과', 'green')]
+  const { inPorts, outPorts } = utilityBayPorts(util, jacks.wired, branches)
   const fold = { expanded: look.expanded, keepOne: true, keepWalkthroughTarget: true }
   const shownIn = foldPorts(inPorts, jacks, fold)
   const shownOut = foldPorts(outPorts, jacks, fold)

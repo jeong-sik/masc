@@ -120,7 +120,7 @@ export function foldButton(props: {
   `
 }
 
-function outSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJacks) {
+export function outSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJacks) {
   const name = jackName(port, module)
   const isFocused = jacks.focused !== null && jacks.focused.has(port.jack)
   const isArmed = jacks.armed === port.jack
@@ -183,7 +183,7 @@ function outSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJ
   `
 }
 
-function inSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJacks) {
+export function inSocket(port: BayPort, shelf: JackShelf, module: string, jacks: RackJacks) {
   const name = jackName(port, module)
   const isFocused = jacks.focused !== null && jacks.focused.has(port.jack)
   const compat = jacks.checkTarget(port.jack)

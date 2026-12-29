@@ -13,13 +13,18 @@ import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { makeFixtureSnapshot } from './patchbay-snapshot.test-fixture'
 
 /** A saved patch with a cable opens in 보기, and wiring it starts with 「편집 시작」. */
-export async function startEditing(root: ParentNode): Promise<void> {
+export async function startEditing(root: ParentNode, modules: 'connected' | 'all' = 'connected'): Promise<void> {
   const toggle = root.querySelector<HTMLButtonElement>('[data-testid="pb-mode-toggle"]')
   expect(toggle?.dataset.mode).toBe('view')
   await act(async () => {
     fireEvent.click(toggle!)
   })
   expect(toggle?.dataset.mode).toBe('edit')
+  if (modules === 'all') {
+    const all = root.querySelector<HTMLButtonElement>('[data-testid="pb-all-modules"]')!
+    if (all.getAttribute('aria-pressed') !== 'true') await act(async () => { fireEvent.click(all) })
+    expect(all.getAttribute('aria-pressed')).toBe('true')
+  }
 }
 
 /** In the preset sheet, opens the step of a group and checks or clears one Keeper there. */
@@ -229,7 +234,7 @@ export const mountWithSpareKeepers = async (
       { container },
     )
   })
-  await startEditing(container)
+  await startEditing(container, 'all')
 }
 
 export const makeAndReview = (): PatchbayTemplate => {

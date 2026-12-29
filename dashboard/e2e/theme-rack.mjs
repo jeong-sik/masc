@@ -21,6 +21,55 @@ async function checkRouteText(chip, name, channel = false) {
   assert(fits, name + ' clipped the route, filter or state')
 }
 
+// Exercise the layout on the actual sockets, including a shared output and a Keeper on both sides.
+async function checkConnectedLayout(page, patch, size, capture) {
+  const rack = page.getByTestId('pb-connected')
+  const measure = () => rack.evaluate((root, cables) => {
+    const socket = name => [...root.querySelectorAll('[data-pb-jack]')]
+      .find(node => node.dataset.pbJack === name).getBoundingClientRect()
+    const cards = [...root.querySelectorAll('.pb-connected-card')].map(el => el.getBoundingClientRect())
+    for (const c of cables) {
+      const path = [...root.querySelectorAll('[data-cable-id]')]
+        .find(node => node.dataset.cableId === c.id).querySelector('.pb-cable-core')
+      const point = fraction => path.getPointAtLength(path.getTotalLength() * fraction).matrixTransform(path.getScreenCTM())
+      for (const [pos, jack] of [[0, c.fromJack], [1, c.toJack]]) {
+        const box = socket(jack)
+        const p = point(pos)
+        if (p.x < box.left || p.x > box.right || p.y < box.top || p.y > box.bottom) throw Error('Disconnected ' + c.id)
+      }
+      for (let i = 1; i < 20; i++) {
+        const p = point(i / 20)
+        if (cards.some(b => b.left < p.x && p.x < b.right && b.top < p.y && p.y < b.bottom)) {
+          throw Error(c.id + ' runs through a module')
+        }
+      }
+    }
+    const first = socket(cables[0].toJack)
+    return {
+      across: first.left - socket(cables[0].fromJack).right,
+      between: socket(cables[2].toJack).top - first.top,
+      offset: socket(cables[1].toJack).left - first.left,
+    }
+  }, patch.cables)
+  await rack.getByTestId('patchbay-cable-submit').waitFor({ state: 'attached' })
+  const initial = await measure()
+  const spacing = rack.getByRole('button', { name: '간격', exact: true })
+  await spacing.click()
+  await rack.getByRole('slider', { name: /좌우 간격/ }).press('ArrowRight')
+  await rack.getByRole('slider', { name: /모듈 사이/ }).press('ArrowRight')
+  const changed = await measure()
+  assert(changed.across > initial.across && changed.between > initial.between, 'Spacing did not move both banks')
+  await rack.getByRole('button', { name: '기본 간격' }).click()
+  await spacing.click()
+  await rack.getByRole('button', { name: 'dawn 위치 이동' }).press('ArrowLeft')
+  assert((await measure()).offset < initial.offset, 'The receiver did not move')
+  await rack.getByRole('button', { name: '자동 정렬' }).click()
+  assert.equal((await measure()).offset, initial.offset)
+  assert(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Moving modules edited the patch')
+  await rack.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-rack-connected')
+}
+
 // The long Keeper sends one signal and receives another. A short name
 // should stay on one line while the other end wraps on the narrow rack.
 export async function checkRackNames({ page, origin, size, capture, choose }) {
@@ -43,12 +92,19 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     ],
   }
   for (const cable of patch.cables) assert.ok(parseOutJack(cable.fromJack), 'Unknown output ' + cable.fromJack)
+  const source = moduleAddrKey({ kind: 'addon', runId: 'compute', installationId: 'office-ready' })
+  const office = {
+    ...patch, id: 'work-receipts', name: '사무실 처리 결과 전달',
+    cables: ['docs', 'ledger', 'machine', 'mail', 'secretary'].map(name =>
+      wire(name, outJack(source, 'office-' + name), 'office-' + name)),
+  }
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     if (parseGraphqlRequest(req.url(), { body: req.postData() })?.op !== 'PatchbayRelayQuery') return route.fallback()
     const response = await route.fetch()
     const json = await response.json()
-    json.data.patchbay.patches = [{ ...patch, toml: renderPatchToml(patch) }]
+    json.data.patchbay.patches = [patch, office].map(p => ({ ...p, toml: renderPatchToml(p) }))
+    json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']
     return route.fulfill({ response, json })
   })
   if (size === 'phone') await resizeDashboard(page, { width: 320, height: 720 })
@@ -74,6 +130,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   assert.equal(await mode.getAttribute('data-mode'), 'view')
   await mode.click()
   await mode.and(page.locator('[data-mode="edit"]')).waitFor()
+  await checkConnectedLayout(page, patch, size, capture)
   const output = page.getByTestId('pb-jack-' + patch.cables[0].fromJack)
   await output.scrollIntoViewIfNeeded()
   // Observe the actual animation where motion is enabled. Inspect the final
@@ -116,6 +173,45 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await capture(page, size + '-rack-branches')
   await page.getByRole('button', { name: '미리보기 표시 지우기' }).click()
   await stops.waitFor({ state: 'detached' })
+
+  // Each output has its own row and its own destination, so none should cross another.
+  await choose('glass')
+  await page.getByTestId('patchbay-patch-select').selectOption(office.id)
+  await mode.and(page.locator('[data-mode="view"]')).waitFor()
+  await mode.click()
+  const connected = page.getByTestId('pb-connected')
+  await connected.getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
+  await connected.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await page.mouse.move(0, 0)
+  await capture(page, size + '-rack-office')
+  for (const cable of office.cables) {
+    const from = await connected.getByTestId('pb-jack-' + cable.fromJack).boundingBox()
+    const to = await connected.getByTestId('pb-jack-' + cable.toJack).boundingBox()
+    assert(from && to && from.x < to.x && Math.abs(from.y - to.y) < from.height / 2, 'Crossed office route ' + cable.id)
+  }
+  await page.getByTestId('pb-filter-menu-btn').click()
+  const search = page.getByRole('searchbox', { name: '목표 이름 또는 ID 검색' })
+  await search.fill('office')
+  await page.getByTestId('pb-goal-chip-office-ledger').waitFor()
+  assert.equal(await page.getByTestId('pb-goal-chip-review-chain').count(), 0)
+  await capture(page, size + '-rack-goals')
+  await search.press('Escape')
+  const addWire = page.getByTestId('pb-connect-search')
+  const focused = locator => locator.and(page.locator(':focus')).waitFor()
+  await addWire.press('Enter')
+  await focused(page.getByRole('searchbox', { name: '내보낼 잭 검색' }))
+  await page.getByTestId('pb-wire-option-' + office.cables[0].fromJack).click()
+  const receiver = page.getByRole('searchbox', { name: '받는 잭 검색' })
+  await focused(receiver)
+  await receiver.fill('office-')
+  assert(await page.getByTestId('pb-wire-option-' + office.cables[0].toJack).isDisabled())
+  await capture(page, size + '-rack-receivers')
+  await page.getByTestId('pb-wire-option-' + office.cables[1].toJack).press('Enter')
+  await focused(addWire)
+  const wires = connected.locator('[data-pb-wire]')
+  await wires.nth(office.cables.length).waitFor({ state: 'attached' })
+  assert.equal(await wires.count(), office.cables.length + 1)
+  assert(await page.getByTestId('patchbay-save-btn').isEnabled(), 'Connecting the receiver did not edit the draft')
 }
 
 export async function wireContrast(rack, name, state) {

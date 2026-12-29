@@ -25,6 +25,7 @@ on:
           - radio-full
           - radio-paths
           - radio-audio
+          - radio-codec
 
       radio_base:
         description: Base commit for the radio comparison
@@ -212,6 +213,64 @@ jobs:
         with:
           name: endurance-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-codec:
+    if: inputs.target == 'radio-codec'
+    name: Compare encoder time and SSIM for the same 720 studio frames
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - name: Read the 24 second calibration output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 52514207582 --repo "$GITHUB_REPOSITORY" --name "radio-output-$SOURCE" --dir proof
+          test "$(head -1 proof/source.txt)" = "$SOURCE"
+      - name: Time the same JPEG input on a single runner and measure all decoded outputs
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          mkdir result
+          lscpu >result/host.txt
+          ffmpeg -version >>result/host.txt
+          python3 -u - <<'PY'
+          from pathlib import Path
+          import hashlib, json, os, re, subprocess
+          path=Path("proof/chromium/recording/tv.mp4")
+          assert hashlib.sha256(path.read_bytes()).hexdigest()==json.loads((path.parent/"measurement.json").read_text())["tv"]["sha256"]
+          cmd=["ffmpeg","-v","info","-nostdin","-y","-xerror","-nostats","-filter_threads","1","-threads","1"]
+          subprocess.run(cmd+["-i",str(path),"-an","-threads","1","-q:v","3","-c:v","mjpeg","-f","mjpeg","frames.mjpg"],check=True)
+          inp=["-f","image2pipe","-c:v","mjpeg","-framerate","30","-i","frames.mjpg"]
+          orig="scale=1920:1080,setsar=1,format=yuv420p"
+          results=[]
+          for n,preset in enumerate(["veryfast","superfast","ultrafast","ultrafast","superfast","veryfast"]):
+              dest=Path(preset+".mp4")
+              log=subprocess.run(cmd+["-benchmark",*inp,"-vf",orig,"-c:v","libx264","-threads:v","2","-preset",preset,"-tune","zerolatency","-crf","20","-maxrate","6000k","-bufsize","12000k","-flags:v","+cgop","-g","60","-sc_threshold","0",str(dest)],capture_output=True,text=True,check=True).stderr
+              (Path("result")/(str(n)+".txt")).write_text(log)
+              user,kernel,wall=map(float,re.search(r'utime=([0-9.]+)s stime=([0-9.]+)s rtime=([0-9.]+)s',log).groups())
+              count=int(subprocess.check_output(["ffprobe","-v","error","-count_frames","-show_entries","stream=nb_read_frames","-of","csv=p=0",str(dest)]))
+              assert count==720
+              metric=subprocess.run(cmd+inp+["-threads","1","-i",str(dest),"-filter_complex_threads","1","-filter_complex","[0:v]"+orig+"[ref];[1:v][ref]ssim","-f","null","-"],capture_output=True,text=True,check=True).stderr
+              ssim=float(re.search(r'SSIM .*All:([0-9.]+)',metric)[1])
+              result=dict(preset=preset,frames=count,cpu_s=round(user+kernel,4),elapsed_s=wall,fps=round(720/wall,2),file_bytes=dest.stat().st_size,ssim=ssim)
+              print(result,flush=True)
+              results.append(result)
+              Path("result/codec.json").write_text(json.dumps(dict(source=os.environ['SOURCE'],results=results),indent=2))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: encoder-${{ inputs.candidate_sha }}
+          path: result
           retention-days: 14
           if-no-files-found: error
 

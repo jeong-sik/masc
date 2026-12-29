@@ -281,8 +281,8 @@ _ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
 def probe(file: Path, *options: str) -> list[dict]:
     return json.loads(subprocess.check_output([
         *_ANALYSIS, "ffprobe", "-loglevel", "error", "-threads", "1", *options, "-show_entries",
-        "stream=codec_type,codec_name,width,height,sample_rate,channels,time_base,start_time,duration,"
-        "avg_frame_rate,nb_read_frames",
+        ("stream=codec_type,codec_name,width,height,sample_rate,channels,time_base,start_time,duration,"
+         "avg_frame_rate,nb_read_frames"),
         "-of", "json", str(file),
     ]))["streams"]
 

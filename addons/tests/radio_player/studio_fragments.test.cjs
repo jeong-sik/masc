@@ -62,3 +62,25 @@ test("the indicated buffer ends at the first gap and drops belong to this player
   media.getVideoPlaybackQuality = () => ({ totalVideoFrames: 746, droppedVideoFrames: 18 });
   assert.deepEqual(playbackStats(media), { seconds: 1, frames: { total: 746, dropped: 18 } });
 });
+
+test("native live playback remains usable even when the browser claims to handle multiplexed MP4", async () => {
+  const { receive } = await studio;
+  const previous = global.window;
+  let opened = 0;
+  global.window = { MediaSource: { isTypeSupported() { opened++; return true; } } };
+  try {
+    for (const name of ["tv", "radio"]) {
+      const player = { canPlayType: type => type === "application/vnd.apple.mpegurl" ? "maybe" : "" };
+      await receive(player, "/studio/output/test/", name, new AbortController().signal);
+      assert.equal(player.src, "/studio/output/test/" + name + ".m3u8");
+    }
+    assert.equal(opened, 0);
+    global.window = {};
+    const unsupported = { canPlayType: () => "" };
+    await assert.rejects(receive(unsupported, "/studio/output/test/", "tv", new AbortController().signal));
+    assert.equal(unsupported.src, undefined);
+  } finally {
+    if (previous === undefined) delete global.window;
+    else global.window = previous;
+  }
+});

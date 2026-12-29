@@ -50,11 +50,13 @@ const mime = {
 
 export async function receive(media, base, name, signal) {
   const playlist = name + ".m3u8";
-  if (!window.MediaSource?.isTypeSupported(mime[name])) {
-    if (!media.canPlayType("application/vnd.apple.mpegurl")) throw new Error("HLS unavailable");
+  // WebKit on macOS can advertise the multiplexed MP4 type but stall
+  // after the first append. Its native HLS pipeline handles both tracks.
+  if (media.canPlayType("application/vnd.apple.mpegurl")) {
     media.src = base + playlist;
     return;
   }
+  if (!window.MediaSource?.isTypeSupported(mime[name])) throw new Error("HLS unavailable");
   const source = new MediaSource();
   const url = URL.createObjectURL(source);
   try {

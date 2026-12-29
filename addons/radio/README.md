@@ -1096,9 +1096,9 @@ playhead. When supported, **Frames dropped here** counts frames dropped by
 this player out of its total since this selection began. Neither readout
 measures encoder input or network packet loss.
 
-The console uses the browser's Media Source Extensions with this
-station's fragmented MP4 playlists, or native HLS when the browser lacks
-the required MP4 support in Media Source Extensions. If playback fails,
+The console uses native HLS when the browser advertises support. Other
+browsers can play this station's fragmented MP4 playlists through Media
+Source Extensions with H.264 and AAC support. If playback fails,
 open one of the links below the controls in a local HLS player.
 
 #### Measure an aircheck after going off air

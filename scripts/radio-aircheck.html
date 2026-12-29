@@ -37,6 +37,7 @@
   button:hover,button:focus-visible { color:#101117; background:var(--cue) }
   footer { border-top:1px solid var(--line); padding-top:16px }
   #player-note, #publisher-warning, #comparison[data-match="false"] { color:var(--cue) }
+  #publisher-warning { border-left:3px solid; padding:10px 16px; margin-bottom:18px; background:#28221d }
   #comparison { margin-bottom:12px; color:var(--on) }
   @media (max-width:750px) { main { grid-template-columns:1fr; gap:6px } }
   @media print { :root { color-scheme:light; filter:invert(1) } }
@@ -46,6 +47,7 @@
   <time id="stamp"></time>
 </header>
 <div class="headline"><h1 id="title">수신 녹화</h1><a href="measurement.json">측정 원본 JSON ↗</a></div>
+<p id="publisher-warning" role="status" hidden></p>
 <main>
   <div>
     <video id="tv" src="tv.mp4" controls muted playsinline preload="metadata" aria-label="영상과 소리"></video>
@@ -85,7 +87,9 @@
   if (data.publisher_check !== "confirmed") {
     const warning = data.publisher_check === "changed"
       ? "수신 중 송신자가 바뀌었습니다." : "수신 종료 시점에 송신자를 확인할 수 없었습니다.";
-    add(id("meters"), "p", warning + " 송출 검증에 실패했습니다. 아래 수치는 저장한 두 파일만 분석한 결과입니다.").id = "publisher-warning";
+    const note = id("publisher-warning");
+    note.hidden = false;
+    note.textContent = warning + " 송출 검증에 실패했습니다. 아래 수치는 저장한 두 파일만 분석한 결과입니다.";
   }
   const picture = data.tv.streams.find(s => s.codec_type === "video");
   const tvSound = data.tv.streams.find(s => s.codec_type === "audio");

@@ -2,6 +2,7 @@ name = "masc_browser_interact"
 domain = "web"
 description = """
 Act on an observed browser tab: pointer, keys, touch, viewport, or a workflow.
+Page actions and workflow JavaScript can change live site data and the system clipboard. A new tab or Space does not isolate them. Test resets in an authorized disposable context and use a test clipboard.
 Pass clientId and tabId from BrowserTabs/masc_browser_tabs; tab IDs belong to one connection. Only Pages the ego task space manages take input; adopt an operator tab first (BrowserAct/masc_browser_act adopt_tab). For target and workflow, pass the latest observed tab URL as expectedUrl. For native type_text and press_key, also pass the documentId from a fresh scene on that tab. If refused before effect, fix the stated input or prerequisite. If partial or unknown, inspect the receipt (completed steps and pendingAction when present) and re-read the affected tab before resuming only work shown to be outstanding.
 Name an element with selector, target or documentId/nodeId; prefer refs from BrowserRead/masc_browser_read mode=snapshot. fill (action or workflow step) replaces the value or editor content and does not press Enter or submit. scroll moves the page; scroll_at scrolls the pane under the point. hover_at moves the pointer without clicking. tap_at is a touch press and release; swipe holds a touch from one point to another, and a swipe longer than the command window is refused before it starts.
 drag_to drags one selector onto another; its receipt does not prove the page accepted the drop.

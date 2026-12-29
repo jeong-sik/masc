@@ -108,18 +108,23 @@ Profile은 로그인 묶음이고, Space는 한 Profile 안에 있는 탭 묶음
 lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업한다. 운영자가 쥔 Space라서
 거절됐는데 내 일이 그 인계와 무관할 때도 기다리지 않고 이렇게 한다.
 
-- `profile`은 생략할 수 있다. 생략하면 운영자가 선언한 ego Space의 Profile에 열리고,
-  지금 쓰던 로그인을 그대로 쓴다. 응답의 `profile`이 그 Profile이다.
+- `profile`을 생략해도 이미 열린 이름은 기존 Profile을 유지한다. 새 설치는 운영자가 선언한
+  Profile이 하나로 정해질 때 그 Profile을 쓴다. 특정 로그인이 필요하면 Profile ID를 지정한다.
+- 응답의 `profile`은 선택된 Profile ID다. `profileSource`는 기존 연결이면 `existing_space`,
+  새로 열 때 직접 지정했으면 `requested`, 운영자 선언을 따랐으면 `operator_declaration`이다.
+  Profile을 확인할 수 없으면 두 값은 null이다. 로그인한 계정은 해당 사이트에서 확인한다.
 - 다른 Profile의 로그인이 필요하면 `profile`에 그 Profile의 id를 준다(예: `Default`). 표시 이름이 아니다.
   id는 `list_spaces`의 `profiles`에서 읽는다.
-  같은 Profile의 Space는 로그인을 같이 쓴다.
+  같은 Profile의 Space는 로그인을 같이 쓴다. `spaceIsolatesSiteData`는 false다.
+  Space만 바꿔서는 기존 사이트 저장값을 보호할 수 없다.
 - Profile을 대신 골라 줄 수 없으면 거절한다. `list_spaces`의 `profiles`에서 골라 다시 부른다.
 - 이름 하나가 Space 하나다. 이미 열린 이름이면 그 연결을 `alreadyOpen: true`로 답한다.
 - 이름은 Keeper 사이에 공유된다. 다른 Keeper가 연 이름을 부르면 그 Space의 연결을 받는다. 내가 쓸 수 없는 설치가 맡은 이름은 거절되니 다른 이름을 고른다.
   혼자 쓸 Space는 이름에 자기 Keeper 이름을 넣는다. `finish_space`는 Space 전체를 끝낸다.
   `alreadyOpen: true`로 받은 Space가 내 것이 아니면 내가 연 탭만 `close_tab`으로 닫는다.
 - Space는 만든 Profile에 남는다. 다른 Profile을 주면 열리지 않는다.
-- 운영자가 만든 Space의 이름으로는 열리지 않는다. 다른 이름을 고른다.
+- 운영자가 ego에서 직접 만든 Space의 이름은 쓸 수 없다. 운영자가 MASC에 설정한 작업용 Space의
+  기존 연결은 반환될 수 있다. 운영자가 제어 중이라면 별도 업무에는 다른 이름을 고른다.
 - 다른 설치가 번호로 맡은 Space의 이름으로도 열리지 않는다. Space 하나는 한 설치만 제어한다.
 - 응답은 `take_over`와 같은 시한(60초) 안에 온다. 그 안에 열리지 못하면 실패로 답하고,
   이 호출이 붙인 것은 남지 않는다. 같은 이름으로 다시 부르면 된다.

@@ -55,8 +55,9 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
   name:string -> profile:string option -> (opened_space, space_failure) result
 (** Opens the ego Space [name] in the browser Profile [profile] as one more
     ego installation ({!Lane_addon_ego_space.open_ego_space}) and answers the
-    connection that installation lists. Without a [profile] the runtime
-    takes the one the operator's ego Space is declared in; the answer's
+    connection that installation lists. Without a [profile], a running
+    installation for the name keeps its Profile. A new installation needs
+    one unambiguous Profile from the operator's declarations. The answer's
     [profile] is the Profile the Space is declared in. [already_open] says
     an installation that declares the Space was already there. Its worker is
     then asked for the Space's status before its connection is answered, unless

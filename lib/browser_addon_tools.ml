@@ -287,12 +287,12 @@ let prepare_request ~upload_paths tool json =
         | Some (`String value) -> Ok value
         | None|Some _ -> Error (key ^ " must be text") in
       let* name=text "name" in
-      (* Left out, the Space opens in the Profile of the ego Space the
-         operator declared; the runtime knows which that is. *)
+      (* The runtime resolves the name first. Omitting the Profile can
+         reuse an existing installation in a different Profile. *)
       let* profile=match List.assoc_opt "profile" fields with
         | None|Some `Null -> Ok None
         | Some (`String value) -> Ok (Some value)
-        | Some _ -> Error "profile must be text when given: the id of a browser Profile as list_spaces lists it, such as Default. Leave it out to open the space in the Profile of the ego space the operator declared" in
+        | Some _ -> Error "profile must be text when given: the id of a browser Profile as list_spaces lists it, such as Default" in
       let* ()=(match profile with
         | Some profile_id -> Browser_configuration.validate_admission (Profiled_space {name;profile_id})
         | None -> if String.trim name<>"" then Ok () else Error "must name a non-empty task space")
@@ -433,12 +433,22 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                   the Space. *)
                | Error (Host.Space_failed detail) -> Tool_result.make_err ~tool_name ~start_time
                    ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown detail
-               | Ok (opened:Host.opened_space) -> Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
+               | Ok (opened:Host.opened_space) ->
+                 let profile_source =
+                   match opened.profile, opened.already_open, profile with
+                   | None, _, _ -> `Null
+                   | Some _, true, _ -> `String "existing_space"
+                   | Some _, false, Some _ -> `String "requested"
+                   | Some _, false, None -> `String "operator_declaration"
+                 in
+                 Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
                    "clientId",`String (B.client_id_to_string opened.client.client_id);
                    "space",(match opened.client.space with
                      | Some (space:B.ego_space) -> `Assoc ["id",`Int space.id;"name",`String space.name]
                      | None -> `Null);
                    "profile",(match opened.profile with Some profile -> `String profile|None -> `Null);
+                   "profileSource",profile_source;
+                   "spaceIsolatesSiteData",`Bool false;
                    "alreadyOpen",`Bool opened.already_open]) ())
           | Browser request ->
             match initial_goal_space initial_goal_ids config request with

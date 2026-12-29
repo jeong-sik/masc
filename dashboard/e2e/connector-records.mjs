@@ -286,6 +286,13 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await log.getByText('완료 알림', { exact: true }).waitFor()
   await log.getByText('신청 확인', { exact: true }).waitFor()
   await log.getByText(/읽지 못한 줄 2개/).waitFor()
+  assert.equal(await coverage.count(), 0, 'A patch scope cannot match an Ask or a Gate resolution')
+  const form = log.getByRole('form', { name: '실행 이력 검색' })
+  const search = await form.getByRole('button', { name: '검색', exact: true }).boundingBox()
+  const clear = await form.getByRole('button', { name: '초기화', exact: true }).boundingBox()
+  assert(search && clear && search.x + search.width <= clear.x && Math.abs(search.y - clear.y) < 1,
+    'The two history actions should be usable side by side')
+  assert(await form.evaluate(el => el.scrollWidth <= el.clientWidth), 'Passage filters spill outside the form')
   assert.deepEqual(reads.map(({ patchId, cableId, fromJack, toJack }) =>
     [patchId, cableId, fromJack, toJack]), [['site', 'send', fromJack, toJack]])
   await log.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))

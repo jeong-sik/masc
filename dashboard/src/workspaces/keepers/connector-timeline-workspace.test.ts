@@ -93,6 +93,22 @@ const ask = {
   returnsTo: 'SLACK_CONVERSATION' as const,
   questions: [question], resolution: { __typename: 'KeeperAskOpen', open: true },
 }
+function archivedQuestions(requests: (number | null)[]) {
+  return (url: URL) => {
+    if (url.searchParams.get('operationName') !== 'ConnectorQuestionsQuery') return
+    const { resolvedWithinMinutes } = JSON.parse(url.searchParams.get('variables')!)
+    requests.push(resolvedWithinMinutes)
+    const keepers = ['studio', 'art']
+    if (resolvedWithinMinutes === null) return asksResponse(...keepers.map(keeperName => ({
+      ...ask, keeperName, taskId: 'team:42', askId: 'old-' + keeperName,
+      resolution: { __typename: 'KeeperAskWithdrawn', reason: keeperName + ' 일정 취소', withdrawnAt: 500 },
+    })))
+    return Response.json({ data: { keeperAsks: {
+      __typename: 'KeeperAsksList', returned: 0, asks: [],
+      olderByKeeper: keepers.map(keeperName => ({ keeperName, count: 1 })),
+    } } })
+  }
+}
 function network(options: {
   extra?: (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined
   githubInput?: Record<string, unknown>
@@ -410,6 +426,57 @@ describe('Keeper workspace connector timeline', () => {
     await view.findByRole('button', { name: '과거 질문 1건 더 보기' })
     expect(requests.at(-1)).toBe(1440)
     expect(view.queryByText(/이전 요청 취소/)).toBeNull()
+  })
+
+  it('counts earlier questions for the picked Keeper and restores other owners when the filter is cleared', async () => {
+    const requests: (number | null)[] = []
+    window.localStorage.setItem(timelinePreferenceKey(authSession.value)!, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { keepers: ['studio'] },
+    }))
+    network({ extra: archivedQuestions(requests) })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByRole('button', { name: '과거 질문 1건 더 보기' })
+    fireEvent.click(view.getByRole('button', { name: 'studio 필터 해제' }))
+    fireEvent.click(await view.findByRole('button', { name: '과거 질문 2건 더 보기' }))
+    await view.findByText(/studio 일정 취소/)
+    expect(view.getByText(/art 일정 취소/)).toBeTruthy()
+    expect(requests).toEqual([1440, null])
+  })
+
+  it('keeps a historical Task searchable alongside a patch even when the current result is empty', async () => {
+    const requests: (number | null)[] = []
+    const scopes = [activityScope('patch', 'site').key, activityScope('task', 'team:42').key]
+    window.localStorage.setItem(timelinePreferenceKey(authSession.value)!, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { keepers: ['studio'], scopes },
+    }))
+    network({ extra: archivedQuestions(requests) })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: '과거 질문도 검색' }))
+    await view.findByText(/studio 일정 취소/)
+    expect(view.queryByText(/art 일정 취소/)).toBeNull()
+    expect(requests).toEqual([1440, null])
+  })
+
+  it.each([
+    { filters: { scopes: [webhookScope('builds').key] }, chip: '웹훅 설치 · builds' },
+    { filters: { services: ['slack'] }, chip: 'Slack' },
+    { filters: { keepers: ['unattached'] }, chip: 'unattached' },
+  ])('restores earlier questions after removing a filter that excludes them ($chip)', async ({ filters, chip }) => {
+    const requests: (number | null)[] = []
+    window.localStorage.setItem(timelinePreferenceKey(authSession.value)!, JSON.stringify({
+      compact: false, webhooks: 'all', filters,
+    }))
+    network({ extra: archivedQuestions(requests), activity: () => activityPage([incoming, hook]) })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('scopes' in filters ? 'HTTP 202' : '#product-reviews')
+    await waitFor(() => expect(requests).toEqual([1440]))
+    expect(view.queryByRole('button', { name: /과거 질문/ })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: chip + ' 필터 해제' }))
+    await view.findByRole('button', { name: '과거 질문 2건 더 보기' })
+    expect(requests).toEqual([1440])
   })
 
   it('never reports an empty question queue or adds duplicate history counts when the response is inconsistent', async () => {

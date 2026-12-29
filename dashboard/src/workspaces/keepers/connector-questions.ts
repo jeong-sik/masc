@@ -54,13 +54,13 @@ export async function readTimelineAsks(signal: AbortSignal, readers: ReadonlySet
   }
   if (!Array.isArray(data.olderByKeeper)) throw new Error('이전 질문의 범위를 확인할 수 없습니다.')
   const counted = new Set<string>()
-  let older = 0
+  const earlierByKeeper = new Map<string, number>()
   for (const { keeperName, count } of data.olderByKeeper) {
     if (!recent || !keeperName || !Number.isSafeInteger(count) || count < 1 || counted.has(keeperName)) {
       throw new Error('이전 질문의 건수를 확인할 수 없습니다.')
     }
     counted.add(keeperName)
-    if (readers.has(keeperName)) older += count
+    if (readers.has(keeperName)) earlierByKeeper.set(keeperName, count)
   }
-  return { rows: data.asks.filter(ask => readers.has(ask.keeperName)), older }
+  return { rows: data.asks.filter(ask => readers.has(ask.keeperName)), earlierByKeeper }
 }

@@ -43,9 +43,11 @@ export interface TimelineDecision {
   readonly outcome: keyof typeof decisionStates
 }
 
+export const questionConnection = { providerId: 'masc-ask', providerLabel: 'AskUser' } as const
+
 const connections = {
   inputs: { providerId: 'masc-input', providerLabel: 'MCP 입력' },
-  asks: { providerId: 'masc-ask', providerLabel: 'AskUser' },
+  asks: questionConnection,
   approvals: { providerId: 'masc-approval', providerLabel: '도구 승인' },
   gate: { providerId: 'masc-gate', providerLabel: 'Gate' },
 }
@@ -135,7 +137,7 @@ export type GateScope = 'all' | 'reject'
 
 export interface DecisionPage {
   readonly rows: readonly TimelineDecision[]
-  readonly earlierQuestions?: number
+  readonly earlierByKeeper?: ReadonlyMap<string, number>
   readonly issue?: string
   readonly temporaryFailure?: boolean
   readonly next?: string

@@ -392,7 +392,7 @@
 .ct-notice summary, .ct-notice .ct-partial { color: var(--warn-fg); }
 .ct-notice summary { cursor: pointer; }
 .ct-notice details > div { padding-inline-start: var(--sp-3); }
-.ct-decision-coverage {
+.ct-decision-coverage, .ct-question-window {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

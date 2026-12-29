@@ -1,8 +1,10 @@
 import { useMemo } from 'react'
 import { html } from '../../lib/html'
+import { questionConnection } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
 import { questionHistoryHours } from './connector-questions'
 import type { TimelineFilters, TimelineRow } from './connector-timeline-model'
+import { rememberedScope } from './connector-timeline-preferences'
 
 // Count the same filtered records as the decision tab, before grouping and
 // paging. A pending Gate request awaits either a person or the judge.
@@ -19,6 +21,25 @@ function countsOf(rows: readonly TimelineRow[]) {
   return counts
 }
 
+// A completed question or a resolved Gate can carry Task and Goal scopes.
+// Scope choices match by union. A missing row on the current page says
+// nothing about the contents of an earlier page.
+function allowsHistory(filters: TimelineFilters) {
+  if (filters.period?.kind === 'failures' || filters.period?.kind === 'failure-turn') return false
+  return !filters.scopes?.length || filters.scopes.some(key => {
+    const group = rememberedScope(key)?.group
+    return group === 'task' || group === 'goal'
+  })
+}
+
+function earlierCount(byKeeper: ReadonlyMap<string, number> | undefined, keepers?: readonly string[]) {
+  if (!byKeeper) return 0
+  const selected = keepers?.length ? new Set(keepers) : null
+  let count = 0
+  for (const [keeper, n] of byKeeper) if (!selected || selected.has(keeper)) count += n
+  return count
+}
+
 export function DecisionCoverage({ controls, rows, filters, onHistory, onReject }: {
   readonly controls: DecisionControls
   readonly rows: readonly TimelineRow[]
@@ -28,19 +49,25 @@ export function DecisionCoverage({ controls, rows, filters, onHistory, onReject 
 }) {
   const counts = useMemo(() => countsOf(rows), [rows])
   const { asks, gate, history, includeEarlier, changingHistory, taskLinked } = controls
-  const older = asks.page?.earlierQuestions ?? 0
+  const older = earlierCount(asks.page?.earlierByKeeper, filters.keepers)
   const scope = gate.page?.gateHistory
   const period = scope && (scope.windowMinutes % 60 === 0
     ? `${scope.windowMinutes / 60}시간` : `${scope.windowMinutes}분`)
   const partial = controls.incomplete || scope?.partial || !!history.page?.next
   const waitingIncomplete = controls.reads.some(read => read !== history && read.page?.issue)
-  const narrowed = !!(filters.keepers?.length || filters.services?.length || filters.scopes?.length
-    || filters.query || filters.from || filters.to || filters.hour !== undefined || filters.period || filters.tool || filters.outcome)
+  const narrowed = !!(filters.scopes?.length || filters.query || filters.from || filters.to
+    || filters.hour !== undefined || filters.period || filters.outcome)
   const recent = `${questionHistoryHours}시간`
   const questionScope = includeEarlier ? '전체 기간' : '최근 ' + recent
-  const canFindQuestions = !filters.outcome || filters.outcome === 'answered' || filters.outcome === 'withdrawn'
+  const allowed = allowsHistory(filters)
+  const canFindQuestions = allowed && !filters.tool
+    && (!filters.services?.length || filters.services.includes(questionConnection.providerId))
+    && (!filters.outcome || filters.outcome === 'answered' || filters.outcome === 'withdrawn')
+  const canReject = filters.outcome === 'rejected' || (allowed && !filters.outcome
+    && (!filters.services?.length || filters.services.some(id => id !== questionConnection.providerId)))
   const count = (value: number) => value.toLocaleString() + '건'
-  const showHistory = includeEarlier || older > 0 || changingHistory
+  const showHistory = canFindQuestions && (includeEarlier || older > 0 || changingHistory)
+  if (!showHistory && !canReject && !Object.values(counts).some(Boolean)) return null
   if (filters.outcome !== 'rejected' && !showHistory && !controls.rows.length && !partial) return null
   return html`
     <div className="ct-decision-coverage" role="group" aria-label="결정 조회 범위">
@@ -58,12 +85,13 @@ export function DecisionCoverage({ controls, rows, filters, onHistory, onReject 
         <p>각 목록을 조회한 시점 기준으로 현재 필터에 맞는 기록을 묶기 전에 셉니다. 질문 이력에는 답변하거나 철회한 시각을 씁니다.</p>
         </div>`}
       </details>
-      ${canFindQuestions && showHistory && html`
+      ${canReject && html`
+        <button type="button" aria-pressed=${filters.outcome === 'rejected'} onClick=${onReject}>거절만 보기</button>`}
+      ${showHistory && html`<span className="ct-question-window">
         <span>질문 이력 · ${questionScope}</span>
         ${!taskLinked && html`<button type="button" aria-pressed=${includeEarlier} aria-disabled=${asks.pending}
           onClick=${() => { if (!asks.pending) onHistory() }}>${changingHistory ? '질문 이력 조회 중…'
-            : includeEarlier ? '질문 이력 ' + recent + '으로' : narrowed ? '과거 질문도 검색' : '과거 질문 ' + count(older) + ' 더 보기'}</button>`}`}
-      ${(!filters.outcome || filters.outcome === 'rejected') && html`
-        <button type="button" aria-pressed=${filters.outcome === 'rejected'} onClick=${onReject}>거절만 보기</button>`}
+            : includeEarlier ? '질문 이력 ' + recent + '으로' : narrowed ? '과거 질문도 검색' : '과거 질문 ' + count(older) + ' 더 보기'}</button>`}
+      </span>`}
     </div>`
 }

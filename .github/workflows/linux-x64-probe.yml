@@ -47,6 +47,7 @@ on:
           - radio-canvas
           - radio-hls-browser
           - radio-rolling
+          - radio-rolling-mac
           - radio-visitors
           - radio-audio
           - radio-latecut
@@ -618,6 +619,55 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: visitors-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-rolling-mac:
+    if: inputs.target == 'radio-rolling-mac'
+    name: Check the AAC boundary on a hosted Apple Silicon Mac
+    runs-on: macos-26
+    timeout-minutes: 18
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Install FFmpeg 8 and select the same Python package versions for ARM64 wheels
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir -p "$RUNNER_TEMP/proof"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/proof/source.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
+          brew install ffmpeg@8
+          export PATH="$(brew --prefix ffmpeg@8)/bin:$PATH"
+          echo "$(brew --prefix ffmpeg@8)/bin" >> "$GITHUB_PATH"
+          py="$(command -v python3.12 || command -v python3.13 || true)"
+          if test -z "$py"; then brew install python@3.12; py="$(brew --prefix python@3.12)/bin/python3.12"; fi
+          "$py" -m venv "$RUNNER_TEMP/radio"
+          { sw_vers; uname -m; "$py" --version; ffmpeg -version; ffprobe -version; } | tee "$RUNNER_TEMP/proof/environment.txt"
+          awk '/^[a-zA-Z0-9_-]+==/{print $1}' addons/tests/radio_ci_requirements.txt > "$RUNNER_TEMP/proof/versions.txt"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --report "$RUNNER_TEMP/proof/installed.json" -r "$RUNNER_TEMP/proof/versions.txt"
+      - name: Compare all 27 recordings and deliberately change only one packet
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/rolling.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Save independent receipts and received streams
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rolling-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

@@ -149,6 +149,84 @@ async function checkConnectedLayout(page, patch, size, capture) {
   assert.deepEqual(await measure(), initial, 'Restoring the viewport changed the wiring layout')
 }
 
+// A real Add-on output has four choices. Check the panel's edges, not just the viewport:
+// the last choice used to extend over the margin without making the page itself scroll.
+async function checkOfficeSettings(page, size, capture) {
+  const inspector = page.getByRole('complementary', { name: '선택한 연결' })
+  const timing = inspector.getByRole('group', { name: '전달 시점' })
+  const checkFit = async () => {
+    const layout = await inspector.evaluate(async panel => {
+      await document.fonts.ready
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const edge = panel.getBoundingClientRect()
+      const outside = [...panel.querySelectorAll('button, select, dd')].filter(el => {
+        const r = el.getBoundingClientRect()
+        return !r.width || r.left < edge.left - 1 || r.right > edge.right + 1
+          || (el.tagName !== 'SELECT' && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1))
+      })
+      return { width: panel.clientWidth, overflow: panel.scrollWidth - panel.clientWidth,
+        outside: outside.map(el => el.dataset.testid ?? el.tagName) }
+    })
+    console.info('Patchbay connection settings', size, layout)
+    assert.ok(layout.width > 0 && layout.overflow <= 1)
+    assert.deepEqual(layout.outside, [])
+  }
+  await page.getByTestId('pb-flow-chip-1').filter({ hasText: 'office-docs' }).click()
+  await page.getByRole('button', { name: '선택한 연결 보기' }).click()
+  await inspector.getByRole('button', { name: '이 연결 편집' }).click()
+  await page.getByTestId('pb-connected').getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
+  assert.ok(await inspector.evaluate(el => document.activeElement === el))
+  const save = inspector.getByRole('button', { name: '패치 저장' })
+  assert.ok(await save.isDisabled())
+  await checkFit()
+  if (size === 'desktop') {
+    await page.getByTestId('pb-connected').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+    assert.ok(await inspector.evaluate(el => {
+      const main = el.closest('.ap-main').getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return box.top >= main.top - 1 && box.bottom <= main.bottom + 1
+    }), 'The connection settings scrolled behind the top bar')
+  } else {
+    await inspector.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  }
+  await capture(page, size + '-rack-connection-settings')
+  const scale = await page.evaluate(() => {
+    const style = document.documentElement.style
+    const prior = style.getPropertyValue('--ui-scale')
+    style.setProperty('--ui-scale', '1.35')
+    return prior
+  })
+  try {
+    for (const mode of ['STEER', 'AT_TICK', 'CARRY']) {
+      const option = timing.getByTestId('pb-wake-' + mode)
+      await option.click()
+      assert.equal(await option.getAttribute('aria-pressed'), 'true')
+    }
+    assert.ok(await save.isEnabled())
+    const when = inspector.getByTestId('pb-cable-when-kind')
+    const gate = inspector.getByTestId('pb-cable-gate-kind')
+    await when.selectOption('goal')
+    await inspector.getByTestId('pb-cable-when-value').selectOption('office-documents')
+    await gate.selectOption('goal_phase')
+    await inspector.getByTestId('pb-cable-gate-goal').selectOption('office-documents')
+    await checkFit()
+    await timing.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await capture(page, size + '-rack-connection-large')
+    await gate.selectOption('always_closed')
+    await inspector.getByTestId('pb-cable-pulse').click()
+    await inspector.locator('[data-result="blocked"]').waitFor()
+    await checkFit()
+    await gate.selectOption('always_open')
+    await when.selectOption('any')
+    await timing.getByTestId('pb-wake-NOW').click()
+    await inspector.locator('[data-result="blocked"]').waitFor({ state: 'detached' })
+  } finally {
+    await page.evaluate(value => document.documentElement.style.setProperty('--ui-scale', value), scale)
+  }
+  await inspector.getByRole('button', { name: '설정 닫기' }).click()
+  await inspector.waitFor({ state: 'detached' })
+}
+
 // The long Keeper sends one signal and receives another. A short name
 // should stay on one line while the other end wraps on the narrow rack.
 export async function checkRackNames({ page, origin, size, capture, choose }) {
@@ -263,7 +341,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await choose('glass')
   await page.getByTestId('patchbay-patch-select').selectOption(office.id)
   await mode.and(page.locator('[data-mode="view"]')).waitFor()
-  await mode.click()
+  await checkOfficeSettings(page, size, capture)
   const connected = page.getByTestId('pb-connected')
   await connected.getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
   await checkBanksFit(connected)

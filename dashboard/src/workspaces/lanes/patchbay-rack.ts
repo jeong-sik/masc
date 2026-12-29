@@ -1308,6 +1308,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${CableStrip}
           cable=${selectedCable}
           settingsRef=${cableSettingsRef}
+          inspector=${!inspecting || !draft || !save ? undefined
+            : rights.readOnly || viewOnly ? { kind: 'locked', reason: rights.blockedReason }
+            : viewing ? { kind: 'view', edit: () => {
+                cableInspectorRef.current?.focus({ preventScroll: true })
+                switchMode('edit')
+              } }
+            : { kind: 'edit', save, enabled: draft.enabled }}
           locked=${rights.shapeLocked}
           walks=${draft?.walks ?? []}
           judges=${draft?.judges ?? []}
@@ -1632,6 +1639,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
             `}
             ${inspecting ? flowBar() : (!guiding || armedOutJack === null) && secondBar()}
+            ${inspecting && html`
+              <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
+                data-pb-cable-settings-opener="true"
+                onClick=${() => cableInspectorRef.current?.focus()}>선택한 연결 보기</button>
+            `}
             ${stored && routes.length > 0 && html`
               <${RunGuide} cable=${guideCable} enabled=${stored.enabled}
                 groups=${groupNameById} utilities=${utilById}
@@ -1716,11 +1728,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     id: cable.id, label: describeCableFlow(cable, groupNameById, utilById), stop,
                   }]
                 })} />
-            `}
-            ${inspecting && html`
-              <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
-                data-pb-cable-settings-opener="true"
-                onClick=${() => cableInspectorRef.current?.focus()}>선택한 연결 보기</button>
             `}
           </div>
           ${inspecting && html`

@@ -139,6 +139,59 @@ describe('보기 and 편집', () => {
     expect((onRack('pb-wake-NOW') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('edits the selected wire in place, previews locally and retries a refused whole-patch save', async () => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    const saved: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(saved)
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(err({
+      kind: 'server', status: 503, code: null, message: 'storage unavailable', retryable: true,
+    }))
+    await mountRack(snapshot, { transport })
+    await press('pb-flow-chip-1')
+    const panel = within(container).getByRole('complementary', { name: '선택한 연결' })
+    const settings = within(panel)
+    const edit = settings.getByRole('button', { name: '이 연결 편집' })
+    expect(settings.queryByTestId('pb-cable-save-patch')).toBeNull()
+    await act(async () => { edit.focus(); fireEvent.click(edit) })
+    expect(document.activeElement).toBe(panel)
+    expect(mode()).toBe('edit')
+    const save = settings.getByRole('button', { name: '패치 저장' })
+    expect(save).toHaveProperty('disabled', true)
+    await press('pb-wake-CARRY')
+    await press('pb-cable-pulse')
+    expect(settings.getByRole('status').dataset.result).toBe('open')
+    await press('pb-flow-chip-2')
+    expect(settings.queryByRole('status')).toBeNull()
+    await press('pb-wake-AT_TICK')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(save).toHaveProperty('disabled', false)
+    await act(async () => { fireEvent.click(save) })
+    await waitFor(() => expect(onRack('patchbay-error')).not.toBeNull())
+    expect(settings.getByTestId('pb-wake-AT_TICK').getAttribute('aria-pressed')).toBe('true')
+    expect(save).toHaveProperty('disabled', false)
+    await act(async () => { fireEvent.click(save) })
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(transport.savePatch).toHaveBeenLastCalledWith(patch.id, saved[0]!.toml, false, patch.revision)
+    expect(parseToml(saved[0]!.toml).cables).toMatchObject([
+      { id: 'c1', wake: 'carry' }, { id: 'c2', wake: 'at_tick' }, { id: 'c3', wake: 'now' },
+    ])
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+  })
+
+  it('leaves preview available without offering edits to a read-only visitor', async () => {
+    const transport = makeMockTransport([])
+    await mountRack(handoffSnapshot(), { canWrite: false, isAdmin: false, transport })
+    await press('pb-flow-chip-1')
+    const settings = within(onRack('patchbay-cable-strip')!)
+    expect(settings.queryByRole('button', { name: '이 연결 편집' })).toBeNull()
+    expect(settings.queryByTestId('pb-cable-save-patch')).toBeNull()
+    expect(settings.getByTestId('pb-wake-NOW')).toHaveProperty('disabled', true)
+    await press('pb-cable-pulse')
+    expect(settings.getByRole('status').dataset.result).toBe('open')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
   it('closes the card of a Keeper in no group when its module is hidden, so showing it again leaves the card shut', async () => {
     await mountRack(handoffSnapshot())
     const chip = () => onRack('pb-direct-keeper-wkbl-front')

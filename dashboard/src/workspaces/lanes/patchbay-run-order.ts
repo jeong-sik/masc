@@ -53,7 +53,7 @@ export function RunGuide({ cable, enabled, names, groups, utilities, onTrace, on
   return html`
     <section className="pb-run" aria-label="Keeper 실행 순서">
       <header>
-        <strong>실행 순서</strong>
+        <strong>신호가 들어온 뒤의 실행 순서</strong>
         <span>${enabled ? '저장된 설정' : '꺼진 패치'} · 도구마다 5~7단계를 반복하거나 건너뛰며, 판정은 턴이 끝난 뒤에 올 수 있습니다.</span>
         <div>
           ${onPolicy && html`<button type="button" className="pb-btn" ref=${policyRef} onClick=${onPolicy}>6단계 공용 승인 경로</button>`}

@@ -25,7 +25,9 @@ import { openMail, type Mail } from './design-mail'
 import { openShelf, type Shelf } from './design-pictures'
 import { openPins, type Pins } from './design-pins'
 import { openStore, type DesignStore } from './design-store'
-import { DesignStory } from './design-story'
+import { DesignStory as now } from './design-story'
+import { DesignStory as former } from './before-story'
+const DesignStory=(window as any).__mode==='baseline'?former:now
 import { designStudioAt, isTakenAway } from './design-studio'
 import { DesignAsked, DesignWaiting } from './design-waiting'
 

@@ -282,7 +282,8 @@ let post_fields call =
        | _ -> [])
   | Tool_call, "keeper_surface_post", Some (Tool_result.Failed { tool_name = "keeper_surface_post"; effect_disposition; _ }) ->
       ["post_failure_effect", `String (Tool_result.failure_effect_disposition_to_string effect_disposition)]
-  | (Tool_call | Lifecycle_event), _, _ -> []
+  | (Tool_call | Lifecycle_event), _, (None | Some (Tool_result.Completed _
+      | Tool_result.Failed _ | Tool_result.Deferred _)) -> []
 ;;
 
 let board_action_evidence call =

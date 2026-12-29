@@ -38,7 +38,8 @@ val handle_calls_get :
 (** Answer [GET /api/v1/keepers/<name>/tool-calls]: the exact lookup of
     [keeper_tool_call_lookup_response] when the query names [execution_id] or
     [execution_ids],
-    otherwise the most recent calls ([limit], default 50, from 1 to 200) with the
+    a reduced receipt-only projection when [projection=patchbay] and a single
+    [turn_ref] are given together, otherwise the most recent calls ([limit], default 50, from 1 to 200) with the
     freshness of their source. With [from] and [until] (Unix seconds) it answers
     the calls in [[from, until)] instead, newest [limit] kept, and a [window]
     object saying whether rows were left out. A [turn_ref] alone selects one

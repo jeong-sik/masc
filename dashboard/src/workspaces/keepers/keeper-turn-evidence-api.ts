@@ -101,8 +101,10 @@ function postObservation(item: Record<string, unknown>): PostObservation | undef
 export function fetchKeeperToolCallsApi(
   keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
   period?: TimelinePeriod,
+  projection?: 'patchbay',
 ): Promise<Result<KeeperToolCallsData, ApiError>> {
   const query = new URLSearchParams({ limit: String(limit), ...callWindowParams(keeper, period) })
+  if (projection) query.set('projection', projection)
   return apiGet<KeeperToolCallsData>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?${query}`,
     {

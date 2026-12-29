@@ -83,6 +83,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await page.route(url => url.origin === origin && url.pathname === `/api/v1/keepers/${keeper}/tool-calls`, route => {
     const ref = new URL(route.request().url()).searchParams.get('turn_ref')
     if (!ref) return route.fallback()
+    assert.equal(new URL(route.request().url()).searchParams.get('projection'), 'patchbay')
     callReads.push(ref)
     const later = ref === follow.turnRef
     return route.fulfill({ json: {

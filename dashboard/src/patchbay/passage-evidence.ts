@@ -25,7 +25,7 @@ async function readTurnCalls(keeper: string, turn: PassageAttempt, signal: Abort
   if (signal.aborted) return null
   const response = await fetchKeeperToolCallsApi(keeper, undefined, signal, 'workspace', {
     kind: 'turn', keeper, turnRef: turn.ref, from: turn.start, until: turn.until,
-  })
+  }, 'patchbay')
   if (!response.ok) return null
   const { entries, health, retained, window } = response.value
   if (!window || retained || entries.some(row => row.record_kind !== 'tool_call')) return null

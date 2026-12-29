@@ -1,0 +1,6 @@
+(test
+ (name test_lane_addon_forms)
+ (libraries
+  alcotest eio eio.unix eio_main masc masc.addon_worker masc.camera_worker
+  masc.trpg_table_worker masc_tui_core masc_tui_protocol masc_tui_store
+  mcp_protocol mcp_protocol.eio yojson))

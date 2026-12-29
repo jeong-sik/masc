@@ -73,7 +73,7 @@ export function shell(host) {
       </div>
       <div data-gp="divider"></div>
       <aside data-gp="inspector">
-        <nav data-gp="tabs" aria-label="기보 도구"></nav>
+        <nav data-gp="tabs" aria-label="기보 도구"><button type="button" data-gp="moreTabs" aria-expanded="false">더 보기</button></nav>
         <section data-gp="tools"></section>
         <section data-gp="compose" aria-label="마디별 작곡 도우미" hidden></section>
         <section data-gp="instrument" aria-label="기보 악기 입력" hidden></section>

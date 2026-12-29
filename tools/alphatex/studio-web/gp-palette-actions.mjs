@@ -236,7 +236,7 @@ export function paletteActions(current, pos, { engine, select, apply: write, ope
   add('repeatEnd', '도돌이표 끝 · 총 ' + (measure.times || 2) + '회',
     () => apply(setMeasure(pos, { times: measure.times ? 0 : 2 })), !!measure.times)
   add('doubleBar', '겹세로줄', () => apply(setMeasure(pos, { double: !measure.double })), measure.double)
-  panel('range', '마디 구간')
+  panel('range', '마디 복사')
 
   rangeGroup('기보')
   const notes = rows.filter(row => row.beat.notes.length || row.beat.slashed)

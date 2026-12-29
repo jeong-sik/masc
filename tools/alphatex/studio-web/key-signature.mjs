@@ -37,7 +37,7 @@ export function signsFor(fifths, before = 0) {
 }
 
 const written = tonic => tonic.replace('b', '♭').replace('#', '♯')
-const count = fifths => fifths ? ' · ' + (fifths < 0 ? '♭' : '♯') + Math.abs(fifths) : ''
+export const signCount = fifths => fifths ? ' · ' + (fifths < 0 ? '♭' : '♯') + Math.abs(fifths) : ''
 export function keyLabel({ tonic, scale }) {
   const mode = scale === 'major' ? '장조' : scale === 'minor' ? '단조' : ' ' + scaleLabel(scale)
   return written(tonic) + mode
@@ -45,5 +45,5 @@ export function keyLabel({ tonic, scale }) {
 // Every major and minor key, those with few sharps or flats first.
 export const signedKeys = ['major', 'minor'].map((scale, minor) => fewestFirst.map(fifths => {
   const key = { tonic: keyNames[minor][fifths + most], scale }
-  return { ...key, fifths, label: keyLabel(key) + count(fifths) }
+  return { ...key, fifths, label: keyLabel(key) + signCount(fifths) }
 }))

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { importMidiSource, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
+import { openTab } from './theme-music-tabs.mjs'
 
 const heard = midi => midiSourcePattern(midi).notes
   .map(({ start, duration, velocity, pitch, channel, port }) => [start, duration, velocity, pitch, channel, port])
@@ -74,7 +75,6 @@ export async function checkPerformance(page, base, dialog, pick, action, field, 
     const source = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
     return [...openGpArchive(source, { engine, zip }).performance().bytes]
   }, { base, encoded: gp.toString('base64') })))
-  const tab = name => dialog.locator('[data-panel="' + name + '"]')
   const get = async format => {
     await pick('format').selectOption(format)
     return download(page, pick('download'), format)
@@ -107,10 +107,10 @@ export async function checkPerformance(page, base, dialog, pick, action, field, 
   assert.deepEqual(heard(await reopen(gp)), midi)
   for (let i = 0; i < 2; i++) await pick('undo').click()
   assert.deepEqual(heard(importMidiSource(await get('mid'))), plain)
-  await tab('track').click()
+  await openTab(dialog, 'track')
   await field('newTrackKind').selectOption('drums')
   await action('addTrack').click()
-  await tab('notes').click()
+  await openTab(dialog, 'notes')
   await action('addBeat').click()
   // GP articulation numbers and output keys can differ. Adding a hit can
   // also rebuild the kit and reorder its option values.
@@ -121,7 +121,7 @@ export async function checkPerformance(page, base, dialog, pick, action, field, 
     await field('drum').selectOption(id)
     await action('addNote').click()
   }
-  await tab('drums').click()
+  await openTab(dialog, 'drums')
   await field('drumPan-36').fill('-24')
   await field('drumPan-38').fill('24')
   await action('drumMix').click()

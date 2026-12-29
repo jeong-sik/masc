@@ -8,7 +8,8 @@ import { scoreBacking } from './gp-backing.mjs'
 import { exportAsciiTab } from './ascii-tab.mjs'
 import { beatCount, selectedBars, writtenTools } from './gp-selection.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
-import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
+import { gpInspector } from './gp-inspector.mjs'
+import { toolTabs } from './gp-tabs.mjs'
 import { showDiagrams } from './gp-scale-panel.mjs'
 import { pendingLyrics } from './gp-lyrics-panel.mjs'
 import { pendingTuning } from './gp-tuning-panel.mjs'
@@ -94,7 +95,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   // A revision id belongs to the edit that produced it, including after
   // undo/redo. Only sound changes keep the running clock and selection.
   const liveEdits = new Set()
-  const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
+  const tabs = toolTabs(ui.tabs, ui.moreTabs, openTab)
+  const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect, openPanel })
   const passage = passageTools({ archive, clipboard, position: () => pos, select, apply, refresh: inspect, report, fail, mode,
     engine, zip, commit })
   const entry = writtenEntry({
@@ -118,7 +120,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     playbackView: surface.playbackView,
   })
   const palette = commandPalette(host, {
-    commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection, passage }),
+    commands: () => writtenCommands({ current: archive.current, pos, ui, tabs, select, apply, selection, passage }),
     focus: focusPaper, commit: entry.commit, fail, keysChanged: tabKeys, visibility: updateInstrument,
   })
   const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })
@@ -128,7 +130,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     pause: () => stop(), status: (message, prior) => report(message, false, prior), failed: fail,
   })
   function openPanel(key) {
-    const tab = [...ui.tabs.children].find(node => node.dataset.panel === key)
+    const tab = tabs.get(key)
     if (!tab) throw new Error('기보 도구를 찾을 수 없습니다.')
     tab.click()
   }
@@ -228,7 +230,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function inspect(gridArea) {
     stringPlayer.stop()
-    for (const node of ui.tabs.children) {
+    for (const node of tabs.values()) {
       const pressed = String(node.dataset.panel === page)
       if (node.getAttribute('aria-pressed') !== pressed) node.setAttribute('aria-pressed', pressed)
     }
@@ -534,36 +536,29 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     dispose()
   }
   function tabKeys(keys) {
-    for (const tab of ui.tabs.children) {
-      const key = keys.get('panel.' + tab.dataset.panel)
+    for (const [name, tab] of tabs) {
+      const key = keys.get('panel.' + name)
       if (key) tab.setAttribute('aria-keyshortcuts', shortcutKeys(key))
       else tab.removeAttribute('aria-keyshortcuts')
       tab.title = key ? tab.textContent + ' · ' + shortcutLabel(key) : tab.textContent
     }
   }
-  for (const [key, title] of Object.entries({ compose: '작곡', instrument: '악기 입력', mix: '믹서', practice: '연습',
-    backing: '반주', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
-    const button = document.createElement('button')
-    button.dataset.panel = key
-    button.textContent = title
-    button.onclick = () => {
-      if (pending || key === 'instrument' && !entry.commit()) return
-      const opening = ui.inspector.hidden
-      page = key
-      screen.exitFocus()
-      panels.revealInspector()
-      // Opening the inspector already calls inspect via workspacePanels.
-      if (!opening) inspect()
-      const panel = lower[key] ?? ui.tools
-      panel.scrollTop = 0
-      if (key === 'performance') {
-        const duration = ui.tools.querySelector('[data-gp-field=performanceDuration]:enabled')
-        const target = duration ?? ui.tools.querySelector('[data-gp-field=performanceScope]')
-        target?.focus({ preventScroll: true })
-        duration?.select()
-      }
+  function openTab(key) {
+    if (pending || key === 'instrument' && !entry.commit()) return
+    const opening = ui.inspector.hidden
+    page = key
+    screen.exitFocus()
+    panels.revealInspector()
+    // Opening the inspector already calls inspect via workspacePanels.
+    if (!opening) inspect()
+    const panel = lower[key] ?? ui.tools
+    panel.scrollTop = 0
+    if (key === 'performance') {
+      const duration = ui.tools.querySelector('[data-gp-field=performanceDuration]:enabled')
+      const target = duration ?? ui.tools.querySelector('[data-gp-field=performanceScope]')
+      target?.focus({ preventScroll: true })
+      duration?.select()
     }
-    ui.tabs.append(button)
   }
   tabKeys(palette.keys)
   for (const [i, key] of ['track', 'staff', 'bar', 'voice', 'beat', 'note'].entries()) {

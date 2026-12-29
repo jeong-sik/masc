@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
+import { openTab } from './theme-music-tabs.mjs'
 
 const header = 44, rate = 44100, stride = 4
 const at = time => header + Math.round(rate * time) * stride
@@ -24,7 +25,7 @@ export async function checkGpBacking(page, app, gp, wave, directory, template) {
     assert.equal(await file.failure(), null)
     return readFile(await file.path())
   }
-  await panel.locator('[data-panel=backing]').click()
+  await openTab(panel, 'backing')
   const audio = markerWave(template)
   await field('file').setInputFiles({ name: 'mark.wav', mimeType: 'audio/wav', buffer: audio })
   await field('sound').waitFor()

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { unzipSync } from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
+import { openTab } from './theme-music-tabs.mjs'
 
 async function download(page, button, extension) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
@@ -77,7 +78,7 @@ export async function checkMeasureRepeats(page, app, el, gp, directory) {
     .map(n => [n.start, n.duration, n.pitch, n.velocity])
   const originalNotes = await played()
   assert.equal(originalNotes.length, 8)
-  await editor.locator('[data-panel=measures]').click()
+  await openTab(editor, 'measures')
   await go(5)
   await change('Clear')
   await go(2)

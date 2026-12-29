@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer, model } from '@coderline/alphatab'
+import { openTab } from './theme-music-tabs.mjs'
 
 const flat = String.fromCodePoint(model.MusicFontSymbol.AccidentalFlat)
 async function flats(container) {
@@ -10,7 +11,6 @@ async function flats(container) {
 }
 
 export async function checkConcert(page, studio, dialog, pick, action, control, download, directory, size) {
-  const tab = key => dialog.locator('[data-panel="' + key + '"]')
   const read = async () => new Uint8Array(await download(page, pick('download'), 'gp'))
   const paper = pick('paper')
   const toggle = dialog.locator('[data-view="concert"]')
@@ -20,10 +20,10 @@ export async function checkConcert(page, studio, dialog, pick, action, control, 
   await pick('profile').selectOption('score')
   await pick('beat').selectOption({ value: '1' })
   const initial = await read()
-  await tab('measures').click()
-  await control('key').fill('-2')
+  await openTab(dialog, 'measures')
+  await control('key').selectOption('-2')
   await action('meter').click()
-  await tab('track').click()
+  await openTab(dialog, 'track')
   await control('trackPitch').selectOption({ value: '10' })
   await control('trackOctave').selectOption({ value: '3' })
   await action('setTrack').click()
@@ -32,7 +32,7 @@ export async function checkConcert(page, studio, dialog, pick, action, control, 
   const bar = staff.bars[0], note = bar.voices[0].beats[1].notes[0]
   assert.deepEqual([staff.displayTranspositionPitch, bar.keySignature, note.realValue,
     note.displayValueWithoutBend, note.fret], [-2, 0, 64, 66, 0])
-  await tab('view').click()
+  await openTab(dialog, 'view')
   assert.equal(await flats(paper), 0)
   assert.equal(await pick('beat').inputValue(), '1')
   await toggle.check()
@@ -75,11 +75,11 @@ export async function checkConcert(page, studio, dialog, pick, action, control, 
   assert.deepEqual(await read(), initial)
   // A B instrument writes a concert E as F. Check the actual key glyphs
   // in both views as well as the pitches after downloading the GP copy.
-  await tab('track').click()
+  await openTab(dialog, 'track')
   await control('trackPitch').selectOption({ value: '11' })
   await control('trackOctave').selectOption({ value: '3' })
   await action('setTrack').click()
-  await tab('view').click()
+  await openTab(dialog, 'view')
   await pick('profile').selectOption('score')
   await dialog.locator('[data-view=flow]').selectOption('row')
   assert.equal(await flats(paper), 5)

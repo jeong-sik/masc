@@ -1455,6 +1455,8 @@ absolute turn together — rather than joining nearby timestamps.
   can start cold and finish with a high cache read share after tools run.
   Codex supplies a measured request alongside a running count. Its first
   measured frame must agree with the starting input and read counters.
+  If the first frame repeats both counters from the previous turn, only
+  the first distinct measured increase can qualify. A gap remains unknown.
   Claude Code supplies root assistant inputs separately from its result.
   An ACP client's held context describes occupancy only. Earlier records may
   lack the first measurement or request sum. No client reports per-block hits.

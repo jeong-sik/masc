@@ -957,12 +957,16 @@ let test_production_keeper_records_newest_codex_request_context () =
               (match result.Keeper_agent_run.runtime_observation with
                | Some { Runtime_observation.request_context = Some context; opening_request; _ } ->
                  (match opening_request with
-                  | Some (Runtime_observation.Counter_request {request; at_input; at_read}) ->
+                  | Some (Runtime_observation.Counter_request
+                      {first = {request; at_input; at_read}; next_distinct}) ->
                     check int "opening request retained after a second response" 1200 request.input_tokens;
                     check (option int) "opening read" (Some 1000)
                       (Option.bind request.cache (fun cache -> cache.cache_read_input_tokens));
                     check (pair int int) "the opening carries its own simultaneous counter"
-                      (9000, 8000) (at_input, at_read)
+                      (9000, 8000) (at_input, at_read);
+                    let next = Option.get next_distinct in
+                    check (triple int int int) "second measurement stays paired with its own total"
+                      (2000, 11000, 9500) (next.request.input_tokens, next.at_input, next.at_read)
                   | Some (Client_request _) | None -> fail "missing initial thread report");
                  check int "second request input, not the first or the thread total"
                    2000 context.input_tokens;

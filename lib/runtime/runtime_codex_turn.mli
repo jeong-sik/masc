@@ -44,10 +44,12 @@ type frame_usage =
       }
   | Context_window_filled of { context_window : int }
 
-type opening = { request : token_usage; cumulative : token_usage }
-(** The first measured request and its simultaneous counter, never a
-    compaction estimate. A replay or gap can be identified only once the
-    Keeper resolves this conversation against its own starting count. *)
+type request_frame = { request : token_usage; cumulative : token_usage }
+type opening = { first : request_frame; next_distinct : request_frame option }
+(** The first positive-input request and the next measured frame whose
+    input or read counter differs. Only the Keeper knows whether the first
+    counter is the starting cursor echoed back. A further increase cannot
+    be the opening request under either interpretation. *)
 
 (* A turn's frames, folded. [Thread_count] holds the newest [last] and the
    thread's running count, from which the turn's spend is resolved against

@@ -19,13 +19,15 @@ type request_context = {
   provenance : input_provenance;
 }
 
+type counter_request =
+  { request : request_context
+  ; at_input : int
+  ; at_read : int
+  }
+
 type opening_request =
   | Client_request of request_context
-  | Counter_request of
-      { request : request_context
-      ; at_input : int
-      ; at_read : int
-      }
+  | Counter_request of { first : counter_request; next_distinct : counter_request option }
 
 type codex_start =
   | Ephemeral_thread

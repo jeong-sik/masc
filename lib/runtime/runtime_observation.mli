@@ -41,17 +41,20 @@ type request_context = {
     its [last] breakdown) carries the request here, and the spend in the
     response usage under [usage_scope]. *)
 
+type counter_request =
+  { request : request_context
+  ; at_input : int
+  ; at_read : int
+  }
+(** A directly measured request with both counts from its own frame. *)
+
 type opening_request =
   | Client_request of request_context
       (** The first root assistant response that reported its input. *)
-  | Counter_request of
-      { request : request_context
-      ; at_input : int
-      ; at_read : int
-      }
-      (** A directly measured request and the two cumulative counts on
-          that same frame. The Keeper checks these against the conversation
-          cursor before calling it the opening request. *)
+  | Counter_request of { first : counter_request; next_distinct : counter_request option }
+      (** [next_distinct] is eligible only if [first] exactly repeats the
+          resolved input and read cursor. Either candidate must account for
+          the entire increase since that cursor. *)
 
 (** Why the Codex host selected a new thread. This describes its decision
     before dispatch, independently of any cache usage the provider reports.

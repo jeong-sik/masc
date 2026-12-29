@@ -1181,12 +1181,14 @@ let answer_of_turn (turn : Runtime_codex_turn.turn_result) : Finish.answer =
   let usage, cache, request_context, opening_request =
     match turn.usage with
     | Some (Runtime_codex_turn.Thread_count { last; thread_total; opening }) ->
-      let measured (first : Runtime_codex_turn.opening) =
+      let frame (value : Runtime_codex_turn.request_frame) : Runtime_observation.counter_request =
+        { request = request_context_of_last_usage (Runtime_codex_turn.Request_usage value.request)
+        ; at_input = value.cumulative.input_tokens
+        ; at_read = value.cumulative.cached_input_tokens }
+      in
+      let measured (opening : Runtime_codex_turn.opening) =
         Runtime_observation.Counter_request
-          { request = request_context_of_last_usage (Runtime_codex_turn.Request_usage first.request)
-          ; at_input = first.cumulative.input_tokens
-          ; at_read = first.cumulative.cached_input_tokens
-          }
+          { first = frame opening.first; next_distinct = Option.map frame opening.next_distinct }
       in
       ( Some (api_usage_of_token_usage thread_total)
       , Some (reported_cache_usage_of_token_usage thread_total)

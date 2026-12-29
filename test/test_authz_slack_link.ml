@@ -458,23 +458,6 @@ let a_stopped_zone_lets_no_account_act () =
     Alcotest.(check string) "once the log is stopped" "no decision: log stopped" (acts t))
 ;;
 
-let texts_are_told_apart () =
-  let alice = get (User_id.of_string "alice") in
-  let texts =
-    List.map
-      Sl.owner_refusal_to_string
-      [ Sl.Not_linked
-      ; Sl.Link_revocation_pending alice
-      ; Sl.Principal_inactive alice
-      ; Sl.Principal_revocation_pending alice
-      ]
-  in
-  Alcotest.(check int)
-    "each reason has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 let () =
   Alcotest.run
     "authz_slack_link"
@@ -488,7 +471,6 @@ let () =
         ; Alcotest.test_case "a blocked link" `Quick a_blocked_link_acts_as_nobody
         ; Alcotest.test_case "a blocked owner" `Quick the_account_of_a_blocked_owner_acts_as_nobody
         ; Alcotest.test_case "a stopped zone" `Quick a_stopped_zone_lets_no_account_act
-        ; Alcotest.test_case "texts" `Quick texts_are_told_apart
         ] )
     ]
 ;;

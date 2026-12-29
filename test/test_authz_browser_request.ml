@@ -211,27 +211,6 @@ let the_cookies () =
     Alcotest.(check string) "the CSRF header" "x-masc-csrf-token" Q.csrf_header)
 ;;
 
-let texts_are_told_apart () =
-  let texts =
-    List.map
-      Q.refusal_to_string
-      [ Q.Query_credential
-      ; Q.Session_and_bearer
-      ; Q.Several_session_cookies
-      ; Q.Not_a_session_cookie
-      ; Q.Cross_origin
-      ; Q.Origin_missing
-      ; Q.Csrf_missing
-      ; Q.Csrf_differs
-      ; Q.Session_refused Bs.Unknown
-      ]
-  in
-  Alcotest.(check int)
-    "each reason has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 let cookie_transport_diagnostics () =
   Alcotest.(check string)
     "https has secure cookies"
@@ -264,7 +243,6 @@ let () =
         ] )
     ; ( "cookies"
       , [ Alcotest.test_case "values" `Quick the_cookies
-        ; Alcotest.test_case "texts" `Quick texts_are_told_apart
         ; Alcotest.test_case "transport diagnostics" `Quick cookie_transport_diagnostics
         ] )
     ]

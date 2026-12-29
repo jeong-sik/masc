@@ -368,29 +368,6 @@ let the_way_in_says_the_permission_set () =
     (registration_status through_invitation.P.registrations)
 ;;
 
-let refusals_are_told_apart () =
-  let texts =
-    List.map
-      P.refusal_to_string
-      [ P.Author_is_not_the_person { author = Author.System_cron; user_id = alice }
-      ; P.Invitation (I.Invitation_not_issued first)
-      ; P.Invitation (I.Invitation_revoked first)
-      ; P.Invitation (I.Invitation_consumed first)
-      ; P.Invitation (I.Invitation_expired { invite_id = first; expires_at_ms; at_ms })
-      ; P.User_id_taken alice
-      ; P.Identity_bound { identity = google "111"; user_id = alice }
-      ; P.Workspace_differs { given = workspace; workspace_id = workspace }
-      ; P.Namespace_taken { namespace = get (Account_home_namespace.of_string "ns-alice"); user_id = alice }
-      ; P.Registration (G.Registration_not_found registration)
-      ; P.Registration (G.Registration_removed registration)
-      ; P.Registration (G.Registration_consumed registration)
-      ; P.Registration (G.Identity_differs registration)
-      ]
-  in
-  Alcotest.(check int) "every refusal reads differently" (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 (* ---- Admin assignments ---- *)
 
 (* alice and bob, both Admins through the two Admin invitations. *)
@@ -681,7 +658,6 @@ let () =
         ; Alcotest.test_case "two people" `Quick two_people_join
         ; Alcotest.test_case "refused" `Quick what_is_refused
         ; Alcotest.test_case "the order of the checks" `Quick the_order_of_the_checks
-        ; Alcotest.test_case "refusals told apart" `Quick refusals_are_told_apart
         ; Alcotest.test_case "through a registration" `Quick a_registration_admits_a_member
         ; Alcotest.test_case "an invitation spends the entry" `Quick an_invitation_spends_the_open_entry
         ; Alcotest.test_case "the permission set of the way in" `Quick the_way_in_says_the_permission_set

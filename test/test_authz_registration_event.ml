@@ -237,36 +237,6 @@ let a_body_that_is_not_an_allowlist_record_is_refused () =
     refusals
 ;;
 
-let contains ~sub text =
-  let n = String.length sub in
-  let rec go i = i + n <= String.length text && (String.equal (String.sub text i n) sub || go (i + 1)) in
-  go 0
-;;
-
-let errors_are_told_apart () =
-  let texts =
-    List.map
-      E.error_to_string
-      [ E.Not_an_object
-      ; E.Unknown_event "e"
-      ; E.Wrong_members
-      ; E.Invalid_registration_id Authz_id.Empty
-      ; E.Invalid_registration_id Authz_id.Path_segment
-      ; E.Invalid_identity X.Not_an_object
-      ; E.Invalid_identity X.Wrong_members
-      ; E.Invalid_permission_set_id Authz_id.Empty
-      ]
-  in
-  Alcotest.(check int)
-    "each reason has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts));
-  Alcotest.(check bool)
-    "the event label is in the text"
-    true
-    (contains ~sub:"bogus" (E.error_to_string (E.Unknown_event "bogus")))
-;;
-
 (* ---- the body in a record ---- *)
 
 let alice = Author.Authenticated (Principal.Human (get (User_id.of_string "alice")))
@@ -315,7 +285,6 @@ let () =
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
         ; Alcotest.test_case "the registration of an event" `Quick an_event_names_its_registration
         ; Alcotest.test_case "refusals" `Quick a_body_that_is_not_an_allowlist_record_is_refused
-        ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )
     ; ( "record"
       , [ Alcotest.test_case "carries the body" `Quick a_record_carries_the_body

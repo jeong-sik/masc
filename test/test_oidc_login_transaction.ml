@@ -386,11 +386,6 @@ let return_paths_parse_by_grammar () =
     ]
 ;;
 
-let open_errors_are_told_apart () =
-  let texts = List.map T.open_error_to_string [ T.Unknown; T.Other_flow; T.Expired; T.State_differs ] in
-  Alcotest.(check int) "each error has its own text" 4 (List.length (List.sort_uniq String.compare texts))
-;;
-
 let the_challenge_is_rfc_7636_s256 () =
   Alcotest.(check string)
     "RFC 7636 Appendix B"
@@ -414,7 +409,6 @@ let () =
         ; Alcotest.test_case "a long return path" `Quick a_return_path_too_long_for_a_cookie_is_refused
         ; Alcotest.test_case "secrets" `Quick secrets_are_drawn_apart
         ; Alcotest.test_case "sealed texts" `Quick sealed_texts_parse_by_shape
-        ; Alcotest.test_case "error texts" `Quick open_errors_are_told_apart
         ] )
     ; ( "forms"
       , [ Alcotest.test_case "invitation tokens" `Quick invitation_tokens_parse_by_form

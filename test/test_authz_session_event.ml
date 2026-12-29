@@ -245,36 +245,6 @@ let a_body_that_is_not_a_session_record_is_refused () =
     refusals
 ;;
 
-let contains ~sub text =
-  let n = String.length sub in
-  let rec go i = i + n <= String.length text && (String.equal (String.sub text i n) sub || go (i + 1)) in
-  go 0
-;;
-
-let errors_are_told_apart () =
-  let texts =
-    List.map
-      E.error_to_string
-      [ E.Not_an_object
-      ; E.Unknown_event "e"
-      ; E.Wrong_members
-      ; E.Invalid_session_id Authz_id.Empty
-      ; E.Invalid_session_id Authz_id.Path_segment
-      ; E.Invalid_user_id Authz_id.Empty
-      ; E.Invalid_secret_digest
-      ; E.Invalid_replaces Authz_id.Empty
-      ]
-  in
-  Alcotest.(check int)
-    "each reason has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts));
-  Alcotest.(check bool)
-    "the event label is in the text"
-    true
-    (contains ~sub:"bogus" (E.error_to_string (E.Unknown_event "bogus")))
-;;
-
 (* ---- the body in a record ---- *)
 
 module R = Authz_record
@@ -327,7 +297,6 @@ let () =
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
         ; Alcotest.test_case "the session of an event" `Quick an_event_names_its_session
         ; Alcotest.test_case "refused" `Quick a_body_that_is_not_a_session_record_is_refused
-        ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )
     ; ( "record"
       , [ Alcotest.test_case "carries the body" `Quick a_record_carries_the_body

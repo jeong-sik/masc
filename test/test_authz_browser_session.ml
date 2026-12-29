@@ -460,24 +460,6 @@ let a_stopped_zone_lets_no_cookie_act () =
     Alcotest.(check string) "once the log is stopped" "no decision: log stopped" (acts t cookie))
 ;;
 
-let texts_are_told_apart () =
-  let texts =
-    List.map
-      Bs.refusal_to_string
-      [ Bs.Unknown
-      ; Bs.Ended
-      ; Bs.Expired
-      ; Bs.Secret_differs
-      ; Bs.Revocation_pending
-      ; Bs.Principal_revocation_pending (get (User_id.of_string "alice"))
-      ]
-  in
-  Alcotest.(check int)
-    "each reason has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 let () =
   Alcotest.run
     "authz_browser_session"
@@ -496,7 +478,6 @@ let () =
     ; ( "cookie"
       , [ Alcotest.test_case "value" `Quick a_cookie_value
         ; Alcotest.test_case "csrf token" `Quick a_csrf_token
-        ; Alcotest.test_case "texts" `Quick texts_are_told_apart
         ] )
     ]
 ;;

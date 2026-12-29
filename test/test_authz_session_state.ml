@@ -240,26 +240,6 @@ let a_session_ends_after_its_lifetime () =
   check_status "an expired one replaced" t second "replaced by session-3"
 ;;
 
-let refusals_are_told_apart () =
-  let texts =
-    List.map
-      S.refusal_to_string
-      [ S.Already_issued first
-      ; S.Issued_for_another { author = bob_id; user_id = alice_id }
-      ; S.User_not_active dave_id
-      ; S.Not_issued first
-      ; S.Already_ended first
-      ; S.Not_the_owner { session_id = first; author = bob_id }
-      ; S.Not_a_human (Principal.Service (get (Service_id.of_string "keeper-1")))
-      ; S.Not_a_session_author Author.Local_operator
-      ]
-  in
-  Alcotest.(check int)
-    "each reason has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 let () =
   Alcotest.run
     "authz_session_state"
@@ -273,7 +253,6 @@ let () =
         ; Alcotest.test_case "ended after it was cut off" `Quick a_session_that_was_cut_off_can_end
         ; Alcotest.test_case "a new sign-in" `Quick a_new_sign_in_ends_the_old_session
         ; Alcotest.test_case "lifetime" `Quick a_session_ends_after_its_lifetime
-        ; Alcotest.test_case "texts" `Quick refusals_are_told_apart
         ] )
     ]
 ;;

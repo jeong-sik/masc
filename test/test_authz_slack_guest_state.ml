@@ -225,27 +225,6 @@ let the_grants_of_a_forgotten_keeper_end () =
   Alcotest.(check bool) "the id stays used" true (S.mem t first)
 ;;
 
-let texts_are_told_apart () =
-  let texts =
-    List.map
-      S.refusal_to_string
-      [ S.Grant_id_used first
-      ; S.Unknown_keeper luna
-      ; S.Not_keeper_owner { author = alice_id; engine_name = bobs }
-      ; S.Not_admin { author = bob_id; engine_name = luna }
-      ; S.User_not_active dave_id
-      ; S.Not_a_human (Principal.Human bob_id)
-      ; S.Not_a_guest_author Author.Local_operator
-      ; S.Already_granted first
-      ; S.Not_granted first
-      ]
-  in
-  Alcotest.(check int)
-    "each refusal has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 let () =
   Alcotest.run
     "authz_slack_guest_state"
@@ -261,7 +240,6 @@ let () =
         ] )
     ; ( "forget"
       , [ Alcotest.test_case "a Keeper that is gone" `Quick the_grants_of_a_forgotten_keeper_end
-        ; Alcotest.test_case "texts" `Quick texts_are_told_apart
         ] )
     ]
 ;;

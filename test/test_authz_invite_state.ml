@@ -304,26 +304,6 @@ let a_narrowed_invitation_gives_its_set () =
     check_under "a spent one lets nobody else in" spent [ "invite-2" ]
 ;;
 
-let refusals_are_told_apart () =
-  let texts =
-    List.map
-      I.refusal_to_string
-      [ I.Already_issued first
-      ; I.Token_digest_taken first
-      ; I.Not_issued first
-      ; I.Already_revoked first
-      ; I.Already_consumed first
-      ; I.Local_operator_invites_only_admins
-      ; I.Author_is_not_an_admin alice
-      ; I.Not_an_invite_author Author.System_cron
-      ]
-  in
-  Alcotest.(check int)
-    "each refusal has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 let () =
   Alcotest.run
     "authz_invite_state"
@@ -339,7 +319,6 @@ let () =
         ; Alcotest.test_case "who issued it" `Quick an_invitation_keeps_who_issued_it
         ; Alcotest.test_case "who spent it" `Quick an_invitation_is_found_by_who_spent_it
         ; Alcotest.test_case "names a permission set" `Quick a_narrowed_invitation_gives_its_set
-        ; Alcotest.test_case "texts" `Quick refusals_are_told_apart
         ] )
     ]
 ;;

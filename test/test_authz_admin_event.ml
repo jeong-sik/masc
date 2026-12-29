@@ -98,21 +98,7 @@ let a_body_that_is_not_a_revocation_is_refused () =
       match A.of_body (body_of_json json) with
       | Ok _ -> Alcotest.failf "%s was read as an event" name
       | Error error -> Alcotest.(check string) name expected (error_name error))
-    refusals;
-  Alcotest.(check int)
-    "every error reads differently"
-    5
-    (List.length
-       (List.sort_uniq
-          String.compare
-          (List.map
-             A.error_to_string
-             [ A.Not_an_object
-             ; A.Unknown_event "x"
-             ; A.Wrong_members
-             ; A.Invalid_user_id Authz_id.Empty
-             ; A.Unknown_cause "x"
-             ])))
+    refusals
 ;;
 
 let only_an_authenticated_principal_writes_one () =

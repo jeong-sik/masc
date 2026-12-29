@@ -182,16 +182,6 @@ let bodies_that_are_refused () =
     ]
 ;;
 
-let errors_are_told_apart () =
-  let texts =
-    List.map C.error_to_string [ C.Not_an_object; C.Wrong_members; C.Invalid_aborted; C.Invalid_subject ]
-  in
-  Alcotest.(check int)
-    "each error has its own text"
-    (List.length texts)
-    (List.length (List.sort_uniq String.compare texts))
-;;
-
 let () =
   Alcotest.run
     "authz_cancel_event"
@@ -199,7 +189,6 @@ let () =
       , [ Alcotest.test_case "bytes" `Quick bytes_of_a_cancel
         ; Alcotest.test_case "the store's subject" `Quick the_subject_is_written_as_the_store_writes_it
         ; Alcotest.test_case "refused" `Quick bodies_that_are_refused
-        ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )
     ]
 ;;

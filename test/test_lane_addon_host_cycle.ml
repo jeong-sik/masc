@@ -1410,6 +1410,39 @@ let test_hint_with_a_queued_continuation ~during_recheck () =
         (if during_recheck then [id 1; id 100; id 2; id 180] else [id 1; id 2; id 180])
         (sent ()))
 
+(* A sampling worker publishes only after all requested walks. Its next
+   observation therefore tells us whether a hint survived a failed page
+   without sending another event or relying on a maintenance pulse. *)
+let test_pending_hint_survives_a_failed_tail () =
+  let id n = Printf.sprintf "page-%03d" n in
+  let listing = List.init 65 (fun i -> exact (id (i + 1))) in
+  let rechecking = ref false and hinted = ref false and refused = ref false in
+  let make_runner _ ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ (request : Exact.request) =
+    if !hinted && request.request_id = id 1 then Ok answered else Error Exact.Lane_off in
+  let page ~after requests =
+    if !rechecking && not !hinted && after = Some (id 2) then (
+      hinted := true;
+      publish_lane_change ());
+    if !hinted && not !refused && after = Some (id 64) then (
+      refused := true;
+      one_answer ~after [exact (id 64)])
+    else pages_of 1 ~after requests in
+  with_installation ~make_runner ~manifest:(paged_manifest ^ sampling_interface)
+    ~owner_setup:sampling_owner ~page ~listing
+    (fun clock config worker _state _root ->
+      await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1);
+      let before = !(worker.observations) in
+      let delivered_after_failure = ref false in
+      worker.on_deliver := (fun _ -> delivered_after_failure := !refused);
+      rechecking := true;
+      publish_lane_change ();
+      await clock (fun () -> !refused && !(worker.observations) > before);
+      check bool "the interrupted tail preceded the delivery" true !delivered_after_failure;
+      check (list string) "the earlier request completed without another hint"
+        [id 1] (List.map (text "request_id") !(worker.delivered));
+      check bool "the retry cleared the failed page"
+        true (member "issue" (host_requests config) = `Null))
+
 let test_host_cycle_bounds_endless_pages () =
   let page_calls = ref 0 in
   let endless_page ~after _requests =
@@ -3175,6 +3208,8 @@ let () =
             (test_hint_with_a_queued_continuation ~during_recheck:true)
         ; test_case "a hint while the tail is queued waits for just one window" `Quick
             (test_hint_with_a_queued_continuation ~during_recheck:false)
+        ; test_case "sampling retries the head after the promised tail fails" `Quick
+            test_pending_hint_survives_a_failed_tail
         ; test_case "an indirect sampling reader receives only the final refresh" `Quick
             (test_sampling_reader ~join:`Early)
         ; test_case "a sampling reader can join during an early read" `Quick

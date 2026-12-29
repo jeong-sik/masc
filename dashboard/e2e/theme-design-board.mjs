@@ -435,6 +435,7 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
 }
 
 export async function checkDesignBoard({ page, origin, size, capture, trial }) {
+  await page.addInitScript(old=>{globalThis.earlierCarry=old},trial?.variant==='old')
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
@@ -508,6 +509,7 @@ export async function checkDesignBoard({ page, origin, size, capture, trial }) {
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  assert.equal(await page.evaluate(()=>globalThis.appliedCarry),trial?.variant??'live')
   if(trial)return exercise({page,trial,primary,card:cards[0],press,board,readings,studio,waitForPiece,capture})
   await press('구현 링크 추가')
   const built = 'https://league.example.org/games'

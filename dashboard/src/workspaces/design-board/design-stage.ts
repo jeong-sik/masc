@@ -14,7 +14,10 @@ import { DesignPins, EarlierWords, holding, type Pinning } from './design-pinnin
 import type { Left } from './design-pins'
 import { ReferencePicture, type ReferenceImage } from './design-reference'
 import type { Stand } from './design-stand'
-import { Outlines, useTouch } from './design-touch'
+import * as Previous from './clock-old-touch'
+import * as Live from './design-touch'
+const { Outlines, useTouch } = globalThis.earlierCarry ? Previous : Live
+globalThis.appliedCarry = globalThis.earlierCarry ? 'old' : 'live'
 
 /** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
 const UNDER_THE_END = 88

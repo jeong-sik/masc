@@ -1,7 +1,7 @@
 /** The pointer on the page of a draft. The box under it stands out, a press takes hold of it, and what is drawn away from
  *  there comes along. A place is pointed at, or a move proposed, only when the pointer lets go. */
 
-import { signal, type ReadonlySignal } from '@preact/signals-react'
+import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { useEffect, useMemo, type MouseEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
@@ -30,7 +30,7 @@ type Hand =
   | { readonly kind: 'empty' }
   | { readonly kind: 'over'; readonly item: MeasuredElement }
   | { readonly kind: 'holds'; readonly item: MeasuredElement | undefined; readonly press: Press }
-  | { readonly kind: 'carries'; readonly item: MeasuredElement; readonly press: Press; readonly by: Point; readonly pull: Pull | null }
+  | { readonly kind: 'carries'; readonly item: MeasuredElement; readonly press: Press; readonly by: Signal<Point>; readonly pull: Pull | null }
   /** It put down what it carried, or gave that up. The click that ends this press is none. */
   | { readonly kind: 'done' }
 
@@ -125,16 +125,20 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
     const shift = distance(press)
     if (!shift) return
     const by = shiftOf(item, shot, shift)
-    const was = now.kind === 'carries' ? now.by : { x: 0, y: 0 }
-    if (by.x === was.x && by.y === was.y) return
-    const pull = now.kind === 'carries' ? now.pull : pullFor(page, item, shot, {
-      from: start, pointer: () => press.at, by: () => carried()?.by ?? null,
+    if (now.kind === 'carries') {
+      const was = now.by.peek()
+      if (by.x !== was.x || by.y !== was.y) now.by.value = by
+      return
+    }
+    if (by.x === 0 && by.y === 0) return
+    const pull = pullFor(page, item, shot, {
+      from: start, pointer: () => press.at, by: () => carried()?.by.peek() ?? null,
       follow() {
         const held = carried()
         if (held !== null) carry(held)
       },
     })
-    hand.value = { kind: 'carries', item, press, by, pull }
+    hand.value = { kind: 'carries', item, press, by: signal(by), pull }
   }
 
   return {
@@ -205,7 +209,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
         if (now === null) return
         const { item, press: { place }, by } = now
         hand.value = DONE
-        put({ draft, ...place, picked: item.mark }, by)
+        put({ draft, ...place, picked: item.mark }, by.peek())
       },
       // A press that has gone nowhere ends with its click.
       onLostPointerCapture(event: PointerEvent<HTMLElement>) {

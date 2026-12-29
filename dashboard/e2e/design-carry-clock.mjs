@@ -4,8 +4,8 @@ import { observeGesture } from './studio-gesture.mjs'
 
 // The fixture has a 360 x 276 drawing and a 312 x 51 title at (24,76).
 // Sample the browser clock, without reading layout or writing to the sheet.
-async function watch(primary) {
-  const data=await primary.evaluateHandle(root=>{
+async function watch(primary,scale,heading) {
+  const data=await primary.evaluateHandle((root,{scale,heading})=>{
     const inputs=[], commits=[]
     const listeners=new AbortController()
     const events={signal:listeners.signal,capture:true}
@@ -21,7 +21,10 @@ async function watch(primary) {
       if(!pair[0]&&!pair[1])return
       const instant=now()
       const n=inputs.findLastIndex(([x,y])=>x===pair[0]&&y===(pair[1]??0))
-      commits.push([pair[0],pair[1]??0,n,n<0?null:instant-inputs[n][2],instant])
+      const tag=root.querySelector('.db-drag-at')
+      const axes=tag?.textContent?.trim().split(/\s+/)
+      const mismatch=tag && !(Number(axes[1])===heading.x+pair[0]/scale && Number(axes[3])===heading.y+(pair[1]??0)/scale)
+      commits.push([pair[0],pair[1]??0,n,n<0?null:instant-inputs[n][2],instant,tag?mismatch?0:1:null])
     })
     see.observe(root,{subtree:true,attributes:true,childList:true,attributeFilter:['style']})
     window.addEventListener('pointerdown',e=>{
@@ -39,15 +42,54 @@ async function watch(primary) {
       listeners.abort();see.disconnect()
       return {elapsed:up-start,inputs,commits}
     }
-  })
+  },{scale,heading})
   return async()=>{try{return await data.evaluate(f=>f())}finally{await data.dispose()}}
 }
 
 const next=page=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
 
+async function traceDecisions(page) {
+  await page.evaluate(()=>{
+    let kind
+    const records=[]
+    const register=(name,source)=>{
+      const t=performance.now()
+      kind={name,t,source:source?.className,calls:[]}
+      records.push(kind)
+    }
+    for(const name of ['pointerup','click']){
+      window.addEventListener(name,e=>register(name,e.target),true)
+      window.addEventListener(name,e=>{if(kind){kind.duration=performance.now()-kind.t;kind=undefined}})
+    }
+    function track(object,name) {
+      const desc=Object.getOwnPropertyDescriptor(object,name)
+      if(!desc?.configurable)return
+      const property=desc.get?'get':'value'
+      const before=desc[property]
+      if(typeof before!=='function')return
+      Object.defineProperty(object,name,{...desc,[property]:function(...args){
+        const record=kind
+        if(!record)return before.apply(this,args)
+        const start=performance.now()
+        const v=before.apply(this,args)
+        const end=performance.now()
+        if(end>start+.09||name==='focus'||name==='scrollIntoView'){
+          const who=typeof this.className==='string'?this.className.slice(0,58):this.localName||''
+          record.calls.push([name,who,start-record.t,end-start])
+        }
+        return v
+      }})
+    }
+    track(HTMLElement.prototype,'focus')
+    for(const metric of ['scrollIntoView','getBoundingClientRect','getClientRects','clientHeight','clientWidth','scrollTop','scrollLeft','scrollHeight','scrollWidth'])track(Element.prototype,metric)
+    for(const metric of ['offsetTop','offsetLeft','offsetHeight','offsetWidth'])track(HTMLElement.prototype,metric)
+    window.studyEvents=records
+  })
+}
+
 export async function exercise({page,trial,primary,card,press,board,readings,studio,waitForPiece,capture}) {
   const {heading,shot}=card
-  const {number,zoom,first}=trial
+  const {number,zoom,first,variant}=trial
   const scale=zoom/100
   const image=primary.locator('img.db-page')
   const props=board.getByRole('region',{name:'요소 속성'})
@@ -93,7 +135,9 @@ export async function exercise({page,trial,primary,card,press,board,readings,stu
     assert.deepEqual(await coords(),[heading.x,heading.y])
     return {dispatch:cost.dispatch.click,dom}
   }
+  await traceDecisions(page)
   for(const kind of first==='direct'?['direct','handle']:['handle','direct']){
+    await page.evaluate(()=>window.studyEvents.length=0)
     let [x,y]=await ready()
     let click=null
     if(kind==='handle'){
@@ -107,7 +151,7 @@ export async function exercise({page,trial,primary,card,press,board,readings,stu
       await page.mouse.move(x,y)
     }
     const shift={x:12*scale,y:72*scale}
-    const stop=await watch(primary)
+    const stop=await watch(primary,scale,heading)
     const finish=await observeGesture(primary)
     await page.mouse.down()
     try{
@@ -126,9 +170,11 @@ export async function exercise({page,trial,primary,card,press,board,readings,stu
     assert.deepEqual(final,[heading.x+12,heading.y+72])
     assert.equal(readings.length,1)
     assert.equal(sends(),0)
-    console.info('CARRY_CLOCK '+JSON.stringify({number,zoom,first,kind,css,summary,click,final,reads:readings.length,sends:sends()},
+    const trace=await page.evaluate(()=>window.studyEvents.map(({name,duration,source,calls})=>({name,duration,source:typeof source==='string'?source:'',calls})))
+    console.info('CARRY_CLOCK '+JSON.stringify({number,zoom,first,kind,variant,css,summary,click,final,trace,reads:readings.length,sends:sends()},
       (_,v)=>typeof v==='number'?Number(v.toFixed(3)):v))
-    if(number===0)await capture(page,'desktop-design-'+kind+'-end')
+    if(kind==='direct')assert(css.commits.length&&css.commits.every(m=>m[5]===1),'Displayed coordinates should follow each translated piece')
+    if(number===0)await capture(page,'desktop-design-'+variant+'-'+kind+'-end')
     await press('그만두기')
     await props.waitFor({state:'detached'})
   }

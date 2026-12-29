@@ -441,9 +441,11 @@ try {
     'routes',
   ]) {
     if(journey!=='design')continue
-    for(let number=0;number<16;number++){
-      const trial={number,zoom:[50,100,100,50][number%4],first:number%2?'handle':'direct'}
-      try{await scenario(origin,false,journey,{trial})}catch(error){recordFailure(journey,JSON.stringify(trial),error);break}
+    for(let number=0;number<16&&!errors.length;number++){
+      for(const variant of number%8<4?['old','live']:['live','old']){
+        const trial={number,zoom:[50,100,100,50][number%4],first:number%2?'handle':'direct',variant}
+        try{await scenario(origin,false,journey,{trial})}catch(error){recordFailure(journey,JSON.stringify(trial),error);break}
+      }
     }
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets

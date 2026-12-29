@@ -25,12 +25,36 @@ It uses a Client ID Metadata Document (CIMD) when possible, then dynamic
 registration (DCR) if available. Services that support neither need an app
 from their console.
 
-GitHub is neither. It attaches with the token that Keeper's GitHub CLI already
-holds, so log the Keeper in first with `masc keeper-github login --keeper <name>`.
-To change the account, log the Keeper in again: its GitHub tools act as the
-account it was logged in as last.
+## GitHub
+
+GitHub attaches with the token that Keeper's GitHub CLI already holds.
 A `remote_ssh` Keeper's login stays on its endpoint, and masc sends that
 Keeper's GitHub requests from there, so the endpoint needs `gh` and `curl`.
+
+First run `masc keeper-github status --keeper <name> --base-path <workspace>`.
+The command can return a readable status even if authentication failed.
+Check the stored and effective logins. A projected token can select another
+account. If the probe failed, check connectivity and GitHub's security log
+before you approve a new device code.
+
+`masc keeper-github login` uses GitHub CLI's device flow. GitHub
+[limits tokens per account, application and scope set](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/token-expiration-and-revocation#token-revoked-due-to-excess-of-tokens-for-an-oauth-app-with-the-same-scope).
+Issuing an eleventh can revoke an earlier token, including one in a separate
+Keeper directory. Changing scopes for the sake of a new quota grants more access.
+
+When several Keepers act as one account, choose a
+[dedicated, least-privilege credential](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
+Run `masc keeper-github set-token --keeper <name> --base-path <workspace>`
+and enter it at the hidden prompt. The CLI stores the credential in a file
+in that Keeper's private GitHub CLI directory. A credential shared by explicit
+choice grants each recipient all its permissions and expires for all at once.
+Keep credentials out of command arguments, chat and logs.
+
+Both write commands check that the stored and effective probes authenticate
+as the same account. A failed check leaves a written login in place for
+inspection. A matching account alone does not establish repository access.
+Verify the required operation separately. A fine-grained token covers one
+resource owner and may need organization approval.
 
 ## The ones that just work
 

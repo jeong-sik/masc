@@ -137,7 +137,14 @@ let handle_keeper_github_login_post ~sw ~clock state req reqd =
                  Doing that before this response existed left the browser
                  waiting on a request that had not answered at all. *)
               ~make_lane:(fun () ->
-                Keeper_github_login_lane.for_keeper ~config ~meta ~hostname)
+                Keeper_github_login_lane.for_keeper ~config ~meta ~hostname
+                |> Result.map (fun lane ->
+                  github_login_stream_send response "output"
+                    (`Assoc
+                       [ "stream", `String "stderr"
+                       ; "text", `String (Keeper_github_identity.device_login_notice ^ "\n")
+                       ]);
+                  lane))
               ~is_closed:(fun () -> Server_sse_response.is_closed response)
               ~send_event
           with
@@ -185,8 +192,7 @@ let handle_keeper_github_token_post state req reqd body_str =
         | Ok tok, Ok hostname -> Ok (tok, hostname)
         | Error err, _ | Ok _, Error err -> Error err
       with
-      | Yojson.Json_error msg -> Error (Printf.sprintf "invalid json: %s" msg)
-      | exn -> Error (Printexc.to_string exn) (* cancel-guard-ok: Yojson decoding performs no Eio operation *)
+      | Yojson.Json_error _ -> Error "invalid GitHub token request"
     in
     match parsed with
     | Error msg -> respond_error ~status:`Bad_request reqd msg
@@ -199,13 +205,7 @@ let handle_keeper_github_token_post state req reqd body_str =
         match Keeper_github_login_lane.for_keeper ~config ~meta ~hostname with
         | Error message -> respond_error ~status:`Internal_server_error reqd message
         | Ok lane ->
-          match
-            Keeper_github_identity.set_token
-              ~lane
-              ~base_path:config.Workspace.base_path
-              ~keeper_name:name
-              ~token
-          with
+          match Keeper_github_identity.set_token ~lane ~token with
           | Ok observation ->
             Http.Response.json_value
               ~compress:true

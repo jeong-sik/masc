@@ -962,10 +962,11 @@ microvm_cpus = 4
 instructions = "Build and review the current change; report exact evidence."
 ```
 
-Give this Keeper its own GitHub identity through the device flow:
+Give this Keeper its own [GitHub identity](KEEPER-IDENTITY-MANUAL.md#github)
+using the hidden token prompt.
 
 ```sh
-masc keeper-github login --keeper builder --base-path /srv/masc-workspace
+masc keeper-github set-token --keeper builder --base-path /srv/masc-workspace
 ```
 
 For a guest that needs only selected destinations, replace `network_mode` with

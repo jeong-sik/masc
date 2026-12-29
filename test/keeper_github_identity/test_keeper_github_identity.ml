@@ -147,7 +147,7 @@ let test_fake_gh_login_and_effective_identity () =
        (match Github.local_lane ~config ~keeper_name ~hostname:"github.com" with
         | Error message -> Alcotest.fail message
         | Ok lane ->
-          Alcotest.(check int) "fake login exits successfully" 0
+          Alcotest.(check int) "a projected account masks the new login" 1
             (Github.run_cli_login ~lane ~scopes:[]));
        let keeper_config = Github.config_dir ~config ~keeper_name in
        let login_args = read_file (Filename.concat keeper_config "login-args") in
@@ -196,7 +196,7 @@ let test_fake_gh_set_token () =
        match Github.local_lane ~config ~keeper_name ~hostname:"github.com" with
        | Error message -> Alcotest.fail message
        | Ok lane ->
-         (match Github.set_token ~lane ~base_path ~keeper_name ~token:"github_pat_fixture_secret" with
+         (match Github.set_token ~lane ~token:"github_pat_fixture_secret" with
           | Error message -> Alcotest.fail message
           | Ok observation ->
             let keeper_config = Github.config_dir ~config ~keeper_name in
@@ -209,7 +209,7 @@ let test_fake_gh_set_token () =
             Alcotest.(check (option string)) "stored identity updated"
               (Some "stored-user") observation.stored.login);
          Alcotest.(check int) "run_cli_set_token exits 0" 0
-           (Github.run_cli_set_token ~lane ~base_path ~keeper_name ~token:"github_pat_second_secret"))
+           (Github.run_cli_set_token ~lane ~token:"github_pat_second_secret"))
 ;;
 
 let test_config_dir_does_not_chmod_ancestor () =
@@ -1150,6 +1150,63 @@ let with_login_clock run =
     (fun () -> run (Eio.Stdenv.clock env))
 ;;
 
+let test_login_must_verify_both_accounts () =
+  with_temp_base @@ fun _ config ->
+  with_login_clock @@ fun _ ->
+  let keeper_name = "checked-identity" in
+  let account login : Github.auth_result =
+    { authenticated = true; login = Some login; scopes = None; error = None }
+  in
+  let token = "fixture-private-input" in
+  let refused = { unauthenticated with error = Some token } in
+  let saved = account "saved" in
+  let make_lane stored effective : Github.login_lane =
+    let secured = ref false in
+    { run_login = (fun ~scopes:_ ~on_stdout_chunk:_ ~on_stderr_chunk:_ -> Unix.WEXITED 0, "", "")
+    ; run_login_with_token = (fun ~token:_ -> Unix.WEXITED 0, "", "")
+    ; secure_after_login = (fun () -> secured := true; Ok ())
+    ; observe_after_login = (fun () ->
+        if not !secured then Alcotest.fail "observation preceded file protections";
+        secured := false;
+        Ok { (observation_fixture keeper_name) with stored; effective })
+    }
+  in
+  let assert_private text =
+    Alcotest.(check bool) "no credential in write result" false
+      (Astring.String.is_infix ~affix:token text)
+  in
+  let check_pair (stored, effective, accepted) =
+    let lane = make_lane stored effective in
+    (match Github.set_token ~lane ~token with
+     | Ok _ -> Alcotest.(check bool) "token confirmed" true accepted
+     | Error message ->
+       assert_private message;
+       Alcotest.(check bool) "unverified token rejected" false accepted);
+    Alcotest.(check int) "CLI device login"
+      (if accepted then 0 else 1) (Github.run_cli_login ~lane ~scopes:[]);
+    let events = ref [] in
+    Alcotest.(check (result unit string)) "device flow reports its result on the open stream"
+      (Ok ())
+      (Github.stream_login ~config ~keeper_name ~scopes:[] ~make_lane:(fun () -> Ok lane)
+         ~is_closed:(fun () -> false) ~send_event:(fun event json ->
+           assert_private (Yojson.Safe.to_string json);
+           events := event :: !events));
+    Alcotest.(check (list string)) "only verified logins may trigger attachment"
+      [if accepted then "complete" else "error"] !events
+  in
+  List.iter check_pair
+    [ refused, saved, false; saved, refused, false; refused, refused, false
+    ; saved, account "another", false; saved, account "", false
+    ; saved, account "SAVED", true ];
+  let lane = { (make_lane saved saved) with
+    run_login_with_token = (fun ~token -> Unix.WEXITED 1, token, token);
+    secure_after_login = (fun () -> Alcotest.fail "unsuccessful command entered securing") }
+  in
+  match Github.set_token ~lane ~token with
+  | Ok _ -> Alcotest.fail "a failed write reported success"
+  | Error detail -> assert_private detail
+;;
+
 (* The stages a closed response stops, with every stage that has run once the
    stopped one started. Securing is not among them: see the next test. *)
 type watched_stage =
@@ -1416,6 +1473,8 @@ let () =
             "fake gh set token and argv"
             `Quick
             test_fake_gh_set_token
+        ; Alcotest.test_case "login requires both accounts" `Quick
+            test_login_must_verify_both_accounts
         ; Alcotest.test_case
             "config directory keeps ancestor mode"
             `Quick

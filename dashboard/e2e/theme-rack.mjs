@@ -21,6 +21,33 @@ async function checkRouteText(chip, name, channel = false) {
   assert(fits, name + ' clipped the route, filter or state')
 }
 
+// The list reads the titles before the rack opens. Its operation shares these fields
+// with task planning in the Relay store.
+export async function withRackGoals(page, origin) {
+  const goals = [
+    ['office-documents', '사무실에 도착한 문서의 처리 결과를 담당자별로 정리하고 누락된 첨부 파일을 다시 요청하기'],
+    ['office-ledger', '사무실 월별 지출과 장부 잔액 확인하기'],
+    ['review-chain', '제출한 작업 검토하기'],
+  ].map(([goalId, title]) => ({ id: goalId, goalId, title, phase: { kind: 'EXECUTING', resumePhase: null } }))
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
+    const req = route.request()
+    const op = parseGraphqlRequest(req.url(), { body: req.postData() })?.op
+    if (op !== 'WorkflowsTabQuery' && op !== 'TaskSourcesPlanningQuery') return route.fallback()
+    return route.fulfill({ json: { data: { planning: { __typename: 'PlanningSnapshot', goals } } } })
+  })
+}
+
+async function checkBanksFit(rack) {
+  const visible = await rack.evaluate(root => {
+    const viewport = root.querySelector('.pb-connected-scroll').getBoundingClientRect()
+    return [...root.querySelectorAll('.pb-connected-card, [data-pb-jack]')].every(el => {
+      const box = el.getBoundingClientRect()
+      return box.width > 0 && box.left >= viewport.left && box.right <= viewport.right
+    })
+  })
+  assert(visible, 'The default spacing hid a module or socket beyond the edge of the rack')
+}
+
 // Exercise the layout on the actual sockets, including a shared output and a Keeper on both sides.
 async function checkConnectedLayout(page, patch, size, capture) {
   const rack = page.getByTestId('pb-connected')
@@ -52,6 +79,7 @@ async function checkConnectedLayout(page, patch, size, capture) {
     }
   }, patch.cables)
   await rack.getByTestId('patchbay-cable-submit').waitFor({ state: 'attached' })
+  await checkBanksFit(rack)
   const initial = await measure()
   const spacing = rack.getByRole('button', { name: '간격', exact: true })
   await spacing.click()
@@ -65,6 +93,7 @@ async function checkConnectedLayout(page, patch, size, capture) {
   assert((await measure()).offset < initial.offset, 'The receiver did not move')
   await rack.getByRole('button', { name: '자동 정렬' }).click()
   assert.equal((await measure()).offset, initial.offset)
+  await checkBanksFit(rack)
   assert(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Moving modules edited the patch')
   await rack.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, size + '-rack-connected')
@@ -181,6 +210,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await mode.click()
   const connected = page.getByTestId('pb-connected')
   await connected.getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
+  await checkBanksFit(connected)
   await connected.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await page.mouse.move(0, 0)
   await capture(page, size + '-rack-office')
@@ -194,6 +224,13 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await search.fill('office')
   await page.getByTestId('pb-goal-chip-office-ledger').waitFor()
   assert.equal(await page.getByTestId('pb-goal-chip-review-chain').count(), 0)
+  await search.fill('사무실')
+  const longGoal = page.getByTestId('pb-goal-chip-office-documents')
+  await longGoal.waitFor()
+  assert(await longGoal.evaluate(button =>
+    ['left', 'start'].includes(getComputedStyle(button).textAlign)
+    && button.scrollWidth <= button.clientWidth + 1 && button.scrollHeight <= button.clientHeight + 1),
+  'Long goal title was centred or clipped')
   await capture(page, size + '-rack-goals')
   await search.press('Escape')
   const addWire = page.getByTestId('pb-connect-search')

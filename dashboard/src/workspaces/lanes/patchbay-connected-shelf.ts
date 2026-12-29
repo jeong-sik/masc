@@ -1,7 +1,8 @@
 /** Connected cable ends are another arrangement of the rack's real sockets.
  * Positions are display state. Neither a drag on a grip nor changing spacing edits the draft. */
 import {
-  useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent,
+  useLayoutEffect, useMemo, useRef, useState,
+  type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent,
 } from 'react'
 import { html } from '../../lib/html'
 import { humanModuleTitle, type PatchbayCable, type PatchbayUtility } from '../../patchbay/patchbay-model'
@@ -14,8 +15,6 @@ import './patchbay-connected-shelf.css'
 
 type Shape = NonNullable<PatchbayCablesSvgProps['horizontal']>
 type Side = 'out' | 'in'
-const DEFAULT_ACROSS = 232
-const DEFAULT_BETWEEN = 16
 const ORIGIN = { x: 0, y: 0 }
 
 export interface WiringOverlay {
@@ -83,8 +82,26 @@ function Grip({ name, at, move }: {
 }
 
 export function ConnectedShelf({ cables, jacks, groups, utilities, canvas, picker, onPick, onClearFilters, showHidden }: ConnectedShelfProps) {
-  const [across, setAcross] = useState(DEFAULT_ACROSS)
-  const [between, setBetween] = useState(DEFAULT_BETWEEN)
+  const viewport = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = viewport.current
+    if (!el) return
+    const read = () => setWidth(el.clientWidth)
+    read()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read)
+    observer?.observe(el)
+    return () => observer?.disconnect()
+  }, [])
+  // Use the space left by the inspector and sidebar. Only an explicit increase in spacing
+  // should put the other end of a connection off the edge of a phone.
+  const compact = width > 0 && width < 640
+  const minAcross = compact ? 56 : 112
+  const [customAcross, setAcross] = useState<number | null>(null)
+  const [customBetween, setBetween] = useState<number | null>(null)
+  const autoAcross = compact ? width / 5 : width ? Math.min(232, width - 504) : 232
+  const across = Math.max(minAcross, customAcross ?? Math.floor(autoAcross / 4) * 4)
+  const between = customBetween ?? (compact ? 10 : 16)
   const [shape, setShape] = useState<Shape>('step')
   const [spacing, setSpacing] = useState(false)
   const [positions, setPositions] = useState<ReadonlyMap<string, Point2D>>(new Map())
@@ -97,9 +114,10 @@ export function ConnectedShelf({ cables, jacks, groups, utilities, canvas, picke
     const type = address.kind === 'addon' ? `Add-on · ${address.runId}` : kindLabel(address)
     const pos = positions.get(id) ?? ORIGIN
     // Leave a clear path between the furthest sender and the nearest receiver.
-    const inward = (across - 80) / 2
+    const inward = (across - (compact ? 40 : 80)) / 2
+    const outward = compact ? 6 : 24
     const constrain = ({ x, y }: Point2D) => ({
-      x: side === 'out' ? clamp(x, -24, inward) : clamp(x, -inward, 24),
+      x: side === 'out' ? clamp(x, -outward, inward) : clamp(x, -inward, outward),
       y: clamp(y, 6 - between, 240),
     })
     const at = constrain(pos)
@@ -144,9 +162,10 @@ export function ConnectedShelf({ cables, jacks, groups, utilities, canvas, picke
     </div>
   `
   const layoutKey = JSON.stringify([across, between, [...positions], cables.map(c => [c.fromJack, c.toJack])])
-  const resetSpacing = () => { setAcross(DEFAULT_ACROSS); setBetween(DEFAULT_BETWEEN) }
+  const resetSpacing = () => { setAcross(null); setBetween(null) }
   return html`
-    <div className="pb-connected" data-testid="pb-connected" style=${{ '--pb-across': `${across}px`, '--pb-between': `${between}px` }}>
+    <div className="pb-connected" data-testid="pb-connected" data-compact=${compact || undefined}
+      style=${{ '--pb-across': `${across}px`, '--pb-between': `${between}px` }}>
       <div className="pb-connected-tools">
         <span>보냄 ${senders.length} · 받음 ${receivers.length} · 연결 ${cables.length}</span>
         ${picker}
@@ -156,7 +175,7 @@ export function ConnectedShelf({ cables, jacks, groups, utilities, canvas, picke
       </div>
       ${spacing && html`
         <div className="pb-connected-spacing" role="group" aria-label="배치 조절">
-          <label>좌우 간격 <input type="range" min="112" max="560" step="4" value=${across}
+          <label>좌우 간격 <input type="range" min=${minAcross} max="560" step="4" value=${across}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => setAcross(e.currentTarget.valueAsNumber)} />
             <output>${across}px</output></label>
           <label>모듈 사이 <input type="range" min="8" max="96" step="2" value=${between}
@@ -182,7 +201,7 @@ export function ConnectedShelf({ cables, jacks, groups, utilities, canvas, picke
           잭 확인 필요 · ${cable.fromJack} → ${cable.toJack}
         </button>
       `)}
-      <div className="pb-connected-scroll">
+      <div className="pb-connected-scroll" ref=${viewport}>
         ${canvas({ cards, layoutKey, shape })}
       </div>
     </div>

@@ -126,9 +126,14 @@
 
 .pb-connected-title h3 {
   font-size: var(--fs-14);
-  line-height: 1.45;
+  line-height: 1.3;
   font-weight: 600;
   color: var(--pb-ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .pb-connected-grip {
@@ -208,3 +213,51 @@
 
 .pb-connected .pb-cables-svg { overflow: hidden; }
 .pb-connected-card[data-multiple="false"] .pb-connected-port { padding-inline: var(--sp-4); }
+
+/* The same two columns on a narrow rack. Stack the name and event inside a single
+   row, leaving the socket at the row's centre so straight routes still line up. */
+.pb-connected[data-compact] {
+  & .pb-connected-tools > span { flex-basis: 100%; }
+  & .pb-chassis {
+    padding: var(--sp-2);
+    min-width: calc(12rem + var(--pb-across) + 18px);
+  }
+
+  & .pb-connected-card[data-multiple="false"] {
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
+    height: var(--pb-connected-row);
+    padding-inline: var(--sp-2) var(--sp-4);
+  }
+  & .pb-connected-bank[data-side="in"] .pb-connected-card[data-multiple="false"] {
+    padding-inline: var(--sp-4) var(--sp-2);
+  }
+  & .pb-connected-card[data-multiple="false"] :is(.pb-connected-title, .pb-connected-port) {
+    flex: none;
+    height: auto;
+    padding: 0;
+  }
+  & .pb-connected-title span {
+    padding-inline-end: 22px;
+    line-height: 20px;
+    font-size: var(--fs-11);
+  }
+  & .pb-connected-title h3 { font-size: var(--fs-12); }
+  & .pb-connected-grip {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 26px;
+    height: 28px;
+  }
+  & .pb-connected-index { display: none; }
+  & .pb-connected-port .pb-port-label { font-size: var(--fs-12); }
+  & .pb-connected-card[data-multiple="true"] .pb-port-event {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+}

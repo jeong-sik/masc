@@ -407,6 +407,222 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
     "the shutdown-refused event was not queued" 1
     (List.length (queued_events ~config "watcher"))
 
+let test_recovered_submissions_resolve_their_own_handoffs
+    ?(ledger_unavailable = true) ~missed_verdict () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"handoff"
+    [ carry_cable ~id:"submitted" ~from:"domain:tasks.out.task_submitted"
+        ~to_:"keeper:reviewer.in.inbox"
+    ; carry_cable ~id:"claimed" ~from:"domain:tasks.out.task_claimed"
+        ~to_:"keeper:watcher.in.inbox"
+    ];
+  let queue_path =
+    Filename.concat
+      (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "reviewer")
+      "event-queue-v19.json"
+  in
+  let producer = "builder-a" in
+  let handoff reference : Masc_domain.task_handoff_context =
+    { summary = "Recorded evidence\xFF"; evidence_refs = [ reference ]; reason = None
+    ; next_step = None; failure_mode = None; updated_at = None; updated_by = Some producer
+    }
+  in
+  let task_id = create_one config "Publish a corrected report" in
+  let unrelated = create_one config "Another report" in
+  let first_ref = "note:first source" in
+  let final_ref = "note:audited source" in
+  with_installed_runtime ~config (fun () ->
+      task_moved (Workspace_task.claim_task_r config ~agent_name:producer ~task_id
+                    ~auto_start:true ()));
+  let ledger = Dated_jsonl.Store.dir (Workspace.task_ledger config) in
+  let saved_ledger = ledger ^ ".fixture" in
+  if ledger_unavailable then (
+    Unix.rename ledger saved_ledger;
+    write_raw ledger "temporarily unavailable");
+  mkdir_p queue_path;
+  let first, final =
+    with_installed_runtime ~config (fun () ->
+        let first =
+          resubmit config ~producer ~task_id ~handoff_context:(handoff first_ref)
+        in
+        let final =
+          resubmit config ~producer ~task_id ~reason:"Rechecked source\xFF"
+            ~handoff_context:(handoff final_ref)
+        in
+        let stale_decision =
+          Workspace_task.commit_verdict_r config ~task_id ~verification_id:first
+            ~verdict:Masc_domain.Verdict_approved
+            ~authority:(Masc_domain.System_llm_agent { agent_run_id = "stale-judge" }) ()
+        in
+        (match stale_decision with
+         | Error (Masc_domain.Task (Masc_domain.Task_error.VerificationSuperseded
+                    { requested; current; _ })) ->
+             Alcotest.(check (pair string string)) "the old verdict was superseded"
+               (first, final) (requested, current)
+         | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+         | Ok _ -> Alcotest.fail "a superseded submission was approved");
+        first, final)
+  in
+  let decide () =
+    with_installed_runtime ~config (fun () ->
+      Workspace_task.commit_verdict_r config ~task_id ~verification_id:final
+        ~verdict:Masc_domain.Verdict_approved ~notes:"Reviewed evidence\xFF"
+        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" }) ()
+      |> function
+      | Ok _ -> ()
+      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error))
+  in
+  if missed_verdict then decide ();
+  if ledger_unavailable then (
+    let queued_before = List.length (queued_events ~config "watcher") in
+    with_installed_runtime ~config (fun () ->
+        task_moved (Workspace_task.claim_task_r config ~agent_name:"coordinator"
+                      ~task_id:unrelated ~auto_start:false ()));
+    Alcotest.(check int) "an unrelated Task is delivered while history is unavailable"
+      (queued_before + 1) (List.length (queued_events ~config "watcher")));
+  Alcotest.(check bool) "submissions use distinct identities" true
+    (not (String.equal first final));
+  let pending () =
+    Patchbay_task_input.head (Workspace.read_backlog config).Masc_domain.patchbay_task_inputs
+  in
+  (match pending () with
+   | Some row ->
+       Alcotest.(check (option string)) "the committed source still names the original submission"
+         (Some first) row.input.submission_verification_id
+   | None -> Alcotest.fail "the unavailable ledger should leave the submission pending");
+  let projected =
+    (Workspace.read_backlog config).Masc_domain.patchbay_task_inputs
+    |> Patchbay_task_input.public_to_yojson
+  in
+  let public_rows = match projected with
+    | Some json -> json |> member "pending" |> to_list
+    | None -> Alcotest.fail "the pending submissions should have a public projection"
+  in
+  Alcotest.(check bool) "the public queue projection omits private history rows" true
+    (List.for_all (fun row -> row |> member "input" |> member "verification_history" = `Null)
+       public_rows);
+  if ledger_unavailable then (
+    Unix.unlink ledger;
+    Unix.rename saved_ledger ledger);
+  if not missed_verdict then decide ();
+  with_installed_runtime ~config (fun () ->
+      Patchbay_kept_sources.recover_sources ~config);
+  Alcotest.(check bool) "queue refusal after history repair keeps the submission pending"
+    true (Option.is_some (pending ()));
+  cleanup_dir queue_path;
+  with_installed_runtime ~config (fun () ->
+      Patchbay_kept_sources.recover_sources ~config);
+  Alcotest.(check bool) "recovery settled the source rows" true (Option.is_none (pending ()));
+  let delivery_ids =
+    List.filter_map
+      (fun (line : Patchbay_passage.t) ->
+        match line.outcome with
+        | Patchbay_passage.Delivered _ when String.equal line.cable_id "submitted" ->
+            Some (line.envelope.event_id, S.verification_id line.envelope)
+        | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+        | Patchbay_passage.Not_delivered _ -> None)
+      (passage_lines ~config)
+  in
+  let queued = queued_events ~config "reviewer" in
+  Alcotest.(check (list (option string))) "one delivery per exact submission"
+    [ Some first; Some final ] (List.map snd delivery_ids);
+  Alcotest.(check int) "both events survived reopening the receiver queue" 2 (List.length queued);
+  List.iter
+    (fun (event_id, _, sentence) ->
+      match List.assoc_opt event_id delivery_ids with
+      | Some (Some id) ->
+          Alcotest.(check bool) "the Keeper can read the delivered verification ID" true
+            (String_util.contains_substring sentence id)
+      | Some None | None -> Alcotest.failf "unknown submission event %s" event_id)
+    queued;
+  let query ~task_id verification_id =
+    match
+      Masc.Task.Tool.dispatch { config; agent_name = "reviewer"; sw = None }
+        ~name:"masc_task_history"
+        ~args:(`Assoc [ "task_id", `String task_id; "verification_id", verification_id ])
+    with
+    | Some result -> result
+    | None -> Alcotest.fail "task history tool is not routed"
+  in
+  let changes ~task_id id =
+    let result = query ~task_id (`String id) in
+    if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+    Tool_result.data result |> member "changes" |> to_list
+  in
+  let check_handoff expected row =
+    let handoff = row |> member "handoff_context" in
+    Alcotest.(check string) "the handoff summary is valid UTF-8"
+      "Recorded evidence\xEF\xBF\xBD" (handoff |> member "summary" |> to_string);
+    let refs = handoff |> member "evidence_refs" |> to_list in
+    Alcotest.(check (list string)) "the evidence references are from the requested submission"
+      [ expected ] (List.map to_string refs)
+  in
+  (match changes ~task_id first with
+   | [ submission ] -> check_handoff first_ref submission
+   | _ -> Alcotest.fail "the earlier submission should have no verdict or later context");
+  (match changes ~task_id final with
+   | [ verdict; submission ] ->
+       Alcotest.(check string) "the verdict approved the corrected submission" "approved"
+         (verdict |> member "verdict" |> to_string);
+       Alcotest.(check string) "the replacement records its predecessor" first
+         (submission |> member "supersedes_verification_id" |> to_string);
+       Alcotest.(check string) "the verdict notes are valid UTF-8"
+         "Reviewed evidence\xEF\xBF\xBD" (verdict |> member "notes" |> to_string);
+       Alcotest.(check string) "the submission reason is valid UTF-8"
+         "Rechecked source\xEF\xBF\xBD" (submission |> member "reason" |> to_string);
+       check_handoff final_ref submission
+   | _ -> Alcotest.fail "expected the corrected submission and its verdict");
+  Alcotest.(check bool) "another Task cannot match this verification" true
+    (changes ~task_id:unrelated final = []);
+  Alcotest.(check bool) "a malformed ID never falls back to unfiltered history" false
+    (Tool_result.is_success (query ~task_id (`Int 1)))
+
+let test_history_deferral_reads_frozen_links_on_the_next_task () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module Input = Patchbay_task_input in
+  let create_input task_id goal_ids : Input.intent =
+    { task_id; goal_ids; event_id = "submitted-" ^ task_id; observed_at = t0
+    ; work = Submitted; revision_digest = "digest"; actor = Some "builder-a"
+    ; owner = Some "builder-a"; submission_verification_id = None
+    ; verification_history = None; canonical_details = None; causes = []; turn_ref = None
+    }
+  in
+  let backlog = Workspace.read_backlog config in
+  let rows, _ =
+    List.fold_left
+      (fun (rows, sequence) input ->
+        let rows, _ = Input.record ~sequence input rows in
+        rows, sequence + 1)
+      (Input.empty, backlog.version + 1)
+      [ create_input "task-held" (Known []); create_input "task-other" (Known [])
+      ; create_input "task-frozen" Awaiting_index ]
+  in
+  Workspace_backlog.write_backlog config { backlog with patchbay_task_inputs = rows };
+  let prepare (row : Input.committed) =
+    if String.equal row.input.task_id "task-held" then Error "history unavailable" else Ok ()
+  in
+  let accepted = ref [] in
+  let accept (row : Input.committed) =
+    accepted := (row.input.task_id, row.input.goal_ids) :: !accepted;
+    if String.equal row.input.task_id "task-other" then (
+      let backlog = Workspace.read_backlog config in
+      let patchbay_task_inputs =
+        Input.resolve_links backlog.patchbay_task_inputs ~task_id:"task-frozen" ~goal_ids:["goal-1"]
+      in
+      Workspace_backlog.write_backlog config { backlog with patchbay_task_inputs });
+    Ok ()
+  in
+  Alcotest.(check (result unit string)) "only the affected Task is deferred"
+    (Error "history unavailable")
+    (Workspace_patchbay_task_outbox.drain ~prepare config ~accept);
+  Alcotest.(check bool) "delivery sees the links that changed during the earlier acceptance" true
+    (List.rev !accepted =
+     [ "task-other", Input.Known []; "task-frozen", Input.Known ["goal-1"] ]);
+  let retained = Input.pending (Workspace.read_backlog config).patchbay_task_inputs in
+  Alcotest.(check (list string)) "only the unresolved Task remains"
+    ["task-held"] (List.map (fun (row : Input.committed) -> row.input.task_id) retained)
+
 let suites =
   [ ( "kept rows"
     , [ Alcotest.test_case
@@ -427,6 +643,19 @@ let suites =
       ; Alcotest.test_case
             "a queue storage failure keeps the Task outbox row until recovered"
             `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row
+      ; Alcotest.test_case
+            "recovered submissions and verdict resolve their own handoffs"
+            `Quick (test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict:true)
+      ; Alcotest.test_case
+            "a verdict stays newer than its recovered submission"
+            `Quick (test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict:false)
+      ; Alcotest.test_case
+            "replay after the ledger append reuses normalized verification history"
+            `Quick (test_recovered_submissions_resolve_their_own_handoffs
+                      ~ledger_unavailable:false ~missed_verdict:true)
+      ; Alcotest.test_case
+            "history deferral reads frozen links before routing the next Task"
+            `Quick test_history_deferral_reads_frozen_links_on_the_next_task
       ; Alcotest.test_case
             "Korean operator summaries render in waiting inventory without altering prompts"
             `Quick test_operator_summary_and_waiting_inventory_ko

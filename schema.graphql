@@ -5384,6 +5384,7 @@ type PatchbayCablePassage {
 type PatchbayCablePassageLine {
   at: Float!
   subjectKey: String!
+  verificationId: String
   channelId: String
   keeperName: String
   outcome: PatchbayPassageOutcome!

@@ -368,8 +368,10 @@ let update_private_file_durable_locked_result path decide =
     (Read_whole_file decide)
 ;;
 
-let update_private_jsonl_after_cursor_durable_locked_result ?(create=true) path ~after decide =
+let update_private_jsonl_after_cursor_durable_locked_result
+    ?(create=true) ?(confirm_existing=false) path ~after decide =
   update_private_file_durable_locked_with_io ~create
+    ~confirm_existing:(fun () -> confirm_existing)
     ~io:private_jsonl_transaction_unix_io
     path
     (Read_after_cursor (after, decide))

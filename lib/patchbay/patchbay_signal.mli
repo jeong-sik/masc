@@ -179,6 +179,9 @@ type trigger_envelope = {
   actor : string option;
 }
 
+val verification_id : trigger_envelope -> string option
+(** The verification opened by a submission or answered by a verdict. *)
+
 val is_webhook_event_id : string -> bool
 (** Recognize a canonical webhook event identifier. Evidence access still requires its own grant. *)
 

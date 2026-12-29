@@ -1573,9 +1573,11 @@ let fold_all_day_file_paths_result t ~init ~f =
   visit_months init (List.rev months)
 ;;
 
-let iter_all_entries_result t f =
+let iter_all_entries_result ?(on_file = ignore) t f =
   fold_all_day_file_paths_result t ~init:()
-    ~f:(fun () path -> iter_json_file_entries_result path f)
+    ~f:(fun () path ->
+      on_file path;
+      iter_json_file_entries_result path f)
 ;;
 
 type directory_listing = (string * bool * string list) list

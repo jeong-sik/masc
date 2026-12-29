@@ -4,7 +4,7 @@ module Arg = Schema.Arg
 module Relay = Graphql_relay_connection
 
 type change =
-  { older : int
+  { key : Task.History.position
   ; row : Yojson.Safe.t
   }
 
@@ -13,33 +13,49 @@ type connection =
   ; unreadable_rows : int
   }
 
-(* A change's cursor is how many changes of the Task are older, so a change
-   recorded between two pages moves no cursor. *)
-let cursor_codec : int Relay.key_codec =
+let ordinal text =
+  match int_of_string_opt text with
+  | Some n when n >= 0 && String.equal (string_of_int n) text -> Some n
+  | Some _ | None -> None
+;;
+
+let decode_key text : Task.History.position option =
+  match String.split_on_char ':' text with
+  | [ day; index ] ->
+    (match Dated_jsonl.Layout.parse_date day, ordinal index with
+     | Some _, Some ordinal -> Some { day; ordinal }
+     | _ -> None)
+  | _ -> None
+;;
+
+(* A recovered ledger write can add a row to an older day. A position within
+   the original day continues to identify the same change after that write. *)
+let cursor_codec : Task.History.position Relay.key_codec =
   { prefix = "TaskHistory"
-  ; encode_key = string_of_int
+  ; encode_key = (fun { day; ordinal } -> day ^ ":" ^ string_of_int ordinal)
   ; decode_key =
       (fun raw ->
-        match int_of_string_opt raw with
-        | Some older when older >= 0 && String.equal (string_of_int older) raw -> Ok older
-        | Some _ | None -> Error "not a place in a Task's history")
-  ; equal_key = Int.equal
-  ; compare_key = (fun a b -> Int.compare b a)
+        match decode_key raw with
+        | Some key -> Ok key
+        | None -> Error "not a place in a Task's history")
+  ; equal_key = ( = )
+  ; compare_key = (fun a b ->
+      let day_order = String.compare b.day a.day in
+      if day_order = 0 then Int.compare b.ordinal a.ordinal else day_order)
   }
 ;;
 
 let read ~config ~task_id ~first ~after =
   let* asked = Relay.prepare_keyset ~codec:cursor_codec ~first ?after () in
-  let+ { Task.History.changes; unreadable_rows } =
-    Task.History.read config ~task_id
+  let+ changes, unreadable_rows =
+    Task.History.read_with_positions config ~task_id
     |> Result.map_error (fun error ->
       Log.Server.error "Task.history: %s" (Dated_jsonl.read_error_to_string error);
       "the Task ledger could not be read")
   in
-  let count = List.length changes in
   { page =
-      List.mapi (fun newer row -> { older = count - 1 - newer; row }) changes
-      |> Relay.apply_keyset asked ~key_of:(fun change -> change.older)
+      List.map (fun { Task.History.position; row } -> { key = position; row }) changes
+      |> Relay.apply_keyset asked ~key_of:(fun change -> change.key)
   ; unreadable_rows
   }
 ;;

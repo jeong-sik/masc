@@ -45,6 +45,9 @@ type links = Known of string list | Awaiting_index
 (** [Known []] means authoritatively unlinked. [Awaiting_index] retains the
     obligation until the primary link registry can be read. *)
 
+type verification_history = { recorded_at : float; entry : Yojson.Safe.t }
+(** A Task ledger row protected by the same commit as the verification. *)
+
 type intent = {
   event_id : string;
   observed_at : float;
@@ -54,11 +57,19 @@ type intent = {
   owner : string option;
   goal_ids : links;
   revision_digest : string;
+  submission_verification_id : string option;
+  (** The verification opened by this submission. Older rows have [None].
+      This identity is independent of the semantic revision digest. *)
+  verification_history : verification_history option;
+  (** The private ledger row, replayed before acknowledging the source. *)
   canonical_details : string option;
   (** Private source content, omitted from public projections. *)
   causes : causal_root list;
   turn_ref : string option;
 }
+
+val verification_id : intent -> string option
+
 type evidence = private { occurrence : string; task : string; work : work; revision : string; details : string }
 val evidence : intent -> (evidence option, string) result
 
@@ -90,10 +101,11 @@ val freeze_pending_links : t -> lookup:(task_id:string -> string list option) ->
     [None] from [lookup] leaves that Task alone. No changes yield [None]. *)
 
 val head : t -> committed option
+val pending : t -> committed list
 
 val acknowledge : committed -> t -> t
-(** Removes the row when it is the head. For any other row the state comes
-    back as it was given: another pass already took that row off. *)
+(** Removes the exact accepted row. Rows of another Task may settle while
+    one Task is waiting for its verification ledger. *)
 
 val committed_to_yojson : committed -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result

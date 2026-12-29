@@ -8,10 +8,10 @@
     here. {!produces} is [false] for a utility's ports. *)
 
 (** Where a Task went. [Created] is a new Task in the backlog, and
-    [Submitted] is the move into verification. *)
+    [Submitted] is the move into verification, with its ID when recorded. *)
 type task_move =
   | Created
-  | Submitted
+  | Submitted of string option
   | Transitioned of Patchbay_signal.task_transition
 
 val task_voice : task_move -> Patchbay_first_class.module_addr * Patchbay_signal.trigger_fact
@@ -267,13 +267,14 @@ val of_task_work :
   event_id:string ->
   task_id:string ->
   work:Patchbay_task_input.work ->
+  submission_verification_id:string option ->
   goals:task_goals ->
   revision_digest:string ->
   actor:string option ->
   t
-(** The event a row of the backlog's Task outbox is: a move is
-    {!Task_moved}, and a verdict is {!Verdict_given} with [event_id] as its
-    verification id and the producer the row names. *)
+(** A submission carries the verification ID committed with the move.
+    A verdict uses [event_id] as its verification ID and names the producer
+    from its outbox row. *)
 
 val schedule_tick_event_id : occurrence_id:string -> string
 (** The id of the {!Schedule_due} event of one occurrence. *)

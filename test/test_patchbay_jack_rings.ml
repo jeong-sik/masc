@@ -658,7 +658,7 @@ let submission =
     {
       event_id = "ev-submit";
       task_id = "task-1";
-      move = P.Submitted;
+      move = P.Submitted None;
       goals = P.Goals_linked [];
       revision_digest = "rev-1";
       actor = Some "k";

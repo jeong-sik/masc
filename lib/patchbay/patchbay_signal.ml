@@ -212,6 +212,13 @@ type trigger_envelope = {
   actor : string option;
 }
 
+let verification_id (event : trigger_envelope) =
+  List.find_map
+    (fun (reference : FC.payload_ref) ->
+      if FC.equal_payload_ref_kind reference.kind FC.Verification_ref then Some reference.id
+      else None)
+    event.refs
+
 let is_webhook_event_id value =
   let prefix = "webhook:" in
   if not (String.starts_with ~prefix value) then false else

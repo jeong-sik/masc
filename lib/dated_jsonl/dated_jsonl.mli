@@ -633,12 +633,12 @@ val iter_all : t -> (Yojson.Safe.t -> unit) -> unit
     skipped, matching {!read_recent} and {!read_range}. *)
 
 val iter_all_entries_result :
-  t -> (recent_entry -> unit) -> (unit, read_error) result
+  ?on_file:(string -> unit) -> t -> (recent_entry -> unit) -> (unit, read_error) result
 (** Stream every physical, non-empty JSONL row in chronological order. JSON
     syntax failures are delivered as {!Malformed_json} entries and do not stop
     iteration. The same closed layout and regular-file boundary as
     {!read_recent_result} applies; storage failures are returned explicitly.
-    Missing stores are empty. *)
+    Missing stores are empty. [on_file] receives each path before its rows. *)
 
 val iter_all_entries_with_path_result :
   t -> (path:string -> recent_entry -> unit) -> (unit, read_error) result

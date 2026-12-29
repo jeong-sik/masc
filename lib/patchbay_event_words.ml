@@ -75,24 +75,27 @@ let webhook_evidence_tool =
   Tool_schemas_misc.misc_tool_name Tool_schemas_misc.Misc_lane_evidence
 
 let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
-    ~actor =
+    ~actor ~verification_id =
   let by = match actor with Some actor -> " by " ^ actor | None -> "" in
-  let task change =
-    Work_changed { work = named_task ~refs ~subject; change = change ^ by }
+  let task ?(suffix = "") change =
+    Work_changed { work = named_task ~refs ~subject; change = change ^ by ^ suffix }
+  in
+  let verification () =
+    match verification_id with
+    | None -> ""
+    | Some id -> Printf.sprintf " (verification_id %s)" id
   in
   let seen what = Event_seen { what } in
   match fact with
-  | Patchbay_signal.Task_submitted -> task "was submitted for verification"
+  | Patchbay_signal.Task_submitted ->
+      task ~suffix:(verification ()) "was submitted for verification"
   | Patchbay_signal.Task_created -> task "was created"
   | Patchbay_signal.Task_transitioned transition ->
       task (task_transition_change transition)
   | Patchbay_signal.Verification_verdict { verdict; producer = _; flaw_progress }
     ->
-      Work_changed
-        {
-          work = named_task ~refs ~subject;
-          change = verdict_change verdict ^ by ^ flaw_progress_words flaw_progress;
-        }
+      task ~suffix:(flaw_progress_words flaw_progress ^ verification ())
+        (verdict_change verdict)
   | Patchbay_signal.Goal_phase_changed phase ->
       Work_changed
         {
@@ -210,6 +213,7 @@ let keeper_note_sentence note =
 let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
   keeper_note ~event_id:envelope.event_id ~fact:envelope.fact
     ~refs:envelope.refs ~subject:envelope.subject_key ~actor:envelope.actor
+    ~verification_id:(Patchbay_signal.verification_id envelope)
 
 let named_task_ko ~refs ~subject =
   match ref_id Patchbay_first_class.Task_ref refs with

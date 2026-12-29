@@ -574,20 +574,25 @@ let test_earlier_task_outbox_hash () =
   let revision_digest = Input.Revision.task_transition_revision_digest ~task_id
       ~action_tag:(Input.Action.to_string action) ~details in
   let input : Input.intent = {event_id="task-occurrence"; observed_at=42.; task_id; work=Submitted;
-      actor=Some "worker"; owner=Some "worker"; goal_ids=Known []; revision_digest; canonical_details=None;
+      actor=Some "worker"; owner=Some "worker"; goal_ids=Known []; revision_digest;
+      submission_verification_id=None; verification_history=None; canonical_details=None;
       causes=[]; turn_ref=None} in
   let state, row = Input.record ~sequence:1 input Input.empty in
   let raw = Input.committed_to_yojson row in
   let replace name f obj = `Assoc (Yojson.Safe.Util.to_assoc obj
       |> List.map (fun (key,value) -> key, if key=name then f value else value)) in
-  let earlier = replace "input" (fun value -> `Assoc (List.remove_assoc "canonical_details"
-        (Yojson.Safe.Util.to_assoc value))) raw in
+  let earlier = replace "input" (fun value ->
+      `Assoc (Yojson.Safe.Util.to_assoc value |> List.remove_assoc "canonical_details"
+              |> List.remove_assoc "verification_history"
+              |> List.remove_assoc "submission_verification_id")) raw in
   let stored = replace "pending" (fun _ -> `List [earlier]) (Input.to_yojson state) in
   let reopened = match Input.of_yojson stored with Ok value -> value | Error error -> fail error in
   let restored = Input.head reopened |> Option.get in
   check string "a checkpoint made from an earlier row still recognizes the same bytes"
     (Yojson.Safe.to_string earlier) (Yojson.Safe.to_string (Input.committed_to_yojson restored));
   check bool "an earlier source never invents a captured record" true (Input.evidence restored.input = Ok None);
+  check (option string) "an earlier submission has no captured verification ID"
+    None restored.input.submission_verification_id;
   let changed = `Assoc ["from_status", `String "todo"; "to_status", `String "done"] in
   check bool "details of another transition cannot satisfy the committed revision" true
     (Result.is_error (Input.evidence {restored.input with Input.canonical_details=Some

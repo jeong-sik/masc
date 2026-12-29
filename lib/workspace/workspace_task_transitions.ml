@@ -51,6 +51,10 @@ type verification_submission =
     superseded_verification_id : string option
   }
 
+let log_committed_verification config (history : Patchbay_task_input.verification_history) =
+  Workspace_utils_ops.log_event_at config ~at:history.recorded_at history.entry
+;;
+
 (* Workspace-visible wording for a committed transition, or [None] when the
    action already reaches readers through a richer channel.
 
@@ -163,6 +167,8 @@ let perform_task_transition
       ()
   : executed_transition Masc_domain.masc_result
   =
+  let notes = Safe_ops.sanitize_text_utf8 notes in
+  let reason = Safe_ops.sanitize_text_utf8 reason in
   let agent_name, action, actor_kind =
     match request with
     | Agent_action { agent_name; action } -> agent_name, action, Agent
@@ -351,8 +357,8 @@ let perform_task_transition
           | Agent_action { agent_name; _ } | Shutdown_release { agent_name; _ } -> Some agent_name
           | Operator_cancel _ -> task_assignee_of_status task.task_status
         in
-        let now = now_iso () in
         let now_ts = Time_compat.now () in
+        let now = iso8601_of_unix_seconds now_ts in
         (* The one sentence a stop states, resolved once from this call's
            [reason] and [handoff_context]: a caller may put the whole
            explanation in the summary instead of [reason]. The Cancelled record, the transition log row, the message log and
@@ -370,6 +376,7 @@ let perform_task_transition
               (Option.map
                  (fun context -> Masc_domain.Handoff_decoded context)
                  handoff_context)
+          |> Option.map Safe_ops.sanitize_text_utf8
         in
         let action_s = Masc_domain.task_action_to_string action in
         let* decision =
@@ -627,8 +634,27 @@ let perform_task_transition
                ; duration_ms
                ; authority = None
                } in
+          let transition_entry =
+            transition_log_event
+              ~actor_kind ~agent_name ~task_id ~from_status:task.task_status
+              ~to_status:new_status ~action:action_s ~now
+              ?assignee:(Masc_domain.task_assignee_of_status task.task_status)
+              ?notes:(String_util.option_trim (Some notes)) ?reason:stated_reason
+              ?handoff_context:backlog_update.persisted_handoff_context
+              ?replaced_unreadable_handoff:backlog_update.replaced_unreadable_handoff
+              ()
+          in
+          let verification_history =
+            Option.map
+              (fun ((obligation : obligation), _) ->
+                (obligation.verification_id,
+                 { Patchbay_task_input.recorded_at = now_ts;
+                   entry = Safe_ops.sanitize_json_utf8 transition_entry }))
+              submitted
+          in
           let committed_backlog, after_primary_commit =
-            Workspace_task_observation.stage_source config backlog_update.backlog observation in
+            Workspace_task_observation.stage_source ?verification_history
+              config backlog_update.backlog observation in
           (* [write_backlog_result] is the atomic commit point for the task
              outcome. A transition into [AwaitingVerification] writes the
              verification record before it (content the verifier reads). An
@@ -722,22 +748,9 @@ let perform_task_transition
                   then agent_with_task agent None
                   else agent)) projection_owner);
               run_post_commit "transition_log" (fun () ->
-              log_event
-                config
-                (transition_log_event
-                   ~actor_kind
-                   ~agent_name
-                   ~task_id
-                   ~from_status:task.task_status
-                   ~to_status:new_status
-                   ~action:action_s
-                   ?assignee:(Masc_domain.task_assignee_of_status task.task_status)
-                   ?notes:(String_util.option_trim (Some notes))
-                   ?reason:stated_reason
-                   ?handoff_context:backlog_update.persisted_handoff_context
-                   ?replaced_unreadable_handoff:
-                     backlog_update.replaced_unreadable_handoff
-                   ()));
+              match verification_history with
+              | None -> log_event config transition_entry
+              | Some (_, history) -> log_committed_verification config history);
               run_post_commit "activity" (fun () ->
               (match new_status with
                | Masc_domain.Claimed _ ->
@@ -1060,6 +1073,13 @@ let commit_verdict_r
   : transition_outcome Masc_domain.masc_result
   =
   let open Result.Syntax in
+  let notes = Safe_ops.sanitize_text_utf8 notes in
+  let verdict =
+    match verdict with
+    | Masc_domain.Verdict_approved -> verdict
+    | Masc_domain.Verdict_rejected { reason; flaws } ->
+        Masc_domain.Verdict_rejected { reason = Safe_ops.sanitize_text_utf8 reason; flaws }
+  in
   let* () =
     if not (is_initialized config)
     then Error (Masc_domain.System Masc_domain.System_error.NotInitialized)
@@ -1151,7 +1171,8 @@ let commit_verdict_r
           (match Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks with
            | Error _ as error -> error
            | Ok task ->
-             let now = now_iso () in
+             let recorded_at = Time_compat.now () in
+             let now = iso8601_of_unix_seconds recorded_at in
              let* decided =
                match
                  Workspace_task_lifecycle.decide_verdict
@@ -1330,6 +1351,19 @@ let commit_verdict_r
               | Masc_domain.Cancelled _ -> None in
              let completion_verdict_fields =
                verdict_record ~authority_kind ~authority_actor ~producer ~verification_id in
+             let history =
+               { Patchbay_task_input.recorded_at;
+                 entry = Safe_ops.sanitize_json_utf8 @@
+                   `Assoc
+                     (( Workspace_task_loop_event.Key.event_type
+                      , `String Workspace_task_loop_event.verdict_type )
+                     :: ( Workspace_task_loop_event.Key.from_status
+                        , `String (task_status_to_string task.task_status) )
+                     :: ( Workspace_task_loop_event.Key.to_status
+                        , `String (task_status_to_string new_status) )
+                     :: ( Workspace_task_loop_event.Key.recorded_at, `String now )
+                     :: (completion_verdict_fields @ replaced_unreadable_handoff_fields)) }
+             in
              let decision = Workspace_hooks.Decision
                  { task_id; producer; verification_id; authority; outcome;
                    details = completion_verdict_fields } in
@@ -1337,7 +1371,8 @@ let commit_verdict_r
                | None -> [decision]
                | Some move -> [Workspace_hooks.Transition move; decision] in
              let new_backlog, after_primary_commit =
-               Workspace_task_observation.stage_inputs config new_backlog inputs in
+               Workspace_task_observation.stage_inputs
+                 ~verification_history:(verification_id, history) config new_backlog inputs in
              writing := true;
              write_backlog ?after_primary_commit config new_backlog;
              Option.iter record observation;
@@ -1346,18 +1381,7 @@ let commit_verdict_r
                 steps after this lock can take minutes, and a server that stops
                 during them would leave a decided Task without either. *)
              run_post_commit ~authority_actor "verdict_audit" (fun () ->
-               log_event
-                 config
-                 (`Assoc
-                   (( Workspace_task_loop_event.Key.event_type
-                    , `String Workspace_task_loop_event.verdict_type )
-                    :: ( Workspace_task_loop_event.Key.from_status
-                       , `String (task_status_to_string task.task_status) )
-                    :: ( Workspace_task_loop_event.Key.to_status
-                       , `String (task_status_to_string new_status) )
-                    :: (Workspace_task_loop_event.Key.recorded_at, `String now)
-                    :: (completion_verdict_fields
-                        @ replaced_unreadable_handoff_fields))));
+               log_committed_verification config history);
              run_post_commit ~authority_actor "task_activity" (fun () ->
                let event_kind =
                  match verdict with

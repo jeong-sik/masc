@@ -8,6 +8,7 @@ val freeze_links :
     unlink changes those links. *)
 
 val drain :
+  ?prepare:(Patchbay_task_input.committed -> (unit, string) result) ->
   Workspace_utils_backend_setup.config ->
   accept:(Patchbay_task_input.committed -> (unit, string) result) -> (unit, string) result
 (** Gives [accept] the oldest row, takes the row off the outbox when [accept]
@@ -16,4 +17,6 @@ val drain :
     that could not be taken off, ends the pass with that error and leaves the
     row for the next one: [accept] is given a row again after a pass that
     stopped between the two steps, so it must take a row twice as it takes it
-    once. Two passes at the same time may give [accept] the same row. *)
+    once. Two passes at the same time may give [accept] the same row.
+    A [prepare] error holds the affected Task's rows in order while the
+    pass gives the other Tasks' rows to [accept]. *)

@@ -14,6 +14,11 @@ required = true
 description = "Task ID (e.g., 'task-001')"
 
 [[params]]
+name = "verification_id"
+type = "string"
+description = "Filter to this exact submission and its verdict before applying the limit."
+
+[[params]]
 name = "limit"
 type = "integer"
 description = "Most changes to return (default: 50)"

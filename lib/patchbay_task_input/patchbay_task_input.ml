@@ -55,12 +55,40 @@ let links_of_yojson = function
       parse [] raw
   | _ -> Error "invalid Task Goal links"
 
+type verification_history = { recorded_at : float; entry : Yojson.Safe.t }
+[@@deriving yojson, show]
+
 type intent = {
   event_id : string; observed_at : float; task_id : string; work : work;
   actor : string option; owner : string option; goal_ids : links;
-  revision_digest : string; canonical_details : string option [@default None];
+  revision_digest : string;
+  submission_verification_id : string option [@default None];
+  verification_history : verification_history option [@default None];
+  canonical_details : string option [@default None];
   causes : causal_root list; turn_ref : string option;
 } [@@deriving yojson, show]
+
+let verification_id (input : intent) =
+  match input.work with
+  | Submitted -> input.submission_verification_id
+  | Approved _ | Rejected _ | Rejected_with_flaws _ -> Some input.event_id
+  | Completed | Claimed | Started | Cancelled | Released | Created -> None
+
+let history_matches input history =
+  let expected =
+    match input.work with
+    | Submitted -> Some ("task_transition", "task")
+    | Approved _ | Rejected _ | Rejected_with_flaws _ ->
+        Some ("task_completion_verdict", "task_id")
+    | Completed | Claimed | Started | Cancelled | Released | Created -> None
+  in
+  Float.is_finite history.recorded_at &&
+  match verification_id input, expected, history.entry with
+  | Some id, Some (event_type, task_key), `Assoc fields ->
+      List.assoc_opt "verification_id" fields = Some (`String id)
+      && List.assoc_opt task_key fields = Some (`String input.task_id)
+      && List.assoc_opt "type" fields = Some (`String event_type)
+  | _ -> false
 (* The key a rejection that named flaws writes its progress under, in the
    source the outbox row is checked against. *)
 let flaw_progress_key = "flaw_progress"
@@ -227,14 +255,17 @@ let resolve_links state ~task_id ~goal_ids =
   Option.value ~default:state (freeze_pending_links state ~lookup)
 
 let head state = List.nth_opt state.pending 0
+let pending state = state.pending
 
-let acknowledge row state = match state.pending with
-  | first :: pending when first = row -> { state with pending }
-  | [] | _ :: _ -> state
+let acknowledge row state =
+  if List.mem row state.pending then
+    { state with pending = List.filter (fun pending -> pending <> row) state.pending }
+  else state
 
 let public_to_yojson state =
   let pending = List.filter_map (fun row ->
-      if is_progress row.input.work then Some {row with input={row.input with canonical_details=None}}
+      if is_progress row.input.work then
+        Some {row with input={row.input with canonical_details=None; verification_history=None}}
       else None) state.pending in
   let projection = {state with pending} in
   if projection=empty then None else Some (to_yojson projection)
@@ -245,6 +276,10 @@ let of_yojson json =
     let i = row.input in
     row.sequence > 0 && Result.is_ok (evidence i)
     && text i.event_id && text i.task_id && text i.revision_digest
+    && (match i.submission_verification_id with
+        | None -> true
+        | Some id -> i.work = Submitted && text id && String.equal id (String.trim id))
+    && Option.fold ~none:true ~some:(history_matches i) i.verification_history
     && Float.is_finite i.observed_at && Option.fold ~none:true ~some:text i.actor
     && Option.fold ~none:true ~some:text i.owner && Option.fold ~none:true ~some:text i.turn_ref
     && (match i.goal_ids with

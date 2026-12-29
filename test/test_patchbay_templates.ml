@@ -815,7 +815,7 @@ let check_wakes label names effects = Alcotest.(check (list string)) label names
 let task ?(goals = []) ~actor task_id move =
   let move_name = match move with
     | P.Created -> "created"
-    | P.Submitted -> "submitted"
+    | P.Submitted _ -> "submitted"
     | P.Transitioned transition -> S.task_transition_to_string transition in
   let revision = task_id ^ "-" ^ move_name in
   P.Task_moved { event_id = "event-" ^ revision; task_id; move; goals = P.Goals_linked goals;
@@ -872,12 +872,12 @@ let test_panel_templates_run_their_own_questions () =
   Alcotest.(check bool) "other boards do not ask a panel" true
     (List.is_empty (ask "elsewhere" P.Post_published));
   Alcotest.(check bool) "a task submission does not start a panel" true
-    (List.is_empty (trigger (task ~actor:"writer" "task-1" P.Submitted)))
+    (List.is_empty (trigger (task ~actor:"writer" "task-1" (P.Submitted None))))
 
 let test_starter_returns_the_producers_verdict () =
   let groups = [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] in
   let fx = route_preset "preset-starter-handoff" groups
-      (task ~actor:"maker" "task-1" P.Submitted) in
+      (task ~actor:"maker" "task-1" (P.Submitted None)) in
   check_wakes "submission reaches review" ["reviewer"] fx;
   let fx = route_preset "preset-starter-handoff" groups
       (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_rejected) in
@@ -908,7 +908,7 @@ let test_music_independent_tools_and_mix_task_verdict () =
   check_wakes "phrase success independently notifies mix" ["maker"] fx;
   let fx = step (tool "music_edit_audio") in
   check_wakes "edit success independently notifies mix" ["maker"] fx;
-  let fx = step (task ~actor:"maker" "mix-task" P.Submitted) in
+  let fx = step (task ~actor:"maker" "mix-task" (P.Submitted None)) in
   (* A quorum names the members it picked in an order the event's id turns. *)
   Alcotest.(check (list string)) "submitted mix reaches both mastering reviewers"
     ["qc-a"; "qc-b"] (List.sort String.compare (wake_names fx));
@@ -952,7 +952,7 @@ let test_addon_triage_verdict_switch () =
   (* A recheck belongs to the busy owner even when another analyst is idle. *)
   let step = route_preset "preset-addon-bidirectional"
       [{triage with members = ["maker", Patchbay_engine.Member_busy; "other", Member_idle]}] in
-  let fx = step (task ~actor:"maker" "triage-task" P.Submitted) in
+  let fx = step (task ~actor:"maker" "triage-task" (P.Submitted None)) in
   Alcotest.(check int) "submission alone takes neither branch" 0 (List.length fx);
   let decide outcome = step (judged ~task_id:"triage-task" ~producer:"maker" outcome) in
   let fx = decide S.Verdict_rejected in
@@ -1006,7 +1006,7 @@ let test_broadcast_station_routes_media_speech_and_qc () =
   check_wakes "submitted copy goes to the editor" ["editor"]
     (step (request ~event_id:"radio-script-1" ~output_id:"script_review" ~revision_digest:"script-1"));
   check_wakes "producer submission reaches director review" ["director"]
-    (step (task ~actor:"maker" "show-task" P.Submitted));
+    (step (task ~actor:"maker" "show-task" (P.Submitted None)));
   check_wakes "rejection returns to the producer" ["maker"]
     (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_rejected));
   Alcotest.(check bool) "approval refreshes the radio add-on" true

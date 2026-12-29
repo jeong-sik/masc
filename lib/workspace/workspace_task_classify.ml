@@ -255,6 +255,19 @@ let transition_log_event
     | Some value -> [ name, value ]
     | None -> []
   in
+  let verification_fields =
+    match to_status with
+    | AwaitingVerification { verification_id; _ } ->
+      let supersedes =
+        match from_status with
+        | AwaitingVerification { verification_id = previous; _ }
+          when not (String.equal previous verification_id) ->
+          [ "supersedes_verification_id", `String previous ]
+        | AwaitingVerification _ | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> []
+      in
+      ("verification_id", `String verification_id) :: supersedes
+    | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> []
+  in
   `Assoc
     ([ Workspace_task_loop_event.Key.event_type, `String Workspace_task_loop_event.transition_type
      ; "agent", `String agent_name
@@ -264,6 +277,7 @@ let transition_log_event
      ; Workspace_task_loop_event.Key.to_status, `String (task_status_to_string to_status)
      ; Workspace_task_loop_event.Key.recorded_at, `String now
      ]
+     @ verification_fields
      (* The task's owner *before* this transition (the [from_status]
         assignee). Recorded so a foreign-completion check is a direct
         [actor <> assignee] comparison instead of reconstructing ownership from

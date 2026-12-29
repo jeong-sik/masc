@@ -381,27 +381,39 @@ let handle_tasks ~tool_name ~start_time ctx args =
 let handle_task_history ~tool_name ~start_time ctx args =
   let task_id = get_string args "task_id" "" in
   let limit = max 0 (get_int args "limit" 50) in
-  match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Task_history.read ctx.config ~task_id)
-  with
-  | Ok { changes; unreadable_rows } ->
-    Tool_result.make_ok
-      ~tool_name
-      ~start_time
-      ~data:
-        (`Assoc
-          [ "changes", `List (List.take limit changes)
-          ; "older_changes", `Int (max 0 (List.length changes - limit))
-          ; "unreadable_rows", `Int unreadable_rows
-          ])
-      ()
-  | Error error ->
-    error_result_typed
-      ~tool_name
-      ~start_time
-      ~code:Internal_error
-      ("the Task ledger could not be read: " ^ Dated_jsonl.read_error_to_string error)
+  let verification_id =
+    match args with
+    | `Assoc fields -> List.assoc_opt "verification_id" fields
+    | _ -> None
+  in
+  let verification_id =
+    match verification_id with
+    | None -> Ok None
+    | Some (`String id) when String.trim id <> "" -> Ok (Some (String.trim id))
+    | Some _ -> Error "verification_id must be a non-empty string"
+  in
+  match verification_id with
+  | Error message -> workflow_rejection_result ~tool_name ~start_time message
+  | Ok verification_id ->
+    (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+       Task_history.read ?verification_id ctx.config ~task_id) with
+     | Ok { changes; unreadable_rows } ->
+       Tool_result.make_ok
+         ~tool_name
+         ~start_time
+         ~data:
+           (`Assoc
+             [ "changes", `List (List.take limit changes)
+             ; "older_changes", `Int (max 0 (List.length changes - limit))
+             ; "unreadable_rows", `Int unreadable_rows
+             ])
+         ()
+     | Error error ->
+       error_result_typed
+         ~tool_name
+         ~start_time
+         ~code:Internal_error
+         ("the Task ledger could not be read: " ^ Dated_jsonl.read_error_to_string error))
 
 include Tool_task_schemas
 (* Dispatch function *)

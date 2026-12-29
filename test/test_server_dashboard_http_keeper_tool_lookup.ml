@@ -347,6 +347,19 @@ let test_curator_status_follows_the_current_reader () =
     let read ?see_header headers =
       get ~router ~headers ?see_header state "/api/v1/dashboard/workspace-memory-curator" in
     let worker = Rbac.worker_headers fx and admin = Rbac.admin_headers fx in
+    let operator_token user_id =
+      let open Authz_types in
+      let scope =
+        { Authorization_scope.all with
+          allowed_effects = Effect_scope.only Effect.(Set.of_list [Read_state; Manage_operator_keeper]) }
+      in
+      match Authz_pat.issue fx.zone ~user_id ~draw:(fun () -> Random_id.hex ~bytes:16)
+              ~scope ~expires_at_ms:None with
+      | Ok token -> Rbac.pat_headers token
+      | Error err -> Alcotest.fail (Authz_write.error_to_string err)
+    in
+    let privileged = operator_token fx.admin_user_id in
+    let scoped_worker = operator_token fx.worker_user_id in
     let owner headers =
       let directives = ref [] in
       let see_header line =
@@ -362,6 +375,8 @@ let test_curator_status_follows_the_current_reader () =
       member "owner" body
     in
     Alcotest.(check int) "anonymous read denied" 401 (fst (read []));
+    Alcotest.(check int) "a Player cannot read workspace state" 403
+      (fst (read (Rbac.player_session_headers fx)));
     Alcotest.(check bool) "no owner still means no owner" true (owner worker = `Null);
     (* Produce an actual read failure. The owner must finish its pass before
        we compare what different sessions can see of that same failure. *)
@@ -374,21 +389,23 @@ let test_curator_status_follows_the_current_reader () =
     (match Curator.For_testing.await_idle ~base_path () with
      | Owner_idle _ -> ()
      | Owner_stopped | Owner_missing -> Alcotest.fail "no classification attempt");
-    let diagnostic () =
-      let outcome = owner admin |> member "last_pass" |> member "outcome" in
+    let diagnostic headers =
+      let outcome = owner headers |> member "last_pass" |> member "outcome" in
       let failure = member "classification" outcome in
       Alcotest.(check bool) "operator can diagnose the failed pass" true
         (member "kind" failure = `String "host_failed");
       member "detail" failure |> to_string
     in
-    let detail = diagnostic () in
+    let detail = diagnostic admin in
     Alcotest.(check bool) "a real diagnostic was present" true (String.length detail > 0);
     List.iter (fun headers ->
       let visible = owner headers in
       Alcotest.(check bool) "only the phase crosses the member boundary" true
         (visible = `Assoc ["phase", `String "idle"]))
-      [worker; Rbac.pat_headers fx.worker_pat; Rbac.pat_headers fx.admin_pat];
-    Alcotest.(check string) "switching readers did not consume the diagnostic" detail (diagnostic ()))
+      [worker; Rbac.pat_headers fx.worker_pat; Rbac.pat_headers fx.admin_pat; scoped_worker];
+    Alcotest.(check string) "admin token naming the operator effect sees the same failure"
+      detail (diagnostic privileged);
+    Alcotest.(check string) "switching readers did not consume the diagnostic" detail (diagnostic admin))
 
 let test_raw_io_routes_require_admin () =
   with_workspace (fun env sw state config store ->

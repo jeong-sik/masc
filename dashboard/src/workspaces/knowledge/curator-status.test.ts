@@ -31,8 +31,13 @@ it('drops the previous diagnostic when the new read only permits the current pha
   answer = ended({ kind: 'host_failed', detail })
   const view = render(html`<${CuratorStatus} readAt=${1} />`)
   await waitFor(() => expect(view.container.textContent).toContain(detail))
-  answer = { owner: { phase: 'asking' } }
+  let release!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { release = resolve })
+  vi.mocked(fetch).mockReturnValueOnce(pending)
   view.rerender(html`<${CuratorStatus} readAt=${2} />`)
+  expect(view.container.querySelector('[aria-busy="true"]')).not.toBeNull()
+  expect(view.container.textContent).not.toContain(detail)
+  release(Response.json({ owner: { phase: 'asking' } }))
   const phase = await view.findByRole('status')
   expect(phase.textContent).toBeTruthy()
   expect(view.container.textContent).not.toContain(detail)

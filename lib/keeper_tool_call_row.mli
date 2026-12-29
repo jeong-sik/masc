@@ -64,6 +64,9 @@ type call =
           still means something beside [turn] and [planned_index], so it is
           written unchanged. *)
   ; planned_index : int option
+  ; batch_id : Agent_core.Tool_contract.Batch_id.t option
+      (** Assigned by the scheduler per admitted cohort. Absent for calls
+          without an observed batch, including old records. *)
   ; batch_index : int option
   ; batch_size : int option
   ; execution_mode : Agent_core.Tool_contract.execution_mode option

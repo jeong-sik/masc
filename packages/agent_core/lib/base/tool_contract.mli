@@ -83,6 +83,15 @@ module Occurrence : sig
   val compare : t -> t -> int
 end
 
+module Batch_id : sig
+  (** One admitted cohort in one pass of the scheduler. Observational only.
+      A retry of the same plan is a different cohort. *)
+  type t
+  val create : unit -> (t, string) result
+  val to_string : t -> string
+  val of_string : string -> t option
+end
+
 module Invocation : sig
   type t
 
@@ -102,4 +111,9 @@ module Invocation : sig
   val schedule : t -> schedule
   val completion : t -> completion
   val planned_index : t -> int
+  val batch_id : t -> Batch_id.t option
+  val observe_batch : Batch_id.t -> schedule:schedule -> t -> t
+  (** Bind a scheduler observation after resolving the canonical invocation.
+      A replay with a different schedule retains its original coordinates
+      and does not claim membership in the new cohort. *)
 end

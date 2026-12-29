@@ -290,11 +290,16 @@ let runtime_lens_swimlane_completeness ~checkpoint_owner scan lane =
     (runtime_lens_swimlane_completeness_typed ~checkpoint_owner scan lane)
 
 let runtime_lens_swimlane_rendered_completeness ~checkpoint_owner scan lane
-    event_count =
+    ~gap_codes event_count =
   let completeness =
-    if lane = Lane_tool_runtime && event_count = 0
-    then Completeness_not_observed
-    else runtime_lens_swimlane_completeness_typed ~checkpoint_owner scan lane
+    match lane with
+    | Lane_tool_runtime ->
+      (* Only the selected turn's ledger can report tool coverage. *)
+      if gap_codes <> [] then Completeness_incomplete
+      else if event_count = 0 then Completeness_not_observed
+      else Completeness_complete
+    | Lane_keeper | Lane_masc_policy_runtime | Lane_agent_core_agent | Lane_memory_context ->
+      runtime_lens_swimlane_completeness_typed ~checkpoint_owner scan lane
   in
   swimlane_completeness_to_string completeness
 
@@ -342,7 +347,7 @@ let runtime_lens_swimlane_json scan gaps ~checkpoint_owner ~lane ~label ~events
       ( "completeness",
         `String
           (runtime_lens_swimlane_rendered_completeness ~checkpoint_owner scan
-             lane event_count) );
+             lane ~gap_codes event_count) );
       ("gap_codes", Json_encode.string_list gap_codes);
       ( "gap_badge",
         match gap_codes with

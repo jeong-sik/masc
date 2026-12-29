@@ -870,6 +870,12 @@ let test_only_non_tool_use_blocks () =
   check int "empty results" 0 (List.length results)
 ;;
 
+let batch_id (result : Agent_tools.tool_execution_result) =
+  match Tool_contract.Invocation.batch_id result.invocation with
+  | Some id -> Tool_contract.Batch_id.to_string id
+  | None -> fail "scheduled tool has no batch observation"
+;;
+
 let test_concurrent_tools_share_batch () =
   Eio_main.run
   @@ fun env ->
@@ -904,7 +910,8 @@ let test_concurrent_tools_share_batch () =
   match results with
   | [ first; second ]
     when (not (tool_result_outcome_is_error first.outcome))
-         && not (tool_result_outcome_is_error second.outcome) -> ()
+         && not (tool_result_outcome_is_error second.outcome) ->
+    check string "one scheduling decision" (batch_id first) (batch_id second)
   | _ -> fail "concurrent batch should allow both tools to start"
 ;;
 
@@ -1036,7 +1043,9 @@ let test_serial_barrier_splits_concurrent_batches () =
          && second.content = "serial_mid"
          && (not (tool_result_outcome_is_error second.outcome))
          && third.content = "concurrent_after"
-         && not (tool_result_outcome_is_error third.outcome) -> ()
+         && not (tool_result_outcome_is_error third.outcome) ->
+    check int "each barrier starts a new cohort" 3
+      (List.map batch_id results |> List.sort_uniq String.compare |> List.length)
   | _ -> fail "serial tool should separate concurrent batches"
 ;;
 

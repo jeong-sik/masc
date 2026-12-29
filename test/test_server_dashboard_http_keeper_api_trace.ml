@@ -1999,6 +1999,105 @@ let test_purge_keeps_every_message =
   check int "and every atom" count (atoms purged.messages)
 ;;
 
+let test_clock_groups_follow_only_scheduled_calls () =
+  with_temp_dir @@ fun dir ->
+  let config = Workspace.default_config dir in
+  let keeper_name = "clock-group-keeper" and trace_id = "trace-scheduled" in
+  let module Manifest = Keeper_runtime_manifest in
+  let module Batch = Agent_core.Tool_contract.Batch_id in
+  let module Calls = Keeper_tool_call_log in
+  Calls.reset_for_testing ();
+  Fun.protect ~finally:Calls.reset_for_testing @@ fun () ->
+  Calls.init ~base_path:dir ();
+  let ctx : Manifest.turn_context =
+    { manifest_keeper_name = keeper_name; manifest_trace_id = trace_id
+    ; manifest_keeper_turn_id = Some 7 }
+  in
+  let event = Manifest.Provider_lane_resolved in
+  let refs = Manifest.clock_refs_for_context ctx ~event () in
+  let routed lane refs =
+    Manifest.make_for_context ctx ~event ~decision:(`Assoc
+      [ "resolved_lane", `String lane; "clock_refs", refs ]) ()
+  in
+  let old = routed "configured" (`Assoc ["tool_batch_id", `String "guessed"]) in
+  let open Yojson.Safe.Util in
+  check bool "a routing decision does not manufacture a batch" true
+    (member "tool_batch_id" refs = `Null);
+  check bool "historic routing ids stay out of the public row" true
+    (Manifest.public_to_json old |> member "decision" |> member "clock_refs"
+     |> member "tool_batch_id" = `Null);
+  let path = Manifest.path_for_trace config ~keeper_name ~trace_id in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun out ->
+    List.iter (fun row -> Printf.fprintf out "%s\n" (Yojson.Safe.to_string (Manifest.to_json row)))
+      [routed "none" refs; old; routed "retry" refs]);
+  let scan = Runtime_lens_scan.read_runtime_manifest_scan
+      ~config ~keeper_name ~trace_id ~limit:8 () in
+  check int "three routing decisions" 3 scan.total_rows;
+  let read () =
+    Calls.flush_now ();
+    let lens = Server_dashboard_http_keeper_api_runtime_lens.runtime_lens_json
+        ~config ~keeper_name ~trace_id scan in
+    let lane = lens |> member "swimlanes" |> member "tool_runtime" in
+    let groups = lens |> member "clock_groups" |> to_list
+                 |> List.filter (fun group -> member "group_type" group = `String "tool_batch") in
+    let edges = lens |> member "clock_edges" |> to_list
+                |> List.filter (fun edge -> member "tool_batch_id" edge <> `Null) in
+    check int "lane counts only calls with evidence" (List.length edges)
+      (lane |> member "event_count" |> to_int);
+    groups, lane |> member "terminal_status" |> to_string
+  in
+  let fresh () = match Batch.create () with Ok id -> id | Error detail -> fail detail in
+  let first = fresh () and retry = fresh () in
+  let emit ?(keeper_turn_id=7) ?batch_id ?(size=2) ?(disposition=Tool_result.Completed ())
+      planned_index id =
+    let execution_id = Ids.Execution_id.of_string id in
+    Calls.log_call ~keeper_name ~trace_id ~turn:0 ~keeper_turn_id ~tool_name:"read"
+      ~input:(`Assoc []) ~output_text:"" ~duration_ms:1. ~wire_outcome:Tool_result.Ok
+      ~disposition ~execution_id ~physical_execution_id:execution_id
+      ~planned_index ?batch_id ~batch_size:size ~batch_index:0 ()
+  in
+  emit ~keeper_turn_id:8 ~batch_id:(fresh ()) ~size:1 0 "other-turn";
+  let groups, status = read () in
+  check int "no batches from configured lanes, retries or other turns" 0 (List.length groups);
+  check string "no observed tools" "not_observed" status;
+  let verify groups batch expected closed =
+    let group = List.find (fun g -> member "group_id" g = `String (Batch.to_string batch)) groups in
+    check (list string) "exact execution identities" expected
+      (group |> member "execution_ids" |> to_list |> List.map to_string);
+    check bool "settlement" closed (group |> member "closed" |> to_bool)
+  in
+  emit ~batch_id:first 0 "first";
+  verify (fst (read ())) first ["first"] false;
+  emit ~batch_id:first ~disposition:(Tool_result.Deferred ()) 1 "second";
+  emit ~batch_id:retry 0 "retry-a";
+  emit ~batch_id:retry ~disposition:(Tool_result.Failed Tool_result.Runtime_failure)
+    1 "retry-b";
+  let groups, status = read () in
+  check int "retry has its own cohort even with the same coordinates" 2 (List.length groups);
+  check string "the first cohort is still pending" "open" status;
+  verify groups first ["first"; "second"] false;
+  verify groups retry ["retry-a"; "retry-b"] true;
+  let conflicting = fresh () in
+  emit ~batch_id:conflicting 0 "x";
+  emit ~batch_id:conflicting 0 "y";
+  verify (fst (read ())) conflicting ["x"; "y"] false;
+  emit 0 "historic";
+  let groups, status = read () in
+  check int "a call with no recorded batch gets none" 3 (List.length groups);
+  check string "lost attribution is visible" "partial" status;
+  for i = 1 to Keeper_tool_call_view.max_limit do
+    emit ~batch_id:(fresh ()) ~size:1 0 (Printf.sprintf "many-%d" i)
+  done;
+  Calls.flush_now ();
+  let lens = Server_dashboard_http_keeper_api_runtime_lens.runtime_lens_json
+      ~config ~keeper_name ~trace_id scan in
+  check bool "bounded ledger reported a cut" true
+    (lens |> member "tool_coverage" |> member "truncated" |> to_bool);
+  check string "truncated observations cannot complete the lane" "incomplete"
+    (lens |> member "swimlanes" |> member "tool_runtime" |> member "completeness" |> to_string)
+;;
+
 let test_clock_groups_accumulate_edges_per_turn () =
   with_temp_dir @@ fun dir ->
   let config = Workspace.default_config dir in
@@ -2222,6 +2321,8 @@ let () =
             "clock groups accumulate edges per turn"
             `Quick
             test_clock_groups_accumulate_edges_per_turn
+        ; test_case "only observed scheduler batches get clock groups"
+            `Quick test_clock_groups_follow_only_scheduled_calls
         ] )
     ; ( "prompt_capture"
       , [ test_case "same turn reflects preparation and settlement separately"

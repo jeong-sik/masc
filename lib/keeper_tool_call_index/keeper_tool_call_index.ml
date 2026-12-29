@@ -1601,6 +1601,38 @@ type window =
   ; ledger_from : float option
   }
 
+let read_window ~files ~ledger_from ~limit locations =
+  let truncated = List.length locations > limit in
+  let kept =
+    match locations with
+    | _oldest :: rest when truncated -> rest
+    | _ :: _ | [] -> locations
+  in
+  let* entries = rows_of_locations ~files kept in
+  Ok { entries; truncated; ledger_from }
+;;
+
+let rows_for_turn ~store ~keeper_name ~trace_id ~keeper_turn_id ~limit =
+  if limit <= 0 || limit = max_int then Error "rows_for_turn: invalid limit"
+  else
+    with_index ~store ~read:(fun ~files index ->
+      let* ledger_from = select_oldest_ts index in
+      let* locations =
+        read_locations index ~operation:"select turn"
+          "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+           FROM rows WHERE keeper_name = ? AND trace_id = ? AND keeper_turn_id = ? \
+           ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ?"
+          [ Sqlite3.Data.TEXT keeper_name; Sqlite3.Data.TEXT trace_id
+          ; int keeper_turn_id; int (limit + 1) ]
+      in
+      let* window = read_window ~files ~ledger_from ~limit locations in
+      if List.for_all
+           (fun row -> turn_identity row = Some (Some trace_id, keeper_turn_id))
+           window.entries
+      then Ok window
+      else Error "selected turn disagrees with the ledger")
+;;
+
 let rows_between ~store ?keeper_name ~from ~until ~limit () =
   if limit <= 0 then Error "rows_between: limit must be positive"
   else if not (Float.is_finite from && Float.is_finite until) then
@@ -1615,14 +1647,7 @@ let rows_between ~store ?keeper_name ~from ~until ~limit () =
         let* locations =
           select_locations_between index ~keeper_name ~from ~until ~n:(limit + 1)
         in
-        let truncated = List.length locations > limit in
-        let kept =
-          match locations with
-          | _oldest :: rest when truncated -> rest
-          | _ :: _ | [] -> locations
-        in
-        let* entries = rows_of_locations ~files kept in
-        Ok { entries; truncated; ledger_from })
+        read_window ~files ~ledger_from ~limit locations)
 ;;
 
 type span =

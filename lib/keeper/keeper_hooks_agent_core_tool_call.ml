@@ -174,6 +174,7 @@ let row
   ; physical_execution_id = execution_id
   ; tool_use_id = Some (Invocation.tool_use_id invocation)
   ; planned_index = Some schedule.planned_index
+  ; batch_id = Invocation.batch_id invocation
   ; batch_index = Some schedule.batch_index
   ; batch_size = Some schedule.batch_size
   ; execution_mode = Some schedule.execution_mode

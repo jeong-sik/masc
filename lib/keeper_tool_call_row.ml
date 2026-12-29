@@ -38,6 +38,7 @@ type call =
   ; physical_execution_id : Ids.Execution_id.t option
   ; tool_use_id : string option
   ; planned_index : int option
+  ; batch_id : Agent_core.Tool_contract.Batch_id.t option
   ; batch_index : int option
   ; batch_size : int option
   ; execution_mode : Agent_core.Tool_contract.execution_mode option
@@ -440,6 +441,7 @@ let to_json ~ts call : Yojson.Safe.t =
              call.physical_execution_id
          ; text "tool_use_id" call.tool_use_id
          ; count "planned_index" call.planned_index
+         ; field "batch_id" (string_of Agent_core.Tool_contract.Batch_id.to_string) call.batch_id
          ; count "batch_index" call.batch_index
          ; count "batch_size" call.batch_size
          ; field

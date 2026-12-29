@@ -567,6 +567,7 @@ let log_call
       ?physical_execution_id
       ?tool_use_id
       ?planned_index
+      ?batch_id
       ?batch_index
       ?batch_size
       ?execution_mode
@@ -619,6 +620,7 @@ let log_call
     ; physical_execution_id
     ; tool_use_id
     ; planned_index
+    ; batch_id
     ; batch_index
     ; batch_size
     ; execution_mode

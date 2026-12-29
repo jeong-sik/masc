@@ -140,6 +140,17 @@ module Occurrence = struct
   let equal a b=compare a b=0
 end
 
+module Batch_id = struct
+  type t = string
+  let create = Llm_provider.Random_id.create
+  let to_string t = t
+  let of_string id =
+    if String.length id = 32
+       && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) id
+    then Some id
+    else None
+end
+
 module Invocation = struct
   type t =
     { tool_use_id : string
@@ -147,18 +158,22 @@ module Invocation = struct
     ; schedule : schedule
     ; completion : completion
     ; occurrence : Occurrence.t option
+    ; batch_id : Batch_id.t option
     }
 
   let create ~tool_use_id ~turn ~schedule ~completion =
-    { tool_use_id; turn; schedule; completion;occurrence=None }
+    { tool_use_id; turn; schedule; completion; occurrence = None; batch_id = None }
   ;;
 
   let of_occurrence occurrence ~tool_use_id ~turn ~schedule ~completion =
-    {tool_use_id;turn;schedule;completion;occurrence=Some occurrence}
+    {tool_use_id;turn;schedule;completion; occurrence = Some occurrence; batch_id = None }
   let occurrence t=t.occurrence
   let tool_use_id t = t.tool_use_id
   let turn t = t.turn
   let schedule t = t.schedule
   let completion t = t.completion
   let planned_index t = t.schedule.planned_index
+  let batch_id t = t.batch_id
+  let observe_batch batch_id ~schedule t =
+    { t with batch_id = if t.schedule = schedule then Some batch_id else None }
 end

@@ -1,6 +1,7 @@
 open Server_dashboard_http_keeper_runtime_manifest_scan
 open Server_dashboard_http_keeper_runtime_lens_swimlane
 
+module Tools = Server_dashboard_http_keeper_runtime_lens_tools
 module Scan_summary = Server_dashboard_http_keeper_api_scan_summary
 
 let selected_keeper_turn_id = Scan_summary.selected_keeper_turn_id
@@ -51,6 +52,11 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
         (finished_turns_checkpoint_owner ~checkpoint_owner_of_runtime_id scan)
       scan
   in
+  let tools =
+    Tools.read
+      ~config ~keeper_name ~trace_id ~keeper_turn_id
+  in
+  let gaps = gaps @ tools.gaps in
   let checkpoint_owner =
     finished_turns_checkpoint_owner ~checkpoint_owner_of_runtime_id swimlane_scan
   in
@@ -185,8 +191,10 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
               runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:Lane_tool_runtime
                 ~label:"Tool Runtime"
                 ~events:[]
-                ~synthetic_events:[]
-                ~terminal_status:"not_observed" );
+                ~synthetic_events:(match tools.edges with
+                  | [] -> []
+                  | calls -> [Tools.event, List.length calls])
+                ~terminal_status:tools.status );
             ( "memory_context",
               runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:Lane_memory_context
                 ~label:"Memory/Context/Checkpoint"
@@ -200,11 +208,12 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
                 ~terminal_status:(runtime_lens_memory_terminal_status scan)
                 ~synthetic_events:[] );
           ] );
+      ("tool_coverage", tools.coverage);
       ( "clock_edges",
-        Server_dashboard_http_keeper_runtime_lens_clock_edges.runtime_lens_clock_edges_json
-          scan );
+        `List (Server_dashboard_http_keeper_runtime_lens_clock_edges.clock_edge_jsons scan
+               @ tools.edges) );
       ( "clock_groups",
-        Server_dashboard_http_keeper_runtime_lens_clock_groups.runtime_lens_clock_groups_json
-          scan );
+        `List (Server_dashboard_http_keeper_runtime_lens_clock_groups.clock_group_jsons scan
+               @ tools.groups) );
       ("gaps", `List (List.map runtime_lens_gap_json gaps));
     ]

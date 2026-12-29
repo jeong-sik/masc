@@ -4,9 +4,9 @@
 // source added to a program reaches every one of them.
 import { spawn } from 'node:child_process'
 import { access, chmod, mkdtemp, rename, rm } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { constants, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
@@ -80,7 +80,9 @@ export async function installPrograms(directory, { signal } = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves links in the module's own path but not in the one it was
+// started with, so an install under a linked folder compares the real paths.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   const stop = new AbortController()
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(name, () => stop.abort())
   const [command, name, output, ...rest] = process.argv.slice(2)

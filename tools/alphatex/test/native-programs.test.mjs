@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { programs, sourceGroups, sourcePaths } from '../native-programs.mjs'
 
@@ -22,9 +22,9 @@ printf 'built' > "$output"
 case $output in */"\${REFUSE:-none}") exit 1 ;; esac
 `)
   await chmod(join(bin, 'xcrun'), 0o755)
-  const install = refuse => spawnSync(process.execPath, [script, 'install', runtime],
+  const install = (refuse, command = script) => spawnSync(process.execPath, [command, 'install', runtime],
     { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, REFUSE: refuse ?? '' } })
-  return { runtime, install }
+  return { root, runtime, install }
 }
 
 test('an install adds the missing programs and leaves a program already there alone', async t => {
@@ -44,6 +44,14 @@ test('a program that does not compile fails the install, leaves nothing partial 
   const left = await readdir(runtime)
   assert.ok(!left.some(name => name.includes('music-arrangement')), left.join(' '))
   assert.equal(install().status, 0)
+  assert.deepEqual((await readdir(runtime)).sort(), Object.keys(programs).sort())
+})
+
+test('an install started through a linked folder adds the programs', async t => {
+  const { root, runtime, install } = await installation(t)
+  await symlink(dirname(script), join(root, 'linked'))
+  const result = install(undefined, join(root, 'linked', 'native-programs.mjs'))
+  assert.equal(result.status, 0, result.stderr)
   assert.deepEqual((await readdir(runtime)).sort(), Object.keys(programs).sort())
 })
 

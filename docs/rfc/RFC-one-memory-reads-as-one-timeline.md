@@ -65,24 +65,14 @@ related: []
 
 | 파일 | 담는 것 | 턴 |
 |---|---|---|
-| `<keepers>/<k>.memory-journal.jsonl` | commit 마다 더한·뺀 사실, 대체 링크, 버린 이유, 지지 무효, ordered program | ordered program 줄만 그 program 이 읽은 턴들의 `turn_ref`. 나머지는 `source.trace_id` 만 |
-| `<keepers>/<k>.memory-absorbed.jsonl` | 흡수: `memory_id` → `into`, 흡수된 사실 | `trace_id` 만 |
-| `<keepers>/<k>.memory-events.jsonl` | retrieved{query}·retracted·revised | `trace_id` 만 |
-| `.masc/keepers/<k>.decisions.jsonl` | memory_search 의 query 와 맞은 id | 있을 때만 |
-| `.masc/keepers/<k>/memory-selection-evaluations.jsonl` | select 판정 | `purpose` 안에 |
-| `.masc/keepers/<k>/memory-recall-evaluations.jsonl` | 턴마다 자동으로 고른 id 와 id 마다 결과 | 있음 |
+| `<keepers>/<k>.memory-log.jsonl`과 보관된 구간 | 쓰기, 교정, 철회, 흡수, 보관과 지원 관계의 변화 | 읽기에서 다룬 `turn_ref` 등 해당 연산이 남긴 근거 |
+| `<keepers>/<k>.memory-events.jsonl` | 검색이나 목록 조회에 반환된 ID별 사건 | `trace_id`가 있을 때만 |
+| Keeper 결정 기록 | `memory_search`의 검색어, 범위, 결과 ID와 읽기 오류 | `turn_ref`가 있을 때만 |
+| [요청 입력 기록](../spec/12-memory-systems.md#context-delivery-evidence) | 실제 답변과 연결된 입력에서 확인할 수 있는 일반 기억 요약의 ID와 판본 | `turn_ref`와 요청 식별자 |
 
-코드: events `lib/keeper/keeper_memory_os_events.ml` 13~23행, decisions `lib/keeper/keeper_tool_memory_runtime.ml` 1309~1332행, selection `lib/keeper/keeper_workspace_memory_selection_io.ml` 14·43~50행(턴은 `lib/keeper/keeper_memory_select.ml` 111행의 purpose), recall `lib/keeper/keeper_memory_recall_evaluation.ml` 136·245~293행.
-
-- 한 행위가 두 번 적힌다. 둘을 잇는 행위 id 는 없다.
-  - search: events 와 decisions(`lib/keeper/keeper_tool_memory_runtime.ml` 1302~1332행).
-  - select: events 와 selection 평가(`lib/keeper/keeper_memory_select.ml` 164~175행).
-  - 고침·철회(운영자 지우기 포함): 저널과 events.
-  - events 를 쓰는 곳은 이 셋뿐이다. `rg "Keeper_memory_os_events\.(Retrieved|Retracted|Revised)" lib/` 가 9곳을 찾고, 모두 위 행위 안에 있다.
-- `ctx.turn_ref` 는 search·select 에는 넘어가고 write·retract 에는 넘어가지 않는다(`lib/keeper/keeper_tool_runtime.ml` 375~399행).
-- Librarian commit 줄에는 입력 `turn_ref` 의 trace 만 남고 턴 번호는 빠진다(`lib/keeper/keeper_librarian_durable_commit.ml` 425·522행).
-- 고른 기억의 본문이 요청에 들어갔는지, 용량 때문에 상태 줄만 갔는지, 본문이 없었는지는 `delivery` 의 mutable 값이다(`lib/keeper/keeper_memory_recall_blocks.ml` 17~73행). 시도마다, 요청마다 다시 정해지고 한 턴 안에서도 바뀐다.
-- 턴마다 실제 system prompt 와 메시지는 provider 입력 snapshot 으로 남는다(`lib/keeper/keeper_provider_input_snapshot.mli` 1~16행). 거기서 어떤 기억이 들어갔는지 알려면 렌더된 글을 읽어야 한다. 기억 id 로 된 기록은 없다.
+검색 결과와 조회 사건에 같은 `retrieval_id`가 있을 때만 해당 검색의 판본을 잇는다.
+검색이나 목록 반환 기록만으로는 모델에 전달됐는지, 결정에 쓰였는지 알 수 없다.
+교정과 철회는 [Librarian 저널](../../lib/librarian/librarian_log.mli)을 따른다.
 
 ### 1.3 지금 화면
 
@@ -134,7 +124,7 @@ related: []
 - **형제**: C 가 A 와 B 를 흡수했으면, A 의 줄에는 "B 와 함께 C 로 흡수됨" 한 줄만 있다. B 의 과거는 따라오지 않는다.
 - **삶**: 같은 id 가 생겼다 빠지고 다시 생기면 삶이 둘이다. 줄은 고른 사건이 속한 삶에서 시작한다.
 - **끊김**: 운명이 기록되지 않았으면 줄은 거기서 "무엇이 됐는지 기록 없음"으로 끝난다. 버린 이유만 있으면 그 이유로 끝난다. 짐작으로 메우지 않는다.
-- **한 행위는 한 기록에서**: search 는 decisions, select 는 selection 평가, 고침·철회·흡수는 저널에서 읽는다. events 는 같은 행위의 사본이라 줄에 넣지 않는다. 한 행위가 두 번 보이지 않는다.
+- **한 행위는 한 기록에서**: search 는 decisions, 고침·철회·흡수는 저널에서 읽는다. events의 조회 사건은 해당 검색 결과에 묶어 같은 행위가 두 번 보이지 않게 한다.
 - 턴이 없으면 "턴 기록 없음" 이라고 적는다.
 - 기록끼리는 id 로 맞춘다. 흡수 기록은 활동 projection 처럼 같은 commit 의 trace·시각·사실이 모두 같을 때만 그 commit 에 잇는다(`lib/keeper/keeper_memory_activity.ml` 96~99행). 시각이 비슷하다고 잇지 않는다.
 - 한 번도 현재 사실이 아니었던 id(ordered program 의 중간 사실, commit 에 이어지지 않은 흡수 기록)는 줄에 넣지 않는다.
@@ -236,7 +226,7 @@ L1a 와 L1b 는 한 스택으로 연달아 병합한다. 부르는 곳 없는 li
 
 masc 규칙대로 보낸 요청, 저장된 상태, 판정만 본다. 화면 글과 배치는 시험하지 않는다.
 
-- L1a: 만든 저널·흡수·decisions·selection·recall 파일로 줄을 계산하고, 사건의 종류와 순서를 본다. events 의 사본 줄이 줄에 두 번 나오지 않는다.
+- L1a: 만든 저널·decisions·요청 입력 기록으로 줄을 계산하고, 사건의 종류와 순서를 본다. events 의 사본 줄이 줄에 두 번 나오지 않는다.
 - L2: `delivered` 줄의 결과가 그 요청의 `delivery` 상태와 같다.
 
 ## 5. 대안
@@ -262,6 +252,6 @@ masc 규칙대로 보낸 요청, 저장된 상태, 판정만 본다. 화면 글�
 - 저널이 돌아가며 잘리는지(rotation). 그런 코드를 찾지 못했다.
 - 10-20·10-21 의 Librarian commit 들이 왜 운명 없이 사실을 뺐는지. 그 뒤로 0건이라 원인을 찾지 않았다.
 - successor recall 이 program 밖 흡수를 따라가지 않는 것이 지금도 맞는 선택인지. 계약은 그렇게 적는다. 계약을 쓸 때 흡수가 주로 program 안에서 일어났는지는 찾지 않았다.
-- events 를 없앨 때 RFC-0418 의 회수 요약이 decisions·selection 에서 같은 값을 내는지.
+- events 를 없앨 때 RFC-0418 의 회수 요약이 decisions 에서 같은 값을 내는지.
 - Librarian 이 대화에서 뽑은 사실의 턴. RFC a-memory-remembers-who-said-it 가 정한다.
 - tool call 기록(`.masc/tool_calls/`)의 보존 기간. 이 RFC 는 그 기록으로 턴을 맞추지 않는다.

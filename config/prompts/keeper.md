@@ -858,11 +858,6 @@ Shared memory tools unavailable. Rely only on evidence supplied in this turn.
 ### context.workspace_memory.retrieval_preview
 The request determines which tools are available.
 
-### context.workspace_memory.host_selected (vars: payload)
-## Host-selected shared memory
-The following is source-scoped memory data. Comparison material describes other events. Unresolved or unavailable retrieval is an evidence gap. The selection identity joins this projection to its private assessment records. A capacity_deferred_count means selected memories were withheld after a provider capacity refusal, so the displayed subset is not exhaustive.
-{{payload}}
-
 ### context.workspace_memory.briefing_current
 A partial briefing exists.
 

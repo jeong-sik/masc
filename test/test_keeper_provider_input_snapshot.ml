@@ -78,7 +78,6 @@ let capture_for ?reply_request_node_id ?(messages = [ message ]) ?(wire = wire)
     ~runtime_profile:"local"
     ~reply_request_node_id
     ~automatic_memory_digest:None
-    ~automatic_world_recall:None
     ~wire
     ~system_prompt:"exact system prompt"
     ~messages
@@ -347,7 +346,6 @@ let test_shared_pool_and_nested_worker_round_trip () =
           ~runtime_profile:"local"
           ~reply_request_node_id:None
           ~automatic_memory_digest:None
-          ~automatic_world_recall:None
           ~wire
           ~system_prompt:"new prompt from the worker"
           ~messages:[ message ]
@@ -591,7 +589,7 @@ let test_reply_capture_selects_the_original_append () =
       match
         Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
           ~absolute_turn:7 ~runtime_profile:"local" ~reply_request_node_id:(Some node_id)
-          ~automatic_memory_digest:None ~automatic_world_recall:None
+          ~automatic_memory_digest:None
           ~wire ~system_prompt:prompt ~messages:[ message ] ~tools:[]
       with
       | Some id -> id
@@ -697,7 +695,6 @@ let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
       ignore (Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
         ~absolute_turn ~runtime_profile:"local" ~reply_request_node_id ~wire
         ~automatic_memory_digest:carrier ~system_prompt:"fixture system prompt"
-        ~automatic_world_recall:None
         ~messages ~tools:[])
     in
     write 1 None;
@@ -783,7 +780,6 @@ let test_another_trace_does_not_end_the_scan () =
       ~runtime_profile:"local"
       ~reply_request_node_id:None
       ~automatic_memory_digest:None
-      ~automatic_world_recall:None
       ~wire
       ~system_prompt:"exact system prompt"
       ~messages:[ message ]
@@ -821,7 +817,6 @@ let test_a_snapshot_keeps_its_history_media_live () =
     ignore (Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
       ~absolute_turn:1 ~runtime_profile:"local" ~reply_request_node_id:None
       ~automatic_memory_digest:None
-      ~automatic_world_recall:None
       ~wire ~system_prompt:"" ~messages:[ image_message ] ~tools:[]);
     let manifest = read_for config keeper 1 in
     (match manifest.Snapshot.mf_snapshot.messages with
@@ -853,27 +848,16 @@ let test_message_payload_matches_the_serialised_message () =
     (Agent_core_sha256.to_hex (Snapshot.payload_sha256 payload))
 ;;
 
-let test_world_recall_requires_a_fresh_carrier () =
+let test_read_archived_world_recall () =
   with_workspace (fun config ->
     let text = "host recall carried the tested World entries" in
     let carrier = Agent_core.Agent_turn.make_system_context_message text in
     let historical = { carrier with origin = Historical_system_context } in
-    let ordinary_user = { carrier with origin = Conversation } in
-    let recovery = { message with origin = Recovery_instruction } in
-    let fact : Keeper_workspace_memory_host_recall.delivered_fact =
+    let fact : Snapshot.captured_world_fact =
       { fact_id = "wf-312d13c497fc3faf7a663bac"; claim = "Retained World claim"; revision = 2
-      ; updated_seq = 4; selection_use = Some Keeper_workspace_memory_selection.For_comparison } in
-    let bind = Snapshot.bind_world_recall ~system_text:text [ fact ] in
-    List.iter (fun messages ->
-      check bool "ambiguous, historical, changed, or spent context does not prove inclusion" true
-        (Option.is_none (bind messages)))
-      [ []; [historical]; [ordinary_user]; [carrier]; [message; carrier; carrier]; [carrier; message]
-      ; [message; carrier; recovery]
-      ; [Agent_core.Agent_turn.make_system_context_message "different host context"] ];
+      ; updated_seq = 4; selection_use = Some Snapshot.For_comparison } in
     let outside = { message with origin = Outside_context } in
     let messages = [ message; historical; outside; carrier ] in
-    let recall = bind messages in
-    check bool "the issued final carrier binds" true (Option.is_some recall);
     let source : Keeper_memory_os_recall.ordinary_digest_proof =
       { snapshot_revision = 4
       ; snapshot_digest = (fun () -> Agent_core.Checkpoint_objects.digest_of_bytes "ordinary")
@@ -884,7 +868,7 @@ let test_world_recall_requires_a_fresh_carrier () =
     let write absolute_turn reply_request_node_id =
       ignore (Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
         ~absolute_turn ~runtime_profile:"local" ~reply_request_node_id
-        ~automatic_memory_digest:digest ~automatic_world_recall:recall ~wire
+        ~automatic_memory_digest:digest ~wire
         ~system_prompt:"fixture system prompt" ~messages ~tools:[])
     in
     write 1 None;
@@ -892,6 +876,14 @@ let test_world_recall_requires_a_fresh_carrier () =
     check bool "serialization without a reply publishes no selection" true
       (Option.is_none (read config 1).mf_snapshot.automatic_world_recall);
     let manifest = read config 2 in
+    let archived : Snapshot.t =
+      { manifest.mf_snapshot with
+        automatic_world_recall = Some {world_message_index = 3; world_facts = [fact]} }
+    in
+    let stored = match Snapshot.of_json (Snapshot.to_json archived) with
+      | Ok snapshot -> snapshot
+      | Error error -> fail error in
+    let manifest = { manifest with mf_snapshot = stored } in
     let open Yojson.Safe.Util in
     check bool "the private reply manifest contains exact identifiers and versions only" true
       (member "automatic_world_recall" (Snapshot.manifest_to_json ~include_reply_evidence:true manifest)
@@ -954,8 +946,8 @@ let () =
           test_a_snapshot_keeps_its_history_media_live
         ; test_case "automatic digest belongs to an exact fresh reply carrier" `Quick
             test_automatic_digest_requires_the_fresh_carrier_and_bound_reply
-        ; test_case "World recall belongs to an exact fresh System context" `Quick
-            test_world_recall_requires_a_fresh_carrier
+        ; test_case "archived World recall preserves its carrier and identifiers" `Quick
+            test_read_archived_world_recall
         ; test_case "the list reads no blob" `Quick test_the_list_reads_no_blob
         ; test_case
             "a part the row does not list is refused"

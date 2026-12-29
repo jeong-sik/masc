@@ -1274,8 +1274,7 @@ let test_capacity host_switch ~sessionless request () =
       let on_memory_capacity_refusal ~refusal =
         check bool "typed refusal" true (Keeper_context_overflow.is_size_refusal refusal);
         incr reductions;
-        if Access.omit_previous history then Ok Keeper_memory_delivery_reprojection.Reprojected
-        else Ok Keeper_memory_delivery_reprojection.Unchanged in
+        Keeper_run_tools_hooks.on_fork_capacity_refusal history ~refusal in
       let input_source = if sessionless then Some Keeper_request_source.(Sessionless Fork_snapshot)
         else None in
       let check_attempt (outcome:Keeper_official_client_attempt.outcome) =

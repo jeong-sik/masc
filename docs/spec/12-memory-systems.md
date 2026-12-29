@@ -33,9 +33,9 @@ again from that line (`Librarian_store`).
 
 World observations are rendered as typed layers by `Keeper_context_layers`.
 The renderer keeps an immutable text value with ordered raw UTF-8 spans and
-SHA-256 digests. The world-frame prefix, direct-turn context, unprojected input,
-and appended host workspace recall are explicitly unattributed; a heading or
-similar sentence does not assign them to a world layer. Each layer is rendered
+SHA-256 digests. The world-frame prefix, direct-turn context and unprojected input
+are explicitly unattributed. A heading or similar sentence cannot assign
+them to a world layer. Each layer is rendered
 once for that value. Projection for the actual offered tools produces a new
 value instead of reusing the preliminary observation's partition.
 
@@ -142,15 +142,14 @@ context from the Librarian and shared memory discovery have separate paths.
 
 | Retrieval available on this request | Ordinary recall when enabled |
 |---|---|
-| Direct or loadable search or admitted selection | Current ordinary digest, file-store status, invalidations and the actual lookup route |
+| Direct or loadable search | Current ordinary digest, file-store status, invalidations and the actual lookup route |
 | Only an artifact reader | Revalidate file claims and retain a paged snapshot when there are facts to publish |
 | None | Current ordinary digest and an explicit notice of unavailable retrieval |
 
-Before offering `keeper_memory_select`, MASC calls `System_one_config.for_keeper`
-for `Workspace_memory_selection`. The job must be enabled, the Keeper must
-have access and its [configured model order or decision servers](../RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
-must be available. The call checks policy again. `keeper_tool_search` counts as a route only
-when offered with a live loader and the requested deferred tool.
+`Keeper_request_tool_access.route` resolves each tool on this request.
+`keeper_tool_search` counts as a route only when offered with a live loader
+and the requested deferred tool. The responding Keeper decides which
+evidence applies. Recall preparation makes no model call.
 A changed file can invalidate stored claims during lookup. Pending
 invalidation receipts retire after the turn settles.
 
@@ -171,10 +170,11 @@ partial resume, the notice gives the common `sha256:` once and lists the
 first 12 hex digits of each held ID. When a short name is ambiguous among
 the previous and current rows, it lists all 64 digits. Lookups and writes
 still require exact IDs. A reset or changed row needs its complete text.
-The native provider path can attach `automatic_memory_digest` and
-`automatic_world_recall` evidence to a recorded request. Compare the
-actual request, message index and ordered identities for that turn before
-counting delivery. Missing evidence leaves delivery unknown. Neither a
+The native provider path can attach `automatic_memory_digest` to a
+reply-bound request. A stored `automatic_world_recall` records the World
+facts captured with that particular reply. Its claims and versions remain
+historical evidence. Compare the actual request, message index and ordered
+identities for that turn before counting delivery. Missing evidence leaves delivery unknown. Neither a
 capture nor a retrieval proves that the model relied on it.
 
 `keeper_memory_search` requires a string query. A deliberately blank query
@@ -554,12 +554,11 @@ about a particular sentence. When several checks could stop the request
 the first refusal stands. An unavailable authority is still a read
 failure. The reason contains no Keeper, account or record identity.
 
-On full surfaces that cannot call or load the shared reader, host
-selection can supply evidence when the same selection policy admits
-the Keeper. With selection disabled or the Keeper excluded, it skips
-candidate loading and adds no selected facts. A normal discovery notice
-names the store, readable claims, conflicts, snapshot identity and lookup
-route. The number of Curator classifications is available in its inventory.
+The discovery notice names the store, visible counts of claims and
+conflicts, snapshot identity and lookup route. It includes no claim bodies.
+When the shared reader is neither offered nor loadable, the notice reports
+the limitation. It never triggers a separate evaluation or evidence lookup.
+The Curator inventory lists the number of classifications.
 World proposals are never counted as Curator classifications. Its briefing body
 is available on demand via `view=briefing`. World Memory lists visible
 facts by lifecycle and latest write within a lifecycle. A `Canonical`

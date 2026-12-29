@@ -73,7 +73,6 @@ type runtime_handler =
   | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
-  | Tool_memory_select
   | Tool_memory_retract
   | Tool_memory_write
   | Tool_constitution_write
@@ -217,7 +216,6 @@ let runtime_handler_to_string = function
   | Tool_skill_update -> "tool_skill_update"
   | Tool_workspace_memory_read -> "tool_workspace_memory_read"
   | Tool_memory_search -> "tool_memory_search"
-  | Tool_memory_select -> "tool_memory_select"
   | Tool_memory_retract -> "tool_memory_retract"
   | Tool_memory_write -> "tool_memory_write"
   | Tool_constitution_write -> "tool_constitution_write"
@@ -286,7 +284,6 @@ let lane_addon_export = function
   | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
-  | Tool_memory_select
   | Tool_memory_retract
   | Tool_memory_write
   | Tool_constitution_write
@@ -363,7 +360,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   (* Projections of what the process holds, and stores under the base path. *)
   | Tool_lane_status | Tool_tools_list | Tool_capability_search | Tool_context_status
   | Tool_artifact_read | Tool_skill_validate | Tool_identity_link | Tool_artifact_draft | Tool_artifact_publish
-  | Tool_skill_publish | Tool_skill_update | Tool_workspace_memory_read | Tool_memory_search | Tool_memory_select
+  | Tool_skill_publish | Tool_skill_update | Tool_workspace_memory_read | Tool_memory_search
   | Tool_memory_retract | Tool_memory_write | Tool_constitution_write
   | Tool_constitution_read | Tool_constitution_remove | Tool_wiki_search | Tool_wiki_read
   | Tool_task_dispatch | Tool_board_dispatch | Tool_masc_task_dispatch
@@ -647,7 +644,6 @@ let descriptor
       | Tool_skill_update
       | Tool_workspace_memory_read
       | Tool_memory_search
-      | Tool_memory_select
       | Tool_wiki_search
       | Tool_wiki_read
       | Tool_surface_read
@@ -1171,10 +1167,6 @@ let surface_slack_session_schema = shard_surface_schema "keeper_surface_slack_se
 
 let workspace_memory_schema_source, workspace_memory_schema =
   base_schema_declared "keeper_workspace_memory_read"
-;;
-
-let memory_select_schema_source, memory_select_schema =
-  base_schema_declared "keeper_memory_select"
 ;;
 
 let memory_search_schema_source, memory_search_schema =
@@ -2001,18 +1993,6 @@ let internal_descriptors : t list =
       ~ordinary_execution_mode:Concurrent
       ~policy:(read_only_in_process_policy ())
       ~handler:Tool_memory_search
-      ()
-  ; in_process_descriptor_with_schema_source
-      ~capability_identity:Internal_name_identity
-      ~keeper_model_projection:Internal_name
-      ~input_schema_source:memory_select_schema_source
-      ~id:"keeper.memory.select"
-      ~name:"keeper_memory_select"
-      ~description:memory_select_schema.description
-      ~input_schema:memory_select_schema.input_schema
-      ~ordinary_execution_mode:Concurrent
-      ~policy:(read_only_in_process_policy ())
-      ~handler:Tool_memory_select
       ()
   ; in_process_descriptor_with_schema_source
       ~capability_identity:Internal_name_identity

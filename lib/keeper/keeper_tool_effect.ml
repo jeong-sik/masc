@@ -64,7 +64,7 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
   | D.Tool_skill_publish | D.Tool_skill_update | D.Tool_memory_retract
   | D.Tool_memory_write | D.Tool_constitution_write | D.Tool_constitution_remove ->
     known L.Persists nothing
-  | D.Tool_workspace_memory_read | D.Tool_memory_search | D.Tool_memory_select
+  | D.Tool_workspace_memory_read | D.Tool_memory_search
   | D.Tool_constitution_read | D.Tool_wiki_search | D.Tool_wiki_read ->
     known L.Within unknown
   (* Each message of a thread read carries its writer. *)

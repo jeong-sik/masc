@@ -334,7 +334,6 @@ let system_one_policy_keys =
   ; "board_attention_confidence_floor"
   ; "context_review"
   ; "skill_applicability"
-  ; "workspace_memory_selection_enabled"
   ; "excluded_keepers"
   ]
 ;;
@@ -565,9 +564,6 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
   let context_review = system_one_switch ~path tbl "context_review" in
   let skill_applicability = system_one_switch ~path tbl "skill_applicability" in
   let excluded_keepers = parse_system_one_excluded_keepers ~path tbl in
-  let workspace_memory_selection_enabled =
-    system_one_switch ~path tbl "workspace_memory_selection_enabled"
-  in
   (match
      ( unknown
      , enabled
@@ -577,7 +573,6 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
      , board_attention_confidence_floor
      , context_review
      , skill_applicability
-     , workspace_memory_selection_enabled
      , excluded_keepers )
    with
    | ( []
@@ -588,7 +583,6 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
      , Ok board_attention_confidence_floor
      , Ok context_review
      , Ok skill_applicability
-     , Ok workspace_memory_selection_enabled
      , Ok excluded_keepers ) ->
      Ok
        { Runtime_schema.lane_enabled
@@ -598,7 +592,6 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
        ; board_attention_confidence_floor
        ; context_review
        ; skill_applicability
-       ; workspace_memory_selection_enabled
        ; excluded_keepers
        }
    | ( ([] | _ :: _)
@@ -620,7 +613,6 @@ let parse_system_one_entries ~(path : string) (entries : (string * Otoml.t) list
         @ result_errors board_attention_confidence_floor
         @ result_errors context_review
         @ result_errors skill_applicability
-        @ result_errors workspace_memory_selection_enabled
         @ result_errors excluded_keepers))
 ;;
 

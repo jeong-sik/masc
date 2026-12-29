@@ -1573,13 +1573,12 @@ let test_reply_memory_formation () =
     Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id
       ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
       ~automatic_memory_digest:None
-      ~automatic_world_recall:None
       ~system_prompt:"fixture system prompt" ~messages:[ assistant; result ] ~tools:[]
   in
   let exact_reply = Some "native-request-node" in
   ignore (store_capture 1 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:exact_reply);
   ignore (store_capture 2 ~result:tool_result ~name:memory_tool_name ~reply_request_node_id:None);
-  ignore (store_capture 3 ~result:tool_result ~name:"keeper_memory_select" ~reply_request_node_id:exact_reply);
+  ignore (store_capture 3 ~result:tool_result ~name:"keeper_memory_write" ~reply_request_node_id:exact_reply);
   ignore (store_capture 4 ~result:(Message.user_msg payload_text) ~name:memory_tool_name
     ~reply_request_node_id:exact_reply);
   let json_only =
@@ -1717,7 +1716,7 @@ let test_reply_memory_formation () =
   let exact_path id = path 1 ^ "&reply_id=" ^ Uri.pct_encode id in
   ignore (expect "unknown reply never falls back to the otherwise valid turn" admin
             (exact_path "unknown-assistant") 404 : string);
-  let newer_reply = save_reply "newer-answer" "keeper_memory_select" in
+  let newer_reply = save_reply "newer-answer" "keeper_memory_write" in
   ignore (expect "later capture has no verified search" admin (exact_path newer_reply) 404 : string);
   ignore (expect "misdirected turn cannot use the selected reply" admin
             (path 2 ^ "&reply_id=" ^ Uri.pct_encode older_reply) 404 : string);
@@ -1761,7 +1760,7 @@ let test_automatic_reply_memory_formation () =
   in
   let snapshot = current () in
   let observed = Keeper_recall_artifact.observe_current ~config ~keeper_id:keeper_name ~kind:Memory_os in
-  let rendered = Recall.render_demand_notice ~memory_select_route:Unavailable
+  let rendered = Recall.render_demand_notice
       ~memory_search_route:Direct ~config ~keepers_dir ~keeper_id:keeper_name ~observed in
   let proof =
     match rendered.ordinary_digest with
@@ -1791,7 +1790,6 @@ let test_automatic_reply_memory_formation () =
   let store turn ~automatic_memory_digest ~reply_request_node_id ~system_prompt =
     ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest
-      ~automatic_world_recall:None
       ~system_prompt ~messages ~tools:[])
   in
   let reply = Some "native-automatic-reply-node" in
@@ -1928,7 +1926,6 @@ let test_world_fact_reply_evidence () =
     let reply_request_node_id = if bound then Some "native-world-fact-reply-node" else None in
     ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
-      ~automatic_world_recall:None
       ~system_prompt:"fixture system prompt"
       ~messages:[ Message.make_message ~role:Assistant calls; result ] ~tools:[])
   in
@@ -2056,24 +2053,39 @@ let test_automatic_world_recall () =
   let config = Workspace.default_config base_path in
   let trace_id = "automatic-world-recall-fixture" in
   let claim = "Retained rotor tolerance is 8397 microseconds" in
-  let fact : Keeper_workspace_memory_host_recall.delivered_fact =
+  let fact : Snapshot.captured_world_fact =
     { fact_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim
     ; claim; revision = 2; updated_seq = 3
-    ; selection_use = Some Keeper_workspace_memory_selection.For_current_decision } in
+    ; selection_use = Some Snapshot.For_current_decision } in
   let wire : Llm_provider.Request_wire_observer.observation =
     { phase = Pre_dispatch_serialization; capture_id = Some "world-recall-capture"
     ; provider = "openai-compatible"; model = "fixture"; http_codec = "chat"
     ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c'
     ; message_rows = None } in
-  let write turn (fact : Keeper_workspace_memory_host_recall.delivered_fact) reply_request_node_id =
+  let write turn (fact : Snapshot.captured_world_fact) reply_request_node_id =
     let system_text = "Host state with the captured selection. " ^ fact.claim in
     let message = Agent_core.Agent_turn.make_system_context_message system_text in
     let caller = Agent_core.Types.text_message User "Read the rotor tolerance" in
     let messages = [ caller; message ] in
-    let recall = Snapshot.bind_world_recall ~system_text [ fact ] messages in
-    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
-      ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
-      ~automatic_world_recall:recall ~system_prompt:"fixture system" ~messages ~tools:[])
+    (* Store the actual payloads under a distinct trace, then replay the
+       historical v4 metadata for the requested turn. *)
+    let payload_trace =
+      if Option.is_some reply_request_node_id then "archived-world-payload" else trace_id in
+    ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id:payload_trace
+      ~absolute_turn:turn ~runtime_profile:"local" ~wire ~reply_request_node_id
+      ~automatic_memory_digest:None ~system_prompt:"fixture system" ~messages ~tools:[]);
+    if Option.is_some reply_request_node_id then (
+      let turn_ref = Ids.Turn_ref.make ~trace_id:payload_trace ~absolute_turn:turn in
+      let payload = require_ok Snapshot.read_error_to_string
+          (Snapshot.read_manifest ~config ~keeper:keeper_name ~turn_ref) in
+      let archived : Snapshot.t =
+        { payload.mf_snapshot with trace_id; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn
+        ; reply_capture_id = None
+        ; automatic_world_recall = Some {world_message_index = 1; world_facts = [fact]} }
+      in
+      Dated_jsonl.append
+        (Keeper_types_support.keeper_provider_input_store config keeper_name)
+        (Snapshot.to_json archived))
   in
   write 6 { fact with selection_use = None } (Some "native-world-recall-no-use");
   write 7 fact (Some "native-world-recall-reply");
@@ -2185,7 +2197,7 @@ let test_automatic_world_recall () =
   in
   let open Yojson.Safe.Util in
   let timeline = read_history 9 in
-  check string "a real automatic selection has complete history" "complete"
+  check string "archived World recall has complete history" "complete"
     (timeline |> member "status" |> to_string);
   check bool "World history keeps the local source claim private" false
     (contains ~needle:source_claim (Yojson.Safe.to_string timeline));
@@ -2314,7 +2326,7 @@ let test_exact_reply_request_evidence () =
     match Keeper_provider_input_snapshot.write_best_effort ~config ~keeper:keeper_name
             ~trace_id ~absolute_turn ~runtime_profile:"local" ~wire
             ~reply_request_node_id:(Some node) ~automatic_memory_digest:None
-            ~automatic_world_recall:None ~system_prompt:("system for " ^ node) ~messages ~tools:[] with
+            ~system_prompt:("system for " ^ node) ~messages ~tools:[] with
     | Some id -> id
     | None -> fail "bound capture fixture was not saved"
   in

@@ -417,8 +417,6 @@ let system_one_switch_of_key = function
   | "system_one.board_attention" -> Some (Question_switch Board_attention)
   | "system_one.context_review" -> Some (Question_switch Context_review)
   | "system_one.skill_applicability" -> Some (Question_switch Skill_applicability)
-  | "system_one.workspace_memory_selection_enabled" ->
-    Some (Question_switch Workspace_memory_selection)
   | _ -> None
 ;;
 
@@ -465,7 +463,7 @@ let system_one_problem switch =
           | None
           | Some (Config.Lane_disabled | Config.No_armed_destination
                  | Config.Board_attention_disabled | Config.Context_review_disabled
-                 | Config.Skill_applicability_disabled | Config.Workspace_memory_selection_disabled
+                 | Config.Skill_applicability_disabled
                  | Config.Keeper_excluded | Config.Access_unpublished
                  | Config.Host_account_not_shared) -> None)
         reasons

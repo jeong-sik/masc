@@ -16,7 +16,6 @@ type unavailable_reason =
   | Board_attention_disabled  (** [\[system_one\] board_attention = false] *)
   | Context_review_disabled
   | Skill_applicability_disabled
-  | Workspace_memory_selection_disabled
   | Keeper_excluded
       (** the keeper is named in [\[system_one\] excluded_keepers]: nothing of
           it reaches the vendor, whichever gate asks *)

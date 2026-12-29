@@ -1061,7 +1061,6 @@ Exhausting the list leaves that job without a decision.
 | `board_attention` | `board_attention` | on | Board signal and Keeper interests |
 | `context_review` | `context_review` | off | Original context and proposed summary |
 | `skill_applicability` | `skill_applicability` | off | Skill, turn and masked tool inputs for advice |
-| `workspace_memory_selection` | `workspace_memory_selection_enabled` | off | Current input and candidate memory evidence |
 
 `enabled = false` disables every first decision. Naming a route never
 enables a job. `excluded_keepers` and operator account access apply to both

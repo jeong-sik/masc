@@ -33,7 +33,6 @@ type unavailable_reason =
   | Board_attention_disabled
   | Context_review_disabled
   | Skill_applicability_disabled
-  | Workspace_memory_selection_disabled
   | Keeper_excluded
   | Access_unpublished
   | Host_account_not_shared
@@ -47,7 +46,6 @@ let unavailable_reason_to_string = function
   | Board_attention_disabled -> "board_attention_disabled"
   | Context_review_disabled -> "context_review_disabled"
   | Skill_applicability_disabled -> "skill_applicability_disabled"
-  | Workspace_memory_selection_disabled -> "workspace_memory_selection_disabled"
   | Keeper_excluded -> "keeper_excluded"
   | Access_unpublished -> "access_unpublished"
   | Host_account_not_shared -> "host_account_not_shared"
@@ -57,8 +55,6 @@ let job_switch (policy : t) : Runtime_schema.system_one_job -> bool * unavailabl
   | Board_attention -> policy.board_attention, Board_attention_disabled
   | Context_review -> policy.context_review, Context_review_disabled
   | Skill_applicability -> policy.skill_applicability, Skill_applicability_disabled
-  | Workspace_memory_selection ->
-    policy.workspace_memory_selection_enabled, Workspace_memory_selection_disabled
 ;;
 
 let enabled_jobs policy =

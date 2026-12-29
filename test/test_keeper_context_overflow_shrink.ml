@@ -396,7 +396,7 @@ let test_unchanged_memory_needs_a_real_history_target () =
         ~attempt:(fun ~capacity ->
           capacities := capacity :: !capacities;
           if capacity < 1024 then Ok "history reduced" else Error refusal) () in
-    check int "memory selection considered once for the refusal" 1 !callbacks;
+    check int "request reduction considered once for the refusal" 1 !callbacks;
     match next_capacity with
     | None ->
       check bool "unchanged memory preserves the original refusal" true (result = Error refusal);

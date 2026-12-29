@@ -197,38 +197,6 @@ let checked same revision expected = function
   (&&) ((=) revision read_revision) (same expected actual)
 | None -> false
 
-(** val reconcile :
-    'a1 assessment -> 'a1 assessment -> bool -> 'a1 assessment **)
-
-let reconcile first0 last same_file =
-  if first0.incomplete
-  then (match last.warning with
-        | Some n ->
-          (match n with
-           | Offline -> first0
-           | Not_started -> first0
-           | Booting -> first0
-           | Busy -> first0
-           | Retired -> first0
-           | Stopped s -> warn (Stopped s)
-           | Changed -> first0
-           | Mismatch -> first0
-           | Journal_mismatch -> first0)
-        | None -> first0)
-  else if last.incomplete
-       then last
-       else if same_file
-            then (match first0.warning with
-                  | Some _ -> first0
-                  | None -> last)
-            else warn Changed
-
-(** val admission : 'a1 assessment -> bool -> bool -> bool **)
-
-let admission a read_ok = function
-| true -> (&&) read_ok (negb a.incomplete)
-| false -> true
-
 (** val covers : ('a1 -> int) -> int -> int -> 'a1 list -> bool **)
 
 let rec covers number prev last = function

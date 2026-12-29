@@ -38,7 +38,7 @@ let system_one_table =
    \  { endpoint = \"http://127.0.0.1:9/reserve\", model = \"reserve-model\", api_key_env = \"MASC_TEST_RESERVE_KEY\" },\n\
    ]\n\
    board_attention = false\nboard_attention_confidence_floor = 0.45\n\
-   context_review = true\nskill_applicability = true\nworkspace_memory_selection_enabled = true\n\
+   context_review = true\nskill_applicability = true\n\
    excluded_keepers = [\"workplace-chat-context-collector\", \"other\"]\n"
 ;;
 
@@ -94,7 +94,6 @@ let test_system_one_reads_the_whole_table () =
       t.Runtime_schema.board_attention_confidence_floor;
     check bool "Context review enabled" true t.Runtime_schema.context_review;
     check bool "Skill applicability enabled" true t.Runtime_schema.skill_applicability;
-    check bool "Shared memory selection enabled" true t.Runtime_schema.workspace_memory_selection_enabled;
     check (list string) "excluded keepers, in order"
       [ "workplace-chat-context-collector"; "other" ]
       t.Runtime_schema.excluded_keepers
@@ -151,8 +150,8 @@ let test_system_one_refuses_invalid_routes () =
     ; "[system_one.routes]\ncontex_review = [" ^ destination ^ "]", "system_one.routes.contex_review"
     ; "[system_one.routes]\nboard_attention = []", "system_one.routes.board_attention"
     ; "[system_one.routes]\nskill_applicability = 1", "system_one.routes.skill_applicability"
-    ; "[system_one.routes]\nworkspace_memory_selection = [" ^ destination ^ "," ^ destination ^ "]",
-      "system_one.routes.workspace_memory_selection[1]"
+    ; "[system_one.routes]\nboard_attention = [" ^ destination ^ "," ^ destination ^ "]",
+      "system_one.routes.board_attention[1]"
     ; "[system_one.routes]\ncontext_review = [{ endpoint = \"https://example.org\", model = \"pick\" }]",
       "system_one.routes.context_review[0].api_key_env"
     ; "[decision_service]\nexcluded_keepers = [\"private\"]\n[system_one]\nenabled = true", "decision_service"
@@ -184,10 +183,7 @@ let test_system_one_refuses_a_stray_key () =
   system_one_rejects ~what:"a stray [system_one] key"
     "[system_one]\nabsorb_gate = true\n" "unknown [system_one] key \"absorb_gate\"";
   system_one_rejects ~what:"a sub-table where a switch is expected"
-    "[system_one.context_review]\nenabled = true\n" "context_review must be a boolean";
-  system_one_rejects ~what:"nonboolean shared-memory selection opt-in"
-    "[system_one]\nworkspace_memory_selection_enabled = \"true\"\n"
-    "workspace_memory_selection_enabled must be a boolean"
+    "[system_one.context_review]\nenabled = true\n" "context_review must be a boolean"
 ;;
 
 (* otoml's strict float getter still reads a TOML integer, so the two

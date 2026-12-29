@@ -322,7 +322,7 @@ GraphQL `keeperMemoryDiff`의 `totalFactsNow`와 `worldMemoryDiff`의
 
 ## Memory 검색과 공유 원장의 결과가 다른 경우
 
-`keeper_memory_search`와 `keeper_memory_select`가 반환한
+`keeper_memory_search`가 반환한
 `memory_writer.state`를 먼저 확인한다. 조회 자체는 새 Writer를 시작하지 않는다.
 
 | 관측값 | 확인할 내용 |

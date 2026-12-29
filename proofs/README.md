@@ -1571,9 +1571,6 @@ registry without requesting a writer. A stable standalone read is
 marked and can still report a local result. With no live journal, a
 negative historical search requires either no snapshot or a standalone
 first revision with no retained or removed facts or invalidations.
-Selection checks admission
-before sending candidates, then checks the actual file again before
-returning a choice. A source-bound fact has its own validation.
 
 [Served.unmarked_request_still_waits](writer_observation/Composition.v)
 puts one request of [the writer](../lib/librarian/librarian_writer.ml)

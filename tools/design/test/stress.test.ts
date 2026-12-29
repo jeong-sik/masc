@@ -130,7 +130,7 @@ test('what goes wrong only with other content is told, and what was changed', PA
   await t.test('calendar padding and event lists keep their own scope', async () => {
     const days = Array.from({ length: 42 }, (_, i) => String((i + 28) % 30 + 1))
     const table = (id: string, cells: string[]) => {
-      const rows = Array.from({ length: cells.length / 7 }, (_, i) =>
+      const rows = Array.from({ length: Math.ceil(cells.length / 7) }, (_, i) =>
         '<tr>' + cells.slice(i * 7, i * 7 + 7).map(day => `<td>${day}</td>`).join('') + '</tr>')
       return `<table><tbody id="${id}">${rows.join('')}</tbody></table>`
     }
@@ -138,7 +138,14 @@ test('what goes wrong only with other content is told, and what was changed', PA
     const html = table('blank', padded)
       + table('spans', padded).replace('<td></td><td></td>', '<td colspan="2"></td>')
       + table('six', days)
-      + table('events', days.map((day, i) => i === 13 ? day + '<ul id="appointments"><li>Rye</li></ul>' : day))
+      + table('last', padded.slice(0, 32))
+      + table('events', days.map((day, i) => {
+        if (i === 13) return day + '<ul id="appointments"><li>Rye</li></ul>'
+        if (i === 14) return day + '<ul id="tomorrow"><li>Oats</li></ul>'
+        return day
+      }))
+      + '<ul id="lastRow" style="display:grid;grid-template-columns:repeat(7,1fr)">'
+      + padded.slice(0, 32).map(day => `<li>${day}</li>`).join('') + '</ul>'
       + '<ul id="grid" style="display:grid;grid-template-columns:repeat(7,1fr)">'
       + days.map(day => `<li>${day}</li>`).join('') + '</ul>'
       + '<ul id="vertical">' + days.map(day => `<li>${day}</li>`).join('') + '</ul>'
@@ -146,8 +153,14 @@ test('what goes wrong only with other content is told, and what was changed', PA
     for (const stress of ['many', 'empty'] as const) {
       const { done } = await changed(eyes, html, stress)
       assert.ok(done.stress === 'empty' || done.stress === 'many')
-      assert.deepEqual(done.lists.map(list => [idOf(list.at), list.was]), [['appointments', 1], ['vertical', 42]])
+      const expected = stress === 'many'
+        ? [['appointments', 1], ['vertical', 42]]
+        : [['appointments', 1], ['tomorrow', 1], ['vertical', 42]]
+      assert.deepEqual(done.lists.map(list => [idOf(list.at), list.was]), expected)
     }
+    const scoped = (await changed(eyes, html, 'many', idsIn(html).markOf('tomorrow'))).done
+    assert.ok(scoped.stress === 'many')
+    assert.deepEqual(scoped.lists.map(list => idOf(list.at)), ['tomorrow'])
   })
 
   await t.test('a wrapper or an implicit tbody does not hide the list message', async () => {

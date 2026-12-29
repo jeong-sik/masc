@@ -78,13 +78,14 @@ function tellDays(calendar: readonly (readonly string[])[], { kids, shown }: Ins
           columns += span
           for (let i = 0; i < span; i++) cells.push(cell)
         }
-        if (columns !== WEEK) return []
+        // Only the last row can omit trailing padding.
+        if (columns !== WEEK && (!columns || all.length === 1 || row !== all.at(-1))) return []
       }
       return cells
     }
     if (!all.every(e => e.matches('li, [role="listitem"]'))) return []
     const cells = [...kids(all[0]!.parentElement!)].filter(shown)
-    if (cells.length < MONTH_LENGTHS[0]! || cells.length > MAX_WEEKS * WEEK || cells.length % WEEK || !cells.every(e => e.matches('li, [role="listitem"]'))) return []
+    if (cells.length < MONTH_LENGTHS[0]! || cells.length > MAX_WEEKS * WEEK || !cells.every(e => e.matches('li, [role="listitem"]'))) return []
     // A vertical numbered list is ambiguous. Require a laid-out week.
     const boxes = cells.map(e => e.getBoundingClientRect())
     return boxes.every(({ left, top }, i) => left === boxes[i % WEEK]!.left
@@ -175,8 +176,18 @@ texts.uses = [inside, filled, isIn]
 export async function grow(mark: string, of: string, at: string | null, calendar: readonly (readonly string[])[]): Promise<Grown[]> {
   const TIMES = 4, MOST_NEW = 1000   // Elements in all: a page takes the longer to be read the more it holds.
   const tools = inside(mark), areDays = tellDays(calendar, tools)
-  const groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at) && !areDays(all))
-  const chosen = groups.filter(all => groups.every(g => g === all || !g.some(e => e.contains(all[0]!)) || g[0]!.contains(all[0]!)))
+  const groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at))
+  const calendars = new Set(groups.filter(areDays))
+  const lists = groups.filter(all => !calendars.has(all))
+  const candidates = lists.filter(all => lists.every(g => g === all || !g.some(e => e.contains(all[0]!)) || g[0]!.contains(all[0]!)))
+  // A calendar stays fixed. Grow the first list of events it actually
+  // contains, even when the first days or weeks have no events.
+  const later = new Set<Element[]>()
+  for (const days of calendars) {
+    const events = candidates.filter(all => days.some(day => day.contains(all[0]!)))
+    for (const list of events.slice(1)) later.add(list)
+  }
+  const chosen = candidates.filter(all => !later.has(all))
   const grown: Grown[] = [], pictures: HTMLImageElement[] = []
   // The innermost come first, and what is put after the outer ones is made of those whose own lists stayed.
   for (const all of chosen.toReversed()) {

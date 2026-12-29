@@ -642,8 +642,8 @@ let test_failed_delegate_effect_notices () =
         (member "state" single |> to_string);
       check json "same receipt in both reads" single (member "data" entry);
       let expected = match issue with
-        | Some ((Connector_laws.Check_effect | Already_done) as effect) ->
-          Some (Connector_notice.message effect)
+        | Some ((Connector_laws.Check_effect | Already_done) as recorded_issue) ->
+          Some (Connector_notice.message recorded_issue)
         | None | Some (Explain _) -> None
       in
       check (option string) "only the recorded effect carries a notice" expected

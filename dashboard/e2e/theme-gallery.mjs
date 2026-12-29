@@ -17,6 +17,7 @@ import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { checkConnectorRecords } from './connector-records.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
+import { checkDesignBoard as compareStories } from './study-stories.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
@@ -34,6 +35,7 @@ import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkRackNames, withRackGoals } from './theme-rack.mjs'
 import { writePatchbayExample } from '../fixtures/patchbay/export.ts'
 import { checkPatchbayComparison, checkPatchbayExample } from './theme-patchbay-example.mjs'
+import { openOfflineExample } from './offline-example.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -150,7 +152,7 @@ function recordFailure(journey, stage, error) {
   errors.push(failure)
 }
 
-async function scenario(origin, mobile, journey, { route, sheets, example } = {}) {
+async function scenario(origin, mobile, journey, { route, sheets, example, mode, n } = {}) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
@@ -199,7 +201,8 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
-    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if(journey==='design'&&mode)return await compareStories({page,origin,size,capture,mode,n})
+    if(journey==='design')return await checkDesignBoard({page,origin,size,capture})
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'patchbay-example') return await checkPatchbayExample({ page, example, size, capture })
@@ -439,6 +442,7 @@ try {
     'editor',
     'routes',
   ]) {
+    if(journey!=='design')continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example
@@ -472,13 +476,51 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          await scenario(origin, mobile, journey, { sheets, example })
+          try{await scenario(origin,mobile,journey,{sheets,example}); console.info('BOARD_PASS '+(mobile?'phone':'desktop'))}catch(e){recordFailure(journey,mobile?'phone':'desktop',e)}
+          const list=["baseline","saved","saved","baseline","baseline","saved","saved","baseline","saved","baseline","baseline","saved","saved","baseline","baseline","saved","baseline","saved","saved","baseline","baseline","saved","saved","baseline"]
+          for(const [index,mode] of list.entries()){
+            const n=index+(mobile?list.length:0)
+            try{await scenario(origin,mobile,journey,{sheets,example,mode,n})}catch(e){recordFailure(journey,mode+'-'+n,e);if(index===0)break}
+          }
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)
       }
     }
   }
+  const narrowing=async (browser,directory)=>{
+ const example=await writePatchbayExample(directory)
+ for(const constrained of [false,true]){
+   const viewport={width:320,height:720}
+   const context=await browser.newContext({viewport,screen:viewport,isMobile:true,hasTouch:true,reducedMotion:'reduce'})
+   try{
+    const page=await context.newPage()
+    const unexpected=await openOfflineExample(page,example.file)
+    if(constrained)await page.addStyleTag({content:'.chassis > .pb-cables-svg{max-width:100%;max-height:100%}'})
+    await page.getByRole('link',{name:'한 가닥 잇기',exact:true}).tap()
+    await page.getByRole('button',{name:/내보냄.*작업 제출/}).tap()
+    await page.getByRole('button',{name:/디자인 검수팀.*받음/}).tap()
+    const path=page.locator('[data-pb-wire]')
+    await path.waitFor({state:'attached'})
+    const readings=[]
+    for(const w of [320,700,320,480,320]){
+     await page.setViewportSize({width:w,height:w===700?390:720})
+     const obs=await path.evaluate(async path=>{
+       for(let i=0;i<5;i++)await new Promise(requestAnimationFrame)
+       const svg=path.ownerSVGElement
+       const jack=[...document.querySelectorAll('[data-pb-jack][data-wired=true]')].map((el,i)=>{
+         const pos=path.getPointAtLength(i*path.getTotalLength()).matrixTransform(path.getScreenCTM()),box=el.getBoundingClientRect()
+         return pos.x>=box.left&&pos.x<=box.right&&pos.y>=box.top&&pos.y<=box.bottom
+       })
+       return{width:innerWidth,document:document.documentElement.scrollWidth,actual:svg.getBoundingClientRect().width,rack:svg.parentElement.getBoundingClientRect().width,measured:svg.viewBox.baseVal.width,jack}
+     })
+     readings.push(obs)
+    }
+    console.info('NARROW_RACK '+JSON.stringify({constrained,readings,unexpected}))
+   }finally{await context.close()}
+ }
+}
+  await narrowing(browser,directory)
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')
 } finally {

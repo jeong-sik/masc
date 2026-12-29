@@ -11,6 +11,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
+import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -33,12 +34,67 @@ describe('the Add-on questions read', () => {
 
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     vi.restoreAllMocks()
     listeners.clear()
     globalThis.fetch = originalFetch
     resourceCache.clearAll()
     resetShellStateForTests()
     resetAuthStateForTests()
+  })
+
+  it('publishes slow reads during a sustained stream and catches up once it stops', async () => {
+    let change = 0
+    let active = 0
+    let peak = 0
+    let inspections = 0
+    const reads: number[] = []
+    const visible = () => {
+      const entry = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY)
+      return entry?.kind === 'value' ? entry.data.configuration?.directory : null
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) {
+        const revision = change
+        reads.push(revision)
+        peak = Math.max(peak, ++active)
+        if (revision > 0) await new Promise(resolve => setTimeout(resolve, 700))
+        active--
+        return jsonRes(laneAddonsRelayData({
+          configuration: { directory: `/cfg/${revision}`, complete: true, issues: [], declarations: [] },
+          instances: [], rows: [], coverage: [],
+        }))
+      }
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) {
+        inspections++
+        return jsonRes({ source_revision: null, subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/lane-addons/asks')) return jsonRes({ asks: [] })
+      return jsonRes({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await vi.waitFor(() => expect(visible()).toBe('/cfg/0'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const data = { type: 'workspace_dataset_changed', dataset: 'lane_addons', instance_id: 'busy' }
+    const frame = { id: null, event: 'message', data, raw: JSON.stringify(data) }
+    for (let i = 0; i < 60; i++) {
+      await act(async () => {
+        change++
+        resourceCache.invalidateTopics(observer.extractObserverTopics(frame))
+        for (const listener of [...listeners]) listener(frame)
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      if (i === 3) expect(reads.at(-1)).toBe(4)
+    }
+    expect(visible()).toMatch(/^\/cfg\/[1-9]/)
+    expect(visible()).not.toBe('/cfg/60')
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(visible()).toBe('/cfg/60')
+    expect(reads.filter(revision => revision === 60)).toHaveLength(1)
+    expect(peak).toBe(1)
+    expect(active).toBe(0)
+    expect(inspections).toBe(1)
   })
 
   it('reads the questions once on the installation asks notice, and not on a Gate queue notice', async () => {

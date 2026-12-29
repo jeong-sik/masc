@@ -457,12 +457,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
       'lane_addon_exports_changed',
     ])
     let timer: ReturnType<typeof setTimeout> | null = null
+    let due = false
+    let reading = false
+    let stopped = false
+    const refreshWhenReady = () => {
+      if (reading || !due || stopped || !isEpochCurrent(epoch)) return
+      due = false
+      reading = true
+      void loadAddons('sse').finally(() => {
+        reading = false
+        refreshWhenReady()
+      })
+    }
+    // The first notice starts the clock. Let a slow read publish its answer
+    // before asking for all changes that arrived while it was out.
     const scheduleRefresh = () => {
-      if (timer !== null) clearTimeout(timer)
+      if (timer !== null || due) return
       timer = setTimeout(() => {
         timer = null
-        if (!mountedRef.current || !isEpochCurrent(epoch)) return
-        void loadAddons('sse')
+        due = true
+        refreshWhenReady()
       }, 350)
     }
     const unsubFrames = subscribeObserverFrames((frame) => {
@@ -482,6 +496,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const stopFollowing = watchAddonAsks()
 
     return () => {
+      stopped = true
       mountedRef.current = false
       if (timer !== null) clearTimeout(timer)
       unsubFrames()

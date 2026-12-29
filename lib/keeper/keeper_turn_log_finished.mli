@@ -27,6 +27,18 @@ val fold :
   f:('a -> t -> ('a, 'a) Private_jsonl_scan.step) ->
   'a * string option
 
+type page = {
+  turns : t list; (** Oldest first in log order. *)
+  before : string option; (** Present only at the display window limit. *)
+  problem : string option;
+}
+
+(** Read at most [page_size] closed turns. [scope] identifies the request
+    a cursor belongs to. The Keeper, log id and anchor turn must also match.
+    A failed continuation reports a problem and no invented boundary. *)
+val page :
+  path:string -> keeper_name:string -> scope:string -> before:string option -> page
+
 (** Read turn admissions back to the newest reset that drops history
     ({!Keeper_turn_log.counts_as_restart}). [outcome] is [None] for an
     opening without a matching close. Prompt preparation can see this

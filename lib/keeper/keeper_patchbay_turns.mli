@@ -10,14 +10,30 @@ type attempt = {
 
 type boundary = Log_start | Window_limit | Read_error
 type running = { running_ref : Ids.Turn_ref.t; started_at : float }
+type activity =
+  | Scheduled | Tool_result | Approval | Connector | Patchbay | Collaboration
+  | Board | Task | Other | No_stimulus | Mixed
+[@@deriving enumerate]
+
+type overlap = { turn : attempt; activity : activity }
+
+type selection =
+  | Skip
+  | Latest
+  | For_event of Agent_core_sha256.t
+  | Earlier of { event : Agent_core_sha256.t; keeper : string; before : string }
+
 type history = {
   attempts : attempt list; (** Oldest first in log order, once per turn. *)
   boundary : boundary;
+  before : string option;
+  overlaps : overlap list;
+  (** Other turns intersecting the interval from delivery to a receiving
+      attempt on the same Keeper. Temporal evidence only, never a cause. *)
   active : running option;
   (** A close for this same turn supersedes a stale registry observation. *)
 }
 
-type selection = Skip | Latest | For_event of Agent_core_sha256.t
 type latest = Unobserved | Unreadable | Running of running | Finished of attempt
 type observation = { latest : latest; history : history option }
 
@@ -25,6 +41,7 @@ type observation = { latest : latest; history : history option }
     deliveries, skipping queued rows and stopping at the newest exact
     match for each remaining event. [For_event] reads only the selected
     event, including its earlier attempts even while it is queued.
+    [Earlier] follows a cursor on that event and one explicit Keeper.
     Each scan reads at most {!Keeper_turn_log_finished.page_size} closed
     turns once per authorized recipient. *)
 val for_lines :

@@ -5411,6 +5411,8 @@ type PatchbayCablePassageLine {
 type PatchbayCablePassageLines {
   newest: [PatchbayCablePassageLine!]!
   total: Int!
+  currentCursor: String
+  nextCursor: String
   waiting: PatchbayCableWaiting
   unreadQueues: [String!]!
 }
@@ -5424,6 +5426,20 @@ type PatchbayCablePassageLinesUnreadable {
 type PatchbayCableTurn {
   keeperName: String!
   startedAt: Float!
+}
+
+enum PatchbayCableTurnActivity {
+  SCHEDULED
+  TOOL_RESULT
+  APPROVAL
+  CONNECTOR
+  PATCHBAY
+  COLLABORATION
+  BOARD
+  TASK
+  OTHER
+  NO_STIMULUS
+  MIXED
 }
 
 type PatchbayCableTurnAttempt {
@@ -5443,8 +5459,15 @@ enum PatchbayCableTurnBoundary {
 type PatchbayCableTurnHistory {
   attempts: [PatchbayCableTurnAttempt!]!
   boundary: PatchbayCableTurnBoundary!
+  before: String
+  overlaps: [PatchbayCableTurnOverlap!]!
   runningSince: Float
   runningRef: String
+}
+
+type PatchbayCableTurnOverlap {
+  turn: PatchbayCableTurnAttempt!
+  activity: PatchbayCableTurnActivity!
 }
 
 type PatchbayCableWaiting {
@@ -5652,6 +5675,11 @@ type PatchbayDraftView {
   patch: PatchbayPatch!
 }
 
+input PatchbayEarlierTurnsInput {
+  before: String!
+  keeperName: String!
+}
+
 type PatchbayGoalThroughput {
   linkedGoalIds: [String!]!
 }
@@ -5781,6 +5809,14 @@ enum PatchbayPassageOutcome {
   DELIVERED
   ALREADY_HELD
   UNDELIVERED
+}
+
+input PatchbayPassagePageInput {
+  cursor: String
+  outcome: PatchbayPassageOutcome
+  search: String
+  since: Float
+  until: Float
 }
 
 type PatchbayPassageRecord {
@@ -6727,7 +6763,7 @@ type Query {
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
   patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
-  patchbayCablePassages(cableId: String!, fromJack: String!, historyForEvent: String, limit: Int!, patchId: String!, readTurns: Boolean, toJack: String!): PatchbayCablePassageLinesResult!
+  patchbayCablePassages(cableId: String!, earlier: PatchbayEarlierTurnsInput, fromJack: String!, historyForEvent: String, limit: Int!, page: PatchbayPassagePageInput, patchId: String!, readTurns: Boolean, toJack: String!): PatchbayCablePassageLinesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   dashboardShell: DashboardShell!

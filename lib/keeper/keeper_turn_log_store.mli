@@ -161,6 +161,12 @@ val scan_from
   -> f:('acc -> scanned -> ('acc, 'stop) Private_jsonl_scan.step)
   -> (('acc, 'stop) Private_jsonl_scan.folded, Private_jsonl_scan.from_error) result
 
+(** Limit a reverse read to the rows before a confirmed anchor. Appending
+    to the same log is harmless. A stale or malformed position fails. *)
+val before :
+  reader -> at:int -> matches:(scanned -> bool) ->
+  (reader, Private_jsonl_scan.error) result
+
 (** The lines before [reader.rows_end], the last one first, until [f] stops
     ({!Private_jsonl_scan.fold_back_decoded}). Lines appended since the reader
     was made are not read. *)

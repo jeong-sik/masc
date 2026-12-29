@@ -1,5 +1,8 @@
 /** Decode the answer for the exact patch, cable and pair of jacks the caller requested. */
-import type { KeeperTurnOutcome, PatchbayCablePassagesQuery$data } from '../__generated__/PatchbayCablePassagesQuery.graphql'
+import type {
+  KeeperTurnOutcome, PatchbayCablePassagesQuery$data, PatchbayCableTurnActivity,
+  PatchbayEarlierTurnsInput, PatchbayPassagePageInput,
+} from '../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { ApiError } from '../core/transport'
 import { unixSecondsToDate } from '../lib/format-time'
 import { decodeUndeliveredReason, type CableUndeliveredReason } from '../lib/patchbay-delivery'
@@ -43,12 +46,19 @@ export type CablePassagesOutcome =
       readonly kind: 'lines'
       readonly newest: readonly CablePassageLine[]
       readonly total: number
+      readonly currentCursor?: string | null
+      readonly nextCursor?: string | null
       /** The cable's rows a queue still held at the read, lines older than `newest` included. Null when unknown. */
       readonly waiting: PatchbayCableWaiting | null
       /** The Keepers the cable added a row for whose queue the server could not read. */
       readonly unreadQueues: readonly string[]
     }
   | { readonly kind: 'unreadable'; readonly detail: string }
+
+export interface PassageReadOptions {
+  readonly page?: PatchbayPassagePageInput
+  readonly earlier?: PatchbayEarlierTurnsInput
+}
 
 export type ReadCablePassages = (
   patchId: string,
@@ -58,6 +68,7 @@ export type ReadCablePassages = (
   limit: number,
   signal: AbortSignal,
   historyForEvent?: string,
+  options?: PassageReadOptions,
 ) => Promise<Result<CablePassagesOutcome, ApiError>>
 
 type Payload = PatchbayCablePassagesQuery$data['patchbayCablePassages']
@@ -71,7 +82,14 @@ export interface PassageAttempt {
   readonly outcome: Exclude<KeeperTurnOutcome, '%future added value'>
 }
 
+export interface WaitOverlap {
+  readonly turn: PassageAttempt
+  readonly activity: Exclude<PatchbayCableTurnActivity, '%future added value'>
+}
+
 export interface PassageTurnHistory {
+  readonly before?: string | null
+  readonly overlaps?: readonly WaitOverlap[]
   readonly keeper: string
   readonly running: { readonly ref: string; readonly start: number } | null
   readonly attempts: readonly PassageAttempt[]
@@ -90,7 +108,18 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
   return decodeTurnHistory(line.keeperName, line.inQueue === true, line.turnHistory)
 }
 
-export function decodeTurnHistory(keeper: string, queued: boolean, history: NonNullable<WireLine['turnHistory']>):
+type WireHistory = NonNullable<WireLine['turnHistory']>
+type TurnHistoryFields = Omit<WireHistory, 'overlaps' | 'before'> & Partial<Pick<WireHistory, 'overlaps' | 'before'>>
+
+function attemptOf(raw: WireHistory['attempts'][number], seen: Set<string>): PassageAttempt | null {
+  const { turnRef: ref, openedAt: start, closedAt: end, callsUntil: until, outcome } = raw
+  if (!ref?.trim() || seen.has(ref) || !validTurnTime(start) || !validTurnTime(end) || !validTurnTime(until)
+    || until <= Math.max(start, end) || !outcome || outcome === '%future added value') return null
+  seen.add(ref)
+  return { ref, start, end, until, outcome }
+}
+
+export function decodeTurnHistory(keeper: string, queued: boolean, history: TurnHistoryFields):
   Result<PassageTurnHistory, string> {
   const malformed = '신호를 받은 턴의 상태를 확인할 수 없습니다.'
   const { runningSince, runningRef, boundary, attempts } = history
@@ -102,13 +131,20 @@ export function decodeTurnHistory(keeper: string, queued: boolean, history: NonN
   if (running && (!running.ref?.trim() || !validTurnTime(running.start) || !queued)) return err(malformed)
   const seen = new Set(running ? [running.ref] : [])
   const turns: PassageAttempt[] = []
-  for (const { turnRef: ref, openedAt: start, closedAt: end, callsUntil: until, outcome } of attempts) {
-    if (!ref?.trim() || seen.has(ref) || !validTurnTime(start) || !validTurnTime(end) || !validTurnTime(until)
-      || until <= Math.max(start, end) || !outcome || outcome === '%future added value') return err(malformed)
-    seen.add(ref)
-    turns.push({ ref, start, end, until, outcome })
+  for (const raw of attempts) {
+    const turn = attemptOf(raw, seen)
+    if (!turn) return err(malformed)
+    turns.push(turn)
   }
-  return ok({ keeper, running, boundary, attempts: turns })
+  const overlaps: WaitOverlap[] = []
+  for (const { turn: raw, activity } of history.overlaps ?? []) {
+    const turn = attemptOf(raw, seen)
+    if (!turn || turn.end <= turn.start || !activity || activity === '%future added value') return err(malformed)
+    overlaps.push({ turn, activity })
+  }
+  const before = history.before ?? null
+  if (before !== null && (!before.trim() || boundary !== 'WINDOW_LIMIT')) return err(malformed)
+  return ok({ keeper, running, boundary, attempts: turns, before, overlaps })
 }
 
 function undeliveredReason(raw: WireLine['undelivered']): Result<CableUndeliveredReason, string> {
@@ -158,6 +194,8 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
         kind: 'lines',
         newest,
         total: payload.total,
+        currentCursor: payload.currentCursor ?? null,
+        nextCursor: payload.nextCursor ?? null,
         waiting: waiting === null ? null : { rowCount: waiting.rowCount, oldestAt: waiting.oldestAt ?? null },
         unreadQueues: [...payload.unreadQueues],
       })

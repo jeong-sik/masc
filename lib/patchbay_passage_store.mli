@@ -54,6 +54,30 @@ type cable_lines = {
   total : int;  (** Every line the record holds under the cable id. *)
 }
 
+type page = {
+  lines : cable_lines;
+  current_cursor : string option;
+  next_cursor : string option;
+}
+
+(** A page of one wiring. [since] is inclusive and [until] exclusive.
+    [accept] sees only lines in that interval, before the page limit.
+    [total] is still the size of the entire retained wiring. A cursor pins
+    the first line of a page even if newer lines arrive. A missing or
+    changed anchor fails the read instead of selecting a different page. *)
+val page_at :
+  masc_root:string ->
+  now:float ->
+  patch_id:string ->
+  cable_id:string ->
+  ends:Patchbay_signal.cable_ends ->
+  limit:int ->
+  cursor:string option ->
+  since:float option ->
+  until:float option ->
+  accept:(Patchbay_passage.t -> bool) ->
+  (page, string) result
+
 val cable_lines :
   masc_root:string ->
   now:float ->

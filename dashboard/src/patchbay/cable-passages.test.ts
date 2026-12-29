@@ -9,7 +9,7 @@ type WireLine = Extract<Payload, { readonly __typename: 'PatchbayCablePassageLin
 function linesWith(line: Partial<WireLine>): Payload {
   return {
     __typename: 'PatchbayCablePassageLines',
-    total: 1,
+    total: 1, currentCursor: null, nextCursor: null,
     newest: [{
       at: 1_700_000_000,
       subjectKey: 'task-1',
@@ -45,7 +45,7 @@ describe('decodeCablePassages', () => {
 
   it('keeps earlier failures when the exact submission is running again', () => {
     const turnHistory = {
-      boundary: 'READ_ERROR',
+      boundary: 'READ_ERROR', before: null, overlaps: [],
       runningSince: 30,
       runningRef: 't3',
       attempts: [

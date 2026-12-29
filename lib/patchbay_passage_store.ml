@@ -219,8 +219,35 @@ let take_cable_line ~patch_id ~cable_id ~ends found entry =
       line :: found
   | Ok _ | Error _ -> found
 
-let cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
+type page = {
+  lines : cable_lines;
+  current_cursor : string option;
+  next_cursor : string option;
+}
+
+(* Positions count this wiring's lines from the start of the UTC day.
+   Equal event ids and even byte-identical duplicate deliveries keep their
+   own position. Neither older days falling out nor appends move a page. *)
+let position date index line =
+  Printf.sprintf "%s:%d:%s" date index
+    (Agent_core_sha256.hex (Yojson.Safe.to_string (P.to_yojson line)))
+
+let page_changed = "The selected passage page has changed. Read from the newest page."
+
+let cable_page ~masc_root ~now ~patch_id ~cable_id ~ends ~limit
+    ~cursor ~since ~until ~accept =
   guarded (fun () ->
+      let* anchor =
+        match cursor with
+        | None -> Ok None
+        | Some key ->
+            (match String.split_on_char ':' key with
+             | [date; index; _] ->
+                 (match int_of_string_opt index with
+                  | Some n when n >= 0 -> Ok (Some (date, n, key))
+                  | Some _ | None -> Error page_changed)
+             | _ -> Error page_changed)
+      in
       let store = Dated_jsonl.open_store (location masc_root) in
       let* lines = refresh_lines store ~masc_root ~now in
       let tally_of_file (file : reading) =
@@ -242,44 +269,87 @@ let cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
                     (newest, counted + tally.total) :: older
                 | [] | _ :: _ -> (day, tally.total) :: newer))
       in
-      (* A day that is read whole is counted from what was read, so a line
-         appended since the tally is in the total too. *)
-      let rec gather newest total wanted = function
-        | [] -> Ok { newest; total }
-        | _ :: _ as unread when wanted <= 0 ->
-            Ok
-              {
-                newest;
-                total =
-                  List.fold_left (fun sum (_, count) -> sum + count) total unread;
-              }
-        | (day, _) :: older -> (
-            match
-              Days.refresh store ~days:[ day ] ~init:[]
-                ~f:(take_cable_line ~patch_id ~cable_id ~ends)
-                Days.empty
-            with
-            | Error error -> Error (read_error error)
-            | Ok read_day ->
-                (* The store lists a day's files oldest first. *)
-                let of_day =
-                  Days.fold read_day ~init:[] ~f:(fun found _day file ->
-                      file @ found)
-                in
-                let taken = List.filteri (fun i _ -> i < wanted) of_day in
-                gather (newest @ taken)
-                  (total + List.length of_day)
-                  (wanted - List.length taken)
-                  older)
+      let after lower at = Option.fold ~none:true ~some:(fun t -> at >= t) lower in
+      let before upper at = Option.fold ~none:true ~some:(fun t -> at < t) upper in
+      let matches (line : P.t) = after since line.at && before until line.at && accept line in
+      let rec take date index anchor reversed wanted = function
+        | [] -> Ok (anchor, reversed, wanted, None)
+        | line :: rest ->
+            let next = take date (index - 1) in
+            (match anchor with
+             | Some (_, n, _) when index > n -> next anchor reversed wanted rest
+             | Some (_, n, key)
+               when index <> n || not (String.equal (position date index line) key && matches line) ->
+                 Error page_changed
+             | Some _ | None ->
+                 if not (matches line) then next None reversed wanted rest
+                 else if wanted <= 0 then Ok (None, reversed, wanted, Some (position date index line))
+                 else next None ((date, index, line) :: reversed) (wanted - 1) rest)
       in
-      gather [] 0 limit days)
+      let finish anchor reversed total next_cursor =
+        match anchor with
+        | Some _ -> Error page_changed
+        | None ->
+            let ordered = List.rev reversed in
+            let current_cursor =
+              match ordered with
+              | [] -> None
+              | (date, index, line) :: _ -> Some (position date index line)
+            in
+            let newest = List.map (fun (_, _, line) -> line) ordered in
+            Ok { lines = { newest; total }; current_cursor; next_cursor }
+      in
+      (* Read the day containing the anchor and only earlier days that can
+         have matches. Keep whole-wiring counts from the other day tallies. *)
+      let rec gather anchor reversed total wanted = function
+        | [] -> finish anchor reversed total None
+        | ((day : Days.day), count) :: older ->
+            let skip =
+              match anchor with
+              | Some (date, _, _) -> not (String.equal day.date date)
+              | None ->
+                  not (before until day.starts_at)
+                  || Option.fold ~none:false
+                       ~some:(fun t -> day.starts_at +. Days.seconds_per_day <= t) since
+            in
+            if skip then gather anchor reversed (total + count) wanted older
+            else
+              let* read_day =
+                Days.refresh store ~days:[day] ~init:[]
+                  ~f:(take_cable_line ~patch_id ~cable_id ~ends) Days.empty
+                |> Result.map_error read_error
+              in
+              let of_day =
+                Days.fold read_day ~init:[] ~f:(fun found _day file -> file @ found)
+              in
+              let length = List.length of_day in
+              let* anchor, reversed, wanted, next_cursor =
+                take day.date (length - 1) anchor reversed wanted of_day
+              in
+              let total = total + length in
+              (match next_cursor with
+               | None -> gather anchor reversed total wanted older
+               | Some _ ->
+                   let total = List.fold_left (fun n (_, n_day) -> n + n_day) total older in
+                   finish anchor reversed total next_cursor)
+      in
+      gather anchor [] 0 limit days)
+
+let page_at ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
+  cable_page ~masc_root ~now ~patch_id ~cable_id ~ends:(Some ends) ~limit
+
+let cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
+  let* page =
+    cable_page ~masc_root ~now ~patch_id ~cable_id ~ends ~limit
+      ~cursor:None ~since:None ~until:None ~accept:(Fun.const true)
+  in
+  Ok page.lines
 
 let cable_lines ~masc_root ~now ~patch_id ~cable_id ~limit =
   cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends:None ~limit
 
 let cable_lines_at ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
-  cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends:(Some ends)
-    ~limit
+  cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends:(Some ends) ~limit
 
 let waiting ~masc_root ~pending =
   match pending with

@@ -75,6 +75,31 @@ let make_turn_history_typ (type ctx)
             ~resolve:(fun _ (a : Turns.attempt) -> a.outcome)
         ]
   in
+  let activity_typ =
+    Schema.enum "PatchbayCableTurnActivity"
+      ~values:
+        [ Schema.enum_value "SCHEDULED" ~value:Turns.Scheduled
+        ; Schema.enum_value "TOOL_RESULT" ~value:Turns.Tool_result
+        ; Schema.enum_value "APPROVAL" ~value:Turns.Approval
+        ; Schema.enum_value "CONNECTOR" ~value:Turns.Connector
+        ; Schema.enum_value "PATCHBAY" ~value:Turns.Patchbay
+        ; Schema.enum_value "COLLABORATION" ~value:Turns.Collaboration
+        ; Schema.enum_value "BOARD" ~value:Turns.Board
+        ; Schema.enum_value "TASK" ~value:Turns.Task
+        ; Schema.enum_value "OTHER" ~value:Turns.Other
+        ; Schema.enum_value "NO_STIMULUS" ~value:Turns.No_stimulus
+        ; Schema.enum_value "MIXED" ~value:Turns.Mixed
+        ]
+  in
+  let overlap_typ =
+    Schema.obj "PatchbayCableTurnOverlap"
+      ~fields:
+        [ Schema.field "turn" ~typ:(Schema.non_null attempt_typ) ~args:Arg.[]
+            ~resolve:(fun _ (overlap : Turns.overlap) -> overlap.turn)
+        ; Schema.field "activity" ~typ:(Schema.non_null activity_typ) ~args:Arg.[]
+            ~resolve:(fun _ (overlap : Turns.overlap) -> overlap.activity)
+        ]
+  in
   let boundary_typ =
     Schema.enum "PatchbayCableTurnBoundary"
       ~values:
@@ -94,6 +119,12 @@ let make_turn_history_typ (type ctx)
             ~doc:"Where the reverse scan stopped. WINDOW_LIMIT means the scan read its full window, even if there are no older turns."
             ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.boundary)
+        ; Schema.field "before" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.before)
+        ; Schema.field "overlaps"
+            ~doc:"Other closed turns in this window intersecting the wait. Overlap does not prove causation."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null overlap_typ))) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.overlaps)
         ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) ->
               Option.map (fun (turn : Turns.running) -> turn.started_at) history.active)
@@ -2032,6 +2063,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (lines : Graphql_cable_passages.cable_lines_view) -> lines.Graphql_cable_passages.lines_total)
+        ; Schema.field "currentCursor" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (lines : Graphql_cable_passages.cable_lines_view) -> lines.current_cursor)
+        ; Schema.field "nextCursor" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (lines : Graphql_cable_passages.cable_lines_view) -> lines.next_cursor)
         ; Schema.field "waiting"
             ~doc:
               "The rows the cable added that are in a Keeper's queue at the \
@@ -2068,6 +2103,24 @@ let make_fields (type ctx)
   let passage_lines_as_unreadable =
     Schema.add_type passage_lines_result_typ passage_lines_unreadable_typ
   in
+  let page_input =
+    let outcome =
+      Arg.enum "PatchbayPassageOutcome"
+        ~values:(List.map (fun v -> Schema.enum_value
+            (Graphql_cable_passages.passage_line_outcome_name v) ~value:v)
+            Graphql_cable_passages.all_of_passage_line_outcome)
+    in
+    Arg.obj "PatchbayPassagePageInput"
+      ~fields:Arg.[ arg "cursor" ~typ:string; arg "outcome" ~typ:outcome
+                  ; arg "search" ~typ:string; arg "since" ~typ:float; arg "until" ~typ:float ]
+      ~coerce:(fun cursor outcome search since until ->
+        { Graphql_cable_passages.cursor; outcome; search; since; until })
+  in
+  let earlier_input =
+    Arg.obj "PatchbayEarlierTurnsInput"
+      ~fields:Arg.[ arg "before" ~typ:(non_null string); arg "keeperName" ~typ:(non_null string) ]
+      ~coerce:(fun before keeper -> before, keeper)
+  in
   let cable_passages_field =
     Schema.io_field "patchbayCablePassages"
       ~doc:
@@ -2084,21 +2137,32 @@ let make_fields (type ctx)
           ; arg "limit" ~typ:(non_null int)
           ; arg "readTurns" ~typ:bool
           ; arg "historyForEvent" ~typ:string
+          ; arg "page" ~typ:page_input
+          ; arg "earlier" ~typ:earlier_input
           ]
-      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit read_turns history_for_event ->
+      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit read_turns history_for_event page earlier ->
         if limit < 1 then Error (Gql_field_error.Failed "limit must be at least 1")
         else
           match authorize_cable_passages info.ctx with
           | Error err -> Error err
           | Ok (config, access) -> (
               let open Result.Syntax in
+              let* () =
+                match page with
+                | Some { since = Some a; until = Some b; _ } when a >= b ->
+                    Error (Gql_field_error.Failed "since must be before until")
+                | None | Some _ -> Ok ()
+              in
               let* selection =
                 match read_turns, history_for_event with
                 | Some false, _ | None, None -> Ok Turns.Skip
                 | Some true, None -> Ok Turns.Latest
                 | (Some true | None), Some reference ->
                     (match Agent_core_sha256.of_hex reference with
-                     | Ok digest -> Ok (Turns.For_event digest)
+                     | Ok event ->
+                         (match earlier with
+                          | None -> Ok (Turns.For_event event)
+                          | Some (before, keeper) -> Ok (Turns.Earlier {event; before; keeper}))
                      | Error _ -> Error (Gql_field_error.Failed "historyForEvent must be an eventRef"))
               in
               let reads_keeper = reads_keeper info.ctx in
@@ -2119,7 +2183,7 @@ let make_fields (type ctx)
                                  ~config_root:(Patch_store.config_root_of config) ~access
                              in
                              match
-                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~selection ~patch_id ~cable_id
+                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~page ~selection ~patch_id ~cable_id
                                  ~ends ~limit
                              with
                              | Ok lines ->

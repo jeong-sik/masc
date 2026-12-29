@@ -863,6 +863,10 @@ default is `"names"`. A Keeper reads a description through
 
 ## Upgrade and recovery
 
+Before upgrading to a build that reads `[system_one]`, check the
+[decision settings](#moving-decision-settings-to-system-one) in
+`<base-path>/.masc/config/runtime.toml`.
+
 Download the `install.sh` attached to the release again, then run it with the
 same prefix/base path as before.
 
@@ -913,31 +917,69 @@ named on that record's `fresh state:` line. Removing them discards the request,
 its execution proof and its slot observations. Remove only those files and
 run `validate-stores` again before starting the new server.
 
-**Before replacing the executable**, check the workspace file
-`<base-path>/.masc/config/runtime.toml`. The v0.93.1 default file includes
-`[typesafeai]` even if you never configured a decision key. A build with
-[System One routes](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
-refuses that header. Starting it directly with this file opens model setup
-without starting any Keepers.
+### Moving decision settings to System One
 
-Rename the table to `[system_one]`. Keep the opt-ins and `excluded_keepers`.
-Remove `absorb_gate` if present. Choose who will receive the first judgment
-before starting the replacement.
+The v0.93.1 default `runtime.toml` includes `[typesafeai]` even if you
+never configured a decision key. A build with
+[System One routes](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
+refuses that header. A direct start with the old file opens model setup
+without starting Keepers. The new `masc restart` detects the old header
+before stopping the running server. That check cannot protect tools on
+the old server once you change the file. Resolving an SSH endpoint reads
+the file again and can fail with `remote_ssh_runtime_config_invalid` on
+`[system_one]`.
+
+**Prepare a private copy while the old server runs.** In that copy,
+rename `[typesafeai]` to `[system_one]`, keep the job switches and
+`excluded_keepers`, and remove `absorb_gate` if present. A server list
+copied from an earlier default file still selects those servers under
+`[system_one]`. Check for it even if you already renamed the table.
 
 - To use an existing model order, remove the entire destination list and
   set `order` to that order's name in `[system_one]`.
 - To keep your decision servers, preserve the destinations and key variable
   names. Rename any `[[typesafeai.destinations]]` headers to
   `[[system_one.destinations]]`.
+- To remove a shared destination, delete its entry from `destinations`.
+  Delete the entire key if the list would be empty. Check
+  `[system_one.routes]` for separate job destinations too.
 - To use only full Board judgments, set `board_attention = false`.
 
-The build supplies no decision server. If you already have `[system_one]`
-and omit both `order` and `destinations`, only explicit job routes can send.
+The build supplies no decision server. With neither `order` nor
+`destinations`, only explicit job routes can send.
 
-Run `masc doctor --base-path <base-path>` with the new build before starting
-it. Its `masc restart` leaves the current server running if the replacement
-would reject the model configuration. Workspaces awaiting their first
-model can still restart into setup.
+**Switching to the new build.** If the running server cannot read the
+new table, use this sequence.
+
+1. Before stopping the server, check the private copy with the incoming
+   build's `preview-runtime-config` command if its deployment helper offers it.
+2. Finish active work and suspend automatic restarts. Stop the old service
+   through its supervisor or run `masc stop --base-path <base-path> --port <port>`.
+   [Confirm the workspace is free](guides/server-startup-ownership.md#stopping-the-running-server).
+   If a process still holds it, leave the live file alone.
+3. Compare the live file with the original you copied. Carry any intervening
+   edits into the proposed file and repeat the preview if available. Keep
+   the old executable and a private backup of its matching configuration.
+4. While stopped, replace the live file atomically, preserving permissions.
+   Install the new build and run the normal deployment checks against the
+   actual workspace. Resolve any configuration errors reported by
+   `masc doctor --base-path <base-path>` before starting the server.
+5. Start the intended version with the usual workspace and port and restore
+   the previous restart policy. Check `/health/ready`, then Keeper counts
+   and `system_one.jobs` in `/health?full=1`. For Board decisions, look for
+   `answered` on a destination after an eligible event. An idle route has
+   no response yet.
+
+**Rolling back.** Suspend automatic restarts again, finish active work,
+stop the new server and confirm it has released the workspace. Before
+restoring anything, check the [release notes](../CHANGELOG.md) for the
+versions involved and the [stored-state compatibility guide](guides/DURABLE-STORE-HARD-CUT.md).
+New writes may be unreadable by the old build. Keep writers stopped
+until you have resolved any incompatibility. Restore the old executable
+and its matching configuration together while stopped. Start that
+version, restore the restart policy and check readiness and Keeper counts.
+
+### Earlier upgrade steps
 
 To go from `v0.88.0` to `v0.89.0`, follow
 [the ordered upgrade guide (Korean)](guides/upgrade-0.88-to-0.89.ko.md). Some of

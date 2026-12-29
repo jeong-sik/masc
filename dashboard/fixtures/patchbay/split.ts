@@ -37,7 +37,7 @@ export function SplitExample() {
     tryCall(effect)
   }
   return html`
-    <div className="split">
+    <div className="split split-example">
       <section className="panel">
         <h2>dawn · ${ready ? '분리한 초안' : '분리 미리보기'}</h2>
         <div className="row">
@@ -59,7 +59,7 @@ export function SplitExample() {
       </section>
       <aside className="panel">
         <h2>어느 심판에게 갈까요?</h2>
-        <p>작업을 눌러 ${ready ? '분리한 초안' : '분리 전 연결'}을 시험하세요. 실제로 도구나 심판을 호출하지 않습니다.</p>
+        <p>작업을 눌러 ${ready ? '분리한 초안' : '분리 전 연결'}을 시험하세요. 실제 호출은 없습니다.</p>
         ${effects.map(item => html`<button type="button" key=${item} aria-pressed=${trial === item}
           onClick=${() => tryCall(item)}>${label(item)}</button>`)}
         <p role="status" data-outcome=${target === original.judge ? 'original' : target ? 'moved' : 'unknown'}>

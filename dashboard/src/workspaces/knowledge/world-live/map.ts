@@ -100,7 +100,9 @@ export function WorldMap({ scene, picture, pick, select, citation }: View & { ci
           }}>
           ${cited?.place === place && html`<span className="wl-pin">근거 ${citation?.number}</span>`}
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${GLYPHS[place]} /></svg>
-          <span><b>${names[place]}</b><small>${place === 'candle' ? caption : `${PLACES[place]} ${caption}`}</small></span>
+          <span><b>${names[place]}</b><small>${place !== 'candle' ? `${PLACES[place]} ${caption}`
+            : district.records.length === 0 ? caption
+              : html`<span className="wl-amount">${caption}</span><span className="wl-compact">Candle</span>`}</small></span>
         </button>`
       })}
     </div>

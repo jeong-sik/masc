@@ -168,8 +168,12 @@
 .wl-report p { font-size: 1rem; line-height: 1.72; }
 .wl-report[data-imagined="true"] { border-block-style: dashed; }
 .wl-warning, .wl-report[data-imagined="true"] > small { color: var(--warn-fg); }
+.wl-world .wl-jump, .wl-compact { display: none; }
 
 @container (max-width: 47rem) {
+  .wl-world .wl-jump { display: inline-flex; }
+  .wl-compact { display: inline; }
+  .wl-amount { display: none; }
   .wl-reading { grid-template-columns: minmax(0, 1fr); }
   .wl-panorama { height: 16.5rem; }
   .wl-place { max-width: 30%; gap: .3rem; padding: .4rem; flex-direction: column; text-align: center; }

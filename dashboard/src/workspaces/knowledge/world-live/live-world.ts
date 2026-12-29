@@ -17,6 +17,7 @@ export function LiveWorld(props: LiveWorldProps) {
   const { scene, refresh } = useScene(props)
   const [pick, select] = useState<Selection | null>(null)
   const map = useRef<HTMLDivElement>(null)
+  const guide = useRef<HTMLElement>(null)
   const [citation, setCitation] = useState<Citation | null>(null)
   const point = useCallback((value: Citation | null, reveal = false) => {
     setCitation(value)
@@ -47,12 +48,16 @@ export function LiveWorld(props: LiveWorldProps) {
           ${PICTURE_IDS.map(id => html`<option key=${id} value=${id}>${PICTURE_NAMES[id].ko}</option>`)}
         </select>
         <button type="button" className="btn-ghost btn-sm" onClick=${refresh}>다시 읽기</button>
+        ${canAsk && html`<button type="button" className="wl-jump btn-ghost btn-sm" onClick=${() => {
+          guide.current?.focus({ preventScroll: true })
+          guide.current?.scrollIntoView({ block: 'start' })
+        }}>해설로 이동 ↓</button>`}
       </div>
     </header>
     <div ref=${map}><${WorldMap} ...${view} citation=${citation} /></div>
     <div className="wl-reading">
       <${Inspector} key=${pick?.place ?? 'all'} ...${view} />
-      ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick])} scene=${scene} pick=${pick}
+      ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick])} scene=${scene} pick=${pick} anchor=${guide}
           theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>
             <p>장소와 Keeper를 누르면 기록과 원문을 볼 수 있습니다. 모델 해설은 쓰기 권한이 있는 관리자에게 열립니다.</p>

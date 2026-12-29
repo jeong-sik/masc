@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type Ref, type SubmitEvent } from 'react'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
@@ -58,6 +58,7 @@ function Report({ edition, point, scene }: Pointer & { edition: Edition; scene: 
 }
 
 interface Props extends Pointer {
+  readonly anchor?: Ref<HTMLElement>
   readonly scene: Scene
   readonly pick: Selection | null
   readonly theme: string
@@ -66,7 +67,7 @@ interface Props extends Pointer {
   readonly lost: boolean
 }
 
-export function Guide({ scene, pick, theme, speaker, connected, lost, point }: Props) {
+export function Guide({ scene, pick, theme, speaker, connected, lost, point, anchor }: Props) {
   const [reader] = useState(currentSessionEpoch)
   const [mode, setMode] = useState<Mode>('observe')
   const [words, setWords] = useState('')
@@ -99,7 +100,7 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
     last.current = { reported: null, at: started }
     setProblem(null)
     void run(async (signal, wanted) => {
-      const result = await narrate(rows, pick !== null, `${theme} · ${speaker}`, mode, question, signal)
+      const result = await narrate(rows, pick, `${theme} · ${speaker}`, mode, question, signal)
       if (!wanted()) return
       if (result.ok) {
         last.current = { reported: question === null ? key : null, at: started }
@@ -134,7 +135,7 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
     drop()
   }
 
-  return html`<section className="wl-guide" aria-label="세계 해설">
+  return html`<section ref=${anchor} tabIndex=${-1} className="wl-guide" aria-label="세계 해설">
     <div className="wl-flex">
       <h2>${speaker}</h2>
       ${!pick && mode === 'observe' && html`<button type="button" className="btn-ghost btn-sm"
@@ -169,18 +170,21 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
             setProblem(null)
           }} /> 가정해 보기</label>
       </div>
-      ${pick && rows[0] && html`<small className="wl-subject" id="wl-subject">${rows[0].title} · ${rows[0].line}</small>`}
+      ${pick && rows[0] && html`<small className="wl-subject" id="wl-subject">
+        ${rows[0].title} · ${rows[0].line}${pick.compareTo && rows[1] && ` → ${rows[1].title} · ${rows[1].line}`}
+      </small>`}
       <textarea id="wl-question" aria-describedby=${pick && rows[0] ? 'wl-subject' : undefined}
         rows="2" maxLength=${2048} value=${words}
-        placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?' : '여기서 지금 무슨 일이 일어나고 있어?'}
+        placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?'
+          : pick?.compareTo ? '그 뒤로 어떻게 달라졌어?' : '여기서 지금 무슨 일이 일어나고 있어?'}
         onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setWords(event.currentTarget.value)} />
       <div className="wl-flex">
         <details>
           <summary>해설 서버에 보낼 기록 ${rows.length}건</summary>
-          <ol>${rows.map(row => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row)}</li>`)}</ol>
+          <ol>${rows.map((row, i) => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row, pick?.compareTo ? i : undefined)}</li>`)}</ol>
         </details>
         <button type="submit" className="btn-primary" disabled=${!ready || loading || (blank && mode === 'imagine')}>
-          ${mode === 'imagine' ? '가상 장면 보기' : blank ? '지금 해설' : '물어보기'}
+          ${mode === 'imagine' ? '가상 장면 보기' : !blank ? '물어보기' : pick?.compareTo ? '변화 해설' : '지금 해설'}
         </button>
       </div>
     </form>

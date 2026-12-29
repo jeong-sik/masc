@@ -72,9 +72,12 @@ export async function checkWorld({ page, origin, size, capture }) {
     const asked = route.request().postDataJSON()
     questions.push(asked)
     const memory = asked.evidence[0].kind === 'memory'
+    const comparison = memory && asked.evidence.length === 2
     return route.fulfill({ json: {
-      text: memory ? '서쪽 부두의 수리가 시작됐다고 mist가 전했습니다.' : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
-      sources: memory ? [1] : [1, 3], runtime_id: 'gallery-fixture',
+      text: comparison ? 'mist가 수리 중이라고 전한 서쪽 부두가 다시 열렸다고 tide가 알렸습니다.'
+        : memory ? '서쪽 부두의 수리가 시작됐다고 mist가 전했습니다.'
+          : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
+      sources: comparison ? [1, 2] : memory ? [1] : [1, 3], runtime_id: 'gallery-fixture',
     } })
   })
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
@@ -96,6 +99,13 @@ export async function checkWorld({ page, origin, size, capture }) {
     return rects.every((a, i) => rects.slice(i + 1).every(b =>
       a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom))
   }), 'Two locations cover one another')
+  if (size === 'phone') {
+    await hit('해설로 이동 ↓')
+    assert(await world.getByRole('region', { name: '세계 해설' }).evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return el.matches(':focus') && rect.top >= 0 && rect.top < innerHeight
+    }))
+  }
   assert.equal(questions.length, 0)
   await dawn.click()
   await world.getByRole('button', { name: /Goal · 야간 운항 재개/ }).waitFor()
@@ -116,9 +126,16 @@ export async function checkWorld({ page, origin, size, capture }) {
   assert.equal(await world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'),
     worldMemoryReplyHref({ factId: 'pier', revision: 1, updatedSeq: 46 }))
   await capture(page, size + '-world-history')
+  await hit('이후 변화 비교')
+  await hit('변화 해설')
+  await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
+  assert.deepEqual(questions[2].evidence.map(row => row.kind), ['memory', 'memory'])
+  const later = worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 47 })
+  assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
+  await world.getByRole('list', { name: '해설의 근거' }).scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-compare')
   await hit('최신 기록 따라가기')
-  assert.equal(await world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'),
-    worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 47 }))
-  assert.equal(questions.length, 2)
-  console.info(size, 'World followed a Keeper, cited a Goal, revisited a change and resumed the latest record')
+  assert.equal(await world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'), later)
+  assert.equal(questions.length, 3)
+  console.info(size, 'World followed a Keeper, cited a Goal, compared two changes and resumed the latest record')
 }

@@ -32,6 +32,8 @@ export interface RecordView {
   readonly at: number | null
   readonly href: string
   readonly next?: string
+  /** Claim identity stays here, even if two sentences are identical. */
+  readonly memory?: { readonly factId: string; readonly revision: number }
 }
 
 export interface District {
@@ -130,6 +132,7 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
   const label = relation ? labelForWorldEdgeKind(relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]
   return {
     key: `memory:${seq}`, place: 'memory',
+    ...(revision !== null && { memory: { factId, revision } }),
     title: relation?.resultTitle ?? event.claimLabel ?? event.summary ?? label,
     line: [`r${seq}`, label, event.authorKeeper].filter(Boolean).join(' · '),
     ...(relation?.kind === 'contradicts'

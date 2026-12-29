@@ -202,6 +202,49 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   expect(log.faults).toEqual([])
 })
 
+it('compares two revisions of one memory, holds both across arrivals and refuses a missing revision', async () => {
+  const { view, host, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  click('← 이전 기록')
+  const unrelated = claimChange({
+    at: '2026-12-02T09:04:00Z', seq: 4, revision: 23, claimId: 'wf-2', claim: '부두 공사',
+  })
+  log.changes = [...log.changes, change(3, '항로 변경'), unrelated]
+  log.observedRev = host.revision = 4
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
+  click('이후 변화 비교')
+  const later = () => view.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href')
+  const third = worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 })
+  expect(later()).toBe(third)
+  click('변화 해설')
+  await view.findByText(/두 변경을 모두 인용한 해설/)
+  expect(view.queryByText('사관의 답변')).toBeNull()
+  log.changes = [...log.changes, change(5, '등대 수리')]
+  log.observedRev = host.revision = 5
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 5건/ })
+  expect(later()).toBe(third)
+  host.answer = async () => reply('공사 기록 뒤에 항로가 바뀌었습니다.', [1, 2])
+  click('변화 해설')
+  await view.findByText('공사 기록 뒤에 항로가 바뀌었습니다.')
+  expect(host.requests[1]?.evidence).toEqual([
+    { kind: 'memory', text: expect.stringContaining('부두 공사') },
+    { kind: 'memory', text: expect.stringContaining('항로 변경') },
+  ])
+  expect(JSON.stringify(host.requests)).not.toMatch(/wf-1|wf-2|등대 수리/)
+  log.changes = log.changes.filter(row => row.seq !== 3)
+  click('다시 읽기')
+  await view.findByText(/비교하던 후속 변경을/)
+  expect(view.queryByText('공사 기록 뒤에 항로가 바뀌었습니다.')).toBeNull()
+  expect((view.getByRole('button', { name: '변화 해설' }) as HTMLButtonElement).disabled).toBe(true)
+  click('변경 하나만 보기')
+  expect(view.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'))
+    .toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 1, updatedSeq: 1 }))
+  expect(host.requests).toHaveLength(2)
+  expect(log.faults).toEqual([])
+})
+
 it('sends only a visible post and its last reply, and withdraws the answer with the post', async () => {
   const { view, host, board, click } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· Board · 1건/ }))

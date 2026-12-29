@@ -39,7 +39,23 @@ export async function checkBatch(page, app, directory, { id, source }) {
     await writeFile(join(nested, 'ignore.txt'), 'not a score')
     await el('libraryMenu').locator('summary').click()
     await el('batch').click()
-    await ui('folder').setInputFiles(folder)
+    await ui('folder').evaluate(node=>{
+      const start=performance.now()
+      window.__upload={start,events:[]}
+      for(const kind of ['input','change'])node.addEventListener(kind,event=>{
+        window.__upload.events.push({kind:event.type,dt:performance.now()-start,files:node.files.length,trusted:event.isTrusted})
+      },true)
+    })
+    try {
+      await ui('folder').setInputFiles(folder)
+    }finally{
+      console.info('FOLDER_STATE '+JSON.stringify(await ui('folder').evaluate(node=>({
+        ...window.__upload,elapsed:performance.now()-window.__upload.start,
+        connected:node.isConnected,files:node.files.length,
+        selected:document.querySelector('[data-batch=selected]').textContent,
+        skipped:document.querySelector('[data-batch=unsupported]').textContent,
+      }))))
+    }
     await ui('selected').filter({ hasText: '4' }).waitFor()
     assert.equal(await ui('unsupported').textContent(), '1')
     await ui('recursive').uncheck()

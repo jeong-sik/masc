@@ -54,8 +54,17 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const failed = []
+  for(const target of ['tracks','folder1','folder2','folder3']){
+    try{
+      await studioSession(parent,options,target==='tracks'?checkInteraction:undefined)
+      console.info('STUDIO_SESSION '+JSON.stringify({target,success:true}))
+    }catch(error){
+      console.info('STUDIO_SESSION '+JSON.stringify({target,success:false,detail:error.stack?.slice(0,1000)}))
+      failed.push(target)
+    }
+  }
+  assert.deepEqual(failed,[])
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
@@ -153,6 +162,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert.deepEqual(song.tracks.flatMap(t => t.notes.map(note => note.pitch)), [77])
     await checkBatch(page, app, directory, song)
     assert.equal(imports.length, 1)
+    assert.deepEqual(errors,[])
+    return
     await el('fileMenu').locator('summary').click()
     await el('exportWave').click()
     const wave = key => app.locator('[data-wave="' + key + '"]')

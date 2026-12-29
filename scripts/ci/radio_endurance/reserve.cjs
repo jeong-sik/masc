@@ -21,6 +21,12 @@ async function run(){
     await ctx.addInitScript(()=>{
       const connect=AudioNode.prototype.connect;
       window.probe=[];
+      const start=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(...args){
+        const result=start.apply(this,args);
+        if(this.buffer?.duration>1)window.currentVoice=this;
+        return result;
+      };
       AudioNode.prototype.connect=function(...args){
         const result=connect.apply(this,args);
         if(this instanceof AnalyserNode&&args[0]===this.context.destination&&!window.meter){
@@ -34,7 +40,8 @@ async function run(){
             let ix=0;
             for(let i=1;i<buf.length;i++)if(buf[i]>buf[ix])ix=i;
             const db=buf[ix],hz=ix*m.context.sampleRate/m.fftSize;
-            window.probe.push({at:Date.now(),hz,db,ctx:m.context.currentTime});
+            const rate=window.currentVoice?.playbackRate.value??1;
+            window.probe.push({at:Date.now(),hz,rate,db,ctx:m.context.currentTime});
           },100);
         }
         return result;
@@ -55,11 +62,11 @@ async function run(){
     return page;
   }
   async function capture(page,phase,hz,epoch){
-    await page.waitForFunction(hz=>window.probe.length>=3&&window.probe.slice(-3).every(x=>x.db>-60&&Math.abs(x.hz-hz)<9),hz);
+    await page.waitForFunction(hz=>window.probe.length>=3&&window.probe.slice(-3).every(x=>x.db>-60&&x.rate>=1&&x.rate<=1.061&&Math.abs(x.hz-hz*x.rate)<9),hz);
     const row=await page.evaluate(({hz,phase,epoch})=>{
       const watched=document.getElementById("studio-screen");
-      const p=window.probe.find(x=>x.at>=epoch&&x.db>-60&&Math.abs(x.hz-hz)<9);
-      return {phase,elapsedMs:p.at-epoch,frequency:p.hz,db:p.db,
+      const p=window.probe.find(x=>x.at>=epoch&&x.db>-60&&x.rate>=1&&x.rate<=1.061&&Math.abs(x.hz-hz*x.rate)<9);
+      return {phase,elapsedMs:p.at-epoch,frequency:p.hz,rate:p.rate,reference:hz,db:p.db,
         width:watched.width,visible:!watched.hidden&&watched.getBoundingClientRect().height>0,
         caption:watched.getAttribute("aria-label"),choice:document.getElementById("air-screen").getAttribute("aria-pressed")};
     },{hz,phase,epoch});

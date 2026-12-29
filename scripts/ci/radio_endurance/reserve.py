@@ -6,6 +6,7 @@ from itertools import pairwise
 import aiohttp
 from aiohttp.test_utils import TestServer,unused_port
 sys.path[:0]=[str(Path.cwd()/p) for p in ("addons/radio","addons/tests","addons")]
+from receiver_breaks import Reserve
 from public_receiver import BREAKS_CHECKED,SCHEDULE_CHECKED,build_receiver
 from test_radio_web import MultiChannelWebReceiverTests
 from models import SegmentKind,SegmentStatus
@@ -37,7 +38,13 @@ async def trial():
         mark=hexsum(alternate)
         (home/"station-breaks"/f"{mark}.mp3").write_bytes(alternate)
         clip=dict(title="임시 안내 신호",notice="잠시 후 방송을 이어갑니다.",sha256=mark,seconds=30,kind="bumper")
-        (home/"station-breaks.json").write_text(json.dumps(dict(version=2,clips=[clip])))
+        # The loader requires both inventory classes. Keep a separate
+        # calibration file on cinema, never eligible for the main relay.
+        other=dict(title="별도 채널 신호",notice="시네마 채널 신호입니다.",sha256=hexsum(second),
+                   seconds=90,kind="original",channels=["cinema"],music_after=5)
+        (home/"station-breaks"/(hexsum(second)+".mp3")).write_bytes(second)
+        (home/"station-breaks.json").write_text(json.dumps(dict(version=2,clips=[clip,other])))
+        await asyncio.to_thread(Reserve.load,home)
         mark_at=time.monotonic()
         t.air.clock=lambda:t.now+time.monotonic()-mark_at
         async def station(payload,hz,title):

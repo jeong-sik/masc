@@ -1291,22 +1291,13 @@ let initialize_owner_state_blocking
       ~base_path:(Mcp_server.workspace_config state).base_path
       ~interval_sec:(Env_config.Process_memory_log.interval_sec ());
   Log.Server.info "Bootstrap completed in %.1fs" (Eio.Time.now clock -. t1);
-  let build = Build_identity.current () in
+  (* Commit age is available in /health. Neither elapsed time nor a
+     nearby checkout specifies the version the operator intends to run.
+     A launcher-provided build identity is checked at provenance binding. *)
   Log.Server.info
     "Server version %s, commit %s"
-    build.release_version
-    (Option.value build.binary_commit ~default:"not stamped");
-  let stale_threshold_hours = 12 in
-  (match build.binary_commit, build.binary_commit_age_seconds with
-   | Some binary_commit, Some age
-     when age > stale_threshold_hours * Masc_time_constants.hour_int ->
-     let hours = age / Masc_time_constants.hour_int in
-     Log.Server.warn
-       "Server binary commit %s is %d hours old (>%dh threshold). Rebuild + restart recommended to pick up newer fixes; see /health build.binary_commit_age_seconds."
-       binary_commit
-       hours
-       stale_threshold_hours
-   | _ -> ());
+    Build_version.current
+    (Option.value Build_identity.embedded_commit ~default:"not stamped");
   (match
      Workspace_broadcast.validate_current_message_schema (Mcp_server.workspace_config state)
    with

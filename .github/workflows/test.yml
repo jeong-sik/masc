@@ -349,9 +349,20 @@ jobs:
             python="$RUNNER_TEMP/radio-python-venv/bin/python"
             "$python" -m pip install --quiet --disable-pip-version-check \
               --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-            "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_asks_in_ocaml.py
-            "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_heard_in_ocaml.py
-            exit 0
+            radio_tests=(
+              addons/tests/test_radio_asks_in_ocaml.py
+              addons/tests/test_radio_broadcast_station.py
+              addons/tests/test_radio_canonical_recordings.py
+              addons/tests/test_radio_finds_in_ocaml.py
+              addons/tests/test_radio_searches_in_ocaml.py
+              addons/tests/test_radio_heard_in_ocaml.py
+            )
+            status=0
+            for test_file in "${radio_tests[@]}"; do
+              printf '\n=== %s ===\n' "$test_file"
+              "$python" -I scripts/ci/run_tests_without_skips.py "$test_file" </dev/null || status=1
+            done
+            exit "$status"
           fi
           scripts/ci-run-targeted-tests.sh
 

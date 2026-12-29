@@ -785,7 +785,9 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      queued request that has finished allows a new execution. After a lost
      response, a lookup rejected with HTTP 400 can lead to admission under
      the original ID, only when you resubmit that input. The server decides
-     whether it already accepted it.
+     whether it already accepted it. If a refusal of the original submission
+     arrives while you are checking it, the editor keeps your input and the
+     next submission starts a new request.
      Pending IDs and input digests survive a reconnect to the same account,
      credentials and workspace in this process. A change of owner or workspace,
      signing out or closing the TUI clears them. An `outcome_unknown` result

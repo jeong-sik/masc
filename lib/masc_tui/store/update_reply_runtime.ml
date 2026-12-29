@@ -117,25 +117,17 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   let matches (item : Runtime_state.pending_action) =
     String.equal item.worker instance_id && String.equal item.request request_id in
   let background = Int.equal submission_id Runtime_state.action_refresh_id in
-  let foreground = match m.runtime.addon_action_visit with
-    | Some (_, Runtime_state.Repeat_action { previous; _ }) -> matches previous
-    | Some (_, (Submit_action | Check_action)) | None -> false in
+  let repeat = match m.runtime.addon_action_visit with
+    | Some (visit, Runtime_state.Repeat_action { previous; _ }) when matches previous -> Some visit
+    | Some (_, (Submit_action | Check_action | Repeat_action _)) | None -> None in
   (* A foreground submission needs its own read to decide whether to post. *)
-  if background && foreground then m, [] else
+  if background && Option.is_some repeat then m, [] else
   let pending = List.find_opt matches m.runtime.addon_pending_actions in
   let result = Result.bind result (fun receipt ->
     match pending with
     | Some item when not (Agent_core_sha256.equal item.input receipt.action_digest) ->
         Error (Msg.Decode_error "The Add-on receipt identifies different input")
     | None | Some _ -> Ok receipt) in
-  let own_form = match m.inline_modal with
-    | Some modal -> modal.submitting && Int.equal modal.submission_id submission_id
-    | None -> false in
-  let intent = match m.runtime.addon_action_visit with
-    | Some (number, intent) when Int.equal number submission_id -> Some intent
-    | Some _ | None -> None in
-  let current = Option.is_some intent in
-  let runtime = if current then { m.runtime with addon_action_visit = None } else m.runtime in
   (* A refusal of a retry cannot settle the original attempt. Keep the
      strongest known state even if the first POST reply arrived late. *)
   let status = match result with
@@ -146,6 +138,18 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         operation = `Post && Int.equal first submission_id &&
         Option.exists (fun code -> List.mem code [400;401;403;404;409;422]) status
     | Some { progress = (Awaiting_receipt None | Acknowledged | Uncertain_result); _ } | None -> false in
+  (* A repeat may be waiting for its own lookup when the first POST is
+     refused. Settle that visit now, before its obsolete lookup returns. *)
+  let owner = if refused then Option.value ~default:submission_id repeat else submission_id in
+  let own_form = match m.inline_modal with
+    | Some modal -> modal.submitting && Int.equal modal.submission_id owner
+    | None -> false in
+  let intent = match m.runtime.addon_action_visit with
+    | Some (number, intent) when Int.equal number owner -> Some intent
+    | Some _ | None -> None in
+  let current = Option.is_some intent in
+  let runtime = if current then { m.runtime with addon_action_visit = None } else m.runtime in
+  if operation = `Lookup && not current && not own_form && Option.is_none pending then m, [] else
   let settle (item : Runtime_state.pending_action) =
     if not (matches item) then Some item else
     match result with
@@ -190,8 +194,12 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   | None, Error err ->
       let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
       let message =
-        if refused then detail else
+        if refused && Option.is_some repeat then
           Say.resolve m.lang (Say.make
+            ~ko:("첫 요청이 거절됐습니다. 다시 보내면 새 요청으로 접수합니다. " ^ detail)
+            ~en:("The first request was refused. Resubmitting starts a new request. " ^ detail))
+        else if refused || Option.is_none pending then detail
+        else Say.resolve m.lang (Say.make
             ~ko:(Printf.sprintf "결과 미확인 · %s · 같은 입력은 기존 요청을 먼저 조회합니다. %s" request_id detail)
             ~en:(Printf.sprintf "Result unverified · %s · Repeating the input checks this request first. %s" request_id detail)) in
       let next = finish { m with runtime } (Some message) in

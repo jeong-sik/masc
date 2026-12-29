@@ -139,6 +139,13 @@ let refresh (m : Model.t) instances =
   let empty = Wire_lane_addons.decode_lane_addons (`Assoc ["instances",`List []]) |> ok in
   Update.step ~now m (Msg.Http_reply {epoch=m.epoch;reply=Msg.Reply_lane_addons (Ok {empty with instances})})
 
+let submit_form (model : Model.t) form key payload =
+  let opened, _ = Nav_forms.open_inline_modal model form in
+  let modal = Option.get opened.inline_modal in
+  let fields = List.map (fun (field : Model.modal_form_field) ->
+    if String.equal field.key key then {field with value=payload} else field) modal.fields in
+  Update_nav_submit.submit_inline_modal ~now {opened with inline_modal=Some {modal with fields}}
+
 let late_refusal () =
   let sending, commands = slash (initial ()) run in
   let id, first = post commands in
@@ -159,6 +166,27 @@ let late_refusal () =
   let still_unresolved = reply unresolved id first `Post missing in
   let _, commands = slash still_unresolved run in
   ignore (lookup id commands)
+
+let refusal_during_repeat () =
+  let sending, commands = slash (initial ()) run in
+  let id, first = post commands in
+  let menu = Nav.Addon_invoke_action {instance_id; action_selector=Nav.Json_action} in
+  let checking, commands = submit_form sending menu "addon_action_payload" payload in
+  let visit = lookup id commands in
+  let refused = reply checking id first `Post missing in
+  let editor = Option.get refused.inline_modal in
+  Alcotest.(check bool) "the refusal settles the repeat and reopens its editor" true
+    (not editor.submitting && Option.is_some editor.error &&
+     refused.runtime.addon_action_visit = None && refused.runtime.addon_pending_actions = []);
+  let late, commands = step refused id visit `Lookup (Error (Msg.Transport (Health.Other_io "late read"))) in
+  Alcotest.(check bool) "the stale lookup cannot consume the draft or replace the refusal" true
+    (commands = [] && late.inline_modal == refused.inline_modal && late.toast == refused.toast);
+  let _, commands = Update_nav_submit.submit_inline_modal ~now late in
+  let next, _ = post commands in
+  Alcotest.(check bool) "the next deliberate submission sends the original input under a fresh id" true
+    (next <> id && match commands with
+     | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {action=sent;_};_}] -> sent = ok (Action.canonical action)
+     | _ -> false)
 
 let retired_worker () =
   let sending, commands = slash (initial ()) run in
@@ -186,22 +214,16 @@ let retired_worker () =
     [[]; [retiring; replacement]; [replacement]]
 
 let receipt_recovery () =
-  let submit (model : Model.t) form key payload =
-    let opened, _ = Nav_forms.open_inline_modal model form in
-    let modal = Option.get opened.inline_modal in
-    let fields = List.map (fun (field : Model.modal_form_field) ->
-      if String.equal field.key key then {field with value=payload} else field) modal.fields in
-    Update_nav_submit.submit_inline_modal ~now {opened with inline_modal=Some {modal with fields}} in
   let menu = Nav.Addon_invoke_action {instance_id; action_selector=Nav.Json_action} in
   let command = Nav.Addon_act_form {instance_id;expected_incarnation=instance_id} in
-  let sending, commands = submit (initial ()) menu "addon_action_payload" payload in
+  let sending, commands = submit_form (initial ()) menu "addon_action_payload" payload in
   let id, first = post commands in
   let read = read id in
   let lost = reply sending id first `Post (Error (Msg.Transport (Health.Other_io "lost"))) in
   Alcotest.(check bool) "lost response keeps the entered action"
     true (Option.exists (fun (m : Model.inline_modal_state) ->
       not m.submitting && List.exists (fun (f : Model.modal_form_field) -> f.value=payload) m.fields) lost.inline_modal);
-  let checking, commands = submit lost command "action" {|{"kind":"dispute","revision":7.0}|} in
+  let checking, commands = submit_form lost command "action" {|{"kind":"dispute","revision":7.0}|} in
   let second = lookup id commands in
   let late = reply checking id first `Post (read Queued None) in
   Alcotest.(check bool) "late post cannot close the other form" true
@@ -239,7 +261,7 @@ let receipt_recovery () =
   let receipt = Option.get (Observed.to_option completed.runtime.addon_last_action_receipt) in
   Alcotest.(check bool) "the first action's result remains available" true
     (receipt.request_id=id && receipt.state=Confirmed && receipt.result_json=success);
-  let _, commands = submit completed menu "addon_action_payload" payload in
+  let _, commands = submit_form completed menu "addon_action_payload" payload in
   Alcotest.(check bool) "after completion a deliberate new action gets its own id" true (fst (post commands) <> id);
   let status, commands = slash { lost with inline_modal=None } ("/addon status " ^ instance_id ^ " " ^ id) in
   let check_id = lookup id commands in
@@ -265,6 +287,7 @@ let receipt_recovery () =
     (fst (post commands) <> id)
 
 let () = Alcotest.run "Lane action forms" ["submit", [
+  Alcotest.test_case "First refusal settles an in-flight repeat" `Quick refusal_during_repeat;
   Alcotest.test_case "Late refusal and overlapping recovery" `Quick late_refusal;
   Alcotest.test_case "Manual recovery outside the current worker list" `Quick retired_worker;
   Alcotest.test_case "One receipt across menu and command, failure and re-entry" `Quick receipt_recovery;

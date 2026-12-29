@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { serveWithTiming } from './open-clocks.mjs'
+import { serveWithTiming, workerText } from './open-clocks.mjs'
 import { trial } from './track-timing.mjs'
 import { project as longScore } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
@@ -56,17 +56,15 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  const sources = new Map()
-  for (const [iteration,bars] of [64,152,152,64,152,64,64,152].entries()) {
-    if (!sources.has(bars)) {
-      const file = longScore('Timing', bars)
-      sources.set(bars,project({ name:file.name,data:file.buffer.toString('base64') }, 'preview'))
-    }
-    await studioSession(parent,{ ...options,initial:sources.get(bars) },(page,app,folder)=>trial(page,app,folder,bars,iteration))
+  const file=longScore('Timing',152)
+  const initial=project({ name:file.name, data:file.buffer.toString('base64') },'preview')
+  const paths=['base','split','cold','warm', 'warm','cold','split','base', 'cold','warm','base','split', 'split','base','warm','cold']
+  for(const [iteration,mode] of paths.entries()) {
+    await studioSession(parent,{...options,initial,mode},(page,app,folder)=>trial(page,app,folder,mode,iteration))
   }
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory, initial }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, initial, mode }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1512, height: 982 }, acceptDownloads: true,
   })
@@ -84,8 +82,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
       }
       return route.continue()
     })
-    await page.route(prefix + '**', serveScore)
-    await serveWithTiming(page,url)
+    await context.route(prefix+'**', serveScore)
+    await context.route(url+'studio-web/simulation.mjs', route=>route.fulfill({contentType:'text/javascript',body:workerText}))
+    await serveWithTiming(page,url,mode)
     await page.route(url => url.pathname === '/graphql', route => {
       const request = route.request()
       if (graphqlOperation(request.url(), { body: request.postData() }) !== 'LaneAddonsRelayQuery')

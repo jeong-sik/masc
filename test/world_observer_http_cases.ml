@@ -90,12 +90,12 @@ let with_seat test =
       use ();
       check int "the other request still has its permit" 1 (usage ()).active)
   in
-  test ~hold ~queued;
+  test ~hold ~queued ~queue_length:(fun () -> (usage ()).queue_length);
   check int "all permits returned" 0 (usage ()).active
 ;;
 
 let disconnect_while_waiting ~stream body =
-  with_seat (fun ~hold ~queued -> hold (fun () ->
+  with_seat (fun ~hold ~queued ~queue_length:_ -> hold (fun () ->
     let closing = ref false in
     let on_frame name payload =
       check (option string) "no terminal frame while the only seat is held" (Some "progress") name;
@@ -112,11 +112,12 @@ let disconnect_while_waiting ~stream body =
 (* Do not yield the permit to a stale question. For an unrelated write
    the caller does hand it back and the same question must finish. *)
 let while_waiting ~stream ~change ~expect body =
-  with_seat (fun ~hold ~queued ->
+  with_seat (fun ~hold ~queued ~queue_length ->
     let held, occupy = Eio.Promise.create () and finished, release = Eio.Promise.create () in
     let changed = ref false and terminal = ref None in
     let on_frame event payload =
       check bool "no frame after the terminal result" true (Option.is_none !terminal);
+      if !changed && expect = `Closed then fail "frame sent after losing the session";
       match event with
       | Some "progress" ->
         if field "activity" payload = "waiting" then (
@@ -137,9 +138,13 @@ let while_waiting ~stream ~change ~expect body =
         Eio.Promise.await held;
         stream ~disconnect:(fun () -> false) ~on_frame body;
         check bool "change took place in the queue" true !changed;
-        check bool "outcome agrees with the question's new scope" true (!terminal = Some expect);
-        queued 0;
-        if expect = `Refused then Eio.Promise.resolve release ()))
+        (* A valid session whose record changed can receive a refusal.
+           A lost session must receive nothing, including no refusal. *)
+        let actual = Option.value !terminal ~default:`Closed in
+        let outcome = function `Answer -> "answer" | `Refused -> "refused" | `Closed -> "closed" in
+        check string "outcome after the change" (outcome expect) (outcome actual);
+        check int "no waiter left when the stream ends" 0 (queue_length ());
+        if expect <> `Answer then Eio.Promise.resolve release ()))
 ;;
 
 let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~ask ~stream =
@@ -190,7 +195,7 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
   in
   match scenario with
   | Expiry expire ->
-    while_waiting ~stream ~change:expire ~expect:`Refused (scene ~focus:(`Int 1) [board]);
+    while_waiting ~stream ~change:expire ~expect:`Closed (scene ~focus:(`Int 1) [board]);
     check int "the expired session sent nothing" 0 (List.length !calls)
   | Waiting ->
     let focus fact = scene ~focus:(`Int 1) [current fact] in
@@ -210,7 +215,7 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
       | Ok () -> ()
       | Error error -> fail (Authz_write.error_detail error)
     in
-    while_waiting ~stream ~change:sign_out ~expect:`Refused (scene ~focus:(`Int 1) [board]);
+    while_waiting ~stream ~change:sign_out ~expect:`Closed (scene ~focus:(`Int 1) [board]);
     check int "none of the retired questions reached a model" 0 (List.length !calls)
   | Progress ->
     disconnect_while_waiting ~stream pinned;

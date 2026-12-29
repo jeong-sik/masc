@@ -173,7 +173,7 @@ let serving ~sw ~net answer =
 
 let with_variable name value = Masc_test_deps.with_process_env name (Some value)
 
-let with_route ?now_ms use =
+let with_route ?now_ms ?stream_clock use =
   Adopted_workspace.with_adopted None
   @@ fun () ->
   let base_path = Filename.temp_dir "runtime-models-http" "" in
@@ -219,7 +219,7 @@ let with_route ?now_ms use =
        let router =
          Server_routes_http_routes_dashboard.add_routes
            ~sw
-           ~clock:(Eio.Stdenv.clock env)
+           ~clock:(Option.value stream_clock ~default:(Eio.Stdenv.clock env))
            (Http.Router.create ())
        in
        use
@@ -267,10 +267,17 @@ let test_who_may_change_them () =
       ])
 ;;
 
-let test_observer ?now_ms ?clock scenario () =
+let test_observer ?now_ms ?clock (scenario : World_observer_http_cases.scenario) () =
   with_variable "OPENROUTER_API_KEY" "synthetic-loopback"
   @@ fun () ->
-  with_route ?now_ms (fun { fx; post; events; write; serve; on_disk; base_path; _ } ->
+  (* No idle keepalive may be the reason a queued observation closes.
+     The exchange itself keeps its independent real-time test deadline. *)
+  let stream_clock = match scenario with
+    | World_observer_http_cases.Waiting | Expiry _ ->
+      Some (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t)
+    | Progress | Memory | Selection | Admission -> None
+  in
+  with_route ?now_ms ?stream_clock (fun { fx; post; events; write; serve; on_disk; base_path; _ } ->
     Masc_test_rbac_fixture.register_operator_keeper fx "writer";
     let prompts = Masc_test_deps.source_path "config/prompts" in
     Prompt_registry.set_markdown_dir prompts;
@@ -320,8 +327,7 @@ steps = [
 ;;
 
 let test_observer_expiry () =
-  (* Advance only the observer and authorization clocks. The mounted
-     HTTP route and its test deadline keep using the host clock. *)
+  (* Advance only the observer and authorization clocks. *)
   let clock = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time clock 0.;
   let now_ms () =

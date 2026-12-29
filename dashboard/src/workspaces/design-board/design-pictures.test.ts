@@ -2,7 +2,8 @@
 
 import { waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ok } from '../../lib/result'
+import type { ApiError } from '../../core/transport'
+import { err, ok } from '../../lib/result'
 import { sha256 } from '../../test-support/design-worker'
 import { openLine } from './design-line'
 import { openShelf } from './design-pictures'
@@ -106,10 +107,31 @@ it('comes to an end when the answers leave out what was asked for first', async 
   expect(questions).toBeLessThanOrEqual(shas.length)
 })
 
+it('asks for each picture by itself after a question about several was lost, and fails only what is lost again', async () => {
+  const bytes = [1, 2, 3].map(n => Uint8Array.of(n))
+  const shas = await Promise.all(bytes.map(one => sha256(one)))
+  const late: ApiError = { kind: 'timeout', status: null, code: 'request_timeout', message: 'Request timed out', retryable: true }
+  const asked: string[][] = []
+  const line = openLine(async ({ of }) => {
+    const wanted = (of as Asked).map(({ sha }) => sha)
+    asked.push(wanted)
+    const [sha = ''] = wanted
+    if (wanted.length > 1 || sha === shas[1]) return err(late)
+    const base64 = btoa(String.fromCharCode(...bytes[shas.indexOf(sha)]!))
+    return ok({ status: 'confirmed', result: { pictures: [{ sha, type: 'image/webp', bytes: 1, from: 0, base64 }] } })
+  })
+  const shelf = openShelf(line, async () => ({ url: 'blob:one' }))
+
+  shelf.want(shas)
+  await waitFor(() => expect(shas.map(sha => shelf.picture(sha).value.kind)).toEqual(['here', 'failed', 'here']))
+  expect(asked).toEqual([shas, ...shas.map(sha => [sha])])
+})
+
 it('asks for several pictures before one has come, each once, and sends what a person does beside them', async () => {
   const out: { readonly kind: unknown; readonly shas: readonly string[]; readonly answer: () => void }[] = []
   const line = openLine(({ kind, of = [] }) => new Promise(resolve => {
-    out.push({ kind, shas: (of as Asked).map(({ sha }) => sha), answer: () => resolve(null) })
+    const shas = (of as Asked).map(({ sha }) => sha)
+    out.push({ kind, shas, answer: () => resolve(ok({ status: 'confirmed', result: { pictures: shas.map(sha => ({ sha, say: '없습니다.' })) } })) })
   }))
   const shelf = openShelf(line)
   const shas = Array.from({ length: 40 }, (_, index) => index.toString(16).padStart(64, '0'))

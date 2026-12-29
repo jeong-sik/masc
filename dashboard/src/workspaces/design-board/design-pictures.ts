@@ -41,6 +41,8 @@ interface Coming {
   got: number
   /** Nothing of it is to be asked for now: a piece is on its way, or all of them are here and are checked and decoded. */
   busy: boolean
+  /** It was among several that were asked for together, and no answer came. */
+  alone: boolean
 }
 
 const failed = (say: string): Picture => ({ kind: 'failed', say })
@@ -115,7 +117,7 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = 
     const picture = pictureOf(sha)
     if (coming.has(sha) || picture.peek().kind === 'here') return
     picture.value = { kind: 'coming', share: 0 }
-    coming.set(sha, { parts: [], got: 0, busy: false })
+    coming.set(sha, { parts: [], got: 0, busy: false, alone: false })
   }
 
   function settle(sha: string, picture: Picture): void {
@@ -171,12 +173,15 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = 
         else settle(sha, failed(reply.error))
       }
     }
-    const asked = waiting.filter(({ sha }) => !pages.has(sha)).slice(0, PICTURES_AT_ONCE)
+    const asked = first.file.alone ? [first]
+      : waiting.filter(({ sha, file }) => !pages.has(sha) && !file.alone).slice(0, PICTURES_AT_ONCE)
     for (const { file } of asked) file.busy = true
     return async (read) => {
       const reply = await read('pictures', { of: asked.map(({ sha, file }) => ({ sha, from: file.got })) })
       if (!reply.ok) {
-        for (const { sha } of asked) settle(sha, failed(reply.error))
+        // Over a slow line a large answer can come too late where a small one still comes in time.
+        if (asked.length === 1) settle(first.sha, failed(reply.error))
+        else for (const { file } of asked) { file.alone = true; file.busy = false }
         return
       }
       const answers = new Map(reply.value.pictures.map(one => [one.sha, one]))

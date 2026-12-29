@@ -677,7 +677,7 @@ type snapshot =
   ; next_before : int64 option
   }
 
-let inspect_with ~directory ~keeper history =
+let inspect_existing ~directory f =
   guard (fun () ->
     let path = store_path directory in
     match Unix.lstat path with
@@ -686,9 +686,44 @@ let inspect_with ~directory ~keeper history =
       let t = {path;device=stat.st_dev;inode=stat.st_ino} in
       read t (fun db ->
         let* () = check_schema db in
-        let* outstanding = partition t db ~keeper in
-        let* recent,next_before = history t db in
-        Ok (Some {outstanding;recent;next_before})))
+        let+ result = f t db in
+        Some result))
+;;
+
+let inspect_with ~directory ~keeper history =
+  inspect_existing ~directory (fun t db ->
+    let* outstanding = partition t db ~keeper in
+    let+ recent,next_before = history t db in
+    {outstanding;recent;next_before})
+;;
+
+(* Restrict the page to this original thought request before replaying
+   transitions. A damaged JSON document must still reach the strict decoder
+   rather than hiding a possible match. Never read other Keepers' inputs. *)
+let inspect_parent ~directory ~keeper ~trace ~parent ~before ~limit =
+  if limit <= 0 || limit = max_int || Option.exists (fun n -> n <= 0L) before
+     || String.trim parent = "" || String.trim trace = ""
+  then Error (Invalid "invalid fork origin or cursor")
+  else inspect_existing ~directory (fun t db ->
+    let cursor = Data.opt_int64 before in
+    let* rows = select t db {|
+      WHERE f.keeper=? AND (? IS NULL OR f.ticket<?)
+        AND CASE WHEN json_valid(f.input) THEN
+          json_extract(f.input,'$[9][0]')='turn'
+          AND json_extract(f.input,'$[1]')=? AND json_extract(f.input,'$[2]')=?
+        ELSE 1 END
+      ORDER BY f.ticket DESC LIMIT ?|}
+      Data.[TEXT keeper; cursor; cursor; TEXT trace; TEXT parent; INT (Int64.of_int (limit + 1))] in
+    let matches (row : row) =
+      String.equal row.input.keeper keeper && String.equal row.input.trace trace
+      && String.equal row.input.parent parent
+      && match row.input.source with
+         | Thought req -> String.equal req.turn parent
+         | Panel _ | Panel_delivery _ | Dialogue _ -> false
+    in
+    if not (List.for_all matches rows) then Error (Corrupt "mismatched fork origin")
+    else if List.length rows <= limit then Ok (rows,None)
+    else Ok (List.take limit rows, Some (List.nth rows (limit-1)).ticket))
 ;;
 
 let inspect_active ~directory ~keeper =

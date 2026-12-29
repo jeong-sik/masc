@@ -1,6 +1,7 @@
 import type { Collaboration, CollaborationBranch } from '../../api/keeper-turn-collaboration'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
+import { ForkIntakeDetails } from './patchbay-fork-intake'
 import { delegateExecutions, overlapOfDelegates } from '../../patchbay/run-context'
 
 const states: Record<CollaborationBranch['state'], string> = {
@@ -93,6 +94,7 @@ export function Swarm({ keeper, refId, data, visit }: {
         <${PeerTimeline} rows=${data.branches} />
         ${data.partial && html`<p role="note">읽지 못한 작업 또는 조회 범위 밖의 턴이 있어 일부 경로가 빠질 수 있습니다.</p>`}
       `}
+      <${ForkIntakeDetails} keeper=${keeper} parent=${refId} visit=${visit} />
     </section>
   `
 }

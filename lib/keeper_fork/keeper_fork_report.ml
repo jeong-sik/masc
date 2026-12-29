@@ -186,3 +186,31 @@ let dashboard ~directory ~keeper ~before ~limit ~view ~trace ~evidence ~now =
       "first_waiting_at",timestamp first_waiting;
       "rows",`List (List.map describe rows); "next_before",Json_encode.option serial next ]))
 ;;
+
+(* The page names the requested parent. A later turn is linked only by
+   the fork, the original lifetime and the exact result receipt. *)
+let for_parent ~directory ~keeper ~trace ~parent ~before ~limit ~evidence =
+  S.inspect_parent ~directory ~keeper ~trace ~parent ~before ~limit
+  |> Result.map (fun snapshot ->
+      let journal,rows,next = match snapshot with
+        | None -> "absent",[],None
+        | Some (rows,next) -> "present",rows,next in
+      let coverage, matches = turn_index rows evidence in
+      let describe (row:S.row) =
+        let openings = matches row in
+        let first = match List.rev openings with
+          | [] -> `Null
+          | (turn,at) :: _ -> `Assoc ["turn",text (string_of_int turn); "at",`Float at] in
+        let fields = List.filter (fun (name,_) ->
+            List.mem name ["ticket"; "phase"; "result"; "created_at"; "claim_count";
+                           "last_claim_at"; "settled_at"; "joined_at"])
+            (row_fields row)
+        in
+        `Assoc (("observed_turns", `Int (List.length openings)) :: ("first_opening", first) :: fields)
+      in
+      `Assoc [
+        "schema",text "masc.keeper-turn-forks.v1"; "keeper",text keeper; "turn_ref",text parent;
+        "journal",text journal; "turn_log",text coverage;
+        "rows",`List (List.map describe rows); "next_before",Json_encode.option serial next
+      ])
+;;

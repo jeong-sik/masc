@@ -53,7 +53,7 @@ export async function contextFixture(page, origin, keeper, turnRef) {
     return { keeperTurnCollaboration: { partial: false,
       branches: [peer('scout', 'd', 1782522106, 1782522116), peer('critic', 'e', 1782522108, 1782522119)] } }
   }
-  async function verify({ trace, capture, size, reveal }) {
+  async function verify({ trace, capture, size, reveal, fork }) {
     assert.deepEqual(reads, [], 'Initial trace has no context or collaboration reads')
     await trace.getByRole('button', { name: /협업 보기/ }).click()
     const region = trace.getByRole('region', { name: '턴별 근거' })
@@ -73,6 +73,7 @@ export async function contextFixture(page, origin, keeper, turnRef) {
     await capture(page, size + '-run-context')
     await reveal(swarm)
     await capture(page, size + '-run-swarm')
+    await fork.verify({ swarm, capture, size, reveal })
     await region.getByText(/근거 ID와 버전 2건/).click()
     await region.getByRole('table', { name: '기억 출처와 버전' }).getByText('r3 · 89').waitFor()
     assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'Fact versions fit the rack')

@@ -1,0 +1,31 @@
+.pb-fork-intake, .pb-fork-intakes, .pb-fork-stages, .pb-fork-intakes > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  gap: var(--sp-2);
+}
+.pb-fork-stages {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--sp-1);
+}
+.pb-fork-stages li {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border-top: 2px solid var(--pb-blue);
+  background: var(--pb-surface-subtle);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.pb-fork-stages li:nth-child(4) { border-color: var(--pb-ochre); }
+.pb-fork-stages li:nth-child(5) { border-color: var(--pb-green); }
+.pb-fork-stages .pb-btn { white-space: normal; height: auto; max-width: 100%; min-width: 0; }
+.pb-fork-intakes > li + li { padding-top: var(--sp-2); border-top: 1px solid var(--pb-hairline); }
+@container run (max-width: 43rem) {
+  .pb-fork-stages { grid-template-columns: minmax(0, 1fr); }
+  .pb-fork-stages li { border-top: 0; border-inline-start: 2px solid var(--pb-blue); }
+}

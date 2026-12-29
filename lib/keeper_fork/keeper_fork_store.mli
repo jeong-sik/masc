@@ -92,6 +92,13 @@ type snapshot = private
   ; next_before : int64 option
   }
 
+val inspect_parent :
+  directory:string -> keeper:string -> trace:string -> parent:string ->
+  before:int64 option -> limit:int -> ((row list * int64 option) option, error) result
+(** Thought branches requested by this exact turn, newest ticket first.
+    The read transaction neither creates the journal nor runs any work.
+    [None] means the journal is absent. *)
+
 val inspect_active :
   directory:string -> keeper:string -> (snapshot option, error) result
 (** The complete outstanding set with no history page, so damage to a

@@ -9,11 +9,11 @@ let check message value = Alcotest.(check bool) message true value
 let keeper = "editor"
 let trace = "private-trace"
 
-let submit db call =
+let submit ?(parent="first") ?(lifetime=trace) db call =
   let input : Keeper_fork.input =
-    { keeper; trace; parent="first"; task=None; basis=None; persona="private-persona"
+    { keeper; trace=lifetime; parent; task=None; basis=None; persona="private-persona"
     ; subject="private-subject"; context="private-context"; route="private-route"
-    ; source=Thought {turn="first";call;resource=None;channel=None} } in
+    ; source=Thought {turn=parent;call;resource=None;channel=None} } in
   match ok (S.submit db ~now:1. input) with
   | Created r -> r
   | Existing _ -> Alcotest.fail "expected a new fork"
@@ -56,6 +56,46 @@ let rec sanitized receipt = function
   | `Assoc xs -> List.for_all (fun (_,x) -> sanitized receipt x) xs
   | `String s -> not (String.equal s receipt || String.starts_with ~prefix:"private-" s)
   | _ -> true
+;;
+
+let parent_history directory db =
+  let lifetime = "run-a" and parent = "run-a#1" in
+  let a = submit ~lifetime ~parent db "private-a" in
+  let running = ok (S.claim db ~keeper ~trace:lifetime ~now:2.) |> Option.get in
+  let settled = ok (S.change db ~now:4. running (Propose
+    {text="private-result";runtime="private-runtime";input_tokens=Some 100;output_tokens=Some 10})) in
+  let receipt = Option.get (S.receipt settled) in
+  ignore (ok (S.change db ~now:5. settled (Acknowledge receipt)));
+  let read ?before () =
+    let path = Filename.concat directory "openings" in
+    ok (R.for_parent ~directory ~keeper ~trace:lifetime ~parent ~before ~limit:1
+      ~evidence:(fun () -> Keeper_fork_observation.evidence path))
+  in
+  let first = only (read ()) in
+  check "queue receipt alone is not an intake" (J.member "joined_at" first = `Float 5.
+    && J.member "first_opening" first = `Null);
+  let b = submit ~lifetime ~parent db "private-b" in
+  ignore (submit ~lifetime ~parent:"run-a#2" db "private-other");
+  ignore (submit ~lifetime:"run-b" ~parent:"run-b#1" db "private-next");
+  let line = opening ~trace:lifetime ~turn:7 a.id receipt in
+  Out_channel.with_open_bin (Filename.concat directory "openings") (fun oc ->
+    output_string oc (String.concat "\n"
+      [ opening ~trace:"run-b" ~turn:3 a.id receipt; opening ~trace:lifetime ~turn:4 b.id receipt
+      ; opening ~trace:lifetime ~turn:5 a.id "private-other-receipt"
+      ; line; line; opening ~trace:lifetime ~turn:9 a.id receipt; "" ]));
+  let newest = read () in
+  let before = Int64.of_string (J.member "next_before" newest |> J.to_string) in
+  check "later unrelated requests do not take a place"
+    (before = b.ticket && J.member "ticket" (only newest) = `String (Int64.to_string b.ticket));
+  let older = read ~before () in
+  let row = only older in
+  check "first distinct exact input, preserving its subsequent intake count"
+    (J.member "ticket" row = `String (Int64.to_string a.ticket)
+     && J.member "next_before" older = `Null && J.member "observed_turns" row = `Int 2
+     && J.member "turn" (J.member "first_opening" row) = `String "7");
+  check "neither proposal, receipt, fork id nor task is sent"
+    (sanitized receipt older && J.member "fork_id" row = `Null && J.member "task_id" row = `Null);
+  check "reading has no effect on the active queue" (J.member "phase" (only (read ())) = `String "waiting")
 ;;
 
 let evidence directory db =
@@ -153,5 +193,6 @@ let () =
   let case label f = Alcotest.test_case label `Quick (with_directory f) in
   Alcotest.run "keeper fork dashboard"
     ["read", [case "match the real turn input" evidence; case "active pagination" older;
+              case "only exact thought forks of a parent turn" parent_history;
               case "distinct channel handoff" channel]]
 ;;

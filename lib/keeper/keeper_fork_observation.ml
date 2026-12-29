@@ -39,7 +39,7 @@ let evidence path =
 
 type error = Identity_changed | Journal_unavailable
 
-let read ~(config:Workspace.config) ~name ~view ~before ~limit =
+let observe ~(config:Workspace.config) ~name read =
   let keeper = Keeper_id.Keeper_name.to_string name in
   let base_path = config.base_path in
   let directory = Common.masc_dir_from_base_path ~base_path in
@@ -54,11 +54,21 @@ let read ~(config:Workspace.config) ~name ~view ~before ~limit =
   let uid,trace = identity () in
   let evidence () =
     Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper |> evidence in
-  match Report.dashboard ~directory ~keeper ~view ~before ~limit ~trace
-          ~evidence ~now:Unix.gettimeofday with
+  match read ~directory ~keeper ~trace ~evidence with
   | Error _ -> Error Journal_unavailable
   | Ok report ->
     let current_uid,current_trace = identity () in
     if Option.equal Keeper_id.Uid.equal uid current_uid && Option.equal String.equal trace current_trace
     then Ok report else Error Identity_changed
+;;
+
+let read ~config ~name ~view ~before ~limit =
+  observe ~config ~name (fun ~directory ~keeper ~trace ~evidence ->
+    Report.dashboard ~directory ~keeper ~view ~before ~limit ~trace ~evidence ~now:Unix.gettimeofday)
+;;
+
+let read_parent ~config ~name ~turn_ref ~before ~limit =
+  observe ~config ~name (fun ~directory ~keeper ~trace:_ ~evidence ->
+    Report.for_parent ~directory ~keeper ~trace:(Ids.Turn_ref.trace_id turn_ref)
+      ~parent:(Ids.Turn_ref.to_string turn_ref) ~before ~limit ~evidence)
 ;;

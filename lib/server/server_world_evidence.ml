@@ -27,6 +27,7 @@ type request =
   ; inputs : input array
   ; mandatory : int list
   ; incomplete : kind list
+  ; period : Ledger.period option
   }
 
 type t =
@@ -208,14 +209,30 @@ let counts rows =
     `Assoc [ "kind", string kind; "state", string state; "count", integer count ])
 ;;
 
+let read_period json =
+  let* bounds = Fields.optional_object_field json "memory_range" in
+  match bounds with
+  | None -> Ok None
+  | Some bounds ->
+    let* _ = Fields.object_fields ~context:"memory range" ~required:[ "from_unix"; "to_unix" ] bounds in
+    let* start = Fields.required_nullable_float_field bounds "from_unix" in
+    let* finish = Fields.required_nullable_float_field bounds "to_unix" in
+    let dated value = Float.is_finite value && Option.is_some (Ptime.of_float_s value) in
+    (match start, finish with
+     | Some from_unix, Some to_unix when dated from_unix && dated to_unix && from_unix < to_unix ->
+       Ok (Some { Ledger.from_unix; to_unix })
+     | _ -> Error "invalid memory range")
+;;
+
 let read body =
   let* fields = Server_json_object_body.fields body in
   let json = `Assoc fields in
   let* _ =
     Fields.object_fields ~context:"world observation"
       ~required:[ "mode"; "theme"; "question"; "focus"; "evidence"; "incomplete" ]
-      ~optional:[ "compare_to" ] json
+      ~optional:[ "compare_to"; "memory_range" ] json
   in
+  let* period = read_period json in
   let* mode = Fields.required_string_field json "mode" in
   let* mode =
     match mode with
@@ -261,10 +278,11 @@ let read body =
       ; "compare_to", Json_encode.option integer compare_to
       ]
     in
-    { scope = context; inputs = rows; mandatory = required; incomplete })
+    { scope = context; inputs = rows; mandatory = required; incomplete; period })
 ;;
 
 let focus request = match request.mandatory with [] -> None | n :: _ -> Some n
+let period request = request.period
 
 let references request =
   Array.to_list request.inputs
@@ -291,14 +309,23 @@ let prepare request ledger =
       Error "a comparison needs two ordered changes to one memory"
     | _ -> Ok ()
   in
+  let scope, missing_changes =
+    match Ledger.checked_period ledger with
+    | None -> request.scope, false
+    | Some ({ from_unix; to_unix }, missing) ->
+      let range = `Assoc
+        [ "from_unix", `Float from_unix; "to_unix", `Float to_unix; "missing_evidence", integer missing ]
+      in
+      ("memory_range", range) :: request.scope, missing > 0
+  in
   let gaps =
-    if Ledger.missing_relation ledger && not (List.mem Memory request.incomplete) then
+    if (missing_changes || Ledger.missing_relation ledger) && not (List.mem Memory request.incomplete) then
       Memory :: request.incomplete
     else request.incomplete
   in
   let incomplete = "incomplete", `List (List.map (fun k -> string (kind_name k)) gaps) in
   if not (Array.for_all (linked rows) rows) then Error "invalid paths"
-  else Ok { context = ("counts", `List (counts rows)) :: incomplete :: request.scope
+  else Ok { context = ("counts", `List (counts rows)) :: incomplete :: scope
           ; rows; required = request.mandatory }
 ;;
 

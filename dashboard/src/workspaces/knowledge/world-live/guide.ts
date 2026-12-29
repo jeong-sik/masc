@@ -2,10 +2,10 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Chan
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { PERIOD_WORDS } from '../../../components/common/period-switch'
 import { timeWindow, type TimeWindow } from '../../../core/time-window'
-import { formatTimeHmMs } from '../../../lib/format-time'
+import { formatTimeHmMs, formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
-import { description, endedTurns, evidence, incomplete, narrate, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
+import { description, endedTurns, evidence, materials, narrate, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
 import { PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 
 const MINUTE = 60_000
@@ -17,6 +17,7 @@ interface Edition {
   readonly started: number
   readonly count: number
   readonly gaps: readonly Place[]
+  readonly memoryPeriod: Scene['memory']['memoryPeriod']
 }
 
 export interface Draft {
@@ -117,6 +118,7 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
     ${question && html`<b>${question}</b>`}
     <p>${story.text}</p>
     <small>조회 ${edition.count}건 · 해설에 사용 ${story.selected.length}건 · 인용 ${story.sources.length}건</small>
+    ${edition.memoryPeriod && html`<small>기억 변경 조회 기간 · ${formatTimestampKo(edition.memoryPeriod.from_unix)} ~ ${formatTimestampKo(edition.memoryPeriod.to_unix)}</small>`}
     <${Scope} gaps=${edition.gaps} />
     <ol aria-label="해설의 근거">
       ${story.sources.map((row, i) => html`<li key=${row.key}>
@@ -161,14 +163,14 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
   const [visible, setVisible] = useState(!document.hidden)
   const { run, loading, drop } = useLatestRead()
   const [last, setLast] = useState<{ reported: Scene | null; at: number } | null>(null)
-  const rows = evidence(scene, pick)
+  const material = materials(scene, pick)
+  const { rows, gaps, memoryPeriod } = material
   const range = memoryRange(scene)
   const collectionName = range === 'current' ? '현재 공유 기억 전체' : `최근 ${PERIOD_WORDS[range]} 변경 전체`
   const moved = target?.range !== undefined ? target.range !== range
     : target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i])) ?? false
   const fresh = target ? alternative(scene, requested, rows, moved) : []
   const rebind = fresh[0] && (moved || fresh[0].key !== rows[0]?.key)
-  const gaps = incomplete(scene, pick?.place)
   const ready = !lost && !moved && rows.length > 0
   const settling = PLACES_IN_ORDER.some(place => ['loading', 'stale'].includes(scene[place].state))
   const canFollow = connected && ready && !settling && visible
@@ -191,12 +193,12 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     setLast({ reported: null, at: started })
     setProblem(null)
     void run(async (signal, wanted) => {
-      const result = await narrate(rows, pick, gaps, `${theme} · ${speaker}`, mode, question, signal)
+      const result = await narrate(material, `${theme} · ${speaker}`, mode, question, signal)
       if (!wanted()) return
       if (result.ok) {
         const catalog = pick ? null : scene
         setLast({ reported: question === null ? catalog : null, at: started })
-        setEdition({ story: result.value, count: rows.length, gaps, mode, started, question })
+        setEdition({ story: result.value, count: rows.length, gaps, mode, started, question, memoryPeriod })
       } else {
         setAutomatic(false)
         if (result.error.status === 413) setProblem(rows.length === 1

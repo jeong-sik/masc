@@ -29,15 +29,21 @@ type item = private
 
 type t
 type error = Invalid | Changed | Unavailable
+type period = { from_unix : float; to_unix : float }
 
 val read :
-  base_path:string -> reads_keeper:(string -> bool) -> focus:int option ->
+  base_path:string -> reads_keeper:(string -> bool) -> focus:int option -> period:period option ->
   (int * reference) list -> (t, error) result
 (** Numbered addresses in one request. The change log and the current shared
     facts have different scopes and may not be mixed. A missing address or
     a stale revision is [Changed], regardless of why it disappeared.
     For current facts the reader supplies all visible facts or, for a
-    pinned memory, exactly the focus and its direct neighbours. *)
+    pinned memory, exactly the focus and its direct neighbours. With a
+    period, every change that this reader can see in it must be present. *)
+
+val checked_period : t -> (period * int) option
+(** Bounds of the diff actually checked and its count of missing evidence.
+    A focused question never represents the whole period. *)
 
 val find : t -> int -> item option
 (** The item at this position in the original scene, if it was a memory. *)

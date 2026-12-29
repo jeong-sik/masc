@@ -191,12 +191,20 @@ const taskStatus: Record<TaskStatus, string> = {
   AwaitingVerification: 'awaiting_verification', Done: 'done', Cancelled: 'cancelled',
 }
 
-export function narrate(rows: readonly RecordView[], pick: Selection | null, gaps: readonly Place[], theme: string,
-  mode: Mode, question: string | null, signal: AbortSignal) {
-  const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
+export function materials(scene: Scene, pick: Selection | null) {
   const focus = pick?.collection ? null : pick
+  return {
+    rows: evidence(scene, pick), focus, gaps: incomplete(scene, pick?.place),
+    memoryPeriod: focus ? undefined : scene.memory.memoryPeriod,
+  }
+}
+
+export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof materials>,
+  theme: string, mode: Mode, question: string | null, signal: AbortSignal) {
+  const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
   return apiMutate<Story>('POST', '/api/v1/dashboard/world-observer', {
     mode, theme, question, focus: focus ? 1 : null, incomplete: gaps,
+    memory_range: memoryPeriod,
     ...(focus?.compareTo && { compare_to: 2 }),
     evidence: rows.map(row => row.place === 'memory' ? { kind: row.place, ...row.address } : ({
       kind: row.place, state: row.place === 'task' ? taskStatus[row.state] : row.state.toLowerCase(),

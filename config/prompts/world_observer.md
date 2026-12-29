@@ -23,6 +23,9 @@ actor는 작성자 또는 담당자, at은 관측한 시각(Unix 밀리초), nex
 focus가 있으면 해당 기록과 함께 받은 자료에만 해당합니다. 전체 질문에서도 Board는
 최근 목록입니다. memory의 scope가 change면 기간 내 변경이고, current면 기간과 관계없이
 현재 공유 중인 기억입니다. revision은 그 기억의 판, supporters는 제안한 Keeper들입니다.
+memory_range의 from_unix와 to_unix는 변경을 조회한 시작과 끝입니다(Unix 초).
+missing_evidence는 근거가 남지 않아 빠진 변경 수입니다. 이 구간에서 지금 읽을 수 있는 기록만
+설명하세요. 구간이 없거나 누락이 있으면 기간 전체의 일을 단정하지 마세요.
 previous_claim은 바뀌기 전 문장 또는 구체화의 원문이고 opposing_claim은 상충하는 문장입니다.
 relations의 from이 to를 구체화(refines), 대체(supersedes)하거나 둘이 충돌(contradicts)합니다.
 incomplete_relations가 참이면 당시 문장이 없거나 질문 범위 밖에 반대 근거가 있습니다.

@@ -185,6 +185,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await hit('지금 해설')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.deepEqual(questions[1].evidence.map(row => row.kind), ['memory'])
+  assert.equal(questions[1].memory_range, undefined)
   const selectedLink = () => world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href')
   const earlier = worldMemoryReplyHref({ factId: 'pier', revision: 1, updatedSeq: 46 })
   assert.equal(await selectedLink(), earlier)
@@ -251,6 +252,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await hit('물어보기')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.equal(questions[3].focus, null)
+  assert.equal(questions[3].memory_range.to_unix, instant / 1000)
   assert.deepEqual(questions[3].evidence.find(row => row.seq === 47), { kind: 'memory', seq: 47 })
   assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'executing')
   assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
@@ -302,6 +304,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
   assert.equal(questions.length, 7)
   assert.equal(questions[6].focus, null)
+  assert.equal(questions[6].memory_range, undefined)
   assert.deepEqual(questions[6].evidence, claims.map(({ claimId, revision }) => ({
     kind: 'memory', fact_id: claimId, revision,
   })))

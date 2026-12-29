@@ -44,9 +44,13 @@ type item =
   ; missing_relation : bool
   }
 
-type t = item Numbers.t
+type period = { from_unix : float; to_unix : float }
+type t = { items : item Numbers.t; checked_period : (period * int) option }
 type error = Invalid | Changed | Unavailable
 type coverage = Catalog | Used of int list
+
+let without_period items = { items; checked_period = None }
+let checked_period ledger = ledger.checked_period
 
 (* [None] watches the entire scene. A selector's choice can narrow the
    content to check, never the read permissions or the initial counts. *)
@@ -54,8 +58,8 @@ let watched positions n =
   match positions with None -> true | Some set -> Positions.mem n set
 ;;
 
-let find items n = Numbers.find_opt n items
-let missing_relation = Numbers.exists (fun _ item -> item.missing_relation)
+let find ledger n = Numbers.find_opt n ledger.items
+let missing_relation ledger = Numbers.exists (fun _ item -> item.missing_relation) ledger.items
 
 let can_compare items ~earlier ~later =
   match find items earlier, find items later with
@@ -102,26 +106,40 @@ let history_item = function
     dated row.seq row.recorded_at "index_upserted" "색인 갱신" "색인이 갱신됐습니다."
 ;;
 
-let history ~reads_keeper ~base_path wanted =
+let history ~reads_keeper ~base_path ~period wanted =
   let* snapshot = Changes.read_balance_snapshot ~reads_keeper ~base_path
     |> Result.map_error (fun _ -> Unavailable) in
-  let include_event items ((event : World.change_event), visible) =
-    match Numbers.find_opt event.seq wanted with
-    | None -> items
-    | Some position ->
-      (match Diff.world_change event visible with
-       | None -> items
-       | Some change -> Numbers.add position (history_item change) items)
+  (* The browser must not be able to silently drop a change in the middle
+     of a period. Replay the fixed bounds, never slide them to dispatch time. *)
+  let rows, checked_period =
+    match period with
+    | None ->
+      let requested ((event : World.change_event), visible) =
+        if Numbers.mem event.seq wanted then Diff.world_change event visible else None
+      in
+      List.filter_map requested snapshot.changes, None
+    | Some ({ from_unix; to_unix } as bounds) ->
+      let changes, missing = Diff.world_changes_in_period ~from_unix ~to_unix snapshot in
+      changes, Some (bounds, missing)
   in
-  let items = List.fold_left include_event Numbers.empty snapshot.changes in
-  if Numbers.cardinal items = Numbers.cardinal wanted then Ok items else Error Changed
+  let include_event items change =
+    let item = history_item change in
+    match Option.bind item.sequence (fun seq -> Numbers.find_opt seq wanted) with
+    | None -> items
+    | Some position -> Numbers.add position item items
+  in
+  let items = List.fold_left include_event Numbers.empty rows in
+  let count = Numbers.cardinal wanted in
+  if List.length rows = count && Numbers.cardinal items = count
+  then Ok { items; checked_period }
+  else Error Changed
 ;;
 
 (* Adding a contradiction does not increment either fact's revision.
    Check membership against the same authorized snapshot as the text.
    A pinned question must not grow to include unrelated facts. *)
 let covers_view ~positions ~focus ~wanted ~items ~facts ~edges =
-  match Option.bind focus (find items) with
+  match Option.bind focus (fun n -> Numbers.find_opt n items) with
   | Some { version = Some (id, _); _ } ->
     let adjacent ids (edge : World.world_edge) =
       if String.equal edge.from_fact_id id then Ids.add edge.to_fact_id ids
@@ -176,17 +194,17 @@ let current ~reads_keeper ~base_path ~positions ~focus wanted =
           Numbers.update n (Option.map (fun item -> { item with missing_relation = true })) items
         | _ -> items
       in
-      Ok (List.fold_left connect items edges))
+      Ok (without_period (List.fold_left connect items edges)))
 ;;
 
-let resolve ~base_path ~reads_keeper ~focus ~positions references =
+let resolve ~base_path ~reads_keeper ~focus ~positions ~period references =
   let rec collect changes facts = function
     | [] ->
-      (match Numbers.is_empty changes, Facts.is_empty facts with
-       | true, true -> Ok Numbers.empty
-       | false, true -> history ~reads_keeper ~base_path changes
-       | true, false -> current ~reads_keeper ~base_path ~positions ~focus facts
-       | false, false -> Error Invalid)
+      (match Numbers.is_empty changes, Facts.is_empty facts, period with
+       | true, true, None -> Ok (without_period Numbers.empty)
+       | _, true, _ -> history ~reads_keeper ~base_path ~period changes
+       | true, false, None -> current ~reads_keeper ~base_path ~positions ~focus facts
+       | _, false, _ -> Error Invalid)
     | (n, Change seq) :: rest ->
       if Numbers.mem seq changes then Error Invalid
       else collect (Numbers.add seq n changes) facts rest
@@ -197,8 +215,10 @@ let resolve ~base_path ~reads_keeper ~focus ~positions references =
   collect Numbers.empty Facts.empty references
 ;;
 
-let read ~base_path ~reads_keeper ~focus references =
-  resolve ~base_path ~reads_keeper ~focus ~positions:None references
+let read ~base_path ~reads_keeper ~focus ~period references =
+  if Option.exists (fun p -> Option.is_some focus || p.to_unix > Time_compat.now ()) period
+  then Error Invalid
+  else resolve ~base_path ~reads_keeper ~focus ~positions:None ~period references
 ;;
 
 let recheck ~base_path ~reads_keeper ~focus references previous coverage =
@@ -206,7 +226,8 @@ let recheck ~base_path ~reads_keeper ~focus references previous coverage =
     | Catalog, _ | Used _, Some _ -> None
     | Used ns, None -> Some (Positions.of_list ns)
   in
-  let* items = resolve ~base_path ~reads_keeper ~focus ~positions references in
+  let period = Option.map fst previous.checked_period in
+  let* items = resolve ~base_path ~reads_keeper ~focus ~positions ~period references in
   let agrees n before =
     match find items n with
     | None -> false
@@ -214,5 +235,6 @@ let recheck ~base_path ~reads_keeper ~focus references previous coverage =
     | Some after ->
       String.equal before.state after.state && before.missing_relation = after.missing_relation
   in
-  if Numbers.for_all agrees previous then Ok () else Error Changed
+  if previous.checked_period = items.checked_period && Numbers.for_all agrees previous.items
+  then Ok () else Error Changed
 ;;

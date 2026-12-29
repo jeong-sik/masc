@@ -19,13 +19,17 @@ let row ?next ?(text = "기록") kind state title =
     ([ "kind", `String kind; "state", `String state; "title", `String title; "text", `String text ] @ link)
 ;;
 
-let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?(incomplete = []) rows =
+let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?period ?(incomplete = []) rows =
   let comparison = match compare_to with None -> [] | Some n -> [ "compare_to", `Int n ] in
+  let range = match period with
+    | None -> []
+    | Some (lo, hi) -> [ "memory_range", `Assoc [ "from_unix", `Float lo; "to_unix", `Float hi ] ]
+  in
   Yojson.Safe.to_string
     (`Assoc
        ([ "mode", `String mode; "theme", `String "사관"; "question", question; "focus", focus
         ; "evidence", `List rows; "incomplete", `List (List.map (fun k -> `String k) incomplete)
-        ] @ comparison))
+        ] @ comparison @ range))
 ;;
 
 let sent call =
@@ -79,8 +83,8 @@ let run scenario ~base_path ~serve ~configure ~ask =
     if status <> 200 then check bool "a refused draft stays private" true (Json.member "text" answer = `Null);
     answer, List.map sent requests
   in
-  let put ?(keeper = "writer") ?(scope = "workspace") fact_id claim =
-    Masc.World_memory_facts.put ~base_path ~now:201. ~actor:keeper ~fact_id ~claim ~scope
+  let put ?(keeper = "writer") ?(scope = "workspace") ?(now = 201.) fact_id claim =
+    Masc.World_memory_facts.put ~base_path ~now ~actor:keeper ~fact_id ~claim ~scope
       ~category:Fact ~facets:[] ~lifecycle:Working
       ~provenance:(Proposed_by { keeper_id = keeper; source_fact_ids = [ "local-fact" ] })
     |> written
@@ -108,7 +112,33 @@ let run scenario ~base_path ~serve ~configure ~ask =
                         "title", `String "injected heading" ] ]
       ; scene [ memory 7; memory 7 ]; scene [ current versions.(7); memory 8 ]
       ; scene ~focus:(`Int 1) ~compare_to:2 [ memory 8; memory 7 ]
+      ; scene ~period:(202., 201.) [ memory 8 ]
+      ; scene ~period:(200., 201.) [ current versions.(7) ]
+      ; scene ~period:(200., 201.) ~focus:(`Int 1) [ memory 8 ]
       ];
+    let period = 200.5, 201. in
+    let all = Array.to_list versions |> List.map change in
+    let rest = List.filteri (fun i _ -> i <> 3) all in
+    ignore (request 409 (scene ~period rest) []);
+    ignore (request 409 (scene ~period [ board ]) []);
+    ignore (request 409 (scene ~period:(201.25, 202.) all) []);
+    let other = put ~now:200.25 "wf-older" "previous period" in
+    ignore (request 409 (scene ~period (change other :: rest)) []);
+    (* Advancing the clock must not extend a period the reader saw earlier. *)
+    on_response := (function
+      | 1 -> ignore (put ~now:201.125 "wf-new" "after this reading")
+      | _ -> ());
+    let _, calls = request 200 (scene ~period all) [ select [ 8 ]; narrate "항구 8" [ 8 ]; supported ] in
+    List.iter (fun input ->
+      let bounds = Json.member "memory_range" input in
+      check (float 0.) "the exact lower bound" (fst period) Json.(member "from_unix" bounds |> to_number);
+      check (float 0.) "the original upper bound" (snd period) Json.(member "to_unix" bounds |> to_number);
+      check int "ledger evidence gaps" 0 Json.(member "missing_evidence" bounds |> to_int)) calls;
+    on_response := (function
+      | 1 -> ignore (put ~now:200.5 "wf-earlier" "new evidence at the inclusive lower bound")
+      | _ -> ());
+    ignore (request 409 (scene ~period all) [ select [ 8 ] ]);
+    on_response := ignore;
     let limit = Env_config_runtime.Transport.max_body_bytes_env in
     Masc_test_deps.with_process_env limit None (fun () ->
       Masc_test_deps.with_saved_value limit (string_of_int (String.length pinned - 1)) (fun () ->

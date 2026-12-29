@@ -45,6 +45,7 @@ interface RequestBody {
   question: string | null
   focus: number | null
   incomplete: string[]
+  memory_range?: { from_unix: number; to_unix: number }
   evidence: { kind: string; title?: string; ref?: string; text?: string; state?: string; next?: number
     seq?: number; fact_id?: string; revision?: number }[]
 }
@@ -417,7 +418,7 @@ it('reads long-standing claims and their actual conflicts outside the period wit
 })
 
 it('offers the selected memory range alone, keeps search local and confirms a change of range', async () => {
-  const { host, click, view } = openWorld()
+  const { host, log, click, view } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
   const words = '공사 중일 때는 어땠어?'
   fireEvent.change(view.getByRole('textbox'), { target: { value: words } })
@@ -432,6 +433,19 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   await view.findByText('조회한 공사 기록')
   expect(host.requests[0]?.focus).toBeNull()
   expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 2 }, { kind: 'memory', seq: 1 }])
+  expect(host.requests[0]?.memory_range).toEqual({
+    from_unix: Date.parse('2026-12-01T10:00:00Z') / 1000, to_unix: Date.parse(log.now) / 1000,
+  })
+  log.now = '2026-12-02T10:01:02.375Z'
+  fireEvent.click(view.getByRole('radio', { name: '7일' }))
+  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  expect(view.queryByText('조회한 공사 기록')).toBeNull()
+  fireEvent.click(await view.findByRole('button', { name: '질문 대상 변경 · 최근 7일 변경 전체' }))
+  click('물어보기')
+  await view.findByText('조회한 공사 기록')
+  expect(host.requests[1]?.memory_range).toEqual({
+    from_unix: Date.parse('2026-11-25T10:01:02.375Z') / 1000, to_unix: Date.parse(log.now) / 1000,
+  })
   fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
   expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
   expect(view.queryByText('조회한 공사 기록')).toBeNull()
@@ -439,10 +453,11 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   host.answer = async () => reply('현재에는 개방', [1], [1], ['selector'])
   click('물어보기')
   await view.findByText('현재에는 개방')
-  expect(host.requests[1]?.question).toBe(words)
-  expect(host.requests[1]?.focus).toBeNull()
-  expect(host.requests[1]?.evidence).toEqual([{ kind: 'memory', fact_id: 'wf-1', revision: 1 }])
-  expect(host.requests).toHaveLength(2)
+  expect(host.requests[2]?.question).toBe(words)
+  expect(host.requests[2]?.focus).toBeNull()
+  expect(host.requests[2]?.memory_range).toBeUndefined()
+  expect(host.requests[2]?.evidence).toEqual([{ kind: 'memory', fact_id: 'wf-1', revision: 1 }])
+  expect(host.requests).toHaveLength(3)
 })
 
 it('anchors an in-progress question to its post and requires an explicit change after an edit or withdrawal', async () => {

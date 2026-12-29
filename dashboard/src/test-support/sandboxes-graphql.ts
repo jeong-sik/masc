@@ -195,6 +195,7 @@ export function sandboxesFleetFromLegacy(
           const sessions = Array.isArray(rec.keeper_sessions) ? rec.keeper_sessions : []
           return {
             poolName: typeof rec.pool_name === 'string' ? rec.pool_name : '',
+            channel: rec.channel ?? 'SHELL',
             host: typeof rec.host === 'string' ? rec.host : '',
             port: typeof rec.port === 'number' ? rec.port : 22,
             unixUser: typeof rec.unix_user === 'string' ? rec.unix_user : '',
@@ -290,6 +291,7 @@ export function keeperSandboxFoundGqlBody(opts: {
       backend: 'remote_ssh',
       pool: {
         poolName: 'pool-a',
+        channel: 'SHELL',
         host: '10.0.0.1',
         port: 22,
         unixUser: 'masc',

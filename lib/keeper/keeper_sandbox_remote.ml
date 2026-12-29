@@ -221,6 +221,15 @@ let shared_states : (endpoint_identity, shared_state) Hashtbl.t = Hashtbl.create
 let shared_states_mu = Stdlib.Mutex.create ()
 
 let openssh_identity ~base_path (o : openssh) : endpoint_identity =
+  (* A creation preference changes no connection parameter. Keep the cached
+     observations and admission budget while an operator toggles the default. *)
+  let o =
+    match o.endpoint.channel with
+    | Shell | Firecracker_pool { default_for_new_keepers = false } -> o
+    | Firecracker_pool { default_for_new_keepers = true } ->
+      { o with endpoint =
+          { o.endpoint with channel = Firecracker_pool { default_for_new_keepers = false } } }
+  in
   base_path, Openssh o, Exec_ssh_endpoint.effective_remote_root o.endpoint,
   o.endpoint.env_allowlist,
   o.endpoint.connect_timeout_sec, o.endpoint.max_concurrent_sessions

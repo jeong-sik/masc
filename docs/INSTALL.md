@@ -221,6 +221,9 @@ environment variable it stores the variable's name, never its value.
 
 ## Firecracker workspaces on Apple Silicon
 
+Follow the [Mac setup walkthrough in Korean](guides/FIRECRACKER.md#mac-설치와-새-keeper)
+to check the installed build, verify the default in the dashboard and create a Keeper.
+
 On a Mac with nested virtualization support and Lima 2 installed, the release
 installer prepares a Linux worker after publishing the matching Linux ARM64
 guest shim. The local build installer uses the same step when that shim is

@@ -395,6 +395,7 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?
                 Sandbox_tool_metrics.pool usage assigned_keepers
               in
               { sp_pool_name = ep.name
+              ; sp_channel = ep.channel
               ; sp_host = ep.host
               ; sp_port = ep.port
               ; sp_unix_user = ep.user

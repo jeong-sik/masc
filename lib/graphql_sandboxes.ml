@@ -629,6 +629,16 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~resolve:(fun _ (s : ssh_keeper_session) -> inject_metrics s.sks_tool_metrics_24h)
         ]
   in
+  let ssh_channel =
+    (* graphql matches enum values by physical equality. Project the dynamic
+       endpoint record onto constant tags before returning it to the encoder. *)
+    Schema.enum "SandboxSshChannel"
+      ~values:
+        [ Schema.enum_value "SHELL" ~value:`Shell
+        ; Schema.enum_value "FIRECRACKER_POOL" ~value:`Pool
+        ; Schema.enum_value "FIRECRACKER_DEFAULT" ~value:`Default
+        ]
+  in
   let ssh_pool_typ =
     Schema.obj "SandboxSshPool"
       ~fields:
@@ -636,6 +646,14 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : ssh_pool) -> p.sp_pool_name)
+        ; Schema.field "channel"
+            ~typ:(Schema.non_null ssh_channel)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : ssh_pool) ->
+              match p.sp_channel with
+              | Shell -> `Shell
+              | Firecracker_pool { default_for_new_keepers = false } -> `Pool
+              | Firecracker_pool { default_for_new_keepers = true } -> `Default)
         ; Schema.field "host"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

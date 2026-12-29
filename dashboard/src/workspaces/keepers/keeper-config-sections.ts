@@ -8,7 +8,7 @@ import {
   type ConfigReloadScope,
 } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { configChoiceWord } from '../../lib/config-choice-words'
+import { configChoiceWord, configFieldChoiceWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { openScreenLabel } from '../../routes/screen-name'
@@ -111,7 +111,7 @@ function renderFieldEditor(
           ${currentText !== '' && !choices.includes(currentText) && html`
             <option disabled value=${currentText}>${configChoiceWord(field.full_key, currentText)} · ${resolveCopy({ ko: '목록에 없음', en: 'Unavailable' })}</option>
           `}
-          ${choices.map((v) => html`<option key=${v} value=${v}>${configChoiceWord(field.full_key, v)}</option>`)}
+          ${choices.map((v) => html`<option key=${v} value=${v}>${configFieldChoiceWord(field, v)}</option>`)}
         </select>
       `
     }

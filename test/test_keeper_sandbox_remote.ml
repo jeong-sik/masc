@@ -1873,9 +1873,14 @@ case "$2" in
 esac
 |};
   Unix.chmod script 0o700;
-  let owner keeper_name = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name openssh in
-  let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers openssh in
-  let holding = owner "first" and state = owner "second" in
+  let holding = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"first" openssh in
+  (* Disable the creation default while Keepers remain on this endpoint. *)
+  let manual =
+    { openssh with endpoint =
+        { endpoint with channel = Firecracker_pool { default_for_new_keepers = false } } }
+  in
+  let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"second" manual in
+  let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers manual in
   check_endpoint_limit ~clock ~frame_path ~holding ~state;
   (match fleet [ "second" ] with
    | Probe_not_asked -> ()

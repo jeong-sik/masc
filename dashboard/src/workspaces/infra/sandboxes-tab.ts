@@ -33,6 +33,7 @@ import {
 import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText, socketCellWord } from './sandboxes-tables'
 import { normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
 import { Ago } from './repos-sections'
+import { FirecrackerWorkspaces, poolChannelLabel } from './firecracker-workspaces'
 import type { WorkspaceViewProps } from './types'
 import './sandboxes.css'
 import { RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
@@ -139,6 +140,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
       const shim = poolShimWord(pool)
       return matchesEveryWord(filterQuery, [
         pool.name,
+        poolChannelLabel(pool),
         formatSshHost(pool),
         pool.host,
         pool.user,
@@ -265,6 +267,8 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
             </div>
           `}
           <${UnboundTable} keepers=${filteredUnbound} onOpen=${openKeeperSandboxConfig} onOpenRuntime=${openRuntime} />
+          <${FirecrackerWorkspaces} pools=${filteredPools} filtering=${filterActive}
+            complete=${!probeFailed && missing.length === 0} />
           ${totalCount === 0 && missing.length === 0 && html`
             <p className="wka-card dtable-absent" data-testid="sandboxes-none">샌드박스를 쓰는 Keeper가 없습니다.</p>
           `}

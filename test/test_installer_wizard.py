@@ -230,7 +230,7 @@ print('init complete')
             before_models = SCRIPT.split('# Check persisted state before init',1)[1].split('# --- 4b. models',1)[0]
             stage = root / 'stage'
             stage.mkdir()
-            body = ('\nDRY_RUN=0\nSEED_CONFIG=1\nexport TERM=dumb\nBASE_PATH=' + shlex.quote(str(base)) +
+            body = ('\numask 002\nDRY_RUN=0\nSEED_CONFIG=1\nexport TERM=dumb\nBASE_PATH=' + shlex.quote(str(base)) +
                     '\nRUNTIME_STAGE=' + shlex.quote(str(stage)) +
                     '\nDEST=' + shlex.quote(str(binary)) + '\nGUEST_SHIM=1\ninstall_guest_shim() { printf "shim=%s\\n" "$BASE_PATH"; }' +
                     '\nfetch_bundle_asset() { cp ' +
@@ -249,6 +249,7 @@ print('init complete')
             self.assertEqual((state.read_bytes(),state.stat().st_ino,state.stat().st_mtime_ns),before)
             self.assertFalse((base/'.masc/config/runtime.toml').exists())
             self.assertTrue((chosen/'.masc/config/runtime.toml').exists())
+            self.assertEqual((chosen/'.masc').stat().st_mode & 0o022, 0)
 
     def test_terminal_setup_uses_installed_journey_after_artifact_installation(self):
         with tempfile.TemporaryDirectory() as temporary:

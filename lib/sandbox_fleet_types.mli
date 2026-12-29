@@ -117,6 +117,8 @@ type ssh_keeper_session =
 
 type ssh_pool =
   { sp_pool_name : string
+  ; sp_channel : Exec_ssh_endpoint.channel
+    (** Configured transport and creation default. Neither implies a running guest. *)
   ; sp_host : string
   ; sp_port : int
   ; sp_unix_user : string

@@ -148,6 +148,13 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
   const rowTexts = (testId: string) =>
     Array.from(container.querySelectorAll(`[data-testid="${testId}"] tbody tr`)).map((tr) => tr.textContent ?? '')
 
+  const setFilter = async (value: string) => {
+    const input = container.querySelector<HTMLInputElement>('[data-testid="sandbox-filter-input"]')!
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+  }
+
   it('sorts bad then warn then healthy rows first by default in MicroVmTable and DockerTable', () => {
     const guests: MicroVmGuest[] = [
       makeGuest({
@@ -197,6 +204,39 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
       'dk-ok',
       'dk-ok-2',
     ])
+  })
+
+  it('shows the declared default and manual pools without inferring guest liveness from SSH', async () => {
+    const [pool] = SAMPLE_FLEET.ssh_pools
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        ssh_pools: [
+          { ...pool, pool_name: 'firecracker-in-name', channel: 'SHELL' },
+          { ...pool, pool_name: 'lab', channel: 'FIRECRACKER_DEFAULT' },
+          { ...pool, pool_name: 'manual-box', channel: 'FIRECRACKER_POOL', keeper_sessions: [] },
+        ],
+      }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(rowTexts('sandbox-ssh-pools')).toHaveLength(3))
+    const summary = container.querySelector('section[aria-label="Firecracker 작업 공간"]')!
+    const [primary, manual] = summary.querySelectorAll('.sbx-fc-row')
+    expect(summary.textContent).not.toContain('firecracker-in-name')
+    expect(primary?.textContent).toContain('새 Keeper 기본')
+    expect(primary?.textContent).toContain('배정 Keeper 1')
+    expect(primary?.textContent).toContain('동시 요청 한도 8')
+    expect(primary?.textContent).not.toContain('실행 중')
+    expect(manual?.textContent).toContain('직접 선택')
+    expect(manual?.textContent).toContain('배정 Keeper 0')
+    summary.querySelector('summary')!.click()
+    expect(summary.querySelector('details')?.open).toBe(true)
+    expect(summary.textContent).toContain('--workspace-pool status')
+    await setFilter('새 Keeper 기본')
+    expect(rowTexts('sandbox-ssh-pools')).toHaveLength(1)
+    expect(summary.textContent).not.toContain('manual-box')
+    expect(summary.textContent).toContain('lab')
   })
 
   it('says which SSH server runs another shim, and which machine folder kept its old one', async () => {
@@ -284,13 +324,6 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     // Unmodified / focuses the filter bar.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
     expect(document.activeElement).toBe(input)
-
-    // Helper to set query and wait for render.
-    const setFilter = async (value: string) => {
-      input.value = value
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      await flushUi()
-    }
 
     // Filter MicroVM by spec/socket/shim word.
     await setFilter('microsandbox')

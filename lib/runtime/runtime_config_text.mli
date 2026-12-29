@@ -37,9 +37,11 @@ type workspace_pool =
 
 val workspace_pool_name : string
 val workspace_pool : string -> (workspace_pool, string) result
-val managed_workspace_pool_port : string -> (int option, string) result
 (** Read the installed pool or the operator's preferred pool. A collision
     with an unrelated endpoint or key refuses automatic installation. *)
+
+val managed_workspace_pool_port : string -> (int option, string) result
+(** The installed worker still serves its Keepers when another pool is the default. *)
 
 val set_workspace_pool :
   string -> expected:workspace_pool -> port:int -> selected:bool -> (string, string) result

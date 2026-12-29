@@ -18,7 +18,7 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, BilingualCopy>>>>
   },
   'keeper.network_mode': {
     none: { ko: '네트워크 없음', en: 'No network' },
-    inherit: { ko: '제한 없음', en: 'No limit' },
+    inherit: { ko: '실행 환경의 네트워크 따름', en: 'Use the environment’s network' },
     policy: { ko: '허용 목록만', en: 'Allowed hosts only' },
   },
   'keeper.microvm_backend': {
@@ -50,4 +50,15 @@ export function configChoiceWord(fullKey: string, value: string): string {
   const words = Object.hasOwn(CHOICES, fullKey) ? CHOICES[fullKey] : undefined
   const word = words && Object.hasOwn(words, value) ? words[value] : undefined
   return word ? resolveCopy(word) : value
+}
+
+/** Keep the stored endpoint name intact while explaining its offline transport. */
+export function configFieldChoiceWord(
+  field: { readonly full_key: string; readonly workspace_pools?: readonly string[] },
+  value: string,
+): string {
+  if (field.full_key === 'keeper.remote_endpoint' && field.workspace_pools?.includes(value)) {
+    return `${value} · Firecracker · ${resolveCopy({ ko: '오프라인', en: 'Offline' })}`
+  }
+  return configChoiceWord(field.full_key, value)
 }

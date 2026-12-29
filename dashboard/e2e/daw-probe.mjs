@@ -215,7 +215,7 @@ export async function trialPage(page,app,trial){
   let checked=0,events=0
   for(let pass=-2;pass<12;pass++){
     const mix=pass%2!==0
-    const wish={repeat:{startTick:120,endTick:1320},metronome:mix,visualMetronome:mix,countIn:mix,countBetween:mix,speed:50+25*(pass+2)%125}
+    const wish={repeat:{startTick:120,endTick:1320},metronome:mix,visualMetronome:mix,countIn:mix,countBetween:mix,speed:25+25*((pass+2)%4)}
     let last
     for(const mode of ((n+pass%3)%2?['base','change']:['change','base'])){
       const src=pass%3?bytes:bytes.slice()
@@ -240,6 +240,10 @@ export async function trialPage(page,app,trial){
     }
   }
 
+  let refused=false
+  const invalid={speed:125,repeat:null,metronome:false,countIn:false}
+  try{const part=reader.read(bytes); code.songOf(1,part,code.playbackTiming(part,48000,invalid).map,invalid,0)}catch{refused=true}
+  if(!refused)throw Error('invalid speed accepted')
   const edit=[]
   // Retained bytes, fresh bytes and a correction inside a subarray. All
   // versions must read the actual file, even after a malformed replacement.

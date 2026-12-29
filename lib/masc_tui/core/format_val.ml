@@ -71,27 +71,25 @@ let format_usd v =
 
 let canonicalize_currency currency =
   let norm = String.uppercase_ascii (String.trim currency) in
-  if String.equal norm "" || String.equal norm "$" || String.equal norm "USD"
-  then "USD"
-  else if String.equal norm "CNY" || String.equal norm "RMB" then "CNY"
-  else if String.equal norm "CREDITS" || String.equal norm "CREDIT" then
-    "CREDITS"
-  else norm
+  match norm with
+  | "" -> None
+  | "$" -> Some "USD"
+  | "RMB" -> Some "CNY"
+  | "CREDIT" -> Some "CREDITS"
+  | _ -> Some norm
 
 let format_credit_amount ~currency v =
-  if not (Float.is_finite v) then Glyph.to_utf8 Glyph.Missing_unreported
-  else
-    let canon = canonicalize_currency currency in
-    let is_small_pos = v > 0.0 && v < 0.01 in
-    let v = if Float.equal v 0.0 then 0.0 else v in
-    if String.equal canon "USD" then
-      if is_small_pos then "$<0.01" else format_usd v
-    else if String.equal canon "CNY" then
-      if is_small_pos then "CNY <0.01" else Printf.sprintf "CNY %.2f" v
-    else if String.equal canon "CREDITS" then
-      if is_small_pos then "<0.01 cr" else Printf.sprintf "%.2f cr" v
-    else if is_small_pos then Printf.sprintf "<0.01 %s" canon
-    else Printf.sprintf "%.2f %s" v canon
+  let is_small_pos = v > 0.0 && v < 0.01 in
+  let v = if Float.equal v 0.0 then 0.0 else v in
+  match canonicalize_currency currency with
+  | None -> Glyph.to_utf8 Glyph.Missing_unreported
+  | Some _ when not (Float.is_finite v) -> Glyph.to_utf8 Glyph.Missing_unreported
+  | Some "USD" -> if is_small_pos then "$<0.01" else format_usd v
+  | Some "CNY" -> if is_small_pos then "CNY <0.01" else Printf.sprintf "CNY %.2f" v
+  | Some "CREDITS" -> if is_small_pos then "<0.01 cr" else Printf.sprintf "%.2f cr" v
+  | Some canon ->
+      if is_small_pos then Printf.sprintf "<0.01 %s" canon
+      else Printf.sprintf "%.2f %s" v canon
 
 let format_milli_candles milli =
   Printf.sprintf "%s%d.%03d C" (if milli < 0 then "-" else "")

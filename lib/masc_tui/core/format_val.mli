@@ -27,14 +27,15 @@ type cost_state =
   | Exhausted_zero
   | Unreported
 
-val canonicalize_currency : string -> string
-(** Normalize provider currency labels (["$"]/empty -> ["USD"], ["RMB"] ->
-    ["CNY"], ["CREDIT"] -> ["CREDITS"], otherwise trimmed uppercase). *)
+val canonicalize_currency : string -> string option
+(** Blank labels have no currency. Normalize other provider labels (["$"] ->
+    ["USD"], ["RMB"] -> ["CNY"], ["CREDIT"] -> ["CREDITS"], otherwise trimmed
+    uppercase). *)
 
 val format_credit_amount : currency:string -> float -> string
 (** Format a provider credit balance honestly in its reported currency
     (["$25.00"], ["CNY 50.00"], ["2500.75 cr"], ["$<0.01"]). Non-finite values
-    format as ["?"]. *)
+    and missing currency labels format as ["?"]. *)
 
 val format_milli_candles : int -> string
 (** A Candle amount in exact thousandths, including the currency suffix. *)

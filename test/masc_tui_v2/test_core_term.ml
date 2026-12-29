@@ -1337,6 +1337,8 @@ let test_observed_and_format_val () =
     (Format_val.format_credit_amount ~currency:"RMB" 12.34);
   Alcotest.(check string) "Credit unit" "2500.75 cr"
     (Format_val.format_credit_amount ~currency:"credits" 2500.75);
+  Alcotest.(check string) "Credit with blank currency" "?"
+    (Format_val.format_credit_amount ~currency:"  " 5.0);
   Alcotest.(check string) "Credit NaN formats as ?" "?"
     (Format_val.format_credit_amount ~currency:"USD" Float.nan);
   Alcotest.(check string) "Credit_amount cost_state CNY" "CNY 50.00"

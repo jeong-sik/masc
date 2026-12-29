@@ -73,7 +73,6 @@ export function returnFeed(t) {
     waiting();
     deadline();
     let previous;
-    media.addEventListener("error", fail, { signal });
     media.addEventListener("ended", fail, { signal });
     media.addEventListener("waiting", waiting, { signal });
     media.addEventListener("timeupdate", () => {
@@ -86,9 +85,7 @@ export function returnFeed(t) {
       }
       previous = now;
     }, { signal });
-    // Call play in the operator's click, before any asynchronous reads.
-    receive(media, base, name, signal).catch(fail);
-    media.play().catch(fail);
+    receive(media, base, name, signal, fail);
   }
 
   for (const [name, button] of Object.entries(buttons)) button.onclick = () => start(name);

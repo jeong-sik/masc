@@ -48,16 +48,44 @@ const mime = {
   radio: 'audio/mp4; codecs="mp4a.40.2"',
 };
 
-export async function receive(media, base, name, signal) {
-  const playlist = name + ".m3u8";
-  // WebKit on macOS can advertise the multiplexed MP4 type but stall
-  // after the first append. Its native HLS pipeline handles both tracks.
-  if (media.canPlayType("application/vnd.apple.mpegurl")) {
-    media.src = base + playlist;
-    return;
+// Keep play() inside the original click. Native HLS works on WebKit where
+// the first multiplexed append can stall. Some players instead advertise
+// HLS and reject the live window at time zero. Try MSE once in that case,
+// on the same element and within the original startup deadline.
+export function receive(media, base, name, signal, fail) {
+  let native = Boolean(media.canPlayType("application/vnd.apple.mpegurl"));
+  let started = false;
+  function retry() {
+    if (!native || started || media.currentTime > 0 || media.error?.code === 1) return fail();
+    native = false;
+    start();
   }
-  if (!window.MediaSource?.isTypeSupported(mime[name])) throw new Error("HLS unavailable");
-  const source = new MediaSource();
+  function start() {
+    const attempt = native;
+    if (native) {
+      media.src = base + name + ".m3u8";
+    } else {
+      if (!window.MediaSource?.isTypeSupported(mime[name])) return fail();
+      stream(media, base, name, signal).catch(fail);
+    }
+    media.play().catch(error => {
+      if (signal.aborted || attempt !== native) return;
+      if (error.name === "NotSupportedError") retry();
+      else fail();
+    });
+  }
+  media.addEventListener("timeupdate", () => {
+    if (media.currentTime > 0) started = true;
+  }, { signal });
+  media.addEventListener("error", () => {
+    if (media.error) retry();
+  }, { signal });
+  start();
+}
+
+async function stream(media, base, name, signal) {
+  const playlist = name + ".m3u8";
+  const source = new window.MediaSource();
   const url = URL.createObjectURL(source);
   try {
     await until(source, "sourceopen", signal, () => { media.src = url; });

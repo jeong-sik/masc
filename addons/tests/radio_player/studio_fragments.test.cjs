@@ -63,24 +63,80 @@ test("the indicated buffer ends at the first gap and drops belong to this player
   assert.deepEqual(playbackStats(media), { seconds: 1, frames: { total: 746, dropped: 18 } });
 });
 
-test("native live playback remains usable even when the browser claims to handle multiplexed MP4", async () => {
+test("advertised HLS gets one MSE fallback before playback, never after progress or cancellation", async t => {
   const { receive } = await studio;
   const previous = global.window;
-  let opened = 0;
-  global.window = { MediaSource: { isTypeSupported() { opened++; return true; } } };
-  try {
-    for (const name of ["tv", "radio"]) {
-      const player = { canPlayType: type => type === "application/vnd.apple.mpegurl" ? "maybe" : "" };
-      await receive(player, "/studio/output/test/", name, new AbortController().signal);
-      assert.equal(player.src, "/studio/output/test/" + name + ".m3u8");
-    }
-    assert.equal(opened, 0);
-    global.window = {};
-    const unsupported = { canPlayType: () => "" };
-    await assert.rejects(receive(unsupported, "/studio/output/test/", "tv", new AbortController().signal));
-    assert.equal(unsupported.src, undefined);
-  } finally {
+  const urls = [];
+  class Source extends EventTarget {
+    static isTypeSupported() { return true; }
+  }
+  global.window = { MediaSource: Source };
+  t.after(() => {
     if (previous === undefined) delete global.window;
     else global.window = previous;
+  });
+  t.mock.method(URL, "createObjectURL", () => "blob:test");
+  t.mock.method(URL, "revokeObjectURL", url => urls.push(url));
+
+  function listen(name, rejection) {
+    const controller = new AbortController();
+    const media = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      attempts: [],
+      canPlayType: type => type === "application/vnd.apple.mpegurl" ? "maybe" : "",
+      play() {
+        this.attempts.push(this.src);
+        if (this.attempts.length === 1 && rejection) return Promise.reject({ name: rejection });
+        return Promise.resolve();
+      },
+      errorEvent(code) {
+        this.error = { code };
+        this.dispatchEvent(new Event("error"));
+      },
+      close() { controller.abort(); },
+    });
+    receive(media, "/studio/output/test/", name, controller.signal, () => {
+      if (!controller.signal.aborted) media.failed = true;
+      controller.abort();
+    });
+    return media;
   }
+
+  for (const name of ["tv", "radio"]) {
+    const url = "/studio/output/test/" + name + ".m3u8";
+    const player = listen(name, "NotSupportedError");
+    assert.deepEqual(player.attempts, [url]);
+    player.errorEvent(3);
+    await Promise.resolve(); // late rejection of the first play()
+    assert.deepEqual(player.attempts, [url, "blob:test"]);
+    assert(!player.failed);
+    player.errorEvent(3);
+    assert(player.failed);
+    assert.equal(player.attempts.length, 2);
+
+    const running = listen(name);
+    running.currentTime = 0.2;
+    running.dispatchEvent(new Event("timeupdate"));
+    running.currentTime = 0;
+    running.errorEvent(2);
+    assert(running.failed);
+    assert.deepEqual(running.attempts, [url]);
+  }
+  const cancelled = listen("tv", "NotSupportedError");
+  cancelled.close();
+  cancelled.errorEvent(3);
+  const denied = listen("radio", "NotAllowedError");
+  const stopped = listen("tv");
+  stopped.errorEvent(1);
+  await Promise.resolve();
+  assert.deepEqual(urls, ["blob:test", "blob:test"]);
+  assert(!cancelled.failed);
+  assert(denied.failed && stopped.failed);
+  for (const player of [cancelled, denied, stopped]) assert.equal(player.attempts.length, 1);
+
+  global.window = {};
+  const unsupported = listen("tv", "NotSupportedError");
+  await Promise.resolve();
+  assert(unsupported.failed);
+  assert.equal(unsupported.attempts.length, 1);
 });

@@ -11,7 +11,7 @@ import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
-import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, isChannel, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -311,6 +311,7 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
 
 export interface TimelineFilters {
   readonly flow?: Flow
+  readonly messagesOnly?: true
   readonly keepers?: readonly string[]
   readonly services?: readonly string[]
   readonly query?: string
@@ -334,6 +335,10 @@ export function newestFirst(a: TimelineRow, b: TimelineRow) {
   return timestamp(b) - timestamp(a)
 }
 
+export function isChannelReceipt(row: TimelineRow): boolean {
+  return (row.flow === 'in' || row.flow === 'out') && isChannel(row.receipt.service)
+}
+
 // Count all the service choices for the selected Keeper, dates and status.
 // The service and operation narrow the results without hiding alternatives.
 export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filters: TimelineFilters, aliases?: ReadonlyMap<string, string>) {
@@ -353,6 +358,9 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   let total = 0
   let hiddenPatches = 0
   for (const row of rows) {
+    // Constrain the source before computing facets. Both direction buttons
+    // must count and select messages, even for services which also have tools.
+    if (filters.messagesOnly && !isChannelReceipt(row)) continue
     const provider = row.connection.providerId
     const keeper = rowKeeper(row)
     const operationId = operationKey(row)

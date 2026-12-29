@@ -158,6 +158,24 @@
 .ct-coverage, .ct-advanced { display: contents; }
 .ct-controls button.ct-more-filters, .ct-coverage-toggle { display: none; }
 .ct-notice button { color: var(--info-fg); cursor: pointer; }
+.ct-notice .ct-messages {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 32px;
+  padding-inline: var(--sp-3);
+  border: 1px solid var(--ct-rule);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  font-weight: 600;
+}
+.ct-notice .ct-messages:hover { background: var(--ct-wash); }
+.ct-notice .ct-messages[aria-pressed="true"] {
+  border-color: var(--info-fg);
+  background: var(--ct-active);
+}
+.ct-message-counts { display: none; }
+.ap-shell[data-mobile="true"] .ct-message-counts { display: inline; }
 .ct-connection-issue {
   display: inline-flex;
   align-items: center;

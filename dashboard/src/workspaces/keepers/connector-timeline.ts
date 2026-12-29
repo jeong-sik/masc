@@ -3,7 +3,7 @@ import {
   type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import {
-  BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, MessagesSquare, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
@@ -30,7 +30,7 @@ import type { DecisionControls } from './connector-decision-read'
 import type { ChannelSelection } from './connector-activity-read'
 import { channels, isChannel, isTenantChannel, providerAliases, providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
-import { onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import { useDeliverySummaries } from './connector-webhook-receipt'
@@ -96,7 +96,7 @@ function periodTitle(period: TimelinePeriod) {
 }
 
 function hasFilters(filters: TimelineFilters) {
-  return !!(filters.query || filters.oldest || filters.tool || filters.flow || filters.keepers?.length
+  return !!(filters.query || filters.oldest || filters.tool || filters.flow || filters.messagesOnly || filters.keepers?.length
     || filters.services?.length || filters.scopes?.length || filters.from || filters.to
     || filters.hour !== undefined || filters.outcome || filters.period)
 }
@@ -207,7 +207,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // link, an active filter without explicit preference, or the user opened the
   // full multi-facet bar. Explicit user toggles persist in preferences.
   const [focused, setFocusedState] = useState(() => {
-    if (target || hasFilters(filters)) return false
+    // The message switch stays visible even with the other filters folded.
+    if (target || hasFilters({ ...filters, messagesOnly: undefined })) return false
     if (preferences?.view.focused !== undefined) return preferences.view.focused
     return true
   })
@@ -393,15 +394,22 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     }
   }, [sourcesReady, sources, services, keeperNames, filters, target, preferences, moreReceipts])
   const later = useDeferredValue(filters)
+  const messagesOnly = filters.messagesOnly === true
   const visibility = preferences?.view.webhooks
   const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools }),
     [later, timeBasis, visibility, hidePatches, hideRawTools])
   const scopes = useMemo(() => {
-    const index = scopeIndex(rows)
+    const index = scopeIndex(messagesOnly ? rows.filter(isChannelReceipt) : rows)
     if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
     return index
-  }, [rows, entry])
+  }, [rows, entry, messagesOnly])
   const { results, counts, tools, total, directions, hours, hiddenPatches } = useMemo(() => timelineOptions(rows, later, accounts?.personal), [rows, later, accounts?.personal])
+  // The direction buttons count alternatives before the operation filter.
+  // The folded phone summary describes only the messages still on screen.
+  const shownIncoming = useMemo(() => {
+    if (!messagesOnly || !focused || !later.messagesOnly || !results.length) return null
+    return results.reduce((sum, row) => sum + Number(row.flow === 'in'), 0)
+  }, [messagesOnly, focused, later.messagesOnly, results])
   // Run the same filters over the hidden rows. Whatever selects them (the patch
   // flow, the Patchbay service, a patch scope or a patch-only outcome), a match
   // means the saved choice, not the history, emptied the list.
@@ -630,6 +638,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     for (const id of channels) if (!services.has(id)) optionIds.push(id)
   }
   const choices = optionIds.filter(id => {
+    if (panel === 'services' && messagesOnly && !isChannel(id) && !filters.services?.includes(id)) return false
     const label = panel === 'services'
       ? serviceLabel(id) + (isChannel(id) ? ' ' + providerAliases[id] : '')
       : accounts?.personal.get(id) ?? ''
@@ -658,7 +667,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     && (!filters.services?.length || filters.services.some(isChannel))
     && (!pickedScopes.length || pickedScopes.some(s => s.channel
       && (!filters.services?.length || filters.services.includes(s.channel))))
-  const canMatchWebhooks = canMatchReceipts && (!filters.tool || webhookOperation)
+  const canMatchWebhooks = !messagesOnly && canMatchReceipts && (!filters.tool || webhookOperation)
     && (!filters.services?.length || filters.services.includes('webhook'))
     && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
   const canPageReceipts = moreReceipts && (canMatchChannels || canMatchWebhooks)
@@ -799,10 +808,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         </div>
         <div className="ct-display">
           <div className="ct-flows ap-scroll-shadow-x" role="group" aria-label="활동 유형">
-            <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
-              전체 <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
+            <button type="button" aria-label=${messagesOnly ? '전체 대화' : '전체 활동'} aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
+              ${messagesOnly ? '전체 대화' : '전체'} <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
             </button>
-            ${choicesByFlow.filter(({ id }) => linked ? id === 'in' || id === 'out'
+            ${choicesByFlow.filter(({ id }) => linked || messagesOnly ? id === 'in' || id === 'out'
               : !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
               <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
                 title=${id === 'patch' ? '케이블별 마지막 신호, 대기 및 미전달 상태입니다. 개별 통과는 기록에서 확인하세요.' : undefined}
@@ -883,7 +892,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
-              ${Object.entries(outcomes).filter(([id]) => linked ? receiptOutcomes.has(id) : !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+              ${Object.entries(outcomes).filter(([id]) => linked || messagesOnly ? receiptOutcomes.has(id) : !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
             </select>
             ${(tools.size > 1 || filters.tool) && html`
               <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
@@ -993,7 +1002,17 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <div className="ct-notice">
         ${preferences && directWebhook && visibility !== 'all' && html`
           <span role="status">이 링크를 보는 동안 웹훅을 모두 표시합니다.</span>`}
-        ${preferences && !directWebhook && !linked && html`
+        ${preferences && !directWebhook && !linked && (messagesOnly || canMatchChannels) && html`
+          <button type="button" className="ct-messages" aria-pressed=${messagesOnly}
+            title="메신저에서 주고받은 기록과 채널 관찰만 표시합니다."
+            onClick=${() => patch({ messagesOnly: messagesOnly ? undefined : true })}>
+            <${MessagesSquare} size=${15} aria-hidden="true" />대화만
+            ${messagesOnly && html`<${X} size=${14} aria-hidden="true" />`}
+          </button>
+          ${shownIncoming !== null && html`
+            <span className="ct-message-counts">${later.flow ? flows[later.flow] + ' ' + results.length.toLocaleString() + '건'
+              : '수신 ' + shownIncoming.toLocaleString() + '건 · 발신 ' + (results.length - shownIncoming).toLocaleString() + '건'}</span>`}`}
+        ${preferences && !directWebhook && !linked && !messagesOnly && html`
           <div className="ct-webhook-filter">
           <label className="ct-webhook-mode" data-pinned="true" data-quiet=${preferences.view.webhooks !== 'all'}
             title="표시할 기록만 고릅니다. 웹훅 수신·발신과 트리거는 계속 동작합니다.">
@@ -1013,7 +1032,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${visibility === 'problems' ? '모두 보기' : '문제만'}
           </button>
           </div>`}
-        ${hasEventTimes && !linked && html`
+        ${hasEventTimes && !linked && !messagesOnly && html`
           <label className="ct-webhook-mode" data-quiet=${timeBasis === 'occurred'}
             title="불러온 CloudEvents의 정렬, 날짜, 시간대 필터에 적용합니다. 발생 시각이 없으면 수신 시각을 씁니다.">
             <${Clock3} size=${14} aria-hidden="true" />
@@ -1028,10 +1047,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="occurred">발생 시각</option>
             </select>
           </label>`}
-        ${hasEventTimes && timeBasis === 'occurred' && html`<span>불러온 이벤트 기준 · 발생 시각이 없으면 수신 시각을 사용합니다.</span>`}
+        ${hasEventTimes && !messagesOnly && timeBasis === 'occurred' && html`<span>불러온 이벤트 기준 · 발생 시각이 없으면 수신 시각을 사용합니다.</span>`}
         ${preferences && directPatch && preferences.view.patches !== 'all' && html`
           <span role="status">이 링크를 보는 동안 Patchbay를 모두 표시합니다.</span>`}
-        ${preferences && !personal && !directPatch && html`
+        ${preferences && !personal && !directPatch && !messagesOnly && html`
           <label className="ct-webhook-mode" data-pinned=${hidePatches} data-quiet=${hidePatches}
             title="표시할 기록만 고릅니다. 패치 케이블은 계속 신호를 전합니다.">
             <${Cable} size=${14} aria-hidden="true" />
@@ -1046,7 +1065,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </label>`}
         ${preferences && !summaries && directTools && preferences.view.rawTools !== 'all' && html`
           <span role="status">이 링크를 보는 동안 원문 전용 호출을 모두 표시합니다.</span>`}
-        ${preferences && !summaries && !directTools && html`
+        ${preferences && !summaries && !directTools && !messagesOnly && html`
           <label className="ct-webhook-mode" data-quiet=${preferences.view.rawTools !== 'all'}
             title="표시할 기록만 고릅니다. 카드 템플릿이 없는 호출도 계속 기록됩니다.">
             <${FileCode2} size=${14} aria-hidden="true" />
@@ -1059,7 +1078,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="hidden">원문 전용 숨김${hiddenRawTools.length > 0 ? ` · ${hiddenRawTools.length.toLocaleString()}건` : ''}</option>
             </select>
           </label>`}
-        ${decisions && !linked && (!filters.flow || filters.flow === 'decision') && html`
+        ${decisions && !linked && !messagesOnly && (!filters.flow || filters.flow === 'decision') && html`
           <${DecisionCoverage} controls=${decisions} rows=${results} filters=${filters} sources=${sources}
             onHistory=${() => {
               decisions.setIncludeEarlier(!decisions.includeEarlier)

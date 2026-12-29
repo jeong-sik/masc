@@ -83,6 +83,7 @@ const storedView = Schema.decodeUnknownSync(Schema.Struct({
   rawTools: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
   filters: Schema.Struct({
     flow: Schema.optional(Schema.declare((id): id is keyof typeof flows => typeof id === 'string' && Object.hasOwn(flows, id))),
+    messagesOnly: Schema.optional(Schema.Literal(true)),
     keepers: ids, services: ids,
     scopes: Schema.optional(Schema.Array(identifier.pipe(Schema.filter(value => !!rememberedScope(value))))),
     hour: Schema.optional(Schema.Int.pipe(Schema.between(0, 23))),

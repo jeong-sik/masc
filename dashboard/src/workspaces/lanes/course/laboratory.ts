@@ -1,0 +1,47 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { html } from '../../../lib/html'
+import type { PatchbayPatch } from '../../../patchbay/patchbay-model'
+import { Composer, type Selections } from '../recipes/composer'
+import { CopyText } from '../recipes/guide'
+import { ports, type Activity } from './activity'
+
+const trial = { kind: 'example' } as const
+
+/** Keep this lab out of the rack's draft store, even when the reader is an
+ * administrator. The only output is disabled TOML held by this component. */
+export function Laboratory({ task }: { readonly task: Activity }) {
+  const [selections, remember] = useState<Selections | null>(null)
+  const [editing, edit] = useState(false)
+  const [draft, show] = useState<PatchbayPatch | null>(null)
+  const start = useRef<HTMLButtonElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    if (editing) title.current?.focus()
+    else if (selections) start.current?.focus()
+  }, [editing, draft, selections])
+  return html`
+    <section className="pc-box pc-stack" aria-label="배선 실습">
+      <h3 tabIndex=${-1} ref=${title}>${draft ? '꺼진 예시 초안' : '직접 배선 바꾸기'}</h3>
+      <p>예시 명단으로만 실습합니다. 여기서 만든 초안은 서버와 운영 랙에 저장되지 않으며 이 강의를 나가면 사라집니다.</p>
+      ${!editing ? html`
+        <button className="pb-btn" type="button" ref=${start} onClick=${() => edit(true)}>
+          ${selections ? '이어서 실습하기' : '이 배선으로 실습하기'}
+        </button>
+      ` : html`
+        <div className="pc-editor" hidden=${!!draft}>
+          <${Composer} recipe=${task.recipe} ports=${ports} panels=${[]} resume=${selections ?? task.selections}
+            base=${null} taken=${[]} blocked=${null} trial=${trial} isAdmin=${false}
+            back=${(current: Selections) => { remember(current); edit(false) }}
+            onDraft=${(patch: PatchbayPatch) => show(patch)} />
+        </div>
+        ${draft && html`
+          <div className="pc-actions">
+            <button type="button" className="pb-btn" onClick=${() => show(null)}>배선 수정으로 돌아가기</button>
+            <${CopyText} label="예시 TOML 복사" text=${draft.toml} />
+          </div>
+          <pre data-testid="course-draft">${draft.toml}</pre>
+        `}
+      `}
+    </section>
+  `
+}

@@ -1,0 +1,164 @@
+/* Borrow the rack's palette and the recipe controls, but let the workspace
+   scroll as one page. Only the embedded editor has a bounded viewport. */
+.pc-course.pb-recipes {
+  display: block;
+  max-width: 74rem;
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.pc-main { padding: var(--ws-pad); }
+.pc-course :is(.pc-main, .pc-columns, .pc-intro, .pc-browser, .pc-categories, .pc-stack, .pc-list) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.pc-course .pc-stack:not(.pc-main) { gap: var(--sp-3); }
+.pc-course :is(.pc-head, .pc-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.pc-course .pc-head { justify-content: space-between; }
+.pc-course h1 {
+  margin: 0;
+  color: var(--pb-ink);
+  font-size: var(--fs-20);
+  font-weight: 600;
+}
+.pc-course .pc-overview h2 {
+  font-size: clamp(var(--fs-20), 3cqi, 1.75rem);
+  letter-spacing: -.035em;
+  line-height: 1.32;
+}
+.pc-course .pc-box > h3 { font-size: var(--font-size-md); }
+.pc-course p, .pc-course .pc-choice, .pc-course .pc-part { font-size: var(--fs-14); }
+.pc-course :is(h1, h2, h3, [tabindex="-1"]) { scroll-margin-block: var(--sp-5); }
+.pc-course :is(h1, h3)[tabindex="-1"]:focus { outline: none; }
+.pc-course a { text-decoration: none; }
+.pc-course .pc-actions :is([aria-pressed="true"], .pb-btn--primary):not(:disabled) {
+  color: var(--pb-primary-ink);
+  background: var(--pb-primary);
+}
+.pc-course .pc-actions :is([aria-pressed="true"], .pb-btn--primary):hover {
+  background: var(--pb-primary-hover);
+}
+.pc-course .pc-stack > .pb-btn { justify-self: start; }
+.pc-course :is(.pc-overview, .pc-box, .pc-list > li > a, .pc-browser .pb-recipe-filters) {
+  min-width: 0;
+  border-radius: var(--card-radius, 12px);
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  padding: var(--pad);
+}
+.pc-course .pc-overview {
+  background: linear-gradient(106deg, var(--pb-in-tint), transparent), var(--pb-surface);
+  padding: clamp(var(--sp-4), 3cqi, var(--sp-6));
+}
+.pc-course .pc-overview p { max-width: 66ch; line-height: 1.75; }
+.pc-course .pc-progress { align-self: center; }
+.pc-progress progress {
+  appearance: auto;
+  width: 100%;
+  height: var(--sp-3);
+  accent-color: var(--pb-blue);
+}
+.pc-course .pc-list { gap: var(--sp-2); padding: 0; list-style: none; }
+.pc-course .pc-list > li > a {
+  display: grid;
+  grid-template-columns: 2.8em minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  align-items: center;
+  height: 100%;
+  padding: var(--sp-3);
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+.pc-course .pc-list a:is(:hover, :focus-visible) {
+  background: var(--pb-surface-hover);
+  border-color: var(--pb-blue);
+}
+.pc-list small { display: block; font-weight: 400; }
+.pc-list a > b { color: var(--pb-blue); font-variant-numeric: tabular-nums; }
+.pc-list a[data-solved="true"] > span:last-child { font-size: var(--fs-13); color: var(--pb-green); }
+.pc-part { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
+.pc-part > label {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  gap: var(--sp-1);
+  cursor: pointer;
+}
+.pc-course .pc-part > details { padding-bottom: var(--sp-1); }
+.pc-course :is(.pc-part, .pc-choice) input:is([type="checkbox"], [type="radio"]) {
+  width: 1.1rem;
+  height: 1.1rem;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  appearance: auto;
+  accent-color: var(--pb-blue);
+  cursor: pointer;
+}
+.pc-course .pc-signal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--pb-surface-subtle);
+  border-inline-start: 3px solid var(--pb-blue);
+}
+.pc-signal > span { font-size: var(--fs-13); color: var(--pb-blue); }
+.pc-course fieldset { min-width: 0; padding: 0; border: 0; margin: 0; }
+.pc-course legend { max-width: 100%; padding: 0; font-weight: 600; }
+.pc-choice {
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--pb-hairline-strong);
+  padding: var(--sp-3);
+  color: var(--pb-ink);
+  cursor: pointer;
+  margin-top: var(--sp-2);
+}
+.pc-choice:has(:checked) { background: var(--pb-in-tint); border-color: var(--pb-blue); }
+.pc-choice:hover { border-color: var(--pb-blue); }
+.pc-choice > small { grid-column: 2; }
+.pc-course .pc-choice > [data-effect="open"] { color: var(--pb-green); }
+.pc-answer {
+  padding: var(--sp-3);
+  background: var(--pb-surface-subtle);
+  border-inline-start: 3px solid var(--pb-ochre);
+}
+.pc-answer[data-passed="true"] { border-color: var(--pb-green); }
+.pc-course .pc-editor .pb-recipe-compose {
+  max-height: 78dvh;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: var(--radius-sm);
+}
+.pc-course .pc-editor .pb-recipe-actions { padding: var(--sp-2); }
+.pc-course .pb-recipe-section a { text-decoration: underline; }
+@container pb-recipes (width >= 45rem) {
+  .pc-course .pc-intro { grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); }
+  .pc-course :is(.pc-lessons, .pc-categories, .pc-columns) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pc-course .pc-columns { align-items: start; }
+  .pc-course .pc-browser { grid-template-columns: minmax(18rem, 36%) minmax(0, 1fr); }
+  .pc-course .pc-browser .pb-recipe-filters { position: sticky; top: var(--sp-3); }
+}
+@container pb-recipes (width < 30rem) {
+  .pc-course .pc-head { align-items: start; }
+  .pc-course .pc-actions .pb-btn { flex: 1 1 auto; }
+  .pc-course .pc-main { padding: var(--sp-3); }
+  .pc-course .pc-browser .pb-recipe-pair { grid-template-columns: minmax(0, 1fr); }
+  .pc-course .pc-box { padding: var(--sp-3); }
+  .pc-course .pc-editor .pb-recipe-scroll { padding: var(--sp-2); }
+}

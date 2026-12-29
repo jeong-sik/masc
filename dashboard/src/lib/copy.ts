@@ -66,6 +66,7 @@ export const NAV_TRUNK_SHORT_COPY = Object.freeze({
 export const NAV_SUBTAB_COPY = Object.freeze({
   workflows: { ko: '워크플로', en: 'Workflows' },
   addons: { ko: 'Add-on', en: 'Add-ons' },
+  course: { ko: '패치베이 강좌', en: 'Patchbay course' },
   goals: { ko: 'Goal', en: 'Goals' },
   tasks: { ko: 'Task', en: 'Tasks' },
   schedules: { ko: '예약', en: 'Schedules' },

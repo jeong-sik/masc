@@ -113,3 +113,8 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames, availableA
 }
 
 export type Ports = ReturnType<typeof indexPorts>
+
+export function verifierInput(source: string, ports: Ports): boolean {
+  const jack = parseOutJack(source)
+  return ports.verdictSource !== null && jack?.owner.kind === 'domain' && jack.owner.source === 'verifier'
+}

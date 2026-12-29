@@ -29,7 +29,7 @@ export function instructions(recipe: Recipe) {
   ].join('\n')
 }
 
-export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly ports: Ports }) {
+export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly ports?: Ports }) {
   const ref = recipe.reference
   return html`
     <div className="pb-recipe-guide">
@@ -41,7 +41,7 @@ export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly por
       </ol>
       <div className="pb-recipe-exception"><strong>예외</strong><span>${recipe.stop}</span></div>
       <div className="pb-recipe-proof"><strong>증거</strong><span>${recipe.proof}</span></div>
-      <div className="pb-recipe-section">
+      ${ports && html`<div className="pb-recipe-section">
         <h4>추천 알림</h4>
         <ul className="pb-recipe-wires">
           ${recipe.wires.map(([signal, role], i) => html`
@@ -53,7 +53,7 @@ export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly por
           `)}
         </ul>
         <p>출력 있음은 현재 목록에서 같은 종류의 신호를 찾았다는 뜻입니다. 업무에 맞는 출력과 수신자를 고르세요. 알림이 업무를 자동 승인하거나 집행하지 않습니다.</p>
-      </div>
+      </div>`}
       ${ref && html`
         <div className="pb-recipe-section">
           <h4>${referenceKinds[ref.kind]}</h4>

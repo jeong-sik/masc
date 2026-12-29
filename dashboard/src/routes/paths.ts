@@ -8,6 +8,7 @@
 export const ROUTE = {
   lanes: '/lanes',
   lanesAddons: '/lanes/addons',
+  lanesCourse: '/lanes/course',
   pulse: '/observability/pulse',
   workGoals: '/work/goals',
   workTasks: '/work/tasks',
@@ -99,6 +100,10 @@ export interface PatchbayTriggersRequest {
   readonly installationId: string | null
   readonly keeper?: string | null
   readonly choiceId?: string
+}
+
+export function patchbayCoursePath(lesson?: string): string {
+  return lesson === undefined ? ROUTE.lanesCourse : `${ROUTE.lanesCourse}?lesson=${encodeURIComponent(lesson)}`
 }
 
 export function patchbayTriggerSetupPath(choiceId: string): string {

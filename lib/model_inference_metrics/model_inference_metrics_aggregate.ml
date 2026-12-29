@@ -115,6 +115,27 @@ let fleet_cost_usd (models : model_stats list) : float option =
   |> complete_sum ( +. ) known_cost
 ;;
 
+(* The newest first; of two with one time, the earlier in the list. Most entries
+   are older than the ones already taken, and those cost no allocation. *)
+let newest_entries ~count (entries : raw_entry list) : raw_entry list =
+  let at_least_as_new (entry : raw_entry) (kept : raw_entry) =
+    Float.compare kept.ts_unix entry.ts_unix >= 0 in
+  let rec add entry room newest =
+    match newest with
+    | _ when room = 0 -> []
+    | kept :: rest when at_least_as_new entry kept -> kept :: add entry (room - 1) rest
+    | older -> entry :: List.take (room - 1) older
+  in
+  List.fold_left
+    (fun newest entry ->
+       if List.compare_length_with newest count = 0
+          && List.for_all (at_least_as_new entry) newest
+       then newest
+       else add entry count newest)
+    []
+    entries
+;;
+
 let aggregate_counted (counted : counted list) : model_stats list =
   let tbl = group_counted counted in
   StringMap.fold
@@ -241,31 +262,23 @@ let aggregate_counted (counted : counted list) : model_stats list =
          ; avg_tool_calls_per_turn =
              (if n = 0 then 0.0 else Float.of_int total_tool_calls /. Float.of_int n)
          ; top_tools =
-             (let tool_map : int StringMap.t =
-                List.fold_left
-                  (fun m e ->
-                     List.fold_left
-                       (fun m t ->
-                          let prev =
-                            match StringMap.find_opt t m with
-                            | Some c -> c
-                            | None -> 0
-                          in
-                          StringMap.add t (prev + 1) m)
-                       m
-                       e.tools_used)
-                  StringMap.empty
-                  entries
-              in
-              StringMap.fold (fun tool count acc -> (tool, count) :: acc) tool_map []
+             (let uses : (string, int ref) Hashtbl.t = Hashtbl.create 64 in
+              List.iter
+                (fun e ->
+                   List.iter
+                     (fun tool ->
+                        match Hashtbl.find_opt uses tool with
+                        | Some count -> incr count
+                        | None -> Hashtbl.add uses tool (ref 1))
+                     e.tools_used)
+                entries;
+              Hashtbl.fold (fun tool count acc -> (tool, !count) :: acc) uses []
               |> List.sort (fun (tool_a, a) (tool_b, b) ->
                    let cmp = Int.compare b a in
                    if cmp <> 0 then cmp else String.compare tool_a tool_b)
               |> List.take 10)
          ; recent_entries =
-             success_entries
-             |> List.sort (fun a b -> Float.compare b.ts_unix a.ts_unix)
-             |> List.take 5
+             newest_entries ~count:5 success_entries
              |> List.map (fun e ->
                { re_ts_unix = e.ts_unix
                ; re_outcome = Keeper_decision_outcome.to_string e.outcome

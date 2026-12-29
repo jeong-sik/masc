@@ -622,6 +622,22 @@ let test_recent_entries () =
     check (option int) "recent cache creation" (Some 8)
       first_re.re_cache_creation_tokens)
 
+let test_recent_entries_ignore_file_order () =
+  let base = test_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
+    let path = make_keeper_dir base "recent-order" in
+    let ts = now_unix () in
+    write_decisions path (
+      List.map (fun age ->
+        success_entry ~model:"m1" ~ts:(ts -. Float.of_int (age * 10))
+          ~input_tokens:(100 + age) ~output_tokens:50 ())
+        [ 3; 0; 6; 1; 7; 4; 2; 5 ]);
+    let agg = compute ~base_path:base ~window_minutes:60 in
+    let s = List.hd agg.models in
+    check (list (option int)) "the five newest, newest first"
+      (List.init 5 (fun age -> Some (100 + age)))
+      (List.map (fun (entry : recent_entry) -> entry.re_input_tokens) s.recent_entries))
+
 let test_window_filter () =
   let base = test_dir () in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
@@ -2538,6 +2554,7 @@ let () =
     "enrichment", [
       test_case "top tools per model" `Quick test_top_tools_per_model;
       test_case "recent entries capped" `Quick test_recent_entries;
+      test_case "recent entries in any file order" `Quick test_recent_entries_ignore_file_order;
       test_case "prompt tps and peak memory aggregates" `Quick test_prompt_tps_and_peak_memory_aggregates;
       test_case "missing usage serializes unknowns" `Quick test_missing_usage_serializes_unknowns;
       test_case "coverage diagnostics survive aggregation" `Quick test_coverage_diagnostics_survive_aggregation;

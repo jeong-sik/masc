@@ -10,6 +10,17 @@ val retained_result :
     consumed verdict. Require a complete, stable ledger before returning
     absence. This read never submits work to the shared executor. *)
 
+val finished_result :
+  store:Dated_jsonl.t ->
+  keeper_name:string ->
+  encode:(Keeper_event_queue_state.transition_receipt ->
+          Keeper_event_queue.stimulus -> Yojson.Safe.t) ->
+  post_id:string -> stimulus_kind:Keeper_reaction_ledger_wire.stimulus_kind ->
+  (bool, string) result
+(** Whether this Keeper finished or cancelled the event on any retained day. A
+    handover to another Keeper finishes nothing. A row that could not be read
+    is an error unless another row already proves the finish. *)
+
 val retained_board_result :
   store:Dated_jsonl.t ->
   keeper_name:string ->

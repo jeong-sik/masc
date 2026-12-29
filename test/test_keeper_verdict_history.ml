@@ -308,6 +308,48 @@ let lost_projection ~attach () =
     Alcotest.(check bool) "only the real recipient can run" true
       (load keeper_name = lost && one "other" = live))
 
+let finished_events () =
+  let module S = Keeper_event_queue_state in
+  with_root (fun base_path ->
+    let pending owner = S.pending_selections (ok (P.load_state_result ~base_path ~keeper_name:owner)) in
+    let one owner = match pending owner with
+      | [row] -> row | _ -> Alcotest.fail "expected one admission" in
+    let arrive wake =
+      ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name wake)) in
+    let finish () =
+      match ok (P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+                  ~selection:(one keeper_name) ~applied_at:3. ()) with
+      | Turn_terminal_committed (Transition_applied receipt) ->
+        ok (Ledger.project_event_queue_transition_outbox_result ~base_path ~keeper_name
+              ~expected_transition_id:receipt.transition_id)
+      | _ -> Alcotest.fail "the event must finish" in
+    let finished wake =
+      (Ledger.transfer_history ~base_path ~keeper_name).source_finished wake in
+    let first = scheduled "first" and second = scheduled "second" in
+    arrive first;
+    Alcotest.(check bool) "a waiting event is not finished" false (ok (finished first));
+    finish ();
+    Alcotest.(check bool) "a finished event is" true (ok (finished first));
+    arrive second;
+    Alcotest.(check bool) "another event does not count for it" false (ok (finished second));
+    finish ();
+    Alcotest.(check bool) "a finish written after the last question counts" true
+      (ok (finished second));
+    let handed_over = scheduled "handed-over" in
+    arrive handed_over;
+    let _, _, move = moves ~base_path ~order:`Immediate one in
+    ignore (move keeper_name "other" "out");
+    Alcotest.(check bool) "a handover finishes nothing" false (ok (finished handed_over));
+    let store = Dated_jsonl.open_store (Ledger.location ~base_path ~keeper_name) in
+    let last = ref None in
+    Dated_jsonl.iter_all_entries_with_path_result store (fun ~path _ -> last := Some path)
+      |> Result.map_error Dated_jsonl.read_error_to_string |> ok;
+    Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 (Option.get !last)
+      (fun channel -> output_string channel "not a row\n");
+    Alcotest.(check bool) "an unreadable row leaves an unknown event open to doubt" true
+      (Result.is_error (finished (scheduled "never-seen")));
+    Alcotest.(check bool) "and takes nothing from a proven finish" true (ok (finished first)))
+
 let stale_receiver repeated () =
   let module S = Keeper_event_queue_state in
   with_root (fun base_path ->
@@ -878,6 +920,7 @@ let () =
       ; Alcotest.test_case "nonfinite nested arrival" `Quick nonfinite_source
       ; Alcotest.test_case "invalid Board clock does not poison Task evidence" `Quick nonfinite_board_clock
       ; Alcotest.test_case "repaired retained transfer and later completion" `Quick repaired_transfer_history
+      ; Alcotest.test_case "events finished on any retained day" `Quick finished_events
       ; Alcotest.test_case "approval returns twice, oldest first" `Quick
           (two_returns `Approval `Forward)
       ; Alcotest.test_case "approval returns twice, newest first" `Quick

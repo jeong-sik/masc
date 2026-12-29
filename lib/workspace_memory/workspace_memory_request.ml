@@ -2,14 +2,6 @@ module Ledger = Workspace_memory_ledger
 module Index = Keeper_memory_search_index
 module Plan = Workspace_memory_search_plan
 
-type error =
-  | Render_failed of string
-  | Index_unavailable of string
-  | Invalid_batch of string
-  | Measure_failed of string
-  | Exceeds_frame of { fact : Ledger.fact_ref; bytes : int; frame : int }
-  | Invalid_size of int
-
 type size = Fill_frame | Up_to of int
 type search = Selected_only | Planned of Plan.t
 
@@ -37,16 +29,24 @@ type batch =
   ; index_stats : Index.batch_stats
   }
 
+type error =
+  | Render_failed of string
+  | Index_unavailable of string
+  | Invalid_batch of string
+  | Measure_failed of string
+  | Exceeds_frame of { minimum : batch; bytes : int; frame : int }
+  | Invalid_size of int
+
 let error_to_string = function
   | Render_failed detail -> "workspace curator prompt render: " ^ detail
   | Index_unavailable detail -> "workspace curator neighbor index: " ^ detail
   | Invalid_batch detail -> "workspace curator inconsistent request: " ^ detail
   | Measure_failed detail -> "workspace curator request size: " ^ detail
-  | Exceeds_frame { fact; bytes; frame } ->
+  | Exceeds_frame { bytes; frame; _ } ->
     Printf.sprintf
-      "workspace curator: the oldest pending fact %s alone needs %d request bytes \
+      "workspace curator: the oldest pending fact alone needs %d request bytes \
        in a %d-byte input frame"
-      (Yojson.Safe.to_string (Ledger.fact_ref_to_json fact)) bytes frame
+      bytes frame
   | Invalid_size count -> Printf.sprintf "workspace curator batch size must be at least one fact, got %d" count
 
 open Result.Syntax
@@ -280,7 +280,7 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
   match size, pending with
   | Up_to count, _ when count < 1 -> Error (Invalid_size count)
   | (Fill_frame | Up_to _), [] -> Ok None
-  | (Fill_frame | Up_to _), (oldest : Ledger.pending_fact) :: _ ->
+  | (Fill_frame | Up_to _), _ :: _ ->
     let inventory = match search with Selected_only -> [] | Planned _ -> current in
     let sources : Ledger.pending_fact array = Array.of_list inventory in
     let total = List.length pending in
@@ -315,11 +315,12 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
           let* ranked, candidate, bytes = attempt ranked next in
           if bytes <= frame then grow ranked (next, candidate)
           else search_between ranked (fits, batch) next in
-      let exceeds bytes = Error (Exceeds_frame { fact = oldest.fact; bytes; frame }) in
-      let shrink_single_row_neighbors (row : row) ~full_bytes =
-        match row.neighbors with
-        | [] -> exceeds full_bytes
-        | neighbors ->
+      let exceeds minimum bytes = Error (Exceeds_frame { minimum; bytes; frame }) in
+      let single_or_exceeds (batch : batch) bytes =
+        match batch.rows with
+        | [] | _ :: _ :: _ -> Error (Invalid_batch "expected one subject at the frame boundary")
+        | [ { neighbors = []; _ } ] -> exceeds batch bytes
+        | [ ({ neighbors; _ } as row) ] ->
           let attempt_neighbors count =
             let trimmed =
               { row with neighbors = List.take count neighbors
@@ -329,7 +330,7 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
             Ok (batch, bytes)
           in
           let* batch0, bytes0 = attempt_neighbors 0 in
-          if bytes0 > frame then exceeds bytes0
+          if bytes0 > frame then exceeds batch0 bytes0
           else
             let rec search_neighbors (fits, batch) over =
               if over - fits <= 1 then Ok (Some batch)
@@ -340,11 +341,6 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
                 else search_neighbors (fits, batch) middle
             in
             search_neighbors (0, batch0) (List.length neighbors)
-      in
-      let single_or_exceeds (batch : batch) bytes =
-        match batch.rows with
-        | [ row ] -> shrink_single_row_neighbors row ~full_bytes:bytes
-        | [] | _ :: _ :: _ -> exceeds bytes
       in
       let unranked_prefix = Fact_map.empty in
       match size with
@@ -365,17 +361,32 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
     let result, stats =
       Index.with_excluding_owners ~subject_position ~texts:(List.map query inventory) fill in
     (* Every ranking this preparation ran, kept or not, is the batch's work. *)
-    Result.map (Option.map (fun batch -> { batch with index_stats = stats })) result
+    let counted batch = { batch with index_stats = stats } in
+    match result with
+    | Ok batch -> Ok (Option.map counted batch)
+    | Error (Exceeds_frame info) ->
+      Error (Exceeds_frame { info with minimum = counted info.minimum })
+    | Error (Render_failed _ | Index_unavailable _ | Invalid_batch _ | Measure_failed _ | Invalid_size _) as error ->
+      error
 
 type step = Plan_search of string | Classify
 
-let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pending ~size ~frame =
+let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pending ~size ~window_tokens =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
-  let prepare = prepare ~ledger ~current ~previous_claims ~render ~size ~frame in
+  (* A token window guides packing. Exceeding that number of bytes cannot
+     establish a token refusal. Give Exact the irreducible request, with all
+     omissions already counted. A caller with a byte limit uses [prepare]. *)
+  let frame = Option.value ~default:max_int window_tokens in
+  let pack ~search ~pending ~measure =
+    match prepare ~ledger ~current ~previous_claims ~render ~size ~frame ~search ~pending ~measure with
+    | Error (Exceeds_frame { minimum; _ }) -> Ok (Some minimum)
+    | (Ok _ | Error (Render_failed _ | Index_unavailable _ | Invalid_batch _ | Measure_failed _ | Invalid_size _)) as result ->
+      result
+  in
   let known (fact : Ledger.pending_fact) = Fact_map.mem fact.fact plans in
   let bytes batch = String.length batch.rendered_prompt in
   let classify plan pending =
-    let+ batch = prepare ~search:(Planned plan) ~pending ~measure:(fun b -> Ok (bytes b)) in
+    let+ batch = pack ~search:(Planned plan) ~pending ~measure:(fun b -> Ok (bytes b)) in
     Option.map (fun b -> b, Classify) batch
   in
   match List.take_while known pending with
@@ -389,7 +400,7 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
       else List.take_while (fun f -> not (known f)) pending
     in
     let* batch =
-      prepare ~search:Selected_only ~pending ~measure:(fun b -> Ok (bytes b))
+      pack ~search:Selected_only ~pending ~measure:(fun b -> Ok (bytes b))
     in
     match batch with
     | None -> Ok None
@@ -399,7 +410,8 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
       let originals () = classify (Plan.originals batch.selected) batch.selected in
       match search_prompt batch with
       | Error _ -> originals ()
-      | Ok prompt when String.length prompt <= frame -> Ok (Some (batch, Plan_search prompt))
+      | Ok prompt when String.length prompt <= frame || List.compare_length_with batch.selected 1 = 0 ->
+        Ok (Some (batch, Plan_search prompt))
       | Ok _ ->
         (* An operator may have supplied a longer search template. Only in
            this case does the subject list need a second frame measurement. *)
@@ -407,9 +419,9 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
           let+ text = search_prompt b in
           max (bytes b) (String.length text)
         in
-        match prepare ~search:Selected_only ~pending:batch.selected ~measure with
-        | Error (Exceeds_frame _ | Measure_failed _) -> originals ()
-        | Error (Render_failed _ | Index_unavailable _ | Invalid_batch _ | Invalid_size _) as error ->
+        match pack ~search:Selected_only ~pending:batch.selected ~measure with
+        | Error (Measure_failed _) -> originals ()
+        | Error (Render_failed _ | Index_unavailable _ | Invalid_batch _ | Exceeds_frame _ | Invalid_size _) as error ->
           error
         | Ok None -> Ok None
         | Ok (Some subset) ->

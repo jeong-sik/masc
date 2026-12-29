@@ -307,7 +307,7 @@ interface Answers {
   readonly capture7?: () => Response | Promise<Response>
   readonly capture6?: () => Response
   readonly diff?: () => Response
-  readonly providerInput?: (url: string) => Response
+  readonly providerInput?: (url: string) => Response | Promise<Response>
   readonly partZero?: (url: string) => Response
   readonly turnRecords?: (url: string) => Response | Promise<Response>
 }

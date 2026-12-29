@@ -147,6 +147,27 @@ let test_preview_separate_from_deployment exe () = with_workspace (fun root ->
   let (_ : string) = refuses "a symlink is not an independent copy" (preview ()) in
   check string "the symlink target is intact" proposed (read live))
 
+let test_preview_paths exe () = with_workspace (fun root ->
+  let workspace = Filename.concat (absolute root) "workspace" in
+  let candidate = "next.toml" in
+  let preview base path =
+    run_exe ~cwd:root exe root ["preview-runtime-config"; "--base-path"; base; path]
+  in
+  let proposed = seed () in
+  write_runtime_config workspace "[typesafeai]\n";
+  write (Filename.concat workspace candidate) "[unterminated\n";
+  write (Filename.concat root candidate) proposed;
+  let (_ : string) =
+    passes "a relative proposal is read from the caller's directory" (preview workspace candidate)
+  in
+  let (_ : string) =
+    refuses "the parent directory is not the existing workspace" (preview (absolute root) candidate)
+  in
+  check bool "the parent was not bootstrapped" false (Sys.file_exists (Filename.concat root ".masc"));
+  let (_ : string) = refuses "missing proposal" (preview workspace "absent.toml") in
+  let (_ : string) = refuses "directory as proposal" (preview workspace ".") in
+  check string "the proposal is unchanged" proposed (read (Filename.concat root candidate)))
+
 let test_invalid_source_refused exe () = with_workspace (fun root ->
   write_runtime_config root (invalid_source_seed ());
   let output = refuses "an escaping Skill source is refused" (run_helper exe root []) in
@@ -542,6 +563,8 @@ let () =
      [test_case "the shipped seed passes" `Quick (test_seed_passes exe);
       test_case "preview a replacement without changing the file checked by deployment" `Quick
         (test_preview_separate_from_deployment exe);
+      test_case "preview resolves the proposal separately from an existing workspace" `Quick
+        (test_preview_paths exe);
       test_case "a named default order must exist even in a new workspace" `Quick
         (test_named_order_must_exist exe);
       test_case "an escaping Skill source is refused" `Quick

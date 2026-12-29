@@ -895,6 +895,33 @@ replaced only once the new server is committed, so a failed install leaves the
 old one in place. Configuration you explicitly reset is not part of this prefix
 transaction.
 
+**Check a proposed runtime configuration before stopping the server.**
+An SSH Keeper can read the entire file again to resolve an endpoint.
+If the new format is incompatible with the running version, edit a private
+copy of the complete file. Use the incoming build's
+`masc-deployment-preflight-helper` if it offers `preview-runtime-config`.
+Run it in the environment of the replacement server. Here `HELPER` is
+that executable, `BASE` is the existing workspace root and `CANDIDATE`
+is the regular file you edited. Relative file names start in your current
+directory.
+
+```sh
+"$HELPER" preview-runtime-config --base-path "$BASE" "$CANDIDATE"
+```
+
+The preview checks the copy with the workspace's account access and
+retired settings checks. It leaves both files and the server alone.
+A configuration awaiting its first model can pass and open setup without
+running Keepers. Check that message before proceeding.
+
+For an incompatible change, let active work finish and prevent the
+supervisor from restarting the old version. Stop it and confirm that
+it released the workspace. Carry over any intervening edits and check
+the copy again if it changed. Keep the old file private for rollback.
+Replace the file while stopped and run the normal deployment checks on
+the actual workspace. Restore the matching configuration before starting
+an older version.
+
 Some releases change a state file's contract instead of converting the old
 file. The `Fresh state required` entries in `CHANGELOG.md` list those files.
 Delete or rewrite them before the new server starts. Otherwise the boot log
@@ -920,12 +947,7 @@ run `validate-stores` again before starting the new server.
 refuses that header. Starting it directly with this file opens model setup
 without starting any Keepers.
 
-If the running version only knows `[typesafeai]`, prepare a private copy
-of the complete file first. An SSH Keeper reads the whole configuration
-again to resolve an endpoint. Replacing a table while that server is still
-running can fail a new request before the Keeper starts its turn.
-
-In the copy, rename the table to `[system_one]`. Keep the opt-ins and `excluded_keepers`.
+Rename the table to `[system_one]`. Keep the opt-ins and `excluded_keepers`.
 Remove `absorb_gate` if present. Choose who will receive the first judgment
 before starting the replacement.
 
@@ -939,32 +961,10 @@ before starting the replacement.
 The build supplies no decision server. If you already have `[system_one]`
 and omit both `order` and `destinations`, only explicit job routes can send.
 
-To check the copy before the maintenance window, use the incoming build's
-`masc-deployment-preflight-helper` if it offers `preview-runtime-config`.
-Use the same environment and workspace as the new server. Keep both
-files private. Here `HELPER` names that executable, `BASE` the workspace
-root, and `CANDIDATE` the regular file you edited.
-
-```sh
-"$HELPER" preview-runtime-config --base-path "$BASE" "$CANDIDATE"
-```
-
-The preview uses the proposed file and the workspace's account access and
-retired settings checks. It leaves the running server and its file alone.
-A configuration awaiting its first model can pass and open setup without
-running Keepers. Check that message before proceeding.
-
-For a format change that the live server cannot read, finish active work
-and prevent the supervisor from relaunching the old version. Stop the
-server with its supervisor or `masc stop --base-path "$BASE"` and confirm
-it has released the workspace. Compare the live file with the original
-you copied, carry over intervening edits and check the copy again if it
-changed. Keep a backup with the matching old executable. Replace the file
-while stopped, then run the normal deployment checks against the actual
-workspace and `masc doctor --base-path "$BASE"` with the new build. Start
-it with the usual supervisor and check Keeper readiness. If you need to
-roll back, restore the matching configuration before starting the old
-version and follow the storage compatibility notes for that release.
+Run `masc doctor --base-path <base-path>` with the new build before starting
+it. Its `masc restart` leaves the current server running if the replacement
+would reject the model configuration. Workspaces awaiting their first
+model can still restart into setup.
 
 To go from `v0.88.0` to `v0.89.0`, follow
 [the ordered upgrade guide (Korean)](guides/upgrade-0.88-to-0.89.ko.md). Some of

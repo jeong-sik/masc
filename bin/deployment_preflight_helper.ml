@@ -1299,6 +1299,15 @@ let validate_runtime_config_cmd =
    above always resolves the actual workspace file and takes no override. *)
 let preview_runtime_config base_path path =
   Adopted_workspace.adopt base_path;
+  let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
+  let* () =
+    match resolution.config_root.source with
+    | Config_dir_resolver.Local_masc -> Ok ()
+    | Config_dir_resolver.Missing ->
+      errorf
+        "preview requires an existing workspace configuration at %s; check --base-path"
+        resolution.config_root.path
+  in
   match Unix.lstat path with
   | { Unix.st_kind = Unix.S_REG; _ } ->
     judge_runtime_config ~base_path (Candidate path)
@@ -1309,7 +1318,7 @@ let preview_runtime_config base_path path =
 ;;
 
 let preview_runtime_config_cmd =
-  let root = workspace_arg "Workspace whose account access and settings the preview uses." in
+  let root = workspace_arg "Existing workspace whose account access and settings the preview uses." in
   let candidate =
     let doc = "A private, regular file containing the complete proposed runtime.toml." in
     Arg.(required & pos 0 (some file) None & info [] ~docv:"CANDIDATE" ~doc)

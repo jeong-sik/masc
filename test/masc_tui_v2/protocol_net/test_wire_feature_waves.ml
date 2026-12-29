@@ -918,6 +918,17 @@ let test_feature_wave1_wire_decoders () =
                       "body": { "sha256": "prevsha", "bytes": 30, "mime": "text/html", "preview": "<h1>Rev 2</h1>" },
                       "taskId": null,
                       "goalId": null
+                    },
+                    {
+                      "revision": 3,
+                      "title": "Weekly HTML Brief",
+                      "summary": "Rev 3",
+                      "format": "HTML_WITH_SCRIPTS",
+                      "author": "alpha-leader",
+                      "createdAt": "2026-11-21T09:40:00Z",
+                      "body": { "sha256": "abc123def456", "bytes": 42, "mime": "text/html", "preview": "<h1>Rev 3</h1>" },
+                      "taskId": null,
+                      "goalId": null
                     }
                   ],
                   "shared": true,
@@ -929,7 +940,9 @@ let test_feature_wave1_wire_decoders () =
   in
   Alcotest.(check string) "detail content"
     "<!doctype html><h1>Weekly Full HTML</h1>" detail.content;
-  Alcotest.(check int) "detail revisions" 1 (List.length detail.revisions);
+  Alcotest.(check bool) "a page with scripts reads as HTML" true
+    (List.map (fun (r : Wire_artifacts.artifact_revision_summary) -> r.revision, r.format) detail.revisions
+     = [ 2, `Html; 3, `Html ]);
   Alcotest.(check string) "detail revision body sha" "prevsha"
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"

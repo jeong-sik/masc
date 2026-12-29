@@ -173,7 +173,8 @@ let decode_gql_artifact_revision
   in
   let format =
     match row.rev_format with
-    | Published_artifact_graphql_t.Format_html -> `Html
+    (* A terminal runs no scripts: it reads both alike. *)
+    | Published_artifact_graphql_t.(Format_html | Format_html_with_scripts) -> `Html
     | Published_artifact_graphql_t.Format_markdown -> `Markdown
   in
   Ok

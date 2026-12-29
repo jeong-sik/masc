@@ -862,6 +862,43 @@ describe('Keeper connections', () => {
     expect(alert?.textContent).toContain('Permission denied')
   })
 
+  const account = { authenticated: true, login: 'reader' }
+  const identity = { ok: true, keeper: 'alpha', hostname: 'git.example', stored: account, effective: account }
+
+  it.each([
+    ['verified', identity, true],
+    ['another Keeper', { ...identity, keeper: 'beta' }, false],
+    ['another host', { ...identity, hostname: 'github.com' }, false],
+    ['revoked', { ...identity, stored: { authenticated: false } }, false],
+    ['projected token refused', { ...identity, effective: { authenticated: false } }, false],
+    ['different account', { ...identity, effective: { ...account, login: 'elsewhere' } }, false],
+    ['missing account', { ...identity, effective: { authenticated: true } }, false],
+    ['offline', null, false],
+  ] as const)('attaches an existing gh login only after checking the selected identity (%s)', async (_why, receipt, accepted) => {
+    const writes: unknown[] = []
+    const checks: string[] = []
+    const view = setup((url, init) => {
+      if (init?.method === 'POST') {
+        writes.push([url, init.body ? JSON.parse(String(init.body)) : null])
+        return json({ keeper: 'alpha', provider: 'enterprise', attached: true })
+      }
+      if (url.includes('/github-identity')) {
+        checks.push(url)
+        return receipt ? json(receipt) : json({ error: 'unreachable' }, 400)
+      }
+      return json({ providers: [{
+        provider: 'enterprise', provider_label: 'Company', login_kept_here: false,
+        gh_hostname: 'git.example', attached: false,
+      }] })
+    })
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    fireEvent.click(await view.findByRole('button', { name: 'Company 기존 로그인으로 연결' }))
+    await waitFor(() => expect(view.getByTestId('keeper-config-oauth-flow').textContent)
+      .toContain(accepted ? 'completed' : 'failed'))
+    expect(checks).toEqual(['/api/v1/keepers/alpha/github-identity?hostname=git.example'])
+    expect(writes).toEqual(accepted ? [['/api/v1/keepers/alpha/oauth-login', { provider: 'enterprise' }]] : [])
+  })
+
   // An operator may declare another way for GitHub to sign in, so its name does not say which one it uses.
   it.each([
     ['GitHub with an app of the operator', { provider: 'github', provider_label: 'GitHub', login_kept_here: true },
@@ -881,7 +918,7 @@ describe('Keeper connections', () => {
       posts.push(url.replace('/api/v1/keepers/alpha', ''))
       if (url.includes('/github-login')) {
         return new Response(
-          'event: complete\ndata: {"observation":{"ok":true,"keeper":"alpha","stored":{"authenticated":true}}}\n\n',
+          'event: complete\ndata: {"observation":{"ok":true,"keeper":"alpha","hostname":"git.example","stored":{"authenticated":true,"login":"a"},"effective":{"authenticated":true,"login":"a"}}}\n\n',
           { headers: { 'Content-Type': 'text/event-stream' } },
         )
       }
@@ -892,7 +929,8 @@ describe('Keeper connections', () => {
     fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     const appForm = view.queryByRole('button', { name: `${service.provider_label} 앱 설정` })
     expect(appForm !== null).toBe(service.login_kept_here)
-    fireEvent.click(view.getByRole('button', { name: `${service.provider_label} 연결` }))
+    const action = 'gh_hostname' in service ? '새 기기 로그인' : '연결'
+    fireEvent.click(view.getByRole('button', { name: `${service.provider_label} ${action}` }))
     await waitFor(() => expect(view.getByTestId('keeper-config-oauth-flow').textContent)
       .toContain(service.login_kept_here ? 'awaiting_user' : 'completed'))
     expect(posts).toEqual(calls)

@@ -7,9 +7,8 @@
  *    the server announces a change to the Keeper's attempts, when the
  *    observer reconnects, and once the consent window the server gave has
  *    passed: the server does not announce an expiry.
- * 2. GitHub CLI SSE device-flow stream (`POST /api/v1/keepers/:k/github-login`)
- *    with automatic ANSI stripping, URL extraction + auto-open, and copyable
- *    one-time device code (`XXXX-XXXX`).
+ * 2. Verify the GitHub CLI login already held by this Keeper, or stream a
+ *    new device login only when explicitly requested.
  * 3. Custom OAuth App registration (`POST /api/v1/keepers/oauth/client`) and
  *    explicit disconnect (`POST /api/v1/keepers/oauth/disconnect`).
  * 4. The on/off switch and the tool list refresh of one attached service.
@@ -28,7 +27,7 @@ import {
 import { signal } from '@preact/signals-react'
 import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame } from './observer'
 import { resourceCache } from './resource-cache'
-import { apiGet, apiMutate, ssePostHeaders, type ApiError } from './transport'
+import { apiGet, apiMutate, apiReadOnce, ssePostHeaders, type ApiError } from './transport'
 import { parseHttpsUrl, stripAnsi } from './setup-login-stream'
 import { decodeSharedLoginChange, sharingProblem, type SharedLoginChange } from './shared-login-change'
 import type { Result } from '../lib/result'
@@ -91,7 +90,7 @@ export interface ActiveKeeperOAuthFlow {
   readonly keeper: string
   readonly provider: string
   readonly providerLabel: string
-  readonly mode: 'oauth_popup' | 'github_device'
+  readonly mode: 'oauth_popup' | 'github_device' | 'github_existing'
   readonly phase: 'starting' | 'awaiting_user' | 'completing' | 'completed' | 'failed'
   readonly authorizeUrl: string | null
   readonly deviceCode: string | null
@@ -560,12 +559,20 @@ export function startKeeperOAuthPopupFlow(params: {
   return { cancel: cleanup }
 }
 
-/**
- * Streams `POST /api/v1/keepers/:k/github-login` SSE device flow, consuming
- * server-emitted `auth_url` / `device_code` events and opening the verification tab once.
- * It then attaches the service that uses this `gh` login.
- */
-export function startKeeperGithubDeviceFlow(params: {
+function verifiedGithubAccount(receipt: unknown, keeper: string, hostname: string): boolean {
+  if (!isRecord(receipt) || receipt.ok !== true || receipt.keeper !== keeper || receipt.hostname !== hostname) return false
+  const { stored, effective } = receipt
+  return isRecord(stored) && stored.authenticated === true
+    && isRecord(effective) && effective.authenticated === true
+    && typeof stored.login === 'string' && stored.login.trim().length > 0
+    && typeof effective.login === 'string' && stored.login.toLowerCase() === effective.login.toLowerCase()
+}
+
+/** A failed status read never issues a new device login. Only an explicit
+ * choice to replace a login opens the verification tab. Both paths require
+ * a verified identity before asking the server to discover tools. */
+export function startKeeperGithubFlow(params: {
+  readonly source: 'existing' | 'device'
   readonly keeper: string
   /** The service to attach once `gh` is signed in. */
   readonly provider: string
@@ -586,13 +593,13 @@ export function startKeeperGithubDeviceFlow(params: {
     keeper: params.keeper,
     provider: params.provider,
     providerLabel: params.providerLabel ?? 'GitHub',
-    mode: 'github_device',
+    mode: params.source === 'existing' ? 'github_existing' : 'github_device',
     phase: 'starting',
     authorizeUrl: null,
     deviceCode: null,
     attemptId: null,
     popupBlocked: false,
-    message: 'GitHub CLI 디바이스 로그인 스트림을 시작하는 중…',
+    message: params.source === 'existing' ? '저장된 GitHub 계정을 확인하는 중…' : 'GitHub 기기 로그인을 시작하는 중…',
     logTail: '',
     registerInstead: null,
   }
@@ -612,12 +619,57 @@ export function startKeeperGithubDeviceFlow(params: {
 
   emit({})
 
-  void (async () => {
-    const headers = ssePostHeaders(false)
+  const attach = async () => {
+    if (disposed || !isEpochCurrent(startEpoch)) return
+    // The gh login attaches nothing by itself. Asked for the login now, the server
+    // attaches the service with it (Server_keeper_oauth.start).
+    emit({
+      phase: 'completing',
+      message: 'GitHub CLI 인증 완료 — GitHub MCP 도구를 연결하는 중…',
+    })
+    const attachRes = await apiMutate<Record<string, unknown>>(
+      'POST',
+      `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
+      { provider: params.provider },
+    )
+    // An attachment the server made stands whether or not this flow is still watched.
+    if (attachRes.ok && attachRes.value.attached === true) keeperIdentityChanged()
+    if (disposed || !isEpochCurrent(startEpoch)) return
+    if (!attachRes.ok || attachRes.value.attached !== true || attachRes.value.keeper !== params.keeper
+        || attachRes.value.provider !== params.provider) {
+      const detail = attachRes.ok ? '이 Keeper에 대한 연결 확인을 받지 못했습니다.' : attachRes.error.message
+      emit({ phase: 'failed', message: `GitHub CLI 인증은 완료되었으나 MCP 도구 연결 실패: ${detail}` })
+      params.onSettled(false)
+      return
+    }
+    const attachMsg = typeof attachRes.value.message === 'string' && attachRes.value.message.trim()
+      ? attachRes.value.message.trim()
+      : 'GitHub CLI 인증 및 MCP 도구 연결 완료 — 도구 목록을 자동 갱신합니다.'
+    emit({ phase: 'completed', message: attachMsg })
+    params.onSettled(true)
+  }
 
+  void (async () => {
     let streamError: string | null = null
     let sawComplete = false
     try {
+      if (params.source === 'existing') {
+        const check = await apiReadOnce<unknown>({
+          method: 'GET', cache: 'no-store',
+          path: `/api/v1/keepers/${encodeURIComponent(params.keeper)}/github-identity?hostname=${encodeURIComponent(params.hostname)}`,
+        }, { signal: controller.signal, fetchImpl })
+        if (disposed || !isEpochCurrent(startEpoch)) return
+        if (!check.ok || !verifiedGithubAccount(check.value, params.keeper, params.hostname)) {
+          emit({ phase: 'failed', message: check.ok
+            ? '저장 계정과 실제 사용 계정의 인증을 확인하지 못했습니다. Keeper의 GitHub 설정을 확인하세요.'
+            : 'GitHub 계정을 조회하지 못했습니다. Keeper의 실행 환경과 연결 상태를 확인하세요.' })
+          params.onSettled(false)
+          return
+        }
+        await attach()
+        return
+      }
+      const headers = ssePostHeaders(false)
       const res = await fetchImpl(
         resolveWorkspaceUrl(
           `/api/v1/keepers/${encodeURIComponent(params.keeper)}/github-login?hostname=${encodeURIComponent(params.hostname)}`,
@@ -653,8 +705,7 @@ export function startKeeperGithubDeviceFlow(params: {
 
         if (evName === 'complete') {
           const receipt = isRecord(parsed) ? parsed.observation : null
-          if (isRecord(receipt) && receipt.ok === true && receipt.keeper === params.keeper
-              && isRecord(receipt.stored) && receipt.stored.authenticated === true) {
+          if (verifiedGithubAccount(receipt, params.keeper, params.hostname)) {
             sawComplete = true
           } else {
             streamError = '완료 응답에서 이 Keeper의 저장된 GitHub 로그인을 확인하지 못했습니다.'
@@ -751,38 +802,13 @@ export function startKeeperGithubDeviceFlow(params: {
       if (!sawComplete) {
         emit({
           phase: 'failed',
-          message: 'GitHub 로그인 스트림이 완료 확인 없이 종료되었습니다. 다시 시도하세요.',
+          message: 'GitHub 로그인 스트림이 완료 확인 없이 종료되었습니다. 먼저 기존 로그인으로 연결해 보세요.',
         })
         params.onSettled(false)
         return
       }
 
-      // The gh login attaches nothing by itself. Asked for the login now, the server
-      // attaches the service with it (Server_keeper_oauth.start).
-      emit({
-        phase: 'completing',
-        message: 'GitHub CLI 인증 완료 — GitHub MCP 도구를 연결하는 중…',
-      })
-      const attachRes = await apiMutate<Record<string, unknown>>(
-        'POST',
-        `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
-        { provider: params.provider },
-      )
-      // An attachment the server made stands whether or not this flow is still watched.
-      if (attachRes.ok && attachRes.value.attached === true) keeperIdentityChanged()
-      if (disposed || !isEpochCurrent(startEpoch)) return
-      if (!attachRes.ok || attachRes.value.attached !== true || attachRes.value.keeper !== params.keeper
-          || attachRes.value.provider !== params.provider) {
-        const detail = attachRes.ok ? '이 Keeper에 대한 연결 확인을 받지 못했습니다.' : attachRes.error.message
-        emit({ phase: 'failed', message: `GitHub CLI 인증은 완료되었으나 MCP 도구 연결 실패: ${detail}` })
-        params.onSettled(false)
-        return
-      }
-      const attachMsg = typeof attachRes.value.message === 'string' && attachRes.value.message.trim()
-        ? attachRes.value.message.trim()
-        : 'GitHub CLI 인증 및 MCP 도구 연결 완료 — 도구 목록을 자동 갱신합니다.'
-      emit({ phase: 'completed', message: attachMsg })
-      params.onSettled(true)
+      await attach()
     } catch (e: unknown) {
       if (disposed || controller.signal.aborted) return
       const msg = e instanceof Error ? e.message : String(e)

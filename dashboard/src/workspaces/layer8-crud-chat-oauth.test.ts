@@ -15,7 +15,7 @@ import {
   resetAuthStateForTests,
   resetObserverStateForTests,
   resourceCache,
-  startKeeperGithubDeviceFlow,
+  startKeeperGithubFlow,
   startKeeperOAuthPopupFlow,
   streamSetupAccountLogin,
   stripAnsi,
@@ -510,24 +510,33 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(eofErrors).toHaveLength(1)
   })
 
+  const githubAccount = { authenticated: true, login: 'reader' }
+  const githubObservation = {
+    ok: true, keeper: 'sangsu', hostname: 'github.com', stored: githubAccount, effective: githubAccount,
+  }
+
   it.each([
     ['output followed by EOF', [], false],
     ['an explicit error', [{ event: 'error', data: { message: 'login refused' } }], false],
     ['a complete frame for a different Keeper', [
-      { event: 'complete', data: { observation: { ok: true, keeper: 'other', stored: { authenticated: true } } } },
+      { event: 'complete', data: { observation: { ...githubObservation, keeper: 'other' } } },
     ], false],
     ['an effective credential without a stored login', [
-      { event: 'complete', data: { observation: { ok: true, keeper: 'sangsu', stored: { authenticated: false }, effective: { authenticated: true } } } },
+      { event: 'complete', data: { observation: { ...githubObservation, stored: { authenticated: false } } } },
+    ], false],
+    ['different effective account', [
+      { event: 'complete', data: { observation: { ...githubObservation, effective: { authenticated: true, login: 'other' } } } },
     ], false],
     ['a confirmed stored login', [
-      { event: 'complete', data: { observation: { ok: true, keeper: 'sangsu', stored: { authenticated: true } } } },
+      { event: 'complete', data: { observation: githubObservation } },
     ], true],
   ] as const)('settles Keeper GitHub login once after %s', async (_label, terminal, succeeded) => {
     const settled = vi.fn()
     const update = vi.fn()
     const attach = vi.fn(async () => jsonResponse({ keeper: 'sangsu', provider: 'github', attached: true }))
     globalThis.fetch = attach
-    startKeeperGithubDeviceFlow({
+    startKeeperGithubFlow({
+      source: 'device',
       keeper: 'sangsu',
       provider: 'github',
       hostname: 'github.com',
@@ -546,18 +555,38 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ attached: true, keeper: 'other', provider: 'github' }))
     const settled = vi.fn()
     const update = vi.fn()
-    startKeeperGithubDeviceFlow({
+    startKeeperGithubFlow({
+      source: 'device',
       keeper: 'sangsu',
       provider: 'github',
       hostname: 'github.com',
       fetchImpl: async () => sseResponse([{
-        event: 'complete', data: { observation: { ok: true, keeper: 'sangsu', stored: { authenticated: true } } },
+        event: 'complete', data: { observation: githubObservation },
       }]),
       onUpdate: update, onSettled: settled,
     })
     await vi.waitFor(() => expect(settled.mock.calls).toEqual([[false]]))
     expect(globalThis.fetch).toHaveBeenCalledOnce()
     expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'failed' }))
+  })
+
+  it('never attaches a late existing GitHub login after a session change', async () => {
+    const settle = vi.fn()
+    const attach = vi.fn(async () => jsonResponse({ attached: true }))
+    globalThis.fetch = attach as typeof fetch
+    let finish!: (response: Response) => void
+    const probe = new Promise<Response>(resolve => { finish = resolve })
+    const read = vi.fn(() => probe)
+    startKeeperGithubFlow({
+      source: 'existing', keeper: 'sangsu', provider: 'github', hostname: 'github.com',
+      fetchImpl: read, onUpdate: vi.fn(), onSettled: settle,
+    })
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    bumpSessionEpoch()
+    finish(jsonResponse(githubObservation))
+    await flushUi()
+    expect(attach).not.toHaveBeenCalled()
+    expect(settle).not.toHaveBeenCalled()
   })
 
   it('closes a still-open GitHub login stream on a session change without settling the new session', async () => {
@@ -570,7 +599,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       },
       cancel: cancelled,
     })
-    startKeeperGithubDeviceFlow({
+    startKeeperGithubFlow({
+      source: 'device',
       keeper: 'sangsu',
       provider: 'github',
       hostname: 'github.com',
@@ -804,7 +834,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
           { event: 'output', data: { stream: 'stdout', text: 'Open https://github.com/login/device and enter code GHAB-5678\n' } },
           { event: 'auth_url', data: { url: 'https://github.com/login/device' } },
           { event: 'device_code', data: { code: 'GHAB-5678', verification_uri: 'https://github.com/login/device' } },
-          { event: 'complete', data: { observation: { ok: true, keeper: 'sangsu', stored: { authenticated: true } } } },
+          { event: 'complete', data: { observation: githubObservation } },
         ])
       }
       if (url === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
@@ -867,8 +897,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(popupMock.close).toHaveBeenCalled()
     expect(container.textContent).toContain('연결됨 · 도구 1개')
 
-    // Click GitHub OAuth Connect -> streams /github-login SSE + waits for event:complete + chains /oauth-login {provider:'github'}!
-    const connectGitHub = await ui.findByRole('button', { name: 'GitHub 연결' })
+    // Only an explicit device login opens GitHub before attaching the tools.
+    const connectGitHub = await ui.findByRole('button', { name: 'GitHub 새 기기 로그인' })
     await act(async () => { fireEvent.click(connectGitHub) })
     await waitFor(() => expect(oauthLoginBodies).toContainEqual({ provider: 'github' }))
     expect(githubStreamCalled).toBe(true)
@@ -1282,7 +1312,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     }) as typeof fetch
     const ghStates: ActiveKeeperOAuthFlow[] = []
     let ghSettled: boolean | null = null
-    startKeeperGithubDeviceFlow({
+    startKeeperGithubFlow({
+      source: 'device',
       keeper: 'sangsu',
       provider: 'github',
       hostname: 'github.com',

@@ -100,7 +100,8 @@ async function run(){
       const watched=document.getElementById("studio-screen");
       const p=window.probe.find(x=>x.at>=epoch&&x.db>-60&&x.rate>=1&&x.rate<=1.061&&Math.abs(x.hz-hz*x.rate)<9);
       const badge=document.getElementById("live-state").textContent;
-      const source=document.getElementById("np-kind").textContent;
+      const credit=document.getElementById("relay-source");
+      const source=credit&&!credit.hidden?credit.textContent:"";
       const controls=["studio-link","studio-watch"].some(id=>!document.getElementById(id).hidden);
       const probe=document.createElement("canvas");
       probe.width=80;probe.height=45;

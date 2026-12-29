@@ -14,20 +14,22 @@ def save():
     (out/"cut.json").write_text(json.dumps(details,indent=2))
 def run(*params):
     return subprocess.check_output(["ffmpeg","-v","error","-nostdin","-xerror","-threads","1","-filter_threads","1",*params])
-def still(color):
-    return run("-f","lavfi","-i","color=c="+color+":s=960x540","-frames:v","1","-threads","1","-c:v","mjpeg","-f","mjpeg","pipe:1")
+def still(color,size):
+    return run("-f","lavfi","-i","color=c="+color+":s="+size,"-frames:v","1","-threads","1","-c:v","mjpeg","-f","mjpeg","pipe:1")
 def signal(f,hz):
     run("-f","lavfi","-i",f"sine=frequency={hz}:sample_rate=48000:duration=20","-c:a","libmp3lame","-b:a","96k",str(f))
     return hashlib.sha256(f.read_bytes()).hexdigest()
-async def trial(home):
+async def trial(home,profile):
     pins=[signal(home/name,hz) for name,hz in (("test_first.mp3",600),("test_second.mp3",1000))]
-    red,blue=still("red"),still("blue")
     file=home/"studio-output.toml"
-    file.write_text("[channels.main]\napproved_sha256="+json.dumps(pins)+"\n")
+    file.write_text('[channels.main]\nprofile="'+profile+'"\napproved_sha256='+json.dumps(pins)+"\n")
     file.chmod(0o600)
     owner=Output(home,home,shutil.which("ffmpeg"))
     grant=owner.permission("main")
     assert isinstance(grant,Permit)
+    fps=grant.channel.picture.fps
+    size=grant.channel.picture.dimensions
+    red,blue=still("red",size),still("blue",size)
     loop=asyncio.get_running_loop()
     epoch=loop.time()
     clock=lambda:loop.time()-epoch
@@ -38,9 +40,11 @@ async def trial(home):
     tx.picture=Frame(a,red,1,time.monotonic())
     class SlowCut(Simulcast):
         async def _sample(self,due,previous,slate):
-            if self.frames==48:
+            if self.frames==3*fps+1:
+                details["cap_after_stall"]=self.input_fps
+            if self.frames==4*fps:
                 details["observed_interval"]=self.report().get("last_interval")
-            if self.frames!=36:
+            if self.frames!=3*fps:
                 return await super()._sample(due,previous,slate)
             tx.invalidate()
             await asyncio.sleep(5)
@@ -58,11 +62,13 @@ async def trial(home):
     try:
         enc.start()
         async with asyncio.timeout(19):
-            while enc.state in (State.STARTING,State.LIVE) and enc.frames<132:await asyncio.sleep(.05)
+            while enc.state in (State.STARTING,State.LIVE) and enc.frames<11*fps:await asyncio.sleep(.05)
         details["status"]={k:v for k,v in enc.report().items() if k!="playlists"}
         print(details,flush=True)
         save()
-        assert enc.state==State.LIVE and enc.frames>=132
+        assert enc.state==State.LIVE and enc.frames>=11*fps
+        assert details["cap_after_stall"]==12 and enc.input_fps==fps
+        assert enc.reductions==int(fps>12)
         for name in ["tv","radio"]:
             body=(await enc.read(name+".m3u8"))[0]
             lines=body.decode().splitlines()
@@ -81,15 +87,22 @@ async def trial(home):
     pcm=array("h",run("-i",str(tv),"-map","0:a","-f","s16le","pipe:1"))
     def cycles(at):
         return sum(x<=0<y for x,y in pairwise(pcm[at*48000:(at+1)*48000]))
-    details.update(decoded_frames=len(rgb),colors=rgb[35:38],first_hz=cycles(1),next_hz=cycles(8),
-                   middle_peak=max(map(abs,pcm[round(3.052*48000):round(3.070*48000)])))
+    start,stop=(3.052,3.070) if fps==12 else (3.038,3.046)
+    cut=fps*3
+    details.update(decoded_frames=len(rgb),colors=rgb[cut-1:cut+2],first_hz=cycles(1),next_hz=cycles(8),
+                   middle_peak=max(map(abs,pcm[round(start*48000):round(stop*48000)])))
     print(details,flush=True)
     save()
     assert details["slate"] and details["mute"] and details["wait_s"]<details["write_budget_s"]
-    assert len(rgb)>=120 and rgb[35][0]>230 and min(rgb[36])>40 and rgb[37][2]>230
+    assert len(rgb)>=10*fps and rgb[cut-1][0]>230 and min(rgb[cut])>40 and rgb[cut+1][2]>230
     assert abs(cycles(1)-600)<=2 and abs(cycles(8)-1000)<=2
     assert details["middle_peak"]<8 and enc.slate_frames==1
     if row:=details["observed_interval"]:
-        assert row=={"seconds":2,"end_frame":48,"fresh":1,"slate":1,"held":22,"silent":1},row
-with tempfile.TemporaryDirectory() as tmp:
-    asyncio.run(trial(Path(tmp)))
+        assert row=={"seconds":2,"end_frame":4*fps,"fresh":1,"slate":1,"held":2*fps-2,"silent":1},row
+for profile in ("studio","hd"):
+    if profile=="hd":
+        out=out/"hd"
+        out.mkdir()
+        details={}
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(trial(Path(tmp),profile))

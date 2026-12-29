@@ -55,21 +55,27 @@ def compare(lines,audio,preset):
         # Match the whole spoken turn, not just a marker. Limit search to
         # two seconds near its playout time. FFT gives the dot products.
         expected=int(line["start"]*48000)
-        start=max(0,expected-96000)
-        part=clip[start:expected+len(master)+96000]
+        # The very first turn includes a silent roll-in. HLS can begin
+        # after its first samples. Search both signs of lag, then compare
+        # only bytes actually received and check every omitted sample.
+        start=expected-96000
+        part=np.pad(clip[max(0,start):expected+len(master)+96000],(max(0,-start),0))
         size=1<<(len(master)+len(part)-1).bit_length()
         dots=np.fft.irfft(np.fft.rfft(part,n=size)*np.conj(np.fft.rfft(master,n=size)),n=size)
         overlap=min(len(master),len(part))
         lag=int(np.argmax(dots[:len(part)-int(overlap*.88)]))
-        heard=part[lag:lag+len(master)]
-        ref=master[:len(heard)]
+        left=max(0,-start-lag)
+        heard=part[lag+left:lag+len(master)]
+        ref=master[left:left+len(heard)]
+        lost=np.r_[master[:left],master[left+len(heard):]]
+        missing_peak=int(np.max(np.abs(lost),initial=0))
         score=float(np.dot(heard,ref)/np.sqrt(np.dot(heard,heard)*np.dot(ref,ref)))
         observations.append(dict(title=line["title"],at=round((start+lag)/48000,4),correlation=round(score,6),
-            fraction=round(len(heard)/len(master),6)))
+            fraction=round(len(heard)/len(master),6),omitted_peak=missing_peak,missing_samples=len(lost)))
     result=dict(matching_pcm=len(recorded),voice_waveforms=observations)
     print(result,flush=True)
     (out/"received.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
-    assert all(row["correlation"]>.92 and row["fraction"]>.96 for row in observations)
+    assert all(row["correlation"]>.92 and row["fraction"]>.96 and row["omitted_peak"]==0 for row in observations)
     report=json.loads((folder/"measurement.json").read_text())
     assert not report["tv"]["intervals_s"]["black"] and not report["tv"]["intervals_s"]["freeze"]
     for i,x in enumerate(observations):

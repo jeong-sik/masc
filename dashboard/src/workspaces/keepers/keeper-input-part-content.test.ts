@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AutomaticMemoryDigest, AutomaticWorldRecall, ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperInputPartContent } from './keeper-input-part-content'
@@ -341,8 +341,14 @@ describe('captured World Memory input evidence', () => {
     expect(promotion?.querySelector('details')).toBeNull()
     const comparison = captured?.querySelector('details')
     expect(comparison?.open).toBe(false)
-    comparison!.open = true
-    expect(await within(captured!).findByText(worldHistoryEvents[0]!.claim!)).toBeTruthy()
+    await act(async () => {
+      const toggled = new Promise<void>(resolve => {
+        comparison!.addEventListener('toggle', () => resolve(), { once: true })
+      })
+      comparison!.open = true
+      await toggled
+    })
+    expect(within(captured!).getByText(worldHistoryEvents[0]!.claim!)).toBeTruthy()
     expect(within(captured!).getByText(worldFact.claim)).toBeTruthy()
     expect(request).toHaveBeenCalledTimes(2)
     const url = new URL(request.mock.calls[1]![0], 'http://localhost')

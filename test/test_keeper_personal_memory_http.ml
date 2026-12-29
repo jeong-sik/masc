@@ -2146,21 +2146,21 @@ let test_world_fact_reply_evidence () =
     ; 15, "another tool"; 16, "unbound result"; 17, "duplicate fact"; 18, "no recorded sequence"
     ; 19, "malformed identity"; 20, "inactive record" ];
   let captured = expect "a verified mixed page" admin (searched 13) 200 |> json_body in
-  let open Yojson.Safe.Util in
+  let module Json = Yojson.Safe.Util in
   check bool "only the returned World fact and its original version are available" true
     (Yojson.Safe.equal captured
        (`Assoc [ "schema", `String "masc.reply-world-search.v1"
                ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 13)
                ; "index", `Int 2; "query", `String "service"; "all_terms_count", `Int 2
                ; "facts", `List [modify "position" (`Int (Option.get (List.find_index is_fact rows)))
-                                   (member "fact" (exact 13))] ]));
+                                   (Json.member "fact" (exact 13))] ]));
   let page_history id = searched 13 ^ "&view=history&fact_id=" ^ id in
   ignore (expect "an unrelated ID cannot open history" admin (page_history mismatched_id) 404 : string);
   let sequence = expect "search proves its exact history after retirement" admin
       (page_history fact_id) 200 |> json_body in
   check int "the historical search retained its sequence" fact.updated_seq
-    (member "updated_seq" sequence |> to_int);
-  check string "the ledger verifies that captured version" "complete" (member "status" sequence |> to_string);
+    (Json.member "updated_seq" sequence |> Json.to_int);
+  check string "the ledger verifies that captured version" "complete" (Json.member "status" sequence |> Json.to_string);
   let history turn id = path turn ^ "&view=history&fact_id=" ^ id in
   ignore (expect "history requires a captured fact ID" admin (path 1 ^ "&view=history") 400 : string);
   ignore (expect "history cannot override the captured revision" admin

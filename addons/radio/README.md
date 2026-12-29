@@ -1020,7 +1020,11 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 30 --
 ```
 
 The command copies both live streams to `tv.mp4` and `radio.m4a` without
-re-encoding. When available, it runs the post-capture decoders with
+re-encoding. After both transfers finish, it writes `capture.json`
+before starting the decoders. This file preserves
+the original clock of the first AAC packets, the requested format and
+duration, studio observations, final publisher check and both file hashes.
+When available, the recorder runs the post-capture decoders with
 lower scheduling priority using nice. It checks the resolution, frame rate,
 decoded picture count, sample rate, channels and AAC block count against
 the requested duration and the studio settings. It counts video frames
@@ -1050,6 +1054,12 @@ the quiet intervals separately.
 
 A content mismatch, other start difference or unavailable comparison
 leaves both recordings and both reports on disk and exits with status 1.
+If the final publisher changed or the last status read failed, the recorder
+also exits with status 1. In that case `publisher_check` is `changed` or
+`unavailable`, `while_recording` and the closing frame count are null and
+the report describes only the files. Even identical audio cannot establish
+who sent it. `capture_verified` requires a confirmed publisher and matching
+audio. Check the files for intentional or unexpected silence separately.
 Check the source positions first. One live playlist may have advanced
 between the two requests.
 Open `index.html` in the same directory for an offline review. If the
@@ -1064,6 +1074,47 @@ The report flags digital quiet below
 The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect),
 [blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
 [freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
+
+#### Measure an aircheck after going off air
+
+To keep the analysis off the playout machine, record without running
+the meters. A successful capture only reports `"analyzed": false`.
+The response includes `publisher_check` and `source_clock` with the two
+source positions and their difference in samples. A missing or changed
+publisher, missing source clock or incompatible starts cause exit code 1
+immediately so you can record again before the programme ends. Both files
+and the receipt stay available for analysis. Recording without analysis
+makes no assertion about the contents of either output.
+
+```sh
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 300 --capture-only artifacts/shift
+```
+
+Keep the private files together. On a trusted machine with FFmpeg and
+FFprobe, open the folder containing `capture.json`, `tv.mp4` and
+`radio.m4a` from the same capture. The station can be offline.
+
+```sh
+python3 -B scripts/radio-aircheck.py --analyze artifacts/shift
+```
+
+This also works if the analysis of an ordinary `--out` recording was
+interrupted after the receipt was written. The reader checks the
+receipt and both SHA-256 hashes before decoding. The checksums detect
+accidental changes. They do not authenticate the sender. Use a local
+folder that supports hard links and advisory locks. Only one analysis
+per folder runs at a time. The OS releases the lock when the process
+ends. The command leaves existing reports alone. For a second analysis,
+copy just the three inputs to a new folder.
+Without the receipt the two container start times cannot recover the
+original playlist positions.
+
+The same audio comparison and exit codes apply in both modes.
+`offline_analysis` in `measurement.json` indicates a separate analysis.
+`started`, `output_frames` and `while_recording` describe the original
+capture. `analysis_started` and `measurement_seconds` describe the
+subsequent analysis. Keep the directory private as it contains both
+complete recordings.
 
 To measure the picture and sound transition, run the disposable station
 with a cleared test speech MP3 of at least 15 seconds. Two calibration tones exercise approval, mute, recovery and

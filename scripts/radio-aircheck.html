@@ -36,7 +36,8 @@
     background:#201d1b; border:1px solid #735e41; border-radius:6px; padding:6px 12px; cursor:pointer }
   button:hover,button:focus-visible { color:#101117; background:var(--cue) }
   footer { border-top:1px solid var(--line); padding-top:16px }
-  #player-note, #comparison[data-match="false"] { color:var(--cue) }
+  #player-note, #publisher-warning, #comparison[data-match="false"] { color:var(--cue) }
+  #publisher-warning { border-left:3px solid; padding:10px 16px; margin-bottom:18px; background:#28221d }
   #comparison { margin-bottom:12px; color:var(--on) }
   @media (max-width:750px) { main { grid-template-columns:1fr; gap:6px } }
   @media print { :root { color-scheme:light; filter:invert(1) } }
@@ -46,6 +47,7 @@
   <time id="stamp"></time>
 </header>
 <div class="headline"><h1 id="title">수신 녹화</h1><a href="measurement.json">측정 원본 JSON ↗</a></div>
+<p id="publisher-warning" role="status" hidden></p>
 <main>
   <div>
     <video id="tv" src="tv.mp4" controls muted playsinline preload="metadata" aria-label="영상과 소리"></video>
@@ -80,20 +82,31 @@
   id("stamp").dateTime = data.started;
   id("stamp").textContent = new Date(data.started).toISOString().replace("T"," ").slice(0,19) + " UTC";
   id("title").textContent = data.channel + " · 수신 녹화 " + data.seconds_requested + "초";
-  add(id("meters"), "p", "수신 뒤 파일 분석에 " + data.measurement_seconds + "초가 걸렸습니다.");
+  const mode = data.offline_analysis ? "저장한 녹화를 다시 열어 분석했습니다." : "수신 직후 분석했습니다.";
+  add(id("meters"), "p", mode + " 파일 분석에 " + data.measurement_seconds + "초가 걸렸습니다.");
+  if (data.publisher_check !== "confirmed") {
+    const warning = data.publisher_check === "changed"
+      ? "수신 중 송신자가 바뀌었습니다." : "수신 종료 시점에 송신자를 확인할 수 없었습니다.";
+    const note = id("publisher-warning");
+    note.hidden = false;
+    note.textContent = warning + " 송출 검증에 실패했습니다. 아래 수치는 저장한 두 파일만 분석한 결과입니다.";
+  }
   const picture = data.tv.streams.find(s => s.codec_type === "video");
   const tvSound = data.tv.streams.find(s => s.codec_type === "audio");
   const sound = data.radio.streams[0];
   const check = data.audio_comparison;
   const overlap = check.method === "aac_overlap";
+  const retry = check.tv_minus_radio_samples === 1024
+    ? "분석 도구 오류라면 capture.json, tv.mp4, radio.m4a를 새 폴더에 복사하고 --analyze로 다시 확인하세요."
+    : "시작 시각을 확인하고 송출 중에 새 폴더에 다시 녹화하세요.";
   const verdict = check.method === "unverified"
-    ? "두 녹화의 소리를 대조할 수 없습니다. 측정 원본의 시작 시각과 오류를 확인하고 새 폴더에 다시 녹화하세요."
+    ? "두 녹화의 소리를 대조할 수 없습니다. " + retry
     : !data.audio_match ? "두 파일의 소리가 다릅니다. 녹화 시작 위치와 편성을 확인하세요."
     : overlap ? "겹치는 구간의 AAC 패킷 " + check.common_packets.toLocaleString() + "개가 모두 일치합니다."
     : "두 파일에서 디코딩한 소리가 전체 구간에 걸쳐 일치합니다.";
   const comparison = add(id("meters"), "p", verdict);
   comparison.id = "comparison";
-  comparison.dataset.match = String(data.audio_match);
+  comparison.dataset.match = String(data.capture_verified);
   if (overlap) {
     add(id("meters"), "p", "소리 전용 녹화가 " + (check.tv_minus_radio_samples / 48).toFixed(2)
       + " ms 먼저 시작합니다. 소리 전용 파일의 처음 " + check.radio_prefix_packets

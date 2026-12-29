@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
 import json
 import math
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import time
 from array import array
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer, unused_port
@@ -181,16 +184,79 @@ def pcm_hash(samples: array) -> str:
     return hashlib.sha256(samples.tobytes()).hexdigest()
 
 
+async def check_offline(script: Path, directory: Path, capture: dict) -> dict:
+    """Reopen a transferred recording without the station or any HLS URLs."""
+    manifest = directory / "capture.json"
+    receipt = json.loads(manifest.read_bytes())
+    assert capture["status"] == "captured" and capture["analyzed"] is False
+    assert capture["publisher_check"] == "confirmed"
+    assert capture["source_clock"]["tv_minus_radio_samples"] == 1024
+    assert capture["capture_sha256"] == receipt["sha256"]
+    assert set(receipt["recording"]["files"]) == {"tv", "radio"}
+    for key, name in (("tv", "tv.mp4"), ("radio", "radio.m4a")):
+        data = (directory / name).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == receipt["recording"]["files"][key]["sha256"]
+    assert not (directory / "index.html").exists() and not (directory / "measurement.json").exists()
+
+    async def analyze(folder: Path, code: int, *, decoder: bool = True) -> bytes:
+        job = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", script, "--analyze", folder,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env=None if decoder else {**os.environ, "PATH": str(folder / "missing")},
+        )
+        data, errors = await job.communicate()
+        assert job.returncode == code and b"Traceback" not in errors, errors
+        return data
+
+    with TemporaryDirectory() as temp:
+        target = Path(temp)
+        for name in ("tv.mp4", "radio.m4a", "capture.json"):
+            shutil.copyfile(directory / name, target / name)
+        # Another analyst owns this copy. No result may be published.
+        lock = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            assert not await analyze(target, 1)
+            assert not (target / "index.html").exists() and not (target / "measurement.json").exists()
+        finally:
+            os.close(lock)
+        # Simulate an unavailable decoder. A retry can still use the same receipt.
+        assert not await analyze(target, 1, decoder=False)
+        assert not (target / "index.html").exists() and not (target / "measurement.json").exists()
+        changed = target / "radio.m4a"
+        original = changed.read_bytes()
+        changed.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        assert not await analyze(target, 1)
+        assert not (target / "measurement.json").exists()
+        changed.write_bytes(original)
+        receipt["recording"]["observed"]["channel"] = "other"
+        (target / "capture.json").write_text(json.dumps(receipt))
+        assert not await analyze(target, 1)
+        assert not (target / "index.html").exists() and not (target / "measurement.json").exists()
+        shutil.copyfile(manifest, target / "capture.json")
+        report = json.loads(await analyze(target, 0))
+        assert report["capture_sha256"] == capture["capture_sha256"] and report["offline_analysis"] is True
+        assert report["capture_verified"] and report["publisher_check"] == "confirmed"
+        assert report["audio_comparison"]["start_samples"] == capture["source_clock"]["start_samples"]
+        saved = {name: (target / name).read_bytes() for name in ("measurement.json", "index.html")}
+        assert report == json.loads(saved["measurement.json"])
+        assert not await analyze(target, 1)
+        for name, payload in saved.items():
+            assert (target / name).read_bytes() == payload
+            (directory / name).write_bytes(payload)
+        return report
+
+
 async def check_rolling(script: Path, port: int, folder: Path) -> None:
     """Start again after the live playlists have evicted their opening segments."""
     target = folder / "rolling"
     recorder = await asyncio.create_subprocess_exec(
         sys.executable, "-B", script, "--port", str(port), "--channel", "main",
-        "--seconds", "8", "--out", target, stdout=asyncio.subprocess.PIPE,
+        "--seconds", "8", "--capture-only", target, stdout=asyncio.subprocess.PIPE,
     )
     result, _ = await recorder.communicate()
     assert recorder.returncode == 0, result
-    report = json.loads(result)
+    report = await check_offline(script, target, json.loads(result))
     check = report["audio_comparison"]
     assert report["audio_match"] and check["method"] == "aac_overlap", check
     assert check["start_samples"]["radio"] >= 96000 and check["tv_minus_radio_samples"] == 1024
@@ -219,16 +285,21 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
         "-f", "lavfi", "-i", "color=blue:s=960x540:r=12:d=6",
         "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=6",
         "-f", "lavfi", "-i", "sine=frequency=1500:sample_rate=48000:duration=6",
-        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-threads:v", "1",
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "1:a", "-c:v", "libx264", "-threads:v", "1",
         "-preset", "ultrafast", "-g", "24", "-c:a", "aac", "-f", "hls", "-hls_time", "2",
         "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init_%v.mp4",
-        "-var_stream_map", "v:0,a:0,name:tv a:1,name:radio", "%v.m3u8",
+        "-var_stream_map", "v:0,a:0,name:tv a:1,name:radio a:2,name:same", "%v.m3u8",
     ], cwd=media, check=True)
     base = "/studio/output/main/" + "a" * 32 + "/"
+    replies: list[str] = []
 
     async def status(_request: web.Request) -> web.Response:
+        state = replies.pop(0) if replies else "confirmed"
+        if state == "unavailable":
+            raise web.HTTPServiceUnavailable()
+        owner = base if state == "confirmed" else base.replace("a" * 32, "b" * 32)
         output = {
-            "playlists": {k: base + k + ".m3u8" for k in ("tv", "radio")},
+            "playlists": {k: owner + k + ".m3u8" for k in ("tv", "radio")},
             "state": "live", "width": 960, "height": 540, "fps": 12, "channels": 1,
             "frames": 72, "held_frames": 0, "slate_frames": 0, "silent_blocks": 0,
         }
@@ -239,26 +310,52 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
     app.router.add_get("/studio/status", status)
     app.router.add_static(base, media)
 
-    async def reject(port: int, target: Path, method: str) -> None:
+    async def failed(*args: str | Path) -> tuple[dict, bytes]:
         recorder = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", script, "--port", str(port), "--channel", "main",
-            "--seconds", "2", "--out", target, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            sys.executable, "-B", script, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         result, errors = await recorder.communicate()
-        (target / "recorder-error.log").write_bytes(errors)
         assert recorder.returncode == 1 and b"Traceback" not in errors, errors
+        return json.loads(result), errors
+
+    async def reject(port: int, target: Path, method: str, owner: str = "confirmed") -> None:
+        replies.extend(("confirmed", owner))
+        deferred = method == "unverified" or owner != "confirmed"
+        result, errors = await failed("--port", str(port), "--channel", "main", "--seconds", "2",
+                                      "--capture-only" if deferred else "--out", target)
+        assert not replies and result["publisher_check"] == owner
+        if deferred:
+            assert not result["analyzed"] and not (target / "measurement.json").exists()
+            assert ("error" in result["source_clock"]) == (method == "unverified")
+            starts = result["source_clock"]["start_samples"]
+            (target / "before-analysis.json").write_text(json.dumps(result))
+            result, errors = await failed("--analyze", target)
+            assert result["offline_analysis"]
+            assert result["audio_comparison"]["start_samples"] == starts
+        (target / "recorder-error.log").write_bytes(errors)
         report = json.loads((target / "measurement.json").read_text())
-        assert json.loads(result) == report and report["audio_match"] is False
+        assert result == report and not report["capture_verified"]
+        assert report["publisher_check"] == owner
         assert report["audio_comparison"]["method"] == method
         assert (target / "index.html").is_file()
         tv, radio = pcm(target / "tv.mp4"), pcm(target / "radio.m4a")
-        assert len(tv) == len(radio) and tv != radio
+        if owner != "confirmed":
+            assert report["audio_match"] and tv == radio
+            assert report["output_frames"] == [72, None] and report["while_recording"] is None
+        else:
+            assert not report["audio_match"] and len(tv) == len(radio) and tv != radio
         assert report["tv"]["pcm_s16le_sha256"] == pcm_hash(tv)
         assert report["radio"]["pcm_s16le_sha256"] == pcm_hash(radio)
 
     async with TestServer(app) as server:
         assert server.port
         await reject(server.port, folder / "mixed-output", "pcm")
+        # Identical audio alone cannot prove continuity of the sender.
+        original = (media / "radio.m3u8").read_bytes()
+        shutil.copyfile(media / "same.m3u8", media / "radio.m3u8")
+        for owner in ("unavailable", "changed"):
+            await reject(server.port, folder / ("publisher-" + owner), "pcm", owner)
+        (media / "radio.m3u8").write_bytes(original)
         for key, method in (("tv", "unverified"), ("radio", "aac_overlap")):
             # Advance one playlist first and then the other. Even the
             # expected one-block offset cannot excuse different content.

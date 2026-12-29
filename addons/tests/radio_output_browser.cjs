@@ -596,7 +596,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         ["radio", "tv", 0, radioStart, tvStart],
       ];
       if (later.audio_comparison.tv_tail_packets) {
-        moves.push(["tv", "radio", tvStart + 7.99, tvStart + last, radioStart + last]);
+        moves.push(["tv", "radio", tvStart + last + 512 / 48000, tvStart + last, radioStart + last]);
       }
       for (const [from, to, at, source, target] of moves) {
         await review.locator("#" + from).evaluate((el, time) => { el.currentTime = time; }, at);
@@ -610,6 +610,25 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       }
     }
     await capture(review, "rolling-mobile");
+    assert(await review.isHidden("#publisher-warning"));
+    // The --links run also records two files with identical audio after
+    // a failed final status check. Make that visible before either player.
+    if ((await fs.readdir(screens)).includes("mixed-output")) {
+      report.offline.publishers = [];
+      for (const owner of ["unavailable", "changed"]) {
+        const folder = "publisher-" + owner;
+        await review.goto(pathToFileURL(path.resolve(screens, folder, "index.html")).href);
+        const warning = await review.locator("#publisher-warning").boundingBox();
+        const player = await review.locator("#tv").boundingBox();
+        assert(warning && player && warning.y + warning.height <= player.y);
+        assert(await review.isVisible("#comparison[data-match=false]"));
+        const status = await review.locator("#metrics").evaluate(el => JSON.parse(el.textContent));
+        assert.equal(status.publisher_check, owner);
+        assert(status.audio_match && !status.capture_verified);
+        report.offline.publishers.push({ owner, warning, player });
+        await capture(review, folder + "-mobile");
+      }
+    }
     report.offline.network = network;
     assert.deepEqual(network, []);
     assert.deepEqual(report.errors, []);

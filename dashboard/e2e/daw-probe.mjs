@@ -1,0 +1,1799 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { cp, mkdir, writeFile, symlink, appendFile, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { midiSourceFromTracks, exportMidiSource, importMidiSource, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
+import { observeGesture } from './studio-gesture.mjs'
+
+const root = new URL('../../tools/alphatex/', import.meta.url)
+
+const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+async function renderMidi(page,app,trial) {
+  const el = key => app.locator('[data-el="'+key+'"]')
+  await el('file').setInputFiles({name:'Workroom.mid',mimeType:'audio/midi',buffer:trial.bytes})
+  await el('tracks').locator('.ms-track-row').nth(11).waitFor({state:'attached',timeout:60000})
+  await el('roll').locator('canvas').waitFor()
+  await el('zoom').selectOption('4')
+  await el('snap').selectOption('16')
+  await el('feel').selectOption('straight')
+  await page.evaluate(()=>document.fonts.ready)
+  const canvas=el('roll').locator('canvas')
+  await canvas.scrollIntoViewIfNeeded()
+  await settle(page)
+  return {el,canvas}
+}
+
+const capture = async (page,trial,name) => page.screenshot({path:join(trial.directory,
+  trial.name+'-'+name+'.png')})
+const download = async (page,el,name)=>{
+  await el('fileMenu').locator('summary').click()
+  const [receipt]=await Promise.all([page.waitForEvent('download'),el(name).click()])
+  assert.equal(await receipt.failure(),null)
+  const bytes = await readFile(await receipt.path())
+  await receipt.delete()
+  return bytes
+}
+const readNotes = data=>midiSourcePattern(importMidiSource(data)).notes.filter(n=>n.channel===0)
+async function points(canvas){
+  return canvas.evaluate(node=>{
+    const box=node.getBoundingClientRect()
+    const row=(box.height-58-25)/25
+    const beat=(box.width-62)/Number(node.closest('.music-studio').querySelector('[data-el=zoom]').value)
+    return { x:box.x+62+beat/3,y:box.y+25+row*12.5,row,beat,top:box.top,bottom:box.bottom,width:box.width,height:box.height }
+  })
+}
+async function readout(app){
+  return app.evaluate(root=>{
+    const bar=root.querySelector('.ms-roll-readout')
+    if(!bar)return null
+    const box=bar.getBoundingClientRect()
+    const cells=[...bar.querySelectorAll('span')].filter(span=>span.offsetWidth>0&&span.textContent)
+    return {text:cells.map(span=>span.textContent),cuts:cells.filter(s=>s.scrollWidth>s.clientWidth+1).map(s=>s.textContent),
+      x:box.left,y:box.top,h:box.height,w:box.width,fit:box.top>=0&&box.bottom<=innerHeight&&box.left>=0&&box.right<=innerWidth}
+  })
+}
+
+async function traceWorkers(page, url, trial) {
+  await page.addInitScript(blocked=>{
+    const Native=window.Worker
+    const current=window.__mix={opened:0,posted:0,stopped:0,posts:[],deliveries:[],kind:[]}
+    window.Worker=class extends Native{
+      constructor(url,...rest){
+        const prepare=String(url).endsWith('/playback-worker.mjs')
+        if(prepare)current.opened++
+        if(prepare&&blocked)throw new DOMException('Not available','SecurityError')
+        super(url,...rest)
+        this.prepare=prepare
+        if(prepare)this.addEventListener('message',e=>current.deliveries.push({at:performance.now(),id:e.data.id,bytes:e.data.bytes?.byteLength,error:e.data.error}))
+      }
+      postMessage(message,...rest){
+        if(this.prepare){
+          current.posted++
+          current.posts.push({at:performance.now(),id:message.id,edits:message.request.edits.length,lasts:message.request.lasts})
+        }
+        return super.postMessage(message,...rest)
+      }
+      terminate(){if(this.prepare)current.stopped++;return super.terminate()}
+    }
+    const post=MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage=function(message,...rest){
+      if(message?.song?.line){
+        const {line}=message.song
+        const n=line.time.length
+        if(n>500){
+          let key
+          for(let i=0;i<n;i++)if(line.messages[i*4+1]===144){key=line.messages[i*4+2];break}
+          const at=performance.now()
+          let channels
+          if(current.inspect){
+            channels=Array(12).fill(0)
+            for(let i=0;i<n;i++)channels[line.messages[i*4+1]&15]++
+          }
+          current.kind.push({at,kind:message.kind,n,key,channels})
+        }
+      }
+      return post.call(this,message,...rest)
+    }
+  },!!trial.blocked)
+}
+
+export async function controls(page,url,trial){
+ await traceWorkers(page,url,trial)
+ if(trial.test!=="seq2")return
+ await page.addInitScript(()=>{
+    const original=MessagePort.prototype.postMessage
+    const mark=window.__songTimes={start:0,received:[]}
+    addEventListener('pointerup',e=>{
+      if(e.target.closest?.('.ms-roll'))mark.start=performance.now()
+    },true)
+    MessagePort.prototype.postMessage=function(message,...rest){
+      const withSong=message?.kind==='play'||message?.kind==='change'
+      const start=performance.now()
+      const result=original.call(this,message,...rest)
+      if(withSong&&message.song?.line)mark.received.push({kind:message.kind,start,elapsed:start-mark.start,post:performance.now()-start,n:message.song.line.time.length,from:message.from})
+      return result
+    }
+  })
+}
+
+async function versions() {
+  const spec = JSON.parse(await readFile(new URL('daw-versions.json', import.meta.url), 'utf8'))
+  const controls = {}
+  for (const [name, { base, change, table }] of Object.entries(spec.files)) {
+    const body = await readFile(new URL(name, root), 'utf8')
+    const identify = input => execFileSync('git', ['hash-object','--stdin'], { input, encoding: 'utf8' }).trim()
+    assert.equal(identify(body), change)
+    if(!base){controls[name]=null; continue}
+    const lines = body.split('\n')
+    for (const hunk of table) lines.splice(...hunk)
+    controls[name] = lines.join('\n')
+    assert.equal(identify(controls[name]), base)
+  }
+  console.info('DAW_BASELINE ' + JSON.stringify({ head: spec.head, base: spec.base, files: Object.keys(controls) }))
+  assert.equal(spec.base,verified.base)
+  assert.equal(spec.head,verified.head)
+  return controls
+}
+
+
+async function bundle(baseline) {
+  const tmp=await mkdtemp(join(tmpdir(),'daw-pkg-'))
+  const current=fileURLToPath(root)
+  try {
+    const prior=join(tmp,'tools','alphatex')
+    const target=join(tmp,'dashboard','src','lib')
+    await mkdir(target,{recursive:true})
+    await cp(new URL('../src/lib/sse-wire.mjs',import.meta.url),join(target,'sse-wire.mjs'))
+    await cp(current,prior,{recursive:true,filter:f=>f===current||f===current.slice(0,-1)||f.endsWith('/studio-web')||/\.(mjs|css|patch)$/.test(f)})
+    await symlink(join(current,'node_modules'),join(prior,'node_modules'),'dir')
+    for(const [name,body] of Object.entries(baseline)){
+      if(body===null)await rm(join(prior,name))
+      else await writeFile(join(prior,name),body)
+    }
+    const builds={}
+    for(const [mode,folder] of Object.entries({base:prior,change:current})){
+      const out=join(tmp,'bundle-'+mode)
+      execFileSync(process.execPath,[join(folder,'bundle-studio-package.mjs'),out],{cwd:folder,stdio:'inherit'})
+      const assets={}
+      for(const name of ['studio.mjs','studio.css','playback-worker.mjs']){
+        assets[name]=await readFile(join(out,name))
+      }
+      console.info('MUSIC_PACKAGE',mode,Object.entries(assets).map(([n,b])=>[n,b.length]))
+      builds[mode]=assets
+    }
+    return builds
+  }finally{await rm(tmp,{recursive:true,force:true})}
+}
+
+
+const tests={
+nav2:(()=>{
+function midiExample() {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let bar=0; bar<64; bar++){
+      const tick=bar*1920
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+480,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:1920*64, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+
+async function staffEdit(page,app,el,trial) {
+  await el('scoreView').click()
+  await el('profile').selectOption('score')
+  const paper=el('paper')
+  await paper.press('Home')
+  const head=paper.locator('[data-part=staff][data-note-id]').nth(2)
+  await head.scrollIntoViewIfNeeded()
+  await head.click()
+  await settle(page)
+  const tick=Number(await el('tick').inputValue())
+  const pitch=()=>el('pitch').inputValue().then(Number)
+  assert.equal(tick,8)
+  assert.equal(await pitch(),60)
+  const where=async()=>head.evaluate(node=>{
+    const rect=node.getBoundingClientRect()
+    for(const y of [0.5,0.33,0.66,0.25,0.75])for(const x of [0.5,0.1,0.9]){
+      const point={x:rect.left+x*rect.width,y:rect.top+y*rect.height}
+      const hit=document.elementFromPoint(point.x,point.y)
+      if(hit?.closest('[data-note-id]')===node)return point
+    }
+    return {x:rect.left+rect.width/2,y:rect.top+rect.height/2}
+  })
+  const samples=[]
+  for(const discard of [true,false]){
+    const {x,y}=await where()
+    await page.mouse.move(x,y)
+    const observe=await observeGesture(app)
+    await page.mouse.down()
+    await page.mouse.move(x,y-14,{steps:20})
+    await settle(page)
+    if(discard)await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await settle(page)
+    samples.push(await observe())
+    if(discard){
+      assert.equal(await pitch(),60)
+      assert(await el('undo').isDisabled())
+    }
+  }
+  const moved=await pitch()
+  assert(moved>60,'The staff note should rise on drop')
+  assert.equal(Number(await el('tick').inputValue()),tick)
+  if(trial.n<2)await capture(page,trial,'staff')
+  await el('rollView').click()
+  await settle(page)
+  return {tick,moved,samples}
+}
+
+async function trialPage(page,app,trial){
+  const {el,canvas}=await renderMidi(page,app,trial)
+  const change=trial.mode==='change'
+  const dimensions=async()=>app.evaluate(node=>{
+    const el=id=>node.querySelector('[data-el='+id+']')
+    const rect=id=>el(id).getBoundingClientRect()
+    const doc=rect('document'),roll=rect('roll'),tracks=rect('tracks')
+    const keys=el('roll').querySelector('.ms-key-zoom')
+    const properties=['pitch','tick','duration','velocity','apply'].map(id=>{
+      const box=rect(id)
+      return {id,bottom:box.bottom,valid:document.elementFromPoint(box.left+box.width/2,box.bottom-1)===el(id)}
+    })
+    return {bottom:doc.bottom,height:roll.height,tracks:tracks.height,
+      keyHeight:(roll.height-83)/(keys?.getAttribute('aria-pressed')==='true'?13:25),properties,
+      fit:properties.every(field=>field.bottom<=doc.bottom+1 && field.valid)}
+  })
+  const flag=async name=>el(name).inputValue().then(Number)
+  const start=await dimensions()
+  if(trial.n<2)await capture(page,trial,'layout')
+  if(trial.touch){
+    await el('roll').locator('.ms-key-zoom').tap()
+    await canvas.scrollIntoViewIfNeeded()
+    await settle(page)
+    const large=await dimensions()
+    const p=await points(canvas)
+    assert(large.keyHeight>start.keyHeight)
+    const x=p.x, y=p.top+25+large.keyHeight*6.5
+    await page.touchscreen.tap(x,y)
+    await settle(page)
+    assert.equal(await flag('pitch'),60)
+    assert(await el('delete').isEnabled())
+    await capture(page,trial,'keys')
+    let moved
+    if(page.context().browser().browserType().name()==='chromium'){
+      const session=await page.context().newCDPSession(page)
+      try{
+        const touch=(type,points)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:points})
+        await touch('touchStart',[{x,y}])
+        for(let i=1;i<=10;i++)await touch('touchMove',[{x:x+i*p.beat/10,y:y-i*2*large.keyHeight/10}])
+        await touch('touchEnd',[])
+        await settle(page)
+        moved=[await flag('pitch'),await flag('tick')]
+        assert.deepEqual(moved,[62,1])
+        await capture(page,trial,'touch-drop')
+      }finally{await session.detach()}
+    }
+    trial.result={start,large,moved}
+    return
+  }
+  const tracks=el('tracks').locator('.ms-track-row')
+  const key=async name=>page.keyboard.press(name)
+  const trackSamples=[]
+  for(const [n,t] of [[11,'Part 12'],[9,'Drums'],[0,'Keys']]){
+    const row=tracks.nth(n)
+    await row.scrollIntoViewIfNeeded()
+    const observe=await observeGesture(app)
+    await row.getByRole('button',{name:t,exact:true}).click()
+    await settle(page)
+    trackSamples.push(await observe())
+    assert.equal(await el('trackName').textContent(),t)
+    if(n===11){
+      const solo=row.getByRole('button',{name:t+' 솔로',exact:true})
+      await solo.click()
+      assert.equal(await solo.getAttribute('aria-pressed'),'true')
+      await solo.click()
+      assert.equal(await solo.getAttribute('aria-pressed'),'false')
+    }
+  }
+  assert(await el('save').isDisabled())
+  const staff=await staffEdit(page,app,el,trial)
+  const focused=await canvas.evaluate(node=>node===document.activeElement)
+  const p=await points(canvas)
+  if(trial.n<2)await capture(page,trial,'return')
+  await page.mouse.click(p.x,p.y-(staff.moved-60)*p.row)
+  const returned={tick:await flag('tick'),pitch:await flag('pitch'),focused}
+  if(change){
+    assert(focused)
+    assert.equal(returned.tick,staff.tick)
+    assert.equal(returned.pitch,staff.moved)
+    await el('roll').locator('.ms-key-zoom').click()
+    await settle(page)
+    returned.large=await dimensions()
+    assert(returned.large.keyHeight>start.keyHeight)
+    assert(start.fit && returned.large.fit,JSON.stringify({start,large:returned.large}))
+    if(trial.n<2)await capture(page,trial,'large')
+    await key('z')
+    await settle(page)
+    assert.equal(await el('roll').locator('.ms-key-zoom').getAttribute('aria-pressed'),'false')
+    await key('Shift+ArrowUp')
+    await key('Shift+ArrowRight')
+    assert.equal(await flag('pitch'),staff.moved+12)
+    assert.equal(await flag('duration'),1.25)
+    await key('Shift+ArrowDown')
+    await el('velocity').fill('73')
+    await el('zoom').selectOption('8')
+    assert.equal(await flag('velocity'),73)
+    await el('apply').click()
+    await canvas.focus()
+    await key('PageDown')
+    await key('f')
+    await key('=')
+    assert.equal(await flag('zoom'),4)
+    await canvas.scrollIntoViewIfNeeded()
+    const q=await points(canvas)
+    await page.mouse.move(q.x,q.y)
+    const wheel=async (mod,dy)=>{
+      await page.keyboard.down(mod)
+      await page.mouse.wheel(0,dy)
+      await page.keyboard.up(mod)
+      await settle(page)
+    }
+    await wheel('Alt',120)
+    await page.waitForFunction(()=>document.querySelector('.music-studio [data-el=zoom]').value==='8')
+    await wheel('Shift',100)
+    await key('f')
+    const onScreen = await canvas.evaluate(node=>{
+      const context=node.getContext('2d')
+      const box=node.getBoundingClientRect()
+      const draw=context.strokeRect
+      let hit
+      context.strokeRect=function(x,y,w,h){
+        hit ??= { x:box.left+x+w/3, y:box.top+y+h/2 }
+        return draw.call(this,x,y,w,h)
+      }
+      try{node.closest('.music-studio').querySelector('[data-el=zoom]').dispatchEvent(new Event('change'))}
+      finally{delete context.strokeRect}
+      return hit
+    })
+    assert(onScreen,'The edited note needs to be painted after navigating')
+    await page.mouse.click(onScreen.x,onScreen.y)
+    assert.equal(await flag('pitch'),staff.moved)
+    assert.equal(await flag('tick'),8)
+    await key('ArrowRight')
+    const after=await download(page,el,'export')
+    assert.deepEqual(readNotes(after).filter(n=>n.start>=3840&&n.start<5760).map(n=>[n.start,n.pitch,n.duration,n.velocity]),
+      [[3960,staff.moved,600,73]])
+    await canvas.focus()
+    await key('Control+z')
+    assert.equal(await flag('tick'),8)
+    await key('Control+Shift+z')
+    assert.equal(await flag('tick'),8.25)
+    if(trial.n<2)await capture(page,trial,'navigated')
+  }
+  trial.result={start,staff,trackSamples,returned,p}
+}
+
+return {example:midiExample,trialPage}
+})(),
+inspect3:(()=>{
+function midiExample() {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let bar=0; bar<64; bar++){
+      const tick=bar*1920
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+480,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:1920*64, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+async function visibleReadout(app){
+  return app.locator('.ms-roll-readout').evaluate(bar=>{
+    const bbox=bar.getBoundingClientRect()
+    const doc=bar.closest('[data-el=document]').getBoundingClientRect()
+    const sample=(x,y)=>{const hit=document.elementFromPoint(x,y);return {bar:bar.contains(hit),where:hit?.className||hit?.nodeName}}
+    const cells=[...bar.querySelectorAll('button,span')].filter(span=>span.offsetWidth>0&&span.textContent)
+    const seen=cells.map(span=>{
+      const text=document.createRange()
+      text.selectNodeContents(span)
+      const r=text.getBoundingClientRect()
+      return {text:span.textContent,cut:span.scrollWidth>span.clientWidth+1,hit:sample((r.left+r.right)/2,(r.top+r.bottom)/2)}
+    })
+    const edges=[bbox.left+3,bbox.right-3].flatMap(x=>[bbox.top+2,bbox.bottom-2].map(y=>sample(x,y)))
+    const roll=bar.previousElementSibling.getBoundingClientRect()
+    const fits=bbox.bottom<=doc.bottom+1&&bbox.top>=doc.top-1&&bbox.left>=doc.left-1&&bbox.right<=doc.right+1
+    const hits=seen.length>=5&&seen.every(c=>c.hit.bar&&!c.cut)
+    return {hits,fits,top:roll.top,left:roll.left,bottom:bbox.bottom,height:roll.height,seen,edges}
+  })
+}
+
+async function trialPage(page,app,trial){
+  const {el,canvas}=await renderMidi(page,app,trial)
+  const flag=async name=>el(name).inputValue().then(Number)
+  const key=value=>page.keyboard.press(value)
+  const properties=app.locator('.ms-roll-properties')
+  const focus=locator=>locator.evaluate(node=>node===document.activeElement)
+  const inspect=async()=>[await flag('pitch'),await flag('tick'),await flag('duration'),await flag('velocity')]
+  const saves=()=>trial.calls.filter(call=>call==='save').length
+  const saved=async()=>page.waitForFunction(()=>{
+    const studio=document.querySelector('.music-studio')
+    return studio.querySelector('[data-el=saved]')?.textContent==='저장됨'&&!studio.querySelector('[data-el=editor]').inert
+  })
+  const onScreen=locator=>locator.evaluate(node=>{
+    const r=node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))
+  })
+  assert(await properties.isHidden())
+  if(trial.touch){
+    await el('roll').locator('.ms-key-zoom').tap()
+    await settle(page)
+    const p=await points(canvas)
+    const ph=(p.height-83)/13
+    await page.touchscreen.tap(p.x,p.top+25+ph*6.5)
+    await settle(page)
+    const original=await inspect()
+    assert.deepEqual(original,[60,0,1,90])
+    const shown=await visibleReadout(app)
+    console.info('PHONE_INSPECT',JSON.stringify(shown))
+    await capture(page,trial,'properties')
+    assert(shown.fits&&shown.hits)
+    await properties.tap()
+    assert(await focus(el('pitch')))
+    assert(await onScreen(el('pitch')))
+    await capture(page,trial,'inspector')
+    await el('pitch').fill('61')
+    await el('cancelProperties').tap()
+    await settle(page)
+    assert(await focus(canvas))
+    assert(await onScreen(canvas))
+    assert(await el('save').isDisabled())
+    assert.deepEqual(await inspect(),original)
+    await properties.tap()
+    await el('pitch').fill('62')
+    if(trial.viewport.width===320)await el('apply').tap()
+    else await key('Enter')
+    assert(await focus(canvas))
+    await settle(page)
+    assert.deepEqual(await inspect(),[62,0,1,90])
+    await capture(page,trial,'returned')
+    const back=await visibleReadout(app)
+    assert(back.fits&&back.hits)
+    assert(await onScreen(canvas))
+    await properties.tap()
+    await el('velocity').fill('84')
+    await el('save').tap()
+    await saved()
+    const out=readNotes(await download(page,el,'export'))
+    assert.deepEqual([out[0].pitch,out[0].velocity],[62,84])
+    trial.result={shown,back,first:out[0].pitch,velocity:out[0].velocity,saves:saves()}
+    return
+  }
+  const p=await points(canvas)
+  await page.mouse.click(p.x,p.y)
+  await settle(page)
+  assert(await onScreen(properties))
+  if(trial.n===0)await capture(page,trial,'properties')
+  await properties.click()
+  assert(await focus(el('pitch')))
+  await el('pitch').fill('129')
+  await key('Enter')
+  assert(await focus(el('pitch')))
+  assert(await el('undo').isDisabled())
+  await el('pitch').fill('60')
+  await el('tick').fill('4')
+  await key('Control+s')
+  await settle(page)
+  assert.equal(saves(),0)
+  assert.match(await el('message').textContent(),/겹/)
+  assert(await focus(el('tick')))
+  await key('Escape')
+  assert(await focus(canvas))
+  assert.deepEqual(await inspect(),[60,0,1,90])
+  assert(await el('save').isDisabled())
+  await key('i')
+  assert(await focus(el('pitch')))
+  assert.equal(await page.locator('[aria-modal=true][role=dialog]').count(),0)
+  await el('pitch').fill('63')
+  await key('Tab')
+  assert(await focus(el('tick')))
+  await el('tick').fill('1.25')
+  await key('Tab')
+  assert(await focus(el('duration')))
+  await el('duration').fill('1.5')
+  await key('Tab')
+  assert(await focus(el('velocity')))
+  await el('velocity').fill('75')
+  await key('Enter')
+  assert(await focus(canvas))
+  const roll=await inspect()
+  let restored
+  if(trial.n===1){
+    await key('i')
+    await el('velocity').fill('77')
+    await el('up').click()
+    await el('down').click()
+    assert.equal(await flag('velocity'),77)
+    await el('libraryMenu').locator('summary').click()
+    const id=await el('library').inputValue()
+    assert(id.length>0)
+    await el('title').fill('Switching')
+    await el('create').click()
+    await page.waitForFunction(()=>document.querySelector('.music-studio [data-el=name]').textContent==='Switching')
+    await page.waitForFunction(id=>Array.from(document.querySelector('.music-studio [data-el=library]').options).some(opt=>opt.value===id),id)
+    assert(await el('save').isDisabled())
+    await el('libraryMenu').locator('summary').click()
+    await el('library').selectOption(id)
+    await page.waitForFunction(()=>document.querySelector('.music-studio [data-el=name]').textContent==='Workroom')
+    await settle(page)
+    restored=await inspect()
+    assert.deepEqual(restored,[63,1.25,1.5,77])
+    assert(await el('cancelProperties').isDisabled())
+    assert(await el('undo').isEnabled())
+    assert.equal(saves(),0)
+    await el('undo').click()
+    assert.deepEqual(await inspect(),roll)
+    await canvas.focus()
+  }
+  assert.deepEqual(roll,[63,1.25,1.5,75])
+  await key('Control+z')
+  assert.deepEqual(await inspect(),[60,0,1,90])
+  await key('Control+Shift+z')
+  assert.deepEqual(await inspect(),roll)
+  await el('scoreView').click()
+  await el('profile').selectOption('score')
+  await settle(page)
+  const sheet=el('paper')
+  const button=el('scoreTools').locator('[data-tool=properties]')
+  assert(await button.isEnabled())
+  if(trial.n===0)await capture(page,trial,'staff')
+  await button.click()
+  assert(await focus(el('pitch')))
+  await el('pitch').fill('65')
+  await key('Enter')
+  assert(await focus(sheet))
+  assert.equal(await flag('pitch'),65)
+  await key('i')
+  assert(await focus(el('pitch')))
+  await el('velocity').fill('0')
+  await key('Meta+s')
+  await settle(page)
+  assert.equal(saves(),0)
+  assert(await focus(el('velocity')))
+  await el('velocity').fill('83')
+  await key(trial.n?'Control+s':'Meta+s')
+  await saved()
+  assert.equal(saves(),1)
+  const kept=await inspect()
+  console.info('AFTER_SAVING',JSON.stringify(kept),await focus(el('velocity')))
+  assert.deepEqual(kept,[65,1.25,1.5,83])
+  assert(await focus(el('velocity')))
+  await el('undo').click()
+  assert.equal(await flag('velocity'),75)
+  await el('redo').click()
+  assert.equal(await flag('velocity'),83)
+  await el('fileMenu').locator('summary').click()
+  const rq=page.waitForResponse(r=>r.url().endsWith('/command')&&r.request().postDataJSON().op==='open')
+  await el('reload').click()
+  await (await rq).finished()
+  await saved()
+  const out=readNotes(await download(page,el,'export'))
+  const first=out[0]
+  assert.deepEqual([first.start,first.pitch,first.duration,first.velocity],[600,65,720,83])
+  assert.equal(out.length,64)
+  assert((await download(page,el,'original')).equals(trial.bytes))
+  await el('rollView').click()
+  await canvas.focus()
+  await key('Control+a')
+  await key('Escape')
+  await el('zoom').selectOption('4')
+  await el('stop').click()
+  await settle(page)
+  // Moving the lane selection across a page boundary clears the old properties.
+  await canvas.press('Control+a')
+  await key('i')
+  await el('velocity').fill('54')
+  const lane=el('tracks').locator('canvas[data-range]').first()
+  await lane.press('ArrowRight')
+  if(await el('apply').isEnabled())await lane.press('ArrowLeft')
+  assert(await el('apply').isDisabled())
+  assert(await el('cancelProperties').isDisabled())
+  assert(await el('save').isDisabled())
+  trial.result={roll,kept,restored,first:[first.start,first.pitch,first.duration,first.velocity],saves:saves(),count:out.length}
+}
+
+return {example:midiExample,trialPage}
+})(),
+ruler:(()=>{
+function midiExample() {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let bar=0; bar<64; bar++){
+      const tick=bar*1920
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+480,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:1920*64, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+
+async function trialPage(page,app,trial) {
+ const {el,canvas}=await renderMidi(page,app,trial)
+ const p=await points(canvas)
+ const x=t=>p.x-p.beat/3+p.beat*t
+ const y=p.top+12
+ const bounds=async()=>[Number(await el('loopA').inputValue()),Number(await el('loopB').inputValue())]
+ const active=async()=>await el('loop').getAttribute('aria-pressed')==='true'
+ const hop=async (from,to,cancel=false)=>{
+   await page.mouse.move(x(from),y)
+   const observe=await observeGesture(app)
+   await page.mouse.down()
+   await page.mouse.move(x(to),y,{steps:24})
+   await settle(page)
+   const before=await bounds()
+   const preview=await readout(app)
+   if(cancel)await page.keyboard.press('Escape')
+   await page.mouse.up()
+   await settle(page)
+   return {before,preview,sample:await observe()}
+ }
+ const cancelled=await hop(.25,2.25,true)
+ assert.equal(await active(),false)
+ assert.deepEqual(await bounds(),[0,4])
+ const loop=await hop(1.75,.25)
+ assert.deepEqual(loop.before,[0,4])
+ assert.equal(await active(),true)
+ assert.deepEqual(await bounds(),[.25,1.75])
+ assert.equal(Number(await el('seek').inputValue()),120)
+ const band=app.locator('.ms-roll-loop')
+ const rect=await band.boundingBox()
+ assert(rect&&Math.abs(rect.x-x(.25))<1.5&&Math.abs(rect.width-1.5*p.beat)<1.5)
+ if(trial.n===0)await capture(page,trial,'ab')
+ await page.keyboard.press('Space')
+ const play=el('play')
+ await app.locator('[data-el=play][data-mode=playing]').waitFor({timeout:20000})
+ const lap=await el('seek').evaluate(async seek=>{
+   const ticks=[]
+   const began=performance.now()
+   let last=-1,wraps=0
+   while(performance.now()-began<4500 && wraps<2) {
+     await new Promise(requestAnimationFrame)
+     const now=Number(seek.value)
+     if(now!==last){
+       if(last-now>200)wraps++
+       ticks.push(now)
+       last=now
+     }
+   }
+   return {first:ticks[0],lo:Math.min(...ticks),hi:Math.max(...ticks),frames:ticks.length,wraps,ms:performance.now()-began}
+ })
+ console.info('LOOP_PLAYED',JSON.stringify(lap))
+ assert.equal(lap.wraps,2)
+ assert(lap.lo>=120&&lap.hi<=840)
+ const update=await hop(.5,2)
+ assert.deepEqual(await bounds(),[.5,2])
+ assert.equal(await play.getAttribute('data-mode'),'playing')
+ await page.keyboard.press('Space')
+ await el('loopB').fill('.25')
+ await el('loopB').blur()
+ assert.deepEqual(await bounds(),[.5,2])
+ assert(await active())
+ await canvas.focus()
+ await page.keyboard.press('l')
+ assert.equal(await active(),false)
+ assert.equal(await band.isVisible(),false)
+ await el('stop').click()
+ await el('next').click()
+ const q=await points(canvas)
+ await page.mouse.click(q.x,q.y)
+ assert.equal(Number(await el('tick').inputValue()),4)
+ await page.keyboard.press('Shift+l')
+ await app.locator('[data-el=play][data-mode=playing]').waitFor({timeout:20000})
+ assert.deepEqual(await bounds(),[4,8])
+ if(trial.n===0)await capture(page,trial,'selected')
+ await el('stop').click()
+ await el('scoreView').click()
+ await page.keyboard.press('l')
+ assert.equal(await active(),false)
+ assert(await el('save').isDisabled())
+ assert(await el('undo').isDisabled())
+ trial.result={p,lap,preview:loop.preview,samples:[cancelled.sample,loop.sample,update.sample],rect}
+}
+
+return {example:midiExample,trialPage}
+})(),
+storm:(()=>{
+function midiExample() {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let event=0; event<2048; event++){
+      const tick=event*240
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+120,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:2048*240, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+async function trialPage(page,app,trial) {
+ const start=Date.now()
+ const {el,canvas}=await renderMidi(page,app,trial)
+ const openMs=Date.now()-start
+ const p=await points(canvas)
+ const note=async key=>Number(await el(key).inputValue())
+ const x=p.x-p.beat/3+p.beat*0.10
+ const samples=[]
+ for(let i=0;i<6;i++){
+   const direction=i%2===0?1:-1
+   const a=direction===1?{x,y:p.y}:{x:x+p.beat/4,y:p.y-3*p.row}
+   await page.mouse.move(a.x,a.y)
+   const stop=await observeGesture(app)
+   await page.mouse.down()
+   await page.mouse.move(a.x+direction*p.beat/4,a.y-direction*p.row*3,{steps:12})
+   await settle(page)
+   await page.mouse.up()
+   await settle(page)
+   samples.push(await stop())
+   assert.equal(await note('pitch'),direction===1?63:60)
+   assert.equal(await note('tick'),direction===1?0.25:0)
+ }
+ const edits=await canvas.evaluate(async c=>{
+  const stats={pitch:[],nudge:[],velocity:[]}
+  const app=c.closest('.music-studio')
+  const field=k=>app.querySelector('[data-el='+k+']')
+  for(let i=0;i<10;i++){
+   for(const prop of Object.keys(stats)){
+     await new Promise(requestAnimationFrame)
+     const odd=i%2
+     if(prop==='velocity')field('velocity').value=odd?'90':'85'
+     const key=prop==='pitch' ? odd?'ArrowDown':'ArrowUp':odd?'ArrowLeft':'ArrowRight'
+     const began=performance.now()
+     if(prop==='velocity')field('apply').click()
+     else c.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key}))
+     stats[prop].push(performance.now()-began)
+     if(prop==='pitch'&&Number(field('pitch').value)!==(odd?60:61))throw Error('pitch edit did not land')
+     if(prop==='nudge'&&Number(field('tick').value)!==(odd?0:0.25))throw Error('nudge did not land')
+   }
+  }
+  return stats
+ })
+ const last=await download(page,el,'export')
+ const notes=readNotes(last)
+ assert.equal(notes.length,2048)
+ assert.deepEqual(notes.slice(0,2).map(v=>[v.pitch,v.start,v.duration,v.velocity]),[[60,0,120,90],[60,240,120,90]])
+ if(trial.n<2)await capture(page,trial,'dense')
+ const proof=null
+ trial.result={openMs,p,samples,edits,proof}
+}
+
+return {example:midiExample,trialPage}
+})(),
+mix3:(()=>{
+function midiExample(tail=0,length=2048) {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let event=0; event<length; event++){
+      const tick=event*240
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+120,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:length*240-tail, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+
+async function trialPage(page,app,trial){
+ const warnings=[]
+ page.on('console',msg=>{if(msg.type()==='warning'&&msg.text().includes('Preparing MIDI on the page'))warnings.push(msg.text())})
+ const {el,canvas}=await renderMidi(page,app,trial)
+ const p=await points(canvas)
+ const x=p.x-p.beat/3+p.beat/10
+ const waiting='[data-el=play][data-mode=playing]'
+ const playing=()=>app.locator(waiting).waitFor({timeout:30000})
+ const state=()=>page.evaluate(()=>window.__mix)
+ if(trial.cancel){
+   const stopped=await el('play').evaluate(async play=>{
+      play.click()
+      for(let i=0;i<12&&!window.__mix.posted;i++)await Promise.resolve()
+      const ask=window.__mix.posted
+      play.click()
+      return {ask,mode:play.dataset.mode,cancelled:window.__mix.stopped}
+   })
+   console.info('PREPARE_CANCELLED',JSON.stringify(stopped))
+   assert.equal(stopped.ask,1)
+   assert.equal(stopped.cancelled,1)
+   assert.notEqual(stopped.mode,'playing')
+   await settle(page)
+   await el('play').click()
+   await playing()
+   const bytes=await state()
+   assert.equal(bytes.opened,2)
+   assert.equal(bytes.deliveries.length,1)
+   assert.equal(bytes.kind.at(-1).key,60)
+   await el('stop').click()
+   trial.result={cancelled:true,stopped,bytes}
+   return
+ }
+ const begin=async event=>page.evaluate(event=>{
+    const trace=window.__mix
+    trace.gaps=[]
+    trace.times=[]
+    trace.at=performance.now()
+    trace.last=trace.at
+    trace.started=-1
+    const start=e=>{
+      if(event==='keydown'&&!['ArrowUp',' '].includes(e.key))return
+      trace.started=performance.now()
+      window.removeEventListener(event,start,true)
+    }
+    window.addEventListener(event,start,true)
+    const frame=()=>{
+      const t=performance.now()
+      trace.gaps.push(t-trace.last)
+      trace.times.push(t)
+      trace.last=t
+      trace.frame=requestAnimationFrame(frame)
+    }
+    trace.frame=requestAnimationFrame(frame)
+ },event)
+ const stats=async()=>page.evaluate(()=>{
+    const t=window.__mix
+    cancelAnimationFrame(t.frame)
+    const posted=t.kind.at(-1)
+    const elapsed=posted.at-t.started
+    if(t.started<0||elapsed<0)throw Error('no audio request')
+    const gaps=t.gaps.filter((v,i)=>t.times[i]>=t.started&&t.times[i]-v<=posted.at)
+    return {n:gaps.length,max:Math.max(0,...gaps),pauses:gaps.filter(v=>v>50),elapsed,
+     bytes:t.deliveries.at(-1)?.bytes,
+     prepare:t.deliveries.at(-1)?.at-t.posts.at(-1)?.at||null,
+     key:posted.key,events:posted.n}
+ })
+ await begin('click')
+ await el('play').click()
+ await playing()
+ await settle(page)
+ const start=await stats()
+ assert.equal(start.key,60)
+ const shown=await state()
+ console.info('PREPARE_TIMING',JSON.stringify({mode:trial.mode,off:trial.blocked,start,opened:shown.opened,posted:shown.posted}))
+ if(trial.mode==='change'){
+    assert.equal(shown.opened,1)
+    assert.equal(shown.posted,trial.blocked?0:1)
+    if(!trial.blocked)assert(start.bytes>0)
+ }else assert.equal(shown.opened,0)
+ // Edit the first selected note during playback. The player must receive
+ // the edited note and the UI must keep this change through the return.
+ await el('stop').click()
+ await settle(page)
+ await page.mouse.click(x,p.y)
+ assert(await el('delete').isEnabled())
+ await canvas.focus()
+ await begin('keydown')
+ await page.keyboard.press('Space')
+ await playing()
+ await settle(page)
+ const warm=await stats()
+ assert.equal(warm.key,60)
+ const last=(await state()).kind.length
+ await begin('keydown')
+ await page.keyboard.press('ArrowUp')
+ await page.waitForFunction(n=>window.__mix.kind.length>n,last,{timeout:30000})
+ await settle(page)
+ const edited=await stats()
+ const current=await state()
+ console.info('PLAYING_EDIT',JSON.stringify({edited,opened:current.opened,posted:current.posted}))
+ assert.equal(edited.key,61)
+ assert.equal(await el('pitch').inputValue(),'61')
+ assert.equal(await el('play').getAttribute('data-mode'),'playing')
+ if(trial.mode==='change'&&!trial.blocked){
+    assert.equal(current.opened,1)
+    assert.equal(current.posts.at(-1).edits,1)
+    assert.equal(current.posts.at(-1).lasts,491520)
+ }
+ await el('stop').click()
+ await el('undo').click()
+ assert(await el('save').isDisabled())
+ await el('redo').click()
+ assert.equal(await el('pitch').inputValue(),'61')
+ if(trial.n<2)await capture(page,trial,'mix')
+ const bytes=await download(page,el,'export')
+ const notes=readNotes(bytes)
+ assert.equal(notes[0].pitch,61)
+ assert.equal(notes.length,2048)
+ assert((await download(page,el,'original')).equals(trial.bytes))
+
+ let burst
+ if(trial.n<2) {
+   await canvas.focus()
+   await page.keyboard.press('Space')
+   await playing()
+   await settle(page)
+   const before=await state()
+   await begin('keydown')
+   const presses=[]
+   for(let i=0;i<6;i++){
+      presses.push(await page.evaluate(()=>performance.now()))
+      await page.keyboard.press('ArrowUp')
+      await page.evaluate(()=>new Promise(requestAnimationFrame))
+   }
+   await page.waitForFunction(n=>window.__mix.kind.length>n&&window.__mix.kind.at(-1).key===67,before.kind.length,{timeout:30000})
+   await settle(page)
+   const delivered=await state()
+   const now=await stats()
+   burst={...now,keys:delivered.kind.slice(before.kind.length).map(k=>k.key),posts:delivered.posted-before.posted,last:delivered.kind.at(-1).at-presses.at(-1),interval:presses.at(-1)-presses[0]}
+   console.info('PLAYING_BURST',JSON.stringify(burst))
+   assert.equal(await el('pitch').inputValue(),'67')
+   assert.equal(burst.key,67)
+   await el('stop').click()
+ }
+ const sourceLength=midiSourcePattern(importMidiSource(trial.bytes)).ticks
+ assert.equal(sourceLength,491520-(trial.partial?60:0))
+ assert.equal(warnings.length, trial.blocked?1:0)
+ trial.result={sourceLength,warnings,partial:!!trial.partial,blocked:!!trial.blocked,start,warm,edited,burst,opened:current.opened,posted:current.posted}
+}
+
+return {example:midiExample,trialPage}
+})(),
+seq2:(()=>{
+function midiExample() {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let event=0; event<2048; event++){
+      const tick=event*240
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+120,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:2048*240, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+
+async function trialPage(page,app,trial){
+ const {el,canvas}=await renderMidi(page,app,trial)
+ const p=await points(canvas)
+ const x=t=>p.x-p.beat/3+p.beat*t
+ const y=p.top+12
+ await page.evaluate(b=>{window.__midi=b},trial.bytes.toString('base64'))
+ const get=()=>page.evaluate(()=>window.__songTimes.received)
+ await canvas.focus()
+ await page.keyboard.press('Space')
+ await app.locator('[data-el=play][data-mode=playing]').waitFor({timeout:25000})
+ const steady=await page.evaluate(async()=>{
+   const gaps=[]
+   let time=performance.now()
+   for(let i=0;i<30;i++){
+     const then=await new Promise(requestAnimationFrame)
+     if(i)gaps.push(then-time)
+     time=then
+   }
+   return gaps
+ })
+ const samples=[],switches=[]
+ for(const [from,to] of [[0,2.5],[1.75,.25],[.5,3],[3.25,1],[.25,2.75],[3,1.25]]) {
+   await page.mouse.move(x(from),y)
+   const size=(await get()).length
+   const finish=await observeGesture(app)
+   await page.mouse.down()
+   await page.mouse.move(x(to),y,{steps:12})
+   await page.mouse.up()
+   await page.waitForFunction(size=>window.__songTimes.received.length>size,size,{timeout:10000})
+   await settle(page)
+   samples.push(await finish())
+   const post=(await get()).at(-1)
+   switches.push(post)
+   assert(post.n>=49152&&post.elapsed>=0,JSON.stringify(post))
+   assert.equal(await el('play').getAttribute('data-mode'),'playing')
+   assert.deepEqual([Number(await el('loopA').inputValue()),Number(await el('loopB').inputValue())],[Math.min(from,to),Math.max(from,to)])
+ }
+ if(!trial.n)await capture(page,trial,'live')
+ await el('stop').click()
+ await settle(page)
+ console.info('PLAYER_POST',JSON.stringify(switches))
+
+ trial.result={samples,switches,steady}
+}
+
+return {example:midiExample,trialPage}
+})(),
+wave2:(()=>{
+function waveExample(){
+  const frames=96000,sampleRate=48000
+  const bytes=Buffer.alloc(44+2*frames)
+  bytes.write('RIFF',0);bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8)
+  bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22)
+  bytes.writeUInt32LE(sampleRate,24);bytes.writeUInt32LE(sampleRate*2,28)
+  bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34)
+  bytes.write('data',36);bytes.writeUInt32LE(frames*2,40)
+  // A reproducible low-level test signal. No recordings are read.
+  let seed=20261230
+  for(let n=0;n<frames;n++){
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0
+    bytes.writeInt16LE((seed>>>22)-512,44+n*2)
+  }
+  return bytes
+}
+
+
+
+async function trialPage(page,app,trial){
+ const el=k=>app.locator('[data-el="'+k+'"]'),a=k=>el('audio').locator('[data-a="'+k+'"]')
+ await el('file').setInputFiles({name:'Edge.wav',mimeType:'audio/wav',buffer:trial.bytes})
+ const canvas=a('canvas')
+ await canvas.waitFor()
+ await canvas.scrollIntoViewIfNeeded()
+ await settle(page)
+ const box=await canvas.boundingBox()
+ const px=f=>box.x+box.width*f
+ const y=box.y+box.height/2
+ const selection=async()=>[Number(await a('from').inputValue()),Number(await a('to').inputValue())]
+ if(trial.mode==='change'){
+    await page.mouse.click(px(.31),y)
+    assert.deepEqual(await selection(),[0,96000])
+    const ends=await a('plot').evaluate(node=>{
+      const width=node.clientWidth
+      return [...node.querySelectorAll('.ms-wave-edge')].map(el=>{
+        const cap=getComputedStyle(el,'::after'),x=parseFloat(cap.left),w=parseFloat(cap.width)
+        return x>=0 && x+w<=width+.01 && w>0
+      })
+    })
+    assert.deepEqual(ends,[true,true])
+ }
+ const read=async()=>a('ruler').evaluate(node=>{
+   const result=node._edits
+   node._observer.disconnect()
+   return result
+ })
+ const start=async()=>a('ruler').evaluate(node=>{
+   node._edits=0
+   node._observer=new MutationObserver(r=>{node._edits+=r.length})
+   node._observer.observe(node,{childList:true})
+ })
+ const samples=[],rulers=[],paced=[]
+ for(const [from,to] of [[.1,.7],[.8,.25],[.32,.62],[.73,.13],[.2,.6]]){
+    await page.mouse.move(px(from),y)
+    await start()
+    const finish=await observeGesture(app)
+    await page.mouse.down()
+    await page.mouse.move(px(to),y,{steps:24})
+    await page.mouse.up()
+    await settle(page)
+    samples.push(await finish())
+    rulers.push(await read())
+    const [lo,hi]=await selection()
+    const dx=2*96000/box.width
+    assert(Math.abs(lo-96000*Math.min(from,to))<=dx)
+    assert(Math.abs(hi-96000*Math.max(from,to))<=dx)
+ }
+ // Send one new pointer position per requested frame as well as the unpaced bursts.
+ for(const [from,to] of [[.12,.78],[.67,.21],[.32,.92],[.2,.6]]){
+   await page.mouse.move(px(from),y)
+   await start()
+   const finish=await observeGesture(app)
+   await page.mouse.down()
+   for(let i=1;i<=30;i++){
+      await page.evaluate(()=>new Promise(requestAnimationFrame))
+      await page.mouse.move(px(from+(to-from)*i/30),y)
+   }
+   await page.mouse.up()
+   await settle(page)
+   paced.push(await finish())
+   rulers.push(await read())
+   const [lo,hi]=await selection()
+   assert(Math.abs(lo-96000*Math.min(from,to))<=2*96000/box.width)
+   assert(Math.abs(hi-96000*Math.max(from,to))<=2*96000/box.width)
+ }
+ let [from,to]=await selection()
+ if(trial.mode==='change'){
+   assert(rulers.every(n=>n===0))
+   await page.mouse.move(px(.6),y)
+   await page.mouse.down()
+   await page.mouse.move(px(.85),y,{steps:12})
+   await settle(page)
+   assert((await selection())[1]>to)
+   await page.keyboard.press('Escape')
+   await page.mouse.up()
+   assert.deepEqual(await selection(),[from,to])
+   await page.mouse.move(px(.3),y)
+   await page.keyboard.down('Shift')
+   await page.mouse.down()
+   await page.mouse.move(px(.42),y,{steps:6})
+   await page.mouse.up()
+   await page.keyboard.up('Shift')
+   const [before,after]=await selection()
+   assert.equal(after-before,to-from)
+   assert(before>from)
+   await page.keyboard.press('ArrowLeft')
+   await page.keyboard.press('Shift+ArrowRight')
+   ;[from,to]=await selection()
+   assert.deepEqual([from,to],[before-1,after])
+   const zoom=page.waitForResponse(r=>r.url().endsWith('/command')&&r.request().postDataJSON().op==='waveform')
+   await page.keyboard.press('z')
+   const detail=(await (await zoom).json()).value
+   assert.deepEqual([detail.startFrame,detail.endFrame],[from,to])
+   await a('waveStatus').waitFor({state:'hidden'})
+   await page.keyboard.press('z')
+   assert(await a('fit').isDisabled())
+   if(trial.n===1){
+     await page.keyboard.press('Enter')
+     await page.waitForFunction(()=>!document.querySelector('[data-a=head]').hidden,null,{timeout:8000})
+     await a('stop').click()
+   }
+ }
+ if(trial.n<2)await capture(page,trial,'wave')
+ assert(await el('save').isDisabled())
+ await a('trim').click()
+ await a('undo').click()
+ assert(await a('reset').isDisabled())
+ await a('redo').click()
+ assert(await a('reset').isEnabled())
+ await el('save').click()
+ await page.waitForFunction(()=>document.querySelector('.music-studio [data-el=saved]')?.textContent==='저장됨')
+ await el('fileMenu').locator('summary').click()
+ const request=page.waitForResponse(r=>r.url().endsWith('/command')&&r.request().postDataJSON().op==='open')
+ await el('reload').click()
+ const saved=(await (await request).json()).value.audio.edit
+ assert.deepEqual([saved.startFrame,saved.endFrame],[from,to])
+ const bytes=await download(page,el,'export')
+ assert.equal(bytes.subarray(0,4).toString(),'RIFF')
+ assert.equal(bytes.readUInt32LE(40),2*(to-from))
+ assert(bytes.subarray(44).equals(trial.bytes.subarray(44+2*from,44+2*to)))
+ assert((await download(page,el,'original')).equals(trial.bytes))
+ trial.result={samples,paired:paced,rulers,box,from,to,frames:to-from,verified:true}
+}
+
+return {example:waveExample,trialPage}
+})(),
+pick:(()=>{
+function midiExample() {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const initial = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 || channel === 11 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let bar=0; bar<64; bar++){
+      const tick=bar*1920, pitch=channel===11 ? (bar===0?36:84) : initial
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+480,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:1920*64, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+
+async function trialPage(page,app,trial){
+  const {el,canvas}=await renderMidi(page,app,trial)
+  const {touch,mode}=trial
+  const use=target=>touch?target.tap():target.click()
+  const flag=async field=>Number(await el(field).inputValue())
+  const visible=async()=>el('tracks').evaluate(list=>{
+    const row=list.querySelector('.is-selected'),r=row.getBoundingClientRect(),bounds=list.getBoundingClientRect()
+    return {scroll:list.scrollTop,shown:r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1,row:row.querySelector('.ms-track-number').textContent}
+  })
+  const saved=async()=>page.waitForFunction(()=>{
+    const studio=document.querySelector('.music-studio')
+    return studio.querySelector('[data-el=saved]')?.textContent==='저장됨'&&!studio.querySelector('[data-el=editor]').inert
+  })
+  const go=async(x,y)=>touch?page.touchscreen.tap(x,y):page.mouse.click(x,y)
+  if(!touch) {
+    const p=await points(canvas)
+    await go(p.x,p.y)
+    assert.equal(await flag('pitch'),60)
+    await canvas.press('Escape')
+  }
+  await use(el('next'))
+  await settle(page)
+  const rows=el('tracks').locator('.ms-track-row')
+  const menu=el('trackChoice')
+  let location, keys, restored, timing=[]
+  const index=()=>menu.evaluate(node=>node.selectedIndex)
+  const selected=async()=>app.evaluate(root=>{
+    const el=id=>root.querySelector('[data-el='+id+']')
+    const row=root.querySelector('.ms-track-row.is-selected')
+    const menu=el('trackChoice')
+    const box=menu.getBoundingClientRect()
+    return {n:menu.selectedIndex,row:row.querySelector('.ms-track-number').textContent,
+      text:menu.options[menu.selectedIndex]?.text,document:el('document').scrollTop,menuX:box.left,width:box.width,inside:box.right<=innerWidth&&box.left>=0,
+      hit:document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)===menu}
+  })
+  if(mode==='base'){
+    await rows.nth(11).locator('button[aria-current]').click()
+  }else{
+    await use(el('toggleTracks'))
+    await menu.scrollIntoViewIfNeeded()
+    await settle(page)
+    const before=await selected()
+    await menu.selectOption({index:11})
+    await settle(page)
+    location=await selected()
+    console.info('TRACK_CHOICE',trial.n,JSON.stringify({before,location}))
+    assert.equal(location.row,'12')
+    assert.notEqual(location.text,before.text)
+    assert.equal(location.n,11)
+    assert(location.inside&&location.hit&&location.width>40)
+    assert.equal(location.document,before.document)
+    assert(await el('tracks').isHidden())
+    if(touch)await capture(page,trial,'choice')
+    await use(el('toggleTracks'))
+    await settle(page)
+    restored=await visible()
+    console.info('TRACK_RESTORED',JSON.stringify(restored))
+    assert(restored.shown)
+    assert.equal(restored.row,'12')
+    if(!touch){
+      const name=n=>rows.nth(n).locator('button[aria-current]')
+      const lane=n=>rows.nth(n).locator('canvas[data-range]')
+      for(const [target,key,to] of [[name(11),'ArrowUp',10],[name(10),'Home',0],[lane(0),'ArrowDown',1],[lane(1),'End',11]]){
+        const finish=await observeGesture(app)
+        await target.press(key)
+        await settle(page)
+        timing.push(await finish())
+        assert.equal(await index(),to)
+        assert(await rows.nth(to).evaluate(row=>row.contains(document.activeElement)))
+      }
+      keys=await visible()
+      assert(keys.shown)
+      assert.equal(keys.row,'12')
+    }
+  }
+  assert.equal(await flag('seek'),0)
+  await canvas.scrollIntoViewIfNeeded()
+  if(touch)await el('roll').locator('.ms-key-zoom').tap()
+  await settle(page)
+  const p=await points(canvas)
+  if(!touch)await page.mouse.move(p.x,p.y)
+  await settle(page)
+  const hover=await readout(app)
+  console.info('ROLL_BAND',trial.n,JSON.stringify(hover))
+  if(trial.n<2)await capture(page,trial,'passage')
+  if(mode==='base'){
+    assert(!hover.text.some(s=>s.includes('(84)')))
+    trial.result={hover}
+    return
+  }
+  await go(p.x,p.y)
+  await settle(page)
+  assert.equal(await flag('pitch'),84)
+  assert.equal(await flag('tick'),4)
+  if(touch){
+    await app.locator('.ms-roll-properties').tap()
+    await el('pitch').fill('85')
+    await el('apply').tap()
+  }else{
+    await canvas.press('ArrowUp')
+  }
+  assert.equal(await flag('pitch'),85)
+  assert.equal(await index(),11)
+  await use(el('save'))
+  await saved()
+  assert.equal(await index(),11)
+  const notes=midiSourcePattern(importMidiSource(await download(page,el,'export'))).notes
+  const samples=notes.filter(note=>[0,11].includes(note.channel)&&note.start<3840).map(n=>[n.channel,n.start,n.pitch])
+  assert.deepEqual(samples,[[0,0,60],[11,0,36],[0,1920,60],[11,1920,85]])
+  assert((await download(page,el,'original')).equals(trial.bytes))
+  trial.result={location,keys,restored,hover,samples,timing}
+}
+return {example:midiExample,trialPage}
+})(),
+units2:(()=>{
+function midiExample(eighth=false) {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const initial = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 || channel === 11 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    if(eighth&&channel===0)events.push({kind:'meta',tick:0,type:0x58,data:[6,3,24,8]})
+    for(let bar=0; bar<64; bar++){
+      const tick=bar*1920, pitch=channel===11 ? (bar===0?36:84) : initial
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+480,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:1920*64, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+async function visibleReadout(app){
+  return app.locator('.ms-roll-readout').evaluate(bar=>{
+    const bbox=bar.getBoundingClientRect()
+    const doc=bar.closest('[data-el=document]').getBoundingClientRect()
+    const sample=(x,y)=>{const hit=document.elementFromPoint(x,y);return {bar:bar.contains(hit),where:hit?.className||hit?.nodeName}}
+    const cells=[...bar.querySelectorAll('button,span')].filter(span=>span.offsetWidth>0&&span.textContent)
+    const seen=cells.map(span=>{
+      const text=document.createRange()
+      text.selectNodeContents(span)
+      const r=text.getBoundingClientRect()
+      return {text:span.textContent,cut:span.scrollWidth>span.clientWidth+1,hit:sample((r.left+r.right)/2,(r.top+r.bottom)/2)}
+    })
+    const edges=[bbox.left+3,bbox.right-3].flatMap(x=>[bbox.top+2,bbox.bottom-2].map(y=>sample(x,y)))
+    const roll=bar.previousElementSibling.getBoundingClientRect()
+    const fits=bbox.bottom<=doc.bottom+1&&bbox.top>=doc.top-1&&bbox.left>=doc.left-1&&bbox.right<=doc.right+1
+    const hits=seen.length>=5&&seen.every(c=>c.hit.bar&&!c.cut)
+    return {hits,fits,top:roll.top,left:roll.left,bottom:bbox.bottom,height:roll.height,seen,edges}
+  })
+}
+
+async function trialPage(page,app,trial){
+  const {el,canvas}=await renderMidi(page,app,trial)
+  const flag=async name=>el(name).inputValue().then(Number)
+  const key=value=>page.keyboard.press(value)
+  const properties=app.locator('.ms-roll-properties')
+  const focus=locator=>locator.evaluate(node=>node===document.activeElement)
+  const inspect=async()=>[await flag('pitch'),await flag('tick'),await flag('duration'),await flag('velocity')]
+  const saves=()=>trial.calls.filter(call=>call==='save').length
+  const saved=async()=>page.waitForFunction(()=>{
+    const studio=document.querySelector('.music-studio')
+    return studio.querySelector('[data-el=saved]')?.textContent==='저장됨'&&!studio.querySelector('[data-el=editor]').inert
+  })
+  const onScreen=locator=>locator.evaluate(node=>{
+    const r=node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))
+  })
+
+  if(trial.touch)await el('roll').locator('.ms-key-zoom').tap()
+  await canvas.scrollIntoViewIfNeeded()
+  await settle(page)
+  const p=await points(canvas)
+  if(trial.touch)await page.touchscreen.tap(p.x,p.y)
+  else await page.mouse.click(p.x,p.y)
+  assert.deepEqual(await inspect(),[60,0,1,90])
+  if(trial.mode==='base'){
+    assert.equal(await el('timeUnit').count(),0)
+    trial.result={original:await inspect()}
+    return
+  }
+  if(trial.touch)await properties.tap()
+  else await canvas.press('i')
+  const unit=el('timeUnit')
+  const choose=async value=>{await unit.selectOption(value);await settle(page)}
+  const point=()=>el('notePosition').evaluate(n=>{
+    const rect=e=>e.getBoundingClientRect()
+    const r=rect(n), root=n.closest('.music-studio'),viewport=rect(root.querySelector('[data-el=document]'))
+    const hit=[...root.querySelectorAll('.ms-roll-readout span:not(.ms-roll-hint),.ms-inspector input,.ms-inspector select,.ms-inspector button')].filter(other=>{
+      const b=rect(other)
+      return b.width&&b.height&&b.bottom>r.top+.1&&r.bottom-.1>b.top&&r.right>b.left+.1&&b.right-.1>r.left
+    }).map(e=>e.dataset.el||e.textContent)
+    return {x:r.x,y:r.y,w:r.width,h:r.height,text:n.textContent,fit:r.width>0&&r.top>=viewport.top-1&&r.bottom<=viewport.bottom+1&&r.right<=viewport.right+1&&r.x>=viewport.x-1&&n.scrollWidth<=n.clientWidth+1,hit}
+  })
+  assert(await focus(el('pitch')))
+  await choose('tick')
+  assert.deepEqual(await inspect(),[60,0,480,90])
+  assert(await el('save').isDisabled())
+  assert(await el('undo').isDisabled())
+  await el('tick').fill('601.5')
+  await choose('beat')
+  assert.equal(await unit.inputValue(),'tick')
+  await el('save').click()
+  await settle(page)
+  assert.equal(saves(),0)
+  assert.equal(await flag('tick'),601.5)
+  assert((await el('message').textContent()).includes('정수 틱'))
+  await el('tick').fill('601')
+  await el('duration').fill('239')
+  const stage=await point()
+  assert(stage.text.startsWith('입력 중'))
+  assert(!(await el('message').textContent()).includes('정수 틱'))
+  await capture(page,trial,trial.eighth?'ticks-68':'ticks')
+  console.info('LIVE_TICK_POSITION',trial.n,JSON.stringify(stage))
+  assert(stage.fit&&!stage.hit.length)
+  assert(stage.text.includes(trial.eighth?'1마디 3박 +121틱':'1마디 2박 +121틱'))
+  assert(stage.text.includes('601틱'))
+  await choose('beat')
+  assert.equal(Math.round(480*await flag('tick')),601)
+  assert.equal(Math.round(480*await flag('duration')),239)
+  if(!trial.touch){
+    await el('scoreView').click()
+    await el('scoreTools').locator('[data-tool=properties]').click()
+    assert(await focus(el('pitch')))
+  }
+  await choose('tick')
+  assert.deepEqual(await inspect(),[60,601,239,90])
+  await el('tick').focus()
+  const other=await point()
+  console.info('AFTER_TICK_SWITCH',trial.n,JSON.stringify(other))
+  if(!trial.touch)await capture(page,trial,trial.eighth?'paper-68':'paper')
+  assert(other.fit&&!other.hit.length)
+  assert.equal(stage.text,other.text)
+  if(trial.touch)await el('apply').tap()
+  else await key('Enter')
+  await settle(page)
+  assert(!(await el('notePosition').textContent()).includes('입력 중'))
+  await el('undo').click()
+  assert.deepEqual(await inspect(),[60,0,480,90])
+  await el('redo').click()
+  assert.deepEqual(await inspect(),[60,601,239,90])
+  await el('save').click()
+  await saved()
+  assert.equal(await unit.inputValue(),'tick')
+  assert.equal(saves(),1)
+  const edited=readNotes(await download(page,el,'export'))
+  assert.deepEqual([edited[0].pitch,edited[0].start,edited[0].duration],[60,601,239])
+  assert((await download(page,el,'original')).equals(trial.bytes))
+  let clicked
+  if(trial.n===1){
+    await el('rollView').click()
+    await el('stop').click()
+    await settle(page)
+    const lane=el('tracks').locator('.ms-track-lane canvas').nth(11)
+    await lane.scrollIntoViewIfNeeded()
+    const box=await lane.boundingBox()
+    await page.mouse.click(box.x+box.width*2160/(1920*64),box.y+box.height/2)
+    await settle(page)
+    const near=await points(canvas)
+    await page.mouse.click(near.x,near.y)
+    clicked=await inspect()
+    console.info('LANE_JUMP',clicked)
+    assert.deepEqual(clicked,[84,1920,480,90])
+    assert(await el('save').isDisabled())
+  }
+  trial.result={meter:trial.eighth?'6/8':'4/4',stage,other,clicked,savedNotes:edited.length,first:[edited[0].start,edited[0].duration]}
+}
+return {example:midiExample,trialPage}
+})(),
+fine2:(()=>{
+function midiExample() {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let bar=0; bar<64; bar++){
+      const tick=bar*384
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+96,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:384*64, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:96})))
+}
+
+
+async function visibleReadout(app){
+  return app.locator('.ms-roll-readout').evaluate(bar=>{
+    const bbox=bar.getBoundingClientRect()
+    const doc=bar.closest('[data-el=document]').getBoundingClientRect()
+    const sample=(x,y)=>{const hit=document.elementFromPoint(x,y);return {bar:bar.contains(hit),where:hit?.className||hit?.nodeName}}
+    const cells=[...bar.querySelectorAll('button,span')].filter(span=>span.offsetWidth>0&&span.textContent)
+    const seen=cells.map(span=>{
+      const text=document.createRange()
+      text.selectNodeContents(span)
+      const r=text.getBoundingClientRect()
+      return {text:span.textContent,cut:span.scrollWidth>span.clientWidth+1,hit:sample((r.left+r.right)/2,(r.top+r.bottom)/2)}
+    })
+    const edges=[bbox.left+3,bbox.right-3].flatMap(x=>[bbox.top+2,bbox.bottom-2].map(y=>sample(x,y)))
+    const roll=bar.previousElementSibling.getBoundingClientRect()
+    const fits=bbox.bottom<=doc.bottom+1&&bbox.top>=doc.top-1&&bbox.left>=doc.left-1&&bbox.right<=doc.right+1
+    const hits=seen.length>=5&&seen.every(c=>c.hit.bar&&!c.cut)
+    return {hits,fits,top:roll.top,left:roll.left,bottom:bbox.bottom,height:roll.height,seen,edges}
+  })
+}
+async function trialPage(page,app,trial){
+  const {el,canvas}=await renderMidi(page,app,trial)
+  const change=trial.mode==='change'
+  const dimensions=async()=>app.evaluate(node=>{
+    const el=id=>node.querySelector('[data-el='+id+']')
+    const rect=id=>el(id).getBoundingClientRect()
+    const doc=rect('document'),roll=rect('roll'),tracks=rect('tracks')
+    const keys=el('roll').querySelector('.ms-key-zoom')
+    const properties=['pitch','tick','duration','velocity','apply'].map(id=>{
+      const box=rect(id)
+      return {id,bottom:box.bottom,valid:document.elementFromPoint(box.left+box.width/2,box.bottom-1)===el(id)}
+    })
+    return {bottom:doc.bottom,height:roll.height,tracks:tracks.height,
+      keyHeight:(roll.height-83)/(keys?.getAttribute('aria-pressed')==='true'?13:25),properties,
+      fit:properties.every(field=>field.bottom<=doc.bottom+1 && field.valid)}
+  })
+  const flag=async name=>el(name).inputValue().then(Number)
+  const start=await dimensions()
+  if(trial.n<2)await capture(page,trial,'layout')
+  if(trial.touch){
+    await el('roll').locator('.ms-key-zoom').tap()
+    await settle(page)
+    const frame=await el('document').boundingBox()
+    const shownAtZoom=await app.locator('.ms-roll-readout').boundingBox()
+    assert(shownAtZoom.y+shownAtZoom.height<=frame.y+frame.height+1)
+    const large=await dimensions()
+    const p=await points(canvas)
+    assert(large.keyHeight>start.keyHeight)
+    const x=p.x, y=p.top+25+large.keyHeight*6.5
+    await page.touchscreen.tap(x,y)
+    await settle(page)
+    assert.equal(await flag('pitch'),60)
+    assert(await el('delete').isEnabled())
+    await capture(page,trial,'keys')
+    const shown=await visibleReadout(app)
+    const read=await readout(app)
+    let moved
+    if(page.context().browser().browserType().name()==='chromium'){
+      const session=await page.context().newCDPSession(page)
+      try{
+        const touch=(type,points)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:points})
+        await touch('touchStart',[{x,y}])
+        for(let i=1;i<=10;i++)await touch('touchMove',[{x:x+i*p.beat/10,y:y-i*2*large.keyHeight/10}])
+        await touch('touchEnd',[])
+        await settle(page)
+        moved=[await flag('pitch'),await flag('tick')]
+        assert.deepEqual(moved,[62,1])
+        await capture(page,trial,'touch-drop')
+      }finally{await session.detach()}
+    }
+    console.info('TOUCH',JSON.stringify({shown,read,moved}))
+    assert(shown.fits&&shown.hits&&read.fit,'The note coordinates must be in the visible area')
+    assert.deepEqual(read.cuts,[])
+    trial.result={start,large,moved,read,shown}
+    return
+  }
+
+  const p=await points(canvas)
+  const x=p.x-p.beat/3+3, y=p.top+12
+  await page.mouse.click(p.x,p.y)
+  assert(await el('delete').isEnabled())
+  const moved=await canvas.evaluate((node,{x,y})=>{
+    for(let i=0;i<13;i++){
+      const wheel=new WheelEvent('wheel',{deltaY:1,clientX:x,clientY:y,shiftKey:true,bubbles:true,cancelable:true})
+      if(node.dispatchEvent(wheel))return false
+    }
+    return true
+  },{x,y})
+  assert(moved)
+  await page.mouse.click(x,y)
+  const here=await flag('seek')
+  const expected=Math.trunc(13*96/p.beat)+Math.round(3*96/p.beat)
+  if(change)assert(Math.abs(expected-here)<=1,JSON.stringify({here,expected,p}))
+  await el('prev').click()
+  const before=await points(canvas)
+  await page.mouse.move(before.x+1.25*before.beat,before.y)
+  await page.mouse.down()
+  const shift=offset=>el('roll').evaluate((node,by)=>node.style.transform='translateY('+by+'px)',offset)
+  await shift(21)
+  await settle(page)
+  await page.mouse.up()
+  await settle(page)
+  const placed=[await flag('tick'),await flag('pitch')]
+  console.info('FINE', JSON.stringify({here,expected,placed}))
+  await shift(0)
+  if(change){
+    assert.deepEqual(placed,[1.5,60])
+    await settle(page)
+    const q=await points(canvas)
+    await page.mouse.move(q.x+1.25*q.beat,q.y)
+    await page.mouse.down()
+    await page.mouse.move(q.x+1.5*q.beat,q.y-3*q.row,{steps:9})
+    await shift(24)
+    await settle(page)
+    await page.mouse.up()
+    await shift(0)
+    assert.match(await el("message").textContent(),/건반 위치/)
+    assert.deepEqual([await flag('tick'),await flag('pitch')],placed)
+    const bytes=await download(page,el,'export')
+    assert.deepEqual(readNotes(bytes).slice(0,2).map(n=>[n.start,n.pitch,n.duration]),[[0,60,96],[144,60,24]])
+  }
+  trial.result={here,expected,placed,p}
+}
+
+return {example:midiExample,trialPage}
+})(),
+mixSolo:(()=>{
+function midiExample(tail=0,length=2048) {
+  const tracks = Array.from({ length: 12 }, (_, channel) => {
+    const pitch = channel === 9 ? 38 : 60 + channel
+    const title = channel === 0 ? 'Keys' : channel === 9 ? 'Drums' : 'Part ' + (channel + 1)
+    const events = [{ kind:'meta', tick:0, type:3, data:[...new TextEncoder().encode(title)] }]
+    for(let event=0; event<length; event++){
+      const tick=event*240
+      events.push({kind:'channel',tick,bytes:[0x90+channel,pitch,90]},
+        {kind:'channel',tick:tick+120,bytes:[0x80+channel,pitch,0]})
+    }
+    events.push({ kind:'meta', tick:length*240-tail, type:0x2f, data:[] })
+    return events
+  })
+  return Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, {ppq:480})))
+}
+
+
+
+async function trialPage(page,app,trial){
+ const {el,canvas}=await renderMidi(page,app,trial)
+ const rows=el('tracks').locator('.ms-track-row')
+ if(await el('tracks').isHidden())await el('toggleTracks').click()
+ await rows.first().waitFor()
+ const total=12
+ const all=Array.from({length:total},(_,i)=>i)
+ const on=async()=>app.locator('[data-el=play][data-mode=playing]').waitFor({timeout:25000})
+ const state=()=>page.evaluate(()=>window.__mix)
+ const p=await points(canvas)
+ const reports=[]
+ await page.evaluate(()=>window.__mix.inspect=true)
+ await page.mouse.click(p.x-p.beat/3+p.beat/10,p.y)
+ assert.equal(await el('pitch').inputValue(),'60')
+ await canvas.focus()
+ await el('play').click()
+ await on()
+ await settle(page)
+ assert.equal((await state()).kind.at(-1).n,49152)
+  const begin=async event=>page.evaluate(event=>{
+    const trace=window.__mix
+    trace.gaps=[]
+    trace.times=[]
+    trace.at=performance.now()
+    trace.last=trace.at
+    trace.started=-1
+    const start=e=>{
+      if(event==='keydown'&&!['ArrowUp',' '].includes(e.key))return
+      trace.started=performance.now()
+      window.removeEventListener(event,start,true)
+    }
+    window.addEventListener(event,start,true)
+    const frame=()=>{
+      const t=performance.now()
+      trace.gaps.push(t-trace.last)
+      trace.times.push(t)
+      trace.last=t
+      trace.frame=requestAnimationFrame(frame)
+    }
+    trace.frame=requestAnimationFrame(frame)
+ },event)
+ const stats=async()=>page.evaluate(()=>{
+    const t=window.__mix
+    cancelAnimationFrame(t.frame)
+    const posted=t.kind.at(-1)
+    const elapsed=posted.at-t.started
+    if(t.started<0||elapsed<0)throw Error('no audio request')
+    const gaps=t.gaps.filter((v,i)=>t.times[i]>=t.started&&t.times[i]-v<=posted.at)
+    return {n:gaps.length,max:Math.max(0,...gaps),pauses:gaps.filter(v=>v>50),elapsed,
+     bytes:t.deliveries.at(-1)?.bytes,
+     prepare:t.deliveries.at(-1)?.at-t.posts.at(-1)?.at||null,
+     key:posted.key,events:posted.n,channels:posted.channels,kind:posted.kind}
+ })
+
+ async function action(name, channels, perform, key=60, event='click'){
+   const previous=await state()
+   await begin(event)
+   await perform()
+   await page.waitForFunction(n=>window.__mix.kind.length>n,previous.kind.length,{timeout:22000})
+   await settle(page)
+   const report=await stats()
+   const result=await state()
+   assert.equal(report.kind,'change',name)
+   assert.equal(result.opened,1)
+   assert.equal(result.deliveries.length,previous.deliveries.length+1)
+   assert.equal(report.events,4096*channels.length,name)
+   assert.deepEqual(report.channels,all.map(i=>channels.includes(i)?4096:0),name)
+   if(channels.includes(0))assert.equal(report.key,key,name)
+   else assert.equal(report.key,undefined,name)
+   assert.equal(await el('play').getAttribute('data-mode'),'playing',name)
+   reports.push({name,...report})
+ }
+ const button=(index,letter)=>rows.nth(index).locator('button').filter({hasText:new RegExp('^'+letter+'$')})
+ async function toggle(name, channels, index, letter, key){
+    const control=button(index,letter)
+    const pressed=await control.getAttribute('aria-pressed')
+    await action(name,channels,()=>control.click(),key)
+    assert.equal(await control.getAttribute('aria-pressed'),String(pressed!=='true'),name)
+ }
+ await toggle('mute',all.slice(1),0,'M')
+ await toggle('restore',all,0,'M')
+ await toggle('solo',[1],1,'S')
+ if(trial.n===1)await capture(page,trial,'solo')
+ await toggle('both',[0,1],0,'S')
+ await toggle('soloMute',[1],0,'M')
+ await canvas.focus()
+ await action('hiddenEdit',[1],()=>page.keyboard.press('ArrowUp'),undefined,'keydown')
+ assert.equal(await el('pitch').inputValue(),'61')
+ await toggle('revealEdit',[0,1],0,'M',61)
+ await toggle('oneAgain',[0],1,'S',61)
+ await toggle('allAgain',all,0,'S',61)
+ await el('stop').click()
+ await el('undo').click()
+ assert.equal(await el('pitch').inputValue(),'60')
+ assert(await el('save').isDisabled())
+ await el('redo').click()
+ assert.equal(await el('pitch').inputValue(),'61')
+ if(trial.n<2){
+   const notes=midiSourcePattern(importMidiSource(await download(page,el,'export'))).notes
+   assert.equal(notes.length,24576)
+   assert.equal(notes.find(n=>n.channel===0).pitch,61)
+   assert((await download(page,el,'original')).equals(trial.bytes))
+ }
+ trial.result={reports,partial:!!trial.partial}
+}
+
+return {example:midiExample,trialPage}
+})()
+}
+const scenarios=[["nav2",1,1440],["inspect3",1,1440],["ruler",0,1440],["storm",0,1440],["mix3",1,1440],["mix3",2,1440,{"partial":true}],["seq2",0,1440],["mix3",3,1440,{"blocked":true}],["mix3",4,1440,{"cancel":true}],["wave2",1,1440],["pick",1,1440],["units2",1,1440],["units2",2,970,{"eighth":true}],["fine2",2,390],["inspect3",3,320],["units2",4,390,{"eighth":true}],["pick",5,320],["units2",5,320],["mixSolo",0,1440,{"mode":"base","partial":false}],["mixSolo",1,1440,{"mode":"change","partial":false}],["mixSolo",2,1440,{"mode":"change","partial":false}],["mixSolo",3,1440,{"mode":"base","partial":false}],["mixSolo",4,1440,{"mode":"change","partial":true}],["mixSolo",5,1440,{"mode":"base","partial":true}],["mixSolo",6,1440,{"mode":"base","partial":true}],["mixSolo",7,1440,{"mode":"change","partial":true}]]
+const verified={"head":"5f235ca4cec56ebfb90535e485e8a9d93f6d09a9","files":{"dashboard/src/lib/music-player/player.ts":"be4d983959b296cc8a7d4963d149844606d07d8b","dashboard/src/lib/music-player/smf.ts":"25eec977af4866f89775a08f75d370ccfddfdb57","dashboard/src/lib/music-player/song.ts":"56c5dc8d815739d0f783a9f0d0aa998dd22e5b37","lib/server/server_routes_http_routes_music.ml":"3858c4c3891705f53e35b779edd0d0e46f8a7616","lib/server/server_routes_http_routes_music.mli":"950d082b569e330f114d24bdb72ce25f413742bf","tools/alphatex/bundle-studio-package.mjs":"162b588784b46f68256999b8da1c0f53d38ef120","tools/alphatex/midi-source.mjs":"e2a21b98d7ef0dbb8ad2f99aabf86af394b8323d","tools/alphatex/studio-performance.mjs":"cd1acdf60989e83302b175a40ea16e1cf7bf726a","tools/alphatex/studio-web/audio-editor.mjs":"3b6e94d40f50a842de28a1f09332d4d5a85fb0b6","tools/alphatex/studio-web/note-edits.mjs":"27872f181dbf3a5303a93f78946bbcbd8f88b3d2","tools/alphatex/studio-web/note-index.mjs":"ed5584d388da4da0b54271250c5866db0fc108d2","tools/alphatex/studio-web/piano-roll.mjs":"162def0b864a115787845a9f3bd6837e3243610c","tools/alphatex/studio-web/playback-worker.mjs":"661d75e20c3a3268be0ea99f502feecd46bc5f6e","tools/alphatex/studio-web/playback.mjs":"6c94afbfb05690e32c90ed41169ef851b9e9b133","tools/alphatex/studio-web/roll-readout.css":"b6dc708c8dc4065b55bb21887e79a64e9fa078de","tools/alphatex/studio-web/roll-readout.mjs":"cbb70f86096b33533c5523e9894b7dc3b1f1619b","tools/alphatex/studio-web/score-tools.mjs":"0b612777bdf0a035331de7124bd6eaf5d27aa638","tools/alphatex/studio-web/studio.css":"3156d1c2baa7c22655c8b3a43bf9c478abab4426","tools/alphatex/studio-web/studio.mjs":"b51c6257a3168e0641f25e0730c3d7aa432fca9e","tools/alphatex/studio-web/track-panel.mjs":"121b21669d2a50319808ba79783b1038e87b902d"},"prs":[64813,64834,64857,64843,64850,64864,64855,64871,64868,64872,64878,64885,64886,64889,64905],"base":"7fb082ec901e80b5d2b168db0f28997e55640a60"}
+
+export async function trialPage(page,app,trial){
+  await tests[trial.test].trialPage(page,app,trial)
+  if(['ruler','seq2'].includes(trial.test)){
+    const worker=await page.evaluate(()=>window.__mix)
+    assert(worker.posts.length>0&&worker.deliveries.some(m=>m.bytes>0),'Expected a completed MIDI worker request')
+  }
+}
+export async function benchmark(directory,run){
+  for(const [name,blob] of Object.entries(verified.files)){
+    const bytes=await readFile(new URL('../../'+name,import.meta.url))
+    assert.equal(execFileSync('git',['hash-object','--stdin'],{input:bytes,encoding:'utf8'}).trim(),blob)
+  }
+  console.info('DAW_INPUTS '+JSON.stringify(verified))
+  const out=await mkdtemp(join(tmpdir(),'daw-release-'))
+  try{
+    execFileSync('pnpm',['install','--frozen-lockfile'],{cwd:root,stdio:'inherit'})
+    const builds=await bundle(await versions())
+    const {studioCommand}=await import('../../tools/alphatex/studio-command.mjs')
+    const errors=[]
+    for(const [step,[test,n,width,options={}]] of scenarios.entries()){
+      const work=await mkdtemp(join(tmpdir(),'daw-smoke-'))
+    const calls=[]
+    let workspace
+    const command=async ({expected_workspace,...request})=>{
+      // The HTTP route validates the workspace, then gives only the command to Studio.
+      assert(expected_workspace?.base_path && expected_workspace.masc_root)
+      workspace ??= expected_workspace
+      assert.deepEqual(expected_workspace,workspace)
+      if(request.op === 'record-diagnostic') {
+        // The separate native add-on worker isn't installed on dashboard runners.
+        assert.deepEqual(Object.keys(request).sort(),['event','op','outcome','reason'])
+        calls.push([request.event,request.outcome,request.reason])
+        return {recorded:true}
+      }
+      const answer=await studioCommand(work,request)
+      calls.push(request.op)
+      return answer
+    }
+
+      const touch=width<650
+      const height=({320:568,390:844,970:760,1440:900})[width]
+      const viewport={width,height}
+      const name=[test,n,width].join('-')
+      const bytes=tests[test].example((test==='mix3'||test==='mixSolo')?(options.partial?60:0):test==='units2'?!!options.eighth:undefined)
+      const trial={n,directory,name,mode:'change',test,touch,expectAudio:!touch&&test!=='wave2',viewport,assets:builds[options.mode??'change'],bytes,command,calls,...options}
+      try{
+        await run(trial)
+        const row={name,test,step,n,mode:trial.mode,width,calls,...trial.result}
+        await appendFile(join(directory,'daw.jsonl'),JSON.stringify(row)+'\n')
+        console.info('DAW_RESULT '+JSON.stringify(row))
+      }catch(error){errors.push(name);console.error('DAW_FAILED',name,error)}
+      finally{await rm(work,{recursive:true,force:true})}
+    }
+    assert.deepEqual(errors,[])
+  }finally{await rm(out,{recursive:true,force:true})}
+}

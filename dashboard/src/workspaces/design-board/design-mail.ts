@@ -146,7 +146,8 @@ export function openMail(store: DesignStore, counter: Counter, available: () => 
         if ((await pending)?.kind === 'sent') continue
         const found = await readChatOperation(keeper, messageId(name, pin))
         if (found.ok) continue
-        if (found.error.kind !== 'not_found') {
+        // Giving an answer and reading a Keeper's conversation have separate permissions.
+        if (found.error.kind !== 'not_found' && found.error.kind !== 'forbidden') {
           return err(`${keeper}에게 보낸 말을 확인하지 못했습니다. 다시 맡겨 주세요.`)
         }
         left.push(pin)
@@ -162,7 +163,8 @@ export function openMail(store: DesignStore, counter: Counter, available: () => 
       if (kind === 'unsent') return
       const cancelled = await cancelQueuedChatOperation(keeper, messageId(name, pin))
       if (cancelled.ok) notifySubmission(keeper, ['queue', 'waiting'])
-      else if (cancelled.error.kind !== 'not_found' && available()) {
+      else if (cancelled.error.kind !== 'not_found'
+        && (cancelled.error.kind !== 'forbidden' || kind !== 'unread') && available()) {
         pushShellToast(cancelled.error.kind === 'conflict_cas'
           ? `${keeper}에게 이미 전해진 말입니다. 그림에서만 뺐습니다.`
           : `${keeper}에게 보낸 말을 취소했는지 확인하지 못했습니다.`, 'warning')

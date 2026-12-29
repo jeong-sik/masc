@@ -97,7 +97,15 @@ it('goes at once to the Keeper that drew the draft, about the element that was p
   expect(bread.pins?.map(({ picked }) => picked)).toEqual([around!.mark, undefined])
 })
 
-it('goes along with the answer while a question on that draft waits for one', async () => {
+it.each([404, 403])('goes along with the answer when the conversation lookup returns %i', async (status) => {
+  const lookups = vi.fn()
+  way = (url, init) => {
+    if (url.includes('/chat/operations/')) {
+      lookups()
+      return Response.json({ error: { message: 'conversation operation unavailable' } }, { status })
+    }
+    return chats.fetch(url, init)
+  }
   bread.rounds = [aRound('slow-bread', 3, { 4: shots }, [4])]
   openAt(designQuestionLink(board, { design: 'slow-bread', round: 3 }))
   await press('그림에 말 남기기')
@@ -111,6 +119,7 @@ it('goes along with the answer while a question on that draft waits for one', as
   const words = studio.answers[0]?.answers.find(({ question_id }) => question_id === 'words')?.response.text
   expect(words).toContain(`slow-bread/4#${around!.mark}`)
   expect(words).toContain('더 크게')
+  expect(lookups).toHaveBeenCalled()
   expect(sent()).toEqual([])
 })
 

@@ -1,0 +1,41 @@
+{
+  "base": "83805641aef51c8cb1489b799b15e8765374dc0a",
+  "head": "0aff5916da3c84384e3228903ed4f354bde8217b",
+  "files": {
+    "studio-web/playback.mjs": {
+      "base": "6c94afbfb05690e32c90ed41169ef851b9e9b133",
+      "change": "16740019c51b3ba390e02f6a2257bb858c95094d",
+      "table": [
+        [
+          86,
+          1,
+          "      if (!worker) return playbackBytes(request)"
+        ],
+        [
+          78,
+          3
+        ],
+        [
+          47,
+          1,
+          "    if (closed || unavailable || worker) return"
+        ],
+        [
+          41,
+          1,
+          "    for (const { request, resolve } of pending.values()) resolve(playbackBytes(request))"
+        ],
+        [
+          38,
+          2,
+          "    unavailable = true"
+        ],
+        [
+          31,
+          1,
+          "  let worker, unavailable = false, closed = false, serial = 0"
+        ]
+      ]
+    }
+  }
+}

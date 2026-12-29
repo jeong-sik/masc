@@ -958,6 +958,33 @@ replaced only once the new server is committed, so a failed install leaves the
 old one in place. Configuration you explicitly reset is not part of this prefix
 transaction.
 
+**Check a proposed runtime configuration before stopping the server.**
+An SSH Keeper can read the entire file again to resolve an endpoint.
+If the new format is incompatible with the running version, edit a private
+copy of the complete file. Use the incoming build's
+`masc-deployment-preflight-helper` if it offers `preview-runtime-config`.
+Run it in the environment of the replacement server. Here `HELPER` is
+that executable, `BASE` is the existing workspace root and `CANDIDATE`
+is the regular file you edited. Relative file names start in your current
+directory.
+
+```sh
+"$HELPER" preview-runtime-config --base-path "$BASE" "$CANDIDATE"
+```
+
+The preview checks the copy with the workspace's account access and
+retired settings checks. It leaves both files and the server alone.
+A configuration awaiting its first model can pass and open setup without
+running Keepers. Check that message before proceeding.
+
+For an incompatible change, let active work finish and prevent the
+supervisor from restarting the old version. Stop it and confirm that
+it released the workspace. Carry over any intervening edits and check
+the copy again if it changed. Keep the old file private for rollback.
+Replace the file while stopped and run the normal deployment checks on
+the actual workspace. Restore the matching configuration before starting
+an older version.
+
 Some releases change a state file's contract instead of converting the old
 file. The `Fresh state required` entries in `CHANGELOG.md` list those files.
 Delete or rewrite them before the new server starts. Otherwise the boot log

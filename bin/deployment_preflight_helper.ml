@@ -1155,7 +1155,16 @@ let check_loaded_runtime path =
   Ok ()
 ;;
 
-let judge_runtime_config ~base_path path =
+type runtime_source =
+  | Workspace_file of string
+  | Candidate of string
+
+let judge_runtime_config ~base_path source =
+  let label, path =
+    match source with
+    | Workspace_file path -> "runtime.toml", path
+    | Candidate path -> "runtime configuration preview", path
+  in
   let judged =
     try
       let* () = Server_retired_settings_file.check ~base_path in
@@ -1199,7 +1208,7 @@ let judge_runtime_config ~base_path path =
             ("Keeper setting refused: " ^ String.concat "; " (keeper_setting_errors report))
       in
       List.iter
-        (Printf.printf "runtime.toml warning path=%s: %s\n%!" path)
+        (Printf.printf "%s warning path=%s: %s\n%!" label path)
         (Keeper_runtime_config.validation_warnings report);
       let* () = Runtime_config_commit.validate_config_text ~runtime_config_path:path source_text in
       (* Server boot waits for a first model without publishing a registry.
@@ -1216,10 +1225,10 @@ let judge_runtime_config ~base_path path =
   in
   match judged with
   | Error detail ->
-    Printf.printf "runtime.toml refused path=%s: %s\n%!" path detail;
-    errorf "runtime.toml is one this build refuses path=%s" path
+    Printf.printf "%s refused path=%s: %s\n%!" label path detail;
+    errorf "%s is one this build refuses path=%s" label path
   | Ok () ->
-    Printf.printf "runtime.toml accepted path=%s\n%!" path;
+    Printf.printf "%s accepted path=%s\n%!" label path;
     Ok ()
 ;;
 
@@ -1257,7 +1266,7 @@ let validate_runtime_config base_path allow_empty_workspace =
    | Config_dir_resolver.Missing -> absent ()
    | Config_dir_resolver.Local_masc ->
      if Sys.file_exists path
-     then judge_runtime_config ~base_path path
+     then judge_runtime_config ~base_path (Workspace_file path)
      else absent ())
 ;;
 
@@ -1282,6 +1291,49 @@ let validate_runtime_config_cmd =
            cmdliner_result (validate_runtime_config base_path allow_empty_workspace))
          $ base_path
          $ allow_empty_workspace))
+;;
+
+(* An incompatible table rename has no live intermediate state. The old
+   server can still read the file for a new SSH call. Let the operator
+   check a separate file with the incoming helper. The deployment command
+   above always resolves the actual workspace file and takes no override. *)
+let preview_runtime_config base_path path =
+  Adopted_workspace.adopt base_path;
+  let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
+  let* () =
+    match resolution.config_root.source with
+    | Config_dir_resolver.Local_masc -> Ok ()
+    | Config_dir_resolver.Missing ->
+      errorf
+        "preview requires an existing workspace configuration at %s; check --base-path"
+        resolution.config_root.path
+  in
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_REG; _ } ->
+    judge_runtime_config ~base_path (Candidate path)
+  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+    errorf "preview a regular file at %s" path
+  | exception Unix.Unix_error (cause, _, _) ->
+    errorf "cannot inspect %s: %s" path (Unix.error_message cause)
+;;
+
+let preview_runtime_config_cmd =
+  let root = workspace_arg "Existing workspace whose account access and settings the preview uses." in
+  let candidate =
+    let doc = "A private, regular file containing the complete proposed runtime.toml." in
+    Arg.(required & pos 0 (some file) None & info [] ~docv:"CANDIDATE" ~doc)
+  in
+  let doc =
+    "check a proposed runtime.toml without installing it or stopping the server. \
+     Deployment checks the workspace file separately."
+  in
+  Cmd.v
+    (Cmd.info "preview-runtime-config" ~doc)
+    Term.(
+      ret
+        (const (fun root candidate -> cmdliner_result (preview_runtime_config root candidate))
+         $ root
+         $ candidate))
 ;;
 
 (* The workspace masc would run against, found the way every masc command
@@ -1494,6 +1546,7 @@ let () =
           ; cut_run_registries_cmd
           ; validate_stores_cmd
           ; validate_runtime_config_cmd
+          ; preview_runtime_config_cmd
           ; resolve_workspace_cmd
           ]))
 ;;

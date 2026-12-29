@@ -184,6 +184,14 @@ let account_store_missing_to_string = function
   | Store_unchecked detail ->
     "the external store that the install record names cannot be checked: " ^ detail
 
+let runtime_edit_advice =
+  "\nFor settings both versions accept, use the running server's editor and retry restart. \
+   If the old server rejects the new format, check a separate file with the new \
+   masc-deployment-preflight-helper preview-runtime-config --base-path BASE CANDIDATE. \
+   Finish active work and stop the old server before replacing runtime.toml. \
+   Check the workspace file with the new build before starting it."
+;;
+
 let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = function
   | Host_not_an_address host ->
     Printf.sprintf "--host %s is not an IP address, and the replacement could not bind it. \
@@ -246,12 +254,12 @@ let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = functio
      start on its settings, the workspace's runtime.toml and the environment of this \
      command:\n"
     ^ Keeper_runtime_config.load_failure_to_string failure
-    ^ "\nFix the file or the variable and run restart again. The changelog's Upgrade notes \
-       name the keys a release stops reading."
+    ^ "\nCheck the environment and the keys named in the changelog's Upgrade notes."
+    ^ runtime_edit_advice
   | Replacement_models_refused detail ->
     "Restart left the running server in place. The replacement would start without \
      Keepers because it cannot load the model settings.\n" ^ detail
-    ^ "\nCorrect runtime.toml before running restart again."
+    ^ runtime_edit_advice
   | Replacement_login_refused (Server_account_login.Config_refused refusal) ->
     "Restart left the running server in place because the replacement would refuse to \
      start on the workspace's config.json:\n"

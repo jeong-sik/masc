@@ -49,6 +49,13 @@ let tool_category_name : Offered_jacks.tool_category -> string = function
 let announce_stored () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
+type patch_change = {
+  config : Workspace_utils.config;
+  caller : Patchbay_toml.caller;
+  reader : Lane_addon_visibility.reader;
+  actor : string;
+}
+
 let make_fields (type ctx)
     ~(outcome_typ : (ctx, Keeper_turn_log.outcome option) Schema.typ)
     ~(authorize_read :
@@ -56,14 +63,9 @@ let make_fields (type ctx)
        ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
          Gql_field_error.t )
        result)
-    ~(authorize_patch_write :
-       ctx ->
-       ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_visibility.reader,
-         Gql_field_error.t )
-       result)
+    ~(authorize_patch_write : ctx -> (patch_change, Gql_field_error.t) result)
     ~(patch_writer : ctx -> Patchbay_toml.caller option)
-    ~(authorize_patch_delete :
-       ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result)
+    ~(authorize_patch_delete : ctx -> (patch_change, Gql_field_error.t) result)
     ~(patch_deleter : ctx -> Patchbay_toml.caller option)
     ~(authorize_group_write : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_group_delete : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
@@ -2210,9 +2212,13 @@ let make_fields (type ctx)
         ~resolve:(fun info () id toml create_only expected_revision ->
           match authorize_patch_write info.ctx with
           | Error msg -> Error msg
-          | Ok (config, caller, reader) ->
+          | Ok { config; caller; reader; actor } ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
+                Patchbay_patch_audit.change ~config ~actor
+                  ~action:Audit_log.Save_patch ~patch_id:id
+                  ~refusal:Graphql_patch_edits.save_refusal
+                @@ fun () ->
                 match
                   Result.map
                     (fun expected_revision ->
@@ -2232,7 +2238,8 @@ let make_fields (type ctx)
                 | Graphql_patch_edits.Save_patch_ok patch ->
                     announce_stored ();
                     save_patch_as_success patch
-                | Graphql_patch_edits.Save_patch_validation_failure reason ->
+                | Graphql_patch_edits.Save_patch_validation_failure reason
+                | Graphql_patch_edits.Save_patch_revision_conflict reason ->
                     save_patch_as_validation_failure reason
                 | Graphql_patch_edits.Save_patch_walk_law_failure refusals ->
                     save_patch_as_walk_law_failure refusals
@@ -2250,8 +2257,12 @@ let make_fields (type ctx)
         ~resolve:(fun info () id expected_revision ->
           match authorize_patch_delete info.ctx with
           | Error msg -> Error msg
-          | Ok (config, caller) ->
+          | Ok { config; caller; actor; reader = (_ : Lane_addon_visibility.reader) } ->
               let outcome =
+                Patchbay_patch_audit.change ~config ~actor
+                  ~action:Audit_log.Delete_patch ~patch_id:id
+                  ~refusal:Graphql_patch_edits.delete_refusal
+                @@ fun () ->
                 match revision_read expected_revision with
                 | Error reason -> Graphql_patch_edits.Delete_patch_validation_failure reason
                 | Ok expected_revision ->
@@ -2267,7 +2278,8 @@ let make_fields (type ctx)
                     delete_patch_as_not_found missing_id
                 | Graphql_patch_edits.Delete_patch_authority_denied reason ->
                     delete_patch_as_authority_denied reason
-                | Graphql_patch_edits.Delete_patch_validation_failure reason ->
+                | Graphql_patch_edits.Delete_patch_validation_failure reason
+                | Graphql_patch_edits.Delete_patch_revision_conflict reason ->
                     delete_patch_as_validation_failure reason
                 | Graphql_patch_edits.Delete_patch_storage_failure failure ->
                     delete_patch_as_storage_failure

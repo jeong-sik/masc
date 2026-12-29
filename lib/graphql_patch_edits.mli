@@ -41,6 +41,8 @@ type save_patch_outcome =
   | Save_patch_walk_law_failure of Patchbay_wiring.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
+  | Save_patch_revision_conflict of string
+      (** Carries the sentence the editor reads. *)
   | Save_patch_storage_failure of Patchbay_patch_store.storage_failure
 
 type delete_patch_outcome =
@@ -48,7 +50,14 @@ type delete_patch_outcome =
   | Delete_patch_not_found of string
   | Delete_patch_authority_denied of string
   | Delete_patch_validation_failure of string
+  | Delete_patch_revision_conflict of string
+      (** Carries the sentence the editor reads. *)
   | Delete_patch_storage_failure of Patchbay_patch_store.storage_failure
+
+(** What the audit row of the mutation says, for {!Patchbay_patch_audit.change}. *)
+
+val save_refusal : save_patch_outcome -> Patchbay_patch_audit.refusal option
+val delete_refusal : delete_patch_outcome -> Patchbay_patch_audit.refusal option
 
 val save_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> reader:Lane_addon_visibility.reader -> replaces:Patchbay_patch_store.replaces -> id:string -> toml:string -> save_patch_outcome
 

@@ -34,6 +34,10 @@ type shared_storage_action =
   | Grant
   | Transfer
 
+type patch_action =
+  | Save_patch
+  | Delete_patch
+
 type action =
   | ClaimTask
   | StartTask
@@ -45,12 +49,14 @@ type action =
   | GateDecision of gate_audit_decision
   | RuntimeConfigWrite
   | Shared_storage of shared_storage_action
+  | Patch of patch_action
   | Custom of string
 
 val action_to_string : action -> string
 (** The [action] text of a stored row. The parametric variants ([ToolCall] /
     [GateDecision] / [Custom]) are encoded as ["<tag>:<arg>"], and
-    [Shared_storage] as ["custom:shared_storage_<name>"]. *)
+    [Shared_storage] as ["custom:shared_storage_<name>"]. [Patch] is
+    ["patch_save"] or ["patch_delete"]. *)
 
 val task_transition_action : Masc_domain.task_action -> action
 

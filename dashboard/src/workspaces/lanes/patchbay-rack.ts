@@ -51,6 +51,7 @@ import { FormBar } from './patchbay-form-bars'
 import { useGoalContext } from './patchbay-goal-context'
 import { memberQualification } from './patchbay-group-qualification'
 import { groupWrites } from './patchbay-group-writes'
+import { guestsLostWarning } from './patchbay-guest-path'
 import type { SaveButtonProps } from './patchbay-header-buttons'
 import { moduleListItems, useHiddenShelf } from './patchbay-hidden-modules'
 import type { RackJacks } from './patchbay-jack-bay'
@@ -1147,6 +1148,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onRevert=${editsOnRack ? () => { if (!forms.keepRule()) exits.ask({ kind: 'revert' }) } : null}
           save=${viewing ? null : save}
           confirmsDelete=${desk.confirmsDelete}
+          deleteWarning=${guestsLostWarning(wiring.savedPatch)}
           onDelete=${rights.canDelete && (!viewing || viewOnly)
             ? () => void saves.remove()
             : null}

@@ -23,6 +23,15 @@
 
     Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
+(** Who changes a patch: as the store judges them, as the answer's view reads
+    for them, and the account id the audit row names. *)
+type patch_change = {
+  config : Workspace_utils.config;
+  caller : Patchbay_toml.caller;
+  reader : Lane_addon_visibility.reader;
+  actor : string;
+}
+
 val make_fields :
   outcome_typ:('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ ->
   authorize_read:
@@ -30,14 +39,9 @@ val make_fields :
     ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
       Gql_field_error.t )
     result) ->
-  authorize_patch_write:
-    ('ctx ->
-    ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_visibility.reader,
-      Gql_field_error.t )
-    result) ->
+  authorize_patch_write:('ctx -> (patch_change, Gql_field_error.t) result) ->
   patch_writer:('ctx -> Patchbay_toml.caller option) ->
-  authorize_patch_delete:
-    ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result) ->
+  authorize_patch_delete:('ctx -> (patch_change, Gql_field_error.t) result) ->
   patch_deleter:('ctx -> Patchbay_toml.caller option) ->
   authorize_group_write:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_group_delete:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->

@@ -33,6 +33,10 @@ type shared_storage_action =
   | Grant
   | Transfer
 
+type patch_action =
+  | Save_patch
+  | Delete_patch
+
 type action =
   | ClaimTask
   | StartTask
@@ -44,6 +48,7 @@ type action =
   | GateDecision of gate_audit_decision
   | RuntimeConfigWrite
   | Shared_storage of shared_storage_action
+  | Patch of patch_action
   | Custom of string
 
 type audit_entry = {
@@ -84,6 +89,10 @@ let shared_storage_action_to_string = function
   | Grant -> "grant"
   | Transfer -> "transfer"
 
+let patch_action_to_string = function
+  | Save_patch -> "patch_save"
+  | Delete_patch -> "patch_delete"
+
 let action_to_string = function
   | ClaimTask -> "claim_task"
   | StartTask -> "start_task"
@@ -96,6 +105,7 @@ let action_to_string = function
   | RuntimeConfigWrite -> "runtime_config_write"
   | Shared_storage action ->
     "custom:shared_storage_" ^ shared_storage_action_to_string action
+  | Patch action -> patch_action_to_string action
   | Custom name -> "custom:" ^ name
 
 let outcome_to_json = function
@@ -170,13 +180,16 @@ let audit_severity ~action ~outcome =
         (the highest-risk surface). Surface it above
         routine info events so a severity-filtered audit scan catches it. *)
      | RuntimeConfigWrite -> "warn"
+     (* A deleted patch takes its cables with it, and nothing on disk says that
+        it was there. *)
+     | Patch Delete_patch -> "warn"
      (* Enumerated rather than swept into a default: severity is the key a
         filtered audit scan reads, and RuntimeConfigWrite above is the record
         of what a default costs -- it sat at "info" until someone noticed the
         highest-risk surface was hidden among routine events. A new action now
         has to be placed here. *)
      | ClaimTask | StartTask | DoneTask | CancelTask | ReleaseTask | Broadcast
-     | ToolCall _ | Shared_storage _ | Custom _ ->
+     | ToolCall _ | Shared_storage _ | Patch Save_patch | Custom _ ->
        "info")
 
 (** Build a human-readable one-line summary from action + details. *)
@@ -259,6 +272,10 @@ let audit_summary ~action ~details =
           Printf.sprintf "shared storage %s: %s" direction storage
         | None, (Some _ | None), (Some _ | None)
         | Some _, None, (Some _ | None) -> kind))
+  | Patch (Save_patch | Delete_patch) ->
+    (match extract_str "patch_id" with
+     | Some id -> Printf.sprintf "%s %s" kind id
+     | None -> kind)
   | ClaimTask | StartTask | DoneTask | ReleaseTask | Custom _ -> kind
 
 (** Extract primary target from action + details, if any. *)
@@ -280,6 +297,7 @@ let audit_target ~action ~details =
     (match extract_str "storage" with
      | Some v when String.trim v <> "" -> Some (audit_summary_field v)
      | Some _ | None -> None)
+  | Patch (Save_patch | Delete_patch) -> extract_str "patch_id"
   | Custom _ -> extract_str "tool_name"
   (* A broadcast carries no single subject worth putting in the one-line
      summary. *)

@@ -48,9 +48,9 @@ let test_non_public_details_deduplicate_canonical_keys () =
       check string "keeps non-canonical fields" "unit_test"
         Yojson.Safe.Util.(entry.details |> member "source" |> to_string))
 
-(** Logs a [RuntimeConfigWrite] with [details] and returns the fields of the
-    event published for it. *)
-let runtime_config_write_event ~agent_id details =
+(** Logs [action] with [details] and returns the fields of the event
+    published for it. *)
+let published_event ~action ~agent_id details =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
@@ -60,7 +60,7 @@ let runtime_config_write_event ~agent_id details =
       Masc_test_deps.Audit_rows.with_events (fun audit_events ->
         Audit_log.log_action
           (Workspace.default_config base_dir)
-          ~agent_id ~action:Audit_log.RuntimeConfigWrite ~details:(`Assoc details)
+          ~agent_id ~action ~details:(`Assoc details)
           ~outcome:Audit_log.Success ();
         match audit_events () with
         | [ event ] ->
@@ -76,7 +76,7 @@ let runtime_config_write_event ~agent_id details =
    refactor in [audit_severity] could silently demote it to "info". *)
 let test_runtime_config_write_event_projection () =
   let field =
-    runtime_config_write_event ~agent_id:"operator"
+    published_event ~action:Audit_log.RuntimeConfigWrite ~agent_id:"operator"
       [
         ("path", `String "/x/config/runtime.toml");
         ("bytes", `Int 100);
@@ -88,6 +88,21 @@ let test_runtime_config_write_event_projection () =
     (field "summary");
   check string "target" "/x/config/runtime.toml" (field "target");
   check string "severity" "warn" (field "severity")
+
+(* Nothing on disk says that a deleted patch was there, so a scan of the
+   warnings has to find the deletion and the patch it names. *)
+let test_patch_change_event_projection () =
+  let projected action =
+    let field =
+      published_event ~action:(Audit_log.Patch action) ~agent_id:"operator"
+        [ ("patch_id", `String "guests") ]
+    in
+    List.map field [ "kind"; "target"; "severity" ]
+  in
+  check (list string) "a deletion" [ "patch_delete"; "guests"; "warn" ]
+    (projected Audit_log.Delete_patch);
+  check (list string) "a save" [ "patch_save"; "guests"; "info" ]
+    (projected Audit_log.Save_patch)
 
 let () =
   run "Audit_log"
@@ -101,5 +116,7 @@ let () =
         [
           test_case "runtime_config_write event projection" `Quick
             test_runtime_config_write_event_projection;
+          test_case "patch change event projection" `Quick
+            test_patch_change_event_projection;
         ] );
     ]

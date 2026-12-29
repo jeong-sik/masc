@@ -83,6 +83,7 @@ describe('connector paths and walks on the rack', () => {
       readonly snapshot?: Partial<PatchbaySnapshot>
       readonly saved?: Array<{ id: string; toml: string }>
       readonly savePatch?: PatchbayTransport['savePatch']
+      readonly deletePatch?: PatchbayTransport['deletePatch']
       readonly cablePassages?: PatchbayTransport['cablePassages']
     } = {},
   ) => {
@@ -123,6 +124,7 @@ describe('connector paths and walks on the rack', () => {
     const transport = {
       ...mock,
       savePatch: as.savePatch ?? mock.savePatch,
+      deletePatch: as.deletePatch ?? mock.deletePatch,
       cablePassages: as.cablePassages,
       loadSnapshot: vi.fn(async () => ok(snapshot)),
     }
@@ -131,6 +133,58 @@ describe('connector paths and walks on the rack', () => {
     })
     return within(container)
   }
+
+  describe('deleting a patch that answers guests', () => {
+    const pressDelete = async (rack: ReturnType<typeof within>) => {
+      await act(async () => { fireEvent.click(rack.getByTestId('patchbay-delete-btn')) })
+    }
+    const guestCables = (whenFilter: string) => [
+      { ...connectorCable('guest-in', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn'), whenFilter },
+      { ...connectorCable('guest-out', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply'), whenFilter },
+    ]
+    const mountForDelete = async (over: Partial<PatchbayPatch>, deletePatch?: PatchbayTransport['deletePatch']) => {
+      const rack = await mountConnectorPatch({ walks: [], revision: 'guests-1', ...over }, { deletePatch })
+      await startEditing(container)
+      return rack
+    }
+
+    it('names the Keeper whose guests lose their answers before the press that deletes, and still deletes', async () => {
+      const deletePatch = vi.fn<PatchbayTransport['deletePatch']>(async (id) => ok({ kind: 'deleted' as const, id }))
+      const rack = await mountForDelete({ cables: guestCables('writer:guest') }, deletePatch)
+      expect(rack.queryByTestId('patchbay-delete-warning')).toBeNull()
+
+      await pressDelete(rack)
+      expect(rack.getByTestId('patchbay-delete-warning').textContent).toContain('imp')
+      expect(deletePatch).not.toHaveBeenCalled()
+
+      await act(async () => { fireEvent.click(rack.getByTestId('patchbay-delete-cancel')) })
+      expect(rack.queryByTestId('patchbay-delete-warning')).toBeNull()
+
+      await pressDelete(rack)
+      await pressDelete(rack)
+      expect(deletePatch).toHaveBeenCalledWith('imp-guests', 'guests-1')
+    })
+
+    it.each([
+      ['a patch that is off', { enabled: false, cables: guestCables('writer:guest') }],
+      ['a path for linked people alone', { cables: guestCables('writer:linked_person') }],
+      ['a patch with no connector cable', {
+        cables: [connectorCable('task', 'domain:tasks.out.task_submitted', 'keeper:imp.in.inbox')],
+      }],
+    ])('asks for the second press without the warning for %s', async (_, over) => {
+      const rack = await mountForDelete(over)
+      await pressDelete(rack)
+      expect(rack.getByTestId('patchbay-delete-btn').dataset.confirm).toBe('true')
+      expect(rack.queryByTestId('patchbay-delete-warning')).toBeNull()
+    })
+
+    it('warns by the patch that is stored, not by an edit that is not saved', async () => {
+      const rack = await mountForDelete({ cables: guestCables('any') })
+      await act(async () => { fireEvent.click(rack.getByTestId('patchbay-toggle-enabled')) })
+      await pressDelete(rack)
+      expect(rack.getByTestId('patchbay-delete-warning').textContent).toContain('imp')
+    })
+  })
 
   it('draws a Keeper\'s connector path, and the walk its Tasks run with its reviewer inside its card', async () => {
     const rack = await mountConnectorPatch()

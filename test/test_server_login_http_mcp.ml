@@ -904,7 +904,26 @@ let a_person_keeps_patches_over_mcp () =
     check
       "a deletion of a patch that is not stored"
       ("true", error_json "patch 'mine' is not stored")
-      (result writer "masc_my_patch_delete" ~arguments:mine))
+      (result writer "masc_my_patch_delete" ~arguments:mine);
+    let module Rows = Masc_test_deps.Audit_rows in
+    let deletions =
+      Rows.read (Masc.Workspace.default_config t.base)
+      |> List.filter (Rows.has_action Masc.Audit_log.(Patch Delete_patch))
+      |> List.map (fun (row : Rows.row) ->
+        ( row.agent_id
+        , match row.outcome with
+          | Masc.Audit_log.Success -> "done"
+          | Masc.Audit_log.Failure reason -> reason ))
+    in
+    let account browser = User_id.to_string (user_of t browser) in
+    Alcotest.(check (list (pair string string)))
+      "the audit rows name who asked for each deletion, and what became of it"
+      [ account other, "not_allowed"
+      ; account admin, "changed_since_read"
+      ; account admin, "done"
+      ; account admin, "not_stored"
+      ]
+      deletions)
 ;;
 
 (* Makes a Keeper for the person of [token], who has none, and gives its

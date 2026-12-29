@@ -16,7 +16,8 @@ val open_path
     the Keeper's name, or a drawn id when that one is taken or is no patch id.
     An Operator Keeper's is an operator's patch, and a person's Keeper's
     belongs to that person. The right to let guests in is enough: whether the
-    person may save patches is not asked.
+    person may save patches is not asked. The save leaves an audit row with
+    [author] ({!Patchbay_patch_audit}).
 
     Nothing is saved, and the reason is logged, when a patch was refused: it
     may be the one that wires the path, with a reviewer the template would

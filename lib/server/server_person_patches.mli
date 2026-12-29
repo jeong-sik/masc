@@ -6,7 +6,8 @@
 
     A save and a deletion go through {!Patchbay_patch_store}, as GraphQL's
     [savePatch] and [deletePatch] do, with the writer {!Patchbay_caller}
-    reads from the caller. *)
+    reads from the caller. Each leaves its audit row
+    ({!Patchbay_patch_audit}). *)
 
 (** The stored patches that parse and pass {!Patchbay_caller.can_read}.
     Only an operator session sees patches with model seats.

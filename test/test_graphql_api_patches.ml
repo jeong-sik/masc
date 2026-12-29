@@ -1502,6 +1502,101 @@ let test_patchbay_archetype_and_cover_roundtrip () =
         "deletePatch does not create stray config_root" false
         (Sys.file_exists fresh_root))
 
+(* The rows of patch saves and deletions, oldest first: the action, the
+   account, the patch and why nothing was written. *)
+let patch_rows config =
+  let module Rows = Masc_test_deps.Audit_rows in
+  Rows.read config
+  |> List.filter (fun row ->
+    List.exists
+      (fun action -> Rows.has_action (Masc.Audit_log.Patch action) row)
+      [ Masc.Audit_log.Save_patch; Masc.Audit_log.Delete_patch ])
+  |> List.map (fun (row : Rows.row) ->
+    ( row.action
+    , row.agent_id
+    , Yojson.Safe.to_string row.details
+    , match row.outcome with
+      | Masc.Audit_log.Success -> "done"
+      | Masc.Audit_log.Failure reason -> reason ))
+
+(* A deleted patch leaves no file, so the audit rows alone say who removed it
+   and who was refused. No row carries the document. *)
+let test_patch_changes_name_who_made_them () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let caller id role =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.principal =
+        Authz_types.Principal.Human
+          (id_or_fail "user_id" (Authz_types.User_id.of_string id))
+    ; role
+    }
+  in
+  let owner = caller "user-owner" Masc_domain.Worker in
+  let other = caller "user-other" Masc_domain.Worker in
+  let operator = caller "user-operator" Masc_domain.Admin in
+  let secret = "text of the document" in
+  let toml =
+    Printf.sprintf
+      "[patch]\nname = \"Wire\"\ndescription = %S\nenabled = true\n\
+       operator_authority = false\n\n\
+       [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n"
+      secret
+  in
+  let typename field answer =
+    answer |> gql_member "data" |> gql_member field |> gql_member "__typename"
+    |> gql_string
+  in
+  let save ?(id = "wire") ?(toml = toml) caller =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("id", `String id); ("toml", `String toml) ])
+      {|mutation($id: String!, $toml: String!) {
+          savePatch(id: $id, toml: $toml) { __typename } }|}
+    |> typename "savePatch"
+  in
+  let delete ?(revision = `Null) caller =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("revision", revision) ])
+      {|mutation($revision: String) {
+          deletePatch(id: "wire", expectedRevision: $revision) { __typename } }|}
+    |> typename "deletePatch"
+  in
+  let answers =
+    List.map
+      (fun ask -> ask ())
+      [ (fun () -> save owner)
+      ; (fun () -> save other)
+      ; (fun () -> save ~id:secret owner)
+      ; (fun () -> save ~toml:secret owner)
+      ; (fun () -> delete other)
+      ; (fun () -> delete ~revision:(`String (String.make 64 '0')) operator)
+      ; (fun () -> delete operator)
+      ; (fun () -> delete operator)
+      ]
+  in
+  Alcotest.(check (list string)) "what each caller is answered"
+    [ "SavePatchSuccess"; "PatchAuthorityDenied"; "PatchValidationFailure"
+    ; "PatchValidationFailure"; "PatchAuthorityDenied"; "PatchValidationFailure"
+    ; "DeletePatchSuccess"; "PatchNotFound"
+    ]
+    answers;
+  let wire = {|{"patch_id":"wire"}|} in
+  let row = Alcotest.(pair (pair string string) (pair string string)) in
+  Alcotest.(check (list row)) "one row for each, by the account that asked"
+    [ (("patch_save", "user-owner"), (wire, "done"))
+    ; (("patch_save", "user-other"), (wire, "not_allowed"))
+    ; (("patch_save", "user-owner"), ("{}", "invalid"))
+    ; (("patch_save", "user-owner"), (wire, "invalid"))
+    ; (("patch_delete", "user-other"), (wire, "not_allowed"))
+    ; (("patch_delete", "user-operator"), (wire, "changed_since_read"))
+    ; (("patch_delete", "user-operator"), (wire, "done"))
+    ; (("patch_delete", "user-operator"), (wire, "not_stored"))
+    ]
+    (List.map
+       (fun (action, actor, details, outcome) -> ((action, actor), (details, outcome)))
+       (patch_rows config))
+
 let suites =
   let open Alcotest in
   [ ( "patchbay patches"
@@ -1519,6 +1614,8 @@ let suites =
             `Quick test_patchbay_mutations_announce_only_what_they_store
       ; test_case "patch creation, replacement, repair and deletion respect the version read"
             `Quick test_patchbay_save_create_only
+      ; test_case "a patch save, a deletion and a refusal name who asked"
+            `Quick test_patch_changes_name_who_made_them
       ; test_case
             "savePatch and deletePatch storage failure is PatchStorageFailure \
              without host paths"

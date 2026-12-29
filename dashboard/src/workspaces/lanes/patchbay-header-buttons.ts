@@ -34,11 +34,13 @@ export function SaveButton(props: SaveButtonProps) {
 export function DeleteButtons(props: {
   /** The next press deletes the patch. */
   readonly confirming: boolean
+  /** What else stops when the patch goes, read before the second press. Null when nothing does. */
+  readonly warning: string | null
   readonly saving: boolean
   readonly onPress: () => void
   readonly onCancel: () => void
 }) {
-  const { confirming } = props
+  const { confirming, warning } = props
   return html`
     <button
       type="button"
@@ -59,6 +61,9 @@ export function DeleteButtons(props: {
       >
         취소
       </button>
+    `}
+    ${confirming && warning !== null && html`
+      <p className="pb-alert pb-delete-warning" role="alert" data-testid="patchbay-delete-warning">${warning}</p>
     `}
   `
 }

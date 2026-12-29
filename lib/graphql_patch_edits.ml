@@ -115,7 +115,9 @@ let walk_refusal_view (refusal : Patchbay_wiring.refusal) =
 
 (* [*_storage_failure] is the server's disk: the patches directory, its lock
    or a patch file could not be read or written. [*_validation_failure] is the
-   request: the id or the TOML the caller sent. [Save_patch_walk_law_failure]
+   request: the id or the TOML the caller sent. [*_revision_conflict] is a
+   patch that is not at the revision the caller read; the schema answers it as
+   a validation failure. [Save_patch_walk_law_failure]
    is the request too: the patch is enabled and breaks the wiring laws, and
    each refusal says which law and for which walk or Keeper. *)
 type save_patch_outcome =
@@ -124,6 +126,7 @@ type save_patch_outcome =
   | Save_patch_walk_law_failure of Patchbay_wiring.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
+  | Save_patch_revision_conflict of string
   | Save_patch_storage_failure of Patch_store.storage_failure
 
 type delete_patch_outcome =
@@ -131,7 +134,30 @@ type delete_patch_outcome =
   | Delete_patch_not_found of string
   | Delete_patch_authority_denied of string
   | Delete_patch_validation_failure of string
+  | Delete_patch_revision_conflict of string
   | Delete_patch_storage_failure of Patch_store.storage_failure
+
+let save_refusal : save_patch_outcome -> Patchbay_patch_audit.refusal option = function
+  | Save_patch_ok (_ : Graphql_patch_view.patch_view) -> None
+  | Save_patch_validation_failure (_ : string)
+  | Save_patch_walk_law_failure (_ : Patchbay_wiring.refusal list) ->
+      Some Patchbay_patch_audit.Invalid
+  | Save_patch_authority_denied (_ : string) -> Some Patchbay_patch_audit.Not_allowed
+  | Save_patch_already_exists (_ : string) -> Some Patchbay_patch_audit.Already_exists
+  | Save_patch_revision_conflict (_ : string) ->
+      Some Patchbay_patch_audit.Changed_since_read
+  | Save_patch_storage_failure (_ : Patch_store.storage_failure) ->
+      Some Patchbay_patch_audit.Storage_failed
+
+let delete_refusal : delete_patch_outcome -> Patchbay_patch_audit.refusal option = function
+  | Delete_patch_ok (_ : string) -> None
+  | Delete_patch_not_found (_ : string) -> Some Patchbay_patch_audit.Not_stored
+  | Delete_patch_authority_denied (_ : string) -> Some Patchbay_patch_audit.Not_allowed
+  | Delete_patch_validation_failure (_ : string) -> Some Patchbay_patch_audit.Invalid
+  | Delete_patch_revision_conflict (_ : string) ->
+      Some Patchbay_patch_audit.Changed_since_read
+  | Delete_patch_storage_failure (_ : Patch_store.storage_failure) ->
+      Some Patchbay_patch_audit.Storage_failed
 
 (* Each call reads the declaration directory again: a mutation answers from
    the declarations as they are when it runs. *)
@@ -160,7 +186,7 @@ let save_patch ~(config : Workspace_utils.config)
   | Patch_store.Save_already_exists patch_id ->
       Save_patch_already_exists patch_id
   | Patch_store.Save_revision_conflict patch_id ->
-      Save_patch_validation_failure
+      Save_patch_revision_conflict
         (Printf.sprintf
            "Patch '%s' changed or is no longer available. Copy your edits, \
             discard the draft and reload Rack before applying them again."
@@ -439,7 +465,7 @@ let delete_patch ~(config : Workspace_utils.config)
   | Patch_store.Deleted patch_id -> Delete_patch_ok patch_id
   | Patch_store.Delete_not_found patch_id -> Delete_patch_not_found patch_id
   | Patch_store.Delete_revision_conflict patch_id ->
-      Delete_patch_validation_failure
+      Delete_patch_revision_conflict
         (Printf.sprintf "Patch '%s' changed. Reload it and review the changes before deleting."
            patch_id)
   | Patch_store.Delete_authority_denied reason ->

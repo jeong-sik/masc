@@ -107,12 +107,13 @@ let test_model_answer_uses_request_local_ids () =
   let row id kind value = `Assoc ["fact_id", `String id; "kind", `String kind; "value", `String value] in
   let answer rows = `Assoc ["decisions", `List rows] in
   let valid = answer [row (id_of changed) "join_claim" "c1"; row (id_of second) "join_conflict" "x1"] in
-  let assignments = match Decision.decode ~batch valid with
-    | Ok values -> values | Error detail -> Alcotest.fail detail in
+  let plan = match Decision.decode ~batch valid with
+    | Ok plan -> plan | Error detail -> Alcotest.fail detail in
+  let assignments = Ledger.assignments plan in
   Alcotest.(check bool) "local ids map back to ledger identities" true
     (assignments = [{ Ledger.fact = changed.fact; decision = Ledger.Join_claim "c-release" };
                     { fact = second.fact; decision = Ledger.Join_conflict "x-release" }]);
-  (match Ledger.apply ledger ~selected:batch.selected assignments with
+  (match Ledger.apply_plan ledger plan with
    | Ok applied -> Alcotest.(check int) "both facts are disposed" 5 (List.length (Ledger.dispositions applied))
    | Error error -> Alcotest.fail (Ledger.apply_error_to_string error));
   let refused label raw = match Decision.decode ~batch raw with
@@ -126,7 +127,45 @@ let test_model_answer_uses_request_local_ids () =
     (answer [row "f3" "exclude" "no"; row (id_of second) "exclude" "out of scope"]);
   refused "duplicate fact" (answer [row (id_of changed) "exclude" "one"; row (id_of changed) "exclude" "two"]);
   refused "missing fact" (answer [row (id_of changed) "exclude" "one"]);
-  refused "unknown action" (answer [row (id_of changed) "magic" "one"; row (id_of second) "exclude" "two"])
+  refused "unknown action" (answer [row (id_of changed) "magic" "one"; row (id_of second) "exclude" "two"]);
+  let left = row (id_of changed) and right = row (id_of second) in
+  let creates = left "create_claim" "The release evidence is ready" in
+  let conflict = left "create_conflict" "The records disagree" in
+  refused "conflict with no other selected witness"
+    (answer [conflict; right "exclude" "unrelated"]);
+  refused "independent descriptions do not establish a pair"
+    (answer [conflict; right "create_conflict" "The records disagree"]);
+  refused "wrong creator kind"
+    (answer [creates; right "join_new_conflict" (id_of changed)]);
+  refused "the creator is only a neighbour"
+    (answer [creates; right "join_new_claim" "f3"]);
+  refused "a fact cannot create a group by joining itself"
+    (answer [creates; right "join_new_claim" (id_of second)]);
+  refused "a cycle"
+    (answer [left "join_new_claim" (id_of second); right "join_new_claim" (id_of changed)]);
+  refused "an existing group needs its own shown id"
+    (answer [left "join_claim" "c1"; right "join_new_claim" (id_of changed)]);
+  let apply rows =
+    let plan = match Decision.decode ~batch (answer rows) with
+      | Ok value -> value | Error detail -> Alcotest.fail detail in
+    match Ledger.apply_plan ledger plan with
+    | Ok value -> value | Error error -> Alcotest.fail (Ledger.apply_error_to_string error)
+  in
+  let separate = apply [creates; right "create_claim" "The release evidence is ready"] in
+  Alcotest.(check int) "the old claim and both independent new claims keep their identities"
+    4 (List.length (Ledger.claims separate));
+  let paired = apply [right "join_new_claim" (id_of changed); creates] in
+  Alcotest.(check int) "a direct join starts exactly one new group" 3 (List.length (Ledger.claims paired));
+  Alcotest.(check bool) "a member before its creator resolves to that creator" true
+    (Ledger.disposition paired changed.fact = Ledger.disposition paired second.fact);
+  let disputed = apply [right "join_new_conflict" (id_of changed); conflict] in
+  let conflict_id fact = match Ledger.disposition disputed fact with
+    | Some (Ledger.Conflict_member id) -> id
+    | Some (Ledger.Claim_member _ | Excluded _) | None -> Alcotest.fail "conflict member missing" in
+  Alcotest.(check string) "two selected sources share the new conflict"
+    (conflict_id changed.fact) (conflict_id second.fact);
+  Alcotest.(check int) "the existing single-source group remains readable"
+    2 (List.length (Ledger.conflicts disputed))
 
 (* A fact an answer revised from an earlier fact names the claims that
    earlier fact supported (RFC shared-ledger-keeps-support-through-molt-and-revise
@@ -155,9 +194,9 @@ let test_a_revised_fact_names_its_previous_claims () =
     [ `Assoc ["fact_id", `String (local_id batch changed); "kind", `String "join_claim"; "value", `String local_claim]
     ; `Assoc ["fact_id", `String (local_id batch second); "kind", `String "exclude"; "value", `String "out of scope"] ]] in
   (match Decision.decode ~batch answer with
-   | Ok assignments ->
+   | Ok plan ->
      Alcotest.(check bool) "a join to the previous claim maps back to its ledger id" true
-       (List.mem { Ledger.fact = changed.fact; decision = Ledger.Join_claim "c-unrelated" } assignments)
+       (List.mem { Ledger.fact = changed.fact; decision = Ledger.Join_claim "c-unrelated" } (Ledger.assignments plan))
    | Error detail -> Alcotest.fail detail)
 
 let test_first_batch_fills_the_frame_with_the_oldest_facts () =

@@ -1491,8 +1491,9 @@ let test_workspace_memory_read_dispatch () =
       let writer = pending "writer" "PDF completed" in
       let reviewer = pending "reviewer" "PDF incomplete" in
       let selected = [writer; reviewer] in
-      let assignments : Ledger.assignment list = List.map (fun (row : Ledger.pending_fact) ->
-        { Ledger.fact = row.fact; decision = Ledger.Create_conflict "Owners disagree on PDF completion" }) selected in
+      let assignments : Ledger.assignment list =
+        [ { fact = writer.fact; decision = Ledger.Create_conflict "Owners disagree on PDF completion" }
+        ; { fact = reviewer.fact; decision = Ledger.Join_new_conflict writer.fact } ] in
       let ledger = match Ledger.apply Ledger.empty ~selected assignments with
         | Ok ledger -> ledger
         | Error error -> fail (Ledger.apply_error_to_string error) in

@@ -348,10 +348,10 @@ let log_entries_of_assignments ~ledger (assignments : Ledger.assignment list) =
            ~summary_fn:(fun id -> Printf.sprintf "Created claim %s: %s" id text)
            ~extra_fields:[ "claim", `String text ]
            a
-       | Ledger.Join_claim id ->
+       | Ledger.Join_claim _ | Ledger.Join_new_claim _ ->
          claim_entry
            ~kind_label:"claim_joined"
-           ~summary_fn:(fun _ -> Printf.sprintf "Joined claim %s" id)
+           ~summary_fn:(fun id -> Printf.sprintf "Joined claim %s" id)
            ~extra_fields:[]
            a
        | Ledger.Create_conflict desc ->
@@ -360,10 +360,10 @@ let log_entries_of_assignments ~ledger (assignments : Ledger.assignment list) =
            ~summary_fn:(fun id -> Printf.sprintf "Created conflict %s: %s" id desc)
            ~extra_fields:[ "description", `String desc ]
            a
-       | Ledger.Join_conflict id ->
+       | Ledger.Join_conflict _ | Ledger.Join_new_conflict _ ->
          conflict_entry
            ~kind_label:"conflict_joined"
-           ~summary_fn:(fun _ -> Printf.sprintf "Joined conflict %s" id)
+           ~summary_fn:(fun id -> Printf.sprintf "Joined conflict %s" id)
            ~extra_fields:[]
            a
        | Ledger.Exclude reason ->
@@ -504,7 +504,8 @@ let run_reconciliation ~base_path =
 
 (* Write a classification answer into the ledger and its log. Gives the
    ledger the answer went into, which the pass's next request is made from. *)
-let record_answer ~base_path ~(batch : Request.batch) assignments =
+let record_answer ~base_path plan =
+  let assignments = Ledger.assignments plan in
   io (fun () ->
     commit_two_phase_log
       ~base_path
@@ -513,7 +514,7 @@ let record_answer ~base_path ~(batch : Request.batch) assignments =
       ~apply_and_entries:(fun () ->
         let* applied_ledger =
           Ledger.update ~base_path (fun latest ->
-            Ledger.apply latest ~selected:batch.selected assignments
+            Ledger.apply_plan latest plan
             |> Result.map_error Ledger.apply_error_to_string)
         in
         Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments)))
@@ -522,7 +523,7 @@ let record_answer ~base_path ~(batch : Request.batch) assignments =
 (* Validate the exact prefix and the issued revision before preparing
    even the first log record. Admission is atomic with respect to a prompt
    reset. Install the new memory only after durable publication succeeds. *)
-let record_current_answer ~base_path ~(owner : owner) ~pass ~sent ~batch assignments =
+let record_current_answer ~base_path ~(owner : owner) ~pass ~sent plan =
   Cross_context_mutex.with_durable_lock owner.publication (fun () ->
     let* proposed =
       Stdlib.Mutex.protect owner.mutex (fun () ->
@@ -536,7 +537,7 @@ let record_current_answer ~base_path ~(owner : owner) ~pass ~sent ~batch assignm
     | None -> Ok None
     | Some (memory, continuation) ->
       let* ledger =
-        record_answer ~base_path ~batch assignments
+        record_answer ~base_path plan
         |> Result.map_error (fun detail -> Recording, detail)
       in
       Stdlib.Mutex.protect owner.mutex (fun () -> owner.memory <- memory);
@@ -651,14 +652,14 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
           with
           | Error detail -> Error (Walking, detail)
           | Ok (Answered { slot = _; value; passed = _ }) ->
-            let assignments =
+            let plan =
               match value with
               | Http_answered { slot_id = _; success } -> success.accepted
               | Cli_answered { runtime_id = _; accepted } -> accepted
             in
             set_activity owner
-              (Recording_answer { since = Time_compat.now (); facts = List.length assignments });
-            let* result = record_current_answer ~base_path ~owner ~pass ~sent ~batch assignments in
+              (Recording_answer { since = Time_compat.now (); facts = List.length sent });
+            let* result = record_current_answer ~base_path ~owner ~pass ~sent plan in
             (match result with
              | None -> Ok ()
              | Some (ledger, continuation) ->

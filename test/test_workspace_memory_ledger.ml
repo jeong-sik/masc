@@ -418,7 +418,7 @@ let test_selected_decisions_update_one_durable_ledger () =
   let reviewer = pending "reviewer" "The report is twelve pages" in
   let ledger = applied Ledger.empty ~selected:[writer; reviewer]
     [ { Ledger.fact = writer.fact; decision = Ledger.Create_claim "The report is twelve pages" }
-    ; { Ledger.fact = reviewer.fact; decision = Ledger.Create_claim "The report is twelve pages" } ] in
+    ; { Ledger.fact = reviewer.fact; decision = Ledger.Join_new_claim writer.fact } ] in
   Alcotest.(check int) "one shared claim" 1 (List.length (Ledger.claims ledger));
   Alcotest.(check int) "both original facts retain membership" 2
     (List.length (Ledger.dispositions ledger));
@@ -950,6 +950,38 @@ let test_update_locked_round_trip () =
     Alcotest.(check json) "reloaded ledger matches locked update"
       (Ledger.to_json saved) (Ledger.to_json loaded))
 
+let test_group_identity_follows_sources_and_never_reuses_a_live_group () =
+  let first = pending "north" "Open at noon" in
+  let second = pending "south" "Opens at 12" in
+  let later = pending "east" "Open at midday" in
+  let grouped ledger (creator : Ledger.pending_fact) (other : Ledger.pending_fact) text =
+    applied ledger ~selected:[ first; second ]
+      [ { Ledger.fact = other.fact; decision = Ledger.Join_new_claim creator.fact }
+      ; { Ledger.fact = creator.fact; decision = Ledger.Create_claim text } ] in
+  let id ledger (source : Ledger.pending_fact) =
+    match Ledger.disposition ledger source.fact with
+    | Some (Ledger.Claim_member id) -> id
+    | Some (Ledger.Conflict_member _ | Excluded _) | None -> Alcotest.fail "missing claim" in
+  let ledger = grouped Ledger.empty first second "Opening at noon" in
+  let original = id ledger first in
+  Alcotest.(check string) "same founders, different creator and different wording" original
+    (id (grouped Ledger.empty second first "Opening at 12:00") second);
+  let ledger = applied ledger ~selected:[later]
+      [{ Ledger.fact = later.fact; decision = Ledger.Join_claim original }] in
+  let after = Ledger.reconcile ledger
+      [keeper "north"; keeper "south";
+       keeper "east" ~ordinary:(Context.Available (ordinary [later.claim]))] in
+  let returned = grouped after.ledger first second "Opening at noon" in
+  Alcotest.(check string) "the surviving group stays on its old id" original (id returned later);
+  Alcotest.(check bool) "a new decision cannot silently join a surviving group" false
+    (String.equal original (id returned first));
+  Alcotest.(check string) "the new pair is still together" (id returned first) (id returned second);
+  let plan = match Ledger.prepare ~selected:[first]
+          [ { Ledger.fact = first.fact; decision = Ledger.Create_claim first.claim } ] with
+    | Ok plan -> plan | Error e -> Alcotest.fail (Ledger.apply_error_to_string e) in
+  Alcotest.(check bool) "a concurrent classification cannot be overwritten" true
+    (Ledger.apply_plan returned plan = Error Ledger.Already_disposed)
+
 let test_apply_refuses_unselected_or_missing_decisions () =
   let writer = pending "writer" "Build uses OCaml" in
   let reviewer = pending "reviewer" "Build uses OCaml" in
@@ -966,8 +998,8 @@ let test_apply_refuses_unselected_or_missing_decisions () =
     [decision writer.fact; decision writer.fact];
   refused (Ledger.Unknown_claim "absent") [writer]
     [{ Ledger.fact = writer.fact; decision = Ledger.Join_claim "absent" }];
-  let new_claim = "Build uses OCaml" in
-  let new_claim_id = "claim-" ^ Agent_core_sha256.hex new_claim in
+  let trial = applied Ledger.empty ~selected:[writer] [decision writer.fact] in
+  let new_claim_id = fst (List.hd (Ledger.claims trial)) in
   refused (Ledger.Unknown_claim new_claim_id) [writer; reviewer]
     [ decision writer.fact
     ; { Ledger.fact = reviewer.fact; decision = Ledger.Join_claim new_claim_id } ];
@@ -1041,8 +1073,8 @@ let test_corroboration_stage_recomputes_on_shrink () =
   let ledger =
     applied Ledger.empty ~selected:[ writer_sb; reviewer; auditor ]
       [ { Ledger.fact = writer_sb.fact; decision = Ledger.Create_claim sb_claim }
-      ; { Ledger.fact = reviewer.fact; decision = Ledger.Create_claim sb_claim }
-      ; { Ledger.fact = auditor.fact; decision = Ledger.Create_claim sb_claim }
+      ; { Ledger.fact = reviewer.fact; decision = Ledger.Join_new_claim writer_sb.fact }
+      ; { Ledger.fact = auditor.fact; decision = Ledger.Join_new_claim writer_sb.fact }
       ]
   in
   let claim_id = fst (List.hd (Ledger.claims ledger)) in
@@ -1128,6 +1160,8 @@ let () =
             test_selected_decisions_update_one_durable_ledger
         ; Alcotest.test_case "locked update persists atomically" `Quick
             test_update_locked_round_trip
+        ; Alcotest.test_case "a group follows the founding sources and preserves a survivor" `Quick
+            test_group_identity_follows_sources_and_never_reuses_a_live_group
         ; Alcotest.test_case "unselected or incomplete answers fail closed" `Quick
             test_apply_refuses_unselected_or_missing_decisions ] )
     ; ( "ordinary absence"

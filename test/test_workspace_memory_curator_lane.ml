@@ -178,8 +178,11 @@ let classification_response ?(bad = false) ?(shared_claim = false) body =
       List.map
         (fun id ->
            let claim = Option.value ~default:id (Hashtbl.find_opt facts_tbl id) in
-           let value = if shared_claim then "Build uses dune" else claim in
-           `Assoc [ "fact_id", `String id; "kind", `String "create_claim"; "value", `String value ])
+           let kind, value = match new_fact_ids with
+             | first :: _ when shared_claim && not (String.equal first id) -> "join_new_claim", first
+             | [] | _ :: _ -> "create_claim", claim
+           in
+           `Assoc [ "fact_id", `String id; "kind", `String kind; "value", `String value ])
         new_fact_ids
     in
     `Assoc [ "decisions", `List decisions ]
@@ -649,6 +652,47 @@ let retract_fixture ~base_path ~config ~keeper_id claim =
   | _ -> fail "the fixture retraction did not commit"
 ;;
 
+let test_explicit_conflict_is_published_once () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let answer ~linked _claims body =
+      let json = classification_input (user_content body) in
+      let ids = Yojson.Safe.Util.(member "new_facts" json |> to_list |> List.map (member "id")) in
+      let choose id kind value =
+        `Assoc [ "fact_id", id; "kind", `String kind; "value", value ]
+      in
+      match ids with
+      | [ first; second ] ->
+        let create id = choose id "create_conflict" (`String "The sources disagree on opening hours") in
+        let other = if linked then choose second "join_new_conflict" first else create second in
+        `OK, F.openai_response (`Assoc [ "decisions", `List [ other; create first ] ])
+      | _ -> fail "the classifier did not receive both observations"
+    in
+    let wrong, first = scene_server ~sw ~net ~clock (answer ~linked:false) in
+    let good, second = scene_server ~sw ~net ~clock (answer ~linked:true) in
+    publish_lane base_path [ wrong.base_url; good.base_url ];
+    commit_facts ~base_path ~keeper_id:"north" [ "The gate opens at nine" ];
+    commit_facts ~base_path ~keeper_id:"south" [ "The gate opens at ten" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check int "the first slot answered once" 1 (List.length (first ()));
+      check (list (list string)) "two unpaired creations advance the same batch" (first ()) (second ());
+      let ledger = get (Ledger.load ~base_path) in
+      let id = match Ledger.conflicts ledger with
+        | [ id, _ ] -> id
+        | _ -> fail "expected one conflict" in
+      let report = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+          |> Result.map_error Log_store.error_to_string |> get in
+      let entries = List.map (fun (entry : Log_store.change_entry) ->
+        let open Yojson.Safe.Util in
+        check string "the log names the actual group" id (member "conflict_id" entry.payload |> to_string);
+        let source = member "fact" entry.payload |> Ledger.fact_ref_of_json |> get in
+        check bool "every logged source belongs to the persisted group" true
+          (Ledger.disposition ledger source = Some (Ledger.Conflict_member id));
+        member "kind" entry.payload |> to_string) report.committed_changes in
+      check (list string) "creation precedes membership even when the answer arrived in reverse order"
+        [ "conflict_created"; "conflict_joined" ] entries;
+      check int "a rejected group never opened a transaction" 0 (List.length report.aborted_batches)))
+;;
+
 let test_startup_recovery_and_partial_member_survival () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let log_path = Log_store.log_path ~base_path in
@@ -1075,6 +1119,8 @@ let () =
             "an answer cut at the output budget narrows the classification batch"
             `Quick
             test_output_limit_narrows_classification_batch
+        ; test_case "a conflict needs explicit members before publication" `Quick
+            test_explicit_conflict_is_published_once
         ; test_case
             "startup log recovery aborts incomplete batches and preserves partial-member survival"
             `Quick

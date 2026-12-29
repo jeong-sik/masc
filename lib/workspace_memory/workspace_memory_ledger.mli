@@ -255,13 +255,17 @@ val ordinary_absence : t -> Workspace_memory_inventory.keeper list -> ordinary_a
     and [absent] lower bounds. Source-bound stores do not affect this count.
     This observes membership only, never why a fact is absent. *)
 
-(** One model decision for a changed fact. A new claim or conflict receives a
-    stable id derived from its text; existing ids must already be in [t]. *)
+(** One model decision for a changed fact. [Join_claim] and [Join_conflict]
+    name entries already in the ledger. A [Join_new_*] names another selected
+    fact that creates the group in this answer. Two creators always name
+    different groups, even when the model supplied identical text. *)
 type decision =
   | Join_claim of string
   | Create_claim of string
+  | Join_new_claim of fact_ref
   | Join_conflict of string
   | Create_conflict of string
+  | Join_new_conflict of fact_ref
   | Exclude of string
 
 type assignment = { fact : fact_ref; decision : decision }
@@ -275,10 +279,27 @@ type apply_error =
   | Unknown_claim of string
   | Unknown_conflict of string
   | Blank_value
-  | Id_collision
+  | Invalid_group_reference
+  | Unpaired_conflict
   | Invalid_result of string
 
 val apply_error_to_string : apply_error -> string
+
+type plan
+val prepare : selected:pending_fact list -> assignment list -> (plan, apply_error) result
+(** Validate the whole answer before the classifier accepts it. Each selected
+    source has exactly one decision. Members may precede their creator, but
+    must refer to it directly. A new conflict requires at least two sources.
+    Ledger files written earlier, including singleton conflicts, remain readable. *)
+
+val assignments : plan -> assignment list
+(** Creations precede the members that refer to them in the ledger log. *)
+
+val apply_plan : t -> plan -> (t, apply_error) result
+(** Recheck previous membership and existing joins against the locked ledger.
+    A new group gets a stable id from its founding sources, independent of
+    description and answer order. Later joins or departures keep that id. *)
+
 val apply : t -> selected:pending_fact list -> assignment list -> (t, apply_error) result
 (** Apply exactly one decision for each selected changed fact. No unselected
     fact can be changed. Repeated or missing decisions, invalid references,

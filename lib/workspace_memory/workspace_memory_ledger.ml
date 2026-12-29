@@ -865,8 +865,10 @@ let ordinary_absence ledger keepers =
 type decision =
   | Join_claim of string
   | Create_claim of string
+  | Join_new_claim of fact_ref
   | Join_conflict of string
   | Create_conflict of string
+  | Join_new_conflict of fact_ref
   | Exclude of string
 
 type assignment = { fact : fact_ref; decision : decision }
@@ -880,7 +882,8 @@ type apply_error =
   | Unknown_claim of string
   | Unknown_conflict of string
   | Blank_value
-  | Id_collision
+  | Invalid_group_reference
+  | Unpaired_conflict
   | Invalid_result of string
 
 let apply_error_to_string = function
@@ -892,68 +895,112 @@ let apply_error_to_string = function
   | Unknown_claim id -> "workspace curator named an unknown claim: " ^ id
   | Unknown_conflict id -> "workspace curator named an unknown conflict: " ^ id
   | Blank_value -> "workspace curator decision has a blank value"
-  | Id_collision -> "workspace curator result id collides with different text"
+  | Invalid_group_reference -> "a new member must name a selected creator of the same kind"
+  | Unpaired_conflict -> "a new conflict needs at least two selected facts"
   | Invalid_result detail -> "workspace curator ledger result: " ^ detail
 
-let id_of_text ~kind text =
-  kind ^ "-" ^ Agent_core_sha256.hex text
+type plan =
+  { ordered : assignment list
+  ; members : fact_ref list Fact_map.t
+  }
 
-let apply t ~selected assignments =
-  let selected_refs = List.map (fun (pending : pending_fact) -> pending.fact) selected in
-  let selected_set = List.fold_left (fun set fact -> Fact_map.add fact () set)
-    Fact_map.empty selected_refs in
-  if Fact_map.cardinal selected_set <> List.length selected_refs
-  then Error Duplicate_selected_fact
-  else if List.length assignments <> List.length selected_refs
-  then Error Missing_assignment
+let assignments plan = plan.ordered
+
+type group_kind = Claim_group | Conflict_group
+
+let creates = function
+  | Create_claim _ -> Some Claim_group
+  | Create_conflict _ -> Some Conflict_group
+  | Join_new_claim _ | Join_new_conflict _ | Join_claim _ | Join_conflict _ | Exclude _ -> None
+
+(* A batch may list a member before its creator. Index all decisions first
+   and accept only direct references. This also excludes cycles and self joins. *)
+let prepare ~selected rows =
+  let selected_set = List.fold_left (fun set (p : pending_fact) -> Fact_map.add p.fact () set)
+      Fact_map.empty selected in
+  let rec index seen = function
+    | [] -> Ok seen
+    | { fact; decision } :: rest ->
+      if not (Fact_map.mem fact selected_set) then Error Unselected_fact
+      else if Fact_map.mem fact seen then Error Duplicate_assignment
+      else index (Fact_map.add fact decision seen) rest
+  in
+  if Fact_map.cardinal selected_set <> List.length selected then Error Duplicate_selected_fact
+  else if List.length rows <> List.length selected then Error Missing_assignment
   else
-    let rec add current seen = function
-      | [] ->
-        if Fact_map.cardinal seen <> Fact_map.cardinal selected_set
-        then Error Missing_assignment
-        else check_references current
-          |> Result.map_error (fun detail -> Invalid_result detail)
-          |> Result.map (fun () -> current)
-      | { fact; decision } :: rest ->
-        if not (Fact_map.mem fact selected_set) then Error Unselected_fact
-        else if Fact_map.mem fact seen then Error Duplicate_assignment
-        else if Fact_map.mem fact current.dispositions then Error Already_disposed
+    let* decisions = index Fact_map.empty rows in
+    let add fact decision acc =
+      let* members = acc in
+      let attach expected creator =
+        if Option.bind (Fact_map.find_opt creator decisions) creates <> Some expected
+        then Error Invalid_group_reference
         else
-          let open Result.Syntax in
-          let* next, disposition =
-            match decision with
-            | Join_claim id ->
-              if String_map.mem id t.claims
-              then Ok (current, Claim_member id)
-              else Error (Unknown_claim id)
-            | Join_conflict id ->
-              if String_map.mem id t.conflicts
-              then Ok (current, Conflict_member id)
-              else Error (Unknown_conflict id)
-            | Exclude reason ->
-              if String.trim reason = ""
-              then Error Blank_value
-              else Ok (current, Excluded reason)
-            | Create_claim claim ->
-              if String.trim claim = "" then Error Blank_value else
-              let id = id_of_text ~kind:"claim" claim in
-              (match String_map.find_opt id current.claims with
-               | Some other when not (String.equal other claim) -> Error Id_collision
-               | Some _ -> Ok (current, Claim_member id)
-               | None ->
-                 Ok ({ current with claims = String_map.add id claim current.claims },
-                     Claim_member id))
-            | Create_conflict description ->
-              if String.trim description = "" then Error Blank_value else
-              let id = id_of_text ~kind:"conflict" description in
-              (match String_map.find_opt id current.conflicts with
-               | Some other when not (String.equal other description) -> Error Id_collision
-               | Some _ -> Ok (current, Conflict_member id)
-               | None ->
-                 Ok ({ current with conflicts = String_map.add id description current.conflicts },
-                     Conflict_member id))
-          in
-          add { next with dispositions = Fact_map.add fact disposition next.dispositions }
-            (Fact_map.add fact () seen) rest
+          Ok (Fact_map.update creator
+                (fun others -> Some (fact :: Option.value ~default:[] others)) members)
+      in
+      match decision with
+      | Join_new_claim creator -> attach Claim_group creator
+      | Join_new_conflict creator -> attach Conflict_group creator
+      | Create_claim text | Create_conflict text | Exclude text ->
+        if String.trim text = "" then Error Blank_value else Ok members
+      | Join_claim _ | Join_conflict _ -> Ok members
     in
-    add t Fact_map.empty assignments
+    let* members = Fact_map.fold add decisions (Ok Fact_map.empty) in
+    let unpaired { fact; decision } =
+      creates decision = Some Conflict_group && not (Fact_map.mem fact members) in
+    if List.exists unpaired rows then Error Unpaired_conflict
+    else
+      let early, later = List.partition (fun a -> match a.decision with
+        | Join_new_claim _ | Join_new_conflict _ -> false
+        | Create_claim _ | Create_conflict _ | Join_claim _ | Join_conflict _ | Exclude _ -> true) rows in
+      Ok { ordered = early @ later; members }
+
+(* An earlier group can survive on later supporters even after all its
+   founding sources departed. If those sources return, a create decision
+   must still allocate a fresh id, never silently join the surviving group. *)
+let group_id plan creator ~kind occupied =
+  let others = Option.value (Fact_map.find_opt creator plan.members) ~default:[] in
+  let sources = List.sort compare_fact_ref (creator :: others) |> List.map fact_ref_to_json in
+  let rec allocate generation =
+    let identity = `List [ `String "founders"; `String kind; `List sources; `Int generation ] in
+    let id = kind ^ "-" ^ Agent_core_sha256.hex (Yojson.Safe.to_string identity) in
+    if String_map.mem id occupied then allocate (generation + 1) else id
+  in
+  allocate 0
+
+let apply_plan t plan =
+  let rec add current = function
+    | [] ->
+      check_references current
+      |> Result.map_error (fun detail -> Invalid_result detail)
+      |> Result.map (fun () -> current)
+    | { fact; decision } :: rest ->
+      if Fact_map.mem fact current.dispositions then Error Already_disposed
+      else
+        let* next, disposition =
+          match decision with
+          | Join_claim id ->
+            if String_map.mem id t.claims then Ok (current, Claim_member id)
+            else Error (Unknown_claim id)
+          | Join_conflict id ->
+            if String_map.mem id t.conflicts then Ok (current, Conflict_member id)
+            else Error (Unknown_conflict id)
+          | Exclude reason -> Ok (current, Excluded reason)
+          | Create_claim claim ->
+            let id = group_id plan fact ~kind:"claim" current.claims in
+            Ok ({ current with claims = String_map.add id claim current.claims }, Claim_member id)
+          | Create_conflict description ->
+            let id = group_id plan fact ~kind:"conflict" current.conflicts in
+            Ok ({ current with conflicts = String_map.add id description current.conflicts }, Conflict_member id)
+          | Join_new_claim creator | Join_new_conflict creator ->
+            (match Fact_map.find_opt creator current.dispositions with
+             | Some ((Claim_member _ | Conflict_member _) as member) -> Ok (current, member)
+             | Some (Excluded _) | None -> Error Invalid_group_reference)
+        in
+        add { next with dispositions = Fact_map.add fact disposition next.dispositions } rest
+  in
+  add t plan.ordered
+
+let apply t ~selected rows =
+  let* plan = prepare ~selected rows in
+  apply_plan t plan

@@ -26,14 +26,24 @@ it instead.
 For each new_facts id, choose one kind and value:
 - join_claim: the id of an existing claim from claims. Only join a claim if the
   fact on its own independently entails the entire existing claim text.
-- create_claim: the shared claim text. Selected facts with identical text join
-  the same new claim. Every assigned fact must independently entail every
-  assertion in the claim text so surviving members still entail it if another
-  member later disappears.
+- create_claim: the shared claim text. Choose one selected fact to create each
+  new claim. Each creator starts a separate claim, even if the text is identical.
+- join_new_claim: the id of the selected fact with the create_claim decision
+  for this group. Every member must independently entail the entire claim,
+  so that it remains supported if another member later disappears.
 - join_conflict: the id of an existing conflict from conflicts.
-- create_conflict: a precise conflict description. Selected facts with
-  identical descriptions join the same new conflict.
+- create_conflict: a precise description of incompatible observations about
+  the same subject, conditions and time. Choose one selected fact as creator.
+  At least one other selected fact must join this conflict in this answer.
+- join_new_conflict: the id of the selected fact with the create_conflict
+  decision for this group. Include evidence for both sides.
 - exclude: a concrete reason this fact cannot support a claim or conflict.
+
+For either join_new action, refer directly to the creator's fact id. Never
+refer to another join, yourself, or an unselected neighbor. A disagreement
+with an unselected neighbor alone cannot create a new conflict. Classify
+the selected observation on its own merits, preserving the disagreement
+and its context. Matching wording does not establish a shared referent.
 
 Retain original meaning, referents, units, uncertainty and corrections. Do
 not claim semantic verification or invent facts. A missing neighbor is not

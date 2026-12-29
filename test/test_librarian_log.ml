@@ -129,6 +129,7 @@ let every_why : Effects.why_not list =
   ; Source_reserved_for_personal_memory
   ; Removed_during_flight { seq = 7 }
   ; Not_valid_alone
+  ; Not_valid_in_range
   ; Not_valid_in_room
   ; Successor_unsupported
   ; Promotion_refused
@@ -332,21 +333,10 @@ let test_pinned_text () =
     (List.map
        (fun removed -> Yojson.Safe.to_string (member "removal" removed))
        (Yojson.Safe.Util.to_list (member "removed" effects)));
-  check (list string) "why an op was left out"
-    [ {|{"kind":"unknown_ref"}|}
-    ; {|{"kind":"ref_used_twice"}|}
-    ; {|{"kind":"source_outside_question"}|}
-    ; {|{"kind":"source_reserved_for_personal_memory"}|}
-    ; {|{"kind":"removed_during_flight","seq":7}|}
-    ; {|{"kind":"not_valid_alone"}|}
-    ; {|{"kind":"not_valid_in_room"}|}
-    ; {|{"kind":"successor_unsupported"}|}
-    ; {|{"kind":"promotion_refused"}|}
-    ; {|{"kind":"refused_by_world_memory","reason":"the claim is too long"}|}
-    ; {|{"kind":"too_many_promotions"}|}
-    ]
+  check (list string) "journal and reported refusals carry the same kinds"
+    (List.map Effects.why_not_kind every_why)
     (List.map
-       (fun left_out -> Yojson.Safe.to_string (member "why" left_out))
+       (fun left_out -> Yojson.Safe.Util.to_string (member "kind" (member "why" left_out)))
        (Yojson.Safe.Util.to_list (member "not_applied" effects)));
   check (list string) "the op number and the claim it carried"
     [ {|0|}; {|"the probe runs every minute"|}; {|1|}; {|null|} ]

@@ -10,10 +10,9 @@ related: []
 
 # RFC keeper-memory-lifecycle-keeps-only-paths-that-do-work: Keeper 기억의 한살이를 한 장에 적고, 일하지 않는 길을 지운다
 
-## 구현 현황 (2026-12-29)
+## 구현 현황 (2026-12-30)
 
-4.2절과 5.1절에서 삭제를 제안한 두 기능은 아직 코드에 남아 있다.
-`Librarian_plan`은 `Read (Range _)`에서도 `Molt`를 허용한다.
+일반 읽기와 정리의 권한은 [Librarian disposition](../spec/12-memory-systems.md#librarian-disposition)에 정리했다.
 `keeper_memory_select`와 공유 기억의 호스트 선택은 같은 정책을 확인하며
 저장소 설정은 `workspace_memory_selection_enabled = false`다. 꺼져 있으면
 해당 도구를 제시하지 않고 호스트도 후보를 읽지 않는다. 켜져 있어도
@@ -102,18 +101,10 @@ molt 는 「틀렸다」가 아니라 「자리를 비운다」는 뜻이라, �
 
 type, `transition`, `invalid_transition`, 문자열 변환과 그 시험을 지운다.
 
-### 4.2 보통 읽기 질문의 molt 허용
+### 4.2 보통 읽기와 정리
 
-`Read_range` 질문은 `molt` 를 허용한다(`lib/librarian/librarian_plan.ml:238`, `config/prompts/librarian.ask.md:46`).
-기록된 16,296번의 읽기 커밋에서 molt 는 0번이었다.
-
-허용 목록에서 `molt` 를 뺀다.
-그러면 「molt 는 정리 라운드에서만 일어난다」가 규칙이 된다.
-읽기 답에 molt 가 오면 다른 거절 갈래와 같이 효과 없이 left out 으로 남는다.
-
-`Make_room` 질문의 molt 허용은 그대로 둔다.
-`Make_room` 은 자리가 모자랄 때 묻는 질문이라 molt 가 목적에 맞다.
-보관소 기록만으로는 `Make_room` 커밋을 읽기 커밋과 가를 수 없어 따로 재지 못했다.
+일반 읽기에서 `molt` 제안만 거절한다. 전용 정리와 `Make_room`은 보관할 수 있다.
+[기억 명세](../spec/12-memory-systems.md#librarian-disposition)가 이 동작의 기준이다.
 
 ## 5. 운영자가 정한 것
 

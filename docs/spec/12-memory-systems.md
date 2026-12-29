@@ -279,7 +279,24 @@ cleanup and corrections) go through the same single writer. Unmentioned facts ar
 subject to derivation support; derived facts whose premises disappear are
 removed as `Support_lost` and recorded in `change.invalidated`. No priority
 score, recency rule, or silent eviction heuristic decides which memories
-survive; structural growth triggers proactive `Molt_and_synthesize` rounds.
+survive. Context compaction and memory growth can trigger a
+`Molt_and_synthesize` round.
+
+`Librarian_answer` uses the same permissions for the response schema
+and commit planning. A range read may add observations, confirm, correct,
+combine, retire, synthesize and propose shared facts. Only `Make_room`
+and `Molt_and_synthesize` may archive facts with `molt`. If a decoded
+range answer requests that operation, the writer records
+`not_valid_in_range` for it. Its references remain available to the
+other operations in that answer. A single item shown without Memory
+permits only `add` and `remember_personal`, with no working-state update.
+
+| Ordinary fact after the commit | Recorded change | Where to find it |
+|---|---|---|
+| Current | Added or observed again | Current snapshot and current search |
+| Replaced | Revised, superseded or merged | The earlier claim and successor in absorbed history |
+| Retired | Dropped, retracted or unsupported | Removal in the journal or its archive |
+| Archived for space | Molted | Original and reason in the journal or its archive |
 
 ## Committed revision lineage
 

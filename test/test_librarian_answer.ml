@@ -252,34 +252,36 @@ let test_question_id_halves () =
   check bool "not hexadecimal" false (accepted ~front:(String.make 32 'g') ~back)
 ;;
 
-(* What each kind of question lets its answer use (§6.2): the op tokens of
-   its schema and the type of its working state. *)
-let schema_offers (schema : Yojson.Safe.t) =
-  let open Yojson.Safe.Util in
-  let properties = member "properties" schema in
-  let ops =
-    List.concat_map
-      (fun op -> List.map to_string (to_list (member "enum" (member "op" (member "properties" op)))))
-      (to_list (member "anyOf" (member "items" (member "ops" properties))))
-  in
-  ops, Yojson.Safe.to_string (member "type" (member "working_state" properties))
-;;
-
+(* Check the wire offer against the actual proposals the writer can accept.
+   A generated answer and a CLI JSON answer must have the same permissions. *)
 let test_schema_of_each_question () =
-  let offers = Alcotest.(pair (list string) string) in
-  check offers "Memory and units: every op, either working state"
-    ( [ "add"; "remember_personal"; "drop"; "merge"; "revise"; "seen"; "synthesize"; "molt"
-      ; "promote_to_world"
-      ]
-    , {|["string","null"]|} )
-    (schema_offers Answer.schemas.range);
-  check offers "one item alone: what it says anew, no working state"
-    ([ "add"; "remember_personal" ], {|"null"|})
-    (schema_offers Answer.schemas.item_alone);
-  check offers "Memory and no unit: the ops that name a fact without a unit"
-    ( [ "drop"; "merge"; "revise"; "synthesize"; "molt"; "promote_to_world" ]
-    , {|["string","null"]|} )
-    (schema_offers Answer.schemas.room)
+  let open Yojson.Safe.Util in
+  let offers mode schema state_allowed =
+    let properties = member "properties" schema in
+    let branches = member "ops" properties |> member "items" |> member "anyOf" |> to_list in
+    let tokens =
+      List.concat_map
+        (fun op -> op |> member "properties" |> member "op" |> member "enum" |> to_list)
+        branches
+    in
+    let states = member "working_state" properties |> member "type" in
+    let accepts_string =
+      match states with
+      | `List kinds -> List.mem (`String "string") kinds
+      | `String "null" -> false
+      | _ -> fail "unexpected working state schema"
+    in
+    check bool "may update working state" state_allowed accepts_string;
+    List.iter
+      (fun op ->
+         let body = Answer.to_json { question = asked; ops = [ op ]; working_state = Keep } in
+         let name = body |> member "ops" |> index 0 |> member "op" in
+         check bool (to_string name) (Answer.permits mode op) (List.mem name tokens))
+      every_op
+  in
+  offers Answer.Reading Answer.schemas.range true;
+  offers Answer.Single_item Answer.schemas.item_alone false;
+  offers Answer.Cleanup Answer.schemas.room true
 ;;
 
 let () =

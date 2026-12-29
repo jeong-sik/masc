@@ -1091,6 +1091,11 @@ Select again to join a new transmission. A stalled player stops after
 the player clock advances. A moving clock cannot confirm audible sound,
 the picture on a remote screen or delivery to a third party.
 
+**Buffered** shows the seconds of continuous media ahead of the current
+playhead. When supported, **Frames dropped here** counts frames dropped by
+this player out of its total since this selection began. Neither readout
+measures encoder input or network packet loss.
+
 The console uses the browser's Media Source Extensions with this
 station's fragmented MP4 playlists, or native HLS when the browser lacks
 the required MP4 support in Media Source Extensions. If playback fails,

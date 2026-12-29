@@ -1,4 +1,4 @@
-import { receive, returnPath } from "./fragments.mjs";
+import { playbackStats, receive, returnPath } from "./fragments.mjs";
 
 // Each start owns a new player and abort signal. Late events and play()
 // rejections from a previous selection must never stop its replacement.
@@ -28,6 +28,10 @@ export function returnFeed(t) {
     playback.hidden = true;
     stop.disabled = true;
     state.textContent = message;
+    state.toggleAttribute("data-error", Boolean(message));
+    $("return-buffer").textContent = "";
+    $("return-quality").hidden = true;
+    $("return-count").textContent = "";
   }
 
   function start(name) {
@@ -56,7 +60,16 @@ export function returnFeed(t) {
     playback.hidden = false;
     stop.disabled = false;
     buttons[name].setAttribute("aria-pressed", "true");
-    const waiting = () => { state.textContent = t("Buffering…", "수신 중…"); };
+    function display() {
+      const { seconds, frames } = playbackStats(media);
+      $("return-buffer").textContent = seconds.toFixed(1) + t(" s", "초");
+      $("return-quality").hidden = !frames;
+      if (frames) $("return-count").textContent = frames.dropped.toLocaleString() + " / " + frames.total.toLocaleString();
+    }
+    function waiting() {
+      state.textContent = t("Buffering…", "수신 중…");
+      display();
+    }
     waiting();
     deadline();
     let previous;
@@ -67,6 +80,7 @@ export function returnFeed(t) {
       const now = media.currentTime;
       if (!media.paused && !media.seeking && now > previous) {
         deadline();
+        display();
         const status = name === "tv" ? t("Playing TV", "영상 수신본 재생 중") : t("Playing radio", "라디오 수신본 재생 중");
         if (state.textContent !== status) state.textContent = status;
       }

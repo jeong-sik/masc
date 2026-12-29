@@ -136,17 +136,19 @@
         <p class="note" id="hls-interval" hidden></p>
         <p class="note" id="hls-stats"></p>
         <section id="return-feed" aria-labelledby="return-title" hidden>
-          <div class="strip">
-            <h2 id="return-title" data-en="Check the broadcast">송출본 확인</h2>
-            <span class="note" id="return-state" role="status"></span>
-          </div>
+          <h2 id="return-title" data-en="Check the broadcast">송출본 확인</h2>
           <p class="note" id="return-help" data-en="Plays a few seconds behind the encoder, with sound. Stopping playback keeps you on air.">인코딩을 마친 방송을 몇 초 늦게 소리와 함께 재생합니다. 수신을 멈춰도 송출은 계속됩니다.</p>
           <div class="return-actions" role="group" aria-labelledby="return-title" aria-describedby="return-help">
             <button id="return-tv" type="button" data-en="Video + sound" aria-pressed="false">영상 + 소리</button>
             <button id="return-radio" type="button" data-en="Radio" aria-pressed="false">라디오</button>
             <button id="return-stop" type="button" data-en="Stop playback" disabled>수신 중지</button>
           </div>
+          <p class="note" id="return-state" role="status"></p>
           <div id="return-playback" hidden>
+            <div class="return-stats note" aria-live="off">
+              <span><span data-en="Buffered">수신 버퍼</span> <b id="return-buffer"></b></span>
+              <span id="return-quality" hidden><span data-en="Frames dropped here">재생기 누락</span> <b id="return-count"></b></span>
+            </div>
             <label class="note"><span data-en="Monitor volume">수신 음량</span>
               <input id="return-volume" type="range" min="0" max="100" value="25" autocomplete="off">
             </label>

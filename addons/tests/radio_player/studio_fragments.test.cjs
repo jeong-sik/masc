@@ -46,3 +46,19 @@ test("a return can only use the current station's paired outputs and ordered seg
     regular + "#EXT-X-ENDLIST\n", regular + "#EXT-X-DISCONTINUITY\n",
   ]) assert.throws(() => fragments(altered, "tv"));
 });
+
+test("the indicated buffer ends at the first gap and drops belong to this player", async () => {
+  const { playbackStats } = await studio;
+  const media = {
+    buffered: { length: 2, start: i => [11, 20][i], end: i => [14, 24][i] },
+    currentTime: 12.25,
+  };
+  assert.deepEqual(playbackStats(media), { seconds: 1.75, frames: null });
+  media.currentTime = 14;
+  assert.equal(playbackStats(media).seconds, 0);
+  media.currentTime = 23;
+  media.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0, droppedVideoFrames: 0 });
+  assert.equal(playbackStats(media).frames, null);
+  media.getVideoPlaybackQuality = () => ({ totalVideoFrames: 746, droppedVideoFrames: 18 });
+  assert.deepEqual(playbackStats(media), { seconds: 1, frames: { total: 746, dropped: 18 } });
+});

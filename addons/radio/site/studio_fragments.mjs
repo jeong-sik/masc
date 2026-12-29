@@ -88,3 +88,22 @@ export async function receive(media, base, name, signal) {
     await new Promise(resolve => setTimeout(resolve, Math.max(0, started + reload - performance.now())));
   }
 }
+
+// Only bytes ahead of the playhead in its own continuous range are ready.
+// Another range beyond a gap cannot help the current playback.
+export function playbackStats(media) {
+  const time = media.currentTime;
+  const ranges = media.buffered;
+  let seconds = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) <= time && time < ranges.end(i)) {
+      seconds = ranges.end(i) - time;
+      break;
+    }
+  }
+  const q = media.getVideoPlaybackQuality?.();
+  const frames = q?.totalVideoFrames > 0
+    ? { total: q.totalVideoFrames, dropped: q.droppedVideoFrames }
+    : null;
+  return { seconds, frames };
+}

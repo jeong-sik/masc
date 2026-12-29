@@ -287,8 +287,12 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #hls-links { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 #hls-links a { padding: 10px 14px; background: var(--panel); border-radius: 8px; font-weight: 650; }
 #return-feed { margin-top: 10px; border-top: 1px solid var(--edge); }
-#return-feed .strip { flex-wrap: wrap; gap: 4px 12px; padding: 9px 0; }
+#return-title { padding: 12px 0 4px; }
 #return-state { color: var(--mint); }
+#return-state:not(:empty) { margin: 0 0 8px; }
+#return-state[data-error] { color: var(--red); }
+.return-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; margin-top: 7px; }
+.return-stats b { font-variant-numeric: tabular-nums; color: var(--ink); }
 .return-actions { display: flex; gap: 6px; margin: 10px 0; flex-wrap: wrap; }
 .return-actions button { flex: 1 auto; font-size: .87rem; padding: 7px 10px; }
 .return-actions [aria-pressed=true] { color: var(--coal); background: var(--mint); }

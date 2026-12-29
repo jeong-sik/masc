@@ -106,9 +106,13 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     }, first);
     const stats = await player.evaluate(p => ({
       at: p.currentTime, width: p.videoWidth, height: p.videoHeight, muted: p.muted,
+      totalFrames: p.getVideoPlaybackQuality?.().totalVideoFrames, dropped: p.getVideoPlaybackQuality?.().droppedVideoFrames,
       buffered: p.buffered.length, backend: p.src.startsWith("blob:") ? "mse" : "native",
     }));
     assert(!stats.muted && stats.buffered > 0);
+    assert(await page.isVisible("#return-buffer"));
+    if (stats.totalFrames) await page.waitForSelector("#return-quality:visible");
+    if (route === "radio") assert(await page.isHidden("#return-quality"));
     assert.equal(await page.locator("#return-playback :is(video, audio)").count(), 1);
     assert.equal(await button.getAttribute("aria-pressed"), "true");
     return { first, ...stats };

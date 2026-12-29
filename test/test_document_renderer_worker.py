@@ -369,8 +369,8 @@ class PageTests(unittest.TestCase):
         def picture(name: str, alt: str = "") -> dict[str, object]:
             return {"t": "Image", "c": [["", [], []], words(alt), [f"media/{name}.png", ""]]}
 
-        def linked(inline: dict[str, object]) -> dict[str, object]:
-            return {"t": "Link", "c": [["", [], []], [inline], ["https://example.org", ""]]}
+        def linked(*inside: dict[str, object]) -> dict[str, object]:
+            return {"t": "Link", "c": [["", [], []], list(inside), ["https://example.org", ""]]}
 
         def figure(caption: str, *inner: dict[str, object]) -> dict[str, object]:
             return {"t": "Figure", "c": [["", [], []], [None, [para(caption)]], list(inner)]}
@@ -388,7 +388,12 @@ class PageTests(unittest.TestCase):
                     case {"t": "Table"}:
                         shown.append([[cell[0]["c"][0]["c"] for cell in row] for row in page_blocks.table_rows(block)])
                     case _:
-                        shown += self.lines(block)
+                        for line in self.lines(block):
+                            match line:
+                                case {"runs": list(runs), "links": list(links)}:
+                                    shown.append(([run["text"] for run in runs], links))
+                                case _:
+                                    shown.append(line)
             return shown
 
         held = table([(1, 1, "값")])
@@ -412,6 +417,11 @@ class PageTests(unittest.TestCase):
             ("linked picture", {"t": "Para", "c": [linked(picture("a", "자료"))]}, [("media/a.png", "https://example.org")]),
             ("linked picture in text", {"t": "Para", "c": [*words("앞"), linked(picture("a")), *words("뒤")]},
              ["앞뒤", ("media/a.png", "https://example.org")]),
+            ("one link around a picture and its text",
+             {"t": "Para", "c": [{"t": "Strong", "c": [linked(picture("a"), *words("설명"))]}, *words("뒤")]},
+             [("media/a.png", "https://example.org"), (["설명", "뒤"], ["https://example.org"])]),
+            ("a picture between the words of a link", {"t": "Para", "c": [linked(*words("앞"), picture("a"), *words("뒤"))]},
+             [(["앞뒤"], ["https://example.org"]), ("media/a.png", "https://example.org")]),
             ("heading with only a picture", {"t": "Header", "c": [2, ["", [], []], [picture("a", "로고")]]},
              [2, ("media/a.png", "로고")]),
             ("table cell", in_cell, [[["칸"]], ("media/cell.png", "")]),

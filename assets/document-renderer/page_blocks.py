@@ -6,6 +6,7 @@ An element this does not know is an error, never a silent gap in the document.
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from itertools import takewhile
 import re
 
 UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -346,18 +347,23 @@ def tables(document: dict[str, object]) -> list[dict[str, object]]:
     return found
 
 
-def has_words(node: object) -> bool:
+def pictures_and_words(node: object) -> Iterator[bool]:
+    """In reading order, true for a picture and false for a word."""
     match node:
-        case {"t": "Str" | "Code" | "CodeBlock" | "Math"}:
-            return True
         case {"t": "Image"}:
-            return False
+            yield True
+        case {"t": "Str" | "Code" | "CodeBlock" | "Math"}:
+            yield False
         case dict():
-            return any(map(has_words, node.values()))
+            for value in node.values():
+                yield from pictures_and_words(value)
         case list():
-            return any(map(has_words, node))
-        case _:
-            return False
+            for value in node:
+                yield from pictures_and_words(value)
+
+
+def has_words(node: object) -> bool:
+    return not all(pictures_and_words(node))
 
 
 def without_media(node: object, held: list[dict[str, object]]) -> object:
@@ -373,14 +379,18 @@ def without_media(node: object, held: list[dict[str, object]]) -> object:
                         held.append({"t": "Para", "c": [item]})
                     case {"t": "Table" | "Figure"}:
                         held.append(item)
-                    case {"t": "Link", "c": [shape, list(inner), target]} if not has_words(inner):
-                        # The picture is all there is to press, so it keeps the address.
-                        pictures: list[dict[str, object]] = []
-                        without_media(inner, pictures)
-                        held += [
-                            {"t": "Para", "c": [{"t": "Link", "c": [shape, picture["c"], target]}]}
-                            for picture in pictures
-                        ]
+                    case {"t": "Link", "c": [shape, list(inner), target]}:
+                        # Pictures and words of one link all keep its address.
+                        inside: list[dict[str, object]] = []
+                        words = without_media(inner, inside)
+                        for part in inside:
+                            match part:
+                                case {"t": "Para", "c": list(picture)}:
+                                    held.append({"t": "Para", "c": [{"t": "Link", "c": [shape, picture, target]}]})
+                                case _:
+                                    held.append(part)
+                        if has_words(words) or not inside:
+                            kept.append({"t": "Link", "c": [shape, words, target]})
                     case _:
                         kept.append(without_media(item, held))
             return kept
@@ -415,14 +425,12 @@ def slide_blocks(blocks: list[dict[str, object]]) -> Iterator[dict[str, object]]
                 yield {"t": "Para", "c": [picture]}
             case {"t": "Para" | "Plain" as kind, "c": list(inlines)}:
                 # A picture that opens a paragraph stays in front of its text.
-                opening = next((at for at, inline in enumerate(inlines) if has_words(inline)), len(inlines))
-                without_media(inlines[:opening], held)
-                yield from slide_blocks(held)
-                after: list[dict[str, object]] = []
-                rest = without_media(inlines[opening:], after)
+                opening = len(list(takewhile(bool, pictures_and_words(inlines))))
+                rest = without_media(inlines, held)
+                yield from slide_blocks(held[:opening])
                 if has_words(rest):
                     yield {"t": kind, "c": rest}
-                yield from slide_blocks(after)
+                yield from slide_blocks(held[opening:])
             case {"t": "BulletList" | "OrderedList" as kind, "c": content}:
                 items = content if kind == "BulletList" else content[1]
                 shown: list[object] = []

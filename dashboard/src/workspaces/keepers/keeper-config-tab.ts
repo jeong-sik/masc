@@ -152,7 +152,8 @@ function PersonKeeperConfigTab(props: KeeperConfigTabProps) {
         </section>
       ` : html`
         <div className="kp-config-connections">
-          <${KeeperSlackCards} route=${props.route} keeperName=${props.keeperName} canManagePeople=${canManage} routeSection=${routeSection} />
+          <${KeeperSlackCards} route=${props.route} keeperName=${props.keeperName} ownership=${props.ownership}
+            canManagePeople=${canManage} routeSection=${routeSection} />
           ${canManage && html`
             <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
           `}
@@ -764,7 +765,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               `}
             />
           `}
-          ${canManagePeople && html`<${KeeperSlackPeople} route=${props.route} keeperName=${keeperName} />`}
+          ${canManagePeople && html`<${KeeperSlackPeople} route=${props.route} keeperName=${keeperName} ownership=${ownership} />`}
           <${KeeperWebhooksCard} key=${keeperName} keeperName=${keeperName} canManage=${canManagePeople} />
         </section>
 

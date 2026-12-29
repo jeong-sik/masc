@@ -1,6 +1,6 @@
 import type { ApiError } from '../../core/transport'
 import { SERVER_BOOTING_CODE } from '../../core/server-boot'
-import { SLACK_GUEST_MEMORY_NOTICE, SLACK_GUEST_REVOKE_NOTICE } from '../../lib/slack-guest-access'
+import { SLACK_GUEST_INVITATION_END, SLACK_GUEST_MEMORY_NOTICE, SLACK_GUEST_REVOKE_NOTICE } from '../../lib/slack-guest-access'
 import { SLACK_SIGN_IN_SETUP } from '../runtime/slack-app-meta'
 
 export const SLACK_GUEST_WORDS = Object.freeze({
@@ -71,7 +71,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   pending: '취소 보류',
   pendingHint: '취소 기록이 보류되어 응대가 중지되었습니다. 다시 취소하세요.',
   revoke: '허락 취소',
-  revokeWarning: SLACK_GUEST_REVOKE_NOTICE,
+  revokeWarning: (personal: boolean) => personal ? SLACK_GUEST_INVITATION_END : SLACK_GUEST_REVOKE_NOTICE,
   revokeConfirm: '취소 확인',
   revoking: '취소하는 중…',
   revoked: 'Slack 손님 허락을 취소했습니다.',

@@ -6,11 +6,10 @@
 
 import { authSession, canAccessAdmin } from '../../core/auth'
 import { html } from '../../lib/html'
-import type { ResolvedRoute } from '../../routes/router'
 import { everySlackAppListed } from '../settings/connector-status'
 import { keeperSlackApp, useKeeperSlackConnector } from './keeper-slack-bot-read'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
-import { SlackGuestsCard } from './slack-guests-card'
+import { SlackGuestsCard, type SlackGuestsCardProps } from './slack-guests-card'
 
 function useKeeperSlackBot(keeperName: string): 'has-bot' | 'no-bot' | 'unknown' {
   const read = useKeeperSlackConnector()
@@ -46,18 +45,20 @@ export function KeeperSlackBot({ keeperName, canManagePeople, routeSection, serv
   `
 }
 
+type PeopleProps = Omit<SlackGuestsCardProps, 'noBot'>
+
 /** Who may talk to the Keeper in Slack, for the person who may change it. */
-export function KeeperSlackPeople({ keeperName, route }: { readonly keeperName: string; readonly route: ResolvedRoute }) {
-  const bot = useKeeperSlackBot(keeperName)
-  return html`<${SlackGuestsCard} key=${`slack-guests-${keeperName}`} keeperName=${keeperName} noBot=${bot === 'no-bot'} route=${route} />`
+export function KeeperSlackPeople(props: PeopleProps) {
+  const bot = useKeeperSlackBot(props.keeperName)
+  return html`<${SlackGuestsCard} key=${`slack-guests-${props.keeperName}`} ...${props} noBot=${bot === 'no-bot'} />`
 }
 
 /** Both, for a Keeper whose page has no messenger card to hold the bot. */
-export function KeeperSlackCards(props: KeeperSlackBotProps & { readonly route: ResolvedRoute }) {
+export function KeeperSlackCards(props: KeeperSlackBotProps & PeopleProps) {
   return html`
     ${canAccessAdmin(authSession.value) && html`
       <section className="kp-card" aria-label="Slack 전용 봇"><${KeeperSlackBot} ...${props} /></section>
     `}
-    ${props.canManagePeople && html`<${KeeperSlackPeople} keeperName=${props.keeperName} route=${props.route} />`}
+    ${props.canManagePeople && html`<${KeeperSlackPeople} keeperName=${props.keeperName} ownership=${props.ownership} route=${props.route} />`}
   `
 }

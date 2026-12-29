@@ -1310,9 +1310,9 @@ let check_exclusion_while_queued ~sw ~clock ~keeper_id ~http_route =
   withdrawn (evaluate http_route)
 ;;
 
-(* Use actual runtime orders and the exact walk. The first model answers
-   outside the declared labels. The reserve may settle the item or request
-   a full Board judgment, with no confidence manufactured for either. *)
+(* Publish all three loopback accounts from runtime.toml, as at boot.
+   The first answers outside the declared labels. The reserve may settle
+   the item or request a full Board judgment. *)
 let test_model_order_decides_without_a_decision_server () =
   with_prompt_registry @@ fun () ->
   with_temp_base "board-order-" @@ fun base_path ->
@@ -1342,16 +1342,21 @@ let test_model_order_decides_without_a_decision_server () =
       (Fixture.Reply (Fixture.openai_response
         (judgment_output ~candidate_id:full_candidate.candidate_id))) in
   let config_path = Filename.concat base_path "runtime.toml" in
+  let account name endpoint = Printf.sprintf {|
+[providers.%s]
+protocol = "openai-compatible-http"
+catalog-provider = "openrouter"
+endpoint = %S
+connect-timeout-s = 60.0
+exact-body-timeout-s = 60.0
+[providers.%s.credentials]
+type = "env"
+key = "OPENROUTER_API_KEY"
+|} name endpoint name in
   let text = Printf.sprintf {|
 [runtime]
 default = "main"
-[providers.openrouter]
-protocol = "openai-compatible-http"
-endpoint = %S
-exact-body-timeout-s = 60.0
-[providers.openrouter.credentials]
-type = "env"
-key = "OPENROUTER_API_KEY"
+%s%s%s
 [providers.decision_client]
 protocol = "claude-code"
 command = "/usr/bin/true"
@@ -1360,19 +1365,15 @@ max-concurrent = 1
 accounts = ["decision_client"]
 [runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 200000
-[runtime.services.openrouter.models.first]
-max-context = 128000
-tools-support = true
-[runtime.services.openrouter.models.reserve]
+[runtime.services.openrouter]
+accounts = ["primary", "reserve", "full"]
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 max-context = 128000
 tools-support = true
 [runtime.orders.main]
-steps = [{ service = "openrouter", model = "reserve" }]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", accounts = ["full"] }]
 [runtime.orders.triage]
-steps = [
-  { service = "openrouter", model = "first" },
-  { service = "openrouter", model = "reserve" },
-]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", accounts = ["primary", "reserve"] }]
 [runtime.orders.review]
 steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 [system_one]
@@ -1382,28 +1383,30 @@ board_attention_confidence_floor = 1.0
 [system_one.routes]
 board_attention = "triage"
 context_review = "review"
-|} reserve.base_url in
+|} (account "primary" rejected.base_url) (account "reserve" reserve.base_url)
+     (account "full" full.base_url) in
   Fs_compat.save_file config_path text;
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> Alcotest.fail detail);
-  let named = List.find (fun lane -> Runtime_lane.id lane = "triage") (Runtime.lanes ()) in
-  let first, second = match Runtime_lane.ordered_candidates named with
-    | [ first; second ] -> first, second
-    | _ -> Alcotest.fail "triage was not materialized" in
-  let snapshot = Fixture.resolver_snapshot ~source:"Board decision order"
-      ~supports_response_format_json:true ~supports_structured_output:false
-      [ target first rejected.base_url; target second reserve.base_url; target "full" full.base_url ] in
-  ignore (Fixture.publish_registry ~lane_id:Exact_flow.lane_id ~slot_ids:["full"] snapshot
-          : Runtime_exact_output_registry.t);
+  Server_runtime_bootstrap.publish_exact_output_registry ();
+  let main = List.find (fun lane -> Runtime_lane.id lane = "main") (Runtime.lanes ()) in
+  let full_id = match Runtime_lane.ordered_candidates main with
+    | [ id ] -> id
+    | _ -> Alcotest.fail "the full judgment needs one account" in
   let execute candidate =
+    let since_seq = last_log_seq () in
     let prepared = match prepare_exact ~net:(Some net) candidate with
       | Ok prepared -> prepared
       | Error _ -> Alcotest.fail "decision fixture was not admitted" in
     match Exact_flow.execute ~clock ~callback_error_to_string:Fun.id
             ~before_visit:(fun _ -> Ok ()) ~on_advance:(fun ~left:_ ~next:_ -> Ok ()) prepared with
     | Ok verdict -> verdict
-    | Error _ -> Alcotest.fail "the decision did not complete"
+    | Error error ->
+      let first = terminal_jev_entries ~since_seq ~candidate_id:candidate.candidate_id in
+      Alcotest.failf "first decision %s, posts primary=%d reserve=%d full=%d, full judgment %s"
+        (Yojson.Safe.to_string (`List first)) (Fixture.post_count rejected)
+        (Fixture.post_count reserve) (Fixture.post_count full) (Exact_flow.error_detail error)
   in
   let item = candidate "order-chooses" in
   let since_seq = last_log_seq () in
@@ -1430,7 +1433,7 @@ context_review = "review"
    | _ -> Alcotest.fail "uncertainty did not reach the full Board judgment");
   (match (new_board_attention_run_full ~before).slot_observations with
    | Some (Ok [ visit ]) ->
-     Alcotest.(check string) "only the full judgment ran on the Board lane" "full" visit.slot_id
+     Alcotest.(check string) "only the full judgment ran on the Board lane" full_id visit.slot_id
    | _ -> Alcotest.fail "the Board lane mixed first decisions into its own observations");
   let destinations =
     match System_one_config.for_keeper (System_one_config.current ()) Board_attention

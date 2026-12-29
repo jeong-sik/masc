@@ -50,9 +50,8 @@ let pocket sources context : Context.pocket =
 (* Publish a Board setting while the Librarian records that it is about to
    ask. No one received the proposal, so the same skip applies as if the
    change had been observed when choosing the route. *)
-let check_withdrawn_review ~clock ~keeper_id ~input ~proposed ~requests =
+let check_withdrawn_review ~policy ~clock ~keeper_id ~input ~proposed ~requests =
   let module Review = Keeper_librarian_context_review in
-  let policy = System_one_config.current () in
   Masc_test_deps.with_system_one_policy policy @@ fun () ->
   let previous = List.length !requests in
   let last = ref None in
@@ -170,7 +169,7 @@ let test_case ~base_path ~registry scenario () =
       ; enabled = true; steps = Own []; slot_ids = [ "context-librarian" ]; max_output_tokens = Some 4_096 } ] resolver with
    | Ok _ -> () | Error error -> Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-context-key") @@ fun () ->
-  Masc_test_deps.with_system_one_policy
+  let policy =
     { (Masc_test_deps.shipped_system_one ()) with lane_enabled = true
     ; routes = [ Context_review, Decision_servers
         ( { Runtime_schema.endpoint = Printf.sprintf "http://127.0.0.1:%d/evaluate" port
@@ -181,7 +180,9 @@ let test_case ~base_path ~registry scenario () =
     ; default_route = Decision_servers
         ({ endpoint = "http://127.0.0.1:1"; model = "other"; api_key_env = "TYPESAFEAI_API_KEY" }, [])
     ; context_review = true
-    ; excluded_keepers = if scenario = Excluded then [ keeper_id ] else [] } @@ fun () ->
+    ; excluded_keepers = if scenario = Excluded then [ keeper_id ] else [] }
+  in
+  Masc_test_deps.with_system_one_policy policy @@ fun () ->
   let context_commits = ref [] in
   let run () = Runtime.run_best_effort
       ~on_context_committed:(fun version -> context_commits := version :: !context_commits)
@@ -268,7 +269,7 @@ let test_case ~base_path ~registry scenario () =
     let selected = member "selected_sources" state |> Yojson.Safe.Util.to_list |> List.hd in
     check_json "judge receives current raw request" sc.content (member "content" selected));
   if scenario = Faithful then (
-    check_withdrawn_review ~clock ~keeper_id ~input:input.working_context
+    check_withdrawn_review ~policy ~clock ~keeper_id ~input:input.working_context
       ~proposed:[ pocket [ sc.reference ] "proposal" ] ~requests;
     let dir = Filename.concat base_path "missing-review-prompts" in
     Fs_compat.mkdir_p dir;

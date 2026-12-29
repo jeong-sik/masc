@@ -28,9 +28,8 @@ let sees (journal : Librarian_archive.journal) (interval, line) =
   Laws.exact_tail Librarian_store.same_line (Writer.journal_end interval) line journal.live
 ;;
 
-let confirms watch journal =
-  let verdict = Laws.decide same (sees journal) watch.before (watch.sample ()) in
-  not verdict.incomplete
+let assess_journal watch journal =
+  Laws.decide same (sees journal) watch.before (watch.sample ())
 ;;
 
 let capture ~(config : Workspace.config) ~keepers_dir ~keeper_id =
@@ -70,9 +69,8 @@ let matches snapshot (_, (line : Librarian_log.line)) =
     revision (Librarian_log.snapshot_after line) (snapshot ())
 ;;
 
-let confirms_snapshot watch file =
-  let verdict = Laws.decide same (matches (fun () -> file)) watch.before (watch.sample ()) in
-  not verdict.incomplete
+let assess_snapshot watch file =
+  Laws.decide same (matches (fun () -> file)) watch.before (watch.sample ())
 ;;
 
 let local_history t = function

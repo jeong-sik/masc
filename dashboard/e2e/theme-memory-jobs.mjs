@@ -18,7 +18,10 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const ended = new Date().toISOString()
   const seconds = 15 * 60
   const started = new Date(Date.parse(ended) - seconds * 1000).toISOString()
-  const gaps = { kind: 'partial', ordinary: 2, source_bound: 1, departures: 3 }
+  const gaps = {
+    kind: 'partial', ordinary: 2, source_bound: 1, departures: 3,
+    causes: [{ kind: 'snapshot_read_failed', keepers: 2 }, { kind: 'history_read_failed', keepers: 1 }],
+  }
   let owner = {
     pending: false, set_aside: 0, observation_retry: true, activity: { kind: 'waiting' },
     last_pass: { started_at: started, ended_at: ended, inventory: gaps,
@@ -69,11 +72,17 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert(await model(writers, 'librarian_memory').isVisible())
   await region.locator(`time[datetime="${ended}"]`).waitFor()
   await region.locator(`time[datetime="PT${seconds}S"]`).waitFor()
-  assert.deepEqual(await values(), [gaps.ordinary, gaps.source_bound, gaps.departures])
+  const previous = [gaps.ordinary, gaps.source_bound, gaps.departures, ...gaps.causes.map(c => c.keepers)]
+  assert.deepEqual(await values(), previous)
   assert(await fits())
   await capture(page, size + '-memory-jobs-partial')
 
   const pending = Promise.withResolvers()
+  const lastPass = owner.last_pass
+  const partial = {
+    kind: 'partial', ordinary: 1, source_bound: 0, departures: 1,
+    causes: [{ kind: 'writer_changed', keepers: 1 }],
+  }
   const slot = 'curator-' + 'measured-candidate-'.repeat(5) + size
   await refresh.focus()
   const point = await center()
@@ -86,7 +95,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     await page.keyboard.press('Space')
   } finally {
     pending.resolve({
-      pending: true, set_aside: 0, last_pass: null,
+      pending: true, set_aside: 0, last_pass: lastPass,
+      current_inventory: partial,
       activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
         stage: { kind: 'http', slot_id: slot }, visit: { kind: 'classify', other_sources: 7,
           coverage: { original_only: 1, omitted_neighbors: 0 } } },
@@ -94,7 +104,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   }
   await region.locator('code').waitFor()
   assert.equal(await region.locator('code').textContent(), slot)
-  assert.deepEqual(await values(), [2, 7, 1])
+  assert.deepEqual(await values(), [2, 7, 1, 1, 1, 1, ...previous])
+  assert.equal(await region.getByRole('status').count(), 2)
   assert(await onTarget(point))
   assert(await fits())
   await capture(page, size + '-memory-jobs-active')
@@ -107,7 +118,9 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     held: 2, postponed: 1,
   }
   owner = {
-    pending: false, set_aside: 0, last_pass: null,
+    pending: false, set_aside: 0,
+    last_pass: { ...lastPass, inventory: partial, ended_at: new Date().toISOString() },
+    current_inventory: { kind: 'collected' },
     activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
       visit: { kind: 'search' }, stage: { kind: 'waiting_for_slot', at_start: atStart } },
   }
@@ -116,13 +129,16 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await queues.waitFor()
   assert.equal(await queues.getByRole('listitem').count(), 1)
   assert.deepEqual(await queues.locator('code').allTextContents(), ids)
-  assert.deepEqual(await values(), [2, 3, 3, 12, 5, 2, 1])
+  assert.deepEqual(await values(), [2, 3, 3, 12, 5, 2, 1, 1, 1, 1])
+  assert.equal(await region.getByRole('status').count(), 1)
+  assert.equal(await region.locator('.kn-notice--warn').count(), 0)
   assert(await fits())
   assert(await onTarget(point))
   await capture(page, size + '-memory-jobs-waiting')
 
   owner = { phase: 'reading' }
   notify({ dataset: 'dashboard_observation', topic: 'memory_curator', scope: 'workspace' })
+  await region.locator('dl').waitFor({ state: 'detached' })
   await region.getByRole('status').waitFor()
   assert.equal(await region.locator('code, time, data').count(), 0)
   assert.equal(await queues.count(), 0)

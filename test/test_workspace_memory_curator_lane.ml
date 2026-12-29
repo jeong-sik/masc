@@ -1423,16 +1423,30 @@ let test_vanished_refusal_is_forgotten () =
       check int "the returned fact reached the ledger" 1 (claim_count base_path)))
 ;;
 
-(* Read the projection sent to the operator, after the actual owner settles.
-   Model silence and a failed inventory are separate reasons for a retry. *)
+let operator_status base_path =
+  match Curator.Status.read ~base_path with
+  | Ok (Some status) -> Curator.Status.to_json status
+  | Ok None | Error _ -> fail "missing operator status"
+;;
+
+let prior_inventory status = member "last_pass" status |> member "inventory"
+
+let check_cause label expected inventory =
+  let open Yojson.Safe.Util in
+  let cause row =
+    check (list string) "only the cause and count, no Keeper or error detail"
+      ["keepers"; "kind"] (keys row |> List.sort String.compare);
+    member "kind" row |> to_string, member "keepers" row |> to_int
+  in
+  check (list (pair string int)) label [expected] (member "causes" inventory |> to_list |> List.map cause)
+;;
+
+(* Model silence and a failed inventory are separate reasons for a retry. *)
 let last_inventory base_path =
   let open Yojson.Safe.Util in
-  let status = match Curator.Status.read ~base_path with
-    | Ok (Some status) -> Curator.Status.to_json status
-    | Ok None | Error _ -> fail "missing operator status"
-  in
-  let last = member "last_pass" status in
-  let inventory = member "inventory" last in
+  let status = operator_status base_path in
+  check bool "a settled pass has no active inventory" true (member "current_inventory" status = `Null);
+  let inventory = prior_inventory status in
   let gaps = match member "kind" inventory with
     | `String "collected" -> None
     | `String "partial" ->
@@ -1447,8 +1461,12 @@ let inventory_check label = check (pair (option (triple int int int)) bool) labe
 
 let test_unreadable_is_not_removed () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let active = Atomic.make None in
     let server, asked = scene_server ~sw ~net ~clock (fun claims body ->
-      if List.mem "Unchanged" claims then bad_request else answered body) in
+      if List.mem "Unchanged" claims then bad_request
+      else (
+        Atomic.set active (Some (operator_status base_path));
+        answered body)) in
     publish_lane base_path [ server.base_url ];
     let keeper_id = "writer" in
     commit_facts ~base_path ~keeper_id [ "Unchanged" ];
@@ -1474,6 +1492,17 @@ let test_unreadable_is_not_removed () =
         ((snapshot base_path).classification = Some Curator.Drained);
       inventory_check "one Keeper can have three gaps even when the batch drains"
         (Some (1, 1, 1), true) (last_inventory base_path);
+      let during = match Atomic.get active with
+        | Some status -> status
+        | None -> fail "the healthy Keeper never reached the model"
+      in
+      let current = member "current_inventory" during in
+      let bound row = member "source_bound" row |> Yojson.Safe.Util.to_int in
+      check int "a model request still sees the previous pass" 0 (bound (prior_inventory during));
+      check int "the new failure is already visible" 1 (bound current);
+      check_cause "one affected Keeper even across three failed reads" ("snapshot_read_failed", 1) current;
+      check bool "the captured observation moves to the previous pass on completion" true
+        (current = prior_inventory (operator_status base_path));
       get (Fs_compat.save_file_atomic_strict path bytes);
       tick ~clock base_path;
       inventory_check "only the file-bound store is still unreadable"
@@ -1512,6 +1541,8 @@ let test_departure_retry () =
       check int "the read failure is not a departure" 1 (claim_count base_path);
       inventory_check "unreadable history alone needs a retry"
         (Some (0, 0, 1), true) (last_inventory base_path);
+      check_cause "the current snapshot was readable" ("history_read_failed", 1)
+        (prior_inventory (operator_status base_path));
       Unix.rmdir path;
       Unix.rename (path ^ ".saved") path;
       tick ~clock base_path;

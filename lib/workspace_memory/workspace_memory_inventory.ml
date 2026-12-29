@@ -1,4 +1,23 @@
-type 'snapshot observation = Missing | Unavailable of string | Available of 'snapshot
+type gap_reason =
+  | Snapshot_read_failed
+  | History_read_failed
+  | History_incomplete
+  | Store_mismatch
+  | Writer_busy
+  | Writer_changed
+  | Writer_stopped
+  | Writer_offline
+  | Writer_not_started
+  | Writer_booting
+  | Writer_retired
+  | Writer_snapshot_mismatch
+  | Writer_history_mismatch
+  | Unconfirmed
+
+type gap = { reason : gap_reason; detail : string }
+type 'snapshot observation = Missing | Unavailable of gap | Available of 'snapshot
+
+let unreadable detail = Unavailable { reason = Snapshot_read_failed; detail }
 type absorbed = { earlier : Keeper_memory_os_types.fact; into : string }
 type extent =
   | Full

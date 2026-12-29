@@ -335,7 +335,7 @@ let test_unavailable_store_keeps_its_facts () =
   in
   let result =
     Ledger.reconcile ledger
-      [ keeper "writer" ~ordinary:(Context.Unavailable "EACCES")
+      [ keeper "writer" ~ordinary:(Context.unreadable "EACCES")
           ~source_bound:(Context.Available (source_bound ["notes/b.md", "Other claim"]))
       ; keeper "emptied" ]
   in
@@ -487,7 +487,7 @@ let test_a_molted_fact_keeps_its_support () =
     (new_refs after.reconciliation);
   let unknown = Ledger.reconcile_detailed ledger
       [ keeper "writer" ~ordinary:(Context.Available (ordinary []))
-          ~departures:(Context.Unavailable "commit log unreadable") ] in
+          ~departures:(Context.Unavailable { reason = History_read_failed; detail = "commit log unreadable" }) ] in
   Alcotest.(check (list fact_ref)) "unknown departures remove no ordinary support" []
     unknown.reconciliation.vanished
 
@@ -756,8 +756,8 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   keep_unknown "last complete line is older than the file";
   Alcotest.(check bool) "a split store cannot vouch for a proposal" true
     (match statements [current_claim] ~memory_id:(claim_id current_claim) with
-     | Context.Unavailable _ -> true
-     | Available _ | Missing -> false);
+     | Context.Unavailable { reason = Store_mismatch; _ } -> true
+     | Unavailable _ | Available _ | Missing -> false);
   Sys.remove log_path;
   keep_unknown "missing log preserves prior claims";
   (match collect () with
@@ -1058,7 +1058,7 @@ let test_ordinary_absence_uses_fact_identity_and_all_dispositions () =
        ["shared"; "shared"; "source-only"; "conflict"; "excluded"; "new"]))
        ~source_bound:(Context.Available (source_bound ["file", "source-only"]));
      keeper "reviewer" ~ordinary:(Context.Available (ordinary ["shared"]))
-       ~source_bound:(Context.Unavailable "source read failed")] in
+       ~source_bound:(Context.unreadable "source read failed")] in
   Alcotest.(check bool) "same Keeper duplicates collapse; another Keeper and source store stay distinct"
     true (observed = Ledger.Complete {facts=6; absent=3; available_stores=2; missing_stores=0})
 
@@ -1094,10 +1094,10 @@ let test_absence_preserves_unreadable_ordinary_stores () =
   Alcotest.(check bool) "a failed store leaves only a lower bound" true
     (Ledger.ordinary_absence Ledger.empty
       [keeper "read" ~ordinary:(Context.Available (ordinary ["fact"])); keeper "missing";
-       keeper "broken" ~ordinary:(Context.Unavailable "bad snapshot")] =
+       keeper "broken" ~ordinary:(Context.unreadable "bad snapshot")] =
      Ledger.Partial {counts={facts=1; absent=1; available_stores=1; missing_stores=1}; unavailable_stores=1});
   Alcotest.(check bool) "all unavailable is not a measured zero" true
-    (Ledger.ordinary_absence Ledger.empty [keeper "broken" ~ordinary:(Context.Unavailable "bad snapshot")] =
+    (Ledger.ordinary_absence Ledger.empty [keeper "broken" ~ordinary:(Context.unreadable "bad snapshot")] =
      Ledger.Partial {counts={facts=0; absent=0; available_stores=0; missing_stores=0}; unavailable_stores=1});
   Alcotest.(check bool) "missing is known empty and distinct from a readable empty snapshot" true
     (Ledger.ordinary_absence Ledger.empty [keeper "missing";

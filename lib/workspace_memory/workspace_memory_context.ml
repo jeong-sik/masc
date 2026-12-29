@@ -20,7 +20,7 @@ let rec canonical = function
 let hash value = Agent_core_sha256.hex (Yojson.Safe.to_string (canonical value))
 let observation_json snapshot_json = function
   | Missing -> `Assoc ["status", `String "missing"]
-  | Unavailable detail -> `Assoc ["status", `String "unavailable"; "detail", `String detail]
+  | Unavailable { detail; _ } -> `Assoc ["status", `String "unavailable"; "detail", `String detail]
   | Available snapshot -> `Assoc ["status", `String "available"; "snapshot", snapshot_json snapshot]
 
 let departures_json departures = `Assoc
@@ -42,19 +42,19 @@ let read_snapshot path read =
     | { Unix.st_kind = Unix.S_REG; _ } ->
       (try match read () with
        | Ok (Some snapshot) -> Available snapshot
-       | Ok None -> Unavailable (path ^ ": snapshot became unavailable during read")
-       | Error detail -> Unavailable detail
+       | Ok None -> unreadable (path ^ ": snapshot became unavailable during read")
+       | Error detail -> unreadable detail
        with
        | Unix.Unix_error (error, operation, failed_path) ->
-         Unavailable (Printf.sprintf "%s: %s: %s" operation failed_path (Unix.error_message error))
-       | Sys_error detail -> Unavailable detail)
+         unreadable (Printf.sprintf "%s: %s: %s" operation failed_path (Unix.error_message error))
+       | Sys_error detail -> unreadable detail)
     | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
-      Unavailable (path ^ ": snapshot is not a regular file")
+      unreadable (path ^ ": snapshot is not a regular file")
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> Missing
   | Unix.Unix_error (error, operation, path) ->
-    Unavailable (Printf.sprintf "%s: %s: %s" operation path (Unix.error_message error))
-  | Sys_error detail -> Unavailable detail
+    unreadable (Printf.sprintf "%s: %s: %s" operation path (Unix.error_message error))
+  | Sys_error detail -> unreadable detail
 
 let discover ~keepers_dir =
   let failure error operation path =
@@ -173,7 +173,7 @@ type files =
   }
 
 type unread =
-  | Snapshot_unread of string
+  | Snapshot_unread of gap
   | History_unread of
       { ordinary : Current.t observation
       ; file : (int * Agent_core.Checkpoint_objects.digest) option
@@ -195,7 +195,7 @@ let read_files ~keepers_dir ~keeper_id =
   in
   match read_snapshot (Current.path_for_keepers_dir ~keepers_dir ~keeper_id)
           (fun () -> Current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id) with
-  | Unavailable detail -> Error (Snapshot_unread detail)
+  | Unavailable gap -> Error (Snapshot_unread gap)
   | Missing -> read [] None Missing
   | Available (snapshot, digest) ->
     let hash = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ digest in
@@ -222,44 +222,75 @@ let files ~keepers_dir ~keeper_id =
     ~decode:(fun () -> read_files ~keepers_dir ~keeper_id)
 ;;
 
+(* The law's incomplete flag remains the decision. An offline or not-yet
+   started writer, for instance, can warn without denying the read. Keep
+   the reason from this sample instead of asking the writer again. *)
+let writer_gap ~mismatch ~detail (verdict : Keeper_memory_observation.assessment) =
+  if not verdict.incomplete then None
+  else
+    let reason = match verdict.warning with
+      | Some Busy -> Writer_busy
+      | Some Changed -> Writer_changed
+      | Some (Stopped _) -> Writer_stopped
+      | Some Mismatch -> mismatch
+      | Some Journal_mismatch -> Writer_history_mismatch
+      | Some Offline -> Writer_offline
+      | Some Not_started -> Writer_not_started
+      | Some Booting -> Writer_booting
+      | Some Retired -> Writer_retired
+      | None -> Unconfirmed
+    in
+    Some { reason; detail }
+;;
+
+let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; journal } : files) =
+  let named =
+    Option.map (fun (_, (line : Librarian_log.line)) ->
+      let revision =
+        match line with Started { revision; _ } -> revision | Committed c -> c.revision
+      in
+      revision, Librarian_log.snapshot_after line) journal.live
+  in
+  let continuous = journal.suffix_covered && (not had_journal || Option.is_some named) in
+  let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
+    String.equal (a :> string) (b :> string)
+  in
+  match Laws.inventory_read same file named continuous unreadable with
+  | Joined -> ordinary, departures
+  | Current_only when not had_journal && Option.is_none named && unreadable = 0 ->
+    (* A standalone snapshot is a valid source for current facts.
+       It cannot authorize retirement of absent claims. *)
+    ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }
+  | Current_only ->
+    let detail = "Memory history is incomplete. Earlier support remains unresolved." in
+    ordinary, Unavailable { reason = History_incomplete; detail }
+  | Split_store ->
+    let detail = "Memory and its journal disagree. Recheck after recovery." in
+    let gap = { reason = Store_mismatch; detail } in
+    Unavailable gap, Unavailable gap
+;;
+
 (* The writer is asked on every read: it can stop vouching for files that did
    not change. *)
 let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
   let watch = Keeper_memory_observation.watch ~base_path ~keeper_id in
   match files ~keepers_dir ~keeper_id with
-  | Error (Snapshot_unread detail) -> Unavailable detail, Unavailable detail
+  | Error (Snapshot_unread gap) -> Unavailable gap, Unavailable gap
   | Error (History_unread { ordinary; file; detail }) ->
     let current =
-      if Keeper_memory_observation.confirms_snapshot watch file then ordinary
-      else Unavailable "The Memory writer could not confirm the snapshot."
+      match Keeper_memory_observation.assess_snapshot watch file
+            |> writer_gap ~mismatch:Writer_snapshot_mismatch
+                 ~detail:"The Memory writer could not confirm the snapshot." with
+      | None -> ordinary
+      | Some gap -> Unavailable gap
     in
-    current, Unavailable detail
-  | Ok { journal; _ } when not (Keeper_memory_observation.confirms watch journal) ->
-    let detail = "The Memory writer could not confirm the scanned journal." in
-    Unavailable detail, Unavailable detail
-  | Ok { ordinary; file; departures; unreadable; journal } ->
-    let named =
-      Option.map (fun (_, (line : Librarian_log.line)) ->
-        let revision =
-          match line with Started { revision; _ } -> revision | Committed c -> c.revision
-        in
-        revision, Librarian_log.snapshot_after line) journal.live
-    in
-    let continuous = journal.suffix_covered && (not had_journal || Option.is_some named) in
-    let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
-      String.equal (a :> string) (b :> string)
-    in
-    match Laws.inventory_read same file named continuous unreadable with
-    | Joined -> ordinary, departures
-    | Current_only when not had_journal && Option.is_none named && unreadable = 0 ->
-      (* A standalone snapshot is a valid source for current facts.
-         It cannot authorize retirement of absent claims. *)
-      ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }
-    | Current_only ->
-      ordinary, Unavailable "Memory history is incomplete. Earlier support remains unresolved."
-    | Split_store ->
-      let detail = "Memory and its journal disagree. Recheck after recovery." in
-      Unavailable detail, Unavailable detail
+    current, Unavailable { reason = History_read_failed; detail }
+  | Ok row ->
+    match Keeper_memory_observation.assess_journal watch row.journal
+          |> writer_gap ~mismatch:Writer_history_mismatch
+               ~detail:"The Memory writer could not confirm the scanned journal." with
+    | Some gap -> Unavailable gap, Unavailable gap
+    | None -> inventory_of_files ~had_journal row
 ;;
 
 type original_state =
@@ -358,7 +389,7 @@ let observe_statements ~base_path ~reads_keeper ~sources =
   let module Map = Set_util.StringMap in
   let project wanted (ordinary, _) =
     match ordinary with
-    | Unavailable detail -> Fun.const (Unavailable detail)
+    | Unavailable gap -> Fun.const (Unavailable gap)
     | Missing -> Fun.const Missing
     | Available (snapshot : Current.t) ->
       let claims = List.fold_left (fun found (fact : Keeper_memory_os_types.fact) ->
@@ -370,7 +401,7 @@ let observe_statements ~base_path ~reads_keeper ~sources =
         | None -> Missing
   in
   observe_requested ~base_path ~reads_keeper ~sources ~project ~missing:Missing
-    ~unavailable:(Unavailable "Cannot confirm the requested Keeper source.")
+    ~unavailable:(Unavailable { reason = Unconfirmed; detail = "Cannot confirm the requested Keeper source." })
 ;;
 
 let read_keeper ~base_path ~keepers_dir ~journals keeper_id =

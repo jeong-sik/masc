@@ -42,7 +42,7 @@ export async function versions() {
   return { change, base }
 }
 
-export async function returnStudy(page,app,{ mode, n, projects, replaced, directory }){
+export async function returnStudy(page,app,{ mode, n, history, projects, first, other, replaced, directory }){
   const el=name=>app.locator('[data-el="'+name+'"]')
   const start = el('recent').getByRole('button').first()
   await start.click()
@@ -103,42 +103,68 @@ export async function returnStudy(page,app,{ mode, n, projects, replaced, direct
   }
   await app.locator('.ms-track-row').last().locator('.ms-track-info button').first().click()
   await el('profile').selectOption('tab')
+  const savedTop=await el('score').evaluate(el=>el.scrollHeight-el.clientHeight)
   await at('other')
   await el('profile').selectOption('score-tab')
-  const original=await at('preview','source')
-  const distant=await el('score').evaluate(async el=>{
-    const svgs=Array.from(el.querySelectorAll(':scope>svg'))
-    const loaded=()=>svgs.filter(s=>s.hasChildNodes()).length
-    const first=loaded()
-    const top=el.scrollHeight-el.clientHeight
-    let started,spent
-    el.addEventListener('scroll',()=>{started=performance.now()},{capture:true,once:true})
-    el.addEventListener('scroll',()=>{spent=performance.now()-started},{once:true})
-    el.scrollTop=top
-    await new Promise(requestAnimationFrame)
-    await new Promise(requestAnimationFrame)
-    const h=el.clientHeight
-    const visible=svgs.filter(s=>parseFloat(s.style.top)+parseFloat(s.getAttribute('height'))>el.scrollTop+1&&parseFloat(s.style.top)<el.scrollTop+h-1)
-    return {first,after:loaded(),all:svgs.length,top,y:el.scrollTop,spent,cnt:visible.length,blank:visible.filter(s=>!s.hasChildNodes()).length}
-  })
-  console.info('FRAME_JUMP '+JSON.stringify({mode,n,...distant}))
-  assert(distant.top>0&&distant.cnt&&distant.y>distant.top-1&&!distant.blank)
-  await verifiedDownload()
-  await el('rollView').click()
-  await at('other')
-  const roll=await at('preview','roll')
-  await el('sourceView').click()
-  await el('score').locator('svg path').first().waitFor({state:'attached'})
-  assert(await el('score').isVisible())
-  if(n<2) await el('score').screenshot({path:join(directory,mode+'-part-12.png')})
-  await at('other')
-  // Return the same project, name and revision with different GP data.
-  projects.set('preview', replaced)
+  const switches = []
+  if (history !== 'direct') {
+    for (let i=1; i<=2; i++) {
+      if (history==='revision') {
+        projects.set('preview', { ...first, revision: String(i).repeat(64) })
+        projects.set('other', { ...other, revision: String(i).repeat(64) })
+      }
+      switches.push(await at('preview',i===1?'source':'roll'))
+      if (i===1) {
+        await el('score').evaluate(el=>{el.scrollTop=el.scrollHeight})
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+        await verifiedDownload()
+        await el('rollView').click()
+      } else {
+        await el('sourceView').click()
+        await el('score').locator('svg path').first().waitFor({state:'attached'})
+      }
+      switches.push(await at('other'))
+    }
+  }
+  const before=await page.evaluate(()=>window.__records.slice())
+  assert.equal(before.length, history==='direct'||(history==='repeat'&&mode==='change')?2:6)
+  const replacedVersion={...replaced, revision: projects.get('preview').revision}
+  projects.set('preview',replacedVersion)
   const refreshed=await at('preview','source')
+  const firstRead=await page.evaluate(()=>window.__records.at(-1))
   const shorter=await el('score').evaluate(host=>host.scrollHeight-host.clientHeight)
-  assert(shorter<distant.top)
+  assert(shorter<savedTop)
+  assert.equal(firstRead.bars,20)
   await verifiedDownload()
-  const result = {mode,n,original,roll,distant,refreshed,shorter}
-  console.info('PREVIOUS_GP '+JSON.stringify(result))
-  await appendFile(join(directory,'return-to-gp.jsonl'), JSON.stringify(result)+'\n')
+
+  // Keep memory sampling and the non-GP handoff out of the timings above.
+  let retained
+  if (history==='direct') {
+    projects.set('preview',first)
+    await at('other')
+    await at('preview','source')
+    await at('other')
+    const startCount=await page.evaluate(()=>window.__records.length)
+    const browser=await page.context().newCDPSession(page)
+    const usage=async()=>{
+      await browser.send('HeapProfiler.collectGarbage')
+      const { usedSize, embedderHeapUsedSize, backingStorageSize }=await browser.send('Runtime.getHeapUsage')
+      return {usedSize, embedderHeapUsedSize, backingStorageSize}
+    }
+    try {
+      const afterGP=await usage()
+      await at('midi')
+      assert.equal(await el('sourceView').isVisible(),false)
+      const afterMIDI=await usage()
+      await at('preview','source')
+      const loaded=await page.evaluate(()=>window.__records.slice())
+      assert.equal(loaded.length,startCount+1)
+      assert.equal(loaded.at(-1).bars,152)
+      retained={afterGP,afterMIDI,reread:loaded.at(-1)}
+    } finally {await browser.detach()}
+  }
+  const result={mode,n,history,before,refreshed,firstRead,shorter,retained,
+    timing:switches.map(s=>s.ready)}
+  console.info('REPLACEMENT_GP '+JSON.stringify(result))
+  await appendFile(join(directory,'replaced-gp.jsonl'), JSON.stringify(result)+'\n')
 }

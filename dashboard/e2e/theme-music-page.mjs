@@ -61,12 +61,15 @@ export async function checkStudioPage(parent, options) {
   }
   const first = make('Comparison', 152, 'preview'), other = make('Another', 16, 'other')
   const replaced = make('Comparison', 20, 'preview')
+  const midi = { id: 'midi', title: 'Different format', kind: 'midi', parts: [], revision, source: null, midi: other.midi,
+    ...describePerformance({ kind: 'midi' }, other.midi) }
   const modules = await versions()
   const order = ['base', 'change', 'change', 'base']
-  for (let n = 0; n < 16; n++) {
+  for (let n = 0; n < 36; n++) {
+    const history = ['direct', 'repeat', 'revision'][Math.floor(n / 2) % 3]
     const mode = order[n % order.length]
-    const projects = new Map([[first.id, first], [other.id, other]])
-    const trial = { mode, n, projects, replaced, body: modules[mode], directory: options.directory }
+    const projects = new Map([[first.id, first], [other.id, other], [midi.id, midi]])
+    const trial = { mode, n, history, projects, first, other, replaced, body: modules[mode], directory: options.directory }
     await studioSession(parent, { ...options, trial }, (page, app) => returnStudy(page, app, trial))
   }
 }
@@ -92,6 +95,20 @@ async function studioSession(parent, { prefix, url, serveScore, directory, trial
     await page.route(prefix + '**', serveScore)
     await page.route(url + 'studio-web/studio.mjs', route => route.fulfill({
       contentType: 'text/javascript', body: trial.body,
+    }))
+    const source = await readFile(new URL('../../tools/alphatex/studio-web/gp-staff-input.mjs', import.meta.url), 'utf8')
+    const monitor = `
+      export function readStudioScore(...args) {
+        const start = performance.now()
+        const score = unobserved(...args)
+        const duration = performance.now() - start
+        ;(globalThis.__records ??= []).push({ bars: score.masterBars.length, duration })
+        return score
+      }
+    `
+    await page.route(url + 'studio-web/gp-staff-input.mjs', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: source.replace('export function readStudioScore(', 'function unobserved(') + monitor,
     }))
     await page.route(url => url.pathname === '/graphql', route => {
       const request = route.request()

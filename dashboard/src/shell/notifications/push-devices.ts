@@ -5,11 +5,12 @@
  * section 3.7). Shown to an Admin: the server answers only an Admin.
  */
 
-import { type ReactElement, type SyntheticEvent, useEffect, useState } from 'react'
+import { type ReactElement, type SyntheticEvent, useEffect, useRef, useState } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { currentUiLang, tCommon, type BilingualCopy, type UiLang } from '../../lib/copy'
 import { unixSecondsToDate } from '../../lib/format-time'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { Result } from '../../lib/result'
 import {
   loadPushDevices,
@@ -66,26 +67,52 @@ function SessionDevices(): ReactElement | null {
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<PushDeviceError | null>(null)
+  const mountedRef = useRef(true)
+  const busyRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // The key is read when the panel opens: the click must reach `subscribe`
   // with nothing fetched in between.
   useEffect(() => {
     const controller = new AbortController()
     void loadPushDevices(controller.signal).then((result) => {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !mountedRef.current) return
       setLoaded(result.ok ? { kind: 'loaded', value: result.value } : result.error)
+      busyRef.current = false
+      setBusy(false)
+    }, () => {
+      if (controller.signal.aborted || !mountedRef.current) return
+      busyRef.current = false
       setBusy(false)
     })
     return () => controller.abort()
   }, [reload])
 
   const act = async (run: () => Promise<Result<unknown, PushDeviceError>>): Promise<void> => {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setRefusal(null)
-    const result = await run()
-    if (!result.ok) setRefusal(result.error)
-    // Until the read completes the buttons still point at the old list.
-    setReload((count) => count + 1)
+    let reloading = false
+    try {
+      const result = await run()
+      if (!mountedRef.current) return
+      if (!result.ok) setRefusal(result.error)
+      // Until the read completes the buttons still point at the old list.
+      reloading = true
+      setReload((count) => count + 1)
+    } finally {
+      if (!reloading) {
+        busyRef.current = false
+        if (mountedRef.current) setBusy(false)
+      }
+    }
   }
 
   if (loaded.kind === 'loading' || loaded.kind === 'absent') return null
@@ -103,6 +130,8 @@ function SessionDevices(): ReactElement | null {
         ${lang === 'en' ? 'Could not load receiving devices.' : '받는 기기를 읽지 못했습니다.'} ${loaded.message}
       </p>
       <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
+        if (busyRef.current) return
+        busyRef.current = true
         setBusy(true)
         setReload(count => count + 1)
       }}>${tCommon('reload', lang)}</button>
@@ -164,7 +193,9 @@ function SessionDevices(): ReactElement | null {
                 <span className="ap-qpeek-card-text mono">${registration}</span>
               </span>
               <button type="button" className="btn-ghost" disabled=${busy || browser.kind === 'unknown'}
+                aria-busy=${busy}
                 aria-label=${`${remove} · ${name} · ${device.account} · ${registration}`}
+                onKeyDown=${preventRepeatedEnter}
                 onClick=${stop(device)}>${remove}</button>
             </li>`
           })}

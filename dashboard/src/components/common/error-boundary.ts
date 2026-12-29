@@ -79,16 +79,17 @@ export class ErrorBoundary extends Component<Props, State> {
           <div
             className="error-card my-3 flex items-start gap-4 rounded-[var(--r-1)] border border-[var(--color-status-warn)]/30 bg-[var(--color-status-warn)]/12 px-4 py-3 font-mono shadow-[var(--shadow-1)]"
             style=${{ borderLeft: '3px solid var(--color-status-warn)' }}
-            role="alert"
           >
             <div className="mt-0.5 shrink-0 text-[var(--color-status-warn)]">
               <${AlertTriangle} size=${18} />
             </div>
             <div className="min-w-0 flex-1">
-              <h3 className="mb-1 text-xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--color-status-warn)]">
-                recoverable · ${this.props.label ?? '컴포넌트'}
-              </h3>
-              <pre className="overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[var(--r-1)] border border-[var(--line-1)] bg-[var(--bg-0)] p-2 text-xs text-[var(--color-fg-primary)]">${message}</pre>
+              <div role="alert">
+                <h3 className="mb-1 text-xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--color-status-warn)]">
+                  recoverable · ${this.props.label ?? '컴포넌트'}
+                </h3>
+                <pre className="overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[var(--r-1)] border border-[var(--line-1)] bg-[var(--bg-0)] p-2 text-xs text-[var(--color-fg-primary)]">${message}</pre>
+              </div>
               <button
                 type="button"
                 className="mt-3 inline-flex cursor-pointer items-center justify-center gap-2 rounded-[var(--r-1)] border border-[var(--color-status-warn)]/40 bg-transparent px-3 py-1 text-xs text-[var(--color-status-warn)] transition-colors hover:bg-[var(--color-status-warn)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
@@ -107,14 +108,15 @@ export class ErrorBoundary extends Component<Props, State> {
         <div
           className="error-card my-3 flex items-start gap-4 rounded-[var(--r-1)] border border-[var(--color-status-err)]/40 bg-[var(--color-status-err)]/12 px-4 py-3 font-mono shadow-[var(--shadow-1)]"
           style=${{ borderLeft: '3px solid var(--color-status-err)' }}
-          role="alert"
         >
           <div className="mt-0.5 shrink-0 text-[var(--color-status-err)]">
             <${AlertOctagon} size=${18} />
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="mb-1 text-xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--color-status-err)]">${this.props.label ?? 'Component'} 렌더링 오류</h3>
-            <pre className="overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[var(--r-1)] border border-[var(--line-1)] bg-[var(--bg-0)] p-2 text-xs text-[var(--color-fg-primary)]">${message}</pre>
+            <div role="alert">
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--color-status-err)]">${this.props.label ?? 'Component'} 렌더링 오류</h3>
+              <pre className="overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[var(--r-1)] border border-[var(--line-1)] bg-[var(--bg-0)] p-2 text-xs text-[var(--color-fg-primary)]">${message}</pre>
+            </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"

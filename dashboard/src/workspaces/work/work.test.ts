@@ -6536,4 +6536,99 @@ describe('workspaces/work', () => {
     })
     expect(container.textContent).toContain('작업 공간 Gate 모드: 모두 자동으로 허용합니다')
   })
+
+  it('TasksTab keeps delete confirm open on Escape while delete is busy, blocks repeated Enter, and resets zero-match filter', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let deleted = false
+    let resolveDelete: ((res: Response) => void) | null = null
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/tasks/delete')) {
+        return new Promise<Response>((resolve) => {
+          resolveDelete = resolve
+        })
+      }
+      if (isTaskInspectionGql(url)) {
+        return deleted
+          ? taskInspectionResponse('task-past', 'deletion_recorded', {
+            requestedAt: '2026-12-01T00:00:00Z', cleanup: 'VERIFIED',
+          })
+          : taskInspectionResponse('task-past', 'backlog', {
+            task: gqlTask({ id: 'task-past', title: 'Finished last week', status: 'done', assignee: null, priority: 2, goalId: null }),
+          })
+      }
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-active-1', title: 'Active task', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
+        ])
+      }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await vi.waitFor(() => expect(container.querySelectorAll('.md-master .wk-row-btn')).toHaveLength(1))
+
+    // Zero-match filter shows 1-click reset button that clears query, restores rows, and focuses search
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="Task 검색"]')!
+    fireEvent.input(searchInput, { target: { value: 'zzz-no-match' } })
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('.md-master .wk-row-btn')).toHaveLength(0)
+      expect(container.querySelector('[data-testid="tasks-filter-reset"]')).not.toBeNull()
+    })
+    const resetBtn = container.querySelector<HTMLButtonElement>('[data-testid="tasks-filter-reset"]')!
+    expect(resetBtn.textContent?.trim()).toBe('검색어 지우기')
+    fireEvent.click(resetBtn)
+    await vi.waitFor(() => {
+      expect(searchInput.value).toBe('')
+      expect(container.querySelectorAll('.md-master .wk-row-btn')).toHaveLength(1)
+      expect(document.activeElement).toBe(searchInput)
+    })
+
+    // Delete confirm: blocks repeated Enter and refuses Escape while delete is in flight
+    const deleteTrigger = [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((b) => b.textContent?.trim() === 'Delete Task')!
+    fireEvent.click(deleteTrigger)
+    const dialog = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLElement>('.md-detail [data-testid="task-delete-confirm"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const cancelBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === '취소')!
+    const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === '삭제 확인')!
+
+    expect(fireEvent.keyDown(confirmBtn, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(confirmBtn, { key: 'Enter', repeat: false })).toBe(true)
+
+    fireEvent.click(confirmBtn)
+    await vi.waitFor(() => {
+      expect(resolveDelete).not.toBeNull()
+      expect(confirmBtn.disabled).toBe(true)
+      expect(confirmBtn.getAttribute('aria-busy')).toBe('true')
+      expect(cancelBtn.disabled).toBe(true)
+    })
+
+    // Escape while busy must be swallowed without dismissing task-delete-confirm
+    expect(fireEvent.keyDown(dialog, { key: 'Escape' })).toBe(false)
+    expect(container.querySelector('.md-detail [data-testid="task-delete-confirm"]')).not.toBeNull()
+
+    deleted = true
+    const finishDelete = resolveDelete!
+    resolveDelete = null
+    await act(async () => {
+      finishDelete(jsonResponse({
+        ok: true, task_id: 'task-past', task_deleted: true, status: 'deleted', errors: [],
+      }))
+    })
+    await vi.waitFor(() => {
+      expect(container.querySelector('.md-detail [data-testid="task-delete-confirm"]')).toBeNull()
+      expect(container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')).not.toBeNull()
+    })
+  })
 })

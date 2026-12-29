@@ -1150,6 +1150,8 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                       const matches = filterSlashCommands(slashQuery)
                       if (e.key === 'Escape') {
                         e.preventDefault()
+                        e.stopPropagation()
+                        e.nativeEvent.stopPropagation()
                         slashTriggerRef.current = null
                         setSlashMenuOpen(false)
                         setSlashQuery('')

@@ -8,7 +8,9 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createTwoFilesPatch } from 'diff'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { resourceCache, type Observed } from '../../core'
@@ -111,7 +113,25 @@ export function RepoDetail(props: {
   const activityObs = resourceCache.observe<RepoActivityData>(activityKey(repo.id)).value
   const [pullFilter, setPullFilter] = useState<PullFilter>('all')
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const removeBtnRef = useRef<HTMLButtonElement>(null)
+  const confirmWrapRef = useRef<HTMLSpanElement>(null)
+  const restoreRemoveFocusRef = useRef(false)
   const { card, head } = useHeadHeight()
+
+  const cancelRemove = () => {
+    const active = deepestActiveElement()
+    restoreRemoveFocusRef.current =
+      canRestoreFocus(removeBtnRef.current) || (confirmWrapRef.current?.contains(active) ?? false)
+    setConfirmRemove(false)
+  }
+
+  useEffect(() => {
+    if (confirmRemove || !restoreRemoveFocusRef.current) return
+    restoreRemoveFocusRef.current = false
+    if (removeBtnRef.current?.isConnected && canRestoreFocus(removeBtnRef.current)) {
+      removeBtnRef.current.focus()
+    }
+  }, [confirmRemove])
 
   // `loadActivity` sends nothing for a session that may not read the record.
   useEffect(() => {
@@ -192,22 +212,36 @@ export function RepoDetail(props: {
             </button>
             ${confirmRemove
               ? html`
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    disabled=${props.removing}
-                    onClick=${() => {
-                      props.onRemove()
+                  <span
+                    ref=${confirmWrapRef}
+                    style=${{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}
+                    onKeyDown=${(e: ReactKeyboardEvent) => {
+                      if (!isDismissEscape(e) || props.removing) return
+                      e.preventDefault()
+                      e.stopPropagation()
+                      e.nativeEvent.stopPropagation()
+                      cancelRemove()
                     }}
                   >
-                    ${props.removing ? '해제 중…' : '해제 확인'}
-                  </button>
-                  <button type="button" className="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(false)}>
-                    취소
-                  </button>
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      disabled=${props.removing}
+                      aria-busy=${props.removing}
+                      onKeyDown=${preventRepeatedEnter}
+                      onClick=${() => {
+                        props.onRemove()
+                      }}
+                    >
+                      ${props.removing ? '해제 중…' : '해제 확인'}
+                    </button>
+                    <button type="button" className="btn-ghost" disabled=${props.removing} onClick=${cancelRemove}>
+                      취소
+                    </button>
+                  </span>
                 `
               : html`
-                  <button type="button" className="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(true)}>
+                  <button ref=${removeBtnRef} type="button" className="btn-ghost" disabled=${props.removing} onClick=${() => setConfirmRemove(true)}>
                     등록 해제
                   </button>
                 `}

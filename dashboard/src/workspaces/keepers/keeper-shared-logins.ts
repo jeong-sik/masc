@@ -6,13 +6,14 @@
  * ([sharingOwn]). None of this opens a login window.
  */
 
-import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type SyntheticEvent } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { deleteSharedLogin, shareKeeperLogin } from '../../core/keeper-login-sharing'
 import { whyNotRevoked } from '../../core/keeper-oauth-flow'
 import { sharingProblem } from '../../core/shared-login-change'
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { pushShellToast } from '../../shell/shell-state'
 import { RevokeChoice } from './keeper-identity-accounts'
@@ -117,6 +118,7 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
   const [open, setOpen] = useState<Open | null>(null)
   const [revoke, setRevoke] = useState(false)
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const mounted = useRef(true)
   const headingId = useId()
   useEffect(() => {
@@ -125,45 +127,64 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
   }, [])
 
   // [send] runs inside the click. Its outcome is told only to the screen and session that asked.
-  const change = async (send: () => Promise<string | null>) => {
-    if (busy || !props.mayChange()) return
+  const change = async (
+    send: () => Promise<{ readonly problem: string | null; readonly close?: 'open' | 'own'; readonly toast?: string }>,
+  ) => {
+    if (busyRef.current || !props.mayChange()) return
     const epoch = currentSessionEpoch()
+    busyRef.current = true
     setBusy(true)
-    const problem = await send()
-    if (!mounted.current) return
-    setBusy(false)
-    if (!isEpochCurrent(epoch)) return
-    props.onProblem(problem)
-    props.onChanged()
+    try {
+      const outcome = await send()
+      if (!mounted.current || !isEpochCurrent(epoch)) return
+      if (outcome.close === 'open') setOpen(null)
+      else if (outcome.close === 'own') props.onCloseSharingOwn()
+      if (outcome.toast !== undefined) pushShellToast(outcome.toast, 'success')
+      props.onProblem(outcome.problem)
+      props.onChanged()
+    } finally {
+      busyRef.current = false
+      if (mounted.current) setBusy(false)
+    }
   }
 
   const give = (account: string, keepers: readonly string[], owner?: string) => change(async () => {
     const res = await shareKeeperLogin({ provider: prov.provider, account, owner, keepers })
-    if (!res.ok) return `${loginName(prov, account)}: ${res.error.message}`
-    if (owner === undefined) setOpen(null)
-    else props.onCloseSharingOwn()
+    if (!res.ok) return { problem: `${loginName(prov, account)}: ${res.error.message}` }
+    const close = owner === undefined ? 'open' as const : 'own' as const
     const problem = sharingProblem(res.value)
-    if (problem !== null) return `${loginName(prov, account)}: ${problem}`
-    pushShellToast(`${loginName(prov, account)} 로그인을 Keeper ${res.value.keepers.length}명이 같이 씀`, 'success')
-    return null
+    if (problem !== null) return { problem: `${loginName(prov, account)}: ${problem}`, close }
+    return {
+      problem: null,
+      close,
+      toast: `${loginName(prov, account)} 로그인을 Keeper ${res.value.keepers.length}명이 같이 씀`,
+    }
   })
 
   const remove = (account: string) => change(async () => {
     const res = await deleteSharedLogin(prov.provider, account, revoke)
-    if (!res.ok) return `${loginName(prov, account)}: ${res.error.message}`
-    setOpen(null)
+    if (!res.ok) return { problem: `${loginName(prov, account)}: ${res.error.message}` }
     if (res.value.kind === 'stopped') {
       const { stillUsedBy, why } = res.value
-      return `${loginName(prov, account)} 로그인을 다 지우지 못했습니다. ${stillUsedBy.length > 0
-        ? `${stillUsedBy.join(', ')}에서 아직 씁니다.`
-        : '쓰는 Keeper는 없습니다.'} 다시 지우면 이어서 합니다. (${why})`
+      return {
+        close: 'open',
+        problem: `${loginName(prov, account)} 로그인을 다 지우지 못했습니다. ${stillUsedBy.length > 0
+          ? `${stillUsedBy.join(', ')}에서 아직 씁니다.`
+          : '쓰는 Keeper는 없습니다.'} 다시 지우면 이어서 합니다. (${why})`,
+      }
     }
     const stillGood = revoke ? whyNotRevoked(res.value.revocation) : null
     if (stillGood !== null) {
-      return `${loginName(prov, account)} 로그인은 지웠지만 서비스에서 폐기되지 않았습니다. 서비스의 계정 설정에서 끊으세요. (${stillGood})`
+      return {
+        close: 'open',
+        problem: `${loginName(prov, account)} 로그인은 지웠지만 서비스에서 폐기되지 않았습니다. 서비스의 계정 설정에서 끊으세요. (${stillGood})`,
+      }
     }
-    pushShellToast(`${loginName(prov, account)} 로그인을 ${revoke ? '지우고 폐기함' : '지움'}`, 'success')
-    return null
+    return {
+      close: 'open',
+      problem: null,
+      toast: `${loginName(prov, account)} 로그인을 ${revoke ? '지우고 폐기함' : '지움'}`,
+    }
   })
 
   const ownForm = canChange && sharingOwn !== null && html`
@@ -255,7 +276,19 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
           />
         `}
         ${canChange && isOpen('delete') && html`
-          <div className="kp-shared-login-delete" role="group" aria-label=${`${name} 로그인 지우기 확인`}>
+          <div
+            className="kp-shared-login-delete"
+            role="group"
+            aria-label=${`${name} 로그인 지우기 확인`}
+            onKeyDown=${(event: ReactKeyboardEvent) => {
+              if (!isDismissEscape(event)) return
+              event.preventDefault()
+              event.stopPropagation()
+              event.nativeEvent.stopPropagation()
+              if (busyRef.current || busy) return
+              setOpen(null)
+            }}
+          >
             <span className="kp-identity-account-problem">
               ${login.kind === 'unreadable'
                 ? '이 로그인을 쓰는 Keeper 모두에서 연결이 끊깁니다.'
@@ -265,10 +298,17 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
             </span>
             <${RevokeChoice} providerLabel=${name} when="지울 때" checked=${revoke} onChange=${setRevoke} />
             <div className="ap-service-actions">
-              <button type="button" className="kp-btn-danger" aria-disabled=${busy} onClick=${() => void remove(login.account)}>
+              <button
+                type="button"
+                className="kp-btn-danger"
+                disabled=${busy}
+                aria-busy=${busy}
+                onKeyDown=${preventRepeatedEnter}
+                onClick=${() => void remove(login.account)}
+              >
                 ${busy ? '지우는 중…' : '로그인 지우기'}
               </button>
-              <button type="button" className="btn-ghost" onClick=${() => setOpen(null)}>취소</button>
+              <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setOpen(null)}>취소</button>
             </div>
           </div>
         `}

@@ -168,13 +168,14 @@ export interface ProviderAccountListProps {
   readonly accounts: readonly MultiAccountProviderAccount[]
   readonly integrations: readonly MultiAccountIntegration[]
   readonly offerOf: (integrationId: string) => CheckOffer
+  readonly busyRefs?: ReadonlySet<string>
   readonly cursorRef?: string | null
   readonly onVerify: (integrationId: string, providerAccountId: string | undefined, choice: CheckChoice) => void
   readonly onLogin: (integrationId: string) => void
   readonly onRemove: (accountRef: string, integrationId: string) => void
 }
 
-export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
+export function ProviderAccountList({ accounts, integrations, offerOf, busyRefs, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
   // The row whose check is being set up.
   const [checking, setChecking] = useState<string | null>(null)
   const numbers = accountNumbersOf(accounts)
@@ -183,6 +184,8 @@ export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef
       ${accounts.map((acc, i) => {
         const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? `acct-${i}`
         const ref = refOf(acc) ?? pid
+        const verifyId = (acc.provider_account_id ?? acc.account_ref ?? '').trim()
+        const isBusy = (busyRefs?.has(ref) ?? false) || (verifyId !== '' && (busyRefs?.has(verifyId) ?? false))
         const kind = ACCOUNT_KINDS.find((k) => k === acc.kind) ?? null
         const number = shownNumber(numbers.get(ref))
         const phrase = accountPhrase(accountName(pid, integrations), numbers.get(ref))
@@ -195,6 +198,7 @@ export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef
             data-testid="provider-account-row"
             data-provider-account-ref=${ref}
             data-kbd-cursor=${cursorRef === ref ? 'true' : undefined}
+            aria-busy=${isBusy || undefined}
           >
             <div>
               <div className="ap-provider-row-name">${accountName(pid, integrations)}</div>
@@ -209,10 +213,10 @@ export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef
             </div>
             <div className="ap-provider-row-actions">
               ${!isChecking && html`
-                <button type="button" className="btn-ghost" onClick=${() => setChecking(ref)}>${resolveCopy({ ko: '검증', en: 'Check' })}</button>
+                <button type="button" className="btn-ghost" disabled=${isBusy} aria-busy=${isBusy} onClick=${() => setChecking(ref)}>${resolveCopy({ ko: '검증', en: 'Check' })}</button>
               `}
               ${acc.kind === 'login' && html`
-                <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>${resolveCopy({ ko: '다시 로그인', en: 'Sign in again' })}</button>
+                <button type="button" className="btn-ghost" disabled=${isBusy} aria-busy=${isBusy} onClick=${() => onLogin(pid)}>${resolveCopy({ ko: '다시 로그인', en: 'Sign in again' })}</button>
               `}
               ${acc.kind !== 'login' && html`
                 <${ConfirmButton}
@@ -222,6 +226,7 @@ export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef
                     en: 'This removes the key from this server and permanently deletes any transcripts Claude Code stored here for this account. Conversations saved by MASC stay.',
                   })}
                   className="btn-ghost ap-provider-row-remove"
+                  isWaiting=${isBusy}
                   onConfirm=${() => onRemove(ref, pid)}
                 >${resolveCopy({ ko: '제거', en: 'Remove' })}<//>
               `}

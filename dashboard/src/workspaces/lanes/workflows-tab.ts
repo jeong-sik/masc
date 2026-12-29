@@ -6,7 +6,7 @@
 
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { Suspense, type ReactNode, type RefObject, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -1257,9 +1257,10 @@ function WorkflowsTabBoard(props: {
           props.onFilterQueryChange(event.currentTarget.value)
         }}
         onKeyDown=${(event: SyntheticEvent<HTMLInputElement> & { readonly nativeEvent: KeyboardEvent }) => {
-          if (event.nativeEvent.key !== 'Escape' || isImeComposing(event.nativeEvent)) return
+          if (!isDismissEscape(event.nativeEvent)) return
           event.nativeEvent.preventDefault()
           event.stopPropagation()
+          event.nativeEvent.stopPropagation()
           if (filterQuery !== '') props.onFilterQueryChange('')
           event.currentTarget.blur()
         }}

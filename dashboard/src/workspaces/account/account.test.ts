@@ -1005,4 +1005,207 @@ describe('Unified /account wire parsers & workspace surface', () => {
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(whoamiCalls).toBe(2)
   })
+
+  it('prevents repeated Enter, restores focus to the next row, and keeps per-item busy state on concurrent AllowlistTab removals', async () => {
+    let entries = [
+      {
+        registration_id: 'reg-a',
+        identity: { provider: 'google', sub: '1111111111' },
+        permission_set: null,
+        registrar: 'u-admin-1',
+        status: 'open',
+      },
+      {
+        registration_id: 'reg-b',
+        identity: { provider: 'google', sub: '2222222222' },
+        permission_set: null,
+        registrar: 'u-admin-1',
+        status: 'open',
+      },
+      {
+        registration_id: 'reg-c',
+        identity: { provider: 'google', sub: '3333333333' },
+        permission_set: null,
+        registrar: 'u-admin-1',
+        status: 'open',
+      },
+    ]
+    const pendingDeletes = new Map<string, () => void>()
+    const deleteCalls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/permission-sets')) return jsonResp(wirePermissionSets())
+      if (url.endsWith('/allowlist') && method === 'GET') return jsonResp({ registrations: entries })
+      if (url.includes('/allowlist/') && method === 'DELETE') {
+        const id = decodeURIComponent(url.split('/allowlist/')[1]!)
+        deleteCalls.push(id)
+        return await new Promise<Response>((resolve) => {
+          pendingDeletes.set(id, () => {
+            entries = entries.filter((entry) => entry.registration_id !== id)
+            resolve(jsonResp({ ok: true }))
+          })
+        })
+      }
+      return jsonResp({})
+    })
+
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(routed(AccountWorkspace, { subroute: 'allowlist', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    const btnOf = (id: string) => container.querySelector<HTMLButtonElement>(`[data-allowlist-id="${id}"] button`)
+    await waitFor(() => expect(btnOf('reg-a')).not.toBeNull())
+
+    // Repeated Enter is prevented so holding Enter cannot chain-delete rows.
+    const repeatedEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    btnOf('reg-a')!.dispatchEvent(repeatedEnter)
+    expect(repeatedEnter.defaultPrevented).toBe(true)
+
+    // Removing reg-a while focused restores focus to reg-b once removal + reload finish.
+    btnOf('reg-a')!.focus()
+    expect(document.activeElement).toBe(btnOf('reg-a'))
+    fireEvent.click(btnOf('reg-a')!)
+    await waitFor(() => expect(pendingDeletes.has('reg-a')).toBe(true))
+    expect(btnOf('reg-a')!.disabled).toBe(true)
+    expect(btnOf('reg-a')!.getAttribute('aria-busy')).toBe('true')
+    expect(btnOf('reg-b')!.disabled).toBe(false)
+    await act(async () => { pendingDeletes.get('reg-a')!() })
+    await waitFor(() => {
+      expect(btnOf('reg-a')).toBeNull()
+      expect(btnOf('reg-b')).not.toBeNull()
+      expect(document.activeElement).toBe(btnOf('reg-b'))
+    })
+
+    // Concurrent removals of reg-b and reg-c maintain independent per-item busy state.
+    fireEvent.click(btnOf('reg-b')!)
+    fireEvent.click(btnOf('reg-c')!)
+    await waitFor(() => expect(pendingDeletes.has('reg-b') && pendingDeletes.has('reg-c')).toBe(true))
+    expect(btnOf('reg-b')!.disabled).toBe(true)
+    expect(btnOf('reg-b')!.getAttribute('aria-busy')).toBe('true')
+    expect(btnOf('reg-c')!.disabled).toBe(true)
+    expect(btnOf('reg-c')!.getAttribute('aria-busy')).toBe('true')
+
+    // Completing reg-b must not clear reg-c's busy state while reg-c is still in flight.
+    await act(async () => { pendingDeletes.get('reg-b')!() })
+    await waitFor(() => {
+      expect(btnOf('reg-b')).toBeNull()
+      expect(btnOf('reg-c')).not.toBeNull()
+    })
+    expect(btnOf('reg-c')!.disabled).toBe(true)
+    expect(btnOf('reg-c')!.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => { pendingDeletes.get('reg-c')!() })
+    await waitFor(() => expect(btnOf('reg-c')).toBeNull())
+    expect(deleteCalls).toEqual(['reg-a', 'reg-b', 'reg-c'])
+  })
+
+  it('prevents repeated Enter, restores focus to the next row, and keeps per-item busy state on concurrent InvitesTab revocations', async () => {
+    let invites = [
+      {
+        invite_id: 'inv-a',
+        role: 'member',
+        permission_set: null,
+        issuer: { kind: 'local_operator' },
+        expires_at_ms: 1_800_000_000_000,
+        status: 'open',
+      },
+      {
+        invite_id: 'inv-b',
+        role: 'member',
+        permission_set: null,
+        issuer: { kind: 'local_operator' },
+        expires_at_ms: 1_800_000_000_000,
+        status: 'open',
+      },
+      {
+        invite_id: 'inv-c',
+        role: 'member',
+        permission_set: null,
+        issuer: { kind: 'local_operator' },
+        expires_at_ms: 1_800_000_000_000,
+        status: 'open',
+      },
+    ]
+    const pendingRevokes = new Map<string, () => void>()
+    const revokeCalls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/permission-sets')) return jsonResp(wirePermissionSets())
+      if (url.endsWith('/invites') && method === 'GET') return jsonResp({ invites })
+      if (url.includes('/invites/') && method === 'DELETE') {
+        const id = decodeURIComponent(url.split('/invites/')[1]!)
+        revokeCalls.push(id)
+        return await new Promise<Response>((resolve) => {
+          pendingRevokes.set(id, () => {
+            invites = invites.filter((inv) => inv.invite_id !== id)
+            resolve(jsonResp({ ok: true }))
+          })
+        })
+      }
+      return jsonResp({})
+    })
+
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(routed(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    const btnOf = (id: string) => container.querySelector<HTMLButtonElement>(`[data-invite-id="${id}"] > button`)
+    await waitFor(() => expect(btnOf('inv-a')).not.toBeNull())
+
+    const repeatedEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    btnOf('inv-a')!.dispatchEvent(repeatedEnter)
+    expect(repeatedEnter.defaultPrevented).toBe(true)
+
+    btnOf('inv-a')!.focus()
+    expect(document.activeElement).toBe(btnOf('inv-a'))
+    fireEvent.click(btnOf('inv-a')!)
+    await waitFor(() => expect(pendingRevokes.has('inv-a')).toBe(true))
+    expect(btnOf('inv-a')!.disabled).toBe(true)
+    expect(btnOf('inv-a')!.getAttribute('aria-busy')).toBe('true')
+    expect(btnOf('inv-b')!.disabled).toBe(false)
+    await act(async () => { pendingRevokes.get('inv-a')!() })
+    await waitFor(() => {
+      expect(btnOf('inv-a')).toBeNull()
+      expect(btnOf('inv-b')).not.toBeNull()
+      expect(document.activeElement).toBe(btnOf('inv-b'))
+    })
+
+    fireEvent.click(btnOf('inv-b')!)
+    fireEvent.click(btnOf('inv-c')!)
+    await waitFor(() => expect(pendingRevokes.has('inv-b') && pendingRevokes.has('inv-c')).toBe(true))
+    expect(btnOf('inv-b')!.disabled).toBe(true)
+    expect(btnOf('inv-b')!.getAttribute('aria-busy')).toBe('true')
+    expect(btnOf('inv-c')!.disabled).toBe(true)
+    expect(btnOf('inv-c')!.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => { pendingRevokes.get('inv-b')!() })
+    await waitFor(() => {
+      expect(btnOf('inv-b')).toBeNull()
+      expect(btnOf('inv-c')).not.toBeNull()
+    })
+    expect(btnOf('inv-c')!.disabled).toBe(true)
+    expect(btnOf('inv-c')!.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => { pendingRevokes.get('inv-c')!() })
+    await waitFor(() => expect(btnOf('inv-c')).toBeNull())
+    expect(revokeCalls).toEqual(['inv-a', 'inv-b', 'inv-c'])
+  })
 })

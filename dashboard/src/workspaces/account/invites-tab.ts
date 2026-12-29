@@ -40,7 +40,8 @@ export function InvitesTab(): ReactElement {
   const [permissionSetId, setPermissionSetId] = useState<string | null>(null)
   const [issuing, setIssuing] = useState(false)
   const [issued, setIssued] = useState<IssuedInvite | null>(null)
-  const [revokingId, setRevokingId] = useState<string | null>(null)
+  const [revokingIds, setRevokingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const revokingIdsRef = useRef<Set<string>>(new Set())
   const [loadedOnce, setLoadedOnce] = useState(false)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
@@ -74,7 +75,8 @@ export function InvitesTab(): ReactElement {
     setLoadedOnce(false)
     setError(null)
     setIssued(null)
-    setRevokingId(null)
+    revokingIdsRef.current.clear()
+    setRevokingIds(new Set())
     restoreIssuedFocusRef.current = false
     pendingRevokeFocusRef.current = null
     void reload()
@@ -119,13 +121,13 @@ export function InvitesTab(): ReactElement {
   }, [issued])
 
   useEffect(() => {
-    if (loading || revokingId !== null) return
+    if (loading || revokingIds.size > 0) return
     const pending = pendingRevokeFocusRef.current
     if (!pending) return
     pendingRevokeFocusRef.current = null
     if (!isEpochCurrent(pending.epoch) || !canRestoreFocus(pending.origin)) return
     if (pending.nextId !== null) {
-      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-invite-id] button')
+      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-invite-id] > button')
       const match = buttons
         ? Array.from(buttons).find((btn) => btn.closest<HTMLElement>('[data-invite-id]')?.dataset.inviteId === pending.nextId)
         : undefined
@@ -138,9 +140,10 @@ export function InvitesTab(): ReactElement {
     if (submitRef.current?.isConnected) {
       submitRef.current.focus()
     }
-  }, [invites, loading, revokingId])
+  }, [invites, loading, revokingIds])
 
   const handleRevoke = async (id: string, origin: HTMLButtonElement) => {
+    if (revokingIdsRef.current.has(id)) return
     const revocable = invites.filter(
       (inv) =>
         inv.status.kind === 'open'
@@ -154,7 +157,8 @@ export function InvitesTab(): ReactElement {
       ? (remaining[idx] ?? remaining[idx - 1] ?? null)
       : (remaining[0] ?? null)
     const startEpoch = currentSessionEpoch()
-    setRevokingId(id)
+    revokingIdsRef.current.add(id)
+    setRevokingIds((prev) => new Set(prev).add(id))
     try {
       const res = await revokeInvite(id)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
@@ -167,7 +171,17 @@ export function InvitesTab(): ReactElement {
         pendingRevokeFocusRef.current = { nextId: nextInvite?.id ?? null, origin, epoch: startEpoch }
       }
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) setRevokingId(null)
+      if (isEpochCurrent(startEpoch)) {
+        revokingIdsRef.current.delete(id)
+        if (mountedRef.current) {
+          setRevokingIds((prev) => {
+            if (!prev.has(id)) return prev
+            const next = new Set(prev)
+            next.delete(id)
+            return next
+          })
+        }
+      }
     }
   }
 
@@ -266,6 +280,7 @@ export function InvitesTab(): ReactElement {
                       || inv.status.kind === 'revocation_pending'
                       || inv.status.kind === 'issuer_ended'
                     const joined = consumedBy(inv.status)
+                    const isRevoking = revokingIds.has(inv.id)
                     return html`
                       <li key=${inv.id} className="ap-acct-row" data-invite-id=${inv.id}>
                         <div>
@@ -289,12 +304,12 @@ export function InvitesTab(): ReactElement {
                           <button
                             type="button"
                             className="btn-ghost"
-                            disabled=${revokingId === inv.id}
-                            aria-busy=${revokingId === inv.id}
+                            disabled=${isRevoking}
+                            aria-busy=${isRevoking}
                             onKeyDown=${preventRepeatedEnter}
                             onClick=${(event: { currentTarget: HTMLButtonElement }) => { void handleRevoke(inv.id, event.currentTarget) }}
                           >
-                            ${revokingId === inv.id ? '해지하는 중…' : '해지'}
+                            ${isRevoking ? '해지하는 중…' : '해지'}
                           </button>
                         `}
                       </li>

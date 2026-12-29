@@ -227,7 +227,7 @@ export function KeeperSection(props: KeeperSectionProps) {
                   className="btn-ghost"
                   data-testid="lanes-keepers-reset-filter"
                   onClick=${props.onClearFilter}
-                >필터 초기화</button>
+                >검색어 지우기</button>
               `}
             `
           : props.cardsRead && unreadTurnCount > 0

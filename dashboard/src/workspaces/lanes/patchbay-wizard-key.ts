@@ -55,8 +55,8 @@ export function UnregisteredKey(props: KeyActions & {
     })
   }
   return html`
-    <div className="pb-wiz-status-banner" data-tone="warn" role="alert">
-      <span>서명 키 등록 실패: ${completion.keyError ?? '알 수 없는 오류'}</span>
+    <div className="pb-wiz-status-banner" data-tone="warn">
+      <span role="alert">서명 키 등록 실패: ${completion.keyError ?? '알 수 없는 오류'}</span>
       <div className="pb-wiz-key-btns">
         ${completion.keyCanRetry && secret !== '' && html`
           <button type="button" className="pb-btn pb-btn--sm pb-btn--primary" disabled=${writes.running !== null} onClick=${() => retry(secret)}>

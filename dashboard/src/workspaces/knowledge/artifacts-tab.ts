@@ -203,8 +203,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [importAttachmentId, setImportAttachmentId] = useState('')
   const [importTitle, setImportTitle] = useState('')
   const [importingDoc, setImportingDoc] = useState(false)
+  const importingDocRef = useRef(false)
   const [importNotice, setImportNotice] = useState<ImportDraftNotice>(null)
   const importFileInputRef = useRef<HTMLInputElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const autoOpenedDraftKeyRef = useRef<string | null>(null)
 
   // What the last read of the checks answered, or why it did not. `null` until one ended.
@@ -698,60 +700,75 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     [loadList, openArtifactTab],
   )
 
-  const runImportByAttachmentId = useCallback(
+  const executeImportByAttachmentId = useCallback(
     async (attachmentId: string, explicitTitle?: string) => {
-      const curSession = authSession.peek()
-      if (!canManageWorkspaceContent(curSession)) return
       const trimmedId = attachmentId.trim()
       if (!trimmedId) {
         setImportNotice({ kind: 'error', message: '가져올 첨부 ID(att_...)를 입력하거나 문서 파일을 선택하세요.' })
         return
       }
-      setImportingDoc(true)
-      setImportNotice(null)
-      try {
-        const res = await importDocumentToArtifactDraft({
-          attachment_id: trimmedId,
-          ...(explicitTitle?.trim() ? { title: explicitTitle.trim() } : {}),
-        })
-        if (!mountedRef.current) return
-        if (!res.ok) {
-          setImportNotice({ kind: 'error', message: res.error.message })
-          pushShellToast(res.error.message, 'error')
-          return
-        }
-        const outcome = res.value
-        switch (outcome.status) {
-          case 'imported':
-            pushShellToast(`「${outcome.artifact.title}」 초안으로 가져왔습니다.`, 'success')
-            openImportedArtifact(outcome.artifact, outcome.draft)
-            break
-          case 'draft_open_failed':
-            pushShellToast(`발행된 「${outcome.artifact.title}」에서 초안을 다시 엽니다.`, 'warning')
-            openImportedArtifact(outcome.artifact)
-            break
-          case 'image_missing':
-            setImportNotice({
-              kind: 'image_missing',
-              message: outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE,
-              setupCommand: outcome.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND,
-            })
-            pushShellToast(outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE, 'warning')
-            break
-          case 'attachment_not_found':
-          case 'unsupported_import_format':
-          case 'empty_document':
-          case 'document_refused':
-          case 'renderer_unavailable':
-            setImportNotice({ kind: 'error', message: outcome.message })
-            pushShellToast(outcome.message, 'error')
-            break
-        }
-      } finally {
-        if (mountedRef.current) setImportingDoc(false)
+      const res = await importDocumentToArtifactDraft({
+        attachment_id: trimmedId,
+        ...(explicitTitle?.trim() ? { title: explicitTitle.trim() } : {}),
+      })
+      if (!mountedRef.current) return
+      if (!res.ok) {
+        setImportNotice({ kind: 'error', message: res.error.message })
+        pushShellToast(res.error.message, 'error')
+        return
+      }
+      const outcome = res.value
+      switch (outcome.status) {
+        case 'imported':
+          pushShellToast(`「${outcome.artifact.title}」 초안으로 가져왔습니다.`, 'success')
+          openImportedArtifact(outcome.artifact, outcome.draft)
+          break
+        case 'draft_open_failed':
+          pushShellToast(`발행된 「${outcome.artifact.title}」에서 초안을 다시 엽니다.`, 'warning')
+          openImportedArtifact(outcome.artifact)
+          break
+        case 'image_missing':
+          setImportNotice({
+            kind: 'image_missing',
+            message: outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE,
+            setupCommand: outcome.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND,
+          })
+          pushShellToast(outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE, 'warning')
+          break
+        case 'attachment_not_found':
+        case 'unsupported_import_format':
+        case 'empty_document':
+        case 'document_refused':
+        case 'renderer_unavailable':
+          setImportNotice({ kind: 'error', message: outcome.message })
+          pushShellToast(outcome.message, 'error')
+          break
       }
     },
     [openImportedArtifact],
+  )
+
+  const runImportByAttachmentId = useCallback(
+    async (attachmentId: string, explicitTitle?: string) => {
+      const curSession = authSession.peek()
+      if (!canManageWorkspaceContent(curSession)) return
+      if (importingDocRef.current) return
+      const trimmedId = attachmentId.trim()
+      if (!trimmedId) {
+        setImportNotice({ kind: 'error', message: '가져올 첨부 ID(att_...)를 입력하거나 문서 파일을 선택하세요.' })
+        return
+      }
+      importingDocRef.current = true
+      setImportingDoc(true)
+      setImportNotice(null)
+      try {
+        await executeImportByAttachmentId(trimmedId, explicitTitle)
+      } finally {
+        importingDocRef.current = false
+        if (mountedRef.current) setImportingDoc(false)
+      }
+    },
+    [executeImportByAttachmentId],
   )
 
   const handleImportFileChange = useCallback(
@@ -762,23 +779,29 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       if (!file) return
       const curSession = authSession.peek()
       if (!canManageWorkspaceContent(curSession)) return
+      if (importingDocRef.current) return
+      importingDocRef.current = true
       setImportingDoc(true)
       setImportNotice(null)
-      const uploaded = await uploadAttachment(file, {
-        filename: file.name,
-        mimeType: 'application/octet-stream',
-      })
-      if (!mountedRef.current) return
-      if (!uploaded.ok) {
-        setImportingDoc(false)
-        setImportNotice({ kind: 'error', message: `파일 업로드 실패: ${uploaded.error.message}` })
-        pushShellToast(uploaded.error.message, 'error')
-        return
+      try {
+        const uploaded = await uploadAttachment(file, {
+          filename: file.name,
+          mimeType: 'application/octet-stream',
+        })
+        if (!mountedRef.current) return
+        if (!uploaded.ok) {
+          setImportNotice({ kind: 'error', message: `파일 업로드 실패: ${uploaded.error.message}` })
+          pushShellToast(uploaded.error.message, 'error')
+          return
+        }
+        const fallbackTitle = importTitle.trim() || file.name.replace(/\.[^.]+$/, '')
+        await executeImportByAttachmentId(uploaded.value.attachment_id, fallbackTitle)
+      } finally {
+        importingDocRef.current = false
+        if (mountedRef.current) setImportingDoc(false)
       }
-      const fallbackTitle = importTitle.trim() || file.name.replace(/\.[^.]+$/, '')
-      await runImportByAttachmentId(uploaded.value.attachment_id, fallbackTitle)
     },
-    [importTitle, runImportByAttachmentId],
+    [importTitle, executeImportByAttachmentId],
   )
 
   // Importing a document as a draft stays with a wide screen.
@@ -798,7 +821,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       <div className="kn-filter-bar">
         <div className="list-head-row">
           <input
+            ref=${searchInputRef}
             type="search"
+            enterKeyHint="search"
             className="kn-input"
             data-shortcut-search="true"
             placeholder="산출물 검색"
@@ -964,9 +989,31 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         ariaLabel="발행된 산출물 목록"
         keyboardNavigation=${true}
         getItemKey=${(a: PublishedArtifactItem) => a.id}
-        empty=${list && html`<div className="kn-detail-pad"><span className="dtable-absent">${artifacts.length > 0
-          ? '조건에 맞는 산출물이 없습니다.'
-          : '발행된 산출물이 없습니다.'}</span></div>`}
+        empty=${list && html`
+          <div className="kn-detail-pad">
+            <span className="dtable-absent">${artifacts.length > 0
+              ? '조건에 맞는 산출물이 없습니다.'
+              : '발행된 산출물이 없습니다.'}</span>
+            ${artifacts.length > 0 && (query.trim() !== '' || formatFilter !== 'all') && html`
+              <div className="kn-actions">
+                <button
+                  type="button"
+                  className="btn-ghost kn-btn-compact"
+                  data-testid="artifacts-filter-reset"
+                  onClick=${() => {
+                    setQuery('')
+                    setFormatFilter('all')
+                    queueMicrotask(() => {
+                      if (searchInputRef.current?.isConnected) searchInputRef.current.focus()
+                    })
+                  }}
+                >
+                  ${formatFilter === 'all' ? '검색어 지우기' : '필터 초기화'}
+                </button>
+              </div>
+            `}
+          </div>
+        `}
         renderItem=${(a: PublishedArtifactItem, index: number) => {
           const checkState = resolveCheckState(a)
           const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true

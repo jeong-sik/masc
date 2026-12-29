@@ -2,6 +2,7 @@
 import { useId, type SyntheticEvent } from 'react'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { Instructions, OrderField, orderLabel } from './patchbay-judges'
 import {
   modelSeatProblem,
@@ -132,7 +133,7 @@ export function ModelSeats(props: Props) {
                 <strong>${seat.fusionPreset} · ${utilityKindLabel(seat.kind)} ${'fusionMember' in seat && seat.fusionMember}</strong>
                 <span className="mono">${seat.id}</span>
                 ${props.editable && 'fusionMember' in seat && html`
-                  <button type="button" onClick=${() => props.onRemove(seat.id)}>자리와 연결 삭제</button>
+                  <button type="button" onKeyDown=${preventRepeatedEnter} onClick=${() => props.onRemove(seat.id)}>자리와 연결 삭제</button>
                 `}
               </div>
               ${props.editable ? seatControls(seat, props) : seatSummary(seat, props)}

@@ -78,7 +78,8 @@ import { fetchTaskVerifications, type TaskVerificationReport } from './task-veri
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
+import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 
@@ -381,6 +382,9 @@ export interface TasksTabProps extends WorkspaceViewProps {
 export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
   const rootRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const deleteConfirmRef = useRef<HTMLDivElement>(null)
+  const deleteBusyRef = useRef(false)
   useShortcutSearchTarget(rootRef)
   const routeViewParam = props.route.query.view
   const [chip, setChip] = useState<TaskFilterChip>(() => routedTaskFilter(routeViewParam) ?? 'active')
@@ -786,13 +790,23 @@ export function TasksTab(props: TasksTabProps) {
   // Deletes the task, or finishes the cleanup of one that is already deleted.
   const handleDeleteTask = async (taskId: string, failure: string) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
+    if (deleteBusyRef.current) return
+    deleteBusyRef.current = true
     setBusyAction('delete')
     setDeletingTask(selectedTask)
     setFeedback(null)
-    const res = await deleteTask(taskId)
+    let res: Awaited<ReturnType<typeof deleteTask>>
+    try {
+      res = await deleteTask(taskId)
+    } finally {
+      deleteBusyRef.current = false
+      if (isEpochCurrent(epoch)) {
+        setBusyAction(null)
+        setDeletingTask(null)
+      }
+    }
     if (!isEpochCurrent(epoch)) return
-    setBusyAction(null)
-    setDeletingTask(null)
+    setDeleteAskedFor(null)
     if (!res.ok) {
       setFeedback({ kind: 'err', message: `${failure}: ${res.error.message}` })
       return
@@ -860,6 +874,7 @@ export function TasksTab(props: TasksTabProps) {
             `)}
           </select>
           <input
+            ref=${searchInputRef}
             type="search"
             enterKeyHint="search"
             data-shortcut-search="true"
@@ -937,6 +952,28 @@ export function TasksTab(props: TasksTabProps) {
               <span className="dtable-absent">${omittedHere > 0
                 ? '표시 범위에 해당하는 Task가 없습니다.'
                 : '조건에 맞는 Task가 없습니다.'}</span>
+              ${(query.trim() !== '' || (tasks.length > 0 && chip !== 'all')) && (() => {
+                const chipHasTasks = filterTasksByChip(tasks, chip).length > 0
+                const searchOnly = query.trim() !== '' && (chipHasTasks || tasks.length === 0 || chip === 'all')
+                return html`
+                  <div className="wk-actions wk-mt-1">
+                    <button
+                      type="button"
+                      className="btn-ghost wk-btn-compact"
+                      data-testid="tasks-filter-reset"
+                      onClick=${() => {
+                        setQuery('')
+                        if (!searchOnly) setChip('all')
+                        queueMicrotask(() => {
+                          if (searchInputRef.current?.isConnected) searchInputRef.current.focus()
+                        })
+                      }}
+                    >
+                      ${searchOnly ? '검색어 지우기' : '필터 초기화'}
+                    </button>
+                  </div>
+                `
+              })()}
               ${idQuery !== '' && html`
                 <div className="wk-actions wk-mt-1">
                   <button
@@ -1213,8 +1250,21 @@ export function TasksTab(props: TasksTabProps) {
                     </button>
                   </div>
                 `}
-                ${canAdminThisTask && deleteAskedFor === selectedTask.id && html`
+                ${canAdminThisTask && deleteAskedFor === selectedTask.id && (() => {
+                  const cancelDeleteConfirm = () => {
+                    const active = deepestActiveElement()
+                    const dialog = deleteConfirmRef.current
+                    setDeleteAskedFor(null)
+                    if (
+                      deleteButtonRef.current?.isConnected
+                      && ((dialog !== null && active !== null && dialog.contains(active)) || canRestoreFocus(deleteButtonRef.current))
+                    ) {
+                      deleteButtonRef.current.focus()
+                    }
+                  }
+                  return html`
                   <div
+                    ref=${deleteConfirmRef}
                     role="alertdialog"
                     aria-label="Task 삭제 확인"
                     data-testid="task-delete-confirm"
@@ -1223,23 +1273,21 @@ export function TasksTab(props: TasksTabProps) {
                       if (!isDismissEscape(e)) return
                       e.preventDefault()
                       e.stopPropagation()
-                      setDeleteAskedFor(null)
-                      deleteButtonRef.current?.focus()
+                      e.nativeEvent.stopPropagation()
+                      if (busyAction !== null) return
+                      cancelDeleteConfirm()
                     }}
                   >
                     <span>이 Task를 지웁니다. 되돌릴 수 없습니다.</span>
                     <div className="wk-actions">
-                      <button type="button" className="btn-ghost" autoFocus=${true} onClick=${() => {
-                        setDeleteAskedFor(null)
-                        deleteButtonRef.current?.focus()
-                      }}>취소</button>
+                      <button type="button" className="btn-ghost" autoFocus=${true} disabled=${busyAction !== null} onClick=${cancelDeleteConfirm}>취소</button>
                       <button
                         type="button"
                         className="wk-btn-danger"
                         disabled=${busyAction !== null}
                         aria-busy=${busyAction === 'delete'}
+                        onKeyDown=${preventRepeatedEnter}
                         onClick=${() => {
-                          setDeleteAskedFor(null)
                           void handleDeleteTask(selectedTask.id, 'Task 삭제 실패')
                         }}
                       >
@@ -1247,7 +1295,8 @@ export function TasksTab(props: TasksTabProps) {
                       </button>
                     </div>
                   </div>
-                `}
+                `
+                })()}
                 ${!canAdminTask && !selectedTaskArchived && html`
                   <div className="wk-muted-sm wk-mt-1" data-testid="task-admin-locked">
                     ${sharedReadOnly
@@ -1359,6 +1408,7 @@ export function TasksTab(props: TasksTabProps) {
                                 type="button"
                                 className="wk-btn-danger"
                                 disabled=${busyAction !== null || visibleVerificationRead?.kind !== 'ready'}
+                                onKeyDown=${preventRepeatedEnter}
                                 onClick=${() => void handleTaskVerificationVerdict(vr, 'reject')}
                               >
                                 검증 반려

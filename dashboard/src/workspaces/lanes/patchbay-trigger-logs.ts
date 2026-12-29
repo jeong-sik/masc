@@ -387,6 +387,19 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
               </button>
             </div>
           `}
+          ${rows.length > 0 && visibleRows.length === 0 && html`
+            <div style=${{ marginTop: 'var(--sp-2)' }}>
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                data-testid="pb-log-reset-filter"
+                onClick=${() => {
+                  setFilter('all')
+                  setInstallScope('')
+                }}
+              >필터 초기화</button>
+            </div>
+          `}
         </div>
       `}
 

@@ -77,8 +77,8 @@ export function SaveDock({ isStale, onReadAgain, error, saved, previewWarnings =
       <div className="sr-only" role="status">${statusAnnouncement}</div>
       <div className="set-save-dock" ref=${dock} tabIndex=${-1}>
         ${isStale && html`
-          <section className="ap-error set-conflict" data-testid="settings-cas-conflict" role="alert" ref=${errorRef} tabIndex=${-1}>
-            <div>
+          <section className="ap-error set-conflict" data-testid="settings-cas-conflict" ref=${errorRef} tabIndex=${-1}>
+            <div role="alert">
               <strong>그 사이 설정 파일이 바뀌었습니다.</strong> 다시 읽어도 고치던 값은 그대로 남습니다.
             </div>
             <button type="button" className="btn-primary" onClick=${leaving(onReadAgain)}>

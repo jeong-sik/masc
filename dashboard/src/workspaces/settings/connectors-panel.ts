@@ -327,7 +327,16 @@ function ScopedConnectorPanel({
       </div>
 
       ${loadState.kind === 'error' && html`
-        <${ErrorState} message=${`커넥터 상태를 불러오지 못했습니다: ${loadState.error}`} />
+        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+          <${ErrorState} class="flex-1 min-w-0" message=${`커넥터 상태를 불러오지 못했습니다: ${loadState.error}`} />
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick=${() => void loadConnectors({ bumpNonce: true })}
+          >
+            다시 시도
+          </button>
+        </div>
       `}
 
       <div

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { authSession, canManageWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { patchbayPath } from '../../routes/paths'
 import { unsavedPatch } from '../../patchbay/patchbay-drafts'
 import {
@@ -178,16 +179,19 @@ function RoutingEditor({
     const active = () => !signal.aborted && isEpochCurrent(epoch) && canManageWorkspaceContent(authSession.peek())
     savingNow.current = true
     setSaving(true)
-    const result = await saveTargets(transport, source, snapshot, base, draft, signal, active)
-    savingNow.current = false
-    if (!active()) return
-    setSaving(false)
-    if (result.kind === 'saved') {
-      select(result.snapshot, result.patch)
-      setNotice({ kind: 'saved', message: draft.enabled
-        ? 'Patch 연결을 저장했습니다. 워커의 담당자 승인과 알림 권한은 별도로 확인해 주세요.'
-        : '연결을 저장했습니다. Patch는 꺼져 있습니다. 워커 설정을 확인한 뒤 Patchbay에서 켜세요.' })
-    } else if (result.kind !== 'cancelled') setNotice(result)
+    try {
+      const result = await saveTargets(transport, source, snapshot, base, draft, signal, active)
+      if (!active()) return
+      if (result.kind === 'saved') {
+        select(result.snapshot, result.patch)
+        setNotice({ kind: 'saved', message: draft.enabled
+          ? 'Patch 연결을 저장했습니다. 워커의 담당자 승인과 알림 권한은 별도로 확인해 주세요.'
+          : '연결을 저장했습니다. Patch는 꺼져 있습니다. 워커 설정을 확인한 뒤 Patchbay에서 켜세요.' })
+      } else if (result.kind !== 'cancelled') setNotice(result)
+    } finally {
+      savingNow.current = false
+      if (!signal.aborted && isEpochCurrent(epoch)) setSaving(false)
+    }
   }
 
   function targetSelect(from: string, name: string, old?: PatchbayCable) {
@@ -265,6 +269,7 @@ function RoutingEditor({
             </div>
             ${targetSelect(c.fromJack, name + ' 담당자', c)}
             <button type="button" className="btn-ghost" aria-label=${name + ' 연결 해제'}
+              onKeyDown=${preventRepeatedEnter}
               onClick=${() => update({ ...draft, cables: draft.cables.filter(x => x.id !== c.id) })}>해제</button>
           </div>`
         })}

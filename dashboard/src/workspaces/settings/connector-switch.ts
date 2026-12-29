@@ -1,10 +1,12 @@
 // Turns a messenger off and on: the button in the head of its block, and what the block then says.
 
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
+import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import { configInvalidReason, isConnectorDisabled } from './connector-status'
 
@@ -49,6 +51,8 @@ export function useConnectorSwitch({
   const [error, setError] = useState<string | null>(null)
   // The request this screen waits for. A request it no longer waits for changes nothing here.
   const flight = useRef<symbol | null>(null)
+  const offButtonRef = useRef<HTMLButtonElement>(null)
+  const confirmBarRef = useRef<HTMLDivElement>(null)
 
   // Read the signal in render, so a session change renders this again.
   const epoch = sessionEpoch.value
@@ -88,6 +92,15 @@ export function useConnectorSwitch({
   }
 
   const canTurnOff = canAdmin && !off && !flagOff
+  const cancelAsking = () => {
+    const active = deepestActiveElement()
+    const shouldRestore = canRestoreFocus(offButtonRef.current) || (confirmBarRef.current?.contains(active) ?? false)
+    setAsking(false)
+    setError(null)
+    if (shouldRestore && offButtonRef.current?.isConnected) {
+      offButtonRef.current.focus()
+    }
+  }
   const onButton = html`
     <div className="conn-row-actions">
       <button
@@ -106,6 +119,7 @@ export function useConnectorSwitch({
     offButton: canTurnOff
       ? html`
           <button
+            ref=${offButtonRef}
             type="button"
             className="btn-ghost btn-sm"
             data-testid=${`${testPrefix}-disable-btn`}
@@ -122,7 +136,20 @@ export function useConnectorSwitch({
       : null,
     notice: html`
       ${canTurnOff && asking && html`
-        <div className="conn-confirm-bar" role="region" aria-label=${`${name} 끄기 확인`} data-testid=${`${testPrefix}-disable-confirm-bar`}>
+        <div
+          ref=${confirmBarRef}
+          className="conn-confirm-bar"
+          role="region"
+          aria-label=${`${name} 끄기 확인`}
+          data-testid=${`${testPrefix}-disable-confirm-bar`}
+          onKeyDown=${(e: ReactKeyboardEvent) => {
+            if (!isDismissEscape(e) || busy) return
+            e.preventDefault()
+            e.stopPropagation()
+            e.nativeEvent.stopPropagation()
+            cancelAsking()
+          }}
+        >
           <span className="conn-confirm-text">끄면 ${name} 메시지를 받지도, 답하지도 않습니다.</span>
           <div className="conn-row-actions">
             <button
@@ -130,6 +157,7 @@ export function useConnectorSwitch({
               className="btn-danger btn-sm"
               data-testid=${`${testPrefix}-disable-confirm-btn`}
               disabled=${busy}
+              onKeyDown=${preventRepeatedEnter}
               onClick=${() => void turn(false)}
             >
               ${busy ? '끄는 중…' : '끄기'}
@@ -139,10 +167,7 @@ export function useConnectorSwitch({
               className="btn-ghost btn-sm"
               data-testid=${`${testPrefix}-disable-cancel-btn`}
               disabled=${busy}
-              onClick=${() => {
-                setAsking(false)
-                setError(null)
-              }}
+              onClick=${cancelAsking}
             >
               취소
             </button>
@@ -163,8 +188,8 @@ export function useConnectorSwitch({
       `}
 
       ${invalidReason !== null && html`
-        <div className="conn-disabled-callout" role="alert" data-testid=${`${testPrefix}-config-invalid-callout`}>
-          <div className="conn-disabled-callout-body">
+        <div className="conn-disabled-callout" data-testid=${`${testPrefix}-config-invalid-callout`}>
+          <div className="conn-disabled-callout-body" role="alert">
             <strong className="conn-disabled-callout-title">${name} 설정 오류</strong>
             <p className="conn-disabled-callout-desc">${invalidReason}</p>
           </div>

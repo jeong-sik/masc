@@ -1,5 +1,6 @@
 import { useId, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { approvalRuleLabel as label } from '../../lib/patchbay-approval-labels'
 import { channelWriterLabels } from '../../lib/patchbay-channel-writers'
@@ -132,7 +133,7 @@ export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable
             </select>
           </label>
           ${index !== null && html`
-            <button type="button" onClick=${() => onChange(rules.filter((_, i) => i !== index))}>
+            <button type="button" onKeyDown=${preventRepeatedEnter} onClick=${() => onChange(rules.filter((_, i) => i !== index))}>
               규칙 삭제
             </button>
           `}

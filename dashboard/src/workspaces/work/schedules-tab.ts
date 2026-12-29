@@ -91,6 +91,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   const epoch = sessionEpoch.value
   const lateWrite = lateScheduleWrites.value
   const rootRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   useShortcutSearchTarget(rootRef)
   const [searchQuery, setSearchQuery] = useState('')
   const normalizedSearch = searchQuery.trim().toLowerCase()
@@ -351,6 +352,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             ${[...keeperTargets].sort().map(name => html`<option key=${name} value=${name}>${name}</option>`)}
           </select>
           <input
+            ref=${searchInputRef}
             type="search"
             enterKeyHint="search"
             data-shortcut-search="true"
@@ -393,11 +395,30 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           getItemKey=${scheduleKey}
           selectedKey=${selectedSchedule ? scheduleKey(selectedSchedule) : null}
           empty=${schedulesCurrent && html`
-            <div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
-              ? '검색 조건에 맞는 예약이 없습니다.'
-              : schedules.totalCount > 0
-                ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
-                : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>
+            <div className="wk-detail-pad">
+              <span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
+                ? '검색 조건에 맞는 예약이 없습니다.'
+                : schedules.totalCount > 0
+                  ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
+                  : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span>
+              ${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0 && html`
+                <div className="wk-actions wk-mt-1">
+                  <button
+                    type="button"
+                    className="btn-ghost wk-btn-compact"
+                    data-testid="schedules-search-clear"
+                    onClick=${() => {
+                      setSearchQuery('')
+                      queueMicrotask(() => {
+                        if (searchInputRef.current?.isConnected) searchInputRef.current.focus()
+                      })
+                    }}
+                  >
+                    검색어 지우기
+                  </button>
+                </div>
+              `}
+            </div>
           `}
           renderItem=${(s: ScheduleRow, index: number) => {
             const at = s.nextDueAt ?? s.dueAt

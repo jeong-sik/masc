@@ -40,7 +40,8 @@ export function AllowlistTab(): ReactElement {
   const [rawIdentifier, setRawIdentifier] = useState('')
   const [permissionSetId, setPermissionSetId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [removingId, setRemovingId] = useState<string | null>(null)
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const removingIdsRef = useRef<Set<string>>(new Set())
   const [loadedOnce, setLoadedOnce] = useState(false)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
@@ -72,7 +73,8 @@ export function AllowlistTab(): ReactElement {
     setEntries([])
     setLoadedOnce(false)
     setError(null)
-    setRemovingId(null)
+    removingIdsRef.current.clear()
+    setRemovingIds(new Set())
     pendingRemoveFocusRef.current = null
     void reload()
     return () => {
@@ -126,13 +128,13 @@ export function AllowlistTab(): ReactElement {
   }
 
   useEffect(() => {
-    if (loading || removingId !== null) return
+    if (loading || removingIds.size > 0) return
     const pending = pendingRemoveFocusRef.current
     if (!pending) return
     pendingRemoveFocusRef.current = null
     if (!isEpochCurrent(pending.epoch) || !canRestoreFocus(pending.origin)) return
     if (pending.nextId !== null) {
-      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-allowlist-id] button')
+      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-allowlist-id] > button')
       const match = buttons
         ? Array.from(buttons).find((btn) => btn.closest<HTMLElement>('[data-allowlist-id]')?.dataset.allowlistId === pending.nextId)
         : undefined
@@ -145,9 +147,10 @@ export function AllowlistTab(): ReactElement {
     if (identifierInputRef.current?.isConnected) {
       identifierInputRef.current.focus()
     }
-  }, [entries, loading, removingId])
+  }, [entries, loading, removingIds])
 
   const handleRemove = async (id: string, origin: HTMLButtonElement) => {
+    if (removingIdsRef.current.has(id)) return
     const removable = entries.filter((entry) => entry.status.kind === 'open' || entry.status.kind === 'removal_pending')
     const idx = removable.findIndex((entry) => entry.id === id)
     const remaining = removable.filter((entry) => entry.id !== id)
@@ -155,7 +158,8 @@ export function AllowlistTab(): ReactElement {
       ? (remaining[idx] ?? remaining[idx - 1] ?? null)
       : (remaining[0] ?? null)
     const startEpoch = currentSessionEpoch()
-    setRemovingId(id)
+    removingIdsRef.current.add(id)
+    setRemovingIds((prev) => new Set(prev).add(id))
     try {
       const res = await removeAllowlist(id)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
@@ -168,7 +172,17 @@ export function AllowlistTab(): ReactElement {
         pendingRemoveFocusRef.current = { nextId: nextEntry?.id ?? null, origin, epoch: startEpoch }
       }
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) setRemovingId(null)
+      if (isEpochCurrent(startEpoch)) {
+        removingIdsRef.current.delete(id)
+        if (mountedRef.current) {
+          setRemovingIds((prev) => {
+            if (!prev.has(id)) return prev
+            const next = new Set(prev)
+            next.delete(id)
+            return next
+          })
+        }
+      }
     }
   }
 
@@ -244,6 +258,7 @@ export function AllowlistTab(): ReactElement {
                   ${entries.map((entry) => {
                     const canRemove = entry.status.kind === 'open' || entry.status.kind === 'removal_pending'
                     const joined = consumedBy(entry.status)
+                    const isRemoving = removingIds.has(entry.id)
                     return html`
                       <li key=${entry.id} className="ap-acct-row" data-allowlist-id=${entry.id}>
                         <div>
@@ -263,12 +278,12 @@ export function AllowlistTab(): ReactElement {
                           <button
                             type="button"
                             className="btn-ghost"
-                            disabled=${removingId === entry.id}
-                            aria-busy=${removingId === entry.id}
+                            disabled=${isRemoving}
+                            aria-busy=${isRemoving}
                             onKeyDown=${preventRepeatedEnter}
                             onClick=${(event: { currentTarget: HTMLButtonElement }) => { void handleRemove(entry.id, event.currentTarget) }}
                           >
-                            ${removingId === entry.id ? '제거하는 중…' : '제거'}
+                            ${isRemoving ? '제거하는 중…' : '제거'}
                           </button>
                         `}
                       </li>

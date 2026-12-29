@@ -9,6 +9,7 @@
 import { useId, useRef, useState, type SyntheticEvent } from 'react'
 import { useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { modelsRead } from '../models/models-read'
 import { modelsHeld } from '../runtime/model-names'
 import { isBlank } from '../../lib/patchbay-address'
@@ -183,7 +184,7 @@ export function Judges({ judges, wiring, editable, onChange }: JudgesProps) {
                   <strong className="mono">${judge.id}</strong>
                   ${editable
                     ? html`<${OrderField} order=${judge.order} onChange=${(order: string | null) => change({ ...judge, order })} />
-                        <button type="button" onClick=${() => onChange(judges.filter((other) => other.id !== judge.id))}>심판 삭제</button>`
+                        <button type="button" onKeyDown=${preventRepeatedEnter} onClick=${() => onChange(judges.filter((other) => other.id !== judge.id))}>심판 삭제</button>`
                     : html`<span>${judge.order === null ? '기본 모델 순서' : `모델 순서 ${orderLabel(judge.order)}`}</span>`}
                 </div>
                 ${editable

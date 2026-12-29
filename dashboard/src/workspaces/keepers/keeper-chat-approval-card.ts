@@ -3,8 +3,9 @@
  * so it stands apart from the fields that are written together with 「저장」.
  */
 
-import { useState, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { ReadAgain } from '../../components/common/read-state'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { APPROVAL_WORDS, loadKeeperToolApprovalModes, setKeeperToolApprovalMode, TOOL_APPROVAL_MODES_KEY, toolApprovalModeOf } from './keeper-tool-approval-modes'
@@ -28,19 +29,34 @@ export function KeeperChatApprovalCard({ keeperName, clientToolsUnlimited }: Kee
   const mode = toolApprovalModeOf(keeperName)
   const [saving, setSaving] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const savingRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
   if (mode === null && read.kind !== 'failed') return null
 
   const choose = async (next: KeeperToolApprovalMode) => {
+    if (savingRef.current) return
+    const targetKeeper = keeperName
+    const startEpoch = currentSessionEpoch()
+    savingRef.current = true
     setSaving(true)
     setTrouble(null)
-    const saved = await setKeeperToolApprovalMode(keeperName, next)
-    setSaving(false)
-    if (!saved.ok) {
-      setTrouble(saved.error.status === NEVER_TURNED_ON
-        ? '이 Keeper를 한 번 켠 뒤에 바꿀 수 있습니다.'
-        : `바꾸지 못했습니다 · ${saved.error.message}`)
-    } else if (saved.value.unlogged !== null) {
-      setTrouble(`바꿨지만 누가 바꿨는지 기록하지 못했습니다 · ${saved.value.unlogged}`)
+    try {
+      const saved = await setKeeperToolApprovalMode(targetKeeper, next)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!saved.ok) {
+        setTrouble(saved.error.status === NEVER_TURNED_ON
+          ? '이 Keeper를 한 번 켠 뒤에 바꿀 수 있습니다.'
+          : `바꾸지 못했습니다 · ${saved.error.message}`)
+      } else if (saved.value.unlogged !== null) {
+        setTrouble(`바꿨지만 누가 바꿨는지 기록하지 못했습니다 · ${saved.value.unlogged}`)
+      }
+    } finally {
+      savingRef.current = false
+      if (mountedRef.current) setSaving(false)
     }
   }
 
@@ -63,6 +79,7 @@ export function KeeperChatApprovalCard({ keeperName, clientToolsUnlimited }: Kee
           aria-labelledby="keeper-chat-approval-title"
           value=${mode}
           disabled=${saving}
+          aria-busy=${saving}
           onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
             const next = CHOICES.find((choice) => choice === event.currentTarget.value)
             if (next !== undefined) void choose(next)

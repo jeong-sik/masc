@@ -4,7 +4,8 @@ open Test_exact_output_flow_fixture
 
 module EO = Agent_core.Exact_output
 
-let with_bound_anthropic ?headers ~base_url ~body_timeout_s f =
+let with_bound_anthropic ?headers ?max_context ?(model_window = Some 8192)
+      ~base_url ~body_timeout_s f =
   let serving_constraint =
     match
       Serving_constraint.make
@@ -20,7 +21,7 @@ let with_bound_anthropic ?headers ~base_url ~body_timeout_s f =
   in
   let capabilities =
     { Capabilities.default_capabilities with
-      max_context_tokens = Some 8192
+      max_context_tokens = model_window
     ; max_output_tokens = Some 1024
     ; supports_response_format_json = true
     ; supports_structured_output = true
@@ -35,6 +36,7 @@ let with_bound_anthropic ?headers ~base_url ~body_timeout_s f =
       ~base_url
       ~api_key:"anthropic-test-key"
       ?headers
+      ?max_context
       ~request_path:"/v1/messages"
       ~model_capabilities_override:capabilities
       ~max_concurrent_requests:1
@@ -275,6 +277,62 @@ let test_measured_token_capacity_admits_and_rejects () =
        | `Token_rejected, Ok _ -> fail (label ^ " dispatched")
        | `Token_rejected, Error _ -> fail (label ^ " returned the wrong terminal error"))
     cases
+;;
+
+let test_binding_window_is_frozen_with_the_target () =
+  let resolve ?model_window ?max_context () =
+    with_bound_anthropic ?model_window ?max_context
+      ~base_url:"https://fixture.example" ~body_timeout_s:2.0
+    @@ fun snapshot _ ->
+    let id = "bound-measured" in
+    let projection = EO.projection_target (admitted_target snapshot id) in
+    let candidate = EO.flow_candidate_identity (flow_candidate snapshot id) in
+    ( Provider_config.context_window projection.config
+    , EO.target_identity_fingerprint candidate.target_identity )
+  in
+  let model, original = resolve () in
+  check (option int) "no override keeps the frozen model window" (Some 8192) model;
+  let capped, same = resolve ~max_context:9000 () in
+  check (option int) "a larger declaration cannot enlarge it" model capped;
+  check string "same effective binding" original same;
+  let narrowed, changed = resolve ~max_context:2048 () in
+  check (option int) "a smaller declaration narrows it" (Some 2048) narrowed;
+  check bool "a different binding invalidates the old target" false
+    (String.equal original changed);
+  let declared, _ = resolve ~model_window:None ~max_context:2048 () in
+  check (option int) "only the deployment names a window" (Some 2048) declared;
+  let invalid, _ = resolve ~max_context:0 () in
+  check (option int) "a nonpositive limit cannot fall back to the catalog" (Some 0) invalid
+;;
+
+let test_measurement_enforces_the_binding_window () =
+  let response =
+    {|{"id":"msg-flow","type":"message","role":"assistant","model":"flow","content":[{"type":"text","text":"{\"name\":\"accepted\"}"}],"stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":1}}|}
+  in
+  (* The model allows 8192 tokens and reserves 1024 for the response.
+     Only the deployment's smaller window makes the second request fail. *)
+  let run measured =
+    with_counted_server ~measurement_reply:(Measurement_tokens measured) ~response
+    @@ fun ~sw:_ ~net ~clock ~base_url ->
+    with_bound_anthropic ~max_context:1026 ~base_url ~body_timeout_s:2.0
+    @@ fun snapshot _ ->
+    execute_ok ~net ~clock (start_flow (frozen_flow snapshot [ "bound-measured" ]))
+  in
+  let accepted, posts = run 2 in
+  check bool "an exact fit is admitted" true (Result.is_ok accepted);
+  check int "measured before generation" 1 posts.measurement_posts;
+  check int "one completion at the limit" 1 posts.generation_posts;
+  let refused, posts = run 3 in
+  (match refused with
+   | Error (EO.Flow_candidates_exhausted { rejection; _ }) ->
+     (match EO.candidate_rejection_disposition rejection with
+      | EO.Input_capacity
+          (EO.Context_window_exceeded
+             { input_tokens = 3; reserved_output_tokens = 1024; max_context_tokens = 1026 }) -> ()
+      | _ -> fail "lost the measured input, reservation or deployment window")
+   | Error _ | Ok _ -> fail "the extra token must stop at context admission");
+  check int "one measurement above the limit" 1 posts.measurement_posts;
+  check int "no completion above the limit" 0 posts.generation_posts
 ;;
 
 let test_measurement_receipt_codec () =
@@ -1451,6 +1509,10 @@ let suites =
             "measured token capacity admits and rejects"
             `Quick
             test_measured_token_capacity_admits_and_rejects
+      ; test_case "an effective window belongs to the target"
+            `Quick test_binding_window_is_frozen_with_the_target
+      ; test_case "measured admission respects the deployment window"
+            `Quick test_measurement_enforces_the_binding_window
       ; test_case
             "measurement receipt codec"
             `Quick

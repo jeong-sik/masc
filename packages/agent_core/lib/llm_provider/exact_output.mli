@@ -642,6 +642,9 @@ type projection_target = private
   }
 
 val projection_target : admitted_target -> projection_target
+(** [config] carries the frozen request window, bounded by the model's
+    ceiling when known. [capabilities] still describes the model. Use
+    [Input_budget.of_provider_config] on [config] for available input. *)
 
 type binding_observation = Exact_output_plan.binding_observation = private
   { provider_id : string option

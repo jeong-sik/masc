@@ -719,13 +719,6 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
         Ok pass
       | Error err -> Error (Deciding, Narrowing.error_to_string err))
   in
-  (* Bound the work spent packing a backlog. Admission belongs to the
-     actual slot, including its measurement and output reservation. *)
-  let window_tokens =
-    match List.filter_map Slots.window slots with
-    | [] -> None
-    | window :: windows -> Some (List.fold_left max window windows)
-  in
   (* A singleton can veto slots still available to the next group.
      A walk covers only the slots that request could actually use. *)
   let resting slot =
@@ -750,6 +743,15 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
       Ok Lane_silent
     | Either.Right (request : Narrowing.request) ->
       let eligible slot = List.mem (Slots.id slot) request.slots in
+      (* A refusal on this fact can rule out the largest target. Pack
+         against the same slots that will walk this request. Only the
+         walk can measure the tokens and decide admission. *)
+      let candidates = List.filter eligible slots in
+      let window_tokens =
+        match List.filter_map Slots.input_budget candidates with
+        | [] -> None
+        | first :: rest -> Some (Llm_provider.Input_budget.to_int (List.fold_left max first rest))
+      in
       let pending =
         List.filter_map (fun fact -> Ledger.Fact_map.find_opt fact pending_of) request.facts
       in
@@ -786,7 +788,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
          in
          let response =
            ask_step ~base_path ~check ~changed:owner.changed ~observe
-             ~slots:(List.filter eligible slots) batch step
+             ~slots:candidates batch step
          in
          (match step, response with
           | _, Error (Interrupted Superseded) -> Ok Withdrawn

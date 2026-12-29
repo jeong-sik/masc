@@ -190,6 +190,7 @@ let start_server ?on_request_before_reply ~sw ~net ~clock behavior =
 let target_fixture_toml
       ~connect_timeout_s
       ~body_timeout_s
+      ?(max_context_tokens = 8192)
       ?supports_image_input
       ?enable_thinking
       ?(serving_constraint={checked_at_unix_s=0;expires_at_unix_s=2000000000;
@@ -238,7 +239,7 @@ let target_fixture_toml
      [[models]]\n\
      model_id = %S\n\
      provider_name = %S\n\
-     max_context_tokens = 8192\n\
+     max_context_tokens = %d\n\
      max_output_tokens = 1024\n\
      %s\
      %s\
@@ -257,6 +258,7 @@ let target_fixture_toml
     (if requires_api_key then "api-key" else "none")
     model_id
     provider_id
+    max_context_tokens
     serving_constraint_lines
     (Option.fold ~none:"" ~some:(Printf.sprintf "supports_image_input = %b\n") supports_image_input)
     supports_response_format_json
@@ -272,6 +274,7 @@ let target_fixture_toml
    rebuilds the registry from the runtime bindings, so it forgets them. *)
 let catalog_document
       ?supports_image_input
+      ?(context_windows = [])
       ?(connect_timeouts = [])
       ?(body_timeouts = [])
       ?(enable_thinkings = [])
@@ -303,6 +306,7 @@ let catalog_document
       |> List.mapi (fun index fixture ->
           target_fixture_toml
             ?supports_image_input
+            ?max_context_tokens:(List.assoc_opt fixture.id context_windows)
             ~connect_timeout_s:(timeout_for fixture.id)
             ~body_timeout_s:(body_timeout_for fixture.id)
             ?enable_thinking:(enable_thinking_for fixture.id)
@@ -319,6 +323,7 @@ let catalog_document
 
 let resolver_snapshot
       ?supports_image_input
+      ?context_windows
       ?connect_timeouts
       ?body_timeouts
       ?enable_thinkings
@@ -334,6 +339,7 @@ let resolver_snapshot
   let overlay =
     catalog_document
       ?supports_image_input
+      ?context_windows
       ?connect_timeouts
       ?body_timeouts
       ?enable_thinkings

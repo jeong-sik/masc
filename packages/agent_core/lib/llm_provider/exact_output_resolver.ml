@@ -874,6 +874,22 @@ let load_resolver_snapshot
            | Binding_wire { config = binding; _ } ->
              binding.PC.provider_only, binding.PC.provider_ignore
          in
+         (* The binding can give this deployment less room than the model
+            supports, or be the only source of a window. Freeze that limit
+            with the wire. The capability projection already fingerprints
+            the model ceiling, so only a distinct effective limit adds a
+            part. Keep invalid limits for Input_budget to reject. *)
+         let max_context, context_material =
+           let ceiling = capabilities.max_context_tokens in
+           match target.wire with
+           | Catalog_provider_wire -> ceiling, []
+           | Binding_wire { config = binding; _ } ->
+             (match binding.PC.max_context, ceiling with
+              | None, _ -> ceiling, []
+              | Some declared, Some cap when declared >= cap -> ceiling, []
+              | Some declared, _ ->
+                Some declared, [ "binding-context\000" ^ string_of_int declared ])
+         in
          let projection_config =
            PC.make
              ~kind
@@ -882,7 +898,7 @@ let load_resolver_snapshot
              ~base_url
              ~headers:[]
              ~request_path
-             ?max_context:capabilities.max_context_tokens
+             ?max_context
              ~cache_system_prompt
              ~provider_only
              ~provider_ignore
@@ -929,6 +945,7 @@ let load_resolver_snapshot
               ; codec
               ; "content-type\000application/json"
               ]
+              @ context_material
               @ admission_account_material projection_config
               @ List.map
                   (fun (name, value) -> "declared-header\000" ^ name ^ "\000" ^ value)

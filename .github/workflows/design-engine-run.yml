@@ -24,14 +24,9 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: suite }
-          - { os: macos-26, what: suite }
-          - { os: ubuntu-24.04, what: same }
-          - { os: macos-26, what: same }
-          - { os: ubuntu-24.04, what: turns-pricing }
-          - { os: macos-26, what: turns-pricing }
-          - { os: ubuntu-24.04, what: turns-bakery }
-          - { os: macos-26, what: turns-bakery }
+          - { os: ubuntu-24.04, what: walk-base }
+          - { os: ubuntu-24.04, what: walk-was }
+          - { os: ubuntu-24.04, what: walk-is }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

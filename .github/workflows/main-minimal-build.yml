@@ -44,7 +44,9 @@ concurrency:
 jobs:
   # A pull request proves the suites it changes and the ones that build on
   # them. Two pull requests can each pass and not hold together, so the whole
-  # set is proved here, once for every state of the proofs on main.
+  # set is proved here, unless an earlier run proved the same inputs. A newer
+  # run replaces one that still waits and proves main as it is by then, so a
+  # commit can go without a run of its own.
   proofs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -58,12 +60,18 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Look for a complete run on these proofs
+      - name: Name the inputs of a complete run
+        id: inputs
+        run: |
+          state=$(python3 -I -B proofs/changed_suites.py state)
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      - name: Look for a complete run on these inputs
         id: receipt
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/rocq/verified.json
-          key: main-proofs-v1-${{ hashFiles('proofs/**', '!proofs/**/*.md', 'lib/**/*_laws.ml', 'lib/**/*_laws.mli', 'scripts/ci/tests/test_rocq_*.py') }}
+          key: main-proofs-v1-${{ steps.inputs.outputs.state }}
 
       - name: Prove every suite
         id: prove
@@ -90,7 +98,7 @@ jobs:
           path: ${{ runner.temp }}/rocq/verified.json
           if-no-files-found: error
 
-      - name: Remember the report for these proofs
+      - name: Remember the report for these inputs
         if: steps.receipt.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

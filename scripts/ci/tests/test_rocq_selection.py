@@ -138,6 +138,33 @@ class ChangedSuitesTest(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             changed_suites.since(self.root, "unknown")
 
+    def test_a_report_is_kept_for_as_long_as_the_run_would_read_the_same(self) -> None:
+        for name in ("lib/first/first_laws.ml", "lib/first/caller.ml", "proofs/README.md",
+                     "scripts/ci/tests/test_rocq_x.py"):
+            self.write(name, "first\n")
+        self.commit()
+        states = [changed_suites.state(self.root)]
+        self.write("lib/first/caller.ml", "second\n")
+        self.write("proofs/README.md", "second\n")
+        self.commit()
+        self.assertEqual(changed_suites.state(self.root), states[0])
+
+        def link(name: str) -> None:
+            (self.root / name).unlink()
+            (self.root / name).symlink_to("elsewhere")
+
+        for change in (
+            lambda: self.write("scripts/ci/tests/test_rocq_x.py", "second\n"),
+            lambda: (self.root / "lib/first/first_laws.ml").rename(self.root / "lib/second/first_laws.ml"),
+            # The registry check fails on a link, also where the prover reads nothing.
+            lambda: link("lib/first/caller.ml"),
+            lambda: link("proofs/README.md"),
+        ):
+            change()
+            self.commit()
+            states.append(changed_suites.state(self.root))
+        self.assertEqual(len(set(states)), len(states), states)
+
     def test_a_moved_namespace_leads_its_users_to_other_files(self) -> None:
         self.commit()
         registry = self.root / "proofs/suites.tsv"

@@ -909,6 +909,13 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(plan["rocq"], True)
         self.assertEqual(plan["rocq_since"], base)
 
+    def test_a_change_to_how_proofs_are_checked_proves_every_suite(self) -> None:
+        for path in (*SOURCES.CHECK_DEFINITIONS, "scripts/ci/tests/test_rocq_selection.py"):
+            with self.subTest(path=path):
+                plan = self.decision(self.commit(path, "changed\n"))
+                self.assertIs(plan["rocq"], True)
+                self.assertIsNone(plan["rocq_since"])
+
     def test_a_release_proves_every_suite_whatever_it_changes(self) -> None:
         version = self.commit("dune-project", "(lang dune 3.0)\n")
         proof = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")

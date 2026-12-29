@@ -968,9 +968,9 @@ jobs:
         id: verify
         shell: bash
         # A pull request into main proves what it changes and what builds on
-        # that. A release, a manual run and a change of the verifier prove all
-        # suites: 11 minutes at the median and 13 at most on 2026-12-27, with
-        # 136 suites.
+        # that. A release, a manual run and a change to the verifier, its tests
+        # or this selection prove all suites: 11 minutes at the median and 13
+        # at most on 2026-12-27, with 136 suites.
         timeout-minutes: 30
         env:
           MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.rocq_composition && '--composition' || '--json' }}

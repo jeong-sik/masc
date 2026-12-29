@@ -63,8 +63,9 @@ top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main
 does not change the source checkout. `rocq-proofs` checks proofs and extracted OCaml parity
 of the suites a PR can affect
-when it changes proof inputs, extracted `lib/**/*_laws.ml(i)`,
-`scripts/ci/tests/test_rocq_*.py`, the workflow or its selector.
+when it changes proof inputs or extracted `lib/**/*_laws.ml(i)`. It checks every
+suite when the PR changes `scripts/ci/tests/test_rocq_*.py`, the workflow or its
+selector.
 A native stack runs this check at the top. If the only proof inputs edited
 are existing Markdown documents under `proofs/`, an ordinary PR skips the
 prover after checking that both trees have regular files with mode 100644.
@@ -173,9 +174,11 @@ the summary names the actual previously built SHA, and a skip is not compilation
 evidence for a newer SHA. Existing opam caching and a shared Dune cache reduce
 repeated work. Each main build saves the Dune cache that a pull request's
 type-check and selected suites start from.
-Its `proofs` job proves every Rocq suite once for each state of the proofs, since
-a pull request proves only the suites it can affect.
-Builds are serialized without cancelling the active build.
+Its `proofs` job proves every Rocq suite unless an earlier run proved the same
+inputs, since a pull request proves only the suites it can affect.
+Builds are serialized without cancelling the active build. A newer run replaces
+one that still waits and checks main as it is by then, so a commit can go
+without a run of its own.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.
 A `workflow_dispatch` run targeting a branch other than main executes as a

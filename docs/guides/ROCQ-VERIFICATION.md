@@ -74,8 +74,9 @@ while some of its operations are outside these theorems.
 
 A run that proves every suite publishes `verified.json`. On main this is the
 `proofs` job of the [main build](../../.github/workflows/main-minimal-build.yml).
-It looks for an earlier complete run on the same proof files and otherwise
-proves all of them, so each state of the proofs on main gets one report.
+It proves all of them unless an earlier run proved the same inputs. A newer
+run replaces one that still waits and proves main as it is by then, so a state
+of the proofs that lasted only a few merges can go without a report.
 Open the successful job's run and select `rocq-verification-<sha>-<attempt>`.
 Check the repository, workflow revision, run, attempt and checkout commit
 before trusting the artifact. A failed run is reported on the open
@@ -92,8 +93,10 @@ once, at its top pull request.
 A pull request from or into a `release/` branch always runs this job, whatever
 it changes, proves every suite and publishes the report. So does a pull
 request with proof changes whose target is not main, since nothing vouches for
-the proofs of its target. For a pull request, the SHA in the artifact name can
-identify the test merge commit. Record the reviewed branch head separately.
+the proofs of its target, and one that changes the verifier tests, the workflow
+or the scripts that select this job. For a pull request, the SHA in the
+artifact name can identify the test merge commit. Record the reviewed branch
+head separately.
 
 A manual type-check on an unprotected topic branch compares the selected
 commit to its common ancestor with main. It skips Rocq only for a nonempty

@@ -497,9 +497,13 @@ def proofs_since(found: Scope, refs: tuple[str | None, ...]) -> str | None:
     """The commit on main whose proofs an ordinary PR builds on, the target being the last ref.
 
     Without one the PR proves every suite: nothing vouches for the proofs of
-    another branch, and a release answers for all of them.
+    another branch, and a release answers for all of them. `verify.sh --since`
+    compares the proofs and their extractions, so a change to how they are
+    checked would leave it no suite to check.
     """
     if refs[-1] != "main" or any(not ref or ref.startswith("release/") for ref in refs):
+        return None
+    if any(is_rocq_input(path) and not path.startswith((ROCQ_PROOFS, "lib/")) for path in found.paths):
         return None
     return found.since
 

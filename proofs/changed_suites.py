@@ -7,9 +7,12 @@ the modules of each folder that got another namespace.
 verify.sh, the suites the step is for: the ones that changed, the ones that
 load a changed module, directly or through other suites, and for the proving
 steps also the ones whose modules these load.
+`state` names the inputs of a run on every suite. Main keeps the report of
+such a run under this name and does not repeat the run while it holds.
 """
 
 from collections.abc import Iterable, Mapping
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +21,8 @@ REGISTRY = "proofs/suites.tsv"
 # No step reads the documents beside the proofs.
 INPUTS = (":(glob)proofs/**", ":(exclude,glob)proofs/**/*.md",
           ":(glob)lib/**/*_laws.ml", ":(glob)lib/**/*_laws.mli")
+# A run on every suite goes through these as well.
+TESTS = ":(glob)scripts/ci/tests/test_rocq_*.py"
 
 
 def since(root: Path, commit: str) -> set[str]:
@@ -41,6 +46,18 @@ def since(root: Path, commit: str) -> set[str]:
             # them to other files, or nowhere, even if these files are old.
             changed |= {f"{directory}/{main}", f"{directory}/Composition.v"}
     return changed
+
+
+def state(root: Path) -> str:
+    """One name for the path, kind and content of all that a run on every suite reads."""
+    def listed(*paths: str) -> list[str]:
+        return subprocess.run(["git", "ls-files", "--stage", "-z", "--", *paths], cwd=root, check=True,
+                              stdout=subprocess.PIPE, text=True).stdout.split("\0")[:-1]
+
+    # proof_inventory.files_below takes nothing but regular files under these
+    # two, whatever their names are.
+    linked = [entry for entry in listed("proofs", "lib") if not entry.startswith("100")]
+    return sha256("\0".join([*listed(*INPUTS, TESTS), *linked]).encode()).hexdigest()
 
 
 def loads(root: Path, rows: Iterable[str]) -> dict[str, set[str]]:
@@ -122,6 +139,8 @@ def main() -> None:
     match sys.argv[1:]:
         case ["since", commit]:
             print("\n".join(sorted(since(root, commit))))
+        case ["state"]:
+            print(state(root))
         case ["plan", folder_of_run]:
             work = Path(folder_of_run)
             rows = (work / "suites").read_text(encoding="utf-8").splitlines()
@@ -136,7 +155,7 @@ def main() -> None:
                 for row in group:
                     print(f"  {row.split('|')[0]} ({title})")
         case _:
-            sys.exit("usage: changed_suites.py since COMMIT | plan WORK")
+            sys.exit("usage: changed_suites.py since COMMIT | plan WORK | state")
 
 
 if __name__ == "__main__":

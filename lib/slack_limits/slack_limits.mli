@@ -48,6 +48,20 @@ val text_object_chars : int
 (** The default text object limit, unless a field specifies a smaller one.
     https://docs.slack.dev/reference/block-kit/composition-objects/text-object/ *)
 
+val static_options : int
+val choice_options : int
+val overflow_options : int
+val option_label_chars : int
+val option_value_chars : int
+val option_url_chars : int
+(** Static menus, groups, radio buttons, checkboxes and overflow menus.
+    https://docs.slack.dev/reference/block-kit/composition-objects/option-object/
+    https://docs.slack.dev/reference/block-kit/composition-objects/option-group-object/
+    https://docs.slack.dev/reference/block-kit/block-elements/select-menu-element/
+    https://docs.slack.dev/reference/block-kit/block-elements/radio-button-group-element/
+    https://docs.slack.dev/reference/block-kit/block-elements/checkboxes-element/
+    https://docs.slack.dev/reference/block-kit/block-elements/overflow-menu-element/ *)
+
 val input_label_chars : int
 (** Labels and hints. https://docs.slack.dev/reference/block-kit/blocks/input-block/ *)
 

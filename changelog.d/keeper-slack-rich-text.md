@@ -20,3 +20,6 @@
 - Local history and live Slack reads keep the sender label separate from
   preview authorship. An older row without a preview marker retains its
   sender and adds an unknown writer. A reaction carries only its sender.
+- Slack controls must fit their position in a section, action row or
+  input. Invalid menu options, numeric inputs and workflow triggers
+  are refused before posting or replaying an approval.

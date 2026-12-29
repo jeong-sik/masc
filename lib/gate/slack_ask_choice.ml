@@ -1,7 +1,7 @@
 (* Slack Block Kit, actions / button / option / static select. *)
 let max_choices = Slack_limits.actions
-let max_options = 100
-let label_limit = Slack_limits.button_label_chars
+let max_options = Slack_limits.static_options
+let label_limit = min Slack_limits.button_label_chars Slack_limits.option_label_chars
 let block_id_limit = Slack_limits.block_id_chars
 let block_prefix = "masc_ask:"
 let select_id = "masc_ask_select"

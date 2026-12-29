@@ -146,21 +146,90 @@ let image path item =
     | None -> error path "requires exactly one of image_url, slack_file.id or slack_file.url" in
   optional path item "title" (text ~plain:true Limits.image_title_chars)
 
-type placement = Accessory | Action | Input
+let rich path block = Result.map ignore (Slack_rich_text.measure ~path block)
 
+type placement = Accessory | Action | Input
+type options = Static_menu | Choice_group | Overflow_menu
+
+let option_item kind path item =
+  let label = text ~plain:(kind <> Choice_group) Limits.option_label_chars in
+  let* () = match Wire.field "text" item with
+    | Some value -> label (at path "text") value
+    | None -> error (at path "text") "requires a visible label" in
+  let* value = required path item "value" in
+  let* () = length Limits.option_value_chars (at path "value") value in
+  let* () = optional path item "description" label in
+  optional path item "url" (fun path url ->
+    match kind with
+    | Static_menu | Choice_group -> error path "only overflow options accept a URL"
+    | Overflow_menu -> bounded Limits.option_url_chars path url)
+;;
+
+let options kind path item =
+  let ordinary maximum = required_array ~maximum (option_item kind) path item "options" in
+  match kind with
+  | Choice_group -> ordinary Limits.choice_options
+  | Overflow_menu -> ordinary Limits.overflow_options
+  | Static_menu ->
+    let group path group =
+      let* _ = plain_label ~path ~key:"label" ~limit:Limits.option_label_chars group in
+      required_array ~maximum:Limits.static_options (option_item kind) path group "options"
+    in
+    match has "options" item, has "option_groups" item with
+    | true, false -> ordinary Limits.static_options
+    | false, true -> required_array ~maximum:Limits.static_options group path item "option_groups"
+    | true, true | false, false -> error path "requires exactly one of options and option_groups"
+;;
+
+let workflow_button path item =
+  let* _ = required path item "action_id" in
+  let* _ = plain_label ~path ~key:"text" ~limit:Limits.button_label_chars item in
+  let* trigger = match Option.bind (Wire.field "workflow" item) (Wire.field "trigger") with
+    | Some trigger -> Ok trigger
+    | None -> error (at path "workflow.trigger") "requires a workflow link trigger" in
+  let* url = required (at path "workflow.trigger") trigger "url" in
+  match Slack_wire_text.web_link ~https_only:true url with
+  | Some _ -> Ok ()
+  | None -> error (at path "workflow.trigger.url") "requires an HTTPS trigger URL"
+;;
+
+(* Use the actual element types from Slack's SectionBlockAccessory,
+   ActionsBlockElement and InputBlockElement unions. File uploads are
+   restricted to modals, even though an input in a modal could use one.
+   https://github.com/slackapi/node-slack-sdk/blob/main/packages/types/src/block-kit/blocks.ts *)
 let control placement path item =
   let invalid detail = error (at path "type") detail in
+  let* () = optional path item "action_id" (bounded Limits.block_id_chars) in
   match Wire.string "type" item, placement with
   | Some "button", (Accessory | Action) -> button path item
-  | Some "button", Input -> invalid "a button is not an input"
+  | Some "workflow_button", (Accessory | Action) -> workflow_button path item
   | Some "image", Accessory -> image path item
-  | Some "image", (Action | Input) -> invalid "use an image block or section accessory"
+  | Some "overflow", (Accessory | Action) -> options Overflow_menu path item
+  | Some ("radio_buttons" | "checkboxes"), (Accessory | Action | Input) ->
+    options Choice_group path item
+  | Some ("static_select" | "multi_static_select"), (Accessory | Action | Input) ->
+    options Static_menu path item
+  | Some ("datepicker" | "timepicker" | "users_select" | "multi_users_select"
+         | "channels_select" | "multi_channels_select" | "conversations_select"
+         | "multi_conversations_select" | "external_select" | "multi_external_select"),
+    (Accessory | Action | Input) -> Ok ()
+  | Some "datetimepicker", (Action | Input) -> Ok ()
+  | Some ("plain_text_input" | "email_text_input" | "url_text_input"), Input -> Ok ()
+  | Some "number_input", Input ->
+    (match Wire.field "is_decimal_allowed" item with
+     | Some choice -> boolean (at path "is_decimal_allowed") choice
+     | None -> error (at path "is_decimal_allowed") "requires a boolean")
+  | Some "rich_text_input", (Action | Input) ->
+    let* _ = required path item "action_id" in
+    optional path item "initial_value" rich
   | Some ("icon_button" | "feedback_buttons"), (Accessory | Action | Input) ->
     invalid "use a context_actions block"
   | Some "file_input", (Accessory | Action | Input) -> invalid "file_input requires a modal"
-  | Some _, (Accessory | Action | Input) ->
-    optional path item "action_id" (bounded Limits.block_id_chars)
+  | Some _, Accessory -> invalid "is not a section accessory"
+  | Some _, Action -> invalid "is not an actions element"
+  | Some _, Input -> invalid "is not an input element"
   | None, (Accessory | Action | Input) -> invalid "requires an element type"
+;;
 
 let input path item =
   let* _ = plain_label ~path ~key:"label" ~limit:Limits.input_label_chars item in
@@ -184,8 +253,6 @@ let section path item =
 let context path item =
   if Wire.string "type" item = Some "image" then image path item
   else text Limits.text_object_chars path item
-
-let rich path block = Result.map ignore (Slack_rich_text.measure ~path block)
 
 let card path item =
   let* () = if Wire.string "type" item = Some "card" then Ok ()

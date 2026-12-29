@@ -806,6 +806,56 @@ let test_nested_block_limits_and_replay () =
   let input widget = [element "input" ["label", label "Date"; "element", widget]] in
   same "an input label with a date picker" true (input (element "datepicker" []));
   same "file input requires a modal" false (input (element "file_input" []));
+  let action widget = [element "actions" ["elements", `List [widget]]] in
+  let accessory widget = [element "section" ["text", label "Review"; "accessory", widget]] in
+  let menu_text = element "mrkdwn" ["text", `String "*Launch*"] in
+  let offered text = `Assoc ["text", text; "value", `String "launch"] in
+  let choices count = `List (List.init count (fun i ->
+    let value = Int.to_string (succ i) in `Assoc ["text", label value; "value", `String value])) in
+  let menu = element "static_select" ["options", choices 2] in
+  List.iter (fun place ->
+    same "the three interactive slots accept a menu" true (place menu);
+    same "reject a control unknown to Block Kit" false (place (element "surprise" [])))
+    [input; action; accessory];
+  same "a menu cannot omit its options" false (action (element "multi_static_select" []));
+  let group = `Assoc ["label", label "Plan"; "options", choices 2] in
+  let grouped = ["option_groups", `List [group]] in
+  same "a group supplies its own choices" true (action (element "multi_static_select" grouped));
+  same "a static menu cannot contain groups and plain options" false
+    (action (element "static_select" (("options", choices 2) :: grouped)));
+  same "the maximum static menu" true (action (element "static_select" ["options", choices 100]));
+  same "oversized static menu" false (action (element "static_select" ["options", choices 101]));
+  let styled = ["options", `List [offered menu_text]] in
+  same "radio labels accept mrkdwn" true (input (element "radio_buttons" styled));
+  same "select labels are plain" false (input (element "static_select" styled));
+  same "checkbox limit" false (accessory (element "checkboxes" ["options", choices 11]));
+  same "overflow accepts five" true (accessory (element "overflow" ["options", choices 5]));
+  same "overflow limit" false (action (element "overflow" ["options", choices 6]));
+  same "overflow does not collect input" false (input (element "overflow" ["options", choices 2]));
+  let linked = ["options", `List [`Assoc ["text", label "Docs"; "value", `String "a";
+                                          "url", `String "https://example.org/docs"]]] in
+  same "only overflow options can open a link" true (action (element "overflow" linked));
+  same "an input choice cannot open a link" false (input (element "radio_buttons" linked));
+  let plain = element "plain_text_input" [] in
+  same "plain text belongs to input" true (input plain);
+  same "plain text cannot be a section accessory" false (accessory plain);
+  same "plain text is not an action" false (action plain);
+  same "a number states whether decimals are permitted" false (input (element "number_input" []));
+  same "an integer input" true (input (element "number_input" ["is_decimal_allowed", `Bool false]));
+  same "datetime picker in actions" true (action (element "datetimepicker" []));
+  same "datetime picker outside actions or input" false (accessory (element "datetimepicker" []));
+  same "a rich text field has a named action and typed initial content" true
+    (input (element "rich_text_input" ["action_id", `String "note"; "initial_value", rich]));
+  same "malformed rich text field" false
+    (input (element "rich_text_input" ["action_id", `String "note"; "initial_value", label "note"]));
+  let workflow url =
+    element "workflow_button" ["text", label "Open"; "action_id", `String "launch-flow";
+      "workflow", `Assoc ["trigger", `Assoc ["url", `String url]]] in
+  same "workflow uses a link trigger" true
+    (accessory (workflow "https://slack.com/shortcuts/Ft123/example"));
+  same "an invalid trigger" false (action (workflow "local"));
+  same "a workflow button is not an input" false
+    (input (workflow "https://slack.com/shortcuts/Ft123/example"));
   same "an input label cannot be mrkdwn" false
     [element "input" ["label", element "mrkdwn" ["text", `String "Date"];
                       "element", element "datepicker" []]];

@@ -1,7 +1,5 @@
 open Board_types
 
-module Content = Fs_compat.Private_jsonl_content
-
 type read =
   | Complete of { observation : comments_source_observation; comments : comment list;
                   rows : comment Board_row_index.t;
@@ -92,7 +90,7 @@ let refuse_present store ~seen failure diagnostics =
   let last_observed = match history store.comments_source with
     | No_comments_observation | Comments_present_without_snapshot -> Comments_present_without_snapshot
     | Comments_observed observation as previous ->
-      if Fs_compat.Private_jsonl_cursor.is_missing observation.snapshot.cursor
+      if Fs_compat.Private_jsonl_version.is_absent observation.version
       then Comments_present_without_snapshot else previous in
   match store.comments_source with
   | Comments_unsettled _ | Comments_publishing _ -> ()
@@ -138,7 +136,7 @@ let revalidate store (observation : comments_source_observation) =
 let missing_allowed store = match history store.comments_source with
   | No_comments_observation -> true
   | Comments_present_without_snapshot -> false
-  | Comments_observed observation -> Fs_compat.Private_jsonl_cursor.is_missing observation.snapshot.cursor
+  | Comments_observed observation -> Fs_compat.Private_jsonl_version.is_absent observation.version
 
 let receipt_diagnostics error = match error with
   | None -> [] | Some error -> [Comments_file_diagnostic error]
@@ -254,8 +252,7 @@ let read store = match store.comments_source with
                       | exception Yojson.Json_error detail ->
                         errors := Invalid_comments_json { line = line_number; detail } :: !errors);
                 let observation : comments_source_observation =
-                  { source_path = path; snapshot = Fs_compat.snapshot_of_read receipt.value;
-                    workspace_observation } in
+                  { source_path = path; version = receipt.value.version; workspace_observation } in
                 match List.rev !errors with
                 | [] ->
                   Complete { observation; comments = List.rev !comments; rows = !rows;
@@ -333,7 +330,7 @@ let observe_guard_refusal store observation failure =
 let not_written failure diagnostics = Not_written { failure; diagnostics }
 
 type file_result =
-  (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
+  (Fs_compat.Private_jsonl_version.t Fs_compat.private_jsonl_success_receipt,
    Fs_compat.private_jsonl_transaction_error) result
 type write_io =
   | Direct_io of file_result
@@ -341,9 +338,9 @@ type write_io =
   | Parent_policy_io of posts_source_observation * sub_boards_source_observation *
       file_result Fs_compat.private_jsonl_guard_result Fs_compat.private_jsonl_guard_result
 
-(* [content] and [rows] are what the file holds when the write succeeds. *)
-let write store ~(before : comments_source_observation) ~kind ~content ~rows perform =
-  let pending = { expected = before; kind; intended_content = content } in
+(* [rows] are what the file holds when the write succeeds. *)
+let write store ~(before : comments_source_observation) ~kind ~rows perform =
+  let pending : comments_unsettled_write = { expected = before; kind } in
   let unknown failure diagnostics =
     store.comments_source <- Comments_unsettled { pending; failure; diagnostics };
     Unknown { failure; diagnostics } in
@@ -351,7 +348,7 @@ let write store ~(before : comments_source_observation) ~kind ~content ~rows per
     match result with
     | Ok receipt ->
       let diagnostics = receipt_diagnostics receipt.settlement_error @ guard_diagnostics in
-      let observation : comments_source_observation = { before with snapshot = receipt.value } in
+      let observation : comments_source_observation = { before with version = receipt.value } in
       let publication = { observation; rows; diagnostics } in
       store.comments_source <- (match kind with
         | Comments_append -> Comments_publishing publication
@@ -411,8 +408,8 @@ let not_encoded exception_ backtrace =
     [Comments_raised_diagnostic { stage = Encode_comments; exception_; backtrace }]
 
 let append_line io (before : comments_source_observation) line =
-  Fs_compat.private_jsonl_snapshot_success_receipt
-    (Board_source_io.append io before.source_path ~expected:before.snapshot line)
+  Fs_compat.private_jsonl_version_success_receipt
+    (Board_source_io.append_at_version io before.source_path ~expected:before.version line)
 
 let append store ~(admission : Board_comment_admission.t) (comment : comment) = match expected store with
   | Error failure -> not_written failure []
@@ -437,18 +434,21 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
         let comments_io = store.comments_source_io in
         let parent_io = store.posts_source_io.posts in
         let policy_io = store.sub_boards_source_io in
-        let content, rows = Board_row_index.append before.snapshot.content
+        let rows = Board_row_index.append
+            ~offset:(Fs_compat.Private_jsonl_version.size before.version)
             ~id:(Comment_id.to_string comment.id) ~line comment rows in
-        write store ~before ~kind:Comments_append ~content ~rows (fun () ->
+        let parent = Fs_compat.Same_version admission.parent.version in
+        write store ~before ~kind:Comments_append ~rows (fun () ->
           (* Nested callbacks execute in the filesystem worker. Capture every
              IO/source value above; publish source/model state only on return. *)
           let append () = append_line comments_io before line in
           match admission.policy with
           | None -> Parent_io (admission.parent, Board_source_io.guard parent_io admission.parent.source_path
-              ~expected:admission.parent.snapshot ~f:append)
+              ~expected:parent ~f:append)
           | Some policy -> Parent_policy_io (admission.parent, policy, Board_source_io.guard parent_io admission.parent.source_path
-              ~expected:admission.parent.snapshot ~f:(fun () ->
-                Board_source_io.guard policy_io policy.policy_path ~expected:policy.policy_snapshot ~f:append)))
+              ~expected:parent ~f:(fun () ->
+                Board_source_io.guard policy_io policy.policy_path
+                  ~expected:(Same_content policy.policy_snapshot) ~f:append)))
 
 let publish_append store receipt = match store.comments_source with
   | Comments_publishing current when current == receipt ->
@@ -457,23 +457,23 @@ let publish_append store receipt = match store.comments_source with
   | Comments_publishing _ | Comments_unobserved | Comments_readable _
   | Comments_refused _ | Comments_unsettled _ -> not_written Comments_snapshot_stale []
 
-(* As for posts, the host that writes the file encodes and copies the rows. *)
+(* As for posts, the host that writes the file encodes the rows. *)
 let rewrite store comments = match expected store with
   | Error failure -> not_written failure []
   | Ok (before, rows) ->
     match Fs_compat.Systhread_host.run ~label:"board-rewrite-rows" (fun () ->
-      Board_row_index.rewrite before.snapshot.content
+      Board_row_index.plan_rewrite
         ~id:(fun (comment : comment) -> Comment_id.to_string comment.id)
         ~encode:row_line comments rows) with
     | exception exception_ -> not_encoded exception_ (Printexc.get_raw_backtrace ())
-    | bytes, rows ->
+    | plan, rows ->
       match revalidate store before with
       | Error rejection -> workspace_failure store rejection
       | Ok () ->
-        let content = Content.of_read bytes in
-        match write store ~before ~kind:Comments_rewrite ~content ~rows (fun () ->
-          Direct_io (Board_posts_rows.rewrite_snapshot_receipt ~content
-            (Board_source_io.rewrite store.comments_source_io before.source_path ~expected:before.snapshot bytes))) with
+        match write store ~before ~kind:Comments_rewrite ~rows (fun () ->
+          Direct_io (Fs_compat.private_jsonl_version_success_receipt
+            (Board_source_io.rewrite_at_version store.comments_source_io before.source_path
+               ~expected:before.version (fun file -> Board_row_index.rewritten plan ~file)))) with
         | Written { diagnostics; _ } -> Written { value = (); diagnostics }
         | Not_written { failure; diagnostics } -> Not_written { failure; diagnostics }
         | Unknown { failure; diagnostics } -> Unknown { failure; diagnostics }

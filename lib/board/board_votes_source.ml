@@ -297,7 +297,7 @@ let check_admission store ~admission =
       let io = store.votes_source_io in
       let posts_io = store.posts_source_io.posts and comments_io = store.comments_source_io in
       try match Board_target_admission.guard admission ~posts_io ~comments_io ~f:(fun () ->
-          Board_source_io.guard io before.vote_path ~expected:before.vote_snapshot
+          Board_source_io.guard io before.vote_path ~expected:(Same_content before.vote_snapshot)
             ~f:(fun () -> ())) with
       | Board_target_admission.Refused refusal ->
         let diagnostics = guard_diagnostics (refusal.failure :: refusal.cleanup_failures) in

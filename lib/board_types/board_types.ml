@@ -1020,7 +1020,7 @@ end
 
 type posts_source_observation = {
   source_path : string;
-  snapshot : Fs_compat.private_jsonl_snapshot;
+  version : Fs_compat.Private_jsonl_version.t;
   workspace_observation : Board_workspace_binding.observation;
 }
 
@@ -1070,7 +1070,6 @@ type posts_unsettled_write_kind =
 type posts_unsettled_write = {
   expected : posts_source_observation;
   kind : posts_unsettled_write_kind;
-  intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type posts_source_state =
@@ -1133,7 +1132,7 @@ type posts_source_io = {
 
 type comments_source_observation = {
   source_path : string;
-  snapshot : Fs_compat.private_jsonl_snapshot;
+  version : Fs_compat.Private_jsonl_version.t;
   workspace_observation : Board_workspace_binding.observation;
 }
 
@@ -1184,7 +1183,6 @@ type comments_write_kind = Comments_append | Comments_rewrite
 type comments_unsettled_write = {
   expected : comments_source_observation;
   kind : comments_write_kind;
-  intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type comments_publication = {

@@ -29,26 +29,26 @@ val fold : (string -> 'row -> 'acc -> 'acc) -> 'row t -> 'acc -> 'acc
 val for_all : (string -> 'row -> bool) -> 'row t -> bool
 val cardinal : 'row t -> int
 
-val append :
-  Fs_compat.Private_jsonl_content.t ->
-  id:string ->
-  line:string ->
-  'row ->
-  'row t ->
-  Fs_compat.Private_jsonl_content.t * 'row t
-(** [append content ~id ~line row index] is the file and its index once [line],
-    which encodes [row] and ends in a newline, is added to the end of
-    [content], the file [index] describes. *)
+val append : offset:int -> id:string -> line:string -> 'row -> 'row t -> 'row t
+(** [append ~offset ~id ~line row index] is the index once [line], which encodes
+    [row] and ends in a newline, is added to the end of the file [index]
+    describes. [offset] is that file's size before the line. *)
 
-val rewrite :
-  Fs_compat.Private_jsonl_content.t ->
+type rewrite
+(** A file to write in place of the one an index describes: which lines to copy
+    from that file, and the text of the others. *)
+
+val plan_rewrite :
   id:('row -> string) ->
   encode:('row -> string) ->
   'row list ->
   'row t ->
-  string * 'row t
-(** [rewrite content ~id ~encode rows index] is the file that holds [rows] and
+  rewrite * 'row t
+(** [plan_rewrite ~id ~encode rows index] is the file that holds [rows] and
     nothing else, with its index. A row that is the very value [index] holds
-    keeps its bytes from [content], the file [index] describes; [encode] gives
-    the line of any other, newline included. Pure when [encode] is, so a pool
-    domain can run it. *)
+    keeps its line; [encode] gives the line of any other, newline included.
+    Pure when [encode] is, so a pool domain can run it. *)
+
+val rewritten : rewrite -> file:string -> string
+(** The bytes of the new file. [file] is the whole file the planned index
+    describes. *)

@@ -135,7 +135,7 @@ let revalidate_observation store (observation : posts_source_observation) =
    actual file, its absence is refused (#47224). *)
 let missing_allowed store = match history store.posts_source with
   | No_observation -> true
-  | Posts_observed observation -> Fs_compat.Private_jsonl_cursor.is_missing observation.snapshot.cursor
+  | Posts_observed observation -> Fs_compat.Private_jsonl_version.is_absent observation.version
 
 let read_diagnostics = function
   | Posts_complete { diagnostics; _ } | Posts_partial { diagnostics; _ }
@@ -238,8 +238,7 @@ let read_source store =
                          errors := error :: !errors);
                 let posts = List.rev !posts and errors = List.rev !errors in
                 let observation : posts_source_observation =
-                  { source_path = path; snapshot = Fs_compat.snapshot_of_read receipt.value;
-                    workspace_observation } in
+                  { source_path = path; version = receipt.value.version; workspace_observation } in
                 match errors with
                 | [] ->
                   Posts_complete { observation; posts; rows = !rows; diagnostics = !diagnostics; entries }
@@ -277,7 +276,7 @@ let rec definitely_not_written = function
   | Transaction_settlement_failed { primary = Transaction_failed error; _ } -> definitely_not_written error
   | Transaction_settlement_failed { primary = Transaction_succeeded (Cursor_precondition_succeeded _); _ } -> true
   | Transaction_settlement_failed { primary = Transaction_succeeded
-      (Read_succeeded _ | Snapshot_succeeded _ | Cursor_succeeded _); _ }
+      (Read_succeeded _ | Snapshot_succeeded _ | Version_succeeded _ | Cursor_succeeded _); _ }
   | Rewrite_published_durability_unknown _ -> false
   | Private_jsonl_operation_failed { operation; _ } ->
     (match operation with
@@ -293,24 +292,19 @@ let rec definitely_not_written = function
      | Sync_transaction_data | Remove_transaction_data | Sync_removal_parent -> false)
 
 type file_result =
-  (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
+  (Fs_compat.Private_jsonl_version.t Fs_compat.private_jsonl_success_receipt,
    Fs_compat.private_jsonl_transaction_error) result
 
-(* What a write leaves in the file when it succeeds. *)
-type intended = {
-  content : Fs_compat.Private_jsonl_content.t;
-  rows : post Board_row_index.t;
-}
-
-let classify_write store ~pre_write ~kind ~workspace_observation ~intended ~diagnostics
+(* [rows] are what the file holds when the write succeeds. *)
+let classify_write store ~pre_write ~kind ~workspace_observation ~rows ~diagnostics
     (result : file_result) =
   match result with
   | Ok receipt ->
     let diagnostics = (match receipt.settlement_error with None -> []
       | Some error -> [File_diagnostic { file = Posts_file; error }]) @ diagnostics in
     let observation : posts_source_observation = { source_path = Board_paths.persist_path store;
-      snapshot = receipt.value; workspace_observation } in
-    store.posts_source <- Posts_readable { observation; rows = intended.rows; diagnostics };
+      version = receipt.value; workspace_observation } in
+    store.posts_source <- Posts_readable { observation; rows; diagnostics };
     Posts_written { diagnostics }
   | Error error ->
     let diagnostics = File_diagnostic { file = Posts_file; error } :: diagnostics in
@@ -320,23 +314,21 @@ let classify_write store ~pre_write ~kind ~workspace_observation ~intended ~diag
       else retain_trace store diagnostics;
       Posts_not_written { failure; diagnostics })
     else
-      let pending : posts_unsettled_write =
-        { expected = pre_write; kind; intended_content = intended.content } in
+      let pending : posts_unsettled_write = { expected = pre_write; kind } in
       (unsettled store ~pending failure diagnostics; Posts_write_unknown { failure; diagnostics })
 
-let write_raised store ~pre_write ~kind ~intended ~diagnostics exception_ backtrace =
+let write_raised store ~pre_write ~kind ~diagnostics exception_ backtrace =
   let diagnostics = diagnostics @ [Raised_diagnostic { stage = Write_posts; exception_; backtrace }] in
   let failure = Posts_raised { exception_; backtrace } in
-  let pending : posts_unsettled_write =
-    { expected = pre_write; kind; intended_content = intended.content } in
+  let pending : posts_unsettled_write = { expected = pre_write; kind } in
   unsettled store ~pending failure diagnostics; Posts_write_unknown { failure; diagnostics }
 
-let write store ~pre_write ~kind ~workspace_observation ~intended ~diagnostics perform =
+let write store ~pre_write ~kind ~workspace_observation ~rows ~diagnostics perform =
   try
-    classify_write store ~pre_write ~kind ~workspace_observation ~intended ~diagnostics
+    classify_write store ~pre_write ~kind ~workspace_observation ~rows ~diagnostics
       (perform ())
   with exception_ ->
-    write_raised store ~pre_write ~kind ~intended ~diagnostics
+    write_raised store ~pre_write ~kind ~diagnostics
       exception_ (Printexc.get_raw_backtrace ())
 
 (* #55449, #55465: what a refusal's cause says of the next read
@@ -412,20 +404,21 @@ let prepare_append store post = match expected store with
     | Ok () ->
       match row_line post with
       | line ->
-        let content, rows = Board_row_index.append observation.snapshot.content
+        let rows = Board_row_index.append
+            ~offset:(Fs_compat.Private_jsonl_version.size observation.version)
             ~id:(Post_id.to_string post.id) ~line post rows in
-        Ok (observation, line, { content; rows })
+        Ok (observation, line, rows)
       | exception exception_ ->
         Error (not_encoded store exception_ (Printexc.get_raw_backtrace ()))
 
 let append store post = match prepare_append store post with
   | Error outcome -> outcome
-  | Ok (observation, line, intended) ->
+  | Ok (observation, line, rows) ->
     write store ~pre_write:observation ~kind:Append_write
-      ~workspace_observation:observation.workspace_observation ~intended ~diagnostics:[]
-      (fun () -> Fs_compat.private_jsonl_snapshot_success_receipt
-        (Board_source_io.append store.posts_source_io.posts
-           observation.source_path ~expected:observation.snapshot line))
+      ~workspace_observation:observation.workspace_observation ~rows ~diagnostics:[]
+      (fun () -> Fs_compat.private_jsonl_version_success_receipt
+        (Board_source_io.append_at_version store.posts_source_io.posts
+           observation.source_path ~expected:observation.version line))
 
 type creation_append =
   | Creation_append_outcome of posts_write_outcome
@@ -440,7 +433,7 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
     ordinary (not_written Posts_source_binding_mismatch [])
   else match prepare_append store post with
   | Error outcome -> ordinary outcome
-  | Ok (observation, line, intended) ->
+  | Ok (observation, line, rows) ->
     let workspace = Board_source_workspace.protected (fun () ->
       Board_workspace_binding.revalidate store.workspace_binding policy.policy_workspace) in
     match workspace with
@@ -457,13 +450,13 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
         not_written cause trace in
       try
         let result = match posts_io, policy_io with
-          | None, None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_dependency_result
-              observation.source_path ~expected:observation.snapshot
+          | None, None -> Fs_compat.append_private_jsonl_durable_locked_at_version_with_dependency_result
+              observation.source_path ~expected:observation.version
               ~dependency_path:policy.policy_path ~dependency:policy.policy_snapshot line
           | Some _, None | None, Some _ | Some _, Some _ ->
-            Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_dependency_with_io_for_testing
+            Fs_compat.append_private_jsonl_durable_locked_at_version_with_dependency_with_io_for_testing
               ?io:posts_io ?dependency_io:policy_io
-              observation.source_path ~expected:observation.snapshot
+              observation.source_path ~expected:observation.version
               ~dependency_path:policy.policy_path ~dependency:policy.policy_snapshot line in
         match result with
         | Fs_compat.Guard_refused failure -> ordinary (guard_refused ~target:true failure [])
@@ -482,14 +475,14 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
               value; cleanup_failures = policy_cleanup });
             cleanup_failures = posts_cleanup } ->
           ordinary (classify_write store ~pre_write:observation ~kind:Append_write
-            ~workspace_observation:observation.workspace_observation ~intended
+            ~workspace_observation:observation.workspace_observation ~rows
             ~diagnostics:(diagnostics (policy_cleanup @ posts_cleanup))
-            (Fs_compat.private_jsonl_snapshot_success_receipt value))
+            (Fs_compat.private_jsonl_version_success_receipt value))
       with exception_ ->
-        ordinary (write_raised store ~pre_write:observation ~kind:Append_write ~intended
+        ordinary (write_raised store ~pre_write:observation ~kind:Append_write
           ~diagnostics:[] exception_ (Printexc.get_raw_backtrace ()))
 
-(* Encoding and copying every row is work for the host that writes the file,
+(* Encoding the rows is work for the host that writes the file,
    not for the domain that answers requests. The rows are immutable, and
    persistence keeps the file and the source state from moving meanwhile.
 
@@ -499,18 +492,18 @@ let rewrite store posts = match expected store with
   | Error failure -> not_written failure []
   | Ok (observation, rows) ->
     match Fs_compat.Systhread_host.run ~label:"board-rewrite-rows" (fun () ->
-      Board_row_index.rewrite observation.snapshot.content
+      Board_row_index.plan_rewrite
         ~id:(fun (post : post) -> Post_id.to_string post.id) ~encode:row_line posts rows) with
     | exception exception_ -> not_encoded store exception_ (Printexc.get_raw_backtrace ())
-    | bytes, rows ->
+    | plan, rows ->
       match revalidate_observation store observation with
       | Error rejection -> workspace_not_written store rejection
       | Ok () ->
-        let content = Fs_compat.Private_jsonl_content.of_read bytes in
         write store ~pre_write:observation ~kind:Rewrite_write
           ~workspace_observation:observation.workspace_observation
-          ~intended:{ content; rows } ~diagnostics:[]
+          ~rows ~diagnostics:[]
           (fun () ->
-            Board_posts_rows.rewrite_snapshot_receipt ~content
-              (Board_source_io.rewrite store.posts_source_io.posts
-                 observation.source_path ~expected:observation.snapshot bytes))
+            Fs_compat.private_jsonl_version_success_receipt
+              (Board_source_io.rewrite_at_version store.posts_source_io.posts
+                 observation.source_path ~expected:observation.version
+                 (fun file -> Board_row_index.rewritten plan ~file)))

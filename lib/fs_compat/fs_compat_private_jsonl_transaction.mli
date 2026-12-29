@@ -22,9 +22,22 @@ module Private_jsonl_cursor :
     val matches_regular_stats : t -> Unix.stats -> bool
   end
 
+module Private_jsonl_version :
+  sig
+    type t =
+        Absent
+      | File of { device : int; inode : int; size : int; modified_at : float; }
+    val cursor : t -> Private_jsonl_cursor.t
+    val equal : t -> t -> bool
+    val is_absent : t -> bool
+    val size : t -> int
+    val with_size : size:int -> t -> t
+  end
+
 type private_jsonl_read =
   { bytes : string
   ; cursor : Private_jsonl_cursor.t
+  ; version : Private_jsonl_version.t
   }
 
 type private_jsonl_snapshot =
@@ -33,6 +46,12 @@ type private_jsonl_snapshot =
   }
 
 val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
+
+type private_jsonl_expected =
+  | Same_content of private_jsonl_snapshot
+  | Same_version of Private_jsonl_version.t
+
+val private_jsonl_expected_cursor : private_jsonl_expected -> Private_jsonl_cursor.t
 
 type private_jsonl_transaction_operation =
   | Create_parent_directory
@@ -87,8 +106,14 @@ type ('value, 'error) private_file_transaction_outcome =
 type private_jsonl_transaction_success =
   | Read_succeeded of private_jsonl_read
   | Snapshot_succeeded of private_jsonl_snapshot
+  | Version_succeeded of Private_jsonl_version.t
   | Cursor_succeeded of Private_jsonl_cursor.t
   | Cursor_precondition_succeeded of Private_jsonl_cursor.t
+
+val private_jsonl_expected_success :
+  private_jsonl_expected -> private_jsonl_transaction_success
+(** What a transaction that found the file as expected reports when settling
+    its descriptors then fails. *)
 
 type private_jsonl_transaction_primary =
     Transaction_succeeded of private_jsonl_transaction_success
@@ -136,6 +161,12 @@ val private_jsonl_read_success_receipt :
 val private_jsonl_snapshot_success_receipt :
   (private_jsonl_snapshot, private_jsonl_transaction_error) result ->
   ( private_jsonl_snapshot private_jsonl_success_receipt
+  , private_jsonl_transaction_error )
+  result
+
+val private_jsonl_version_success_receipt :
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result ->
+  ( Private_jsonl_version.t private_jsonl_success_receipt
   , private_jsonl_transaction_error )
   result
 
@@ -265,6 +296,10 @@ val private_jsonl_requested_lock_path : string -> string
 val private_jsonl_cursor_of_stats :
   Unix.stats ->
   (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+
+val private_jsonl_version_of_stats :
+  Unix.stats ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
 
 type private_jsonl_stale_lock_cleanup =
   | Private_jsonl_stale_lock_removed

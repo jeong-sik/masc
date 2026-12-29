@@ -1521,13 +1521,35 @@ module Private_jsonl_cursor : sig
       [st_nlink = 1]). Always [false] for a missing cursor. *)
 end
 
+module Private_jsonl_version : sig
+  (** Which file stood at a path and when it was last written: device, inode,
+      size and modification time. It answers "is this still the file I read"
+      without the file's bytes. An edit in place that keeps the length moves
+      the time, a replacement has another inode, and a file renamed away and
+      back is the same version. An edit in place that keeps the length is not
+      seen when it puts the old time back or falls within the same tick of the
+      file system's clock as the write before it. *)
+  type t
+
+  val cursor : t -> Private_jsonl_cursor.t
+  val equal : t -> t -> bool
+
+  val is_absent : t -> bool
+  (** No file stood at the path. *)
+
+  val size : t -> int
+  (** In bytes; 0 for an absent file. *)
+end
+
 type private_jsonl_read =
   { bytes : string
   ; cursor : Private_jsonl_cursor.t
+  ; version : Private_jsonl_version.t
   }
-(** What a read returned: the bytes and the cursor at their end. Readers that
-    only parse the store use [bytes]. A write fence is a
-    [private_jsonl_snapshot]. *)
+(** What a read returned: the bytes, the cursor at their end, and the version
+    of the whole file, taken before its bytes were read. Readers that only
+    parse the store use [bytes]. A write fence is a [private_jsonl_snapshot]
+    or a [Private_jsonl_version.t]. *)
 
 type private_jsonl_snapshot =
   { content : Private_jsonl_content.t
@@ -1539,6 +1561,13 @@ type private_jsonl_snapshot =
 
 val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
 (** A one-piece snapshot of a read, without copying its bytes. *)
+
+type private_jsonl_expected =
+  | Same_content of private_jsonl_snapshot
+      (** The cursor and every byte. The whole file is read to compare. *)
+  | Same_version of Private_jsonl_version.t
+      (** The version alone. No byte of the file is read. *)
+(** What a guard asks of the file before its callback runs. *)
 
 type private_jsonl_transaction_operation =
   | Create_parent_directory
@@ -1818,6 +1847,7 @@ val read_private_jsonl_tail_locked_result :
 type private_jsonl_transaction_success =
   | Read_succeeded of private_jsonl_read
   | Snapshot_succeeded of private_jsonl_snapshot
+  | Version_succeeded of Private_jsonl_version.t
   | Cursor_succeeded of Private_jsonl_cursor.t
   | Cursor_precondition_succeeded of Private_jsonl_cursor.t
 
@@ -1914,6 +1944,12 @@ val private_jsonl_read_success_receipt :
 val private_jsonl_snapshot_success_receipt :
   (private_jsonl_snapshot, private_jsonl_transaction_error) result ->
   ( private_jsonl_snapshot private_jsonl_success_receipt
+  , private_jsonl_transaction_error )
+  result
+
+val private_jsonl_version_success_receipt :
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result ->
+  ( Private_jsonl_version.t private_jsonl_success_receipt
   , private_jsonl_transaction_error )
   result
 
@@ -2079,10 +2115,10 @@ type private_jsonl_transaction_io_for_testing =
   ; close_fd : Unix.file_descr -> unit
   }
 
-val with_private_jsonl_snapshot_guard_result :
-  string -> expected:private_jsonl_snapshot ->
+val with_private_jsonl_guard_result :
+  string -> expected:private_jsonl_expected ->
   f:(unit -> 'a) -> 'a private_jsonl_guard_result
-(** Exact snapshot validation and the existing stable lock span [f]. Refused
+(** The check against [expected] and the existing stable lock span [f]. Refused
     means the callback never ran. Executed retains its result before guard
     cleanup, including reserved cleanup causes. The callback runs in the
     blocking worker and performs filesystem effects only: no Eio effects,
@@ -2090,30 +2126,31 @@ val with_private_jsonl_snapshot_guard_result :
     nested guards and target locks. Directory/file binding still belongs to
     the existing cooperative private JSONL protocol. *)
 
-val with_private_jsonl_snapshot_guard_with_io_for_testing :
+val with_private_jsonl_guard_with_io_for_testing :
   io:private_jsonl_transaction_io_for_testing ->
-  string -> expected:private_jsonl_snapshot ->
+  string -> expected:private_jsonl_expected ->
   f:(unit -> 'a) -> 'a private_jsonl_guard_result
 
-val append_private_jsonl_durable_locked_at_snapshot_with_dependency_result :
-  string -> expected:private_jsonl_snapshot ->
+val append_private_jsonl_durable_locked_at_version_with_dependency_result :
+  string -> expected:Private_jsonl_version.t ->
   dependency_path:string -> dependency:private_jsonl_snapshot -> string ->
-  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
     private_jsonl_dependency_guard_result private_jsonl_guard_result
 (** Target stable lock, then a distinct read-dependency lock, retained through
-    the existing exact-snapshot append. Never re-enters the target: a dependency
+    the existing at-version append; the dependency is compared byte for byte.
+    Never re-enters the target: a dependency
     that is the target file under any spelling is [Dependency_is_target], and a
     dependency lock entry that cannot be inspected is an inner refusal. Outer/inner
     refusal means no append; nested executed values preserve the append result
     and both guard cleanup lists. Filesystem worker only, with no model effects.
     This does not make arbitrary multi-file writes atomic. *)
 
-val append_private_jsonl_durable_locked_at_snapshot_with_dependency_with_io_for_testing :
+val append_private_jsonl_durable_locked_at_version_with_dependency_with_io_for_testing :
   ?io:private_jsonl_transaction_io_for_testing ->
   ?dependency_io:private_jsonl_transaction_io_for_testing ->
-  string -> expected:private_jsonl_snapshot ->
+  string -> expected:Private_jsonl_version.t ->
   dependency_path:string -> dependency:private_jsonl_snapshot -> string ->
-  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
     private_jsonl_dependency_guard_result private_jsonl_guard_result
 
 
@@ -2245,6 +2282,40 @@ val append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing :
   io:private_jsonl_transaction_io_for_testing ->
   string -> expected:private_jsonl_snapshot -> string ->
   (private_jsonl_snapshot, private_jsonl_transaction_error) result
+
+(** Append only if the file is still [expected], under the same stable sibling
+    lock. No earlier byte is read, so the cost does not grow with the file. The
+    result is the version the append left: rows that another program adds
+    meanwhile are not in it, and the next write at that version is refused.
+    Settlement, fsync and rollback evidence are those of the at-snapshot append,
+    with [Version_succeeded]. An append that was rolled back moves the file's
+    modification time, so the file has to be read again before the next one. *)
+val append_private_jsonl_durable_locked_at_version_result :
+  string -> expected:Private_jsonl_version.t -> string ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
+
+(** [sync_append] runs in place of the append's fsync, and of its rollback's. *)
+val append_private_jsonl_durable_locked_at_version_with_io_for_testing :
+  ?sync_append:(Unix.file_descr -> unit) ->
+  io:private_jsonl_transaction_io_for_testing ->
+  string -> expected:Private_jsonl_version.t -> string ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
+
+(** [rewrite_private_jsonl_durable_locked_at_version_result path ~expected make]
+    atomically replaces the store by [make bytes] only if the file is still
+    [expected]. [bytes] is the whole file, read under the lock that replaces
+    it, and [""] for an absent one. [make] runs in the filesystem worker: no
+    Eio effects. *)
+val rewrite_private_jsonl_durable_locked_at_version_result :
+  string -> expected:Private_jsonl_version.t -> (string -> string) ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
+
+(** [before_sync_rewrite_parent] is the seam of the at-snapshot rewrite. *)
+val rewrite_private_jsonl_durable_locked_at_version_with_io_for_testing :
+  ?before_sync_rewrite_parent:(string -> unit) ->
+  io:private_jsonl_transaction_io_for_testing ->
+  string -> expected:Private_jsonl_version.t -> (string -> string) ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
 
 (** Atomically replace a complete private JSONL store iff [expected] still
     names the exact current store. The staged payload and parent directory are

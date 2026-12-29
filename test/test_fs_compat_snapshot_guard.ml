@@ -8,11 +8,14 @@ let with_root run () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> run root)
 
 let read path = In_channel.with_open_bin path In_channel.input_all
-let snapshot path = match Fs.private_jsonl_read_success_receipt
+let read_store path = match Fs.private_jsonl_read_success_receipt
     (Fs.read_private_jsonl_durable_locked_result path ~after:None) with
-  | Ok { value; settlement_error = None } -> Fs.snapshot_of_read value
+  | Ok { value; settlement_error = None } -> value
   | Ok { settlement_error = Some error; _ } | Error error ->
     fail (Fs.private_jsonl_transaction_error_to_string error)
+
+let snapshot path = Fs.snapshot_of_read (read_store path)
+let version path = (read_store path).version
 
 (* The bytes a snapshot holds, copied out for comparison with the file. *)
 let content_string (snapshot : Fs.private_jsonl_snapshot) =
@@ -26,6 +29,11 @@ let pieces (snapshot : Fs.private_jsonl_snapshot) =
     ~f:(fun acc ~offset:_ piece -> piece :: acc))
 
 let require_snapshot_write result = match Fs.private_jsonl_snapshot_success_receipt result with
+  | Ok { value; settlement_error = None } -> value
+  | Ok { settlement_error = Some error; _ } | Error error ->
+    fail (Fs.private_jsonl_transaction_error_to_string error)
+
+let require_version_write result = match Fs.private_jsonl_version_success_receipt result with
   | Ok { value; settlement_error = None } -> value
   | Ok { settlement_error = Some error; _ } | Error error ->
     fail (Fs.private_jsonl_transaction_error_to_string error)
@@ -107,7 +115,7 @@ let test_refused_cursor root =
   ignore (require_write (Fs.append_private_jsonl_durable_stable_result parent "{\"foreign\":true}\n"));
   let before = read parent in
   require_guard_refusal parent require_cursor_mismatch
-    (Fs.with_private_jsonl_snapshot_guard_result parent ~expected ~f:(record child));
+    (Fs.with_private_jsonl_guard_result parent ~expected:(Fs.Same_content expected) ~f:(record child));
   check bool "refused scope creates no child data" false (Sys.file_exists child);
   check string "foreign parent bytes survive" before (read parent)
 
@@ -120,7 +128,7 @@ let test_refused_bytes root =
   check bool "real edit retains exact cursor" true
     (Fs.Private_jsonl_cursor.equal expected.cursor (snapshot parent).cursor);
   require_guard_refusal parent require_content_mismatch
-    (Fs.with_private_jsonl_snapshot_guard_result parent ~expected ~f:(record child));
+    (Fs.with_private_jsonl_guard_result parent ~expected:(Fs.Same_content expected) ~f:(record child));
   check bool "content refusal creates no child data" false (Sys.file_exists child);
   check string "changed bytes survive exact validation" changed (read parent)
 
@@ -161,7 +169,7 @@ let test_separate_process_excluded root =
   let f () =
     let written = record child () in
     written, competing_status parent in
-  (match Fs.with_private_jsonl_snapshot_guard_result parent ~expected ~f with
+  (match Fs.with_private_jsonl_guard_result parent ~expected:(Fs.Same_content expected) ~f with
    | Fs.Guard_executed { value = (written, status); cleanup_failures } ->
      ignore (require_write written);
      check bool "parent guard settled normally" true (cleanup_failures = []);
@@ -220,7 +228,7 @@ let test_known_child_cleanup root =
   let parent, expected, child = seed root in
   let captured = ref None in
   let io = cleanup_io parent captured in
-  (match Fs.with_private_jsonl_snapshot_guard_with_io_for_testing ~io parent ~expected ~f:(record child) with
+  (match Fs.with_private_jsonl_guard_with_io_for_testing ~io parent ~expected:(Fs.Same_content expected) ~f:(record child) with
    | Fs.Guard_executed { value; cleanup_failures } ->
      ignore (require_write value);
      check_cleanup parent captured cleanup_failures
@@ -238,7 +246,7 @@ let test_unknown_child_cleanup root =
   let f () = Fs.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
       ~io:child_io ~before_sync_rewrite_parent:child_io.before_sync_parent child
       ~expected:child_before "{\"delete\":true}\n" in
-  (match Fs.with_private_jsonl_snapshot_guard_with_io_for_testing ~io parent ~expected ~f with
+  (match Fs.with_private_jsonl_guard_with_io_for_testing ~io parent ~expected:(Fs.Same_content expected) ~f with
    | Fs.Guard_executed { value; cleanup_failures } ->
      require_published_unknown value;
      check_cleanup parent captured cleanup_failures
@@ -254,7 +262,7 @@ let dependency_deadline_seconds = 30
 let append_with_dependency target ~expected ~dependency_path ~dependency suffix =
   ignore (Unix.alarm dependency_deadline_seconds);
   Fun.protect ~finally:(fun () -> ignore (Unix.alarm 0)) (fun () ->
-    Fs.append_private_jsonl_durable_locked_at_snapshot_with_dependency_result
+    Fs.append_private_jsonl_durable_locked_at_version_with_dependency_result
       target ~expected ~dependency_path ~dependency suffix)
 
 let policy_row = "{\"policy\":\"open\"}\n"
@@ -266,10 +274,10 @@ let seed_policy root =
   policy
 
 let require_distinct_append target policy =
-  match append_with_dependency target ~expected:(snapshot target)
+  match append_with_dependency target ~expected:(version target)
           ~dependency_path:policy ~dependency:(snapshot policy) post_row with
   | Fs.Guard_executed { value = Fs.Dependency_guarded (Fs.Guard_executed {
-      value; cleanup_failures = [] }); cleanup_failures = [] } -> ignore (require_snapshot_write value)
+      value; cleanup_failures = [] }); cleanup_failures = [] } -> ignore (require_version_write value)
   | Fs.Guard_executed { value = Fs.Dependency_guarded (Fs.Guard_executed _); _ } ->
     fail "distinct dependency append left guard cleanup failures"
   | Fs.Guard_executed { value = Fs.Dependency_guarded (Fs.Guard_refused failure); _ }
@@ -283,7 +291,8 @@ let require_distinct_append target policy =
 let require_same_file_refusal root target ~dependency_path =
   let policy = seed_policy root in
   let expected = snapshot target in
-  (match append_with_dependency target ~expected ~dependency_path ~dependency:expected post_row with
+  (match append_with_dependency target ~expected:(version target)
+           ~dependency_path ~dependency:expected post_row with
    | Fs.Guard_executed { value = Fs.Dependency_is_target { target_path; dependency_path = reported };
        cleanup_failures = [] } ->
      check string "refusal names the canonical target" target target_path;
@@ -326,7 +335,8 @@ let test_dependency_distinct_file_appends root =
 let test_dependency_lock_entry_not_inspectable root =
   let target, expected, _ = seed root in
   let dependency_path = Filename.concat target "sub_boards.jsonl" in
-  (match append_with_dependency target ~expected ~dependency_path ~dependency:expected post_row with
+  (match append_with_dependency target ~expected:(version target)
+           ~dependency_path ~dependency:expected post_row with
    | Fs.Guard_executed { value = Fs.Dependency_guarded (Fs.Guard_refused {
        guard_path; guard_error = Fs.Private_jsonl_operation_failed {
          operation = Fs.Inspect_stable_lock; _ } }); cleanup_failures = [] } ->
@@ -375,7 +385,7 @@ let test_multichunk_streaming_verify_match_and_mismatches root =
   let expected = snapshot target in
   check int "snapshot length matches payload" len (Fs.Private_jsonl_content.length expected.content);
   (* 1. Exact match passes guard *)
-  (match Fs.with_private_jsonl_snapshot_guard_result target ~expected ~f:(fun () -> 42) with
+  (match Fs.with_private_jsonl_guard_result target ~expected:(Fs.Same_content expected) ~f:(fun () -> 42) with
    | Fs.Guard_executed { value = 42; cleanup_failures = [] } -> ()
    | Fs.Guard_executed _ -> fail "multichunk exact match had unexpected result or cleanup"
    | Fs.Guard_refused failure ->
@@ -384,7 +394,7 @@ let test_multichunk_streaming_verify_match_and_mismatches root =
   let short_expected = { expected with
     content = Fs.Private_jsonl_content.of_read (String.sub payload 0 (len - 1)) } in
   require_guard_refusal target require_content_mismatch
-    (Fs.with_private_jsonl_snapshot_guard_result target ~expected:short_expected ~f:(record child));
+    (Fs.with_private_jsonl_guard_result target ~expected:(Fs.Same_content short_expected) ~f:(record child));
   check bool "length mismatch ran no child" false (Sys.file_exists child);
   (match Fs.append_private_jsonl_durable_locked_at_snapshot_result
            target ~expected:short_expected "{\"next\":1}\n" with
@@ -398,7 +408,7 @@ let test_multichunk_streaming_verify_match_and_mismatches root =
     check bool (label ^ ": cursor unchanged after same-length edit") true
       (Fs.Private_jsonl_cursor.equal expected.cursor (snapshot target).cursor);
     require_guard_refusal target require_content_mismatch
-      (Fs.with_private_jsonl_snapshot_guard_result target ~expected ~f:(record child));
+      (Fs.with_private_jsonl_guard_result target ~expected:(Fs.Same_content expected) ~f:(record child));
     check bool (label ^ ": guard refusal ran no child") false (Sys.file_exists child);
     (match Fs.append_private_jsonl_durable_locked_at_snapshot_result
              target ~expected "{\"next\":1}\n" with
@@ -445,7 +455,7 @@ let row_b = "{\"appended\":\"b\"}\n"
 
 let require_refused_everywhere target ~expected ~child label =
   require_guard_refusal target require_content_mismatch
-    (Fs.with_private_jsonl_snapshot_guard_result target ~expected ~f:(record child));
+    (Fs.with_private_jsonl_guard_result target ~expected:(Fs.Same_content expected) ~f:(record child));
   check bool (label ^ ": guard refusal ran no child") false (Sys.file_exists child);
   (match Fs.append_private_jsonl_durable_locked_at_snapshot_result target ~expected row_a with
    | Error err -> require_content_mismatch err
@@ -475,7 +485,7 @@ let test_multi_piece_snapshot_fences_like_one_string root =
     (List.hd (pieces expected) == List.hd (pieces read_snapshot));
   check bool "the next append reports the committed cursor" true
     (Fs.Private_jsonl_cursor.equal expected.cursor (snapshot target).cursor);
-  (match Fs.with_private_jsonl_snapshot_guard_result target ~expected ~f:(fun () -> 7) with
+  (match Fs.with_private_jsonl_guard_result target ~expected:(Fs.Same_content expected) ~f:(fun () -> 7) with
    | Fs.Guard_executed { value = 7; cleanup_failures = [] } -> ()
    | Fs.Guard_executed _ -> fail "multi-piece guard had unexpected result or cleanup"
    | Fs.Guard_refused failure -> fail (Fs.private_jsonl_transaction_error_to_string failure.guard_error));
@@ -498,6 +508,133 @@ let test_multi_piece_snapshot_fences_like_one_string root =
   check bool "a multi-piece snapshot authorizes the purge" true
     (Fs.Private_jsonl_cursor.is_missing purged && not (Sys.file_exists target))
 
+(* An edit made a second after [before] was taken: the clock of a file system
+   may not tell two writes of the same instant apart. *)
+let edit_later path content ~(before : Unix.stats) =
+  write_in_place_same_length path content;
+  let later = before.Unix.st_mtime +. 1. in
+  Unix.utimes path later later
+
+let require_version_refused_everywhere target ~expected ~child accept =
+  require_guard_refusal target accept
+    (Fs.with_private_jsonl_guard_result target ~expected:(Fs.Same_version expected) ~f:(record child));
+  check bool "guard refusal ran no child" false (Sys.file_exists child);
+  (match Fs.append_private_jsonl_durable_locked_at_version_result target ~expected row_a with
+   | Error error -> accept error
+   | Ok _ -> fail "append accepted a changed file");
+  (match Fs.rewrite_private_jsonl_durable_locked_at_version_result target ~expected
+           (fun _ -> fail "a refused rewrite read the file") with
+   | Error error -> accept error
+   | Ok _ -> fail "rewrite accepted a changed file")
+
+let test_version_refuses_a_same_length_edit root =
+  let target, _, child = seed root in
+  let expected = version target and before = Unix.stat target in
+  let changed = "{\"owner\":\"bobby\"}\n" in
+  edit_later target changed ~before;
+  check bool "the edit keeps the cursor" true
+    (Fs.Private_jsonl_cursor.equal (Fs.Private_jsonl_version.cursor expected) (read_store target).cursor);
+  require_version_refused_everywhere target ~expected ~child require_content_mismatch;
+  check string "the edit is left alone" changed (read target)
+
+let test_version_refuses_another_file root =
+  let target, _, child = seed root in
+  let expected = version target in
+  let bytes = read target and before = Unix.stat target in
+  let staged = target ^ ".staged" in
+  Out_channel.with_open_bin staged (fun out -> output_string out bytes);
+  Unix.chmod staged 0o600;
+  Unix.utimes staged before.Unix.st_mtime before.Unix.st_mtime;
+  Unix.rename staged target;
+  require_version_refused_everywhere target ~expected ~child require_cursor_mismatch;
+  check string "the other file is left alone" bytes (read target)
+
+let test_version_accepts_a_file_put_back root =
+  let target, _, child = seed root in
+  let expected = version target and aside = Filename.concat root "aside.jsonl" in
+  Unix.rename target aside;
+  Unix.rename aside target;
+  (match Fs.with_private_jsonl_guard_result target ~expected:(Fs.Same_version expected) ~f:(record child) with
+   | Fs.Guard_executed { value; cleanup_failures = [] } -> ignore (require_write value)
+   | Fs.Guard_executed _ -> fail "guard left cleanup failures"
+   | Fs.Guard_refused failure -> fail (Fs.private_jsonl_transaction_error_to_string failure.guard_error))
+
+(* Each write hands back the version the next one is checked against. *)
+let test_version_writes_follow_one_another root =
+  let target = Filename.concat root "ledger.jsonl" in
+  let absent = version target in
+  check bool "a missing file has a version" true (Fs.Private_jsonl_version.is_absent absent);
+  let first = require_version_write
+      (Fs.append_private_jsonl_durable_locked_at_version_result target ~expected:absent row_a) in
+  let second = require_version_write
+      (Fs.append_private_jsonl_durable_locked_at_version_result target ~expected:first row_b) in
+  check string "both rows are in the file" (row_a ^ row_b) (read target);
+  check int "the version knows the size" (String.length (row_a ^ row_b)) (Fs.Private_jsonl_version.size second);
+  check bool "an append reports the version a read finds" true
+    (Fs.Private_jsonl_version.equal second (version target));
+  let rewritten = require_version_write
+      (Fs.rewrite_private_jsonl_durable_locked_at_version_result target ~expected:second
+         (fun file -> file ^ row_a)) in
+  check string "the new text is made from the file" (row_a ^ row_b ^ row_a) (read target);
+  check bool "a rewrite reports the version a read finds" true
+    (Fs.Private_jsonl_version.equal rewritten (version target));
+  (match Fs.rewrite_private_jsonl_durable_locked_at_version_result target ~expected:rewritten
+           (fun _ -> "{\"torn\":") with
+   | Error Fs.Invalid_transaction_suffix -> ()
+   | Error error -> fail (Fs.private_jsonl_transaction_error_to_string error)
+   | Ok _ -> fail "a text that ends inside a row replaced the file");
+  check string "the refused text changed nothing" (row_a ^ row_b ^ row_a) (read target)
+
+let append_test_io : Fs.private_jsonl_transaction_io_for_testing =
+  { before_sync_parent = ignore; close_fd = Unix.close }
+
+let test_version_does_not_adopt_external_append root =
+  let target, _, _ = seed root in
+  let before = read target and expected = version target in
+  let sync_append fd =
+    Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 target
+      (fun out -> output_string out row_b);
+    Unix.fsync fd
+  in
+  let appended = require_version_write
+      (Fs.append_private_jsonl_durable_locked_at_version_with_io_for_testing
+         ~sync_append ~io:append_test_io target ~expected row_a) in
+  let both = before ^ row_a ^ row_b in
+  check string "both rows are in the file" both (read target);
+  let require_refused = function
+    | Error error -> require_cursor_mismatch error
+    | Ok _ -> fail "a write took the other program's row for its own" in
+  require_refused
+    (Fs.rewrite_private_jsonl_durable_locked_at_version_result target ~expected:appended
+       (fun _ -> row_a));
+  require_refused
+    (Fs.append_private_jsonl_durable_locked_at_version_result target ~expected:appended row_a);
+  check string "the refused writes leave both rows" both (read target);
+  ignore (require_version_write
+    (Fs.append_private_jsonl_durable_locked_at_version_result target
+       ~expected:(version target) row_a));
+  check string "a write after reading the file again succeeds" (both ^ row_a) (read target)
+
+let test_version_after_append_rollback root =
+  let target, _, _ = seed root in
+  let before = read target and expected = version target in
+  let first_sync = ref true in
+  let sync_append fd =
+    if !first_sync then (
+      first_sync := false;
+      raise (Unix.Unix_error (Unix.ENOSPC, "fsync", target)));
+    Unix.fsync fd
+  in
+  (match Fs.append_private_jsonl_durable_locked_at_version_with_io_for_testing
+           ~sync_append ~io:append_test_io target ~expected row_a with
+   | Error (Fs.Transaction_append_failed { rollback_failures = []; _ }) -> ()
+   | Error error -> fail (Fs.private_jsonl_transaction_error_to_string error)
+   | Ok _ -> fail "the failed append reported success");
+  check string "rollback restored the original bytes" before (read target);
+  ignore (require_version_write
+    (Fs.append_private_jsonl_durable_locked_at_version_result target ~expected:(version target) row_b));
+  check string "the next append after reobservation succeeded" (before ^ row_b) (read target)
+
 let () =
   Printexc.record_backtrace true;
   match Array.to_list Sys.argv with
@@ -511,6 +648,12 @@ let () =
         test_multichunk_streaming_verify_match_and_mismatches;
       case "multi-piece snapshot fences like one string (T2)"
         test_multi_piece_snapshot_fences_like_one_string;
+      case "a version refuses a same-length edit" test_version_refuses_a_same_length_edit;
+      case "a version refuses another file with the same bytes" test_version_refuses_another_file;
+      case "a version accepts a file moved away and back" test_version_accepts_a_file_put_back;
+      case "writes at a version follow one another" test_version_writes_follow_one_another;
+      case "a version does not adopt an external append during sync" test_version_does_not_adopt_external_append;
+      case "the next write after observing a rollback succeeds" test_version_after_append_rollback;
       case "separate process writer excluded through child write" test_separate_process_excluded;
       case "known child survives reserved guard cleanup" test_known_child_cleanup;
       case "unknown child and reserved guard cleanup both survive" test_unknown_child_cleanup

@@ -697,9 +697,9 @@ let test_sweep_stale_durable_locks_respects_held_and_targets () =
   let child_saw_draft_locked = ref false in
   let report =
     match
-      Fs_compat.with_private_jsonl_snapshot_guard_result
+      Fs_compat.with_private_jsonl_guard_result
         held_draft_data
-        ~expected:missing_draft_snapshot
+        ~expected:(Fs_compat.Same_content missing_draft_snapshot)
         ~f:(fun () ->
           let r =
             match
@@ -791,9 +791,9 @@ let test_sweep_stale_durable_locks_board_attention_partitions () =
   let child_saw_partition_locked = ref false in
   let report =
     match
-      Fs_compat.with_private_jsonl_snapshot_guard_result
+      Fs_compat.with_private_jsonl_guard_result
         held_bap_data
-        ~expected:missing_bap_snapshot
+        ~expected:(Fs_compat.Same_content missing_bap_snapshot)
         ~f:(fun () ->
           let r = SM.sweep_stale_durable_locks ~base_path in
           let pid =

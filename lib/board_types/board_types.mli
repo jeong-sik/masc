@@ -703,7 +703,7 @@ end
 
 type posts_source_observation = {
   source_path : string;
-  snapshot : Fs_compat.private_jsonl_snapshot;
+  version : Fs_compat.Private_jsonl_version.t;
   workspace_observation : Board_workspace_binding.observation;
 }
 
@@ -749,21 +749,16 @@ type posts_source_failure =
 type posts_unsettled_write_kind =
   | Append_write
   | Rewrite_write
-(** How the unknown write attempted to publish [intended_content]: appended
-    after [expected]'s cursor, or a full-file replacement of it. *)
+(** What the unknown write was: a line appended to [expected]'s file, or a
+    full-file replacement of it. *)
 
 type posts_unsettled_write = {
   expected : posts_source_observation;
   kind : posts_unsettled_write_kind;
-  intended_content : Fs_compat.Private_jsonl_content.t;
 }
-(** Settlement evidence retained when a write outcome is unknown. [expected]
-    is the pre-write observation the write was issued against, and
-    [intended_content] is the exact full-file content the write attempted to
-    publish. A nonwrite verdict must consult the recorded transaction
-    failure together with both [expected]'s content and [intended_content];
-    comparing current bytes against one earlier snapshot alone cannot rule
-    out a late completion from a cancelled call's worker. *)
+(** The write whose outcome is unknown, and the file it was issued against.
+    Only a fresh store settles it, by reading the file: reading it here cannot
+    rule out a late completion from a cancelled call's worker. *)
 
 type posts_source_state =
   | Posts_unobserved
@@ -827,7 +822,7 @@ type posts_source_io = {
 
 type comments_source_observation = {
   source_path : string;
-  snapshot : Fs_compat.private_jsonl_snapshot;
+  version : Fs_compat.Private_jsonl_version.t;
   workspace_observation : Board_workspace_binding.observation;
 }
 
@@ -878,7 +873,6 @@ type comments_write_kind = Comments_append | Comments_rewrite
 type comments_unsettled_write = {
   expected : comments_source_observation;
   kind : comments_write_kind;
-  intended_content : Fs_compat.Private_jsonl_content.t;
 }
 
 type comments_publication = {

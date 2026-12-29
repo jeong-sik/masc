@@ -34,10 +34,10 @@ let with_guard ~io requested_path ~expected ~f =
       cleanup := failure :: !cleanup) } in
   let perform () =
     with_private_jsonl_identified_stable_lock ~io:guard_io
-      ~success:(fun _ -> Snapshot_succeeded expected) requested_path
+      ~success:(fun _ -> private_jsonl_expected_success expected) requested_path
       (fun ~dir ~path ~lock_identity ->
         let* () =
-          Fs_compat_private_jsonl_write.verify_private_jsonl_snapshot_locked
+          Fs_compat_private_jsonl_write.verify_private_jsonl_expected_locked
             ~io path ~expected
         in
         Ok (f ~dir ~path ~lock_identity)) in
@@ -54,16 +54,16 @@ let with_guard ~io requested_path ~expected ~f =
       Eio.Exn.combine cause (failure.exception_, failure.backtrace)) original (List.rev !cleanup) in
     Printexc.raise_with_backtrace exception_ backtrace
 
-let with_private_jsonl_snapshot_guard_result path ~expected ~f =
+let with_private_jsonl_guard_result path ~expected ~f =
   with_guard ~io:private_jsonl_transaction_unix_io path ~expected
     ~f:(fun ~dir:_ ~path:_ ~lock_identity:_ -> f ())
 
-let with_private_jsonl_snapshot_guard_with_io_for_testing ~io path ~expected ~f =
+let with_private_jsonl_guard_with_io_for_testing ~io path ~expected ~f =
   with_guard ~io path ~expected ~f:(fun ~dir:_ ~path:_ ~lock_identity:_ -> f ())
 
 let append_with_dependency ~io ~dependency_io path ~expected
     ~dependency_path ~dependency suffix =
-  with_guard ~io path ~expected ~f:(fun ~dir ~path ~lock_identity ->
+  with_guard ~io path ~expected:(Same_version expected) ~f:(fun ~dir ~path ~lock_identity ->
     (* A dependency naming this same lock would wait for the parent to
        release its path mutex or descriptor lock. Detect the cycle before
        attempting admission. *)
@@ -79,20 +79,20 @@ let append_with_dependency ~io ~dependency_io path ~expected
       Dependency_is_target { target_path = path; dependency_path }
     | Ok (Some _ | None) ->
       Dependency_guarded (
-        with_guard ~io:dependency_io dependency_path ~expected:dependency
+        with_guard ~io:dependency_io dependency_path ~expected:(Same_content dependency)
           ~f:(fun ~dir:_ ~path:_ ~lock_identity:_ ->
             (* Keep the target's original IO: guard_io only collects stable-lock
                cleanup and must never swallow data-descriptor failures. *)
-            Fs_compat_private_jsonl_write.append_private_jsonl_snapshot_locked
+            Fs_compat_private_jsonl_write.append_private_jsonl_version_locked
               ~io ~dir path ~expected suffix)))
 
-let append_private_jsonl_durable_locked_at_snapshot_with_dependency_result
+let append_private_jsonl_durable_locked_at_version_with_dependency_result
     path ~expected ~dependency_path ~dependency suffix =
   append_with_dependency ~io:private_jsonl_transaction_unix_io
     ~dependency_io:private_jsonl_transaction_unix_io
     path ~expected ~dependency_path ~dependency suffix
 
-let append_private_jsonl_durable_locked_at_snapshot_with_dependency_with_io_for_testing
+let append_private_jsonl_durable_locked_at_version_with_dependency_with_io_for_testing
     ?(io=private_jsonl_transaction_unix_io)
     ?(dependency_io=private_jsonl_transaction_unix_io)
     path ~expected ~dependency_path ~dependency suffix =

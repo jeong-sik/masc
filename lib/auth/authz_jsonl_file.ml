@@ -520,7 +520,7 @@ module Make (F : Line_format) = struct
       | Some reason -> Error (End_stopped { path = log.path; reason })
       | None ->
         (match Fs_compat.private_jsonl_read_success_receipt (read_after_end log) with
-         | Ok { Fs_compat.value = { Fs_compat.bytes; cursor }; settlement_error } ->
+         | Ok { Fs_compat.value = { Fs_compat.bytes; cursor; version = _ }; settlement_error } ->
            Option.iter (observe_settlement ~description:F.description ~path:log.path) settlement_error;
            if String.equal bytes "" && Fs_compat.Private_jsonl_cursor.equal cursor log.cursor
            then Ok ()

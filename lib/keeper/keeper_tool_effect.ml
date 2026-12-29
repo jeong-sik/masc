@@ -189,7 +189,8 @@ let landing ~continuation target =
 let post_effect ~continuation target = L.landing_effect (landing ~continuation target)
 
 (* A Slack reaction names a message, not its thread. A thread root is its
-   own timestamp. For replies require the exact stored message and surface.
+   own timestamp. For replies require the exact inbound message and surface.
+   An outbound receipt records what we sent, not a new target for a reaction.
    Absent or conflicting evidence cannot establish that a reply is local. *)
 let slack_reaction_effect ~base_path ~keeper_name ~continuation ~channel_id ~message_ts =
   match (continuation : Channel.t option) with
@@ -199,7 +200,8 @@ let slack_reaction_effect ~base_path ~keeper_name ~continuation ~channel_id ~mes
       let destination (row : Keeper_chat_store.chat_message) =
         match row.surface, row.external_message_id with
         | Some (Surface_ref.Slack item), Some id
-          when String.equal message_ts id && String.equal channel_id item.channel_id
+          when Keeper_chat_store.Role.equal row.role User
+               && String.equal message_ts id && String.equal channel_id item.channel_id
                && Option.equal String.equal here.team_id item.team_id ->
           Some (post_effect ~continuation
             (Keeper_surface_post.To_slack { channel_id; thread_ts = item.thread_ts; blocks = None }))

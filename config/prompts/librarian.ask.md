@@ -33,6 +33,7 @@ template_variables: []
      - 항목(`items`/`unattributed`/`own`/`closed_after_admission`)은 `index`와 `kind`를 갖습니다:
        - `"message"`: `role`, `speaker`(User일 때) + `content`(`"text"`, `"tool_use"`, `"tool_result"`, `"image"`, `"document"`, `"audio"`; thinking 제외). 단, 런타임이 다시 넣어 준 기억·안내·복구 단서는 내용을 빼고 **`"runtime_context"`** 만 실으므로 **Keeper가 새로 본 관측으로 치지 마세요.**
        - `"chat"`: `role`, `speaker` / `content` / `tool_call`(`id`, `name`). 외부 화자의 원본 좌표가 있으면 `surface`, `workspace_id`, `conversation_id`, `external_message_id`를 싣습니다. 깨진 줄은 `"chat_unreadable"`.
+         `assistant` 행의 `posted_message`는 Slack이 돌려준 게시 기록입니다. `surface`는 게시한 곳, `external_message_id`는 실제 글의 ID입니다. `content`는 알림용 요약일 수도 있습니다.
        - `"external"`: `actor`, `source`, `surface`, `conversation_id`, `urgency`, `content`. 메시지 원본이 있으면 `external_message_id`도 싣습니다. 호스트가 원본 발화 계정과 대화 주소를 확인한 행에는 `actor.account`와 `account_scope`가 함께 들어 있습니다.
        - 외부 화자에 대한 기억은 커넥터와 확인된 원본 범위 안의 발화에 근거합니다. 원래 행에 `actor.account`가 없으면 `speaker.id`, `actor.id`, `name`으로 계정 참조를 만들지 마세요. 한 방에서 확인한 선호를 다른 방에 적용하지 마세요.
        - `"tool_observation"`: `tool_name`, `outcome`(`"succeeded"` | `"failed"` | `"unknown"`); `"untagged"`.
@@ -140,7 +141,7 @@ template_variables: []
 
 **시간이 흘렀다는 이유나 `first_seen`/`last_seen`이 오래됐다는 이유만으로 기억을 지우지 마세요.**
 
-1. **상시 기억(Standing)**: 정체성·역할 경계·아키텍처 불변식·운영자 제약·안정된 선호·재사용 교훈은 나이가 많아도 유지하고, 단위에서 명백한 변경·철회가 관찰될 때만 `revise`·`drop`합니다.
+1. **상시 기억(Standing)**: 정체성·명시된 역할 경계·아키텍처 불변식·운영자 제약·안정된 선호·재사용 교훈은 나이가 많아도 유지하고, 단위에서 명백한 변경·철회가 관찰될 때만 `revise`·`drop`합니다. 한 요청의 역할 분담이나 당시 도구 접근 실패를 상시 제약으로 넓히지 마세요.
 2. **한 시점 스냅샷(Point-in-time)**: 대기 수, 큐 길이, 검사 대기, 특정 commit head SHA 체크포인트, 다음 깨움 시각처럼 한 시점 상태만 적거나 원천에서 다시 얻을 수 있는 기계 세부는 새로 `add`하지 않으며, 이미 Memory에 있으면 교훈·제약을 먼저 추출한 뒤 `drop`합니다.
    - **끝난 일의 기록도 한 시점 스냅샷입니다.** 끝난 작업·PR·task·검증의 결과와 그때의 수치·시각·번호·SHA·run id 는 새로 `add`하지 않습니다. 그 기록은 Keeper의 턴 기록과 task 완료 기록에 그대로 남으므로 Memory에 다시 적을 까닭이 없습니다.
    - 그 일에서 같은 상황에 다시 쓸 교훈·제약이 드러났으면 그 교훈만 `add`합니다. 근거는 짧은 출처 하나(예: PR 번호 하나)로 충분하며, 지난 진행 경과를 근거로 늘어놓지 않습니다.
@@ -159,6 +160,9 @@ template_variables: []
 
 ## 하던 일 (`working_state`) 유지 규칙
 
+- 게시 승인 대기처럼 잠시 필요한 상태는 원 요청과 목적지를 함께 `working_state`에 적고, 장기 기억에는 계속 쓸 계획이나 조건만 남깁니다.
+- `Read_range`에서 `posted_message`를 보면 대기 중이던 게시와 대상 채널·타래·내용을 대조하세요. 같은 건임이 확인되면 그 게시의 대기 상태만 해소합니다. 기존 기억에 다른 계획이나 조건이 함께 있으면 `revise`로 해당 부분만 고치고, `working_state`에도 같은 정정을 반영합니다. 다른 타래의 답글, 같은 타래의 별도 요청, 게시한 제안의 승인이나 실행은 각각 따로 판단합니다.
+- 승인·호출·도구 성공 표시만으로 어느 글이 게시됐다고 단정하지 마세요. 게시 기록이 없다고 미전송으로 단정하지도 마세요.
 - `Read_range`·`Make_room`에서 다음 턴이 이어 갈 **작업, 사용자 제약, 결정과 근거, 미해결 사항**이 바뀌었을 때만 문자열로 갱신합니다. 바뀐 것이 없으면 `null`을 출력합니다.
 - **이름(`mN`)이 아니라 `claim` 그대로 적기**: 다음 Keeper 턴 요청에는 Memory 본문이 자동으로 실리지 않고 Keeper는 검색 도구를 거의 쓰지 않습니다. `working_state`가 필요한 기억을 다음 턴으로 건네는 다리이므로, `m3` 같은 짧은 이름 대신 다음 턴이 바로 쓸 **`claim` 내용 그대로** 적으세요.
 - **제약 이중 보존 및 임의 삭제 금지**: 대화 압축(compaction)은 규칙을 잃을 수 있으므로 유효한 사용자·안전 제약은 **`working_state`에만 두지 말고 Memory fact 로도 함께 두고**, 완료 증거 없는 미완 목표나 유효 제약을 `working_state`에서 지우지 마세요.

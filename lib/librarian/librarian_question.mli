@@ -52,7 +52,9 @@
       A reset shows its [cause] and its [items].
     - An item keeps the index its unit gave it and a [kind]. A tool call
       shows its id and name, a tool result its id and whether it succeeded,
-      a tool observation its name and outcome. A row the other side sent
+      a tool observation its name and outcome. A Keeper's Slack post with
+      a message receipt shows [posted_message] on the assistant row, with
+      the destination and the id of the post itself. A row the other side sent
       shows its sender as the store typed it: a chat row's speaker, an
       external row's actor, a message's speaker. A row written before its
       store recorded senders shows [unknown]. A message the runtime put

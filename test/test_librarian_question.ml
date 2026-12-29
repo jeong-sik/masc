@@ -157,6 +157,56 @@ let made ~shows units =
 
 let ask held units = made ~shows:(With_memory (memory held)) units
 
+let first_reset_item unit =
+  let open Yojson.Safe.Util in
+  let _, text = ask [] [ unit ] in
+  let prefix = "units: " in
+  let line = List.find (String.starts_with ~prefix) (String.split_on_char '\n' text) in
+  String.sub line (String.length prefix) (String.length line - String.length prefix)
+  |> Yojson.Safe.from_string |> index 0 |> member "items" |> index 0
+;;
+
+let post_receipt_is_bound_to_the_outbound_row () =
+  let module Codec = Masc.Keeper_chat_store_row_codec in
+  let module Decode = Masc.Keeper_chat_store_line_decode in
+  let surface =
+    Masc.Surface_ref.Slack
+      { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts = Some "1.0" }
+  in
+  let open Yojson.Safe.Util in
+  let receipt ?surface ?external_message_id role =
+    let line =
+      Codec.encode_line ~role ~content:"posted_message: done" ~ts:2. ~message_id:"local-row"
+        ?surface ?external_message_id ()
+      |> Decode.parse_line_decoded ~file_path:"test"
+    in
+    let item : Read_unit.item =
+      { index = 0; name = { store = Chat; at = 0 }; body = Chat_row line }
+    in
+    let observed =
+      first_reset_item
+        { line = 10; at = 3.; kind = Reset { cause = Turn_log.Recovered; items = [ item ] }
+        ; missing = [] }
+    in
+    check string "the chat row was readable" (Masc.Keeper_chat_store.Role.to_label role)
+      (observed |> member "role" |> to_string);
+    member "posted_message" observed
+  in
+  let external_message_id = "1.1" in
+  let posted = receipt ~surface ~external_message_id Assistant in
+  check string "the post's id, not the local row or the parent" external_message_id
+    (posted |> member "external_message_id" |> to_string);
+  check bool "the post's workspace, channel and thread" true
+    (posted |> member "surface" |> Yojson.Safe.equal (Masc.Surface_ref.to_json surface));
+  List.iter
+    (fun value -> check bool "no outbound receipt" true (Yojson.Safe.equal `Null value))
+    [ receipt ~surface Assistant
+    ; receipt ~external_message_id Assistant
+    ; receipt ~surface ~external_message_id User
+    ; receipt ~surface:Masc.Surface_ref.Agent ~external_message_id Assistant
+    ]
+;;
+
 let external_person_observation_keeps_its_scope () =
   let module Attention = Masc.Keeper_external_attention in
   let account_id = "900000000000000001" in
@@ -205,13 +255,7 @@ let external_person_observation_keeps_its_scope () =
     }
   in
   let open Yojson.Safe.Util in
-  let observation item =
-    let _, text = ask [] [ unit item ] in
-    let prefix = "units: " in
-    let line = List.find (String.starts_with ~prefix) (String.split_on_char '\n' text) in
-    String.sub line (String.length prefix) (String.length line - String.length prefix)
-    |> Yojson.Safe.from_string |> index 0 |> member "items" |> index 0
-  in
+  let observation item = first_reset_item (unit item) in
   let current = observation item in
   check string "actor id" account_id
     (current |> member "actor" |> member "id" |> to_string);
@@ -698,6 +742,8 @@ let () =
     [ ( "question"
       , [ test_case "legacy dates" `Quick unavailable_times_do_not_drop_the_question
         ; test_case "the same inputs give the same bytes" `Quick same_inputs_same_bytes
+        ; test_case "a post receipt belongs to one outbound message" `Quick
+            post_receipt_is_bound_to_the_outbound_row
         ; test_case "an external person's observation keeps its scope" `Quick
             external_person_observation_keeps_its_scope
         ; test_case "a cleared conversation's working state is not shown" `Quick

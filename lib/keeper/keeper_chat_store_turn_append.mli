@@ -5,7 +5,8 @@
     the same and ignores the result. [append_tool_calls_result] appends tool
     rows alone.
     [append_assistant_message_result] appends one assistant row that has no
-    user turn to pair with and returns that row's id.
+    user turn to pair with and returns that row's id. [posted_message_id]
+    is the connector's id of that post, when the sender obtained one.
     [user_line_mentions] derives the mentions of a user line from the redacted
     authored text and adds the [extra_mentions] that a connector supplies.
     [Keeper_chat_store] includes this module. *)
@@ -50,6 +51,7 @@ val append_assistant_message_result :
   ?tool_calls:tool_call list ->
   ?surface:Surface_ref.t ->
   ?conversation_id:string ->
+  ?posted_message_id:string ->
   ?audio:audio_clip ->
   ?blocks:chat_block list ->
   ?turn_ref:Ids.Turn_ref.t ->

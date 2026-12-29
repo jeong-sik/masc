@@ -31,6 +31,17 @@ type view =
       ; facts : fact_row list
       }
 
+type captured
+(** A checked classification file or its observed absence, without sources. *)
+
+val capture : base_path:string -> (captured, string) result
+val classifications : captured -> Workspace_memory_ledger.t option
+(** The unfiltered ledger. Apply [Workspace_memory_ledger.for_reader] to the
+    entire classification before selecting individual sources. *)
+
+val resolve : base_path:string -> captured -> view
+(** Resolve the inventory for the captured ledger, including source gaps. *)
+
 val observe : base_path:string -> (view, string) result
 (** The ledger read behind {!read}, before it becomes JSON. *)
 

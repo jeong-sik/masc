@@ -302,7 +302,9 @@ let original_states requested (ordinary, departures) =
 
 (* No source-bound files or unrequested stores are opened. A historical
    Keeper name is never used as a path unless it was discovered and valid. *)
-let observe_originals ~base_path ~reads_keeper ~sources =
+(* The two projections share discovery and writer confirmation. Project
+   immediately, so a small request never retains another fact's statement. *)
+let observe_requested ~base_path ~reads_keeper ~sources ~project ~missing ~unavailable =
   let module Map = Set_util.StringMap in
   let request by_keeper (owner, id) =
     if not (Keeper_memory_os_types.is_ordinary_memory_id id) then by_keeper
@@ -310,7 +312,7 @@ let observe_originals ~base_path ~reads_keeper ~sources =
       Some (String_set.add id (Option.value ids ~default:String_set.empty))) by_keeper
   in
   let requested = List.fold_left request Map.empty sources in
-  let unresolved ~keeper_id:_ ~memory_id:_ = Unresolved in
+  let unresolved ~keeper_id:_ ~memory_id:_ = unavailable in
   if Map.is_empty requested then unresolved
   else
     let binding = Keeper_memory_writers.binding ~base_path in
@@ -320,21 +322,55 @@ let observe_originals ~base_path ~reads_keeper ~sources =
     | Ok (ids, journals) ->
       let read states keeper_id =
         match Map.find_opt keeper_id requested with
-        | Some wanted when Result.is_ok (Keeper_id.Keeper_name.of_string keeper_id)
-                           && reads_keeper keeper_id ->
-          let stores =
-            read_ordinary ~base_path ~keepers_dir ~keeper_id
-              ~had_journal:(String_set.mem keeper_id journals)
+        | None -> states
+        | Some wanted ->
+          let result =
+            if Result.is_ok (Keeper_id.Keeper_name.of_string keeper_id) && reads_keeper keeper_id
+            then
+              read_ordinary ~base_path ~keepers_dir ~keeper_id
+                ~had_journal:(String_set.mem keeper_id journals)
+              |> project wanted
+            else Fun.const unavailable
           in
-          Map.add keeper_id (original_states wanted stores) states
-        | None | Some _ -> states
+          Map.add keeper_id result states
       in
       let states = List.fold_left read Map.empty ids in
       if not (Keeper_memory_writers.current ~base_path binding) then unresolved
       else fun ~keeper_id ~memory_id ->
-        match Map.find_opt keeper_id states with
-        | Some states -> Option.value (Map.find_opt memory_id states) ~default:Unresolved
-        | None -> Unresolved
+        match Map.find_opt keeper_id requested with
+        | Some ids when String_set.mem memory_id ids ->
+          (match Map.find_opt keeper_id states with
+           | Some resolve -> resolve memory_id
+           | None -> missing)
+        | None | Some _ -> unavailable
+;;
+
+let observe_originals ~base_path ~reads_keeper ~sources =
+  let project wanted stores =
+    let states = original_states wanted stores in
+    fun id -> Option.value (Set_util.StringMap.find_opt id states) ~default:Unresolved
+  in
+  observe_requested ~base_path ~reads_keeper ~sources ~project
+    ~missing:Unresolved ~unavailable:Unresolved
+;;
+
+let observe_statements ~base_path ~reads_keeper ~sources =
+  let module Map = Set_util.StringMap in
+  let project wanted (ordinary, _) =
+    match ordinary with
+    | Unavailable detail -> Fun.const (Unavailable detail)
+    | Missing -> Fun.const Missing
+    | Available (snapshot : Current.t) ->
+      let claims = List.fold_left (fun found (fact : Keeper_memory_os_types.fact) ->
+        let id = Keeper_memory_os_types.memory_id fact in
+        if String_set.mem id wanted then Map.add id fact.claim found else found)
+        Map.empty snapshot.facts in
+      fun id -> match Map.find_opt id claims with
+        | Some text -> Available text
+        | None -> Missing
+  in
+  observe_requested ~base_path ~reads_keeper ~sources ~project ~missing:Missing
+    ~unavailable:(Unavailable "Cannot confirm the requested Keeper source.")
 ;;
 
 let read_keeper ~base_path ~keepers_dir ~journals keeper_id =

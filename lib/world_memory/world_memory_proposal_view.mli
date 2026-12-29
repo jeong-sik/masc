@@ -1,6 +1,6 @@
 (** What a reader can compare about one current version of a shared
-    World fact. The Keeper stores are read by the caller's ledger view,
-    separately from the World write and classification path. *)
+    World fact. Classification and source evidence remain separate
+    from the World write path. *)
 
 type proposer =
   { keeper_id : string
@@ -17,14 +17,20 @@ type comparison =
   ; proposers : proposer list
   }
 
+type sources =
+  | Classified of Workspace_memory_ledger.t option
+  | Resolved of Workspace_memory_ledger_view.view
+(** Both inputs must already be filtered for this reader. The classified
+    path reads only the requested proposers' ordinary stores after checking
+    the current World version. A complete observed view can be reused. *)
+
 val read
   :  reads_keeper:(string -> bool)
   -> base_path:string
   -> fact_id:string
   -> revision:int
-  -> Workspace_memory_ledger_view.view
+  -> sources
   -> (comparison option, World_memory_db.error) result
-(** Use the caller's [Workspace_memory_ledger_view.for_reader] result.
-    A stale, absent or unauthorized World fact gives [None]. Failure to
+(** A stale, absent or unauthorized World fact gives [None]. Failure to
     read the World database is an error. Missing classifications disclose
     no Keeper memory ID or reason. *)

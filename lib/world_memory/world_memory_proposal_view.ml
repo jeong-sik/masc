@@ -16,14 +16,52 @@ type comparison =
   ; proposers : proposer list
   }
 
-let compare_sources view (fact : world_fact) =
-  let ledger, rows = match view with
-    | View.Ledger_missing -> Ledger.empty, []
-    | View.Ledger_available { ledger; facts; _ } -> ledger, facts
+type sources =
+  | Classified of Ledger.t option
+  | Resolved of View.view
+
+let selected ~base_path ~reads_keeper ledger proposals =
+  let module Context = Workspace_memory_context in
+  (* The entire classification has already passed the reader projection.
+     Selecting proposers before that cut could reveal a partially private
+     claim. A World source without a visible disposition needs no store. *)
+  let lookup, sources =
+    Sources.index ledger ~fact:fst ~disposition:snd (Ledger.dispositions ledger)
   in
-  let find, sources =
-    Sources.index ledger ~fact:(fun (row : View.fact_row) -> row.fact)
-      ~disposition:(fun row -> row.disposition) rows
+  let requested =
+    List.concat_map (fun ({ keeper_id; source_fact_ids } : proposal) ->
+      List.filter_map (fun id ->
+        Option.map (fun _ -> keeper_id, id) (lookup ~keeper_id id)) source_fact_ids)
+      proposals
+  in
+  let current = Context.observe_statements ~base_path ~reads_keeper ~sources:requested in
+  let find ~keeper_id memory_id =
+    Option.map (fun (fact, disposition) ->
+      let current_claim, source_state =
+        match current ~keeper_id ~memory_id with
+        | Context.Available claim -> Some claim, View.Source_present
+        | Missing -> None, View.Source_absent
+        | Unavailable _ -> None, View.Source_unavailable
+      in
+      { View.fact; disposition; current_claim; source_state })
+      (lookup ~keeper_id memory_id)
+  in
+  ledger, find, sources
+;;
+
+let compare_sources ~base_path ~reads_keeper view (fact : world_fact) =
+  let proposals = proposals_of_provenance fact.provenance in
+  let ledger, find, sources =
+    match view with
+    | Classified None | Resolved View.Ledger_missing ->
+      Ledger.empty, (fun ~keeper_id:_ _ -> None), Sources.of_ledger Ledger.empty
+    | Classified (Some ledger) -> selected ~base_path ~reads_keeper ledger proposals
+    | Resolved (View.Ledger_available { ledger; facts; _ }) ->
+      let find, sources =
+        Sources.index ledger ~fact:(fun (row : View.fact_row) -> row.fact)
+          ~disposition:(fun row -> row.disposition) facts
+      in
+      ledger, find, sources
   in
   let proposer ({ keeper_id; source_fact_ids } : proposal) =
     let members = List.filter_map (find ~keeper_id) source_fact_ids in
@@ -35,7 +73,7 @@ let compare_sources view (fact : world_fact) =
       (fun claim -> Ledger.claim_text ledger claim.claim_id)
   in
   { fact_id = fact.fact_id; revision = fact.revision; common_claim
-  ; proposers = List.map proposer (proposals_of_provenance fact.provenance) }
+  ; proposers = List.map proposer proposals }
 ;;
 
 let read ~reads_keeper ~base_path ~fact_id ~revision view =
@@ -46,5 +84,5 @@ let read ~reads_keeper ~base_path ~fact_id ~revision view =
   | Available { facts; _ } ->
     List.find_opt (fun (fact : world_fact) ->
       String.equal fact_id fact.fact_id && revision = fact.revision) facts
-    |> Option.map (compare_sources view)
+    |> Option.map (compare_sources ~base_path ~reads_keeper view)
 ;;

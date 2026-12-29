@@ -26,6 +26,19 @@ val observe_originals
     queries about unrequested IDs, even from the same Keeper, are [Unresolved].
     [Not_in_snapshot] makes no claim about validity. *)
 
+val observe_statements
+  :  base_path:string
+  -> reads_keeper:(string -> bool)
+  -> sources:(string * string) list
+  -> keeper_id:string
+  -> memory_id:string
+  -> string observation
+(** Current ordinary statements for the requested Keeper and memory pairs.
+    Uses the same discovery and writer confirmation as {!observe_originals}.
+    A discovered, readable store with no such current statement, or an absent
+    store, yields [Missing]. Read failures never assert absence. Only
+    [Available] carries a statement. *)
+
 val collect : base_path:string -> (t, string) result
 val keepers : t -> keeper list
 (** Every discovered Keeper, in discovery order. *)

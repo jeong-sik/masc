@@ -69,13 +69,22 @@ type view =
       ; facts : fact_row list
       }
 
-let observe ~base_path =
+type captured = (string * Ledger.t) option
+
+let classifications snapshot = Option.map snd snapshot
+
+let capture ~base_path =
   match Ledger.observe_curator ~base_path with
-  | Ledger.Missing -> Ok Ledger_missing
+  | Ledger.Missing -> Ok None
   | Ledger.Unavailable detail -> Error detail
   | Ledger.Available descriptor ->
     let* ledger = load_observed ~load:Ledger.load ~base_path
         ~ledger_sha256:descriptor.ledger_sha256 in
+    Ok (Some (descriptor.ledger_sha256, ledger))
+
+let resolve ~base_path = function
+  | None -> Ledger_missing
+  | Some (ledger_sha256, ledger) ->
     let current = current_facts ~base_path ledger in
     let current_by_ref, unavailable_tbl =
       match current with
@@ -99,13 +108,16 @@ let observe ~base_path =
           | None, Some _ -> Source_absent in
         { fact; disposition; current_claim = observed; source_state })
         (Ledger.dispositions ledger) in
-    Ok (Ledger_available
-      { ledger_sha256 = descriptor.ledger_sha256
+    Ledger_available
+      { ledger_sha256
       ; source_resolution = (match current with
           | Ok _ -> Sources_resolved
           | Error detail -> Sources_unavailable detail)
       ; ledger
-      ; facts })
+      ; facts }
+
+let observe ~base_path =
+  Result.map (resolve ~base_path) (capture ~base_path)
 
 let for_reader ~reads_keeper = function
   | Ledger_missing -> Ledger_missing

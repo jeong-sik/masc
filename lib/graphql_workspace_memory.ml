@@ -87,16 +87,90 @@ let invalidate_workspace_memory_cache ?base_path () =
   invalidate_workspace_memory_cache_cell workspace_memory_context_cache
     ?base_path ()
 
+module View = Workspace_memory_ledger_view
+module Ledger = Workspace_memory_ledger
+
+(* Per GraphQL request. Only the complete, unfiltered inventory ever goes in
+   the shared cache. A proposal can use a complete hit or just the visible
+   classification, without opening all Keepers on a miss. *)
+type ledger_read =
+  { visible : Ledger.t option Lazy.t
+  ; full : View.view Lazy.t
+  }
+
+let classification = function
+  | View.Ledger_missing -> None
+  | Ledger_available { ledger; _ } -> Some ledger
+;;
+
+let complete = function
+  | View.Ledger_missing -> true
+  | Ledger_available { source_resolution = Sources_unavailable _; _ } -> false
+  | Ledger_available { source_resolution = Sources_resolved; facts; _ } ->
+    List.for_all (fun (row : View.fact_row) ->
+      match row.source_state with
+      | Source_present | Source_absent -> true
+      | Source_unavailable -> false) facts
+;;
+
+let publish ~base_path ~start_gen ~started view =
+  if complete view then (
+    let entry = { wm_cached_at = started
+                ; wm_entry_id = Graphql_request_context.next_backing_entry_id ()
+                ; wm_value = view } in
+    let now = Time_compat.now () in
+    ignore (atomic_update_workspace_memory_cache_committed workspace_memory_ledger_cache (fun state ->
+      if state.wmc_gen <> start_gen then None
+      else match StringMap.find_opt base_path state.wmc_entries with
+        | Some newer when is_workspace_memory_entry_live ~now newer && newer.wm_cached_at > started -> None
+        | Some _ | None ->
+          Some { state with wmc_entries =
+            insert_bounded_workspace_memory_cache ~now base_path entry state.wmc_entries }))
+  )
+;;
+
+let resolved ~reads_keeper view =
+  let full = View.for_reader ~reads_keeper view in
+  { visible = Lazy.from_val (classification full); full = Lazy.from_val full }
+;;
+
+let ledger_read ~base_path ~reads_keeper =
+  let state = Atomic.get workspace_memory_ledger_cache in
+  let now = Time_compat.now () in
+  match StringMap.find_opt base_path state.wmc_entries with
+  | Some entry when is_workspace_memory_entry_live ~now entry ->
+    Ok (resolved ~reads_keeper entry.wm_value)
+  | None | Some _ ->
+    let open Result.Syntax in
+    let start_gen = state.wmc_gen and started = now in
+    let+ captured = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+      (fun () -> View.capture ~base_path) in
+    match View.classifications captured with
+    | None ->
+      publish ~base_path ~start_gen ~started View.Ledger_missing;
+      resolved ~reads_keeper View.Ledger_missing
+    | Some ledger ->
+      let full = lazy (
+        let whole = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          let view = View.resolve ~base_path captured in
+          publish ~base_path ~start_gen ~started view;
+          view)
+        in
+        View.for_reader ~reads_keeper whole)
+      in
+      let visible = lazy (
+        if Lazy.is_val full then classification (Lazy.force full)
+        else Some (Ledger.for_reader ~reads_keeper ledger))
+      in
+      { visible; full }
+;;
+
 (* The shared World Memory ledger the Curator writes. A missing ledger is a
    status, not an error; a corrupt one fails the read. Claims and conflicts are
    both an id with a text, so they share one row type. *)
 type workspace_memory_ledger_status_word =
   | Ledger_status_missing
   | Ledger_status_available
-
-let workspace_memory_ledger_status_word = function
-  | Workspace_memory_ledger_view.Ledger_missing -> Ledger_status_missing
-  | Workspace_memory_ledger_view.Ledger_available _ -> Ledger_status_available
 
 let workspace_memory_ledger_status_typ =
   Schema.enum "WorkspaceMemoryLedgerStatus"
@@ -240,8 +314,12 @@ let world_proposal_field =
       | Ok live ->
         let base_path = live.Graphql_request_context.workspace_config.base_path in
         let reads_keeper = live.Graphql_request_context.sources.reads_keeper in
+        let sources =
+          if Lazy.is_val view.full then Sources.Resolved (Lazy.force view.full)
+          else Sources.Classified (Lazy.force view.visible)
+        in
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Sources.read ~reads_keeper ~base_path ~fact_id ~revision view)
+          Sources.read ~reads_keeper ~base_path ~fact_id ~revision sources)
         |> Result.map_error (fun err -> Gql_field_error.Failed (World_memory_db.error_to_string err)))
 
 let workspace_memory_ledger_typ =
@@ -250,37 +328,35 @@ let workspace_memory_ledger_typ =
       [ Schema.field "status"
           ~typ:(Schema.non_null workspace_memory_ledger_status_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
-            workspace_memory_ledger_status_word v)
+          ~resolve:(fun _ view ->
+            match Lazy.force view.visible with
+            | None -> Ledger_status_missing
+            | Some _ -> Ledger_status_available)
       ; Schema.field "ledgerSha256"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
-            match v with
-            | Workspace_memory_ledger_view.Ledger_missing -> None
-            | Workspace_memory_ledger_view.Ledger_available { ledger_sha256; _ }
-              -> Some ledger_sha256)
+          ~resolve:(fun _ view -> Option.map Ledger.sha256 (Lazy.force view.visible))
       ; Schema.field "claims"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null workspace_memory_ledger_entry_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ view -> Workspace_memory_ledger_view.entries Claim view)
+          ~resolve:(fun _ view -> View.entries Claim (Lazy.force view.full))
       ; Schema.field "conflicts"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null workspace_memory_ledger_entry_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ view -> Workspace_memory_ledger_view.entries Conflict view)
+          ~resolve:(fun _ view -> View.entries Conflict (Lazy.force view.full))
       ; Schema.field "facts"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null workspace_memory_ledger_fact_typ)))
           ~args:Arg.[]
-          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
-            match v with
-            | Workspace_memory_ledger_view.Ledger_missing -> []
-            | Workspace_memory_ledger_view.Ledger_available { facts; _ } -> facts)
+          ~resolve:(fun _ view ->
+            match Lazy.force view.full with
+            | View.Ledger_missing -> []
+            | Ledger_available { facts; _ } -> facts)
       ; world_proposal_field
       ]
 

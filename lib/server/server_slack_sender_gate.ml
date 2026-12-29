@@ -124,7 +124,7 @@ let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = functi
      | Access.Guest { grant = Channel_mention; _ }
      | Access.Linked_and_allowed _ | Access.Test_operator | Access.Not_linked
      | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Zone_uncertain _
-     | Access.No_access_environment | Access.Wrong_installation -> false)
+     | Access.Mention_path_unread _ | Access.No_access_environment | Access.Wrong_installation -> false)
 ;;
 
 let code_link_failed_notice = "연결하지 못했습니다. MASC 대시보드에서 새 코드를 받아 다시 보내 주세요."
@@ -182,8 +182,8 @@ let refused : type paths. path:paths path -> notice:(unit -> string) -> Gw.ignor
 
 let link_reason ~linked = if linked then Gw.Sender_not_allowed else Gw.Sender_not_linked
 
-(* Only a personal code can admit a guest. No code overrides an account
-   restriction, a held personal grant or an inactive owner. *)
+(* A mention list does not redeem a personal code. No code overrides an
+   account restriction, a held personal grant or an inactive owner. *)
 let takes_guest_code = function
   | Access.Not_linked
   | Access.Guest_refused { refusal = Authz_slack_guest.Not_a_guest; _ } -> true
@@ -199,7 +199,14 @@ let takes_guest_code = function
   | Access.Guest { grant = _; linked = _ }
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.Mention_path_unread _
   | Access.No_access_environment | Access.Wrong_installation -> false
+;;
+
+let mention_failure = function
+  | Patchbay_toml.Storage_unavailable ->
+    Error (Gw.Retryable_refusal "Slack mention policy storage is unavailable")
+  | Wiring_rejected -> Ok (Gw.Intentionally_ignored Gw.Sender_unjudged)
 ;;
 
 let verdict
@@ -234,6 +241,8 @@ let verdict
       { notice = None
       ; receipt = Error (Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
       }
+  | (Owner_turn | Isolated_reply | Decline), Access.Mention_path_unread error ->
+    Turned_away { notice = None; receipt = mention_failure error }
   | (Owner_turn | Isolated_reply | Decline), Access.No_access_environment ->
     Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_unjudged) }
   | (Owner_turn | Isolated_reply | Decline), Access.Wrong_installation ->
@@ -269,6 +278,7 @@ let has_no_live_link = function
   | Access.Guest_refused { linked = true; refusal = _ }
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.Mention_path_unread _
   | Access.No_access_environment | Access.Wrong_installation -> false
 ;;
 
@@ -523,7 +533,7 @@ let judged
      (match path with
       | Turn -> ()
       | Ambient | Home -> turned_away "a guest is answered on the turn path only")
-   | Access.Not_linked | Access.Wrong_installation -> turned_away "-"
+   | Access.Not_linked | Access.Wrong_installation | Access.Mention_path_unread _ -> turned_away "-"
    | Access.Linked_not_allowed refusal -> turned_away (refusal_detail refusal)
    | Access.Guest_refused { linked = _; refusal } ->
      turned_away (Authz_slack_guest.refusal_to_string refusal)
@@ -572,14 +582,14 @@ let unspent_notice ~place (decision : Access.decision) code =
            "이 Slack 계정은 이미 MASC에 연결되어 있습니다."
          | Linked_not_allowed (Link_revocation_pending | Principal_inactive _
                                | Principal_revocation_pending _)
-         | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _ ->
+         | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _ | Mention_path_unread _ ->
            "지금은 연결 상태를 확인할 수 없습니다. MASC에서 계정 상태를 확인해 주세요."
          | Guest { linked = false; _ } | Guest_refused { linked = false; _ } | Not_linked ->
            "이 연결 코드를 확인하지 못했습니다. MASC에서 연결 상태와 코드의 유효 시간을 확인해 주세요.")
       | Alone Owner ->
         (match decision with
          | Linked_and_allowed _ -> "이미 이 Keeper의 주인입니다."
-         | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _
+         | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _ | Mention_path_unread _
          | Linked_not_allowed _ | Guest _ | Guest_refused _ | Not_linked ->
            "이 주인 등록 코드를 확인하지 못했습니다. 코드를 만든 Keeper의 앱에, 그 앱을 설치한 워크스페이스의 계정으로 보냈는지 확인해 주세요. \
             맞다면 MASC에서 새 코드를 받아 주세요.")
@@ -587,7 +597,7 @@ let unspent_notice ~place (decision : Access.decision) code =
         (match decision with
          | Guest _ -> "이미 이 Keeper의 손님입니다."
          | Linked_and_allowed _ -> "이미 이 Keeper와 대화할 수 있습니다."
-         | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _
+         | Test_operator | No_access_environment | Wrong_installation | Zone_uncertain _ | Mention_path_unread _
          | Linked_not_allowed _ | Guest_refused _ | Not_linked ->
            "이 초대를 확인하지 못했습니다. 초대한 분에게 앱과 초대 상태를 확인해 주세요.")
   in
@@ -716,7 +726,7 @@ let gate ~path ~direct_mention ~base_path ~tell ~keeper_name ~channel_id ~event_
     match decision with
     | (Access.Linked_and_allowed _ | Access.Guest _) when Option.is_none registration ->
       refused ~path ~notice:(fun () -> not_allowed_notice) Gw.Sender_unjudged
-    | Access.Zone_uncertain _ ->
+    | Access.Zone_uncertain _ | Access.Mention_path_unread _ ->
       judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision
     | Access.Wrong_installation when not holds_owner_code ->
       judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision
@@ -761,6 +771,7 @@ let judge_presser ~keeper_name ~user_team_id ~user_id =
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Guest_refused { linked = _; refusal = _ }
   | Access.Test_operator
+  | Access.Mention_path_unread _
   | Access.No_access_environment | Access.Wrong_installation ->
     Ok { presser = presser_of_decision decision; operator_keeper }
 ;;

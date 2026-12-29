@@ -54,7 +54,8 @@ let scan ~config_root ~keeper_name ~does =
     | None, Some last -> target last
     | None, None -> true
   in
-  Patchbay_toml.scan_for_cable ~config_root ~concerns
+  Patchbay_toml.scan_for_cable (Patchbay_toml.scan_cables ~config_root) ~concerns
+  |> Result.map_error (fun (_ : Patchbay_toml.cable_read_error) -> ())
 
 let may_judge ~config_root ~keeper_name =
   match scan ~config_root ~keeper_name ~does:None with

@@ -74,6 +74,9 @@ type decision =
   | Zone_uncertain of Authz_zone.uncertain
       (** No decision can rest on the zone now; the event is refused so that
           Slack sends it again. *)
+  | Mention_path_unread of Patchbay_toml.cable_read_error
+      (** A list could not be checked. Only the I/O case warrants another
+          delivery. Neither case can be used as an invitation decision. *)
   | No_access_environment
       (** The process published no access to judge with. *)
   | Wrong_installation
@@ -129,7 +132,10 @@ val decide
 (** Read the decision and private authorization together. Only a direct
     mention of the receiving app in a channel may consult the operator's
     mention list. A saved reference binds that decision to its owner,
-    writer, channel and cable. *)
+    writer, channel, cable and the lifetime of the stored selection.
+    [direct_mention:true] is for fresh ingress only. If the matching
+    operator list has no identity, this establishes one under the patches
+    lock before issuing any reference. Rechecks never issue identities. *)
 val decide_with_registration
   :  ?direct_mention:bool
   -> Runtime_account_access.keeper_access_environment

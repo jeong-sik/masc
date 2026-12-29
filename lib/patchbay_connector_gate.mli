@@ -14,6 +14,17 @@ type connector_path_shut =
     }
       (** Ownership, writer selection or the cable's gate withheld this passage. *)
 
+type guest_path = {
+  request_patch_id : string;
+  request : Patchbay_signal.cable;
+  answer : Patchbay_signal.cable;
+}
+
+val read_guest_path :
+  keeper_name:string -> Patchbay_toml.cable_scan -> (guest_path, connector_path_shut) result
+(** Resolve both directions once, rejecting any unreadable cable that may
+    affect either. Dynamic gates are evaluated when a message passes. *)
+
 val connector_path_shut :
   keeper_name:string -> Patchbay_toml.patch_doc list -> connector_path_shut option
 (** [None] when a connector message opens the Keeper's turn, by the

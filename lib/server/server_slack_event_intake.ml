@@ -63,7 +63,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
        | Linked_and_allowed _, Some _ | Test_operator, None -> Ok (Some registration)
        | Linked_and_allowed _, None | Test_operator, Some _
        | (Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _ | Zone_uncertain _
-         | Wrong_installation | No_access_environment), _ -> Ok None)
+         | Mention_path_unread _ | Wrong_installation | No_access_environment), _ -> Ok None)
     | Server_slack_sender_gate.Turned_away { receipt; notice = _ } ->
       Result.map (fun _ -> None) receipt
   in
@@ -158,6 +158,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
          when Option.is_none prior_join -> listed registration
        | Zone_uncertain reason, _ ->
            Server_slack_gateway_app.ingress_refusal (Authz_zone.uncertain_to_string reason)
+       | Mention_path_unread error, _ -> Server_slack_sender_gate.mention_failure error
        | (Guest { grant = (Channel_mention | Invitation _); _ }
          | Linked_and_allowed _ | Guest_refused _ | Not_linked | Linked_not_allowed _
          | Wrong_installation | Test_operator | No_access_environment), _ -> ignore_bot ())
@@ -261,7 +262,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
             ~sender_user_id:press.user_id ~registration
         in
         (match decision with
-         | Zone_uncertain _ -> Error ()
+         | Zone_uncertain _ | Mention_path_unread _ -> Error ()
          | Linked_and_allowed _ | Linked_not_allowed _ | Guest _ | Guest_refused _
          | Not_linked | Test_operator | No_access_environment | Wrong_installation ->
            Ok (if operator_keeper then Slack_sender_access.role decision else Connector_laws.Outside))
@@ -662,6 +663,7 @@ let submit_thread_message ~(app : Server_slack_gateway_app.gateway_app) ?deliver
         if joined then turn ~prior_join:registration () else ambient ()
       | (Slack_sender_access.Not_linked | Slack_sender_access.Linked_not_allowed _
         | Slack_sender_access.Guest_refused _ | Slack_sender_access.Zone_uncertain _
+        | Slack_sender_access.Mention_path_unread _
         | Slack_sender_access.No_access_environment | Slack_sender_access.Wrong_installation), _ -> ambient ())
   | Gw.Message_create { thread_ts = None; _ }
   | Gw.Message_create { bot_id = Some _; _ }

@@ -86,6 +86,12 @@ val asked
   -> unit
   -> asked
 
+(** The same acknowledgement decision on first receipt and after a Slack
+    lookup. An unconfirmed list does not tell a sender to get a code. *)
+val mention_failure :
+  Patchbay_toml.cable_read_error ->
+  (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+
 (** What the gateway does for [decision]. Pure but for [asked], which is
     called only for a notice on the turn path to a writer a guest code
     would let in. *)

@@ -1516,7 +1516,7 @@ let guest_rules_read_the_recorded_writers_standing () =
         (match decide t ~keeper:operator_keeper user with
          | A.Linked_and_allowed _ | Guest _ | Test_operator -> true
          | Not_linked | Linked_not_allowed _ | Guest_refused _
-         | No_access_environment | Zone_uncertain _ | Wrong_installation -> false))
+         | No_access_environment | Zone_uncertain _ | Mention_path_unread _ | Wrong_installation -> false))
   in
   exercise "U0STRANGER" ~linked:false ~after_revocation:L.Stranger;
   exercise "U0MEMBER1" ~linked:true ~after_revocation:L.Linked_person

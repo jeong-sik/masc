@@ -13,6 +13,7 @@
   keeper_group_config
   patchbay_panel
   patchbay_slack_mentions
+  patchbay_slack_generations
   patchbay_signal
   patchbay_cable_changes
   patchbay_producer
@@ -38,6 +39,7 @@
   otoml
   masc.otoml_strings
   masc.agent_core.digest
+  masc.masc_random_id
   masc.patchbay_heard_at_laws
   ; Which deliveries follow one another with no Keeper choosing it.
   masc.patchbay_loop_laws

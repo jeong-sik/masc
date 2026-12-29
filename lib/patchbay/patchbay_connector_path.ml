@@ -70,7 +70,7 @@ let answer_route ~required ~writer ~authorized path =
       (* No cable holds anything. *)
       route false false true
 
-let read ~config_root ~keeper_name ~writer side =
+let read ~scan ~keeper_name ~writer side =
   let open Patchbay_first_class in
   let out_port, in_port, path =
     match side with
@@ -100,7 +100,7 @@ let read ~config_root ~keeper_name ~writer side =
     | None, Some last -> target last || not (is_connector_target last.port)
     | None, None -> true
   in
-  Result.map (path ~keeper_name ~writer) (Patchbay_toml.scan_for_cable ~config_root ~concerns)
+  Result.map (path ~keeper_name ~writer) (Patchbay_toml.scan_for_cable scan ~concerns)
 
 type owner_mention = {
   patch : Patchbay_toml.patch_doc;
@@ -141,8 +141,9 @@ let read_owner_mention ~config_root ~keeper_name ~channel_id =
         patch.cables
     else None
   in
-  Result.map (List.find_map carried)
-    (Patchbay_toml.scan_for_cable ~config_root ~concerns)
+  Patchbay_toml.scan_for_cable (Patchbay_toml.scan_cables ~config_root) ~concerns
+  |> Result.map (List.find_map carried)
+  |> Result.map_error (fun (_ : Patchbay_toml.cable_read_error) -> ())
 
 let answer_reviewer (patch : Patchbay_toml.patch_doc) (cable : Patchbay_signal.cable) =
   Patchbay_walks.reviewer_named patch.walks

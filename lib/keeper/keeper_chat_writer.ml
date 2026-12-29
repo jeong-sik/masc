@@ -43,7 +43,9 @@ let of_route ~keeper_name route : t =
       | Slack_sender_access.Wrong_installation
       | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
       | Slack_sender_access.Guest_refused { linked = _; refusal = _ } ) -> Laws.Refused
-  | Some (Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)) -> Laws.Zone_unreadable
+  | Some (Slack_sender_access.Zone_uncertain _ | Mention_path_unread Storage_unavailable) ->
+    Laws.Zone_unreadable
+  | Some (Slack_sender_access.Mention_path_unread Wiring_rejected) -> Laws.Refused
   | Some Slack_sender_access.Test_operator -> Laws.Links_off
   | Some Slack_sender_access.No_access_environment -> Laws.No_environment
 ;;

@@ -20,5 +20,9 @@ val between :
 
 val is_empty : t -> bool
 
+val canonical_filter : Patchbay_signal.cable_filter -> Patchbay_signal.cable_filter
+(** Compare the same sets for route changes and Slack registration.
+    The storage generation is distinct from the selection it identifies. *)
+
 val same_route : Patchbay_signal.cable -> Patchbay_signal.cable -> bool
 (** Equality of the key used by [between], independent of provisional ids. *)

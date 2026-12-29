@@ -24,19 +24,22 @@ let rec gate_key (gate : Signal.gate_condition) : Signal.gate_condition =
   | Gate_not inner -> Gate_not (gate_key inner)
   | Gate_const _ | Gate_goal_phase_is _ | Gate_group_has_idle _ | Gate_approval_clear -> gate
 
+let canonical_filter (filter : Signal.cable_filter) : Signal.cable_filter =
+  match filter with
+  | Filter_effects items -> Filter_effects (List.sort Stdlib.compare items)
+  | Filter_writers items -> Filter_writers (List.sort Stdlib.compare items)
+  | Filter_slack_mentions { writers; allow } ->
+    Filter_slack_mentions
+      { writers = Option.map (List.sort Stdlib.compare) writers;
+        allow = Patchbay_slack_mentions.selection allow }
+  | Filter_channels (These_channels ids) ->
+    Filter_channels (These_channels (List.sort String.compare ids))
+  | (Filter_channels Every_channel | Filter_any | Filter_verdict _
+    | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _) as other -> other
+
 let route (cable : Signal.cable) =
-  let filter : Signal.cable_filter =
-    match cable.filter with
-    | Filter_effects items -> Filter_effects (List.sort Stdlib.compare items)
-    | Filter_writers items -> Filter_writers (List.sort Stdlib.compare items)
-    | Filter_slack_mentions { writers; allow } ->
-        Filter_slack_mentions { writers = Option.map (List.sort Stdlib.compare) writers; allow }
-    | Filter_channels (These_channels ids) ->
-        Filter_channels (These_channels (List.sort String.compare ids))
-    | (Filter_channels Every_channel | Filter_any | Filter_verdict _
-      | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _) as other -> other
-  in
-  Signal.ends_of_cable cable, cable.wake, filter, cable.exclude_actor, Option.map gate_key cable.gate
+  Signal.ends_of_cable cable, cable.wake, canonical_filter cable.filter,
+  cable.exclude_actor, Option.map gate_key cable.gate
 
 let same_route a b = route a = route b
 

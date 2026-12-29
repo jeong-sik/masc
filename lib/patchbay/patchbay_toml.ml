@@ -1472,6 +1472,18 @@ let to_toml_string (doc : patch_doc) =
     doc.cables;
   Buffer.contents buf
 
+(* Save the grant identity with its cable in the same atomic replacement.
+   The current document comes from the locked store. A draft, a copied
+   patch or a recreated cable cannot choose the identity of an old grant. *)
+let stored_toml ~existing (doc : patch_doc) =
+  let previous =
+    match existing with
+    | Some (before : patch_doc) when before.enabled = doc.enabled
+        && before.authority = doc.authority && String.equal before.id doc.id -> before.cables
+    | Some _ | None -> []
+  in
+  Patchbay_slack_generations.encode ~previous ~cables:doc.cables (to_toml_string doc)
+
 type caller =
   | Operator of Owner.t
   | Person of Owner.t
@@ -1535,11 +1547,15 @@ let unvouched_connector_path keeper_name =
     keeper_name
 
 let parse_stored ~id content =
-  Result.bind (parse_toml ~id content) (fun (doc : patch_doc) ->
-      match (doc.authority, connector_path_keepers doc) with
-      | Shared, keeper_name :: (_ : string list) ->
-          Error (Invalid_schema (unvouched_connector_path keeper_name))
-      | Shared, [] | (Operator_authority | Owned _), (_ : string list) -> Ok doc)
+  let open Result.Syntax in
+  let* doc = parse_toml ~id content in
+  match (doc.authority, connector_path_keepers doc) with
+  | Shared, keeper_name :: (_ : string list) ->
+      Error (Invalid_schema (unvouched_connector_path keeper_name))
+  | Shared, [] | (Operator_authority | Owned _), (_ : string list) ->
+      let+ cables = map_schema_err ~ctx:"stored patch"
+          (Patchbay_slack_generations.restore content doc.cables) in
+      { doc with cables }
 
 type auth_error =
   | Operator_authority_required of string
@@ -1781,8 +1797,7 @@ let patch_doc_cache : patch_doc File_version_cache.Strict.t =
 
 (* Every [<id>.toml] in the patches directory read and parsed, before the
    cross-patch cycle check. [Error] is a directory that cannot be read.
-   [rejected] is told of each file that is no patch: its text, or [None] when
-   the file could not be read. *)
+   [rejected] receives the actual read outcome of each refused file. *)
 type patch_dir_read = {
   parsed : patch_doc list;  (* sorted by id *)
   invalid_files : refused_patch list;
@@ -1823,10 +1838,7 @@ let read_patch_dir_with ~config_root ~rejected : (patch_dir_read, refused_patch)
                       detail;
                     }
                     :: !invalid_files;
-                  (match read_regular_file (Filename.concat dir filename) with
-                  | File_absent -> ()
-                  | File_contents content -> rejected (Some content)
-                  | File_not_regular _ | File_error _ -> rejected None)
+                  rejected (read_regular_file (Filename.concat dir filename))
               | Ok id -> (
                   let path = patch_file_path ~config_root ~id in
                   let refused reason detail =
@@ -1837,16 +1849,16 @@ let read_patch_dir_with ~config_root ~rejected : (patch_dir_read, refused_patch)
                     match read_regular_file path with
                     | File_absent -> Error None
                     | File_not_regular detail ->
-                        rejected None;
+                        rejected (File_not_regular detail);
                         refused Refused_not_regular_file detail
                     | File_error detail ->
-                        rejected None;
+                        rejected (File_error detail);
                         refused Refused_io_error detail
                     | File_contents content -> (
                         match parse_stored ~id content with
                         | Ok doc -> Ok doc
                         | Error err ->
-                            rejected (Some content);
+                            rejected (File_contents content);
                             refused
                               (refused_reason_of_parse_error err)
                               (parse_error_to_string err))
@@ -1935,14 +1947,21 @@ let not_read (file : refused_patch) =
   | Refused_invalid_schema | Refused_invalid_toml | Refused_invalid_graph
   | Refused_walk_law | Refused_duplicate_id -> false
 
-let read_with_rules ~config_root =
+(* A request may need several views of the same files. Keep refused text
+   local to that request, never in the version cache. *)
+type directory_read = {
+  directory : (patch_dir_read, refused_patch) result;
+  rejected : file_read_outcome list;
+}
+
+let read_for_policy ~config_root =
+  let rejected = ref [] in
+  let directory = read_patch_dir_with ~config_root
+      ~rejected:(fun file -> rejected := file :: !rejected) in
+  { directory; rejected = !rejected }
+
+let rules_of_read { directory; rejected } =
   let open Outside_text_laws in
-  let rejected_rows = ref [] in
-  let rejected =
-    Option.iter (fun content ->
-        rejected_rows := rejected_table content :: !rejected_rows)
-  in
-  let directory = read_patch_dir_with ~config_root ~rejected in
   let source =
     match directory with
     | Error _ -> Folder_unreadable
@@ -1953,17 +1972,23 @@ let read_with_rules ~config_root =
           let table (doc : patch_doc) =
             table_of_rules ~enabled:doc.enabled ~authority:doc.authority doc.outside_text
           in
-          Folder_files (List.rev_append !rejected_rows (List.map table parsed))
+          let rejected_rows = List.filter_map (function
+            | File_contents content -> Some (rejected_table content)
+            | File_absent | File_not_regular _ | File_error _ -> None) rejected in
+          Folder_files (List.rev_append rejected_rows (List.map table parsed))
   in
-  directory, read_rules source
+  read_rules source
 
-let outside_text_rules ~config_root = snd (read_with_rules ~config_root)
+let outside_text_rules ~config_root = rules_of_read (read_for_policy ~config_root)
 
-let outside_text_rules_for ~config_root ~keeper_name =
+let rules_for_keeper ~keeper_name rules =
   let open Outside_text_laws in
-  match outside_text_rules ~config_root with
+  match rules with
   | Rules_unread -> Rules_unread
   | Rules_read rows -> Rules_read (rules_for String.equal keeper_name rows)
+
+let outside_text_rules_for ~config_root ~keeper_name =
+  rules_for_keeper ~keeper_name (outside_text_rules ~config_root)
 
 let scan_read = function
   | Error dir_error -> { active_patches = []; refused_patches = [ dir_error ] }
@@ -2094,19 +2119,35 @@ let rejected_cables_concern ~concerns content =
            (fun entries -> has_an_end entries && cable entries)
            (List.concat_map (fun (_, value) -> tables_in value) pairs)
 
-let scan_for_cable ~config_root ~concerns =
-  let uncertain = ref false in
-  let rejected content =
-    uncertain :=
-      !uncertain
-      || Option.fold ~none:true ~some:(rejected_cables_concern ~concerns) content
+type cable_read_error = Storage_unavailable | Wiring_rejected
+
+type cable_scan = { files : directory_read; scan : scan_result }
+
+let scan_cables ~config_root =
+  let files = read_for_policy ~config_root in
+  { files; scan = scan_read files.directory }
+
+let cable_status view = view.scan
+
+let cable_rules_for view ~keeper_name =
+  rules_for_keeper ~keeper_name (rules_of_read view.files)
+
+let scan_for_cable { files = { directory; rejected }; scan } ~concerns =
+  let uncertain = function
+    | File_contents content -> rejected_cables_concern ~concerns content
+    | File_not_regular _ -> true
+    | File_absent | File_error _ -> false
   in
-  match read_patch_dir_with ~config_root ~rejected with
-  | Error _ -> Error ()
-  | Ok ({ parsed; invalid_files = _; unreadable_ids = _ } as directory) ->
-      if !uncertain then Error ()
+  let io_failed = function
+    | File_error _ -> true
+    | File_absent | File_contents _ | File_not_regular _ -> false
+  in
+  match directory with
+  | Error _ -> Error Storage_unavailable
+  | Ok { parsed; _ } ->
+      if List.exists io_failed rejected then Error Storage_unavailable
+      else if List.exists uncertain rejected then Error Wiring_rejected
       else
-        let scan = scan_read (Ok directory) in
         (* Cross-patch cycle and walk checks can reject readable files. *)
         let affected (doc : patch_doc) =
           doc.enabled
@@ -2116,13 +2157,13 @@ let scan_for_cable ~config_root ~concerns =
                concerns ~from_jack:(Some c.from_jack) ~to_jack:(Some c.to_jack)
                  ~filter:(Some c.filter)) doc.cables
         in
-        if List.exists affected parsed then Error () else Ok scan.active_patches
+        if List.exists affected parsed then Error Wiring_rejected else Ok scan.active_patches
 
 let scan_dir ~config_root = scan_read (read_patch_dir ~config_root)
 
 let scan_with_rules ~config_root =
-  let directory, rules = read_with_rules ~config_root in
-  scan_read directory, rules
+  let view = scan_cables ~config_root in
+  view.scan, rules_of_read view.files
 
 type unproduced_cable = {
   cable_id : string;
@@ -2194,7 +2235,7 @@ type save_error =
   | Save_walk_refused of Patchbay_wiring.refusal list
   | Save_storage_failed of { step : storage_step; detail : string }
 
-let checked_for_save ~config_root ~caller ~existing ~group_members
+let checked_for_save ~render ~config_root ~caller ~existing ~group_members
     ~is_operator_keeper ~receiver (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error msg -> Error (Save_rejected msg)
@@ -2230,8 +2271,8 @@ let checked_for_save ~config_root ~caller ~existing ~group_members
                     let normalized =
                       { doc with id = valid_id; name = trimmed_name }
                     in
-                    let rendered = to_toml_string normalized in
-                    match parse_toml ~id:valid_id rendered with
+                    let rendered = render normalized in
+                    match parse_stored ~id:valid_id rendered with
                     | Error err -> Error (Save_rejected (parse_error_to_string err))
                     | Ok _ -> (
                         let union_check =
@@ -2343,14 +2384,45 @@ let checked_for_save ~config_root ~caller ~existing ~group_members
 
 let check_save ~config_root ~caller ~existing ~group_members ~is_operator_keeper
     ~receiver doc =
-  checked_for_save ~config_root ~caller ~existing ~group_members
+  checked_for_save ~render:to_toml_string ~config_root ~caller ~existing ~group_members
     ~is_operator_keeper ~receiver doc
   |> Result.map (fun ((_ : string), (_ : string)) -> ())
+
+let replace_patch_file path rendered =
+  let forget () = File_version_cache.Strict.forget patch_doc_cache path in
+  forget ();
+  Fun.protect ~finally:forget (fun () -> Fs_compat.save_file_atomic path rendered)
+
+let register_mentions_locked ~config_root (observed : patch_doc) =
+  let open Result.Syntax in
+  let* id = Result.map_error (fun _ -> Wiring_rejected) (validate_patch_id observed.id) in
+  let path = patch_file_path ~config_root ~id in
+  match read_regular_file path with
+  | File_error _ -> Error Storage_unavailable
+  | File_not_regular _ -> Error Wiring_rejected
+  | File_absent -> Ok ()
+  | File_contents content ->
+    let* current = Result.map_error (fun _ -> Wiring_rejected) (parse_stored ~id content) in
+    let needs_identity (c : Patchbay_signal.cable) =
+      Option.fold ~none:false
+        ~some:(fun allow -> Option.is_none (Patchbay_slack_mentions.generation allow))
+        (Patchbay_signal.slack_mentions c.filter)
+    in
+    if current.enabled && has_operator_authority current
+       && List.exists needs_identity current.cables && current = observed
+    then
+      (* Use the actual file, never the observed document, as the body.
+         Keep operator formatting, comments and all other cables. *)
+      let rendered = Patchbay_slack_generations.encode ~previous:[] ~cables:current.cables content in
+      let* (_ : patch_doc) = Result.map_error (fun _ -> Wiring_rejected)
+          (parse_stored ~id rendered) in
+      Result.map_error (fun _ -> Storage_unavailable) (replace_patch_file path rendered)
+    else Ok ()
 
 let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keeper
     ~receiver doc =
   match
-    checked_for_save ~config_root ~caller ~existing ~group_members
+    checked_for_save ~render:(stored_toml ~existing) ~config_root ~caller ~existing ~group_members
       ~is_operator_keeper ~receiver doc
   with
   | Error _ as err -> err
@@ -2369,11 +2441,6 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
           Error (Save_storage_failed { step = Make_patches_dir; detail = msg })
       | () ->
           let path = patch_file_path ~config_root ~id:valid_id in
-          File_version_cache.Strict.forget patch_doc_cache path;
-          Fun.protect
-            ~finally:(fun () -> File_version_cache.Strict.forget patch_doc_cache path)
-            (fun () ->
-              Result.map_error
-                (fun detail ->
-                  Save_storage_failed { step = Write_patch_file; detail })
-                (Fs_compat.save_file_atomic path rendered)))
+          Result.map_error
+            (fun detail -> Save_storage_failed { step = Write_patch_file; detail })
+            (replace_patch_file path rendered))

@@ -49,6 +49,8 @@ let decisions =
   ; Access.Not_linked
   ; Access.Linked_not_allowed (Access.Keeper_refuses alice)
   ; Access.Zone_uncertain Authz_zone.Store_answers_nothing
+  ; Access.Mention_path_unread Storage_unavailable
+  ; Access.Mention_path_unread Wiring_rejected
   ; Access.No_access_environment
   ; Access.Wrong_installation
   ]
@@ -88,8 +90,10 @@ let each_decision_gives_its_verdict_on_each_path () =
       "sender_not_linked told", "sender_not_linked silent"
     | Access.Linked_not_allowed (_ : Access.refusal) | Access.Guest_refused { linked = true; refusal = _ }
       -> "sender_not_allowed told", "sender_not_allowed silent"
-    | Access.Zone_uncertain (_ : Authz_zone.uncertain) -> "retryable silent", "retryable silent"
-    | Access.No_access_environment -> "sender_unjudged silent", "sender_unjudged silent"
+    | Access.Zone_uncertain _ | Access.Mention_path_unread Storage_unavailable ->
+      "retryable silent", "retryable silent"
+    | Access.No_access_environment | Access.Mention_path_unread Wiring_rejected ->
+      "sender_unjudged silent", "sender_unjudged silent"
     | Access.Wrong_installation -> "sender_not_allowed silent", "sender_not_allowed silent"
   in
   List.iter
@@ -210,6 +214,7 @@ let each_decision_makes_its_presser () =
       | Access.Linked_not_allowed (_ : Access.refusal)
       | Access.Guest_refused { linked = _; refusal = _ }
       | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+      | Access.Mention_path_unread _
       | Access.No_access_environment
       | Access.Wrong_installation ) as refused -> "not_allowed " ^ Access.decision_code refused
   in

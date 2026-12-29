@@ -81,17 +81,41 @@ let not_vouched (patch : Patchbay_toml.patch_doc) reason =
 
 (* The guest list reflects the wiring, both writer selections and the
    authority over this Keeper. A dynamic gate is sampled at passage time. *)
-let connector_path_shut ~keeper_name patches =
-  let closed path =
-    match connector_path ~keeper_name ~required:true ~writer:Guest
-            ~gate:(fun _ -> None) (path ~keeper_name ~writer:Outside_text_laws.Guest patches) with
-    | Error shut -> Some shut
-    | Ok None -> None
-    | Ok (Some (patch, _, withheld)) -> Option.map (not_vouched patch) withheld
+type guest_path = {
+  request_patch_id : string;
+  request : Patchbay_signal.cable;
+  answer : Patchbay_signal.cable;
+}
+
+let guest_path ~keeper_name message answer =
+  let open Result.Syntax in
+  let carried path =
+    let* selected = connector_path ~keeper_name ~required:true ~writer:Guest
+        ~gate:(fun _ -> None) path in
+    match selected with
+    | None -> Error Connector_path_not_wired
+    | Some (patch, _, Some reason) -> Error (not_vouched patch reason)
+    | Some (patch, cable, None) -> Ok (patch.Patchbay_toml.id, cable)
   in
-  match closed Patchbay_connector_path.message_path with
-  | Some shut -> Some shut
-  | None -> closed Patchbay_connector_path.answer_path
+  let* request_patch_id, request = carried message in
+  let+ _, answer = carried answer in
+  { request_patch_id; request; answer }
+
+let read_guest_path ~keeper_name scan =
+  let open Result.Syntax in
+  let read side =
+    Patchbay_connector_path.read ~scan ~keeper_name ~writer:Guest side
+    |> Result.map_error (fun (_ : Patchbay_toml.cable_read_error) -> Connector_path_unread)
+  in
+  let* message = read `Message in
+  let* answer = read `Answer in
+  guest_path ~keeper_name message answer
+
+let connector_path_shut ~keeper_name patches =
+  let read path = path ~keeper_name ~writer:Outside_text_laws.Guest patches in
+  guest_path ~keeper_name
+    (read Patchbay_connector_path.message_path) (read Patchbay_connector_path.answer_path)
+  |> Result.fold ~ok:(fun _ -> None) ~error:Option.some
 
 let changes_connector_paths = function
   (* A held person acts for no patch, and the publication does not name who is
@@ -133,8 +157,9 @@ let subscribe_connector_paths_changed changed =
       if changes_connector_paths publication then changed ())
 
 let read_connector_path ~config ~keeper_name ~writer side =
-  Patchbay_connector_path.read ~config_root:(Patchbay_routing.config_root_of config) ~keeper_name ~writer side
-  |> Result.map_error (fun () -> Connector_path_unread)
+  let scan = Patchbay_toml.scan_cables ~config_root:(Patchbay_routing.config_root_of config) in
+  Patchbay_connector_path.read ~scan ~keeper_name ~writer side
+  |> Result.map_error (fun (_ : Patchbay_toml.cable_read_error) -> Connector_path_unread)
 
 let selected_connector_path ~config ~keeper_name ~writer side =
   Result.bind (read_connector_path ~config ~keeper_name ~writer side)

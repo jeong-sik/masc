@@ -1414,7 +1414,7 @@ let test_refused_cables_only_hold_possible_matches () =
     let file = T.patch_file_path ~config_root ~id:"p" in
     let write text = Out_channel.with_open_bin file (fun ch -> output_string ch text) in
     let read ?(keeper_name = "imp") ?(writer = Outside_text_laws.Stranger) side =
-      Patchbay_connector_path.read ~config_root ~keeper_name ~writer side
+      Patchbay_connector_path.read ~scan:(T.scan_cables ~config_root) ~keeper_name ~writer side
     in
     let absent label path =
       Alcotest.(check bool) label true (path = Ok Patchbay_connector_path.Not_wired)
@@ -1475,8 +1475,21 @@ to = "keeper:Foo.in.inbox"
     Alcotest.(check bool) "a repair takes effect" true
       (match read `Message with
        | Ok (Carried _) -> true
-       | Ok (Not_wired | Filtered _ | Turned_off _) | Error () -> false);
+       | Ok (Not_wired | Filtered _ | Turned_off _) | Error _ -> false);
+    let before = T.scan_cables ~config_root in
     write "[patch";
+    let seen = Patchbay_connector_path.read ~scan:before ~keeper_name:"imp" ~writer:Stranger in
+    let side = function
+      | Ok (Patchbay_connector_path.Carried _) -> "carried"
+      | Ok (Filtered _) -> "filtered"
+      | Ok (Turned_off _) -> "disabled"
+      | Ok Not_wired -> "not wired"
+      | Error _ -> "unread"
+    in
+    Alcotest.(check (pair string string)) "same policy for request and answer"
+      ("carried", "filtered") (side (seen `Message), side (seen `Answer));
+    Alcotest.(check bool) "approval rules use that same read" true
+      (T.cable_rules_for before ~keeper_name:"imp" = Outside_text_laws.Rules_read []);
     unread "damaged after a good read" (read `Answer);
     Unix.unlink file;
     Unix.mkdir file 0o700;

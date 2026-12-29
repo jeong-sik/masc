@@ -52,7 +52,8 @@ let read_sender ~keeper ~continuation facts =
   | Some (Slack { sender_team_id; direct_messages_team_id; user_id; _ } as route) ->
     let facts = Lazy.force facts in
     (match Writer.slack_admission facts ~keeper route with
-     | Zone_uncertain _ -> Unverified Registry.Authority_snapshot
+     | Zone_uncertain _ | Mention_path_unread Storage_unavailable -> Unverified Registry.Authority_snapshot
+     | Mention_path_unread Wiring_rejected -> Refused
      | Wrong_installation ->
        (match Slack_apps.bot_token_for ~keeper_name:keeper with
         | Error (Slack_app.App_unreachable Slack_app.App_verifying) ->

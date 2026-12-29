@@ -26,6 +26,8 @@ let admission_current ?(writer = Server_slack_keeper_queue_entry.Owner_message) 
   | Guest _ -> Ok (writer = Server_slack_keeper_queue_entry.Guest_message && Server_slack_gateway_app.installation_current app ())
   | Test_operator -> Ok (writer = Server_slack_keeper_queue_entry.Owner_message && Option.is_none admission.Server_slack_original_messages.registration)
   | Zone_uncertain uncertain -> Server_slack_gateway_app.ingress_refusal (Authz_zone.uncertain_to_string uncertain)
+  | Mention_path_unread error ->
+    Result.map (fun _ -> false) (Server_slack_sender_gate.mention_failure error)
   | Wrong_installation | Guest_refused _ | Not_linked | Linked_not_allowed _
   | No_access_environment -> Ok false
 

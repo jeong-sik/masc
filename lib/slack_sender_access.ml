@@ -28,6 +28,7 @@ type decision =
       }
   | Test_operator
   | Zone_uncertain of Authz_zone.uncertain
+  | Mention_path_unread of Patchbay_toml.cable_read_error
   | No_access_environment
   | Wrong_installation
 
@@ -35,7 +36,7 @@ let role = function
   | Linked_and_allowed _ | Test_operator -> Connector_laws.Owner
   | Guest _ -> Connector_laws.Code_guest
   | Not_linked | Linked_not_allowed _ | Guest_refused _
-  | Zone_uncertain _ | No_access_environment | Wrong_installation -> Connector_laws.Outside
+  | Zone_uncertain _ | Mention_path_unread _ | No_access_environment | Wrong_installation -> Connector_laws.Outside
 ;;
 
 let guest_refusal_code = function
@@ -63,6 +64,8 @@ let decision_code = function
   | Linked_not_allowed (Keeper_refuses (_ : Authz_types.User_id.t)) -> "keeper_refuses"
   | Test_operator -> "test_operator"
   | Zone_uncertain (_ : Authz_zone.uncertain) -> "zone_uncertain"
+  | Mention_path_unread Storage_unavailable -> "mention_storage_unavailable"
+  | Mention_path_unread Wiring_rejected -> "mention_wiring_rejected"
   | No_access_environment -> "no_access_environment"
   | Wrong_installation -> "wrong_installation"
 ;;
@@ -203,6 +206,7 @@ let judge trusted ~keeper ~sender_team_id ~sender_user_id =
     | Guest_refused { linked = _; refusal = _ }
     | Test_operator
     | Zone_uncertain (_ : Authz_zone.uncertain)
+    | Mention_path_unread _
     | No_access_environment
     | Wrong_installation ) as decided -> decided
 ;;
@@ -234,7 +238,7 @@ let guest_registration trusted ~keeper grant =
 (* Only the registered app's own workspace can supply a member. The
    authorization is read from the active Guest request cable itself. A
    switched-off, ambiguous or unreadable path confers no authority. *)
-let mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place =
+let mention_context trusted ~keeper ~sender_team_id ~sender_user_id ~place =
   let open Option.Syntax in
   let* workspace, channel_id =
     match place, sender_team_id with
@@ -254,23 +258,56 @@ let mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place 
      || Runtime_account_access.trusted_engine_keeper_admission trusted keeper
         <> Runtime_account_access.Registered_operator_keeper
   then None
-  else
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-      match Patchbay_connector_path.read ~config_root ~keeper_name:keeper ~writer:Guest `Message with
-      | Ok (Carried { patch; cable }) when Patchbay_toml.has_operator_authority patch ->
-          let* allow = Patchbay_signal.slack_mentions cable.filter in
-          if Patchbay_slack_mentions.allows allow ~channel_id ~user_id:sender_user_id then
-            Some (Agent_core_sha256.hex (Yojson.Safe.to_string
-              (`List (List.map (fun value -> `String value)
-                [ "masc.slack.mention.v1"; owner; keeper; bot.bot_app_id; workspace;
-                  channel_id; sender_user_id; patch.id; cable.id;
-                  Patchbay_toml.filter_to_string cable.filter ]))))
-          else None
-      | Ok (Carried _ | Filtered _ | Turned_off _ | Not_wired) | Error () -> None)
+  else Some (owner, bot.bot_app_id, workspace, channel_id, base_path)
 ;;
 
-let judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~direct_mention =
+type mention_check = New_mention | Saved_mention
+
+let saved_mention registration = Option.map (fun _ -> Saved_mention) registration
+
+let mention_registration check trusted ~keeper ~sender_team_id ~sender_user_id ~place =
+  match mention_context trusted ~keeper ~sender_team_id ~sender_user_id ~place with
+  | None -> Ok None
+  | Some (owner, app_id, workspace, channel_id, base_path) ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+      let open Result.Syntax in
+      let read () =
+        let scan = Patchbay_toml.scan_cables ~config_root in
+        let+ path = Patchbay_connector_path.read ~scan ~keeper_name:keeper ~writer:Guest `Message in
+        match path with
+        | Carried { patch; cable } when Patchbay_toml.has_operator_authority patch ->
+          (match Patchbay_signal.slack_mentions cable.filter with
+           | Some allow when Patchbay_slack_mentions.allows allow ~channel_id ~user_id:sender_user_id ->
+             Some (patch, cable, Patchbay_slack_mentions.generation allow)
+           | Some _ | None -> None)
+        | Carried _ | Filtered _ | Turned_off _ | Not_wired -> None
+      in
+      let* before = read () in
+      (* An unversioned selection cannot speak for any queued turn. Only a
+         matching, newly arriving request may establish a grant. Re-read
+         after the lock in case another editor or another request won. *)
+      let* current =
+        match before, check with
+        | Some (patch, _, None), New_mention ->
+          let* () = Patchbay_patch_files.register_mentions ~config_root patch in
+          read ()
+        | _, Saved_mention | (Some (_, _, Some _) | None), New_mention -> Ok before
+      in
+      match current, check with
+      | None, _ | Some (_, _, None), Saved_mention -> Ok None
+      | Some (_, _, None), New_mention -> Error Patchbay_toml.Storage_unavailable
+      | Some (patch, cable, Some generation), _ ->
+        let selection = Patchbay_cable_changes.canonical_filter cable.filter in
+        let fields =
+          [ "masc.slack.mention.v2"; owner; keeper; app_id; workspace; channel_id;
+            sender_user_id; patch.id; cable.id; Patchbay_toml.filter_to_string selection; generation ]
+        in
+        let encoded = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) fields)) in
+        Ok (Some (Agent_core_sha256.hex encoded)))
+;;
+
+let judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~mention =
   match judge trusted ~keeper ~sender_team_id ~sender_user_id with
   | Linked_and_allowed _ as decision -> decision, owner_registration trusted ~keeper
   | Guest { grant = Invitation grant; _ } as decision ->
@@ -279,19 +316,24 @@ let judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~
      | None -> Wrong_installation, None)
   | Guest { grant = Channel_mention; _ } -> Wrong_installation, None
   | Guest_refused { refusal; linked } as refused ->
-    (match refusal with
-     | Not_a_guest when direct_mention ->
-       (match mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place with
-        | Some _ as reference -> Guest { grant = Channel_mention; linked }, reference
-        | None -> refused, None)
-     | Not_a_guest | Person_grant_revocation_pending _
-     | Owner_inactive _ | Owner_revocation_pending _ -> refused, None)
+    (match refusal, mention with
+     | Not_a_guest, Some check ->
+       (match mention_registration check trusted ~keeper ~sender_team_id ~sender_user_id ~place with
+        | Ok (Some _ as reference) -> Guest { grant = Channel_mention; linked }, reference
+        | Ok None -> refused, None
+        | Error failure ->
+          let decision = Mention_path_unread failure in
+          Log.Keeper.warn "Slack mention not judged keeper=%s reason=%s" keeper (decision_code decision);
+          decision, None)
+     | Not_a_guest, None
+     | (Person_grant_revocation_pending _ | Owner_inactive _ | Owner_revocation_pending _), _ ->
+       refused, None)
   | (Not_linked | Linked_not_allowed _ | Test_operator
-    | No_access_environment | Zone_uncertain _ | Wrong_installation) as decision ->
+    | No_access_environment | Zone_uncertain _ | Mention_path_unread _ | Wrong_installation) as decision ->
     decision, None
 ;;
 
-let decide_with_registration ?(direct_mention = false) environment ~keeper ~sender_team_id ~sender_user_id ~place =
+let lookup_registration ~mention environment ~keeper ~sender_team_id ~sender_user_id ~place =
   match environment with
   | Runtime_account_access.No_keeper_access -> No_access_environment, None
   | Runtime_account_access.Test_operator_access -> Test_operator, None
@@ -300,8 +342,13 @@ let decide_with_registration ?(direct_mention = false) environment ~keeper ~send
      | Error uncertain -> Zone_uncertain uncertain, None
      | Ok trusted ->
        if receiving_workspace trusted ~keeper ~place then
-         judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~direct_mention
+         judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~mention
        else Wrong_installation, None)
+;;
+
+let decide_with_registration ?(direct_mention = false) environment ~keeper ~sender_team_id ~sender_user_id ~place =
+  let mention = if direct_mention then Some New_mention else None in
+  lookup_registration ~mention environment ~keeper ~sender_team_id ~sender_user_id ~place
 ;;
 
 let may_stop_own environment ~keeper ~sender_team_id ~sender_user_id ~place =
@@ -310,7 +357,7 @@ let may_stop_own environment ~keeper ~sender_team_id ~sender_user_id ~place =
   in
   match decision with
   | Zone_uncertain uncertain -> Error (Authz_zone.uncertain_to_string uncertain)
-  | No_access_environment -> Error (decision_code decision)
+  | Mention_path_unread _ | No_access_environment -> Error (decision_code decision)
   | Linked_and_allowed _ | Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _
   | Test_operator | Wrong_installation ->
     if Connector_laws.admit_own_stop (role decision) (Option.is_some registration)
@@ -323,12 +370,11 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
 
 let same_registration = Connector_laws.same_registration String.equal
 
-(* The owner's link and a guest's invitation let a writer in by a
-   registration. *)
+(* Links, invitations and channel mentions each bind the original writer. *)
 let by_registration = function
   | Linked_and_allowed _ | Guest _ -> true
   | Guest_refused _ | Not_linked | Linked_not_allowed _ | Test_operator
-  | No_access_environment | Zone_uncertain _ | Wrong_installation -> false
+  | No_access_environment | Zone_uncertain _ | Mention_path_unread _ | Wrong_installation -> false
 ;;
 
 let check_saved ~registration (decision, current) =
@@ -338,7 +384,7 @@ let check_saved ~registration (decision, current) =
 
 let decide_saved environment ~keeper ~sender_team_id ~sender_user_id ~place ~registration =
   check_saved ~registration
-    (decide_with_registration ~direct_mention:(Option.is_some registration)
+    (lookup_registration ~mention:(saved_mention registration)
        environment ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
@@ -400,7 +446,7 @@ let decide_presser_with_registration environment ~keeper ~sender_team_id ~sender
          match decision with
          | Linked_and_allowed _ -> owner_registration trusted ~keeper
          | Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _ | Test_operator
-         | No_access_environment | Zone_uncertain _ | Wrong_installation -> None
+         | No_access_environment | Zone_uncertain _ | Mention_path_unread _ | Wrong_installation -> None
        in
        { decision; operator_keeper }, registration)
 ;;
@@ -417,7 +463,7 @@ let decide_saved_presser environment ~keeper ~sender_team_id ~sender_user_id ~re
   | Linked_and_allowed _ when not (same_registration registration live) ->
     { decision = Wrong_installation; operator_keeper = false }
   | Linked_and_allowed _ | Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _
-  | Test_operator | No_access_environment | Zone_uncertain _ | Wrong_installation -> current
+  | Test_operator | No_access_environment | Zone_uncertain _ | Mention_path_unread _ | Wrong_installation -> current
 ;;
 
 let route_matches ~workspace ~direct_messages_team_id ~team_id =
@@ -436,7 +482,7 @@ let judge_saved_route trusted ~keeper (route : Keeper_continuation_channel.t) =
        check_saved ~registration
          (judged_registration trusted ~keeper ~sender_team_id ~sender_user_id:user_id
             ~place:(Channel { team_id; channel_id })
-            ~direct_mention:(Option.is_none direct_messages_team_id && Option.is_some registration))
+            ~mention:(if Option.is_none direct_messages_team_id then saved_mention registration else None))
      | Some _ | None -> Wrong_installation)
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     Wrong_installation
@@ -457,7 +503,7 @@ let with_writer environment ~keeper ~app_workspace route ~otherwise check =
       | None -> Channel { team_id; channel_id }
     in
     let decision, live =
-      decide_with_registration ~direct_mention:(Option.is_some registration)
+      lookup_registration ~mention:(saved_mention registration)
         environment ~keeper ~sender_team_id ~sender_user_id:user_id ~place
     in
     let current_app = route_matches ~workspace ~direct_messages_team_id ~team_id in
@@ -552,7 +598,8 @@ let current_guest_of_reviewer environment ~keeper ~app_workspace ~reviewer route
               same_registration registration (guest_registration trusted ~keeper grant)
             | Guest { grant = Channel_mention; _ }
             | Linked_and_allowed _ | Not_linked | Guest_refused _ | Linked_not_allowed _
-            | Test_operator | Zone_uncertain _ | No_access_environment | Wrong_installation -> false)
+            | Test_operator | Zone_uncertain _ | Mention_path_unread _
+            | No_access_environment | Wrong_installation -> false)
     in
     Option.value current ~default:false
   | (Runtime_account_access.No_keeper_access | Test_operator_access), Slack _
@@ -654,7 +701,7 @@ let check_turn_read environment ~keeper ~app_workspace route =
       (fun decision ~current_app ~same_team ~original ->
         judge current_app
           (match decision with
-           | Zone_uncertain _ -> Connector_laws.Accounts_unread
+           | Zone_uncertain _ | Mention_path_unread _ -> Connector_laws.Accounts_unread
            | No_access_environment | Linked_and_allowed _ | Linked_not_allowed _ | Guest _
            | Guest_refused _ | Not_linked | Test_operator | Wrong_installation ->
              Connector_laws.Direct_writer (role decision, same_team, original)))

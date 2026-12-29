@@ -32,6 +32,12 @@ type t = private
 (** Check the returned bytes even after the large-frame streaming pass. *)
 val verify : header -> string -> (t, string) result
 
+(** Verify one complete frame from an immutable, already owned byte string.
+    Like [feed_stored_payload], this needs no Eio scheduler. *)
+val read_stored : offset:int64 -> limit:int64 -> string -> (t, string) result
+
+val feed_stored_payload : Agent_core_sha256.ctx -> string -> Agent_core_sha256.ctx
+
 val sha256_raw : string -> string
 val encode_header_with_digest : kind -> payload_length:int -> string -> string
 val encode : kind -> string -> string

@@ -250,6 +250,11 @@ val release_path_lock : string -> path_lock -> unit
 
 (** {1 Standard Keeper Paths} *)
 
+(** Per-call execution directories, shared by the writers and retention scan. *)
+val request_executions_dirname : string
+val request_journal_dirname : string
+val native_executions_dirname : string
+
 (** [.masc/keepers/] directory. *)
 val keeper_dir : Workspace.config -> string
 

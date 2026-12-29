@@ -16,8 +16,9 @@
 
     [reclaim] also runs {!Tool_blob_sweep.sweep_attachments}, so the server
     does not run the attachment sweep either. Before the server deletes
-    again, these references have to be held by durable records, and the scan
-    has to read the execution journal.
+    again, these references have to be held by durable records. The scan
+    reads committed journal events but cannot see markers held only by a
+    live client.
 
     The clock is the mtime of the scan marker, so a restart
     neither skips a day nor scans twice. The scan runs on a thread of

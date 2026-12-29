@@ -180,6 +180,17 @@ type tree_file =
   | Record
   | Private_config
   | Receipt of (string -> bool)
+  | Journal of
+      { wal_name : string
+      ; authority_name : string
+      ; fold :
+          'a.
+          authority:string ->
+          wal:string ->
+          init:'a ->
+          f:('a -> seq:int -> Yojson.Safe.t -> 'a) ->
+          ('a, string) result
+      }
 
 type source =
   | Tree  (** Every regular file below the entry is read. *)
@@ -187,7 +198,10 @@ type source =
       (** A store whose owner also writes non-JSON files. [Record] keeps
           the ordinary scan. [Private_config] is never opened. A [Receipt]
           must pass the owner's check on its complete bytes or the scan
-          fails. Symbolic links remain errors for all three. *)
+          fails. Both the log and the adjacent authority are [Journal].
+          They must occur in the same directory listing. The scan reads
+          the pair once through the owned-file boundary, then folds over
+          the owner's checked JSON records. Symbolic links remain errors. *)
   | Dated_tree of
       { is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool

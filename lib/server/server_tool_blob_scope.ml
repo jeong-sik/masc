@@ -1,7 +1,31 @@
 module M = Tool_blob_maintenance
 module Board = Masc_board_handlers.Board_paths
+module Inventory = Agent_core.Execution_journal_inventory
 
 let tree name = M.Store { name; classification = M.In_scope M.Tree }
+
+let execution_file ~root:_ ~path =
+  let call_under parent directory =
+    String.equal (Filename.basename (Filename.dirname directory)) parent
+    && Result.is_ok (Keeper_id.Trace_id.of_string (Filename.basename directory))
+  in
+  let dir = Filename.dirname path in
+  let name = Filename.basename path in
+  if (String.equal name Inventory.wal_name || String.equal name Inventory.authority_name)
+     && (call_under Keeper_fs.native_executions_dirname dir
+         || (String.equal (Filename.basename dir) Keeper_fs.request_journal_dirname
+             && call_under Keeper_fs.request_executions_dirname (Filename.dirname dir)))
+  then M.Journal
+      { wal_name = Inventory.wal_name
+      ; authority_name = Inventory.authority_name
+      ; fold = Inventory.fold
+      }
+  else M.Record
+;;
+
+let execution_tree name =
+  M.Store { name; classification = M.In_scope (M.Classified_tree execution_file) }
+;;
 
 (* The queue owns single-digest receipts directly in a Keeper's directory.
    Its GitHub CLI owns a few configuration files one level below. Never feed
@@ -18,7 +42,7 @@ let keeper_file ~root ~path =
   then M.Receipt Keeper_queue_receipt_store.is_signature_body
   else if owner keeper_dir && Keeper_github_identity.is_config_file ~keeper_dir ~path
   then M.Private_config
-  else M.Record
+  else execution_file ~root ~path
 ;;
 
 let tree_with_blob_bodies name =
@@ -122,7 +146,7 @@ let workspace =
          digests derived from the transcript, never a blob reference. *)
     ; no_reference Keeper_chat_store.chat_index_dirname
     ; tree Workspace_utils_paths_backend.messages_dirname
-    ; tree Workspace_init.traces_dirname
+    ; execution_tree Workspace_init.traces_dirname
     ; tree Keeper_msg_async_store.requests_dirname
       (* Published reports own every revision, whatever chat or logs keep.
          Their bodies live in [Tool_blob_store] and may embed [Attachment_store]
@@ -250,7 +274,7 @@ let workspace =
     ; no_reference Server_tls_material.tls_dirname
     (* Completion-review execution checkpoints persist [History.Stored] media
        references pointing into outer [.masc/tool_blobs]. *)
-    ; tree Verifier_review_execution.dirname
+    ; execution_tree Verifier_review_execution.dirname
     ; no_reference Web_push_file.dir_name
     ; no_reference Common.connectors_dirname
     ; no_reference Common.cache_dirname

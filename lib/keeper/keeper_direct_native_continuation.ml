@@ -143,7 +143,7 @@ let execution_dir binding call_id =
   match Fs_compat.get_fs_opt () with
   | None -> Error "native execution requires the application filesystem capability"
   | Some fs ->
-    Ok Eio.Path.(fs / binding.session_dir / "native-executions" / call_id)
+    Ok Eio.Path.(fs / binding.session_dir / Keeper_fs.native_executions_dirname / call_id)
 
 let open_projection_using runtime binding (call : Native.t) =
   let* () = if call.operation_digest = binding.execution_digest then Ok ()

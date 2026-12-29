@@ -72,6 +72,17 @@ type boundary =
     scan order. Snapshot scans skip indexing and return [Index.empty]. *)
 val finish : t -> boundary -> (int * Index.t * Execution_event.t list, failure) result
 
+(** Read the physical event inventory, checking frame, batch and envelope
+    identities. Payloads remain JSON. No index or executable event escapes. *)
+val fold_stored
+  :  correlation_id:Execution_event.Correlation_id.t
+  -> first_offset:int64
+  -> limit:int64
+  -> string
+  -> init:'a
+  -> f:('a -> seq:int -> Yojson.Safe.t -> 'a)
+  -> (int * 'a, failure) result
+
 (** Construct the footer described by a begin frame, for writing or
     comparison only. Callers must validate the sequence range and the
     digest of the actual events independently. *)

@@ -866,9 +866,9 @@ type commit_authority =
   ; last_seq : int
   }
 
-let authority_payload_to_yojson authority =
+let authority_payload_to_yojson ~format_version authority =
   `Assoc
-    [ "format_version", `Int store_format_version
+    [ "format_version", `Int format_version
     ; "scope_id", `String (Scope_id.to_string authority.scope_id)
     ; "correlation_id", `String (Event.Correlation_id.to_string authority.correlation_id)
     ; "committed_offset", `String (Int64.to_string authority.committed_offset)
@@ -876,15 +876,17 @@ let authority_payload_to_yojson authority =
     ]
 ;;
 
-let authority_to_string authority =
-  let payload = authority_payload_to_yojson authority in
+let encode_authority ~format_version authority =
+  let payload = authority_payload_to_yojson ~format_version authority in
   let payload_bytes = Yojson.Safe.to_string payload in
   let payload_sha256 = Sha256.(to_hex (digest_string payload_bytes)) in
   Yojson.Safe.to_string
     (`Assoc [ "authority", payload; "authority_sha256", `String payload_sha256 ])
 ;;
 
-let authority_of_string payload =
+let authority_to_string = encode_authority ~format_version:store_format_version
+
+let decode_authority ~purpose payload =
   let corrupt detail = Error (Corrupt_store { offset = 0L; detail }) in
   let* json = json_of_string ~offset:0L "execution commit authority" payload in
   let* outer =
@@ -948,7 +950,15 @@ let authority_of_string payload =
   in
   let* format_version = int_field "format_version" in
   let* () =
-    if format_version = store_format_version
+    (* Only execution needs proof of the current writer-lease rules. A
+       retention scan can read the same physical boundary without taking
+       ownership, resuming an execution or decoding its semantic payload. *)
+    let supported =
+      match purpose with
+      | `Execution -> format_version = store_format_version
+      | `Inventory -> format_version > 0 && format_version <= store_format_version
+    in
+    if supported
     then Ok ()
     else
       Error
@@ -980,10 +990,54 @@ let authority_of_string payload =
     if last_seq >= 0 then Ok () else corrupt "commit authority sequence is negative"
   in
   let authority = { scope_id; correlation_id; committed_offset; last_seq } in
-  if String.equal payload (authority_to_string authority)
+  if String.equal payload (encode_authority ~format_version authority)
   then Ok authority
   else corrupt "commit authority bytes are not canonical"
 ;;
+
+let authority_of_string = decode_authority ~purpose:`Execution
+
+module Inventory = struct
+  let wal_name = wal_name
+  let authority_name = authority_name
+
+  let fold ~authority ~wal ~init ~f =
+    (* Both inputs came from the host's owned-file reader. Never reopen a
+       path here. Do not put JSON parser diagnostics into server logs. *)
+    let* commit =
+      decode_authority ~purpose:`Inventory authority
+      |> Result.map_error (fun _ -> "invalid execution commit authority")
+    in
+    let limit = commit.committed_offset in
+    let* () =
+      if limit <= Int64.of_int (String.length wal)
+      then Ok ()
+      else Error "execution log is shorter than its committed prefix"
+    in
+    let* first = Frame.read_stored ~offset:0L ~limit wal in
+    let* scope_id, correlation_id =
+      match first.kind with
+      | Metadata ->
+        metadata_of_string ~offset:0L first.payload
+        |> Result.map_error (fun _ -> "invalid execution metadata")
+      | Batch_begin | Event_record | Batch_commit -> Error "missing execution metadata"
+    in
+    let* () =
+      if Scope_id.equal scope_id commit.scope_id
+         && Event.Correlation_id.equal correlation_id commit.correlation_id
+      then Ok ()
+      else Error "execution log and commit authority have different identities"
+    in
+    let* last_seq, result =
+      Replay.fold_stored ~correlation_id ~first_offset:first.next_offset ~limit wal ~init ~f
+      |> Result.map_error (fun (failure : Replay.failure) ->
+        Printf.sprintf "invalid execution batch at byte %Ld" failure.offset)
+    in
+    if last_seq = commit.last_seq
+    then Ok result
+    else Error "execution log and commit authority have different last sequences"
+  ;;
+end
 
 type authority_install_error =
   | Authority_not_installed of error

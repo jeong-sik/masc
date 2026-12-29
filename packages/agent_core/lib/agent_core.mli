@@ -41,6 +41,25 @@ module Tool_set = Tool_set
 module Log = Log
 module Caller_scope = Caller_scope
 module Event_envelope = Event_envelope
+
+(** The storage inventory reads event payloads for retention, even when
+    a stored execution can no longer be resumed by this runtime. *)
+module Execution_journal_inventory : sig
+  val wal_name : string
+  val authority_name : string
+
+  (** Fold over the stored JSON of each event inside the checked commit
+      boundary. No filesystem access, scheduler, writer claim or replay.
+      The callback must only accumulate a provisional result. Discard it
+      on error, including an invalid batch footer after the final event. *)
+  val fold
+    :  authority:string
+    -> wal:string
+    -> init:'a
+    -> f:('a -> seq:int -> Yojson.Safe.t -> 'a)
+    -> ('a, string) result
+end
+
 module Event_bus = Event_bus
 module Telemetry_bus = Telemetry_bus
 module Skill_document = Skill_document

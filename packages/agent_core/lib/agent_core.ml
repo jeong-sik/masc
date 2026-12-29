@@ -77,6 +77,7 @@ module Tool_set = Tool_set
 module Log = Log
 module Caller_scope = Caller_scope
 module Event_envelope = Event_envelope
+module Execution_journal_inventory = Execution_event_store.Inventory
 module Event_bus = Event_bus
 module Telemetry_bus = Telemetry_bus
 module Skill_document = Skill_document

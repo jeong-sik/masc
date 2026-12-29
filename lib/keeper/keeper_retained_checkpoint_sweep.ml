@@ -177,8 +177,6 @@ let remove_unreferenced ~live dir report =
       report
       names
 
-let native_executions_dirname = "native-executions"
-
 (* Content-addressed checkpoint blobs ([objects/]) and per-call native
    execution journals ([native-executions/]) sit inside a session directory
    beside [accepted-checkpoints/] and hold tens of thousands of entries but
@@ -187,7 +185,7 @@ let native_executions_dirname = "native-executions"
    12.8 s reduced to 0.1 s). *)
 let is_non_session_subtree name =
   String.equal name Keeper_checkpoint_object_store.dirname
-  || String.equal name native_executions_dirname
+  || String.equal name Keeper_fs.native_executions_dirname
 
 (* Every session directory under the session root is visited, at any depth,
    skipping non-session content subtrees inside session directories (depth > 0);

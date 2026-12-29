@@ -320,6 +320,106 @@ let test_keeper_receipts_leave_history_readable () =
         Alcotest.(check string) "a symlink under a known name still blocks the scan" login path
       | _ -> Alcotest.fail "a symlink was treated as a regular login file")
 
+(* Write through the product's tool and journal paths. The tool's result
+   exists in no chat history or tool-call ledger. *)
+let write_journal ~sw ~env ~runtime directory marker =
+  let module Core = Agent_core in
+  let dir = Eio.Path.(Eio.Stdenv.fs env / directory) in
+  Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir;
+  let tool =
+    Core.Tool.create ~name:"read_result" ~description:"Read a stored result" ~parameters:[]
+      (fun _ -> Ok { Core.Types.content = marker; content_blocks = None; _meta = None })
+  in
+  let response content stop_reason : Core.Types.api_response =
+    { id = "inventory-response"; model = "test-model"; content; unreadable_tool_uses = []
+    ; stop_reason; usage = None; telemetry = None }
+  in
+  let responses = ref
+      [ response [Llm_provider.Types.ToolUse
+                    {id="call-one"; name="read_result"; input=`Assoc []}] Core.Types.StopToolUse
+      ; response [Llm_provider.Types.Text "done"] Core.Types.EndTurn ]
+  in
+  let next () =
+    match !responses with
+    | item :: rest -> responses := rest; Ok item
+    | [] -> Alcotest.fail "unexpected call to fixture provider"
+  in
+  let transport = Llm_provider.Llm_transport.custom
+      { complete_sync = (fun _ -> {Llm_provider.Llm_transport.response=next (); latency_ms=None})
+      ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> next ()) }
+  in
+  let provider = Llm_provider.Provider_config.make ~kind:OpenAI_compat ~provider_id:"test"
+      ~base_url:"http://test.invalid" ~model_id:"test-model" ~request_path:"/v1/chat/completions" ()
+  in
+  let agent =
+    Core.Agent.create ~media_store:(Core.History.Memory_store.create ())
+      ~net:(Eio.Stdenv.net env) ~tools:[tool]
+      ~config:{(Core.Types.default_config ~model:"test-model") with name="journal-owner"}
+      ~options:{Core.Agent.default_options with transport=Some transport; provider_config=Some provider} ()
+  in
+  let execution_store = Core.Agent.execution_store ~runtime ~dir () in
+  match Core.Agent.run ~sw ~execution_store agent "read the result" with
+  | Ok _ -> ()
+  | Error error -> Alcotest.fail (Core.Error.to_string error)
+
+let test_journals_hold_results () =
+  with_temp_dir (fun base_path ->
+      let module Inventory = Agent_core.Execution_journal_inventory in
+      let store = B.create ~base_path in
+      let root = Common.masc_dir_from_base_path ~base_path in
+      let marker bytes = O.encode_for_agent_core (O.Stored (put store bytes)) in
+      let keeper = Filename.concat root "keepers/keeper-a/request-executions/call-a/journal" in
+      let trace = Filename.concat root "traces/trace-a/native-executions/call-b" in
+      let reviewer = Filename.concat root
+          "verifier-executions/review/.masc/keepers/reviewer/request-executions/call-c/journal" in
+      let unused = put store "not referenced by any event" in
+      Eio_main.run (fun env ->
+        Eio.Switch.run (fun sw ->
+          let runtime =
+            match Agent_core.Agent.create_execution_runtime ~sw
+                    ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~domain_count:1 with
+            | Ok value -> value
+            | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+          in
+          List.iter (fun path -> write_journal ~sw ~env ~runtime path (marker path))
+            [keeper; trace; reviewer]));
+      let ordinary = Filename.concat root "keepers/keeper-a/events.v1.wal" in
+      Fs_compat.save_file ordinary (Yojson.Safe.to_string (`String (marker "ordinary history")));
+      forget_marks ();
+      let report = observe_ok ~base_path in
+      Alcotest.(check int) "three actual results and a non-journal with the same name"
+        4 report.live_digests;
+      Alcotest.(check int) "only the unrelated result is a candidate" 1 report.candidates;
+      let authority dir = Filename.concat dir Inventory.authority_name in
+      let wal = Filename.concat keeper Inventory.wal_name in
+      let missing path =
+        let bytes = In_channel.with_open_bin path In_channel.input_all in
+        Sys.remove path;
+        (match S.observe ~base_path ~scope with
+         | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_read_failed error)) ->
+           Alcotest.(check string) "the scan identifies the missing companion" path error.path
+         | _ -> Alcotest.fail "an unpaired journal was counted as empty");
+        Fs_compat.save_file path bytes;
+        Alcotest.(check int) "the restored pair holds its result again"
+          4 (observe_ok ~base_path).live_digests
+      in
+      missing wal;
+      missing (authority keeper);
+      let original = In_channel.with_open_bin (authority keeper) In_channel.input_all in
+      Fs_compat.save_file (authority keeper)
+        (In_channel.with_open_bin (authority trace) In_channel.input_all);
+      (match S.observe ~base_path ~scope with
+       | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_parse_failed {path; _})) ->
+         Alcotest.(check string) "mismatched authority blocks this journal" wal path
+       | _ -> Alcotest.fail "accepted another journal's authority");
+      Fs_compat.save_file (authority keeper) original;
+      Sys.remove (authority trace);
+      Unix.symlink (authority keeper) (authority trace);
+      (match S.observe ~base_path ~scope with
+       | Error (S.Scan_failed _) -> ()
+       | _ -> Alcotest.fail "followed a journal authority symlink");
+      Alcotest.(check bool) "the failed scan removes nothing" true (fetch_exists store unused))
+
 let test_empty_sqlite_and_lane_addon_stores_leave_sweep_classified () =
   with_temp_dir (fun base_path ->
       Unix.chmod base_path 0o700;
@@ -1348,6 +1448,8 @@ let () =
             test_finder_file_below_a_store_does_not_end_the_scan
         ; Alcotest.test_case "Keeper receipts, private configuration and adjacent records" `Quick
             test_keeper_receipts_leave_history_readable
+        ; Alcotest.test_case "Keeper, native and verification journal results" `Quick
+            test_journals_hold_results
         ; Alcotest.test_case "empty sqlite and lane-addon stores leave sweep classified" `Quick
             test_empty_sqlite_and_lane_addon_stores_leave_sweep_classified
         ; Alcotest.test_case "the folder of the persons leaves the sweep classified" `Quick

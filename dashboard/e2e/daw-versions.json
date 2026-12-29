@@ -1,0 +1,75 @@
+{
+  "base": "3c3b143f1af14358ae906ece400e387410731fff",
+  "head": "c961f4c8b7336c700bfe4df253f8d209e6600c61",
+  "files": {
+    "bundle-studio-package.mjs": {
+      "base": "641f640405af1cd81675df8355555501d22bafed",
+      "change": "162b588784b46f68256999b8da1c0f53d38ef120",
+      "table": [
+        [
+          17,
+          1,
+          "  entryPoints: { studio: './studio-web/studio.mjs' },"
+        ]
+      ]
+    },
+    "midi-source.mjs": {
+      "base": "f44e852f6d9966a82158312cedd0e8426d13f598",
+      "change": "13daa778ed34292ac61b6d23033400d494e8465c",
+      "table": [
+        [
+          402,
+          4,
+          "    for (const event of encodedEvents(events)) { await checkpoint?.(); bytes.push(event) }"
+        ]
+      ]
+    },
+    "studio-performance.mjs": {
+      "base": "562a3321fbbff9a1a9e54e1581926323cbdfc8ec",
+      "change": "bfba67d6390c5365a081911ac4247e64e17d7caf",
+      "table": [
+        [
+          159,
+          1
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "89fb6e03971e97b9c4b10fbdd61d6932d7b2cb80",
+      "change": "318f98c4d02561710ee7fc3e72da5c490f585b92",
+      "table": [
+        [
+          2634,
+          1
+        ],
+        [
+          606,
+          8,
+          "    const midi = applySourceEdits(song.kind, song.midi, sourceEdits())",
+          "    return performanceMidi(timing, midi, draft.parts, tracks, trackSounds(draft.tracks), maxTick)"
+        ],
+        [
+          491,
+          1
+        ],
+        [
+          449,
+          1
+        ],
+        [
+          5,
+          2,
+          "import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'"
+        ]
+      ]
+    },
+    "studio-web/playback-worker.mjs": {
+      "change": "f861b75cc7e9c53d0da4e6e02f3084cdbf3ead39",
+      "base": null
+    },
+    "studio-web/playback.mjs": {
+      "change": "9bca36f5063c60e6b9b1023c5c4f7712b5da76ed",
+      "base": null
+    }
+  }
+}

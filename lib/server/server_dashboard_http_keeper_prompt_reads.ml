@@ -32,8 +32,8 @@ let turn_cache_key ~config ~keeper ~turn_ref =
     [ Workspace.masc_dir config; keeper; Ids.Turn_ref.to_string turn_ref ]
 ;;
 
-(* Each answer is kept while the newest day file of its store is the same
-   one, of the same size and times. *)
+(* Each answer is kept while the newest day file of every store it reads
+   is the same one, of the same size and times. *)
 let provider_input_manifest_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_captures_index_cache = Read_cache.create ~max_entries:64 ~ttl_s:30.0
 let prompt_capture_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
@@ -531,10 +531,15 @@ let handle_cache_outcome_get state req reqd name =
           let cost_store =
             Cost_ledger.store_of_base_path ~base_path:config.Workspace.base_path
           in
+          let stamp () =
+            match latest_store_file_stamp pi_store, latest_store_file_stamp cost_store with
+            | Some pi_s, Some cost_s -> Some (pi_s ^ "\000" ^ cost_s)
+            | None, _ | Some _, None -> None
+          in
           Read_cache.read
             cache_outcome_cache
             ~key:(turn_cache_key ~config ~keeper ~turn_ref)
-            ~stamp:(combined_store_stamp pi_store cost_store)
+            ~stamp
             ~settled:cache_outcome_is_settled
             (fun () ->
               Keeper_cache_outcome.read

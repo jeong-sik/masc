@@ -17,6 +17,13 @@ let db_path ~base_path =
   Filename.concat (Filename.concat base_path Common.masc_dirname) database_filename
 ;;
 
+let commits : (string -> unit) Subscriber_list.t = Subscriber_list.create ()
+
+let subscribe_commits ~base_path changed =
+  let path = db_path ~base_path in
+  Subscriber_list.add commits (fun written -> if String.equal path written then changed ())
+;;
+
 let regular_nonempty_file path =
   match Unix.lstat path with
   | st -> st.Unix.st_kind = Unix.S_REG && st.Unix.st_size > 0
@@ -190,15 +197,19 @@ let write_transaction path ~without_schema body =
   match Sqlite3.db_open ~mode:`NO_CREATE path with
   | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (Db_unavailable detail)
   | db ->
-    with_connection db (fun db ->
-      let* () = Sqlite_file.configure_lock_wait db |> unavailable in
-      let* () =
-        Sql.exec db ~operation:"set the writer's options"
-          "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;"
-      in
-      let* ready = has_schema db in
-      let* () = if ready then Ok () else without_schema db in
-      Sql.transaction db Sqlite_statement.Write (fun () -> body db))
+    let+ value =
+      with_connection db (fun db ->
+        let* () = Sqlite_file.configure_lock_wait db |> unavailable in
+        let* () =
+          Sql.exec db ~operation:"set the writer's options"
+            "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;"
+        in
+        let* ready = has_schema db in
+        let* () = if ready then Ok () else without_schema db in
+        Sql.transaction db Sqlite_statement.Write (fun () -> body db))
+    in
+    Subscriber_list.notify commits ~name:"World memory commit" (fun tell -> tell path);
+    value
 ;;
 
 let update ~base_path ~now ~actor body =

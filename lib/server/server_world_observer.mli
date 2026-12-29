@@ -13,6 +13,9 @@ val answer
   -> (Yojson.Safe.t, Server_refusal.t) result
 (** [report] observes the actual stage and seat or dispatch decision.
     It may run with a model permit held and must not block.
+    A queued call rechecks the session on account changes and expiry, and
+    its memory coverage on in-process writes or changes of readership.
+    Dispatch and publication recheck even when no change was announced.
     A whole-scene question first selects from the visible catalog. Pinned
     readings keep all supplied links, comparisons require both endpoints.
     Only a draft supported by a separate review is returned. The response

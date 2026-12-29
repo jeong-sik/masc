@@ -62,4 +62,5 @@ let subscribe audience changed =
 ;;
 
 let subscribe_changed = subscribe Personal_list
+let affects_readers = changes_keepers Shared_reader
 let subscribe_reader_changes = subscribe Shared_reader

@@ -17,6 +17,12 @@ val invalid : ('a, string) result -> ('a, error) result
 val database_filename : string
 val db_path : base_path:string -> string
 
+val subscribe_commits : base_path:string -> (unit -> unit) -> (unit -> unit)
+(** An in-process [update] or [write] at this path has committed, possibly
+    without changing anything the reader uses. Subscribe before checking.
+    The callback must not block. The result removes the subscription.
+    External writers or other spellings of the path need an explicit read. *)
+
 (** Whether the database file is there to read. [Absent] is no file, or one
     that was created and never written. [Unreadable] is a path that cannot be
     looked at (permission, I/O) or is not a plain file; the reason is in the

@@ -77,9 +77,48 @@ module Private_jsonl_cursor = struct
   ;;
 end
 
+module Private_jsonl_version = struct
+  type t =
+    | Absent
+    | File of
+        { device : int
+        ; inode : int
+        ; size : int
+        ; modified_at : float
+        }
+
+  let cursor = function
+    | Absent -> Private_jsonl_cursor.Missing
+    | File { device; inode; size; modified_at = _ } ->
+      Private_jsonl_cursor.Present { device; inode; end_offset = size }
+  ;;
+
+  let equal left right =
+    match left, right with
+    | Absent, Absent -> true
+    | File left, File right ->
+      Int.equal left.device right.device
+      && Int.equal left.inode right.inode
+      && Int.equal left.size right.size
+      && Float.equal left.modified_at right.modified_at
+    | Absent, File _ | File _, Absent -> false
+  ;;
+
+  let is_absent = function
+    | Absent -> true
+    | File _ -> false
+  ;;
+
+  let size = function
+    | Absent -> 0
+    | File { size; _ } -> size
+  ;;
+end
+
 type private_jsonl_read =
   { bytes : string
   ; cursor : Private_jsonl_cursor.t
+  ; version : Private_jsonl_version.t
   }
 
 type private_jsonl_snapshot =
@@ -87,8 +126,17 @@ type private_jsonl_snapshot =
   ; cursor : Private_jsonl_cursor.t
   }
 
-let snapshot_of_read ({ bytes; cursor } : private_jsonl_read) =
+let snapshot_of_read ({ bytes; cursor; version = _ } : private_jsonl_read) =
   { content = Fs_compat_private_jsonl_content.of_read bytes; cursor }
+;;
+
+type private_jsonl_expected =
+  | Same_content of private_jsonl_snapshot
+  | Same_version of Private_jsonl_version.t
+
+let private_jsonl_expected_cursor = function
+  | Same_content snapshot -> snapshot.cursor
+  | Same_version version -> Private_jsonl_version.cursor version
 ;;
 
 type private_jsonl_transaction_operation =
@@ -144,8 +192,14 @@ type ('value, 'error) private_file_transaction_outcome =
 type private_jsonl_transaction_success =
   | Read_succeeded of private_jsonl_read
   | Snapshot_succeeded of private_jsonl_snapshot
+  | Version_succeeded of Private_jsonl_version.t
   | Cursor_succeeded of Private_jsonl_cursor.t
   | Cursor_precondition_succeeded of Private_jsonl_cursor.t
+
+let private_jsonl_expected_success = function
+  | Same_content snapshot -> Snapshot_succeeded snapshot
+  | Same_version version -> Version_succeeded version
+;;
 
 type private_jsonl_transaction_primary =
   | Transaction_succeeded of private_jsonl_transaction_success
@@ -222,7 +276,10 @@ let private_jsonl_read_success_receipt = function
      | Some (Read_succeeded value, settlement_error) ->
        Ok { value; settlement_error = Some settlement_error }
      | Some
-         ( (Snapshot_succeeded _ | Cursor_succeeded _ | Cursor_precondition_succeeded _)
+         ( ( Snapshot_succeeded _
+           | Version_succeeded _
+           | Cursor_succeeded _
+           | Cursor_precondition_succeeded _ )
          , _ )
      | None -> Error error)
 ;;
@@ -234,7 +291,25 @@ let private_jsonl_snapshot_success_receipt = function
      | Some (Snapshot_succeeded value, settlement_error) ->
        Ok { value; settlement_error = Some settlement_error }
      | Some
-         ( (Read_succeeded _ | Cursor_succeeded _ | Cursor_precondition_succeeded _)
+         ( ( Read_succeeded _
+           | Version_succeeded _
+           | Cursor_succeeded _
+           | Cursor_precondition_succeeded _ )
+         , _ )
+     | None -> Error error)
+;;
+
+let private_jsonl_version_success_receipt = function
+  | Ok value -> Ok { value; settlement_error = None }
+  | Error error ->
+    (match private_jsonl_settlement_success error with
+     | Some (Version_succeeded value, settlement_error) ->
+       Ok { value; settlement_error = Some settlement_error }
+     | Some
+         ( ( Read_succeeded _
+           | Snapshot_succeeded _
+           | Cursor_succeeded _
+           | Cursor_precondition_succeeded _ )
          , _ )
      | None -> Error error)
 ;;
@@ -246,7 +321,10 @@ let private_jsonl_cursor_success_receipt = function
      | Some (Cursor_succeeded value, settlement_error) ->
        Ok { value; settlement_error = Some settlement_error }
      | Some
-         ( (Read_succeeded _ | Snapshot_succeeded _ | Cursor_precondition_succeeded _)
+         ( ( Read_succeeded _
+           | Snapshot_succeeded _
+           | Version_succeeded _
+           | Cursor_precondition_succeeded _ )
          , _ )
      | None -> Error error)
 ;;
@@ -366,6 +444,10 @@ let rec private_jsonl_transaction_error_to_string = function
         Printf.sprintf
           "private JSONL snapshot operation succeeded (cursor=%s)"
           (Private_jsonl_cursor.to_string snapshot.cursor)
+      | Transaction_succeeded (Version_succeeded version) ->
+        Printf.sprintf
+          "private JSONL version operation succeeded (cursor=%s)"
+          (Private_jsonl_cursor.to_string (Private_jsonl_version.cursor version))
       | Transaction_succeeded (Cursor_succeeded cursor) ->
         Printf.sprintf
           "private JSONL cursor operation succeeded (cursor=%s)"
@@ -817,6 +899,19 @@ let private_jsonl_cursor_of_stats stats =
          { device = stats.Unix.st_dev
          ; inode = stats.Unix.st_ino
          ; end_offset = stats.Unix.st_size
+         })
+;;
+
+let private_jsonl_version_of_stats stats =
+  if stats.Unix.st_kind <> Unix.S_REG
+  then Error (Unexpected_transaction_file_kind stats.Unix.st_kind)
+  else
+    Ok
+      (Private_jsonl_version.File
+         { device = stats.Unix.st_dev
+         ; inode = stats.Unix.st_ino
+         ; size = stats.Unix.st_size
+         ; modified_at = stats.Unix.st_mtime
          })
 ;;
 

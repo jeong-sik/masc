@@ -304,10 +304,10 @@ let read_private_jsonl_window_locked ~io path ~after ~max_bytes =
   | Ok None ->
     let actual = Private_jsonl_cursor.Missing in
     (match after with
-     | None -> Ok { bytes = ""; cursor = actual }
+     | None -> Ok { bytes = ""; cursor = actual; version = Private_jsonl_version.Absent }
      | Some expected ->
        if Private_jsonl_cursor.equal expected actual
-       then Ok { bytes = ""; cursor = actual }
+       then Ok { bytes = ""; cursor = actual; version = Private_jsonl_version.Absent }
        else Error (Cursor_mismatch { expected; actual }))
   | Ok (Some fd) ->
     private_jsonl_with_fd
@@ -355,8 +355,9 @@ let read_private_jsonl_window_locked ~io path ~after ~max_bytes =
                       else private_jsonl_cursor_of_stats { stats with Unix.st_size = end_offset }
                     in
                     Result.bind cursor (fun cursor ->
-                      private_jsonl_read_exact fd ~from ~end_offset
-                      |> Result.map (fun bytes -> { bytes; cursor }))))))
+                      Result.bind (private_jsonl_version_of_stats stats) (fun version ->
+                        private_jsonl_read_exact fd ~from ~end_offset
+                        |> Result.map (fun bytes -> { bytes; cursor; version })))))))
 ;;
 
 let read_private_jsonl_locked ~io path ~after =
@@ -373,18 +374,62 @@ let read_private_jsonl_durable_locked_with_io ~io path ~after =
   read_private_jsonl_durable_window_with_io ~io path ~after ~max_bytes:None
 ;;
 
-let verify_private_jsonl_snapshot_locked ~io path ~(expected : private_jsonl_snapshot) =
+(* What a write or a guard asks of the file besides its cursor. [stats] are
+   [fd]'s own. *)
+let private_jsonl_verify_expected fd ~path ~stats expected =
   let open Result.Syntax in
-  let success () = Snapshot_succeeded expected in
+  let* matches =
+    match expected with
+    | Same_content snapshot ->
+      private_jsonl_verify_exact_content fd ~expected:snapshot.content
+        ~end_offset:stats.Unix.st_size
+    | Same_version version ->
+      private_jsonl_version_of_stats stats
+      |> Result.map (Private_jsonl_version.equal version)
+  in
+  if matches then Ok () else Error (Transaction_content_changed { path })
+;;
+
+let private_jsonl_verify_expected_missing ~path expected =
+  let expected_cursor = private_jsonl_expected_cursor expected in
+  let actual = Private_jsonl_cursor.Missing in
+  if not (Private_jsonl_cursor.equal expected_cursor actual)
+  then Error (Cursor_mismatch { expected = expected_cursor; actual })
+  else (
+    match expected with
+    | Same_content snapshot
+      when Fs_compat_private_jsonl_content.length snapshot.content <> 0 ->
+      Error (Transaction_content_changed { path })
+    | Same_content _ | Same_version _ -> Ok ())
+;;
+
+(* The open file is the expected one, ends in a whole row and is still what
+   [path] names. The stats are the ones the check was made with. *)
+let private_jsonl_verify_expected_open fd ~path expected =
+  let open Result.Syntax in
+  let* stats =
+    private_jsonl_capture Inspect_transaction_data (fun () -> Unix.fstat fd)
+    |> Result.map_error (fun failure -> Private_jsonl_operation_failed failure)
+  in
+  let* actual = private_jsonl_cursor_of_stats stats in
+  let expected_cursor = private_jsonl_expected_cursor expected in
+  let* () =
+    if Private_jsonl_cursor.equal expected_cursor actual
+    then Ok ()
+    else Error (Cursor_mismatch { expected = expected_cursor; actual })
+  in
+  let* () = private_jsonl_validate_complete_tail fd stats.Unix.st_size in
+  let* () = private_jsonl_verify_expected fd ~path ~stats expected in
+  let* () = private_jsonl_validate_open_binding ~operation:Inspect_transaction_path ~path fd in
+  Ok stats
+;;
+
+let verify_private_jsonl_expected_locked ~io path ~expected =
+  let open Result.Syntax in
+  let success () = private_jsonl_expected_success expected in
   let* opened = private_jsonl_open_existing ~close_fd:io.close_fd path [ Unix.O_RDONLY ] in
   match opened with
-  | None ->
-    let actual = Private_jsonl_cursor.Missing in
-    if not (Private_jsonl_cursor.equal expected.cursor actual)
-    then Error (Cursor_mismatch { expected = expected.cursor; actual })
-    else if Fs_compat_private_jsonl_content.length expected.content <> 0
-    then Error (Transaction_content_changed { path })
-    else Ok ()
+  | None -> private_jsonl_verify_expected_missing ~path expected
   | Some fd ->
     private_jsonl_with_fd
       ~close_operation:Close_transaction_data
@@ -392,30 +437,8 @@ let verify_private_jsonl_snapshot_locked ~io path ~(expected : private_jsonl_sna
       ~success
       fd
       (fun () ->
-         let* stats =
-           private_jsonl_capture Inspect_transaction_data (fun () -> Unix.fstat fd)
-           |> Result.map_error (fun failure -> Private_jsonl_operation_failed failure)
-         in
-         let* actual = private_jsonl_cursor_of_stats stats in
-         let* () =
-           if Private_jsonl_cursor.equal expected.cursor actual
-           then Ok ()
-           else Error (Cursor_mismatch { expected = expected.cursor; actual })
-         in
-         let* () = private_jsonl_validate_complete_tail fd stats.Unix.st_size in
-         let* matches =
-           private_jsonl_verify_exact_content
-             fd
-             ~expected:expected.content
-             ~end_offset:stats.Unix.st_size
-         in
-         let* () =
-           if matches then Ok () else Error (Transaction_content_changed { path })
-         in
-         private_jsonl_validate_open_binding
-           ~operation:Inspect_transaction_path
-           ~path
-           fd)
+         private_jsonl_verify_expected_open fd ~path expected
+         |> Result.map (fun (_ : Unix.stats) -> ()))
 ;;
 
 let read_private_jsonl_durable_locked_result path ~after =
@@ -448,11 +471,12 @@ let private_jsonl_recover_snapshot fd =
     |> Result.map_error (fun failure -> Private_jsonl_operation_failed failure)
   in
   let* stats = capture Inspect_transaction_data (fun () -> Unix.fstat fd) in
-  let* actual = private_jsonl_cursor_of_stats stats in
+  let* version = private_jsonl_version_of_stats stats in
   match private_jsonl_validate_complete_tail fd stats.Unix.st_size with
   | Ok () ->
     private_jsonl_read_exact fd ~from:0 ~end_offset:stats.Unix.st_size
-    |> Result.map (fun bytes -> { bytes; cursor = actual })
+    |> Result.map (fun bytes ->
+      { bytes; cursor = Private_jsonl_version.cursor version; version })
   | Error (Incomplete_transaction_tail { end_offset }) ->
     let* bytes = private_jsonl_read_exact fd ~from:0 ~end_offset in
     let complete_length = private_jsonl_last_complete_row_length bytes in
@@ -460,8 +484,12 @@ let private_jsonl_recover_snapshot fd =
       Unix.ftruncate fd complete_length) in
     let* () = capture Sync_transaction_data (fun () -> Unix.fsync fd) in
     let* truncated_stats = capture Inspect_transaction_data (fun () -> Unix.fstat fd) in
-    let* cursor = private_jsonl_cursor_of_stats truncated_stats in
-    Ok { bytes = String.sub bytes 0 complete_length; cursor }
+    let* version = private_jsonl_version_of_stats truncated_stats in
+    Ok
+      { bytes = String.sub bytes 0 complete_length
+      ; cursor = Private_jsonl_version.cursor version
+      ; version
+      }
   (* Recovery is scoped to [Incomplete_transaction_tail]; every other typed
      failure propagates exactly as the general read path surfaces it. *)
   | Error
@@ -486,7 +514,12 @@ let recover_private_jsonl_durable_locked_with_io ~io path =
   with_private_jsonl_stable_lock ~io ~success path @@ fun ~dir:_ ~path ->
   match private_jsonl_open_existing ~close_fd:io.close_fd path [ Unix.O_RDWR ] with
   | Error _ as error -> error
-  | Ok None -> Ok { bytes = ""; cursor = Private_jsonl_cursor.Missing }
+  | Ok None ->
+    Ok
+      { bytes = ""
+      ; cursor = Private_jsonl_cursor.Missing
+      ; version = Private_jsonl_version.Absent
+      }
   | Ok (Some fd) ->
     private_jsonl_with_fd
       ~close_operation:Close_transaction_data
@@ -718,7 +751,7 @@ let private_jsonl_replace_locked
                    (Rewrite_published_durability_unknown
                       { cursor = None; failure })
                | Ok stats ->
-                 (match private_jsonl_cursor_of_stats stats with
+                 (match private_jsonl_version_of_stats stats with
                   | Error error ->
                     let failure =
                       private_jsonl_failure
@@ -728,17 +761,19 @@ let private_jsonl_replace_locked
                     Error
                       (Rewrite_published_durability_unknown
                          { cursor = None; failure })
-                  | Ok cursor ->
+                  | Ok version ->
                     (match private_jsonl_capture Sync_rewrite_parent (fun () ->
                        Option.iter (fun before_sync -> before_sync dir)
                          before_sync_rewrite_parent;
                        fsync_parent_directory dir)
                      with
-                     | Ok () -> Ok cursor
+                     | Ok () -> Ok version
                      | Error failure ->
                        Error
                          (Rewrite_published_durability_unknown
-                            { cursor = Some cursor; failure })))))
+                            { cursor = Some (Private_jsonl_version.cursor version)
+                            ; failure
+                            })))))
        with
        | Eio.Cancel.Cancelled _ as cancellation ->
          let bt = Printexc.get_raw_backtrace () in
@@ -756,10 +791,11 @@ type private_jsonl_append_observation =
 type private_jsonl_append_precondition =
   | Append_without_precondition
   | Append_at_cursor of Private_jsonl_cursor.t
-  | Append_at_snapshot of private_jsonl_snapshot
+  | Append_to of private_jsonl_expected
 
-(* [success] names the committed cursor in a settlement failure: the caller
-   chooses it because an at-snapshot append reports the snapshot it made. *)
+(* Returns the version the append left. [success] names it in a settlement
+   failure: the caller chooses how, because an at-snapshot append reports the
+   snapshot it made. *)
 let append_private_jsonl_locked_with_io
       ?(observe=ignore) ~io ~dir path ~precondition ~success suffix =
   if String.equal suffix ""
@@ -771,7 +807,7 @@ let append_private_jsonl_locked_with_io
       let expected = match precondition with
         | Append_without_precondition -> None
         | Append_at_cursor cursor -> Some cursor
-        | Append_at_snapshot snapshot -> Some snapshot.cursor in
+        | Append_to expected -> Some (private_jsonl_expected_cursor expected) in
       match expected with
       | Some expected when not (Private_jsonl_cursor.equal expected actual) ->
         Error (Cursor_mismatch { expected; actual })
@@ -785,10 +821,8 @@ let append_private_jsonl_locked_with_io
     | None ->
       let* () = check_cursor Private_jsonl_cursor.Missing in
       let* () = match precondition with
-        | Append_at_snapshot snapshot
-          when Fs_compat_private_jsonl_content.length snapshot.content <> 0 ->
-          Error (Transaction_content_changed { path })
-        | Append_without_precondition | Append_at_cursor _ | Append_at_snapshot _ -> Ok () in
+        | Append_without_precondition | Append_at_cursor _ -> Ok ()
+        | Append_to expected -> private_jsonl_verify_expected_missing ~path expected in
       private_jsonl_replace_locked ~dir path suffix
     | Some fd ->
       private_jsonl_with_fd
@@ -809,7 +843,7 @@ let append_private_jsonl_locked_with_io
              | Ok () -> Ok stats.Unix.st_size
              | Error (Incomplete_transaction_tail _ as error) ->
                (match precondition with
-                | Append_at_cursor _ | Append_at_snapshot _ -> Error error
+                | Append_at_cursor _ | Append_to _ -> Error error
                 | Append_without_precondition ->
                   private_jsonl_recover_snapshot fd
                   |> Result.map (fun (recovered : private_jsonl_read) ->
@@ -832,15 +866,10 @@ let append_private_jsonl_locked_with_io
            in
            let* () = match precondition with
              | Append_without_precondition | Append_at_cursor _ -> Ok ()
-             | Append_at_snapshot expected ->
-               let* matches =
-                 private_jsonl_verify_exact_content fd
-                   ~expected:expected.content ~end_offset:stats.Unix.st_size
-               in
-               if not matches
-               then Error (Transaction_content_changed { path })
-               else private_jsonl_validate_open_binding
-                   ~operation:Inspect_transaction_path ~path fd in
+             | Append_to expected ->
+               let* () = private_jsonl_verify_expected fd ~path ~stats expected in
+               private_jsonl_validate_open_binding
+                 ~operation:Inspect_transaction_path ~path fd in
            let* () = capture Set_transaction_data_permissions (fun () ->
              Unix.fchmod fd 0o600) in
            (* See POSIX lseek: O_APPEND owns writes; this resets reads. *)
@@ -851,9 +880,9 @@ let append_private_jsonl_locked_with_io
              |> Result.map_error (fun error -> Transaction_append_failed error)
            in
            let* committed_stats = capture Inspect_transaction_data (fun () -> Unix.fstat fd) in
-           let* cursor = private_jsonl_cursor_of_stats committed_stats in
+           let* version = private_jsonl_version_of_stats committed_stats in
            observe {before=stats;after=committed_stats;suffix};
-           Ok cursor)
+           Ok version)
 ;;
 
 let append_private_jsonl_durable_stable_with_io
@@ -862,10 +891,11 @@ let append_private_jsonl_durable_stable_with_io
      || not (Char.equal suffix.[String.length suffix - 1] '\n')
   then Error Invalid_transaction_suffix
   else
-    let success cursor = Cursor_succeeded cursor in
+    let success version = Cursor_succeeded (Private_jsonl_version.cursor version) in
     with_private_jsonl_stable_lock ~io ~success
       path (fun ~dir ~path ->
         append_private_jsonl_locked_with_io ~observe ~io ~dir path ~precondition ~success suffix)
+    |> Result.map Private_jsonl_version.cursor
 ;;
 
 (* The snapshot after the append holds the earlier pieces and [suffix] as one
@@ -873,11 +903,17 @@ let append_private_jsonl_durable_stable_with_io
 let append_private_jsonl_snapshot_locked ~io ~dir path ~(expected : private_jsonl_snapshot)
     suffix =
   let content = Fs_compat_private_jsonl_content.append expected.content suffix in
-  let snapshot cursor = { content; cursor } in
+  let snapshot version = { content; cursor = Private_jsonl_version.cursor version } in
   append_private_jsonl_locked_with_io ~io ~dir path
-    ~precondition:(Append_at_snapshot expected)
-    ~success:(fun cursor -> Snapshot_succeeded (snapshot cursor)) suffix
+    ~precondition:(Append_to (Same_content expected))
+    ~success:(fun version -> Snapshot_succeeded (snapshot version)) suffix
   |> Result.map snapshot
+;;
+
+let append_private_jsonl_version_locked ~io ~dir path ~expected suffix =
+  append_private_jsonl_locked_with_io ~io ~dir path
+    ~precondition:(Append_to (Same_version expected))
+    ~success:(fun version -> Version_succeeded version) suffix
 ;;
 
 let append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix =
@@ -888,6 +924,16 @@ let append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix =
     with_private_jsonl_stable_lock ~io ~success:(fun snapshot -> Snapshot_succeeded snapshot)
       path (fun ~dir ~path ->
         append_private_jsonl_snapshot_locked ~io ~dir path ~expected suffix)
+;;
+
+let append_private_jsonl_durable_at_version_with_io ~io path ~expected suffix =
+  if String.equal suffix ""
+     || not (Char.equal suffix.[String.length suffix - 1] '\n')
+  then Error Invalid_transaction_suffix
+  else
+    with_private_jsonl_stable_lock ~io ~success:(fun version -> Version_succeeded version)
+      path (fun ~dir ~path ->
+        append_private_jsonl_version_locked ~io ~dir path ~expected suffix)
 ;;
 
 let append_private_jsonl_durable_stable_result path suffix =
@@ -925,6 +971,16 @@ let append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
   append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix
 ;;
 
+let append_private_jsonl_durable_locked_at_version_result path ~expected suffix =
+  append_private_jsonl_durable_at_version_with_io
+    ~io:private_jsonl_transaction_unix_io path ~expected suffix
+;;
+
+let append_private_jsonl_durable_locked_at_version_with_io_for_testing
+      ~io path ~expected suffix =
+  append_private_jsonl_durable_at_version_with_io ~io path ~expected suffix
+;;
+
 let rewrite_private_jsonl_durable_locked_at_cursor_with_io
       ?before_sync_rewrite_parent
       ~io
@@ -946,7 +1002,9 @@ let rewrite_private_jsonl_durable_locked_at_cursor_with_io
     | Ok actual ->
       if not (Private_jsonl_cursor.equal expected actual)
       then Error (Cursor_mismatch { expected; actual })
-      else private_jsonl_replace_locked ?before_sync_rewrite_parent ~dir path content
+      else (
+        private_jsonl_replace_locked ?before_sync_rewrite_parent ~dir path content
+        |> Result.map Private_jsonl_version.cursor)
 ;;
 
 let rewrite_private_jsonl_durable_locked_at_cursor_result
@@ -976,62 +1034,102 @@ let rewrite_private_jsonl_durable_locked_at_cursor_with_io_for_testing
     content
 ;;
 
-(* A cursor can repeat after an inode is recycled. Compare the full observed
-   content under the stable sibling lock before replacing the current store. *)
+(* What takes the file's place: text the caller already has, or text made from
+   the file's own bytes, which are read under the lock that replaces them. *)
+type private_jsonl_replacement =
+  | Replace_with of string
+  | Replace_from of (string -> string)
+
+let private_jsonl_ends_in_row content =
+  String.equal content "" || Char.equal content.[String.length content - 1] '\n'
+;;
+
+(* A cursor can repeat after an inode is recycled, so the file is checked
+   against more than its cursor under the stable sibling lock before it is
+   replaced. *)
+let rewrite_private_jsonl_durable_locked_expecting_with_io
+      ?before_lock_stage
+      ?after_promote_stage
+      ?lock_stage_fd
+      ?dup_stage_fd
+      ?before_sync_rewrite_parent ~io ~success path ~expected replacement =
+  let open Result.Syntax in
+  with_private_jsonl_stable_lock ~io ~success path @@ fun ~dir ~path ->
+  let replace ~read_file =
+    let* content =
+      match replacement with
+      | Replace_with content -> Ok content
+      | Replace_from make -> read_file () |> Result.map make
+    in
+    if not (private_jsonl_ends_in_row content)
+    then Error Invalid_transaction_suffix
+    else
+      private_jsonl_replace_locked
+        ?before_lock_stage
+        ?after_promote_stage
+        ?lock_stage_fd
+        ?dup_stage_fd
+        ?before_sync_rewrite_parent
+        ~dir
+        path
+        content
+  in
+  let* opened = private_jsonl_open_existing ~close_fd:io.close_fd path [ Unix.O_RDONLY ] in
+  match opened with
+  | None ->
+    let* () = private_jsonl_verify_expected_missing ~path expected in
+    replace ~read_file:(fun () -> Ok "")
+  | Some fd ->
+    private_jsonl_with_fd ~close_operation:Close_transaction_data ~close_fd:io.close_fd ~success fd
+      (fun () ->
+        let* stats = private_jsonl_verify_expected_open fd ~path expected in
+        replace ~read_file:(fun () ->
+          private_jsonl_read_exact fd ~from:0 ~end_offset:stats.Unix.st_size))
+;;
+
 let rewrite_private_jsonl_durable_locked_at_snapshot_with_io
       ?before_lock_stage
       ?after_promote_stage
       ?lock_stage_fd
       ?dup_stage_fd
-      ?before_sync_rewrite_parent ~io path ~(expected : private_jsonl_snapshot) content =
-  if not (String.equal content "")
-     && not (Char.equal content.[String.length content - 1] '\n')
+      ?before_sync_rewrite_parent ~io path ~expected content =
+  if not (private_jsonl_ends_in_row content)
   then Error Invalid_transaction_suffix
   else
-    let success cursor = Cursor_succeeded cursor in
-    with_private_jsonl_stable_lock ~io ~success path @@ fun ~dir ~path ->
-    let open Result.Syntax in
-    let* opened = private_jsonl_open_existing ~close_fd:io.close_fd path [Unix.O_RDONLY] in
-    match opened with
-    | None ->
-      let actual = Private_jsonl_cursor.Missing in
-      if not (Private_jsonl_cursor.equal expected.cursor actual)
-      then Error (Cursor_mismatch { expected = expected.cursor; actual })
-      else if Fs_compat_private_jsonl_content.length expected.content <> 0
-      then Error (Transaction_content_changed { path })
-      else
-        private_jsonl_replace_locked
-          ?before_lock_stage
-          ?after_promote_stage
-          ?lock_stage_fd
-          ?dup_stage_fd
-          ?before_sync_rewrite_parent
-          ~dir
-          path
-          content
-    | Some fd ->
-      private_jsonl_with_fd ~close_operation:Close_transaction_data ~close_fd:io.close_fd ~success fd (fun () ->
-        let* stats = private_jsonl_capture Inspect_transaction_data (fun () -> Unix.fstat fd)
-          |> Result.map_error (fun failure -> Private_jsonl_operation_failed failure) in
-        let* actual = private_jsonl_cursor_of_stats stats in
-        let* () = if Private_jsonl_cursor.equal expected.cursor actual then Ok ()
-          else Error (Cursor_mismatch { expected = expected.cursor; actual }) in
-        let* () = private_jsonl_validate_complete_tail fd stats.Unix.st_size in
-        let* matches =
-          private_jsonl_verify_exact_content fd
-            ~expected:expected.content ~end_offset:stats.Unix.st_size
-        in
-        let* () = if matches then Ok () else Error (Transaction_content_changed { path }) in
-        let* () = private_jsonl_validate_open_binding ~operation:Inspect_transaction_path ~path fd in
-        private_jsonl_replace_locked
-          ?before_lock_stage
-          ?after_promote_stage
-          ?lock_stage_fd
-          ?dup_stage_fd
-          ?before_sync_rewrite_parent
-          ~dir
-          path
-          content)
+    rewrite_private_jsonl_durable_locked_expecting_with_io
+      ?before_lock_stage
+      ?after_promote_stage
+      ?lock_stage_fd
+      ?dup_stage_fd
+      ?before_sync_rewrite_parent
+      ~io
+      ~success:(fun version -> Cursor_succeeded (Private_jsonl_version.cursor version))
+      path
+      ~expected:(Same_content expected)
+      (Replace_with content)
+    |> Result.map Private_jsonl_version.cursor
+;;
+
+let rewrite_private_jsonl_durable_locked_at_version_with_io
+      ?before_sync_rewrite_parent ~io path ~expected make =
+  rewrite_private_jsonl_durable_locked_expecting_with_io
+    ?before_sync_rewrite_parent
+    ~io
+    ~success:(fun version -> Version_succeeded version)
+    path
+    ~expected:(Same_version expected)
+    (Replace_from make)
+;;
+
+let rewrite_private_jsonl_durable_locked_at_version_result path ~expected make =
+  rewrite_private_jsonl_durable_locked_at_version_with_io
+    ~io:private_jsonl_transaction_unix_io path ~expected make
+;;
+
+let rewrite_private_jsonl_durable_locked_at_version_with_io_for_testing
+      ?before_sync_rewrite_parent ~io path ~expected make =
+  rewrite_private_jsonl_durable_locked_at_version_with_io
+    ?before_sync_rewrite_parent ~io path ~expected make
 ;;
 
 let rewrite_private_jsonl_durable_locked_at_snapshot_result path ~expected content =

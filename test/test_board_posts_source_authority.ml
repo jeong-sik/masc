@@ -104,17 +104,16 @@ let readable_observation store =
   | Board.Posts_unobserved | Board.Posts_refused _ | Board.Posts_unsettled _ ->
     Alcotest.fail "the source is not readable"
 
-(* The bytes a snapshot holds, copied out for comparison with the file. *)
-let content_string content =
-  let length = Fs_compat.Private_jsonl_content.length content in
-  let bytes = Bytes.create length in
-  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
-  Bytes.unsafe_to_string bytes
+let version_on_disk path =
+  match Fs_compat.read_private_jsonl_durable_locked_result path ~after:None with
+  | Ok read -> read.version
+  | Error error -> Alcotest.fail (Fs_compat.private_jsonl_transaction_error_to_string error)
 
-let check_observed_bytes store =
+let check_observed_file store =
   let observation = readable_observation store in
-  Alcotest.(check string) "retained source is the actual complete file"
-    (read_bytes (Board.persist_path store)) (content_string observation.snapshot.content);
+  Alcotest.(check bool) "the source is the file as it stands" true
+    (Fs_compat.Private_jsonl_version.equal observation.version
+       (version_on_disk (Board.persist_path store)));
   Alcotest.(check string) "source owns the captured path"
     (Board.persist_path store) observation.source_path
 
@@ -143,7 +142,7 @@ let test_explicit_load_before_create base_path _workspace =
   Alcotest.(check string) "explicit load preserves the actual empty bytes" empty
     (read_bytes path);
   let post = require_post (create store "admitted request") in
-  check_observed_bytes store;
+  check_observed_file store;
   let fresh = reloaded base_path 1 in
   Alcotest.(check string) "only the admitted body was persisted"
     "admitted request" (current fresh post).body
@@ -306,7 +305,7 @@ let test_present_then_dangling_source base_path _workspace =
     Unix.unlink path;
     Unix.rename backup path;
     let post = require_post (create store "retry after actual alias removal") in
-    check_observed_bytes store;
+    check_observed_file store;
     let fresh = reloaded base_path 1 in
     Alcotest.(check string) "only the later explicit publication survives"
       post.body (current fresh post).body)
@@ -335,6 +334,8 @@ let tamper_same_cursor store (post : Board.post) =
   let stat_before = Unix.stat path in
   Out_channel.with_open_gen [Open_wronly; Open_binary] 0o600 path
     (fun out -> output_string out bytes);
+  let later = stat_before.Unix.st_mtime +. 1. in
+  Unix.utimes path later later;
   let stat_after = Unix.stat path in
   Alcotest.(check (pair int int)) "tamper keeps the exact inode"
     (stat_before.Unix.st_dev, stat_before.Unix.st_ino)
@@ -359,7 +360,7 @@ let test_same_cursor_changed_bytes base_path _workspace =
   Alcotest.(check string) "explicit reload projects the new actual bytes"
     "body-bbbb" (current store post).body;
   ignore (require_board (edit store post "authorized after explicit reload"));
-  check_observed_bytes store
+  check_observed_file store
 
 let test_same_cursor_append_refused base_path _workspace =
   present_empty_posts base_path;
@@ -368,7 +369,7 @@ let test_same_cursor_append_refused base_path _workspace =
   let post = require_post (create store "body-aaaa") in
   let bytes = tamper_same_cursor store post in
   require_pre_effect (create store "cannot append to unobserved changed bytes");
-  Alcotest.(check string) "append compares the full source, not just its cursor"
+  Alcotest.(check string) "an edit that keeps the cursor still refuses the append"
     bytes (read_bytes (Board.persist_path store));
   Alcotest.(check string) "refused append does not adopt external content"
     post.body (current store post).body
@@ -431,41 +432,28 @@ let test_present_disappearance_is_retained base_path _workspace =
   require_pre_effect (create store "repeated Missing is not fresh authority");
   Alcotest.(check bool) "no payload was recreated" false (Sys.file_exists path)
 
-let pieces content =
-  List.rev (Fs_compat.Private_jsonl_content.fold_pieces content ~init:[]
-    ~f:(fun acc ~offset:_ piece -> piece :: acc))
-
-(* RFC a-board-ledger-snapshot-holds-pieces T3: the file grows by exactly the
-   appended row, and the next snapshot is the previous pieces, as the same
-   strings, plus that row. *)
-let check_one_row_appended ~label ~path (before : Fs_compat.private_jsonl_snapshot)
-    (after : Fs_compat.private_jsonl_snapshot) =
-  let file = read_bytes path in
-  let old = content_string before.content in
-  Alcotest.(check string) (label ^ ": earlier rows are untouched") old
-    (String.sub file 0 (String.length old));
-  let row = String.sub file (String.length old) (String.length file - String.length old) in
+(* The file grows by exactly the appended row, and the store holds the version
+   of the file the append left. *)
+let check_one_row_appended ~label ~before store =
+  let file = read_bytes (Board.persist_path store) in
+  Alcotest.(check string) (label ^ ": earlier rows are untouched") before
+    (String.sub file 0 (String.length before));
+  let row = String.sub file (String.length before) (String.length file - String.length before) in
   Alcotest.(check int) (label ^ ": the file grew by one row") 1
     (List.length (String.split_on_char '\n' row) - 1);
-  Alcotest.(check string) (label ^ ": the snapshot holds the file") file (content_string after.content);
-  let earlier = pieces before.content and now = pieces after.content in
-  Alcotest.(check int) (label ^ ": one more piece") (List.length earlier + 1) (List.length now);
-  Alcotest.(check bool) (label ^ ": earlier pieces are the same strings") true
-    (List.for_all2 ( == ) earlier (List.filteri (fun index _ -> index < List.length earlier) now));
-  Alcotest.(check string) (label ^ ": the new piece is the row") row (List.nth now (List.length earlier))
+  check_observed_file store
 
-(* T3 for posts, and T4: a post appended after the read is found in the
-   two-piece snapshot by the comment admission that reads it. *)
-let test_post_append_adds_one_piece base_path _workspace =
+(* A post appended after the read is found by the comment admission that reads
+   it. *)
+let test_post_append_adds_one_row base_path _workspace =
   present_empty_posts base_path;
   let store = make_store base_path in
   load_posts store 0;
   load_comments store 0;
   let append label =
-    let before = (readable_observation store).snapshot in
+    let before = read_bytes (Board.persist_path store) in
     let post = require_post (create store label) in
-    check_one_row_appended ~label ~path:(Board.persist_path store) before
-      (readable_observation store).snapshot;
+    check_one_row_appended ~label ~before store;
     post in
   ignore (append "first post");
   let second = append "second post" in
@@ -546,7 +534,7 @@ let test_cross_writer_projection base_path _workspace =
     (read_bytes (Board.persist_path store));
   let empty = reloaded base_path 0 in
   ignore (require_post (create empty "write after a real empty snapshot"));
-  check_observed_bytes empty
+  check_observed_file empty
 
 type cleanup_fault = Ordinary_close | Timeout_close | Allocation_close
 
@@ -647,7 +635,7 @@ let test_append_cleanup fault base_path _workspace =
     (before_errors + 1) (Board.persist_error_count ());
   Alcotest.(check int) "actual stable-lock descriptor failed once" 1 !fired;
   check_known_settlement store;
-  check_observed_bytes store;
+  check_observed_file store;
   let post = match Board.list_posts store () with
     | [post] -> post
     | [] | _ :: _ -> Alcotest.fail "known append was not published exactly once" in
@@ -671,7 +659,7 @@ let test_rewrite_cleanup fault base_path _workspace =
      expect_reserved fault (fun () -> Board.flush_dirty store));
   Alcotest.(check int) "actual stable-lock descriptor failed once" 1 !fired;
   check_known_settlement store;
-  check_observed_bytes store;
+  check_observed_file store;
   Alcotest.(check bool) "a known rewrite is not due again" true
     (Board.Rewrites.is_empty store.Board.rewrites_due);
   let fresh = reloaded base_path 1 in
@@ -755,14 +743,14 @@ let test_flush_cleanup_preserves_later_work base_path _workspace =
   expect_reserved Timeout_close (fun () -> Board.flush_dirty store);
   Alcotest.(check int) "posts settlement failed exactly once" 1 !fired;
   check_known_settlement store;
-  check_observed_bytes store;
-  let known_posts = content_string (readable_observation store).snapshot.content in
+  check_observed_file store;
+  let known_posts = read_bytes (Board.persist_path store) in
   Alcotest.(check int) "reserved posts cleanup stops before votes compaction" 6
     (jsonl_row_count votes_path);
   Alcotest.(check bool) "only the vote ledger is still due" true
     (Board.Rewrites.equal store.Board.rewrites_due (Board.Rewrites.singleton Votes));
   Board.flush_dirty store;
-  check_observed_bytes store;
+  check_observed_file store;
   Alcotest.(check string) "the next flush leaves the known post bytes alone"
     known_posts (read_bytes (Board.persist_path store));
   Alcotest.(check string) "votes on a comment never rewrite the comments file"
@@ -817,7 +805,7 @@ let test_delete_cleanup_preserves_dependents base_path _workspace =
     ignore (Board.delete_post store ~authorization:Board.Operator_deletion ~post_id));
   Alcotest.(check int) "delete posts settlement failed once" 1 !fired;
   check_known_settlement store;
-  check_observed_bytes store;
+  check_observed_file store;
   Alcotest.(check string) "known posts deletion is already on disk" ""
     (read_bytes (Board.persist_path store));
   Alcotest.(check int) "known deletion is already published" 0
@@ -826,7 +814,7 @@ let test_delete_cleanup_preserves_dependents base_path _workspace =
     Alcotest.(check string) "reserved delete settlement stops all later dependent writes"
       bytes (read_bytes path)) dependent_bytes;
   Board.flush_dirty store;
-  check_observed_bytes store;
+  check_observed_file store;
   Alcotest.(check string) "separate grouped retry preserves the exact deleted posts state" ""
     (read_bytes (Board.persist_path store));
   Alcotest.(check int) "separate retry does not resurrect the deleted model" 0
@@ -869,7 +857,7 @@ let test_nonwrite_cleanup_preserves_reload base_path _workspace =
   Alcotest.(check string) "healthy reload projects the actual changed row"
     "body-bbbb" (current store post).body;
   ignore (require_post (create store "new write after nonwrite cleanup"));
-  check_observed_bytes store;
+  check_observed_file store;
   ignore (reloaded base_path 2)
 
 let counting_io calls : Fs_compat.private_jsonl_transaction_io_for_testing =
@@ -1102,7 +1090,7 @@ let test_stale_observation_is_reobserved base_path _workspace =
   require_stale_cursor_refusal store;
   Alcotest.(check string) "refusals wrote nothing" disk (read_bytes (Board.persist_path store));
   require_board (Board.reobserve_posts store);
-  check_observed_bytes store;
+  check_observed_file store;
   Alcotest.(check string) "reobservation adopts the other writer's row"
     external_.body (current store external_).body;
   Alcotest.(check string) "reobservation keeps this store's row"
@@ -1350,7 +1338,7 @@ let () =
         ; case "partial then Missing never grants empty authority" test_partial_then_missing
         ; case "ordinary reads never recover torn tails" test_torn_tail_is_not_recovered
         ; case "Present disappearance is retained" test_present_disappearance_is_retained
-        ; case "a post append adds one piece (T3, T4)" test_post_append_adds_one_piece
+        ; case "a post append adds one row" test_post_append_adds_one_row
         ; case "all actual writers preserve one posts source" test_cross_writer_projection
         ; case "a fresh workspace starts empty and accepts every writer"
             test_fresh_workspace_accepts_every_writer

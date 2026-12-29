@@ -3,7 +3,7 @@ rfc: "a-board-ledger-snapshot-holds-pieces-so-an-append-copies-one-line"
 title: "원장 snapshot 은 조각으로 들고, 줄을 붙일 때 그 줄만 새로 잡는다"
 status: Draft
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-29
 author: claude
 supersedes: []
 superseded_by: null
@@ -18,6 +18,7 @@ related: ["main-domain-scheduler-latency"]
 - 댓글 원장은 지금 122 MB 다. 댓글마다 122 MB 를 새로 잡고, 그 할당이 major GC 일을 늘려 메인 도메인을 멈춘다(#51573).
 - 이 RFC 는 `Fs_compat.private_jsonl_snapshot` 이 파일 내용을 조각 목록으로 들게 바꾼다. 줄을 붙이면 조각이 하나 늘 뿐, 앞 조각은 복사하지 않는다.
 - guard 의 뜻은 그대로다. 파일의 바이트 전체가 snapshot 과 같아야 쓴다. 비교 함수가 조각을 따라 비교할 뿐이다.
+- 글·댓글 원장은 2026-12-29 부터 바이트를 들지 않고 파일 버전으로 비교한다(§3.5). 조각과 바이트 비교는 투표·하위 보드·리액션·삭제 결정 원장에 남는다.
 - 디스크 형식은 바뀌지 않는다. Fresh state 가 필요 없다.
 
 ## 1. 문제
@@ -140,10 +141,21 @@ val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
 - rewrite 때 줄 재사용(`render_snapshot`, `render_comments_snapshot`)은 `Bytes.blit_string base_bytes` 대신 `Private_jsonl_content.blit base` 를 쓴다. 결과 바이트는 같다.
 - rewrite 와 settle 의 「snapshot 이 그대로인가」 검사는 `String.equal` 대신 `Private_jsonl_content.equal` 을 쓴다.
 
+### 3.5 글과 댓글은 파일 버전으로 본다 (2026-12-29)
+
+- 글 원장은 74 MB, 댓글 원장은 190 MB 다. 서버는 비교하려고 두 원장의 바이트를 늘 메모리에 들고, 댓글 하나를 쓸 때마다 두 파일을 처음부터 끝까지 다시 읽었다.
+- 두 원장의 observation 은 `Private_jsonl_version.t` 를 든다. 장치·inode·크기·수정 시각(mtime)이다. 쓰기와 guard 는 파일을 잠그고 `fstat` 한 번으로 비교한다.
+- rewrite 는 바뀐 줄만 미리 인코딩한다. 안 바뀐 줄은 잠근 채 파일을 읽어 그 자리에서 옮긴다. 결과 바이트는 전과 같다.
+- 쓰기 뒤에는 그 쓰기가 남긴 파일의 버전을 다음 비교에 쓴다.
+- 변경 시각(ctime)은 보지 않는다. 파일을 옮겼다가 되돌리면 ctime 은 바뀌지만 파일은 같다.
+- 같은 길이의 제자리 고침은 수정 시각이 달라져 `Transaction_content_changed` 로 거절한다. 다른 파일로 바꿔치기하면 inode 가 달라져 `Cursor_mismatch` 로 거절한다.
+- **놓치는 경우:** 같은 inode 에서 길이를 그대로 두고 고친 뒤 수정 시각까지 되돌린 경우와, 바로 앞 쓰기와 같은 시각 눈금 안에서 그렇게 고친 경우다. masc 의 쓰기는 모두 파일 잠금을 거치고 길이나 inode 를 바꾸므로 여기에 들지 않는다.
+- 투표·하위 보드·리액션·삭제 결정 원장은 들고 있는 바이트를 실제로 해석한다. 그래서 바꾸지 않는다.
+
 ## 4. 대안
 
 - **할당을 다른 도메인으로 옮긴다.** §2.1 의 측정대로 메인 도메인이 풀리지 않는다. 고르지 않는다.
-- **B. 크기·inode·끝부분 digest 로 fence 한다.** 메모리에 원장을 들 필요가 없어진다. 그러나 끝부분만 보면, 같은 inode 에서 같은 길이로 앞부분을 제자리에서 고친 것을 놓친다. 지금 guard 가 막는 바로 그 경우다. 전체 digest 로 바꾸면 그 성질은 남는다. 대신 host 쪽은 여전히 O(n) 으로 읽고, rewrite 때 줄 재사용에 쓸 바이트가 없어 모든 행을 다시 인코딩한다. 고르지 않는다.
+- **B. 크기·inode·끝부분 digest 로 fence 한다.** 메모리에 원장을 들 필요가 없어진다. 그러나 끝부분만 보면, 같은 inode 에서 같은 길이로 앞부분을 제자리에서 고친 것을 놓친다. 지금 guard 가 막는 바로 그 경우다. 전체 digest 로 바꾸면 그 성질은 남는다. 대신 host 쪽은 여전히 O(n) 으로 읽는다. 고르지 않는다. §3.5 는 끝부분 대신 수정 시각을 보아 제자리 고침을 잡는다.
 - **`private_jsonl_snapshot` 하나가 조각을 들고, 읽기만 하는 모듈은 전체를 문자열로 바꿔 쓴다.** 그 변환 함수가 있으면 조각이 여럿일 때 복사한다. Board 쓰기 길에서 그 함수를 부르면 지금 문제가 소리 없이 돌아온다. 그래서 §3.2 처럼 읽기 결과와 fence 를 타입으로 나눈다.
 - **cap·cooldown·묶어 쓰기.** 댓글 하나의 비용이 원장 크기에 비례하는 것은 그대로다. 고르지 않는다.
 
@@ -171,16 +183,17 @@ val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
 
 - **T1 조각 비교.** 같은 바이트를 여러 자리에서 조각으로 나눠도 `equal` 은 참이고 `blit` 결과도 같다. 나누는 자리는 8 바이트 단어 경계와 64 KiB 읽기 경계의 안팎을 포함한다. 바이트 하나가 다르면 거짓이다.
 - **T2 guard 의 뜻.** 조각이 여럿인 snapshot 으로 at-snapshot append·rewrite·purge·guard 가 성공한다. 같은 inode 에서 같은 길이로 첫 조각 안쪽이나 붙인 조각 안쪽의 바이트 하나를 고치면 `Transaction_content_changed` 로 거절한다.
-- **T3 줄만 붙는다.** 댓글 하나를 쓴 뒤 파일은 쓰기 전 바이트에 그 줄 하나를 붙인 것과 같다. 파일 길이는 그 줄 길이만큼 는다. 기존 줄은 그대로다. 새 observation 의 앞 조각은 쓰기 전 observation 의 조각과 물리적으로 같다(`==`). 글·투표·하위 보드 붙이기도 같은 시험을 둔다.
-- **T4 색인.** 붙이기 뒤 `Board_comments_source.find_in_snapshot` 과 `Board_posts_rows.latest` 가 붙인 행을 찾는다.
-- **T5 rewrite 줄 재사용.** 조각이 여럿인 base 에서 render 한 바이트가 같은 내용을 문자열 하나로 둔 base 에서 render 한 바이트와 같다.
-- **T6 settle.** 알 수 없는 쓰기 뒤 settle 이 조각이 여럿인 `expected` 로도 지금처럼 판정한다.
+- **T3 줄만 붙는다.** 줄 하나를 쓴 뒤 파일은 쓰기 전 바이트에 그 줄 하나를 붙인 것과 같다. 파일 길이는 그 줄 길이만큼 는다. 기존 줄은 그대로다. 투표·하위 보드에서는 새 observation 의 앞 조각이 쓰기 전 observation 의 조각과 물리적으로 같다(`==`). 글·댓글에서는 새 observation 의 버전이 파일을 다시 읽은 버전과 같다.
+- **T4 색인.** 붙이기 뒤 붙인 글과 댓글을 찾는다.
+- **T5 rewrite 줄 재사용.** 안 바뀐 줄은 파일에 있던 바이트 그대로 남고, 바뀐 줄만 다시 인코딩한다.
+- **T6 알 수 없는 쓰기.** 결과를 모르는 쓰기는 자기가 기준으로 삼은 observation 을 남긴다.
+- **T7 버전.** 같은 길이의 제자리 고침과, 바이트와 시각이 같은 다른 파일을 append·rewrite·guard 가 모두 거절한다. 옮겼다가 되돌린 파일은 받는다. 쓰기가 돌려준 버전은 다시 읽은 버전과 같다.
 
 시간·할당량을 재는 시험은 만들지 않는다. 그 수치는 PR 본문의 Evidence 에 둔다.
 
 ## 8. 하지 않는 것
 
-- guard 를 약하게 하지 않는다. cursor 만 보거나 끝부분만 보는 fence 로 바꾸지 않는다.
+- cursor 만 보거나 끝부분만 보는 fence 로 바꾸지 않는다. 같은 길이의 제자리 고침을 놓친다.
 - 디스크 형식을 바꾸지 않는다. 원장 파일은 지금처럼 JSONL 이다.
 - 할당이나 비교를 다른 도메인이나 pool 로 옮기는 것으로 끝내지 않는다.
 - 쓰기 횟수를 묶거나 늦추지 않는다.
@@ -190,7 +203,8 @@ val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
 - **Q1. host 쪽 O(n) 비교.** 댓글 하나에 host 도메인이 댓글 원장(72.7 ms)과 글 원장(15.3 ms)을 읽어 비교한다. 하루 800~1,300번이면 70~115초다. 할당은 없고 메인 도메인 밖이다. 다른 파일 작업이 host 도메인의 lock 을 그만큼 기다릴 수 있다.
   - (가) 그대로 둔다.
   - (나) mmap 과 `memcmp` 로 상수를 줄인다. C stub 이 하나 는다.
-  - 이미 확인한 바이트를 건너뛰는 방법은 B 와 같아진다. 같은 길이의 제자리 고침을 놓치므로 고르지 않는다.
+  - (다) 파일 버전으로 비교한다(§3.5). 바이트를 읽지 않는다.
   - 정함(운영자, 12-08): (가) 그대로 둔다. 층 2 를 설치한 뒤 다시 잰다.
+  - 정함(운영자, 12-29): 글·댓글은 (다). 다시 재니 댓글 하나의 읽기만 24~36 ms 였고, 두 원장이 메모리를 약 0.26 GB 차지했다.
 - **Q2. append 가 새 snapshot 을 돌려줄지.** 지금 append 는 cursor 만 돌려주고, 호출자가 content 를 붙여 snapshot 을 만든다. Fs_compat 가 `{ content; cursor }` 를 같이 돌려주면 cursor 와 content 의 짝이 어긋날 수 없다. 대신 at-snapshot append 를 부르는 곳의 반환 타입이 모두 바뀐다.
   - 정함(운영자, 12-08): append 가 `{ content; cursor }` 를 같이 돌려준다. 층 2 가 호출처를 옮길 때 같이 바꾼다.

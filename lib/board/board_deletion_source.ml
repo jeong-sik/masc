@@ -215,7 +215,7 @@ type dependency =
 type scope = {
   dependency : dependency;
   source_path : string;
-  snapshot : Fs_compat.private_jsonl_snapshot;
+  expected : Fs_compat.private_jsonl_expected;
   workspace : Board_workspace_binding.observation;
   io : Fs_compat.private_jsonl_transaction_io_for_testing option;
 }
@@ -303,7 +303,7 @@ let perform store ~before ~attempt ~content operation =
 let rec guard_readset scopes record = match scopes with
   | [] -> Readset_executed { result = record (); cleanup_failures = [] }
   | (scope : scope) :: remaining ->
-    match Board_source_io.guard scope.io scope.source_path ~expected:scope.snapshot
+    match Board_source_io.guard scope.io scope.source_path ~expected:scope.expected
         ~f:(fun () -> guard_readset remaining record) with
     | Fs_compat.Guard_refused failure ->
       Readset_refused { dependency = scope.dependency; failure; cleanup_failures = [] }
@@ -325,14 +325,14 @@ let record store ~readset plan = match store.deletion_state with
             | Some observation when String.equal observation.vote_path
                 (Board_paths.store_file_path store Board_paths.Votes) ->
               Some [{ dependency = Votes_dependency observation; source_path = observation.vote_path;
-                snapshot = observation.vote_snapshot; workspace = observation.vote_workspace;
+                expected = Same_content observation.vote_snapshot; workspace = observation.vote_workspace;
                 io = store.votes_source_io }]
             | Some _ -> None in
           Option.map (fun votes -> [
             { dependency = Posts_dependency parent; source_path = parent.source_path;
-              snapshot = parent.snapshot; workspace = parent.workspace_observation; io = store.posts_source_io.posts };
+              expected = Same_version parent.version; workspace = parent.workspace_observation; io = store.posts_source_io.posts };
             { dependency = Comments_dependency comments; source_path = comments.source_path;
-              snapshot = comments.snapshot; workspace = comments.workspace_observation; io = store.comments_source_io }
+              expected = Same_version comments.version; workspace = comments.workspace_observation; io = store.comments_source_io }
           ] @ votes) votes
         else None
       | Delete_sub_board _, Sub_board_readset { posts; policy } ->
@@ -340,9 +340,9 @@ let record store ~readset plan = match store.deletion_state with
            && String.equal policy.policy_path (Board_paths.sub_boards_path store) then
           Some [
             { dependency = Posts_dependency posts; source_path = posts.source_path;
-              snapshot = posts.snapshot; workspace = posts.workspace_observation; io = store.posts_source_io.posts };
+              expected = Same_version posts.version; workspace = posts.workspace_observation; io = store.posts_source_io.posts };
             { dependency = Policy_dependency policy; source_path = policy.policy_path;
-              snapshot = policy.policy_snapshot; workspace = policy.policy_workspace; io = store.sub_boards_source_io }
+              expected = Same_content policy.policy_snapshot; workspace = policy.policy_workspace; io = store.sub_boards_source_io }
           ]
         else None
       | Delete_post _, Sub_board_readset _ | Delete_sub_board _, Post_readset _ -> None in

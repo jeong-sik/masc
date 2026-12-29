@@ -68,14 +68,15 @@ val read_private_jsonl_locked :
   (private_jsonl_read, private_jsonl_transaction_error) result
 (** Filesystem worker only, under this path's already-held stable scope. *)
 
-val verify_private_jsonl_snapshot_locked :
+val verify_private_jsonl_expected_locked :
   io:private_jsonl_transaction_io_for_testing ->
-  string -> expected:private_jsonl_snapshot ->
+  string -> expected:private_jsonl_expected ->
   (unit, private_jsonl_transaction_error) result
 (** Filesystem worker only, under this path's already-held stable scope.
-    Verifies cursor, complete tail, exact bytes (streaming the content's
-    pieces against a bounded buffer), and open path binding without
-    materializing the full file on the heap. The public [Fs_compat] interface does not expose this helper. *)
+    Verifies cursor, complete tail, open path binding, and either the file's
+    version or its exact bytes (streaming the content's pieces against a
+    bounded buffer, without materializing the full file on the heap). The
+    public [Fs_compat] interface does not expose this helper. *)
 
 val private_jsonl_last_complete_row_length : string -> int
 
@@ -124,12 +125,21 @@ val append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing :
   string -> expected:private_jsonl_snapshot -> string ->
   (private_jsonl_snapshot, private_jsonl_transaction_error) result
 
-val append_private_jsonl_snapshot_locked :
+val append_private_jsonl_durable_locked_at_version_result :
+  string -> expected:Private_jsonl_version.t -> string ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
+
+val append_private_jsonl_durable_locked_at_version_with_io_for_testing :
+  io:private_jsonl_transaction_io_for_testing ->
+  string -> expected:Private_jsonl_version.t -> string ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
+
+val append_private_jsonl_version_locked :
   io:private_jsonl_transaction_io_for_testing -> dir:string ->
-  string -> expected:private_jsonl_snapshot -> string ->
-  (private_jsonl_snapshot, private_jsonl_transaction_error) result
+  string -> expected:Private_jsonl_version.t -> string ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
 (** Internal filesystem worker only, inside the target's already-held stable
-    scope, using its normalized [dir/path]. Rechecks the full snapshot and data
+    scope, using its normalized [dir/path]. Rechecks the version and data
     binding before appending. The public [Fs_compat] interface does not expose
     this unlocked helper. *)
 
@@ -146,6 +156,16 @@ val rewrite_private_jsonl_durable_locked_at_cursor_with_io_for_testing :
   expected:Private_jsonl_cursor.t ->
   string ->
   (Private_jsonl_cursor.t, private_jsonl_transaction_error) result
+
+val rewrite_private_jsonl_durable_locked_at_version_result :
+  string -> expected:Private_jsonl_version.t -> (string -> string) ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
+
+val rewrite_private_jsonl_durable_locked_at_version_with_io_for_testing :
+  ?before_sync_rewrite_parent:(string -> unit) ->
+  io:private_jsonl_transaction_io_for_testing ->
+  string -> expected:Private_jsonl_version.t -> (string -> string) ->
+  (Private_jsonl_version.t, private_jsonl_transaction_error) result
 
 val rewrite_private_jsonl_durable_locked_at_snapshot_result :
   string -> expected:private_jsonl_snapshot -> string ->

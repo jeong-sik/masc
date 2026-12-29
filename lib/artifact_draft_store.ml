@@ -398,7 +398,8 @@ let rec classify_append_error = function
   | (Transaction_settlement_failed
        { primary =
            Transaction_succeeded
-             (Read_succeeded _ | Cursor_succeeded _ | Cursor_precondition_succeeded _)
+             ( Read_succeeded _ | Version_succeeded _ | Cursor_succeeded _
+             | Cursor_precondition_succeeded _ )
        ; _
        }
     | Stable_lock_contended _

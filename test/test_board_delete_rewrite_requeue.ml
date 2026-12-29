@@ -283,6 +283,8 @@ let test_delete_refuses_changed_same_cursor_bytes () =
   Fs_compat.invalidate_cached_writer path;
   Out_channel.with_open_gen [Open_wronly; Open_binary] 0o600 path
     (fun out -> output_string out changed);
+  let later = original_stat.Unix.st_mtime +. 1. in
+  Unix.utimes path later later;
   let changed_stat = Unix.stat path in
   Alcotest.(check (pair int int)) "edit retains the exact source inode"
     (original_stat.Unix.st_dev, original_stat.Unix.st_ino)
@@ -294,7 +296,7 @@ let test_delete_refuses_changed_same_cursor_bytes () =
    | Ok _ -> Alcotest.fail "changed bytes authorized a deletion decision");
   (match active.deletion_state with
    | Board.Deletion_readable { plan = None; diagnostics; _ } ->
-     Alcotest.(check bool) "guard retains exact-byte refusal" true
+     Alcotest.(check bool) "guard retains the changed-content refusal" true
        (List.exists (function
           | Board.Deletion_guard_diagnostic failure ->
             (match failure.guard_error with

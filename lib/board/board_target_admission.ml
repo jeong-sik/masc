@@ -75,15 +75,19 @@ type 'a guarded =
 
 let guard admission ~posts_io ~comments_io ~f =
   let parent = admission.parent in
+  let guard_parent f =
+    Board_source_io.guard posts_io parent.source_path
+      ~expected:(Same_version parent.version) ~f in
   match admission.comment with
   | None ->
-    (match Board_source_io.guard posts_io parent.source_path ~expected:parent.snapshot ~f with
+    (match guard_parent f with
      | Fs_compat.Guard_refused failure -> Refused {
          dependency = Parent_posts; failure; cleanup_failures = [] }
      | Fs_compat.Guard_executed { value; cleanup_failures } -> Executed { value; cleanup_failures })
   | Some comment ->
-    match Board_source_io.guard posts_io parent.source_path ~expected:parent.snapshot ~f:(fun () ->
-      Board_source_io.guard comments_io comment.source_path ~expected:comment.snapshot ~f) with
+    match guard_parent (fun () ->
+      Board_source_io.guard comments_io comment.source_path
+        ~expected:(Same_version comment.version) ~f) with
     | Fs_compat.Guard_refused failure -> Refused {
         dependency = Parent_posts; failure; cleanup_failures = [] }
     | Fs_compat.Guard_executed { value = Fs_compat.Guard_refused failure; cleanup_failures } ->

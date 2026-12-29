@@ -591,26 +591,17 @@ let reactions_on ~user_id target_type target_id =
     ~targets:[ (target_type, target_id) ] ~user_id ()
   |> Result.map (List.concat_map snd)
 
-(* The bytes a snapshot holds, copied out for comparison with the file. *)
-let content_string content =
-  let length = Fs_compat.Private_jsonl_content.length content in
-  let bytes = Bytes.create length in
-  Fs_compat.Private_jsonl_content.blit content ~src_offset:0 bytes ~dst_offset:0 ~len:length;
-  Bytes.unsafe_to_string bytes
-
 let posts_observation store =
   match store.Board.posts_source with
-  | Board.Posts_readable { observation; _ } ->
-    observation.source_path, content_string observation.snapshot.content, observation.snapshot.cursor
+  | Board.Posts_readable { observation; _ } -> observation.source_path, observation.version
   | Board.Posts_unobserved | Board.Posts_refused _ | Board.Posts_unsettled _ ->
     Alcotest.fail "fixture must retain a readable posts source"
 
-let check_retained_posts_source (path, bytes, cursor) store =
-  let retained_path, retained_bytes, retained_cursor = posts_observation store in
+let check_retained_posts_source (path, version) store =
+  let retained_path, retained_version = posts_observation store in
   Alcotest.(check string) "retained posts path" path retained_path;
-  Alcotest.(check string) "retained exact posts bytes" bytes retained_bytes;
-  Alcotest.(check bool) "retained posts cursor" true
-    (Fs_compat.Private_jsonl_cursor.equal cursor retained_cursor)
+  Alcotest.(check bool) "retained posts version" true
+    (Fs_compat.Private_jsonl_version.equal version retained_version)
 
 let check_publication_io_error = function
   | Error failure ->

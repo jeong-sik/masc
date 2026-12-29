@@ -159,7 +159,8 @@ let set_with_rewrite ~rewrite ~base_path ~actor (request : Check.request) = prot
         Error (Commit_uncertain check)
       | Transaction_settlement_failed
           {primary=Transaction_succeeded
-            (Read_succeeded _ | Snapshot_succeeded _ | Cursor_precondition_succeeded _);_} as error ->
+            (Read_succeeded _ | Snapshot_succeeded _ | Version_succeeded _
+            | Cursor_precondition_succeeded _);_} as error ->
         Error (Unavailable (Fs_compat.private_jsonl_transaction_error_to_string error))
       | Transaction_settlement_failed {primary=Transaction_failed error;_} -> failed error
       | (Stable_lock_contended _ | Unexpected_stable_lock_permissions _

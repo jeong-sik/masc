@@ -2,7 +2,8 @@ name = "keeper_capability_search"
 domain = "operation"
 description = """
 Find a Tool or Skill for the task when you do not know its exact name. Search \
-the names and descriptions in this turn's frozen capability inventory. Inspect \
+the names and descriptions in this turn's frozen capability inventory, including \
+tools from attached services selected for this Keeper. Inspect \
 each match's availability, description and invocation_name before choosing it. \
 For an Instruction Skill, pass reference.identity as keeper_skill identity; \
 optionally pass reference.content_revision as content_revision to pin the revision. \

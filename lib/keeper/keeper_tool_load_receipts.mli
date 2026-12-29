@@ -62,8 +62,8 @@ type t
     retired; loads made here record [keeper_turn]. A turn resumed under the
     same [keeper_turn] keeps its own loads while its compaction epoch reads;
     an [Unreadable] bind keeps none, the turn's own loads included.
-    The surface digest includes each source identity and complete schema,
-    including attached tools absent from [Keeper_capability_surface].
+    The surface digest includes each source identity and complete schema.
+    It binds an attached tool's endpoint even if its discovery name is unchanged.
     [current_task_id] reads the authoritative work identity at each load,
     so a Task claimed during this turn owns the tools loaded for it. *)
 val create

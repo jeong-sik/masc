@@ -470,7 +470,7 @@ let test_operator_only_tool_is_in_inventory_and_search () =
         String.equal capability.descriptor.id operator_only.descriptor.id
         && capability.availability
            = Masc.Keeper_capability_surface.Not_model_invocable
-      | Skill _ -> false)
+      | Attached_tool _ | Skill _ -> false)
   in
   check bool "operator-only Tool remains searchable without becoming executable" true found
 ;;
@@ -637,7 +637,7 @@ let test_search_keeps_duplicate_exact_skill_references () =
       | Masc.Keeper_capability_surface.Skill
           { identity = Exact_skill (Inventory.Valid valid); _ } ->
         Some valid.reference
-      | Ordinary_tool _
+      | Ordinary_tool _ | Attached_tool _
       | Skill
           { identity = (Exact_skill (Inventory.Invalid _)
                        | Missing_configured_skill_name _)
@@ -666,7 +666,7 @@ let test_search_includes_outside_tool_and_skill () =
       match hit.Masc.Keeper_capability_search.document.payload with
       | Masc.Keeper_capability_surface.Ordinary_tool capability ->
         capability.availability = Masc.Keeper_capability_surface.Active
-      | Skill _ -> false)
+      | Attached_tool _ | Skill _ -> false)
   in
   check bool "an active Tool is searchable" true read_tool;
   let outside_skill =
@@ -676,7 +676,7 @@ let test_search_includes_outside_tool_and_skill () =
       | Masc.Keeper_capability_surface.Skill capability ->
         capability.availability
         = Masc.Keeper_capability_surface.Outside_skill_surface
-      | Ordinary_tool _ -> false)
+      | Ordinary_tool _ | Attached_tool _ -> false)
   in
   check bool "outside Skill is searchable" true outside_skill
 ;;
@@ -699,7 +699,7 @@ let test_invalid_skill_search_is_isolated () =
     |> List.filter_map (fun hit ->
       match hit.Masc.Keeper_capability_search.document.payload with
       | Masc.Keeper_capability_surface.Skill capability -> Some capability
-      | Ordinary_tool _ -> None)
+      | Ordinary_tool _ | Attached_tool _ -> None)
   in
   check int "only invalid Skill matches" 1 (List.length skill_hits);
   match skill_hits with

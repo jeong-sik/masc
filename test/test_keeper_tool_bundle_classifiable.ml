@@ -217,6 +217,7 @@ let with_bundle_tools
       ?(addon_exports = [])
       ?agent_cell
       ?(with_identity_surface = true)
+      ?attached_tool_allow
       ?(install_eio_context = false)
       ?(check_bundle = fun _config _bundle _net _sw -> ())
       ?(check_on_demand = fun _ -> ())
@@ -307,7 +308,8 @@ let with_bundle_tools
            ~capability_surface
            ?identity_surface:
              (if with_identity_surface then Some
-             { Masc.Keeper_tools_agent_core.offered = identity_tools ()
+             { Masc.Keeper_tools_agent_core.offered =
+                 (Masc.Keeper_identity_tool_allow.apply ~allow:attached_tool_allow (identity_tools ())).kept
              ; agent_cell = Option.value ~default:(ref None) agent_cell
              ; history = []
              ; load_receipts
@@ -1012,9 +1014,17 @@ let test_batch_creation_from_the_loaded_tool () =
   reject "too-many" (first :: List.map item titles)
 ;;
 
-let test_tools_list_reads_the_supplied_capability_surface () =
-  with_bundle_tools
+let check_tools_list_surface ~with_identity_surface =
+  with_bundle_tools ~with_identity_surface
   @@ fun config _meta _snapshot () capability_surface tools ->
+  let attached =
+    if with_identity_surface then
+      List.map (fun (tool : Keeper_identity_tools.offered_tool) -> tool.schema) (identity_tools ())
+    else []
+  in
+  let capability_surface =
+    Keeper_capability_surface.with_attached_tools capability_surface attached
+  in
   let tool =
     match
       List.find_opt
@@ -1033,9 +1043,8 @@ let test_tools_list_reads_the_supplied_capability_surface () =
     Keeper_tool_shared_runtime.keeper_tools_list_json_for_surface
       ~capability_surface
   in
-  check string "production bundle uses the exact supplied surface"
-    (Yojson.Safe.to_string (Yojson.Safe.from_string expected_text))
-    (Yojson.Safe.to_string observed);
+  check bool "production bundle uses the supplied surface with its attached tools" true
+    (Yojson.Safe.equal (Yojson.Safe.from_string expected_text) observed);
   (* The full descriptor rows of this surface were 292,804 bytes, above every
      lane's inline ceiling, so the model only ever read a blob marker. *)
   check bool "the whole inventory fits the smallest lane inline ceiling" true
@@ -1044,6 +1053,11 @@ let test_tools_list_reads_the_supplied_capability_surface () =
     Yojson.Safe.Util.(observed |> member "tools" |> member "active" |> to_list)
     |> List.map (fun row -> Yojson.Safe.Util.(row |> member "name" |> to_string))
   in
+  List.iter
+    (fun (schema : Agent_core.Types.tool_schema) ->
+       check bool "the attached name is active on the fixed surface" true
+         (List.mem schema.name active_tool_names))
+    attached;
   if not (List.mem "Read" active_tool_names)
   then fail "complete inventory omitted Read from the active Tools"
   else (
@@ -1094,10 +1108,100 @@ let test_tools_list_reads_the_supplied_capability_surface () =
       |> List.map (fun row ->
         Yojson.Safe.Util.(row |> member "matched_name" |> to_string),
         Yojson.Safe.Util.(row |> member "invocation_name")) in
+    let services = search_names "bundle-capability-service" (`Assoc ["query", `String "atlassian"]) in
+    List.iter
+      (fun (t : Keeper_identity_tools.offered_tool) ->
+        check bool "only this bundle's attached names are discoverable" with_identity_surface
+          (List.mem (t.schema.name, `String t.schema.name) services))
+      (identity_tools ());
     let literal = search_names "bundle-capability-literal-skill"
         (`Assoc ["query",`String "gate-instruction"]) in
     check bool "a plain hyphenated Skill name returns its real callable name" true
       (List.mem ("gate-instruction",`String "keeper_skill") literal))
+;;
+
+let test_tools_list_reads_the_supplied_capability_surface () =
+  check_tools_list_surface ~with_identity_surface:false;
+  check_tools_list_surface ~with_identity_surface:true
+;;
+
+let test_attached_discovery_does_not_load_or_widen () =
+  let cell = ref None in
+  let allowed = "atlassian_readsOnly" and omitted = "atlassian_mayWrite" in
+  with_bundle_tools ~agent_core:true ~agent_cell:cell ~attached_tool_allow:[allowed]
+  @@ fun config _meta _snapshot () base _tools ->
+  let agent = match !cell with Some a -> a | None -> fail "no running agent" in
+  let find name = Agent_core.Tool_set.find name (Agent_core.Agent.tools agent) in
+  let tool name = match find name with Some t -> t | None -> failf "missing %s" name in
+  let open Yojson.Safe.Util in
+  let search = tool "keeper_capability_search" in
+  let lookup id query =
+    run_tool ~tool_use_id:id search (`Assoc ["query", `String query])
+    |> decode_tool_json ~base_path:config.base_path
+  in
+  let names result =
+    result |> member "matches" |> to_list
+    |> List.filter_map (fun row ->
+         let candidate = member "candidate" row in
+         if member "candidate_kind" candidate = `String "attached_tool" then
+           Some (row |> member "invocation_name" |> to_string)
+         else None)
+  in
+  let result = lookup "bundle-attached-service" "atlassian" in
+  let discovered =
+    match names result with
+    | [name] -> name
+    | [] | _ :: _ :: _ -> fail "expected the one service tool allowed by the profile"
+  in
+  check string "the provider search finds the tool kept by the profile" allowed discovered;
+  check (list string) "the service description is searchable"
+    [allowed] (names (lookup "bundle-attached-description" "reads"));
+  check (list string) "an exact name cannot discover an excluded operation"
+    [] (names (lookup "bundle-attached-omitted" omitted));
+  check bool "the discovery digest binds the selected service" false
+    (String.equal (Keeper_capability_surface.digest base)
+       (result |> member "surface_digest" |> to_string));
+  check bool "search alone loads nothing" true
+    (Option.is_none (find allowed) && Option.is_none (find omitted));
+  let loader = tool Keeper_identity_tool_search.tool_name in
+  let load tool_use_id name =
+    let invocation = tool_invocation ~tool_use_id loader in
+    Agent_core.Tool.execute ~invocation loader (`Assoc ["names", `List [`String name]])
+  in
+  (match load "bundle-attached-load" discovered with
+   | Ok _ -> ()
+   | Error error -> fail error.Agent_core.Types.message);
+  check bool "the returned invocation name loads the real schema" true (Option.is_some (find allowed));
+  (match load "bundle-attached-excluded" omitted with
+   | Error { recoverable = true; error_class = Some Agent_core.Types.Deterministic; _ } -> ()
+   | Error error -> fail error.Agent_core.Types.message
+   | Ok _ -> fail "the loader accepted an excluded tool");
+  check bool "the loader still excludes the unselected tool" true (Option.is_none (find omitted))
+;;
+
+let test_restricted_discovery_excludes_attached_tools () =
+  let snapshot, catalog = skill_snapshot_and_catalog () in
+  let attached =
+    List.map (fun (tool : Keeper_identity_tools.offered_tool) -> tool.schema) (identity_tools ())
+  in
+  List.iter
+    (fun masc_tools ->
+       let base =
+         Keeper_capability_surface.create_with_policy ~masc_tools ~tool_deny:[]
+           ~skill_names:None ~global_skill_catalog:catalog
+           ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)
+       in
+       let surface = Keeper_capability_surface.with_attached_tools base attached in
+       let candidates = Keeper_capability_surface.candidates surface in
+       List.iter
+         (fun (schema : Agent_core.Types.tool_schema) ->
+            check bool "restricted discovery has no service invocation" false
+              (List.exists
+                 (fun candidate ->
+                    Keeper_capability_surface.candidate_invocation_name candidate = Some schema.name)
+                 candidates))
+         attached)
+    Keeper_masc_tools.[Board_reads; No_tools]
 ;;
 
 
@@ -1513,6 +1617,10 @@ let () =
             test_stored_image_reader_is_callable_with_read_authority
         ; test_case "tools list reads supplied capability surface" `Quick
             test_tools_list_reads_the_supplied_capability_surface
+        ; test_case "attached discovery respects selection and deferred loading" `Quick
+            test_attached_discovery_does_not_load_or_widen
+        ; test_case "restricted discovery has no attached service tools" `Quick
+            test_restricted_discovery_excludes_attached_tools
         ; test_case "the skill tool serves the body" `Quick
             test_the_skill_tool_serves_the_body
         ; test_case "the skill tool lists rows as the workspace chose" `Quick

@@ -21,26 +21,33 @@ type observation = { latest : latest; history : history option }
 
 let summary latest = { latest; history = None }
 
-let event_of : Keeper_turn_log.stimulus -> string option = function
-  | Patchbay_event { event } -> Some event
+type source = Cable | Decision
+
+(* The two identifier spaces can contain the same string. Classify each
+   stimulus once so a new kind must choose which lookup, if any, can use it. *)
+let id_of source (stimulus : Keeper_turn_log.stimulus) =
+  let take kind id = if source = kind then Some id else None in
+  match stimulus with
+  | Patchbay_event { event } -> take Cable event
   (* A Slack owner mention follows the connector intake. Its passage
      carries the same event id as the attention the Keeper took. *)
-  | Connector { attention } -> Some attention
+  | Connector { attention } -> take Cable attention
   | Schedule { occurrence; schedule = _ } ->
-      Some (Patchbay_producer.schedule_tick_event_id ~occurrence_id:occurrence)
+      take Cable (Patchbay_producer.schedule_tick_event_id ~occurrence_id:occurrence)
+  | Hitl { approval } -> take Decision approval
   | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
-  | Hitl _ | Ask _ | Completion_rejected _ | Completion_approved _
+  | Ask _ | Completion_rejected _ | Completion_approved _
   | Task_cancelled _ | Workspace_message _ | Delegate _ | Fork _
   | Check_run _ -> None
 
 (* Scan once per recipient, never once per cable line. A failed turn can
    leave the event in the queue for a later turn. Use the append order,
    since the wall clock can move backwards. *)
-let read ~config ~id_of ~pending ~include_history keeper_name events answers =
+let read ~config ~source ~pending ~include_history keeper_name events answers =
   let path = Log_turn.path ~config ~keeper_name in
   let visit (left, wanted, seen) (turn : Log_turn.t) =
     let took matches stimulus =
-      match id_of stimulus with
+      match id_of source stimulus with
       | Some event when Events.mem event wanted -> Events.add event matches
       | Some _ | None -> matches
     in
@@ -117,23 +124,19 @@ let for_lines ~selection ~config ~reads_keeper ~pending lines =
               By_name.update name add_event asked, active
   in
   let asked, active = List.fold_left add (By_name.empty, Rows.empty) lines in
-  let observations = By_name.fold (read ~config ~id_of:event_of ~pending ~include_history) asked active in
+  let observations = By_name.fold (read ~config ~source:Cable ~pending ~include_history) asked active in
   fun line ->
     match Passage.delivered_row line with
     | None -> summary Unobserved
     | Some key -> Option.value ~default:(summary Unobserved) (Rows.find_opt key observations)
 
 let for_approvals ~config ~reads_keeper ~keeper_name ~approval_ids =
-  let id_of : Keeper_turn_log.stimulus -> string option = function
-    | Hitl { approval } -> Some approval
-    | _ -> None
-  in
   let requested = Events.of_list approval_ids in
   if Events.is_empty requested || not (Keeper_config.validate_name keeper_name && reads_keeper keeper_name)
   then Fun.const None
   else
     let observations =
-      read ~config ~id_of ~pending:Rows.empty ~include_history:true keeper_name requested Rows.empty
+      read ~config ~source:Decision ~pending:Rows.empty ~include_history:true keeper_name requested Rows.empty
     in
     fun approval ->
       Option.bind (Rows.find_opt (keeper_name, approval) observations) (fun row -> row.history)

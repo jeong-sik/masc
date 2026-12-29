@@ -201,6 +201,7 @@ type passage_page = {
 
 type cable_lines_view = {
   newest_lines : passage_line_view list;
+  delivery_keepers : string list;
   lines_total : int;
   current_cursor : string option;
   next_cursor : string option;
@@ -437,6 +438,7 @@ let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~page ~sel
               ~pending:passages.rows_pending lines.newest in
           Ok
             {
+              delivery_keepers = row_keepers;
               newest_lines =
                 List.map
                   (fun passage_line ->

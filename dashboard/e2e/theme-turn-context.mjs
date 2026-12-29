@@ -112,6 +112,12 @@ export async function contextFixture(page, origin, keeper, turnRef, otherRef) {
     await comparison.getByText('직렬화된 모델 요청 본문 다름').waitFor()
     await comparison.getByText('−250', { exact: true }).waitFor()
     await comparison.getByRole('row', { name: /시작 대기/ }).getByText('−17초').waitFor()
+    const id = comparison.getByRole('row', { name: /수신 턴/ }).getByText('#12', { exact: true })
+    assert.equal(await id.evaluate(node => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      return range.getClientRects().length
+    }), 1, 'The selected turn number stays together even when the trace id wraps')
     assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'Both measurements fit their rack')
     await reveal(comparison)
     await capture(page, size + '-run-comparison')

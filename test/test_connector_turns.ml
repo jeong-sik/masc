@@ -1319,14 +1319,15 @@ let test_cable_event_turn () =
   append_line line;
   append_line same_subject;
   let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Connector {attention = envelope.event_id}] 1 in
-  let read ~reads_keeper variables =
+  let read_page ~reads_keeper variables =
     query ws ~reads_keeper ~variables
-      {|query CableTurns($readTurns: Boolean, $historyForEvent: String,
+      {|query CableTurns($readTurns: Boolean, $historyForEvent: String, $pinnedKeeper: String,
                          $earlier: PatchbayEarlierTurnsInput, $page: PatchbayPassagePageInput) {
         patchbayCablePassages(patchId: "calls", cableId: "called",
           fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5,
           readTurns: $readTurns, historyForEvent: $historyForEvent, earlier: $earlier, page: $page) {
           ... on PatchbayCablePassageLines {
+            pinnedKeeperReadable(keeperName: $pinnedKeeper)
             newest {
               subjectKey eventRef inQueue
               turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable
@@ -1335,8 +1336,24 @@ let test_cable_event_turn () =
           }
         }
       }|}
-    |> answered "event" |> member "patchbayCablePassages" |> member "newest" |> Yojson.Safe.Util.to_list
+    |> answered "event" |> member "patchbayCablePassages"
   in
+  let read ~reads_keeper variables =
+    read_page ~reads_keeper variables |> member "newest" |> Yojson.Safe.Util.to_list
+  in
+  let can_compare reads_keeper name =
+    let page = read_page ~reads_keeper
+        ["pinnedKeeper", `String name; "page", `Assoc ["search", `String "no-matching-passage"]] in
+    Alcotest.(check bool) "the pinned recipient is not on the current page" true
+      (member "newest" page = `List []);
+    Yojson.Safe.Util.to_bool (member "pinnedKeeperReadable" page)
+  in
+  Alcotest.(check bool) "a prior page belongs to the same cable" true
+    (can_compare (String.equal "alpha") "alpha");
+  Alcotest.(check bool) "access to the new selection does not cover a revoked pin" false
+    (can_compare (String.equal "other") "alpha");
+  Alcotest.(check bool) "a readable Keeper outside this wiring cannot be named as a pin" false
+    (can_compare (Fun.const true) "other");
   let reference (item : P.t) = Agent_core_sha256.digest_string item.envelope.event_id in
   let history ?(reads_keeper = String.equal "alpha") pending item =
     (T.for_lines ~selection:(T.For_event (reference item)) ~config:ws.config ~reads_keeper
@@ -1621,7 +1638,7 @@ let test_wait_coverage () =
       outcome = Delivered {row_id = Some id} }
   in
   let idle = delivery "idle" 2. and earlier = delivery "earlier" (-1.)
-  and reversed = delivery "reversed" 7. in
+  and reversed = delivery "reversed" 7. and edge = delivery "edge" 0.25 in
   let take (item : Patchbay_passage.t) =
     Turn_log.Connector {attention = item.envelope.event_id}
   in
@@ -1630,12 +1647,12 @@ let test_wait_coverage () =
       let opened = open_turn ws "alpha" ~write ~at:(ws.now +. from) ~stimuli number in
       close_turn_at ws "alpha" ~write ~opened (ws.now +. until)
     in
-    (* Turn 2 is the oldest record in the recent page. The reversal
-       between 1 and 2 is visible only when following the cursor. *)
+    (* Turn 2 is the oldest record in the recent page. The previous
+       close is later than both its opening and the delivery at 0.25. *)
     turn 1 (-4.) 0.5 [];
     turn 2 0. 1. [];
     turn 3 3. 4. [by_schedule "private"];
-    turn 4 5. 6. [take idle; take earlier];
+    turn 4 5. 6. [take idle; take earlier; take edge];
     turn 5 9. 8. [];
     turn 6 11. 12. [take reversed];
     for number = 7 to Turns.turns_looked_at + 1 do
@@ -1652,6 +1669,10 @@ let test_wait_coverage () =
         ~pending:Patchbay_passage.Row_map.empty [item] in
     Option.get (observe item).history
   in
+  let boundary = read edge in
+  Alcotest.(check bool) "a conflict at the edge is visible before requesting another page" true
+    (boundary.wait_coverage = T.Clock_conflict && Option.is_some boundary.before
+     && List.length boundary.attempts = 1 && List.length boundary.overlaps = 2);
   let gap = read idle in
   Alcotest.(check bool) "delivery in an idle gap is covered even with an older page" true
     (gap.wait_coverage = T.Reached_delivery && gap.boundary = T.Window_limit

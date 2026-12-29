@@ -44,7 +44,7 @@ let log_unread ~keeper_name : Store.read_error -> string = function
    [Closed] line and the [Opened] line it names have no other turn between
    them. A line that does not decode ends the read: a skipped [Closed] would
    leave its turn out without a word. The turns after that line are kept. *)
-let scan ~stop_at_restart ~reader ~keeper_name ~init ~f ~unclosed =
+let scan ~stop_at_restart ~reader ~keeper_name ~init ~f ~unclosed ~at_limit =
   let line (closed, acc) (scanned : Store.scanned) =
     match scanned.line with
     | Error (Store.Not_json | Store.Malformed _) ->
@@ -71,7 +71,12 @@ let scan ~stop_at_restart ~reader ~keeper_name ~init ~f ~unclosed =
   | Error error -> init, Some (log_unread ~keeper_name error)
   | Ok None -> init, None
   | Ok (Some log) ->
-    (match Store.scan_back log ~init:(None, init) ~f:line with
+    let visit ((_, acc) as state) row =
+      match at_limit acc row with
+      | None -> line state row
+      | Some final -> Scan.Stop (final, None)
+    in
+    (match Store.scan_back log ~init:(None, init) ~f:visit with
      | Ok (Scan.Reached_end (_, acc)) -> acc, None
      | Ok (Scan.Stopped ended) -> ended
      | Error (Scan.Read_failed { path = _; detail }) ->
@@ -81,12 +86,16 @@ let scan ~stop_at_restart ~reader ~keeper_name ~init ~f ~unclosed =
 
 let fold ~path ~keeper_name ~init ~f =
   scan ~stop_at_restart:false ~reader:(Store.read_for_scan path) ~keeper_name ~init ~f
+    ~at_limit:(fun _ _ -> None)
     ~unclosed:(fun acc ~turn_ref:_ ~stimuli:_ -> Scan.Continue acc)
 ;;
+
+type preceding = Start_of_log | Previous_close of float | Uncertain
 
 type page = {
   turns : t list;
   before : string option;
+  preceding : preceding;
   following_start : float option;
   problem : string option;
 }
@@ -118,12 +127,12 @@ let resume reader ~keeper_name ~scope key =
 ;;
 
 let page ~path ~keeper_name ~scope ~before =
-  let failed message = { turns = []; before = None; following_start = None; problem = Some message } in
+  let failed message = { turns = []; before = None; preceding = Uncertain; following_start = None; problem = Some message } in
   match Store.read_for_scan path with
   | Error error -> failed (log_unread ~keeper_name error)
   | Ok None ->
     if Option.is_some before then failed (Scan.error_to_string Scan.Moved)
-    else { turns = []; before = None; following_start = None; problem = None }
+    else { turns = []; before = None; preceding = Start_of_log; following_start = None; problem = None }
   | Ok (Some log) ->
     let start =
       match before with
@@ -135,12 +144,23 @@ let page ~path ~keeper_name ~scope ~before =
     (match start with
      | Error error -> failed (Scan.error_to_string error)
      | Ok (reader, following_start) ->
-       let (left, turns), problem =
-         scan ~stop_at_restart:false ~reader:(Ok (Some reader)) ~keeper_name
-           ~init:(page_size, [])
-           ~f:(fun (left, turns) turn ->
-             let next = left - 1, turn :: turns in
-             if left = 1 then Scan.Stop next else Scan.Continue next)
+       (* Peek at most one line in this same scan. Do not collect another
+          turn. Its closing time can contradict the oldest opening even
+          when the caller never asks for an older page. *)
+       let at_limit (left, turns, _) (row : Store.scanned) =
+         if left > 0 then None
+         else
+           let preceding = match row.line with
+             | Ok (Turn_log.Closed { at; _ }) -> Previous_close at
+             | Ok (Turn_log.Log_started _) -> Start_of_log
+             | Error _ | Ok (Turn_log.Reset _ | Turn_log.Opened _) -> Uncertain
+           in
+           Some (left, turns, preceding)
+       in
+       let (left, turns, preceding), problem =
+         scan ~stop_at_restart:false ~reader:(Ok (Some reader)) ~keeper_name ~at_limit
+           ~init:(page_size, [], Start_of_log)
+           ~f:(fun (left, turns, edge) turn -> Scan.Continue (left - 1, turn :: turns, edge))
            ~unclosed:(fun acc ~turn_ref:_ ~stimuli:_ -> Scan.Continue acc)
        in
        let before =
@@ -149,11 +169,12 @@ let page ~path ~keeper_name ~scope ~before =
            Some (position reader ~keeper_name ~scope oldest.opened oldest.turn_ref)
          | [], _ | _ :: _, _ -> None
        in
-       { turns; before; following_start; problem })
+       { turns; before; preceding; following_start; problem })
 ;;
 
 let fold_recent_admissions ~path ~keeper_name ~init ~f =
   scan ~stop_at_restart:true ~reader:(Store.read_for_scan path) ~keeper_name ~init
+    ~at_limit:(fun _ _ -> None)
     ~f:(fun acc turn -> f acc ~turn_ref:turn.turn_ref ~stimuli:turn.stimuli ~outcome:(Some turn.outcome))
     ~unclosed:(fun acc ~turn_ref ~stimuli -> f acc ~turn_ref ~stimuli ~outcome:None)
 ;;

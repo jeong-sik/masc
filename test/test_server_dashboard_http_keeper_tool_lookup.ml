@@ -385,6 +385,12 @@ let test_raw_io_routes_require_admin () =
           true (member "turn_ref" body = `String "trace-a#1" && member "rows" body = `List []);
         Alcotest.(check int) "worker cannot inspect parent" 403 (fst (fork worker "editor" parent));
         Alcotest.(check int) "no anonymous fork reads" 401 (fst (fork [] "editor" parent));
+        let private_status, private_denial = fork admin "worker-editor" parent in
+        let unknown_status, unknown_denial = fork admin "unregistered" parent in
+        Alcotest.(check int) "an admin cannot read a personal parent" 403 private_status;
+        Alcotest.(check int) "an absent parent has the same access boundary" 403 unknown_status;
+        Alcotest.(check bool) "the response cannot distinguish personal and missing Keepers"
+          true (Yojson.Safe.equal private_denial unknown_denial);
         List.iter (fun q ->
           Alcotest.(check int) "bad origin cannot fall through to Keeper history" 400
             (fst (fork admin "editor" q)))

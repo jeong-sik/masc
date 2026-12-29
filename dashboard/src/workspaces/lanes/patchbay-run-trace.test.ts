@@ -61,6 +61,24 @@ describe('following a saved Keeper input to its own turn', () => {
     })
     const latest = line(true)
     const page = { kind: 'lines' as const, currentCursor: 'same', newest: [latest], total: 1, waiting: null, unreadQueues: [] }
+    const covered = { ...latest, event: { ...latest.event!, history: {
+      ...latest.event!.history!, waitCoverage: 'REACHED_DELIVERY' as const,
+    } } }
+    const failed = { ...line(false), event: { ...line(false).event!, history: {
+      ...line(false).event!.history!, boundary: 'READ_ERROR' as const, waitCoverage: 'NOT_MEASURED' as const,
+    } } }
+    const complete = { ...page, newest: [covered] }
+    expect(withEarlier(complete, covered, { ...page, newest: [failed] })).toBe(complete)
+    expect(withEarlier(complete, covered, { ...page, newest: [failed], currentCursor: 'changed' }).kind)
+      .toBe('unreadable')
+    const failedAtEdge = { ...failed, event: { ...failed.event!, history: {
+      ...failed.event!.history!, attempts: [], overlaps: [],
+    } } }
+    const recoverable = withEarlier(page, latest, { ...page, newest: [failedAtEdge] })
+    expect(recoverable).toBe(page)
+    expect(latest.event?.history).toMatchObject({ before: 'earlier', waitCoverage: 'EARLIER_NEEDED' })
+    const incomplete = withEarlier(page, latest, { ...page, newest: [failed] })
+    expect(incomplete.kind === 'lines' && incomplete.newest[0]?.event?.history?.boundary).toBe('READ_ERROR')
     const joined = withEarlier(page, latest, { ...page, newest: [line(false)] })
     if (joined.kind !== 'lines') throw new Error('Anchored pages must join')
     const history = joined.newest[0]!.event!.history!
@@ -121,6 +139,43 @@ describe('following a saved Keeper input to its own turn', () => {
     await press(log.getByTestId('pb-cable-passages-reread'))
     await log.findByRole('region', { name: '실행 기록' })
     expect(log.queryByRole('button', { name: '기준 해제' })).toBeNull()
+  })
+
+  it('checks the pinned Keeper on the existing page read when selecting another recipient', async () => {
+    const peer = 'second-keeper'
+    const line = (name: string): CablePassageLine => ({
+      at, subjectKey: name + '-run', keeperName: name, channelId: null, inQueue: false, outcome: { kind: 'delivered' },
+      event: { ref: name, verificationId: null,
+        history: { keeper: name, running: null, attempts: [attempt], boundary: 'LOG_START' } },
+    })
+    const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>().mockImplementation(
+      async (_patch, _cable, _from, _to, _limit, _signal, selected, options) => ok({
+        kind: 'lines', newest: [line(keeper), line(peer)], total: 2, unreadQueues: [], waiting: null,
+        currentCursor: 'anchor', pinnedKeeperReadable: options?.pinnedKeeper === keeper && selected !== peer,
+      }))
+    const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue(null)
+    const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue(null)
+    await mountRack(snapshot(), { transport: { ...makeMockTransport([]), cablePassages: read,
+      passageEvidence: { calls, approvals, context: async () => null } } })
+    const rack = within(container)
+    await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
+    const log = within(await rack.findByTestId('pb-cable-passages'))
+    await press(await log.findByRole('button', { name: keeper + '-run' }))
+    await press(await log.findByRole('button', { name: /격리 모의 보기/ }))
+    await press(await log.findByRole('button', { name: '이 실행을 기준으로 고정' }))
+    expect(read).toHaveBeenCalledTimes(2)
+    await press(log.getByRole('button', { name: '전체 기록 보기' }))
+    // Returning to the list only changes selection. The next actual
+    // read must carry the pin, including a reload without a selection.
+    expect(read).toHaveBeenCalledTimes(2)
+    await press(log.getByTestId('pb-cable-passages-reread'))
+    expect(read.mock.calls.at(-1)?.[7]?.pinnedKeeper).toBe(keeper)
+    expect(await log.findByRole('button', { name: '기준 해제' })).toBeTruthy()
+    await press(await log.findByRole('button', { name: peer + '-run' }))
+    await log.findByRole('region', { name: '실행 기록' })
+    expect(read.mock.calls.at(-1)?.[7]?.pinnedKeeper).toBe(keeper)
+    expect(log.queryByRole('button', { name: '기준 해제' })).toBeNull()
+    expect(read).toHaveBeenCalledTimes(4)
   })
 
   it('pages a filtered log and continues only the selected event across the turn window', async () => {
@@ -247,6 +302,7 @@ describe('following a saved Keeper input to its own turn', () => {
         history.push(selected)
         return json({ patchbayCablePassages: {
           __typename: 'PatchbayCablePassageLines', total: 1, waiting: null, unreadQueues: [], currentCursor: 'here', nextCursor: null,
+          pinnedKeeperReadable: false,
           newest: [{ at, subjectKey: 'message', channelId: 'C1234', keeperName: keeper, outcome: 'DELIVERED',
             undelivered: null, refusalDetail: null, inQueue: true, eventRef: event, verificationId: null,
             turnHistory: selected === event ? { before: null, overlaps: [], waitCoverage: 'REACHED_DELIVERY', runningRef: waits.origin.turnRef, runningSince: at + 12, boundary: 'LOG_START',

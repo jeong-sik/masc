@@ -9,7 +9,7 @@ type WireLine = Extract<Payload, { readonly __typename: 'PatchbayCablePassageLin
 function linesWith(line: Partial<WireLine>): Payload {
   return {
     __typename: 'PatchbayCablePassageLines',
-    total: 1, currentCursor: null, nextCursor: null,
+    total: 1, currentCursor: null, nextCursor: null, pinnedKeeperReadable: false,
     newest: [{
       at: 1_700_000_000,
       subjectKey: 'task-1',

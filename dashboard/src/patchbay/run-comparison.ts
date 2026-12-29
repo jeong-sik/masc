@@ -68,7 +68,8 @@ export function summarizeRun(source: RecordedRun, context: RunContext | null) {
     event, keeper, delivered, ref: turn.ref, outcome: turn.outcome, attempt: covered && index >= 0 ? index + 1 : null,
     runtime: turn.end >= turn.start ? turn.end - turn.start : null,
     wait: timing?.total ?? null,
-    waitPartial: !prior && !covered,
+    clockConflict: history.waitCoverage === 'CLOCK_CONFLICT',
+    waitPartial: !prior && !covered && history.waitCoverage !== 'CLOCK_CONFLICT',
     occupied: history.overlaps && covered ? timing?.occupied ?? null : null,
     tools: tools(source.calls), gate: approvals(source.gate),
     usage: record && {

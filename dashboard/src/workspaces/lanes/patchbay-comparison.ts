@@ -20,11 +20,17 @@ const bytes = (n: number) => count(n) + ' B'
 const partial = (signal: boolean) => signal ? ' · 일부' : ''
 const names = (run: RunSample) => run.keeper + ' · ' + formatDateTimeKo(run.delivered, true)
 
+function turnLabel({ ref }: RunSample) {
+  const hash = ref.lastIndexOf('#')
+  if (hash < 0) return ref
+  return html`<span>${ref.slice(0, hash)}<span className="pb-pin-number">${ref.slice(hash)}</span></span>`
+}
+
 export function PinNotice({ pinned, pin }: PinBoard) {
   if (!pinned) return null
   return html`
     <div className="pb-pin">
-      <span>비교 기준 · ${names(pinned)} · ${pinned.ref}</span>
+      <span>비교 기준 · ${names(pinned)} · ${turnLabel(pinned)}</span>
       <button type="button" className="pb-btn" onClick=${() => pin(null)}>기준 해제</button>
     </div>
   `
@@ -34,7 +40,7 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
   const same = sameBody(from, to)
   const comparable = comparableUsage(from, to)
   const retries = from.attempt !== null && to.attempt !== null && (from.attempt === 1) === (to.attempt === 1)
-  const row = (label: string, show: (s: RunSample) => string | null | undefined, delta?: string) => html`
+  const row = (label: string, show: (s: RunSample) => string | ReturnType<typeof html> | null | undefined, delta?: string) => html`
     <tr><th scope="row">${label}</th><td>${show(from) ?? unknown}</td><td>${show(to) ?? unknown}</td><td>${delta ?? '—'}</td></tr>
   `
   const measure = (label: string, pick: (s: RunSample) => number | undefined | null,
@@ -63,11 +69,12 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
         <thead><tr><th>항목</th><th>기준</th><th>선택</th><th>선택 − 기준</th></tr></thead>
         <tbody>
           ${row('Keeper · 전달', names)}
-          ${row('수신 턴', s => s.ref)}
+          ${row('수신 턴', turnLabel)}
           ${row('종료', s => turnOutcomeLabel(s.outcome))}
           ${row('시도', s => s.attempt === null ? null : s.attempt === 1 ? '최초' : s.attempt + '번째')}
-          ${from.waitPartial || to.waitPartial
-            ? row('시작 대기', s => s.wait === null ? null : seconds(s.wait) + (s.waitPartial ? ' · 전달 기준' : ''))
+          ${from.waitPartial || to.waitPartial || from.clockConflict || to.clockConflict
+            ? row('시작 대기', s => s.clockConflict ? '시각 순서 불일치'
+              : s.wait === null ? null : seconds(s.wait) + (s.waitPartial ? ' · 전달 기준' : ''))
             : measure('시작 대기', s => s.wait, seconds, retries)}
           ${measure('다른 턴과 겹침', s => s.occupied, seconds, retries)}
           ${measure('턴 처리', s => s.runtime, seconds)}
@@ -92,6 +99,7 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
       </table>
       <p>대기는 전달 또는 앞선 시도 종료부터 잽니다. 도구와 접수는 수신 턴에서 확인된 건수이며 후속 턴은 제외합니다.
         판정 시간은 요청과 결정이 모두 남은 승인만 집계합니다.</p>
+      ${(from.clockConflict || to.clockConflict) && html`<p role="note">시각의 순서가 맞지 않는 실행은 대기 시간과 겹친 구간을 계산하지 않습니다.</p>`}
       ${(from.waitPartial || to.waitPartial) && html`<p role="note">조회 범위가 전달 시점까지 닿았는지 확인되지 않으면 전달부터 선택한 턴까지의 시간만 표시합니다. 이전 시도와 겹친 턴이 빠질 수 있습니다.</p>`}
       ${!comparable && html`<p role="note">모델·집계 범위가 같고 입력이 실측된 개별 요청 또는 턴 전체일 때만 토큰 차이를 계산합니다.</p>`}
       <p>본문은 요청 명세의 바이트 수와 해시로 대조합니다. 두 기록의 차이만으로 정책 효과를 판단할 수 없습니다.</p>

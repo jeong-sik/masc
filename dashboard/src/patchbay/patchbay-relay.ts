@@ -1491,6 +1491,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     const res = await fetchCablePassages({
       patchId, cableId, fromJack, toJack, limit, historyForEvent: historyForEvent ?? null,
       page: request?.page ?? null, earlier: request?.earlier ?? null,
+      pinnedKeeper: request?.pinnedKeeper ?? null,
     }, signal)
     if (!res.ok) return res
     const outcome = decodeCablePassages(res.value.patchbayCablePassages)

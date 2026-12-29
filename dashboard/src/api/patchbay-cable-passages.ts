@@ -10,6 +10,7 @@ const patchbayCablePassagesQuery = graphql`
     $toJack: String!
     $limit: Int!
     $historyForEvent: String
+    $pinnedKeeper: String
     $page: PatchbayPassagePageInput
     $earlier: PatchbayEarlierTurnsInput
   ) {
@@ -62,6 +63,7 @@ const patchbayCablePassagesQuery = graphql`
           rowCount
           oldestAt
         }
+        pinnedKeeperReadable(keeperName: $pinnedKeeper)
         unreadQueues
       }
       ... on PatchbayCablePassageLinesUnreadable {

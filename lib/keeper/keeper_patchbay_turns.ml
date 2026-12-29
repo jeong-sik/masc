@@ -105,7 +105,7 @@ let overlapping ~event ~received ~until turns =
    still tells us whether we reached delivery. Check the original log
    order before filtering out non-positive spans, including the join to
    the next page. An unrelated clock change outside the wait is harmless. *)
-let wait_coverage ~boundary ~received ~until ~following_start turns =
+let wait_coverage ~boundary ~received ~until ~preceding ~following_start turns =
   match boundary, received with
   | Read_error, _ | _, None -> Not_measured
   | (Log_start | Window_limit), Some since ->
@@ -127,7 +127,11 @@ let wait_coverage ~boundary ~received ~until ~following_start turns =
       in
       if conflict turns then Clock_conflict
       else match turns with
-      | oldest :: _ when oldest.opened_at <= since -> Reached_delivery
+      | oldest :: _ when oldest.opened_at <= since ->
+          (match preceding with
+           | Log_turn.Uncertain -> Earlier_needed
+           | Log_turn.Previous_close at when reversed at oldest.opened_at -> Clock_conflict
+           | Log_turn.Previous_close _ | Log_turn.Start_of_log -> Reached_delivery)
       | _ -> if boundary = Log_start then Reached_delivery else Earlier_needed
 
 type window =
@@ -157,11 +161,11 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
     else Private_jsonl_scan.Continue next
   in
   let init = Log_turn.page_size, events, Rows.empty in
-  let (left, _, seen), problem, before, turns, following_start =
+  let (left, _, seen), problem, before, turns, preceding, following_start =
     match window with
     | Recent ->
         let result, problem = Log_turn.fold ~path ~keeper_name ~init ~f:visit in
-        result, problem, None, [], None
+        result, problem, None, [], Log_turn.Uncertain, None
     | Selected { digest; before; arrivals = _ } ->
         let page = Log_turn.page ~path ~keeper_name ~scope:digest ~before in
         let result =
@@ -170,7 +174,7 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
             | Private_jsonl_scan.Continue next | Private_jsonl_scan.Stop next -> next)
             init (List.rev page.turns)
         in
-        result, page.problem, page.before, page.turns, page.following_start
+        result, page.problem, page.before, page.turns, page.preceding, page.following_start
   in
   let boundary =
     match problem with
@@ -214,7 +218,7 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
             if Option.is_none resume && Option.is_none until then []
             else overlapping ~event ~received ~until turns
           in
-          overlaps, wait_coverage ~boundary ~received ~until ~following_start turns
+          overlaps, wait_coverage ~boundary ~received ~until ~preceding ~following_start turns
     in
     let history =
       if include_history then Some { attempts; boundary; wait_coverage; active; before; overlaps } else None

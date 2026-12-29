@@ -58,6 +58,10 @@
   overflow: hidden;
   border-radius: var(--radius-sm);
 }
+.pb-wait-bar [data-part="ongoing"] {
+  background-color: var(--pb-ochre);
+  background-image: repeating-linear-gradient(120deg, transparent 0 4px, var(--pb-surface) 4px 6px);
+}
 .pb-wait-bar i { position: absolute; top: 0; bottom: 0; }
 .pb-wait-key span::before {
   content: "";

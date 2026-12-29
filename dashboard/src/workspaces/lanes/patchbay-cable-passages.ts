@@ -290,6 +290,14 @@ export function CablePassageLog(props: CablePassageLogProps) {
     <p key=${note} className="pb-cable-passages-note" data-testid="pb-cable-passages-record-note">${note}</p>
   `)
 
+  const reread = html`
+    <button type="button"
+      className="pb-btn pb-btn--sm pb-cable-passages-reread"
+      data-testid="pb-cable-passages-reread"
+      disabled=${state.kind === 'reading'}
+      onClick=${reload}
+    >${CABLE_PASSAGES_TEXT.reread}</button>
+  `
   const body = (() => {
     switch (state.kind) {
       case 'closed':
@@ -351,6 +359,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
                   setLive(false)
                 }}>${live ? '자동 갱신 켜짐' : '최신 턴부터 다시 추적'}</button>
               `}
+              ${reread}
               ${visible.length === 0
                 ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
                 : html`<span>같은 사건을 받은 기록입니다. 대기 중인 사건도 열람할 수 있는 최근 턴에서 이전 시도를 확인합니다.</span>`}
@@ -440,15 +449,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
         ${event !== null && (state.kind === 'failed' || (state.kind === 'read' && state.outcome.kind === 'unreadable')) && html`
           <button type="button" className="pb-btn" onClick=${() => readNow()}>전체 기록 보기</button>
         `}
-        <button
-          type="button"
-          className="pb-btn pb-btn--sm pb-cable-passages-reread"
-          data-testid="pb-cable-passages-reread"
-          disabled=${state.kind === 'reading'}
-          onClick=${reload}
-        >
-          ${CABLE_PASSAGES_TEXT.reread}
-        </button>
+        ${(event === null || !current || !current.newest.length) && reread}
       </div>
     `}
   `

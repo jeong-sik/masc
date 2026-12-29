@@ -89,7 +89,19 @@ export interface WaitOverlap {
   readonly activity: Exclude<PatchbayCableTurnActivity, '%future added value'>
 }
 
+export interface ObservedTurn {
+  readonly ref: string
+  readonly start: number
+  readonly source: 'DIRECT_REQUEST' | 'CADENCE' | 'QUEUED_INPUT'
+  readonly pendingTools: number
+}
+
+export type QueueSample =
+  | { readonly kind: 'waiting'; readonly observedAt: number; readonly other: ObservedTurn | null }
+  | { readonly kind: 'receiving'; readonly observedAt: number; readonly pendingTools: number }
+
 export interface PassageTurnHistory {
+  readonly sample?: QueueSample | null
   readonly before?: string | null
   readonly overlaps?: readonly WaitOverlap[]
   readonly waitCoverage?: Exclude<NonNullable<WireLine['turnHistory']>['waitCoverage'], '%future added value'>
@@ -112,7 +124,7 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
 }
 
 type WireHistory = NonNullable<WireLine['turnHistory']>
-type WaitFields = 'overlaps' | 'before' | 'waitCoverage'
+type WaitFields = 'overlaps' | 'before' | 'waitCoverage' | 'queueSample'
 type TurnHistoryFields = Omit<WireHistory, WaitFields> & Partial<Pick<WireHistory, WaitFields>>
 
 function attemptOf(raw: WireHistory['attempts'][number], seen: Set<string>): PassageAttempt | null {
@@ -150,7 +162,28 @@ export function decodeTurnHistory(keeper: string, queued: boolean, history: Turn
   }
   const before = history.before ?? null
   if (before !== null && (!before.trim() || boundary !== 'WINDOW_LIMIT')) return err(malformed)
-  return ok({ keeper, running, boundary, attempts: turns, before, overlaps, waitCoverage })
+  let sample: QueueSample | null = null
+  if (history.queueSample) {
+    const { current, observedAt } = history.queueSample
+    if (!queued || !validTurnTime(observedAt) || boundary === 'READ_ERROR') return err(malformed)
+    if (current === null) {
+      if (running) return err(malformed)
+      sample = { kind: 'waiting', observedAt, other: null }
+    } else {
+      if (!current) return err(malformed)
+      const { turnRef: ref, startedAt: start, wakeSource: source, pendingTools } = current
+      if (!ref?.trim() || !validTurnTime(start) || !Number.isSafeInteger(pendingTools) || pendingTools < 0
+        || (source !== 'DIRECT_REQUEST' && source !== 'CADENCE' && source !== 'QUEUED_INPUT')) return err(malformed)
+      if (running) {
+        if (source !== 'QUEUED_INPUT' || ref !== running.ref || start !== running.start) return err(malformed)
+        sample = { kind: 'receiving', observedAt, pendingTools }
+      } else {
+        if (seen.has(ref)) return err(malformed)
+        sample = { kind: 'waiting', observedAt, other: { ref, start, source, pendingTools } }
+      }
+    }
+  }
+  return ok({ keeper, running, boundary, attempts: turns, before, overlaps, waitCoverage, sample })
 }
 
 function undeliveredReason(raw: WireLine['undelivered']): Result<CableUndeliveredReason, string> {
@@ -233,6 +266,7 @@ export function withEarlier(
   const overlaps = [...(previous.overlaps ?? []), ...(recent.overlaps ?? [])]
   const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]
   if (recent.running) refs.push(recent.running.ref)
+  if (recent.sample?.kind === 'waiting' && recent.sample.other) refs.push(recent.sample.other.ref)
   if (new Set(refs).size !== refs.length) return lost
   // A later successful page cannot remove a known clock conflict or
   // read failure. Only a page that reaches delivery can close the gap.
@@ -240,7 +274,7 @@ export function withEarlier(
   const waitCoverage: PassageTurnHistory['waitCoverage'] = scopes.includes('CLOCK_CONFLICT') ? 'CLOCK_CONFLICT'
     : scopes.includes('NOT_MEASURED') || recent.boundary === 'READ_ERROR' ? 'NOT_MEASURED'
     : scopes.includes('REACHED_DELIVERY') ? 'REACHED_DELIVERY' : previous.waitCoverage
-  const history = { ...previous, attempts, overlaps, waitCoverage, running: recent.running }
+  const history = { ...previous, attempts, overlaps, waitCoverage, running: recent.running, sample: recent.sample }
   const updated = { ...line, event: { ...line.event, history } }
   return { ...lines, pinnedKeeperReadable: outcome.pinnedKeeperReadable,
     newest: lines.newest.map(item => item === line ? updated : item) }

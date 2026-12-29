@@ -117,6 +117,38 @@ let make_turn_history_typ (type ctx)
         ; Schema.enum_value "NOT_MEASURED" ~value:Turns.Not_measured
         ]
   in
+  let wake_source_typ =
+    Schema.enum "PatchbayCableWakeSource"
+      ~values:
+        [ Schema.enum_value "DIRECT_REQUEST" ~value:Turns.Direct_request
+        ; Schema.enum_value "CADENCE" ~value:Turns.Cadence
+        ; Schema.enum_value "QUEUED_INPUT" ~value:Turns.Queued_input
+        ]
+  in
+  let observed_typ =
+    Schema.obj "PatchbayCableObservedTurn"
+      ~fields:
+        [ Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (t : Turns.observed_turn) -> Ids.Turn_ref.to_string t.run.running_ref)
+        ; Schema.field "startedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (t : Turns.observed_turn) -> t.run.started_at)
+        ; Schema.field "wakeSource" ~typ:(Schema.non_null wake_source_typ) ~args:Arg.[]
+            ~resolve:(fun _ (t : Turns.observed_turn) -> t.wake_source)
+        ; Schema.field "pendingTools" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+            ~doc:"Tools issued without completion at the read. Not an approval or an execution outcome."
+            ~resolve:(fun _ (t : Turns.observed_turn) -> t.pending_tools)
+        ]
+  in
+  let queue_sample_typ =
+    Schema.obj "PatchbayCableQueueSample"
+      ~fields:
+        [ Schema.field "observedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (s : Turns.queue_sample) -> s.observed_at)
+        ; Schema.field "current" ~typ:observed_typ ~args:Arg.[]
+            ~doc:"The recipient's observed turn. Only runningRef attributes a turn to the delivery."
+            ~resolve:(fun _ s -> Turns.current s)
+        ]
+  in
   let history_typ =
     Schema.obj "PatchbayCableTurnHistory"
       ~fields:
@@ -138,6 +170,9 @@ let make_turn_history_typ (type ctx)
             ~doc:"Other closed turns in this window intersecting the wait. Overlap does not prove causation."
             ~typ:(Schema.non_null (Schema.list (Schema.non_null overlap_typ))) ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.overlaps)
+        ; Schema.field "queueSample" ~typ:queue_sample_typ ~args:Arg.[]
+            ~doc:"Recipient queue at this read. Only on the first history page for a selected queued event."
+            ~resolve:(fun _ (history : Turns.history) -> history.sample)
         ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) ->
               Option.map (fun (turn : Turns.running) -> turn.started_at) history.active)

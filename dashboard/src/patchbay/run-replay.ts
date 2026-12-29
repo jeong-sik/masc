@@ -3,7 +3,7 @@ import type { Collaboration } from '../api/keeper-turn-collaboration'
 
 // Intersect with the selected interval. Even if the clock moved back
 // between two turns, no instant is counted twice in the summary.
-export function waitBreakdown(start: number, end: number, items: readonly WaitOverlap[]) {
+export function waitBreakdown(start: number, end: number, items: readonly WaitOverlap[], ongoingStart?: number) {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null
   const rows = items.flatMap(({ activity, turn }) => {
     const from = Math.max(turn.start, start)
@@ -16,8 +16,16 @@ export function waitBreakdown(start: number, end: number, items: readonly WaitOv
     occupied += Math.max(0, to - Math.max(from, edge))
     edge = Math.max(edge, to)
   }
+  // The open suffix belongs to the observation, never to the closed
+  // attempts. A live turn cannot precede the last recorded close.
+  let ongoing = 0
+  if (ongoingStart !== undefined) {
+    if (!Number.isFinite(ongoingStart) || ongoingStart > end || (rows.length && ongoingStart < edge)) return null
+    ongoing = end - Math.max(start, ongoingStart)
+    occupied += ongoing
+  }
   const total = end - start
-  return { total, rows, occupied: Math.min(total, occupied), other: Math.max(0, total - occupied) }
+  return { total, rows, ongoing, occupied: Math.min(total, occupied), other: Math.max(0, total - occupied) }
 }
 
 // The server can prove coverage even for an idle gap. A partial page

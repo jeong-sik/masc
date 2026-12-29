@@ -1294,12 +1294,9 @@ let test_turn_collaboration ~long () =
      && path ["execution"; "turnRef"] dispatch = `String "trace-beta#8")
 ;;
 
-let test_cable_event_turn () =
-  with_workspace @@ fun ws ->
+let cable_input ~at : Patchbay_passage.t =
   let module F = Patchbay_first_class in
   let module P = Patchbay_passage in
-  let module T = Keeper_patchbay_turns in
-  attach ws "alpha";
   let ends : Patchbay_signal.cable_ends =
     { from_end = ok "from" (F.parse_out_jack "keeper:alpha.out.owner_mention")
     ; to_end = ok "to" (F.parse_in_jack "keeper:alpha.in.inbox")
@@ -1307,19 +1304,12 @@ let test_cable_event_turn () =
   in
   let envelope = Patchbay_connector_path.owner_mention_event ~keeper_name:"alpha"
       ~channel_id:"only-this-channel" ~event_id:"post-1" in
-  let line : P.t =
-    { at = Unix.gettimeofday (); patch_id = "calls"; cable_id = "called"; ends; envelope;
+  { at; patch_id = "calls"; cable_id = "called"; ends; envelope;
       receiver = P.Keeper {name = "alpha"; wake = F.Wake_now};
       outcome = P.Delivered {row_id = Some "queue-row"} }
-  in
-  let same_subject = {line with envelope = {envelope with event_id = "different-event"}} in
-  let append_line item =
-    ok "passage" (Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir ws.config) item)
-  in
-  append_line line;
-  append_line same_subject;
-  let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Connector {attention = envelope.event_id}] 1 in
-  let read_page ~reads_keeper variables =
+;;
+
+let cable_page ws ~reads_keeper variables =
     query ws ~reads_keeper ~variables
       {|query CableTurns($readTurns: Boolean, $historyForEvent: String, $pinnedKeeper: String,
                          $earlier: PatchbayEarlierTurnsInput, $page: PatchbayPassagePageInput) {
@@ -1331,13 +1321,35 @@ let test_cable_event_turn () =
             newest {
               subjectKey eventRef inQueue
               turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable
-              turnHistory { boundary waitCoverage before runningSince runningRef attempts { turnRef openedAt closedAt callsUntil outcome } }
+              turnHistory {
+                boundary waitCoverage before runningSince runningRef
+                queueSample { observedAt current { turnRef startedAt wakeSource pendingTools } }
+                overlaps { turn { turnRef } }
+                attempts { turnRef openedAt closedAt callsUntil outcome }
+              }
             }
           }
         }
       }|}
     |> answered "event" |> member "patchbayCablePassages"
+;;
+
+let test_cable_event_turn () =
+  with_workspace @@ fun ws ->
+  let module F = Patchbay_first_class in
+  let module P = Patchbay_passage in
+  let module T = Keeper_patchbay_turns in
+  attach ws "alpha";
+  let line = cable_input ~at:(Unix.gettimeofday ()) in
+  let envelope, ends = line.envelope, line.ends in
+  let same_subject = {line with envelope = {envelope with event_id = "different-event"}} in
+  let append_line item =
+    ok "passage" (Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir ws.config) item)
   in
+  append_line line;
+  append_line same_subject;
+  let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Connector {attention = envelope.event_id}] 1 in
+  let read_page ~reads_keeper variables = cable_page ws ~reads_keeper variables in
   let read ~reads_keeper variables =
     read_page ~reads_keeper variables |> member "newest" |> Yojson.Safe.Util.to_list
   in
@@ -1364,7 +1376,10 @@ let test_cable_event_turn () =
     | Some result -> result
     | None -> Alcotest.fail "selected delivery has no history"
   in
-  let active number = Some { T.running_ref = turn_ref "alpha" number; started_at = ws.now } in
+  let active number =
+    let run = { T.running_ref = turn_ref "alpha" number; started_at = ws.now } in
+    Some { T.observed_at = ws.now; state = Receiving {run; wake_source = Queued_input; pending_tools = 0} }
+  in
   let held when_taken = P.Row_map.singleton ("alpha", envelope.event_id) when_taken in
   let waiting ~pending ~closed ~running =
     match history pending line with
@@ -1557,6 +1572,76 @@ let test_cable_event_turn () =
   match lookup line with
   | { attempts = []; boundary = T.Read_error; active = None; _ } -> ()
   | _ -> Alcotest.fail "do not skip unreadable log lines"
+;;
+
+let test_cable_queue_sample () =
+  with_workspace @@ fun ws ->
+  attach ws "alpha";
+  let line = cable_input ~at:(ws.now -. 20.) in
+  let event_id = line.envelope.event_id in
+  let base_path = ws.config.base_path in
+  ok "passage" (Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir ws.config) line);
+  let prior = open_turn ws "alpha" ~at:(ws.now -. 25.) 1 in
+  close_turn_at ws "alpha" ~opened:prior (ws.now -. 12.);
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String "alpha"; "trace_id", `String (trace "alpha")]) |> ok "meta" in
+  let _entry = Keeper_registry.For_testing.register ~base_path "alpha" meta in
+  Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path "alpha") @@ fun () ->
+  let channel = ok "channel" (Keeper_continuation_channel.dashboard ~thread_id:"mention") in
+  let stimulus : Keeper_event_queue.stimulus =
+    { post_id = event_id; urgency = Low; arrived_at = line.at;
+      payload = Connector_attention { event_id; channel } }
+  in
+  Keeper_registry_event_queue.enqueue_durable_result ~base_path "alpha" stimulus |> ok "queue";
+  let history ?(reads_keeper = String.equal "alpha") () =
+    cable_page ws ~reads_keeper ["historyForEvent", `String (Agent_core_sha256.hex event_id)]
+    |> member "newest" |> Yojson.Safe.Util.to_list |> List.hd |> member "turnHistory"
+  in
+  let current = path ["queueSample"; "current"] in
+  let queued = history () in
+  Alcotest.(check bool) "before first receipt, the known wait includes already closed work" true
+    (member "runningRef" queued = `Null && current queued = `Null
+     && Yojson.Safe.Util.to_float (path ["queueSample"; "observedAt"] queued) >= ws.now
+     && List.map (path ["turn"; "turnRef"]) (Yojson.Safe.Util.to_list (member "overlaps" queued))
+        = [`String "trace-alpha#1"]);
+  let during turn_id wake check =
+    let observation_token = Keeper_turn_observation_token.fresh () in
+    Keeper_registry.mark_turn_started ~observation_token ~base_path ~wake ~turn_id "alpha";
+    Fun.protect ~finally:(fun () -> Keeper_registry.mark_turn_finished ~observation_token ~base_path "alpha")
+      (fun () ->
+        Keeper_registry.record_turn_tool_inflight ~observation_token ~base_path "alpha" ~count:(fun () -> 2);
+        check (history ()))
+  in
+  during 1 Chat_request (fun h ->
+    Alcotest.(check bool) "a closed neighbour supersedes its registry entry" true
+      (member "queueSample" h = `Null));
+  during 2 Chat_request (fun h ->
+    Alcotest.(check bool) "the other turn does not become a recipient" true
+      (member "runningRef" h = `Null && member "turnRef" (current h) = `String "trace-alpha#2"
+       && member "pendingTools" (current h) = `Int 2 && member "wakeSource" (current h) = `String "DIRECT_REQUEST");
+    Alcotest.(check bool) "withheld even while the other turn is using tools" true
+      (history ~reads_keeper:(Fun.const false) () = `Null));
+  let other = Keeper_event_queue.Connector_attention { event_id = "other"; channel } in
+  during 3 (Woken [other]) (fun h ->
+    Alcotest.(check bool) "same channel, different event stays separate" true
+      (member "runningRef" h = `Null && member "wakeSource" (current h) = `String "QUEUED_INPUT"));
+  during 4 (Woken [other; stimulus.payload]) (fun h ->
+    Alcotest.(check bool) "exact member of the batch owns the tool count" true
+      (member "runningRef" h = `String "trace-alpha#4"
+       && member "runningSince" h = member "startedAt" (current h)
+       && member "turnRef" (current h) = member "runningRef" h
+       && member "pendingTools" (current h) = `Int 2);
+    let opened = open_turn ws "alpha" ~at:ws.now ~stimuli:[Turn_log.Connector {attention = event_id}] 4 in
+    close_turn_at ws "alpha" ~opened (Unix.gettimeofday ());
+    let closed = history () in
+    Alcotest.(check bool) "closing this delivery clears its progress even before acknowledgement" true
+      (member "runningRef" closed = `Null && member "queueSample" closed = `Null
+       && List.map (member "turnRef") (Yojson.Safe.Util.to_list (member "attempts" closed))
+          = [`String "trace-alpha#4"]));
+  append_text (log_path ws "alpha") "unreadable\n";
+  during 5 Proactive_tick (fun h ->
+    Alcotest.(check bool) "unreadable closes cannot support an ongoing overlap" true
+      (member "boundary" h = `String "READ_ERROR" && member "queueSample" h = `Null))
 ;;
 
 let test_cable_wait_overlap () =
@@ -2068,6 +2153,7 @@ let () =
       , [ case "delegations join only their peer and operation" (test_turn_collaboration ~long:false)
         ; case "a long delegation still joins its peer and operation" (test_turn_collaboration ~long:true)
         ; case "a cable joins only its recipient's exact event" test_cable_event_turn
+        ; case "sample queued, unrelated and receiving work without crossing recipients" test_cable_queue_sample
         ; case "intersect only this recipient's wait" test_cable_wait_overlap
         ; case "recognise delivery gaps and reversed clocks across pages" test_wait_coverage
         ; case "a decision can wake a later turn" test_approval_continuations

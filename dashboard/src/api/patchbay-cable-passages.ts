@@ -41,6 +41,10 @@ const patchbayCablePassagesQuery = graphql`
           inQueue
           eventRef
           turnHistory {
+            queueSample {
+              observedAt
+              current { turnRef startedAt wakeSource pendingTools }
+            }
             runningSince
             runningRef
             boundary

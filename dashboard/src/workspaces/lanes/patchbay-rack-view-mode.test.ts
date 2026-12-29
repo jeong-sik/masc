@@ -161,7 +161,9 @@ describe('보기 and 편집', () => {
     await press('pb-wake-CARRY')
     await press('pb-cable-pulse')
     expect(settings.getByRole('status').dataset.result).toBe('open')
+    panel.scrollTop = 200
     await press('pb-flow-chip-2')
+    expect(panel.scrollTop).toBe(0)
     expect(settings.queryByRole('status')).toBeNull()
     await press('pb-wake-AT_TICK')
     expect(transport.savePatch).not.toHaveBeenCalled()
@@ -177,6 +179,23 @@ describe('보기 and 편집', () => {
       { id: 'c1', wake: 'carry' }, { id: 'c2', wake: 'at_tick' }, { id: 'c3', wake: 'now' },
     ])
     expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+  })
+
+  it('keeps a saved goal outside the current list selected when editing just the timing', async () => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    const cable = { ...patch.cables[0]!, whenFilter: 'goal:archived-goal' }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...snapshot, patches: [{ ...patch, cables: [cable] }] }, { savedCalls })
+    await press('pb-flow-chip-1')
+    const panel = within(onRack('patchbay-cable-strip')!)
+    expect(panel.getByRole('combobox', { name: '필터 목표' })).toHaveProperty('value', 'archived-goal')
+    await act(async () => { fireEvent.click(panel.getByRole('button', { name: '이 연결 편집' })) })
+    await press('pb-wake-CARRY')
+    expect(within(panel.getByLabelText('선택한 목표')).getByTitle('archived-goal')).toBeTruthy()
+    await press('pb-cable-save-patch')
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([{ when: 'goal:archived-goal', wake: 'carry' }])
   })
 
   it('leaves preview available without offering edits to a read-only visitor', async () => {

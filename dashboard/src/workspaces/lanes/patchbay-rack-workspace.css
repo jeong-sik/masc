@@ -114,7 +114,8 @@
   font-family: var(--look-heading, inherit);
   font-size: var(--fs-16);
 }
-.pb-cable-ends {
+.pb-cable-ends,
+.pb-cable-goals {
   margin: 0;
   padding: var(--sp-2);
   display: grid;
@@ -124,8 +125,9 @@
   background: var(--pb-chassis-bg);
   border-radius: var(--radius-md);
 }
-.pb-cable-ends dt { color: var(--pb-ink-soft); }
-.pb-cable-ends dd { margin: 0; font-weight: 600; }
+.pb-cable-goals { grid-template-columns: minmax(0, 1fr); }
+:is(.pb-cable-ends, .pb-cable-goals) dt { color: var(--pb-ink-soft); }
+:is(.pb-cable-ends, .pb-cable-goals) dd { margin: 0; font-weight: 600; }
 .pb-cable-strip > h4 {
   display: flex;
   align-items: center;
@@ -147,13 +149,13 @@
   font-size: var(--fs-12);
   line-height: 1.5;
 }
-.pb-cable-strip .pb-wake-options {
+.pb-deck-inspector .pb-wake-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr));
   max-inline-size: 100%;
   font-size: var(--fs-12);
 }
-.pb-cable-strip .pb-wake-options > button {
+.pb-deck-inspector .pb-wake-options > button {
   min-width: 0;
   padding-block: var(--sp-1);
   font-size: inherit;
@@ -177,7 +179,7 @@
   gap: var(--sp-2);
 }
 .pb-deck-inspector .pb-bar2-right > button { flex: 1 1 auto; }
-.pb-cable-strip > .pb-btn,
+.pb-deck-inspector .pb-cable-strip > .pb-btn,
 .pb-deck-inspector .pb-bar2-right > button,
 .pb-cable-heading .pb-btn {
   min-height: var(--btn-h);

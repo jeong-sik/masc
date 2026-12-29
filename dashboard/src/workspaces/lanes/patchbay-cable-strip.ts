@@ -21,6 +21,7 @@ import {
   humanToolName,
   isFusionSeat,
   parseFilterExpr,
+  parseGateExpr,
   parseInJack,
   parseOutJack,
   shortJackLabel,
@@ -172,12 +173,32 @@ function FilterField({ cable, locked, tools, gateChoices, onChange }:
         value=${parsed.value}
         onChange=${setValue}
       >
+        ${parsed.value && !goalFilterIds.includes(parsed.value) && html`
+          <option value=${parsed.value}>${goalTitleById.get(parsed.value) ?? parsed.value}</option>
+        `}
         ${goalFilterIds.map((gid) => html`
           <option key=${gid} value=${gid}>${goalTitleById.get(gid) ?? gid}</option>
         `)}
       </select>
     `}
   </label>`
+}
+
+/** Native selects truncate long names. Show the full choices together before saving. */
+function SelectedGoals({ cable, gateChoices }: Pick<CableStripProps, 'cable' | 'gateChoices'>) {
+  const filter = parseFilterExpr(cable.whenFilter)
+  const filterId = filter.kind === 'goal' ? filter.value : ''
+  const gateId = parseGateExpr(cable.gate).goalId
+  if (!filterId && !gateId) return null
+  const goal = (label: string, id: string) => html`
+    <dt>${label}</dt><dd title=${id}>${gateChoices.goalTitleById.get(id) || id}</dd>
+  `
+  return html`
+    <dl className="pb-cable-goals" aria-label="선택한 목표">
+      ${filterId && goal(filterId === gateId ? '필터와 통과 조건의 목표' : '필터 목표', filterId)}
+      ${gateId && gateId !== filterId && goal('통과 조건 목표', gateId)}
+    </dl>
+  `
 }
 
 interface NamedFieldProps {
@@ -386,6 +407,7 @@ export function CableStrip(props: CableStripProps) {
       </button>`}
       ${inspector && html`
         <h4>${inspector.kind === 'edit' ? '확인 및 저장' : '경로 확인'}</h4>
+        ${!internalSeat && html`<${SelectedGoals} cable=${cable} gateChoices=${props.gateChoices} />`}
         <p className="pb-cable-hint">미리보기는 실제 신호를 보내지 않습니다.</p>
       `}
       <div className="pb-bar2-right">
@@ -405,7 +427,7 @@ export function CableStrip(props: CableStripProps) {
       ${inspector?.kind === 'edit' && html`
         <p className="pb-cable-hint" aria-live="polite">
           ${inspector.save.disabled && !inspector.save.saving ? '저장할 변경이 없습니다.' : '다른 연결을 포함해 패치 전체의 변경 사항을 저장합니다.'}
-          ${!inspector.enabled && '패치를 켜고 저장해야 신호가 전달됩니다.'}
+          ${!inspector.enabled && ' 패치를 켜고 저장해야 신호가 전달됩니다.'}
         </p>
       `}
       ${lastPreview !== null && html`

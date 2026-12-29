@@ -173,7 +173,12 @@ async function checkOfficeSettings(page, size, capture) {
   }
   await page.getByTestId('pb-flow-chip-1').filter({ hasText: 'office-docs' }).click()
   await page.getByRole('button', { name: '선택한 연결 보기' }).click()
-  await inspector.getByRole('button', { name: '이 연결 편집' }).click()
+  const edit = inspector.getByRole('button', { name: '이 연결 편집' })
+  assert.ok(await edit.evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+  }), 'Jumping to a connection must reveal its edit button')
+  await edit.click()
   await page.getByTestId('pb-connected').getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
   assert.ok(await inspector.evaluate(el => document.activeElement === el))
   const save = inspector.getByRole('button', { name: '패치 저장' })
@@ -186,8 +191,6 @@ async function checkOfficeSettings(page, size, capture) {
       const box = el.getBoundingClientRect()
       return box.top >= main.top - 1 && box.bottom <= main.bottom + 1
     }), 'The connection settings scrolled behind the top bar')
-  } else {
-    await inspector.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   }
   await capture(page, size + '-rack-connection-settings')
   const scale = await page.evaluate(() => {
@@ -208,7 +211,17 @@ async function checkOfficeSettings(page, size, capture) {
     await when.selectOption('goal')
     await inspector.getByTestId('pb-cable-when-value').selectOption('office-documents')
     await gate.selectOption('goal_phase')
-    await inspector.getByTestId('pb-cable-gate-goal').selectOption('office-documents')
+    const gateGoal = inspector.getByTestId('pb-cable-gate-goal')
+    const goals = inspector.getByLabel('선택한 목표').locator('dd')
+    await gateGoal.selectOption('office-ledger')
+    assert.deepEqual(await goals.evaluateAll(nodes => nodes.map(node => node.title)), ['office-documents', 'office-ledger'])
+    await gateGoal.selectOption('office-documents')
+    assert.equal(await goals.count(), 1)
+    assert.ok(await goals.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects().length > 1 && el.scrollHeight <= el.clientHeight + 1
+    }), 'The selected goal must wrap before saving')
     await checkFit()
     await timing.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await capture(page, size + '-rack-connection-large')
@@ -216,8 +229,12 @@ async function checkOfficeSettings(page, size, capture) {
     await inspector.getByTestId('pb-cable-pulse').click()
     await inspector.locator('[data-result="blocked"]').waitFor()
     await checkFit()
+    await save.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await save.click({ trial: true })
+    await capture(page, size + '-rack-connection-confirm')
     await gate.selectOption('always_open')
     await when.selectOption('any')
+    assert.equal(await goals.count(), 0)
     await timing.getByTestId('pb-wake-NOW').click()
     await inspector.locator('[data-result="blocked"]').waitFor({ state: 'detached' })
   } finally {

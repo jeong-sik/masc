@@ -54,7 +54,12 @@ let dispatched row =
   let* _ = Operation.Operation_id.of_string id |> Result.to_option in
   let* peer =
     match Safe_ops.json_member_opt "target_keeper" output with
-    | Some (`String peer) -> Some peer
+    | Some (`String peer) ->
+        let fields = Safe_ops.json_member_opt "input" row in
+        (match Option.bind fields (Safe_ops.json_member_opt "target") with
+         | None -> Some peer
+         | Some (`String target) when String.equal target peer -> Some peer
+         | Some _ -> None)
     | Some _ -> None
     | None ->
         let* input = Safe_ops.json_member_opt "input" row in
@@ -70,10 +75,7 @@ let readable reads_keeper name =
 
 let launches ~reads_keeper rows =
   List.fold_left (fun ((keys, partial) as acc) row ->
-      if Safe_ops.json_string_opt "tool" row <> Some "masc_keeper_delegate"
-      then acc
-      else
-        match Tool_result.recorded_call_outcome row with
+      match Tool_result.recorded_call_outcome row with
         | Recorded_failed | Recorded_deferred -> acc
         | Recorded_malformed | Recorded_unsettled -> keys, true
         | Recorded_succeeded ->
@@ -166,7 +168,8 @@ let recent ~config keeper_name =
 let read ~config ~reads_keeper ~keeper_name ~turn_ref =
   if not (readable reads_keeper keeper_name) then None
   else
-    match Keeper_connector_turns.read_calls ~config ~keeper_name ~turn_ref
+    match Keeper_connector_turns.read_calls_for_tool ~config ~keeper_name ~turn_ref
+            ~tool:(Keeper_tool_name.to_string Keeper_delegate)
             ~limit:Keeper_tool_call_view.default_limit with
     | Error _ | Ok None -> None
     | Ok (Some page) ->

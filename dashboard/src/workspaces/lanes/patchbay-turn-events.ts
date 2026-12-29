@@ -182,7 +182,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
       <p role="note">확인된 후속 턴이 없습니다. 판정을 받은 턴이 끝난 뒤 다시 불러오면 결과를 볼 수 있습니다.</p>
     `}
     ${turn.closed && read.context && html`
-      <${RunInputDetails} key=${JSON.stringify([keeper, turn.ref, attempt?.ref])} read=${read.context}
+      <${RunInputDetails} key=${JSON.stringify([keeper, turn.ref])} read=${read.context}
         origin=${{ keeper, ref: turn.ref }} next=${attempt ? { keeper, ref: attempt.ref } : undefined} />
     `}
     ${callNotes(calls, '수신 턴')}

@@ -1,7 +1,7 @@
 import type { Collaboration, CollaborationBranch } from '../../api/keeper-turn-collaboration'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { overlapOfDelegates } from '../../patchbay/run-context'
+import { delegateExecutions, overlapOfDelegates } from '../../patchbay/run-context'
 
 const states: Record<CollaborationBranch['state'], string> = {
   QUEUED: '접수', RUNNING: '실행 중', SUCCEEDED: '작업 성공', FAILED: '작업 실패', CANCELLED: '취소',
@@ -22,12 +22,15 @@ function executionLabel(row: CollaborationBranch, visit: Visit) {
 
 function PeerTimeline({ rows }: { readonly rows: Collaboration['branches'] }) {
   const summary = overlapOfDelegates(rows)
-  const observed = rows.flatMap(row => {
-    const run = row.execution
-    return row.relation === 'DISPATCHED' && run && run.closedAt >= run.openedAt ? [{ row, run }] : []
-  }).sort((a, b) => a.run.openedAt - b.run.openedAt)
+  const { observed, pending, zero, missing } = delegateExecutions(rows)
+  const skipped = [
+    pending ? '대기·실행 중인 작업 ' + pending + '건' : '',
+    zero ? '시작과 끝이 같은 턴 ' + zero + '건' : '',
+    missing ? '시간 미확인 작업 ' + missing + '건' : '',
+  ].filter(Boolean)
+  const note = skipped.length ? html`<p role="note">동시 실행 계산에서 제외 · ${skipped.join(' · ')}</p>` : null
   const first = observed[0]?.run.openedAt
-  if (first === undefined) return null
+  if (first === undefined) return note
   const span = Math.max(...observed.map(({ run }) => run.closedAt)) - first
   const at = (t: number) => span > 0 ? (t - first) * 100 / span + '%' : '0%'
   return html`
@@ -44,6 +47,7 @@ function PeerTimeline({ rows }: { readonly rows: Collaboration['branches'] }) {
       `)}
       <p>실행 시간 합 ${duration(summary.total)} · 한 턴 이상 실행한 시간 ${duration(summary.duration)}.
         여러 작업이 같은 턴에 묶이면 한 번만 셉니다.</p>
+      ${note}
     </figure>
   `
 }

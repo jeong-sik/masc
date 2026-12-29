@@ -115,10 +115,10 @@ function Observations({ target, read, visit }: {
 
 export function RunInputDetails({ read, origin, next }: InputProps) {
   const [open, setOpen] = useState(false)
-  const [child, setChild] = useState<Target | null>(null)
+  const [child, setChild] = useState<Target | 'follow' | null>(null)
   const [version, refresh] = useState(0)
   const id = useId()
-  const target = child ?? origin
+  const target = child === 'follow' ? next ?? origin : child ?? origin
   return html`
     <div className="pb-run-input">
       <header>
@@ -126,7 +126,7 @@ export function RunInputDetails({ read, origin, next }: InputProps) {
           onClick=${() => { setOpen(!open); setChild(null) }}>입력 · 메모리 · 협업 ${open ? '접기' : '보기'}</button>
         ${open && html`
           ${child && html`<button type="button" className="pb-btn" onClick=${() => setChild(null)}>수신 턴으로</button>`}
-          ${next && next.ref !== child?.ref && html`<button type="button" className="pb-btn" onClick=${() => setChild(next)}>후속 턴 보기</button>`}
+          ${next && child !== 'follow' && html`<button type="button" className="pb-btn" onClick=${() => setChild('follow')}>후속 턴 보기</button>`}
           <button type="button" className="pb-btn" onClick=${() => refresh(v => v + 1)}>근거 새로고침</button>
         `}
       </header>

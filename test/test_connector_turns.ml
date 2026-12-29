@@ -1141,21 +1141,31 @@ let test_turn_collaboration ~long () =
   List.iter (attach ws) ["alpha"; "beta"; "private"];
   let returned keeper operation = Turn_log.Delegate { operation; keeper } in
   let open_selected = open_turn ws "alpha" ~stimuli:[returned "beta" "previous"] 1 in
-  let submit ?(existing = false) ?(long = false) name target operation =
-    let fields = ["operation_id", `String operation; "state", `String "queued";
+  let submit ?(existing = false) ?(long = false) ?acknowledged name target operation =
+    let state = Keeper_chat_operation.state_to_string Queued in
+    let fields = ["operation_id", `String operation; "state", `String state;
       "queued_count", `Int 1; "existing", `Bool existing] in
-    let fields = if long then ("target_keeper", `String target) :: fields else fields in
-    let prompt = if long then String.make 5000 'x' else "private" in
+    let fields = match acknowledged with
+      | Some peer -> ("target_keeper", `String peer) :: fields
+      | None -> fields
+    in
+    let prompt = if long then String.concat "" (List.init 600 (Fun.const "위임 요청 ")) else "private" in
     Ledger.log_call ~keeper_name:"alpha" ~tool_name:name
       ~input:(`Assoc ["target", `String target; "prompt", `String prompt])
       ~output_text:(Yojson.Safe.to_string (`Assoc fields))
       ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok ~disposition:(Tool_result.Completed ())
       ~trace_id:(trace "alpha") ~keeper_turn_id:1 ()
   in
-  submit ~long "masc_keeper_delegate" "beta" "delegated";
+  submit ~long ?acknowledged:(if long then Some "beta" else None)
+    "masc_keeper_delegate" "beta" "delegated";
   submit "masc_keeper_delegate" "private" "hidden";
   submit "masc_keeper_delegate_status" "beta" "unrelated";
   submit ~existing:true "masc_keeper_delegate" "beta" "previous";
+  submit ~acknowledged:"beta" "masc_keeper_delegate" "private" "mismatched";
+  if long then (
+    for _index = 1 to Keeper_tool_call_view.default_limit + 1 do
+      submit "masc_keeper_delegate_status" "beta" "lookup"
+    done);
   Ledger.flush_now ();
   close_turn ws "alpha" ~opened:open_selected ~closes:1 ();
   let finish number stimuli =
@@ -1166,12 +1176,12 @@ let test_turn_collaboration ~long () =
   finish 3 [returned "beta" "delegated"; returned "beta" "delegated"];
   finish 4 [Turn_log.Hitl {approval = "delegated"}];
   let rows =
-    match Turns.read_calls ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" 1)
-            ~limit:Keeper_tool_call_view.default_limit |> ok "call window" with
+    match Turns.read_calls_for_tool ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" 1)
+            ~tool:"masc_keeper_delegate" ~limit:Keeper_tool_call_view.default_limit |> ok "call window" with
     | None -> Alcotest.fail "the dispatching turn must exist"
     | Some page -> page.entries
   in
-  Alcotest.(check int) "the selected turn has four real ledger calls" 4 (List.length rows);
+  Alcotest.(check int) "later lookups never displace the four delegation calls" 4 (List.length rows);
   let first = List.hd rows in
   (match long, member "input" first with
    | true, `String _ -> ()

@@ -48,6 +48,19 @@ describe('follow one finished turn through its captured request and other Keeper
     expect(overlapOfDelegates([b, later])).toMatchObject({ peak: 1, overlapped: 0 })
   })
 
+  it('explains why an unfinished or zero-length turn does not count toward concurrency', async () => {
+    const running: CollaborationBranch = { ...b, state: 'RUNNING', execution: null, settledAt: null, returns: [] }
+    const zero = branch('charlie', 'short#3', 5, 5)
+    const read = vi.fn(async () => ({ ...view, collaboration: { partial: false, branches: [running, zero] } }))
+    const ui = render(h(RunInputDetails, { read, origin }))
+    fireEvent.click(ui.getByRole('button', { name: /협업 보기/ }))
+    await ui.findByText(/대기·실행 중인 작업 1건 · 시작과 끝이 같은 턴 1건/)
+    expect(ui.queryByText(/동시 실행 최대/)).toBeNull()
+    ui.rerender(h(RunInputDetails, { read, origin, next }))
+    expect(ui.getByRole('button', { name: '후속 턴 보기' })).toBeTruthy()
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
   it('opens on demand, distinguishes recorded sizes from transmitted memory, and visits each exact turn', async () => {
     const read = vi.fn(async (keeper: string, ref: string) =>
       ref === origin.ref ? view : { keeper, ref, record: view.record, captured: null, collaboration: null })

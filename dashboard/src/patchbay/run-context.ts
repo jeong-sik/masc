@@ -59,19 +59,41 @@ export async function readRunContext(keeper: string, ref: string, signal: AbortS
 
 export type ReadRunContext = typeof readRunContext
 
-// A batch can satisfy multiple operations with one physical turn.
-// Count overlapping intervals of distinct executions exactly once,
-// processing closes before openings at the same instant.
-export function overlapOfDelegates(rows: Collaboration['branches']) {
+// A batch can satisfy several operations in a single turn. Zero-width
+// intervals and still-running operations cannot demonstrate concurrency.
+export function delegateExecutions(rows: Collaboration['branches']) {
   const used = new Set<string>()
-  const edges: { at: number; delta: number }[] = []
-  for (const { relation, peer, execution: span } of rows) {
-    if (relation !== 'DISPATCHED' || !span || span.closedAt < span.openedAt) continue
-    const identity = JSON.stringify([peer, span.turnRef])
-    if (used.has(identity)) continue
+  let pending = 0
+  let missing = 0
+  let zero = 0
+  const observed = rows.flatMap(row => {
+    if (row.relation !== 'DISPATCHED') return []
+    if (row.state === 'QUEUED' || row.state === 'RUNNING') {
+      pending++
+      return []
+    }
+    const run = row.execution
+    if (!run || run.closedAt < run.openedAt) {
+      missing++
+      return []
+    }
+    const identity = JSON.stringify([row.peer, run.turnRef])
+    if (used.has(identity)) return []
     used.add(identity)
-    if (span.closedAt === span.openedAt) continue
-    edges.push({ at: span.openedAt, delta: 1 }, { at: span.closedAt, delta: -1 })
+    if (run.closedAt === run.openedAt) {
+      zero++
+      return []
+    }
+    return [{ row, run }]
+  }).sort((a, b) => a.run.openedAt - b.run.openedAt)
+  return { observed, pending, zero, missing }
+}
+
+export function overlapOfDelegates(rows: Collaboration['branches']) {
+  const { observed } = delegateExecutions(rows)
+  const edges: { at: number; delta: number }[] = []
+  for (const { run } of observed) {
+    edges.push({ at: run.openedAt, delta: 1 }, { at: run.closedAt, delta: -1 })
   }
   edges.sort((a, b) => a.at - b.at || a.delta - b.delta)
   let active = 0
@@ -89,5 +111,5 @@ export function overlapOfDelegates(rows: Collaboration['branches']) {
     peak = Math.max(peak, active)
     previous = at
   }
-  return { count: used.size, peak, overlapped, total, duration }
+  return { count: observed.length, peak, overlapped, total, duration }
 }

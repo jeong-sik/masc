@@ -80,7 +80,8 @@ let notice_text = function
     "이 Slack 계정을 MASC 사용자 "
     ^ Authz_types.User_id.to_string person
     ^ "의 계정으로 이 Keeper의 주인에 등록했습니다. 이제 하고 싶은 말을 보내 주세요."
-  | Guest_by_code _ -> "이 Keeper의 손님이 되었습니다. 이제 하고 싶은 말을 보내 주세요."
+  | Guest_by_code _ ->
+    "이 Keeper의 손님이 되었습니다. 이제 하고 싶은 말을 보내 주세요. 손님이 되기 전에 보낸 말에는 답하지 않으니, 필요하면 다시 보내 주세요."
 ;;
 
 let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = function

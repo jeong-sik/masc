@@ -83,7 +83,9 @@ type bot_identity = {
   team_id : string;
   bot_app_id : string;
   bot_name : string option;
-      (** [bots.info]'s [bot.name], for people to read; [None] when Slack sent none. *)
+      (** The name Slack shows for the bot, for people to read and to find the
+          app by: {!Slack_user_directory.label_of_user_info} of its
+          [users.info] when the app opened. [None] when that was not read. *)
   team_name : string option;
       (** [auth.test]'s [team], for people to read; [None] when Slack sent none. *)
 }

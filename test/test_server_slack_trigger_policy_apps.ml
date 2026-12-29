@@ -286,10 +286,18 @@ let test_checked_slack_app_has_one_first_url () =
   let bots_info ~bot_id =
     record "bots.info";
     check string "bot from auth.test" "B" bot_id;
-    Ok { Slack_rest_client.app_id = "A"; name = Some "Keeper" }
+    Ok { Slack_rest_client.app_id = "A" }
   in
-  let identify auth =
+  let profile : Slack_rest_client.user_info_ok =
+    { user_id = "U"; name = Some "keeper_bot"; real_name = Some "Shown Name"; display_name = None
+    ; team_id = Some "T"; is_bot = Some true }
+  in
+  let identify ?(profile = Ok profile) auth =
     Open.identify ~on_scopes:observe ~auth_test:(fun () -> record "auth.test"; Ok auth) ~bots_info
+      ~users_info:(fun ~user_id ->
+        record "users.info";
+        check string "the bot user from auth.test" "U" user_id;
+        profile)
   in
   let tokens = { Server_slack_keeper_apps.app_token = "app"; bot_token = "bot" } in
   let check_with ask_app =
@@ -308,6 +316,13 @@ let test_checked_slack_app_has_one_first_url () =
     check bool "empty team cannot reserve an app" true
       (Result.is_error (identify { auth with team_id = Some " " }));
     calls := [];
+    let name profile = (Result.get_ok (identify ~profile auth)).Open.identity.bot_name in
+    check (option string) "the name Slack shows, not the handle" (Some "Shown Name") (name (Ok profile));
+    check (option string) "another account's name is not the bot's" None
+      (name (Ok { profile with user_id = "U2" }));
+    check (option string) "a bot whose name was not read still opens" None
+      (name (Error Slack_rest_client.Delivery_withdrawn));
+    calls := [];
     let checked = Result.get_ok (save ()) in
     let next () =
       Slack_socket_client.For_testing.next_url (Some checked.opening)
@@ -316,7 +331,7 @@ let test_checked_slack_app_has_one_first_url () =
     check string "use the opening once" "first" (next ());
     check string "reconnect needs a fresh URL" "later" (next ());
     check (list string) "each request once"
-      [ "auth.test"; "scopes"; "bots.info"; "open"; "reconnect" ] (List.rev !calls);
+      [ "auth.test"; "scopes"; "bots.info"; "users.info"; "open"; "reconnect" ] (List.rev !calls);
     let bot = checked.bot.identity in
     let publish () =
       Slack_apps.upsert_keeper_app ~keeper_name:"other" (Bot_checked { bot_token = "different"; bot })
@@ -330,7 +345,7 @@ let test_checked_slack_app_has_one_first_url () =
     calls := [];
     expect_conflict (save ());
     check (list string) "no socket request with a known duplicate"
-      [ "auth.test"; "scopes"; "bots.info" ] (List.rev !calls);
+      [ "auth.test"; "scopes"; "bots.info"; "users.info" ] (List.rev !calls);
     check bool "preparation cannot authorize traffic" false
       (Slack_apps.connected_for_keeper ~keeper_name:"other");
     check (option string) "a Keeper can rotate its own token" None

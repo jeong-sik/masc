@@ -12,8 +12,9 @@ let reconnect_waits () : Gw.reconnect_waits =
 (* A Keeper's own app reads its bot before it opens (RFC
    a-keeper-has-its-own-slack-app §3.3 step 2): [auth.test] for the bot user,
    workspace and bot id and the workspace name, then [bots.info] for the app
-   the bot token belongs to and the bot's name. A failure that may pass is
-   retried in the app's own fiber. The scopes Slack names for the token are
+   the bot token belongs to. A failure that may pass is retried in the app's
+   own fiber. [users.info] for the bot's name is asked once: no app waits for a
+   name. The scopes Slack names for the token are
    written before [bots.info]: without [users:read] that call closes the app,
    and its card should still say what the token holds. *)
 let keeper_bot_identity ~clock ~bot_token ~on_scopes =
@@ -27,6 +28,8 @@ let keeper_bot_identity ~clock ~bot_token ~on_scopes =
     ~bots_info:(fun ~bot_id ->
       Server_slack_open_call.until_settled ~what:"bots.info" ~waits ~sleep ~call:(fun () ->
         Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ()))
+    ~users_info:(fun ~user_id ->
+      Slack_rest_client.users_info ~wait:Return_at_once ~clock ~token:bot_token ~user_id ())
   |> Result.map (fun bot -> bot.Server_slack_open_call.identity)
 
 (* ---------------------------------------------------------------- *)

@@ -603,6 +603,12 @@ let slack_guest_routes ~base_path (login : R.t) ~installation =
   ; open_path = Server_slack_guest_patch.open_path ~base_path ~zone:login.zone
   ; path_state = Server_slack_guest_patch.path_state ~base_path
   ; guest_name = Server_slack_guest_names.recall ~base_path
+  ; app_name =
+      (fun engine_name ->
+        Option.bind
+          (Slack_apps.open_keeper_bot
+             ~keeper_name:(Authz_types.Engine_name.to_string engine_name))
+          (fun ((bot : Slack_app.bot_identity), (_ : string)) -> bot.bot_name))
   }
 ;;
 

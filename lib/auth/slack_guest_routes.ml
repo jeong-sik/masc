@@ -42,6 +42,7 @@ type t =
   ; open_path : author:User_id.t -> Engine_name.t -> (unit, path_refusal) result
   ; path_state : Engine_name.t -> path_state
   ; guest_name : guest -> string option
+  ; app_name : Engine_name.t -> string option
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
@@ -54,6 +55,7 @@ let slack_user_member = "slack_user_id"
 let grant_id_member = "grant_id"
 let revocation_pending_member = "revocation_pending"
 let code_member = "code"
+let app_name_member = "app_name"
 let expires_at_ms_member = "expires_at_ms"
 let grants_member = "grants"
 let invitations_member = "invitations"
@@ -448,20 +450,26 @@ let code t request ~body =
             && Authz_record.Hash.equal owner_link live)
     then Error (changed ())
     else
-      Slack_guest_codes.issue t.codes ~now:(t.login.R.now ()) ~owner_link ~author ~engine_name
-      |> Result.map_error (function
-        | Slack_guest_codes.Reference_refused (_ : Authz_id.error) ->
-          issue_refused R.Internal_error_500 ~code:"guest_invitation_reference_failed"
-            "could not allocate a Slack invitation reference"
-        | Slack_guest_codes.Storage error ->
-          codes_not_kept engine_name error;
-          issue_refused R.Internal_error_500 ~code:"guest_invitation_not_saved"
-            "the invitation was not saved; the server log says why")
+      let* issued =
+        Slack_guest_codes.issue t.codes ~now:(t.login.R.now ()) ~owner_link ~author ~engine_name
+        |> Result.map_error (function
+          | Slack_guest_codes.Reference_refused (_ : Authz_id.error) ->
+            issue_refused R.Internal_error_500 ~code:"guest_invitation_reference_failed"
+              "could not allocate a Slack invitation reference"
+          | Slack_guest_codes.Storage error ->
+            codes_not_kept engine_name error;
+            issue_refused R.Internal_error_500 ~code:"guest_invitation_not_saved"
+              "the invitation was not saved; the server log says why")
+      in
+      Ok (issued, t.app_name engine_name)
   in
   match issue () with
   | Error answer -> answer
-  | Ok issued ->
-    R.json R.Ok_200 ((code_member, `String issued.code) :: invitation_fields issued.invitation)
+  | Ok (issued, app_name) ->
+    R.json R.Ok_200
+      ((code_member, `String issued.code)
+       :: (app_name_member, Option.fold ~none:`Null ~some:(fun name -> `String name) app_name)
+       :: invitation_fields issued.invitation)
 ;;
 
 let withdraw t request ~invitation_id ~query =

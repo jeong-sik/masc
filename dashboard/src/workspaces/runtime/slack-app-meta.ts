@@ -1,7 +1,7 @@
 // One Slack app row as Settings → Connectors and a Keeper's config tab show it.
 //
-// The workspace and bot: a name Slack gave (auth.test `team`, bots.info
-// `bot.name`) is shown with its id on hover for debugging; without a name, or
+// The workspace and bot: a name Slack gave (auth.test `team`, the bot's
+// users.info) is shown with its id on hover for debugging; without a name, or
 // with one that is only white space, the id itself is shown.
 
 import type { ReactElement, ReactNode } from 'react'

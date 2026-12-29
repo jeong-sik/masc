@@ -454,21 +454,20 @@ val parse_files_info_response :
 
 val users_info :
   ?authorize:(unit -> bool) ->
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
   user_id:string ->
   unit ->
   (user_info_ok, error) result
-(** [users.info] for one Slack user id. Bounded by [timeout_sec] (default
+(** [users.info] for one Slack user id. [wait] defaults to [Wait_once]. Bounded by [timeout_sec] (default
     {!default_http_timeout_sec}) when [~clock] is supplied. A missing
     [users:read] scope surfaces as [Slack_api]. *)
 
 (** What [bots.info] said about one bot. *)
 type bots_info_ok = {
   app_id : string;  (** The Slack app the bot belongs to. *)
-  name : string option;
-      (** [bot.name], for people to read; [None] when absent or blank. *)
 }
 
 val bots_info :
@@ -480,8 +479,9 @@ val bots_info :
   unit ->
   (bots_info_ok, error) result
 (** [bots.info] for one bot id: the [app_id] of the Slack app the bot
-    belongs to (RFC a-keeper-has-its-own-slack-app §3.3 step 2), and the
-    bot's name. Needs [users:read]. *)
+    belongs to (RFC a-keeper-has-its-own-slack-app §3.3 step 2). Needs
+    [users:read]. The bot's name is read from {!users_info}: Slack's reference
+    does not say that [bot.name] is the name people see. *)
 
 val parse_bots_info_response :
   status:int -> body:string -> (bots_info_ok, error) result

@@ -6,7 +6,8 @@
     unless both tokens are accepted.
 
     Each Slack method runs at most once. Bot identity comes from [auth.test]
-    and [bots.info]. The URL obtained with [apps.connections.open] goes
+    and [bots.info]. [users.info] supplies a best-effort display name.
+    The URL obtained with [apps.connections.open] goes
     directly to the gateway, where the socket hello still checks the pair. *)
 
 type token =

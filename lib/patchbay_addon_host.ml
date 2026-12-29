@@ -17,7 +17,7 @@ let requester = Lane_addon_action_dispatch.patchbay_action_requester
 let ledger_mutex = Eio.Mutex.create ()
 let with_ledger f = Eio.Mutex.use_ro ledger_mutex f
 
-(* The completed signals this server knows a receipt still owes. *)
+(* Known requests whose settlement check or completion delivery is outstanding. *)
 let owed = OS.create ()
 
 (* [request] is the request a dispatch sends; a receipt read again sends
@@ -173,9 +173,20 @@ let guarded ~what f =
         (Printexc.to_string exn)
 
 let advance ~(config : Workspace.config) ~masc_dir ~request_id =
-  let now = Time_compat.now () in
   with_ledger (fun () ->
-      AD.advance_request ~masc_dir ~now ~lane:(lane ~config ()) ~request_id)
+      (* On a read error or cancellation maintenance can consult the retained
+         answer again. This lane has no dispatch request. *)
+      OS.note owed ~masc_dir request_id;
+      let* progress =
+        AD.advance_request ~masc_dir ~now:(Time_compat.now ())
+          ~lane:(lane ~config ()) ~request_id
+      in
+      (* A known running action will notify us when it settles. Drop its
+         check before another settle can advance this receipt. *)
+      (match progress with
+       | Some (AD.Waiting_on_worker _) -> OS.forget owed ~masc_dir request_id
+       | Some (AD.Closed _ | AD.Owes_completed_signal _) | None -> ());
+      Ok progress)
 
 (* What the add-on did with an [Act] that was just sent. A receipt that
    closed as aborted is the worker's refusal, or a request that could not be
@@ -324,9 +335,5 @@ let recover ~(config : Workspace.config) ~emit =
 
 let publish_owed ~(config : Workspace.config) ~emit =
   let masc_dir = Workspace.masc_dir config in
-  List.iter
-    (fun request_id ->
-      report ~request_id
-        (OS.publish_once owed ~masc_dir ~request_id (fun () ->
-             publish_receipt ~masc_dir ~emit ~request_id)))
+  List.iter (fun request_id -> settle ~config ~emit ~request_id)
     (OS.listed owed ~masc_dir)

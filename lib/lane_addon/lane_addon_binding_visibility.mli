@@ -24,11 +24,10 @@ val installation_visibility :
   (Lane_addon_visibility.visibility, string) result
 
 val declaration_desired_visibility :
-  Lane_addon_config.declaration list -> string list -> Lane_addon_config.declaration ->
+  Lane_addon_config.declaration list -> string ->
   (Lane_addon_visibility.visibility, string) result
-
-val declaration_visibilities :
-  Lane_addon_config.declaration list -> (string * Lane_addon_visibility.visibility) list
+(** Build a resolver for the ids in this reading only. Shared upstream
+    installations are resolved once. Missing and ambiguous ids are errors. *)
 
 val preserve_state_owner :
   configuration:Lane_addon_retained_binding.configuration_owner option ->

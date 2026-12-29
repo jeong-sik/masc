@@ -7,8 +7,8 @@ type error = Invalid_query | Unavailable | Unreadable
    inspectable without crediting their unresolved wires to another owner. *)
 let connections ~(visible : Patchbay_offered_jacks.visible_declarations)
     ~installation_id (snapshot : Config.snapshot) =
-  let resolved d = Result.is_ok
-      (Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations [] d) in
+  let visibility = Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations in
+  let resolved (d : Config.declaration) = Result.is_ok (visibility d.id) in
   let peers, unresolved =
     if visible.operator then List.partition resolved visible.visible_rows
     else visible.visible_rows, [] in

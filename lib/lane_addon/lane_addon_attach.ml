@@ -9,13 +9,18 @@ let validate_connection m ~run_id ~configuration_id ~binding =
   let graph = Lane_addon_instance.entries m |> List.filter_map (fun e -> match e.Lane_addon_instance.configuration with
     | Some o when not e.Lane_addon_instance.stopping && e.Lane_addon_instance.run_id = run_id -> Some (o.Lane_addon_retained_binding.id, e.Lane_addon_instance.input_installations)
     | _ -> None) in
-  let graph = (configuration_id, input_installations) :: List.remove_assoc configuration_id graph in
+  let graph = List.to_seq graph |> Hashtbl.of_seq in
+  Hashtbl.replace graph configuration_id input_installations;
+  let complete = Hashtbl.create (Hashtbl.length graph) in
   let rec visit trail id =
-    if List.mem id trail then Error ("cyclic lane_output connection: " ^ String.concat " -> " (List.rev (id :: trail)))
-    else match List.assoc_opt id graph with
+    if Hashtbl.mem complete id then Ok ()
+    else if List.mem id trail then Error ("cyclic lane_output connection: " ^ String.concat " -> " (List.rev (id :: trail)))
+    else match Hashtbl.find_opt graph id with
       | None -> Ok () (* An unavailable upstream has no active dependency edges. *)
-      | Some dependencies -> List.fold_left (fun result dependency ->
-          let* () = result in visit (id :: trail) dependency) (Ok ()) dependencies in
+      | Some dependencies ->
+          let* () = Masc_result_list.iter (visit (id :: trail)) dependencies in
+          Hashtbl.add complete id ();
+          Ok () in
   let* () = visit [] configuration_id in
   Ok input_installations
 
@@ -60,16 +65,18 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
      §4.5): only an operator-owned declaration may hold them. *)
   let* (_ : Lane_addon_records.grant list) =
     Lane_addon_records.grants ~operator_owned:(Lane_addon_operator_authority.operator_owned ~configuration ~source_access) binding in
-  let* () = match configuration, package.state_storage with
-    | None, _ | Some _, Ephemeral -> Ok ()
+  let* delivery_origin = match configuration, package.state_storage with
+    | None, _ -> Ok None
+    | Some owner, Ephemeral -> Ok (Some owner.Lane_addon_retained_binding.source_path)
     | Some owner, Persistent ->
         let* reading = Lane_addon_inventory.read_retained_bindings m in
         let* () = match Lane_addon_retained_binding.blocking_faults ~id:owner.Lane_addon_retained_binding.id ~source_path:owner.Lane_addon_retained_binding.source_path reading.Lane_addon_retained_binding.faults with
           | [] -> Ok ()
           | _ :: _ -> Error "Persistent state cannot be checked while this installation has unreadable retained bindings" in
-        Lane_addon_binding_visibility.preserve_state_owner ~configuration ~visibility ~package
+        let* () = Lane_addon_binding_visibility.preserve_state_owner ~configuration ~visibility ~package
           (List.map (fun (binding : Lane_addon_retained_binding.retained_binding) -> `Assoc binding.Lane_addon_retained_binding.binding_fields) reading.Lane_addon_retained_binding.readable
            @ Lane_addon_retained_binding.terminal_fault_records ~id:owner.Lane_addon_retained_binding.id ~source_path:owner.Lane_addon_retained_binding.source_path reading.Lane_addon_retained_binding.faults) in
+        Lane_addon_retained_binding.delivery_origin owner reading.readable |> Result.map Option.some in
   let* refresh_interest = Lane_addon_sources.refresh_interest binding in
   let* input_installations = match configuration with
     | None -> Lane_addon_sources.dependencies binding
@@ -83,10 +90,10 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     observation_failed = false;
     webhook_actions; action_queue = Queue.create (); schedule_waiters = Queue.create (); current_action = None;
-    host_progress = Host_progress.Quiet; host_status = { Lane_addon_instance.cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None;
+    host_progress = Host_progress.Quiet; host_status = { Lane_addon_instance.cycles = 0; waiting = []; omitted_waits = false; exact_waiting = []; observed_at = None; issue = None;
       rechecked = Hashtbl.create 4 };
-    host_cycle_resolved_asks = None;
-    cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
+    host_cycle_resolved_asks = None; host_listing = Lane_addon_instance.From_start;
+    cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration; delivery_origin;
     restart_request = None;
     input_installations; webhook_outputs } in
   let* () = validate_live_connections m e in

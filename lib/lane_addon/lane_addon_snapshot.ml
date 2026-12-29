@@ -39,20 +39,22 @@ let declaration_binding_projection binding =
 type configuration_detail = Whole | Brief
 let configuration_json ?(detail = Whole) m ~(reader : Lane_addon_visibility.reader) =
   let reads = Lane_addon_visibility.reads reader in
+  let operator = match reader.access with
+    | Lane_addon_sources.Operator_configuration -> true
+    | Keeper _ | Unauthenticated -> false in
+  (* The inventory yields. Read the current declarations and live owners
+     together after it returns, even if a pass finished during the read. *)
+  let inventory =
+    if operator && Option.is_some m.Lane_addon_instance.configuration_status then
+      Some (Lane_addon_inventory.inventory_at_root ~root:(Lane_addon_store.root m.Lane_addon_instance.store))
+    else None in
   match m.Lane_addon_instance.configuration_status with
   | None -> `Null
   | Some reading ->
-      let operator = match reader.access with
-        | Lane_addon_sources.Operator_configuration -> true
-        | Keeper _ | Unauthenticated -> false in
       (* The operator reads every declaration, one whose visibility could not
          be worked out included. *)
       let visible id = operator
         || Option.exists reads (List.assoc_opt id m.Lane_addon_instance.configuration_visibility) in
-      (* This read observes durable cleanup and current live owners. It never
-         reconciles or nudges a retry. Read after the filesystem offload so that
-         live state is captured back on its owner domain. *)
-      let inventory = if operator then Some (Lane_addon_inventory.inventory_at_root ~root:(Lane_addon_store.root m.Lane_addon_instance.store)) else None in
       let nullable = function None -> `Null | Some value -> `String value in
       let entries = Lane_addon_instance.entries m in
       let declaration (d : Lane_addon_config.declaration) =
@@ -127,9 +129,8 @@ let current_output ~config ~reader (d : Lane_addon_config.declaration) =
             Some (e.instance_id, e.output)
         | [] | [_] | _ :: _ :: _ -> None)
 
-(* Nearly every retained binding is a detached instance, so a reader that
-   shows only what runs asks for [Live_only] and none of them is opened. The
-   directory is listed either way: one that cannot be fails every reader. *)
+(* [Live_only] skips retained rows. The operator still needs the cleanup
+   inventory when judging declaration application. *)
 type shown = Every_instance | Live_only | One_instance of string
 (* The answer, and the installations it shows. *)
 let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
@@ -140,6 +141,8 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
     | Live_only ->
         Lane_addon_instance.offload (fun () -> Lane_addon_store.list_bindings m.Lane_addon_instance.store)
         |> Result.map (fun () -> { Lane_addon_retained_binding.readable = []; faults = [] }) in
+  (* No filesystem offload between naming live owners and copying their rows. *)
+  let configuration = configuration_json m ~reader in
   let held = Lane_addon_inventory.held m in
   let wanted id = match shown with
     | Every_instance | Live_only -> true
@@ -160,6 +163,7 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
       :: ("lifecycle", Lifecycle.state_to_json state)
       :: ("configuration", Option.fold ~none:`Null ~some:Lane_addon_retained_binding.configuration_owner_json binding.Lane_addon_retained_binding.binding_owner)
       :: (fields |> List.remove_assoc "runtime_presence"
+          |> List.remove_assoc Lane_addon_retained_binding.delivery_origin_field
           |> List.remove_assoc "phase" |> List.remove_assoc "lifecycle"
           |> List.remove_assoc "configuration")) in
   let installation (binding : Lane_addon_retained_binding.retained_binding) =
@@ -170,7 +174,7 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
   (* [stopping] is not in the phase: a worker that failed and is being retired
      keeps [failed] until its cleanup ends, and Restart refuses it. *)
   let live_json (entry : Lane_addon_instance.entry) = `Assoc (("runtime_presence", `String "live")
-      :: ("host_requests", Lane_addon_host_cycle.host_status_json entry.Lane_addon_instance.host_status)
+      :: ("host_requests", Lane_addon_host_cycle.host_status_json ~listing:entry.host_listing entry.host_status)
       :: ("stopping", `Bool entry.Lane_addon_instance.stopping)
       :: Lane_addon_instance.restart_request_field entry :: Lane_addon_instance.entry_fields entry) in
   let live_instances = List.map live_json live in
@@ -178,7 +182,9 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
   let output = output_fields output in
   (* The live side is taken above, at the moment of [held]. A store keeps
      hundreds of records, so theirs is built on another thread. *)
-  let past_instances, past_installations = Lane_addon_instance.offload (fun () ->
+  let past_instances, past_installations =
+    if List.is_empty reading.Lane_addon_retained_binding.readable then [], []
+    else Lane_addon_instance.offload (fun () ->
     let past = List.filter (fun (binding : Lane_addon_retained_binding.retained_binding) ->
       wanted binding.instance_id
       && reads binding.read_visibility)
@@ -193,7 +199,7 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
          | Lane_addon_sources.Operator_configuration, None
          | Keeper _, _ | Unauthenticated, _ -> Error "Lane instance is unavailable to this caller")
     | (Every_instance | Live_only | One_instance _), _, _ -> Ok () in
-  Ok (`Assoc (("configuration", configuration_json m ~reader)
+  Ok (`Assoc (("configuration", configuration)
     :: ("instances", `List (live_instances @ past_instances)) :: output),
     live_installations @ past_installations)
 (* On 2026-12-22 one workspace kept 621 instances and 14 of them were attached:

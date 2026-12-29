@@ -141,12 +141,25 @@ type owned_connection =
 
 type observation_request = Idle | Run_actions | Refresh_sources | Observe_now
 
+type host_listing =
+  | From_start
+  | Continue_after of { id : string; revisit : bool }
+  | Recheck_head of { resume_after : string }
+(** A bounded walk yielded before seeing the empty page. [revisit] remembers
+    a delivery or external request to read again from the beginning.
+    [Recheck_head] lets a fresh hint revisit the first window before the
+    saved tail resumes. A second hint cannot preempt that continuation. *)
+
+val exact_retry_at : exact_wait -> float option
+(** Earliest known slot release, or [None] if only a new event can help. *)
+
 type host_wait_reason =
   | Awaiting_operator
   | Source_unavailable of string
   | Exact_waiting of exact_wait
 
 type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
+  omitted_waits : bool;
   exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option;
   (* For Inspect only. While the next cycle runs, a visited id supersedes its
      old wait. None means no wait has been established again. *)
@@ -218,6 +231,9 @@ type entry = {
   cancel_exact : (string, exn -> unit) Hashtbl.t;
   mutable max_exact_in_flight : Lane_addon_config.exact_in_flight;
   mutable configuration : Lane_addon_retained_binding.configuration_owner option;
+  delivery_origin : string option;
+  (** Storage address component pinned across renames. Only a declared worker
+      has one. Current access and binding are checked separately. *)
   mutable restart_request : restart_request option;
   webhook_actions : string list;
   input_installations : string list;
@@ -226,6 +242,7 @@ type entry = {
   schedule_waiters : queued_action Queue.t;
   mutable current_action : current_action option;
   mutable host_progress : Lane_host_progress_laws.state;
+  mutable host_listing : host_listing;
   mutable host_status : host_status;
   mutable host_cycle_resolved_asks : Set.Make(String).t option;
 }

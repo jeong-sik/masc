@@ -61,8 +61,8 @@ val settle : config:Workspace.config -> emit:emit -> request_id:string -> unit
     signal, read from its receipt as it stands then, and the receipt closes
     once [emit] answers [Ok]. One signal is published by one fiber at a time.
     A request with no receipt is left alone. A settle that fails before the
-    completed signal is owed is logged, and the next start settles the
-    receipt again. *)
+    completed signal is owed leaves the request listed for the next
+    {!publish_owed}. A known running action waits for its worker's notice. *)
 
 val publish_outputs :
   emit:(Patchbay_signal.trigger_envelope -> unit) ->
@@ -89,6 +89,6 @@ val recover : config:Workspace.config -> emit:emit -> unit
 val publish_owed : config:Workspace.config -> emit:emit -> unit
 (** Publishes each completed signal this server knows is still owed: one
     that failed, was cancelled, or is waiting for a patch to be read. One
-    being published now is left to the fiber publishing it. It reads no
-    receipt when none is owed, and asks no worker: an owed signal's action
-    has already settled. *)
+    being published now is left to the fiber publishing it. This also retries
+    failed settlement checks by request id, using retained Lane receipts.
+    It never dispatches an action or scans the receipt directory. *)

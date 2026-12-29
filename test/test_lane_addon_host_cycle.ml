@@ -1299,6 +1299,62 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
       check int "all 70 chained requests completed across bounded cycles" 70
         (List.length !(worker.delivered)))
 
+let test_maintenance_reaches_a_ready_tail () =
+  let id n = Printf.sprintf "page-%03d" n in
+  let listing = List.init 65 (fun index -> exact (id (index + 1))) in
+  let make_runner _ ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ (request : Exact.request) =
+    if request.request_id = id 65 then Ok answered else Error Exact.Lane_off in
+  with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1) ~listing
+    (fun clock config worker _state root ->
+      await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1);
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let maintain () =
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap) in
+      maintain ();
+      await clock (fun () -> cycles config >= 2);
+      check (list string) "the first 64 waits did not hide the ready tail" [id 65]
+        (List.map (text "request_id") !(worker.delivered));
+      await clock (fun () -> cycles config >= 3);
+      maintain ();
+      await clock (fun () -> cycles config >= 4);
+      check (list string) "one delivery across the resumed walk and rescan" [id 65]
+        (List.map (text "request_id") !(worker.delivered));
+      check bool "all 64 remaining waits fit the listing" true
+        (member "waiting_complete" (host_requests config) = `Bool true))
+
+let test_new_hint_before_an_interrupted_tail () =
+  let id n = Printf.sprintf "page-%03d" n in
+  let listing = List.init 129 (fun index -> exact (id (index + 1))) in
+  let ready = ref false and broken = ref true and starts = ref 0 in
+  let make_runner _ ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ (request : Exact.request) =
+    if !ready && List.mem request.request_id [id 1; id 129] then Ok answered else Error Exact.Lane_off in
+  let page ~after requests =
+    if after = None then incr starts;
+    if !broken && after = Some (id 128) then one_answer ~after [exact (id 128)]
+    else pages_of 1 ~after requests in
+  with_installation ~make_runner ~manifest:paged_manifest ~page ~listing
+    (fun clock config worker _state root ->
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let sent () = List.map (text "request_id") !(worker.delivered) in
+      await clock (fun () -> cycles config >= 1);
+      ignore (reconcile config directory);
+      await clock (fun () -> cycles config >= 2);
+      check bool "an incomplete view is identified" true
+        (member "waiting_complete" (host_requests config) = `Bool false);
+      ready := true;
+      publish_lane_change ();
+      await clock (fun () -> member "issue" (host_requests config) <> `Null);
+      check string "the saved cursor was resumed and a regressing page refused" "listing_refused"
+        (text "kind" (member "issue" (host_requests config)));
+      check (list string) "the new hint reached the head before the interrupted tail" [id 1] (sent ());
+      let prior = !starts in
+      broken := false;
+      worker.listing := [exact (id 129)];
+      publish_lane_change ();
+      await clock (fun () -> List.length (sent ()) = 2 && member "issue" (host_requests config) = `Null);
+      check bool "a failed walk restarts without a cursor" true (!starts > prior);
+      check (list string) "recovery did not redeliver the first result" [id 129; id 1] (sent ()))
+
 let test_host_cycle_bounds_endless_pages () =
   let page_calls = ref 0 in
   let endless_page ~after _requests =
@@ -1763,6 +1819,19 @@ let rest_of_a_retained_result_after_replacement ~manifest answer =
     let marker = result_of "giant-page" worker in
     check string "the page is larger than the frame" "result_exceeds_frame" (text "status" marker);
     let first = match live () with [id] -> id | [] | _ :: _ :: _ -> fail "one worker" in
+    let original = Filename.concat directory "quiz.toml"
+    and renamed = Filename.concat directory "renamed.toml" in
+    let continue request_id =
+      worker.listing := [Lane_addon_host_request.to_json
+        (Read_result {request_id; original_request_id="giant-page"; source_id=Some "board";
+          sha256=text "retained_sha256" marker; offset=0})];
+      publish_lane_change ();
+      await clock (fun () -> delivered request_id worker);
+      text "status" (result_of request_id worker) in
+    Sys.rename original renamed;
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
+    check (list string) "a rename keeps the worker" [first] (live ());
+    check string "the original worker can resume after the rename" "result_chunk" (continue "after-rename");
     ignore (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Lane_addon_operation.Restart (`Assoc ["instance_id", `String first])
@@ -1770,12 +1839,8 @@ let rest_of_a_retained_result_after_replacement ~manifest answer =
     await clock (fun () ->
       ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       match live () with [id] -> id <> first && cycles config >= 1 | [] | _ :: _ :: _ -> false);
-    worker.listing := [Lane_addon_host_request.to_json
-      (Read_result {request_id="rest"; original_request_id="giant-page"; source_id=Some "board";
-        sha256=text "retained_sha256" marker; offset=0})];
-    publish_lane_change ();
-    await clock (fun () -> delivered "rest" worker);
-    check string "the replacement's answer" answer (text "status" (result_of "rest" worker)))
+    check string "the replacement's answer" answer (continue "rest");
+    Sys.rename renamed original)
 
 let test_a_replacement_worker_reads_the_rest_of_a_retained_result () =
   rest_of_a_retained_result_after_replacement "result_chunk"
@@ -3047,6 +3112,10 @@ let () =
             test_host_cycle_bounds_passes_and_services_queued_action
         ; test_case "page bound stops an endless waiting listing without starving observe" `Quick
             test_host_cycle_bounds_endless_pages
+        ; test_case "a finite listing continues after a full window of waiting pages" `Quick
+            test_maintenance_reaches_a_ready_tail
+        ; test_case "a new hint revisits the head and resumes an interrupted tail" `Quick
+            test_new_hint_before_an_interrupted_tail
         ; test_case "an indirect sampling reader receives only the final refresh" `Quick
             (test_sampling_reader ~join:`Early)
         ; test_case "a sampling reader can join during an early read" `Quick

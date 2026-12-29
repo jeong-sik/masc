@@ -63,38 +63,39 @@ let installation_visibility (d:Lane_addon_config.declaration) inherited =
   | Some keeper,Lane_addon_visibility.Keeper_only existing when String.equal keeper existing -> Ok inherited
   | Some _,(Lane_addon_visibility.Keeper_only _ | Lane_addon_visibility.Operator_only) -> Error "webhook declaration conflicts with the installation's existing private owner"
 
-let rec declaration_desired_visibility declarations visiting (d : Lane_addon_config.declaration) =
-  if List.mem d.id visiting
-  (* The members are named for the same reason the missing installation
-     is below: the declaration that reports the cycle may stand outside it. *)
-  then Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (d.id :: visiting)))
-  else let* inherited = binding_visibility_with ~access:Lane_addon_sources.Operator_configuration
-    ~shared_storage:d.package.shared_storage
-    ~resolve_visibility:(fun id ->
-      match List.filter (fun (candidate : Lane_addon_config.declaration) -> String.equal candidate.id id)
-        declarations with
-      | [producer] -> declaration_desired_visibility declarations (d.id :: visiting) producer
-      (* The id is named: the declaration that reports this may read the
-         missing one through another that is off and reports nothing. *)
-      | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
-      | _ -> Error "upstream installation identity is ambiguous") d.binding in
-  installation_visibility d inherited
-
-let declaration_visibilities declarations =
-  List.filter_map (fun (d : Lane_addon_config.declaration) ->
-    match declaration_desired_visibility declarations [] d with
-    | Ok visibility -> Some (d.id, visibility)
-    | Error _ -> None) declarations
+let declaration_desired_visibility declarations =
+  let by_id = Hashtbl.create (List.length declarations) in
+  List.iter (fun (d : Lane_addon_config.declaration) -> Hashtbl.add by_id d.id d) declarations;
+  let resolved = Hashtbl.create (List.length declarations) in
+  let rec visit trail id =
+    match Hashtbl.find_opt resolved id with
+    | Some visibility -> Ok visibility
+    | None when List.mem id trail ->
+        Error ("Lane output connection cycle: " ^ String.concat " -> " (List.rev (id :: trail)))
+    | None ->
+        (* The declaration reporting a cycle or missing input can be
+           outside it. Preserve its own path when explaining a refusal. *)
+        match Hashtbl.find_all by_id id with
+        | [] -> Error (Printf.sprintf "upstream installation %s is unavailable" id)
+        | _ :: _ :: _ -> Error "upstream installation identity is ambiguous"
+        | [d] ->
+            let* inherited = binding_visibility_with ~access:Lane_addon_sources.Operator_configuration
+              ~shared_storage:d.package.shared_storage ~resolve_visibility:(visit (id :: trail)) d.binding in
+            let* visibility = installation_visibility d inherited in
+            Hashtbl.add resolved id visibility;
+            Ok visibility in
+  visit []
 
 let filter_visible_declarations ~(reader : Lane_addon_visibility.reader) declarations =
   match reader.access with
   | Lane_addon_sources.Operator_configuration -> declarations
   | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated ->
-      let visibilities = declaration_visibilities declarations in
+      let resolve = declaration_desired_visibility declarations in
       List.filter (fun (d : Lane_addon_config.declaration) ->
-        List.exists (fun (known, visibility) ->
-          String.equal known d.id && Lane_addon_visibility.reads reader visibility) visibilities)
-        declarations
+        match resolve d.id with
+        | Ok visibility -> Lane_addon_visibility.reads reader visibility
+        | Error _ -> false) declarations
+
 let preserve_state_owner ~configuration ~visibility ~(package : package) bindings =
   match configuration, package.state_storage with
   | None, _ | Some _, Ephemeral -> Ok ()

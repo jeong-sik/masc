@@ -109,6 +109,11 @@ val last_observed : retained_binding list -> retained_binding Installation_map.t
     observed. A record that names no world is a fault of {!split_retained}, so
     a caller looks there for one that could be later. *)
 
+val delivery_origin_field : string
+val delivery_origin : configuration_owner -> retained_binding list -> (string, string) result
+(** The declaration path used for result storage by the last worker of
+    this installation and input revision. The path is never opened. *)
+
 val blocking_faults :
   id:string -> source_path:string -> retained_fault list -> retained_fault list
 

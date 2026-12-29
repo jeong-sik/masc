@@ -290,6 +290,33 @@ let test_cycle_and_cross_run_are_local_to_connections () = with_fixture (fun clo
   check bool "invalid edge does not suppress ordinary producer output" true
     (member "observation_seq" (instance config producer) <> `Int 0))
 
+let test_shared_upstream_is_not_a_cycle () =
+  with_fixture (fun clock config root directory received _ ->
+    let package = manifest root in
+    ignore (declare directory package "origin" "[]");
+    ignore (declare directory package "left" (edge "origin"));
+    ignore (declare directory package "right" (edge "origin"));
+    let join = {|[
+      {source_id="first",kind="lane_output",installation_id="left",selection="latest_completed"},
+      {source_id="second",kind="lane_output",installation_id="right",selection="latest_completed"}
+    ]|} in
+    ignore (declare directory package "joined" join);
+    reconcile config directory;
+    let joined = active config "joined" |> text "instance_id" in
+    await clock (fun () -> match Hashtbl.find_opt received joined with
+      | Some (`List [a;b]) -> list "observations" a <> [] && list "observations" b <> []
+      | _ -> false);
+    let view = dispatch config Lane_addon_operation.Inspect_live [] in
+    let declaration = view |> member "configuration" |> list "declarations"
+      |> List.find (fun item -> text "id" item = "joined") in
+    check string "live declaration names the worker that observed both paths" joined
+      (text "instance_id" declaration);
+    ignore (declare directory package "origin" (edge "joined"));
+    reconcile config directory;
+    check bool "a later pass still detects the new back edge" true
+      (inspect config |> member "configuration" |> list "issues"
+       |> List.exists (fun issue -> member "id" issue = `String "origin")))
+
 let test_invalid_cycle_edit_preserves_applied_producer_and_consumer () =
   with_fixture (fun clock config root directory received stopped ->
     let manifest = manifest root in
@@ -1051,6 +1078,8 @@ let () = run "TOML cross-Lane composition" ["world inputs",[
     test_native_msx_history_crosses_worker_freeze_and_detach;
   test_case "named output feeds statistics and preserves mapping revisions" `Quick
     test_named_output_flows_to_statistics_and_mapping_revision;
+  test_case "shared upstream inputs run and a new back edge is refused" `Quick
+    test_shared_upstream_is_not_a_cycle;
   test_case "invalid edited cycle preserves existing owners and progress" `Quick
     test_invalid_cycle_edit_preserves_applied_producer_and_consumer;
   test_case "partial input and replacement preserve exact producer coordinates" `Quick

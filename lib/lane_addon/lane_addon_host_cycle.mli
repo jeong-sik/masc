@@ -80,7 +80,7 @@ val host_issue_to_json : Lane_addon_instance.host_issue -> Yojson.Safe.t
 val web_search_runner :
   (access:Lane_addon_sources.access -> query:string -> limit:int option -> (Lane_addon_search_result.result, string) result) option ref
 
-val host_status_json : Lane_addon_instance.host_status -> Yojson.Safe.t
+val host_status_json : listing:Lane_addon_instance.host_listing -> Lane_addon_instance.host_status -> Yojson.Safe.t
 
 val run_host_cycle :
   Lane_addon_instance.manager -> Lane_addon_instance.entry -> Lane_addon_instance.host_port ->

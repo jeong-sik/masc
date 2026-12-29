@@ -51,9 +51,11 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   let m = Lane_addon_instance.manager config in
   let* (changed,notices_changed),removal=Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
     let snapshot = Lane_addon_instance.offload (fun () -> Lane_addon_config.load ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory) in
-    let desired_visibility visiting d =
-      Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations visiting d in
-    m.Lane_addon_instance.configuration_visibility <- Lane_addon_binding_visibility.declaration_visibilities snapshot.declarations;
+    let desired_visibility = Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations in
+    m.Lane_addon_instance.configuration_visibility <- List.filter_map
+      (fun (d : Lane_addon_config.declaration) -> match desired_visibility d.id with
+        | Ok visibility -> Some (d.id, visibility)
+        | Error _ -> None) snapshot.declarations;
     let issues = ref snapshot.issues in
     let cleanup_failed = ref [] in
     let add_issue ?id source_path message =
@@ -336,12 +338,12 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
              | [visibility] ->
                  let* () =
                    if d.package.shared_storage then
-                     desired_visibility [] d |> Result.map (Fun.const ())
+                     desired_visibility d.id |> Result.map (Fun.const ())
                      |> Result.map_error (fun message -> Connection_unresolved message)
                    else Ok ()
                  in
                  Ok visibility
-             | [] -> desired_visibility [] d
+             | [] -> desired_visibility d.id
                  |> Result.map_error (fun message -> Connection_unresolved message)
              | _ -> Error (Records_unsettled "declaration has ambiguous retained ownership") in
            let document_owner =
@@ -514,6 +516,17 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   if declared_changed || notices_changed
   then Workspace_dataset_event.announce Workspace_dataset_event.Lane_addon_declarations;
   Lane_addon_superseded_removal.remove_superseded m (Lane_addon_superseded_removal.keep_owed_receipts m ~config removal);
+  (* A bounded page walk with no deliveries resumes once per maintenance
+     pass. Continuing its tail is not a new request to revisit the head. *)
+  List.iter (fun (e : Lane_addon_instance.entry) ->
+    if e.running && not e.stopping then
+      match e.host_listing with
+      | From_start -> ()
+      | Continue_after _ | Recheck_head _ ->
+          match e.host_progress with
+          | Quiet | Finishing false -> Lane_addon_instance.host_event e Lane_host_progress_laws.Request
+          | Requested | Walking _ | Batching _ | Finishing true | Retired -> ())
+    (Lane_addon_instance.entries m);
   List.iter (fun package_id -> Lane_addon_instance.publish_owner_event ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~package_id Lane_addon_instance.Configuration_observed) changed;
   Ok (Lane_addon_instance_record.notify_change m))
 
@@ -523,18 +536,8 @@ let wake_expired_exact_waits m ~now =
     |> List.iter (fun e ->
       if (not e.Lane_addon_instance.stopping)
          && List.exists
-              (fun (wait : Lane_addon_instance.exact_wait) ->
-                 match wait.Lane_addon_instance.reason with
-                 | Lane_addon_exact.Lane_unavailable (Every_slot_held { until }) ->
-                   Float.compare until now <= 0
-                 | Lane_addon_exact.Lane_unavailable
-                     ( Lane_unconfigured
-                     | Lane_off
-                     | No_admitted_slots
-                     | Lane_registry_unavailable _ )
-                 | Lane_addon_exact.Provider_refused _
-                 | Lane_addon_exact.Attempt_in_progress ->
-                   false)
+              (fun wait -> Option.exists (fun until -> Float.compare until now <= 0)
+                  (Lane_addon_instance.exact_retry_at wait))
               e.Lane_addon_instance.host_status.Lane_addon_instance.exact_waiting
       then Lane_addon_instance.wake_host e))
 

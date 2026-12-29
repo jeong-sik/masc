@@ -1,3 +1,3 @@
 ### Performance
 
-- Music Studio reuses independent MIDI tracks when you mute or solo a channel during playback. Switching back to the full mix also keeps the silent end of a partial bar.
+- Music Studio reuses independent MIDI tracks when you mute or solo a channel during playback. If a file ends partway through a bar, turning the first track back on reuses its padded ending.

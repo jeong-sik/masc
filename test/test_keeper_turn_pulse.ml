@@ -587,6 +587,11 @@ let test_coverage () =
     record "three" now Turn_failed;
     Alcotest.(check (option int)) "one copy of each" (Some 2)
       (Pulse.complete_turns (coverage full));
+    Alcotest.(check (option (list int))) "one snapshot retains both current executions"
+      (Some (List.init 48 (fun index -> if index = 47 then 2 else 0)))
+      (coverage full).slot_turns;
+    Alcotest.(check (option (list int))) "no complete series for a short reading"
+      None recent.slot_turns;
     Alcotest.(check (option int)) "refused declaration" None
       (Pulse.complete_turns (coverage ~invalid_declarations:1 full));
     record "future" (now +. 1.) Turn_ok;

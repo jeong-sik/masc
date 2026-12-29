@@ -438,6 +438,22 @@ let sparkline_24h ~now_unix ~keeper t =
   | Some pulse -> Wire_turn_pulse.sparkline_24h_of_pulse ~now_unix pulse
   | None -> []
 
+let aggregate_sparkline_24h ~now_unix ~keepers t =
+  if keepers = [] || not (complete_roster t) then []
+  else
+    let counts = Array.make Wire_turn_pulse.pulse_window_slots_24h 0. in
+    let add keeper =
+      match full_pulse ~now_unix ~keeper t with
+      | None -> false
+      | Some pulse ->
+          Array.iteri (fun i n -> counts.(i) <- counts.(i) +. Float.of_int n)
+            (Wire_turn_pulse.aligned_24h_slot_counts ~now_unix pulse);
+          true
+    in
+    if List.for_all add (List.sort_uniq String.compare keepers)
+    then Array.to_list counts
+    else []
+
 let keeper_turns_24h ~now_unix ~keeper t =
   Option.map (Wire_turn_pulse.turns_24h_of_pulse ~now_unix)
     (full_pulse ~now_unix ~keeper t)

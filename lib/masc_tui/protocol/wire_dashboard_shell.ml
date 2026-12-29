@@ -14,6 +14,7 @@ type turn_coverage = Dashboard_shell_graphql_t.dashboard_shell_turn_coverage = {
   complete_keepers : int;
   latest_known_since : float option;
   observed_turns : int option;
+  slot_turns : int list option;
 }
 
 type daily_scorecard = {
@@ -44,7 +45,7 @@ type dashboard_shell = {
   version : string option;
   scorecard_24h : daily_scorecard;
   tasks_done_24h_by_assignee : (string * int) list option;
-  groups : shell_group list;
+  groups : shell_group list option;
 }
 
 let shell_nonneg_int ~field value =
@@ -84,11 +85,20 @@ let decode_turns ~observed_at total (coverage : turn_coverage option) =
       let expected =
         if c.target_keepers = c.complete_keepers then c.observed_turns else None
       in
+      let series_agrees =
+        match total, c.slot_turns with
+        | None, None -> true
+        | Some n, Some slots ->
+            List.length slots = Wire_turn_pulse.pulse_window_slots_24h
+            && List.for_all (fun v -> v >= 0 && v <= n) slots
+            && List.fold_left (+) 0 slots = n
+        | None, Some _ | Some _, None -> false
+      in
       if Float.is_finite c.as_of && Float.is_finite c.window_start
          && c.window_start <= c.as_of && c.invalid_declarations >= 0
          && c.complete_keepers >= 0 && c.complete_keepers <= c.observed_keepers
          && c.observed_keepers + c.invalid_declarations <= c.target_keepers
-         && measured && Option.equal Int.equal total expected
+         && measured && series_agrees && Option.equal Int.equal total expected
       then Ok (Observed.known ~observed_at c)
       else invalid
 
@@ -163,7 +173,10 @@ let decode_dashboard_shell ~observed_at json =
       shell.scorecard_24h.tasks_done_24h_by_assignee
   in
   let* groups =
-    decode_list "dashboardShell.groups" decode_dashboard_shell_group shell.groups
+    match shell.groups with
+    | None -> Ok None
+    | Some rows ->
+        Result.map Option.some (decode_list "dashboardShell.groups" decode_dashboard_shell_group rows)
   in
   Ok
     {

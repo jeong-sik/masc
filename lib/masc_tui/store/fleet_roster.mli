@@ -52,6 +52,11 @@ val sparkline_24h : now_unix:float -> keeper:string -> Fleet_state.t -> float li
 (** 48 half-hour slots ending at the slot holding [now_unix] for [keeper]'s
     turn pulse, or [[]] when the reading is stale or incomplete. *)
 
+val aggregate_sparkline_24h :
+  now_unix:float -> keepers:string list -> Fleet_state.t -> float list
+(** The selected Keepers' combined slots. A stale or truncated roster, or
+    any missing or partial pulse, leaves the whole series unavailable. *)
+
 val keeper_turns_24h : now_unix:float -> keeper:string -> Fleet_state.t -> int option
 (** Executed turns ([ok + failed]) in the 24h window ending at [now_unix] for
     [keeper], or [None] when the reading is stale or incomplete. *)

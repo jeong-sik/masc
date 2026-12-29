@@ -158,12 +158,15 @@ export function mapRelayPulseShell(
 ): Result<PulseShellSnapshot, ApiError> {
   if (
     !shell || !isRecord(shell.status) || !isRecord(shell.counts) || !isRecord(shell.scorecard24h)
-    || !Array.isArray(shell.groups as unknown)
+    || (shell.groups !== null && !Array.isArray(shell.groups as unknown))
+    || (shell.groups === null) !== (shell.counts.configuredKeepers === null)
+    || (shell.counts.configuredKeepers !== null
+      && (!Number.isSafeInteger(shell.counts.configuredKeepers) || (shell.counts.configuredKeepers ?? -1) < 0))
   ) {
     return err(decodeFailed('Query.dashboardShell 응답 형식이 잘못되었습니다.', 'invalid_dashboard_shell'))
   }
   const groups: DashboardShellGroup[] = []
-  for (const row of shell.groups) {
+  for (const row of shell.groups ?? []) {
     if (
       !isRecord(row)
       || !(row.group === null || (typeof row.group === 'string' && row.group.trim().length > 0))
@@ -186,7 +189,7 @@ export function mapRelayPulseShell(
   const coverage = raw == null ? null : {
     ...raw, latestKnownSince: raw.latestKnownSince ?? null, observedTurns: raw.observedTurns ?? null,
   }
-  if (!validTurnCoverage(total, coverage)) {
+  if (!validTurnCoverage(total, coverage) || (shell.groups === null && coverage !== null)) {
     return err(decodeFailed('턴 수와 관측 범위가 일치하지 않습니다.', 'invalid_dashboard_shell'))
   }
   return ok({
@@ -205,7 +208,7 @@ export function mapRelayPulseShell(
       verifications_passed_24h: asFiniteNumber(scorecard.verificationsPassed24h),
       verifications_rejected_24h: asFiniteNumber(scorecard.verificationsRejected24h),
     },
-    groups,
+    groups: shell.groups === null ? null : groups,
   })
 }
 

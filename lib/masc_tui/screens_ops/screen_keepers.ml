@@ -836,35 +836,11 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
       end
     end
 
-let aggregate_pulse_samples ~(model : Model.t)
-    (ks : Wire_keepers_roster.keeper_summary list) =
-  let now_unix = model.freshness.last_wall_unix in
-  let sparks =
-    List.filter_map
-      (fun (k : Wire_keepers_roster.keeper_summary) ->
-        match
-          Fleet_roster.sparkline_24h ~now_unix ~keeper:k.name model.fleet
-        with
-        | [] -> None
-        | xs -> Some xs)
-      ks
-  in
-  match sparks with
-  | [] -> [||]
-  | _ :: _ ->
-      let n = Wire_turn_pulse.pulse_window_slots_24h in
-      let sums = Array.make n 0.0 in
-      List.iter
-        (fun spark ->
-          List.iteri
-            (fun i v ->
-              if i < n && Float.is_finite v && v > 0.0 then
-                sums.(i) <- sums.(i) +. v)
-            spark)
-        sparks;
-      Array.map
-        (fun v -> if v <= 0.0 then Chart.Series.Zero else Chart.Series.Value v)
-        sums
+let aggregate_pulse_samples ~(model : Model.t) ks =
+  let keepers = List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) ks in
+  Fleet_roster.aggregate_sparkline_24h ~now_unix:model.freshness.last_wall_unix
+    ~keepers model.fleet
+  |> Ops_common.samples_of_floats
 
 let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =

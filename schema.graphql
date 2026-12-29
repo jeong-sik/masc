@@ -1331,7 +1331,7 @@ type DashboardShell {
   paths: DashboardShellPaths!
   counts: DashboardShellCounts!
   scorecard24h: DashboardShellScorecard!
-  groups: [DashboardShellGroup!]!
+  groups: [DashboardShellGroup!]
 }
 
 type DashboardShellAssigneeTasks {
@@ -1343,7 +1343,7 @@ type DashboardShellCounts {
   agents: Int!
   tasks: Int
   keepers: Int!
-  configuredKeepers: Int!
+  configuredKeepers: Int
 }
 
 union DashboardShellDiskFilesystem = DashboardShellDiskFilesystemMeasured | DashboardShellDiskFilesystemProbeError
@@ -1423,6 +1423,7 @@ type DashboardShellTurnCoverage {
   completeKeepers: Int!
   latestKnownSince: Float
   observedTurns: Int
+  slotTurns: [Int!]
 }
 
 enum DashboardToolBoundary {

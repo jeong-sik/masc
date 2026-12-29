@@ -4,6 +4,9 @@
 val seconds : int
 (** 1800: half an hour. *)
 
+val per_day : int
+(** Number of buckets in the aligned day. *)
+
 val start_of : float -> int
 (** The start of the slot that holds a Unix time: a multiple of {!seconds}. *)
 

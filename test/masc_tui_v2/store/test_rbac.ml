@@ -82,7 +82,7 @@ let sample_shell () : Wire_dashboard_shell.dashboard_shell =
         cost_24h_usd = Observed.unreported;
       };
     tasks_done_24h_by_assignee = None;
-    groups = [];
+    groups = Some [];
   }
 
 let whoami_of ~kind ~id ~role ~binding_kind ~binding_id : Wire_common.auth_whoami

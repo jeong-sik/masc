@@ -83,7 +83,7 @@ export interface PulseShellSnapshot {
     readonly verifications_passed_24h: number | null
     readonly verifications_rejected_24h: number | null
   }
-  readonly groups: readonly DashboardShellGroup[]
+  readonly groups: readonly DashboardShellGroup[] | null
 }
 
 export interface PulseKeeperCostRow {

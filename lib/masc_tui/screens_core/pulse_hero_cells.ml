@@ -82,7 +82,14 @@ let turns t =
     Render_util.turn_count ~lang:t.model.lang ~total:t.hero.turns_24h
       ~coverage:t.hero.turns_coverage
   in
-  value ^ say t ~ko:" 턴" ~en:" turns"
+  let has_subtotal =
+    match Observed.to_option t.hero.turns_coverage with
+    | Some c -> Option.is_some c.observed_turns
+    | None -> false
+  in
+  if Observed.is_value t.hero.turns_24h || has_subtotal
+  then value ^ say t ~ko:" 턴" ~en:" turns"
+  else value
 
 let fleet_badge t =
   if t.hero.failing_keepers > 0 then
@@ -127,27 +134,16 @@ let disk_alert t =
       Some (status t token (marked Glyph.Warning_triangle (name ^ used)))
   | Some _ | None -> None
 
-(* Only join complete series when roster size and count agree with the scorecard. *)
+(* The server derives the score and its 48 slots from one pulse map.
+   A roster fetched later can already include another turn. *)
 let fleet_trend t =
-  let groups = t.groups in
-  let complete (group : Keeper_companies.company_group) =
-    group.turns_complete && List.length group.sparkline_24h = Wire_turn_pulse.pulse_window_slots_24h
-  in
-  let sum f =
-    List.fold_left (fun n (group : Keeper_companies.company_group) -> n + f group) 0 groups
-  in
-  match Observed.to_option t.hero.turns_24h, Observed.to_option t.hero.turns_coverage with
-  | Some total, Some coverage
-    when not (Observed.is_stale t.hero.turns_coverage)
-         && List.for_all complete groups
-         && sum (fun g -> List.length g.keepers) = coverage.target_keepers
-         && sum (fun g -> g.turns_24h) = total ->
-      let counts = Array.make Wire_turn_pulse.pulse_window_slots_24h 0. in
-      List.iter (fun (group : Keeper_companies.company_group) ->
-        List.iteri (fun i n -> counts.(i) <- counts.(i) +. n) group.sparkline_24h)
-        groups;
-      Array.map (fun n -> if n > 0. then Chart.Series.Value n else Chart.Series.Zero) counts
-  | Some _, Some _ | None, _ | _, None -> [||]
+  match Observed.to_option t.hero.turns_coverage with
+  | Some { slot_turns = Some slots; _ }
+    when not (Observed.is_stale t.hero.turns_coverage) && Observed.is_value t.hero.turns_24h ->
+      Array.of_list (List.map
+        (fun n -> if n > 0 then Chart.Series.Value (Float.of_int n) else Chart.Series.Zero)
+        slots)
+  | Some _ | None -> [||]
 
 let heap t =
   match t.model.server_identity.health with

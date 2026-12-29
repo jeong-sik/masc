@@ -24,6 +24,7 @@ type dashboard_shell_turn_coverage = {
   complete_keepers <json name="completeKeepers"> : int;
   latest_known_since <json name="latestKnownSince"> : float nullable;
   observed_turns <json name="observedTurns"> : int nullable;
+  slot_turns <json name="slotTurns"> : int list nullable;
 }
 
 type dashboard_shell_scorecard = {
@@ -53,7 +54,7 @@ type dashboard_shell = {
   generated_at <json name="generatedAt"> : string;
   status : dashboard_shell_status;
   scorecard_24h <json name="scorecard24h"> : dashboard_shell_scorecard;
-  groups : dashboard_shell_group list;
+  groups : dashboard_shell_group list nullable;
 }
 
 type query_root = {

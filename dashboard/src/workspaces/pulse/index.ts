@@ -558,7 +558,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     () =>
       buildCompanyFleetGroups({
         keepers: keepersList,
-        shellGroups: bundle.shell.kind === 'value' ? bundle.shell.data.groups : [],
+        shellGroups: bundle.shell.kind === 'value' ? bundle.shell.data.groups ?? [] : [],
         window: win,
         nowSec,
       }),
@@ -817,6 +817,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             <div className="pulse-card-head">
               <div className="pulse-card-title-group">
                 <h2>그룹별 24시간 활동</h2>
+                ${bundle.shell.kind === 'value' && bundle.shell.data.groups === null && html`
+                  <span className="pulse-pill" data-tone="warn">Keeper 설정 조회 실패</span>
+                `}
                 <${PulseReadWarning} observation=${bundle.keepers} late=${late.keepers} />
               </div>
               <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.keepers)}>

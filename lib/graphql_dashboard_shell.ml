@@ -32,15 +32,15 @@ let shell_of_config (config : Workspace.config) =
   ; backlog = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> read_backlog config)
   ; declared =
       Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path:config.base_path
-        |> Result.to_option)
+        match Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path:config.base_path with
+        | Ok snapshot -> Some snapshot
+        | Error detail ->
+            Log.Dashboard.warn "Shell could not read Keeper declarations: %s" detail;
+            None)
   }
 
-let declared_names shell =
-  match Eio.Lazy.force shell.declared with
-  | None -> []
-  | Some snapshot ->
-      (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
+let declared_names snapshot =
+  (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
 
 let day_start shell = shell.now -. Masc_time_constants.day
 
@@ -139,7 +139,7 @@ type counts =
   { agents : int
   ; tasks : int option
   ; keepers : int
-  ; configured_keepers : int
+  ; configured_keepers : int option
   }
 
 (* Agent records other than those a Keeper writes for itself. *)
@@ -156,7 +156,8 @@ let read_counts shell =
         (fun (backlog : backlog) -> List.length backlog.tasks)
         (Eio.Lazy.force shell.backlog)
   ; keepers = Keeper_registry.count_running ~base_path:shell.config.base_path ()
-  ; configured_keepers = List.length (declared_names shell)
+  ; configured_keepers =
+      Option.map (fun snapshot -> List.length (declared_names snapshot)) (Eio.Lazy.force shell.declared)
   }
 
 (* ── scorecard ──────────────────────────────────────────────── *)
@@ -228,9 +229,9 @@ let read_scorecard shell =
 (* ── groups ─────────────────────────────────────────────────── *)
 
 let read_groups shell =
-  match Eio.Lazy.force shell.declared with
-  | None -> []
-  | Some snapshot -> Keeper_types_profile.snapshot_keeper_groups snapshot (declared_names shell)
+  Option.map
+    (fun snapshot -> Keeper_types_profile.snapshot_keeper_groups snapshot (declared_names snapshot))
+    (Eio.Lazy.force shell.declared)
 
 (* ── GraphQL types ──────────────────────────────────────────── *)
 
@@ -260,7 +261,7 @@ let counts_typ () =
       [ required "agents" (fun counts -> counts.agents)
       ; field "tasks" Schema.int (fun (counts : counts) -> counts.tasks)
       ; required "keepers" (fun counts -> counts.keepers)
-      ; required "configuredKeepers" (fun counts -> counts.configured_keepers)
+      ; field "configuredKeepers" Schema.int (fun (counts : counts) -> counts.configured_keepers)
       ]
 
 let assignee_tasks_typ () =
@@ -283,6 +284,7 @@ let turn_coverage_typ () =
       ; count "completeKeepers" (fun c -> c.complete_keepers)
       ; field "latestKnownSince" Schema.float (fun c -> c.latest_known_since)
       ; field "observedTurns" Schema.int (fun c -> c.observed_turns)
+      ; field "slotTurns" (Schema.list (Schema.non_null Schema.int)) (fun c -> c.slot_turns)
       ]
 
 let scorecard_typ () =
@@ -337,12 +339,13 @@ let group_typ () =
 
 let shell_typ () =
   (* Every member reads files, so it reads them on a pool worker. *)
-  let member name typ read =
+  let read_field name typ read =
     let pool_name = "Graphql_dashboard_shell." ^ name in
-    Schema.io_field name ~typ:(Schema.non_null typ) ~args:Arg.[]
+    Schema.io_field name ~typ ~args:Arg.[]
       ~resolve:(fun _ (shell : shell) ->
         Ok (Domain_pool_ref.submit_io_or_inline ~name:pool_name (fun () -> read shell)))
   in
+  let member name typ read = read_field name (Schema.non_null typ) read in
   Schema.obj "DashboardShell"
     ~fields:
       [ required "generatedAt" Schema.string (fun shell ->
@@ -351,7 +354,7 @@ let shell_typ () =
       ; member "paths" (paths_typ ()) read_paths
       ; member "counts" (counts_typ ()) read_counts
       ; member "scorecard24h" (scorecard_typ ()) read_scorecard
-      ; member "groups" (Schema.list (Schema.non_null (group_typ ()))) read_groups
+      ; read_field "groups" (Schema.list (Schema.non_null (group_typ ()))) read_groups
       ]
 
 let make_field ~authorize =

@@ -99,7 +99,7 @@ let shell_query =
         turns24h
         turns24hCoverage {
           asOf windowStart targetKeepers invalidDeclarations observedKeepers
-          completeKeepers latestKnownSince observedTurns
+          completeKeepers latestKnownSince observedTurns slotTurns
         }
         verificationsPassed24h
         verificationsRejected24h
@@ -181,7 +181,11 @@ let read_shell ~config =
 let test_each_read_answers_from_its_sources () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
+  let file = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha" in
+  Fs_compat.mkdir_p (Filename.dirname file);
   let first = read_shell ~config in
+  Alcotest.(check bool) "a readable empty directory has no groups" true
+    (first |> member "groups" = `List []);
   Alcotest.(check string) "status version is the running build's"
     (Masc.Build_identity.current ()).release_version
     (first |> member "status" |> member "version" |> to_string);
@@ -248,8 +252,15 @@ let test_complete_and_refused_declarations () =
   Alcotest.(check (option int)) "complete, quiet" (Some 0)
     (card () |> member "turns24h" |> to_int_option);
   Masc.Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name:"alpha" ~at:now Turn_ok;
+  let complete = card () in
   Alcotest.(check (option int)) "complete activity" (Some 1)
-    (card () |> member "turns24h" |> to_int_option);
+    (complete |> member "turns24h" |> to_int_option);
+  let measured = member "turns24hCoverage" complete in
+  let trend = member "slotTurns" measured |> to_list in
+  let first = member "windowStart" measured |> to_number |> int_of_float in
+  let slot = (Masc.Keeper_turn_pulse.slot_start now - first) / Masc.Keeper_turn_pulse.slot_seconds in
+  Alcotest.(check (list int)) "trend and total count one executed turn in the same window"
+    (List.init 48 (fun i -> if i = slot then 1 else 0)) (List.map to_int trend);
   let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha" in
   Out_channel.with_open_bin path (fun out -> output_string out "[");
   let partial = card () in
@@ -258,10 +269,17 @@ let test_complete_and_refused_declarations () =
     (partial |> member "turns24h" |> to_int_option);
   Alcotest.(check int) "refusal is visible" 1 (coverage |> member "invalidDeclarations" |> to_int);
   Alcotest.(check int) "old pulse excluded" 0 (coverage |> member "observedTurns" |> to_int);
+  Alcotest.(check bool) "no fleet trend for partial data" true (member "slotTurns" coverage = `Null);
   let dir = Filename.dirname path in
   Sys.rename dir (dir ^ ".moved");
   Out_channel.with_open_bin dir (fun out -> output_string out "no directory");
-  let unavailable = card () in
+  let shell = read_shell ~config in
+  let counts = member "counts" shell in
+  Alcotest.(check bool) "unreadable declarations are not zero Keepers" true
+    (member "configuredKeepers" counts = `Null);
+  Alcotest.(check bool) "group membership unavailable" true (member "groups" shell = `Null);
+  Alcotest.(check int) "independent count retained" 0 (member "tasks" counts |> to_int);
+  let unavailable = member "scorecard24h" shell in
   Alcotest.(check bool) "an unreadable roster has no coverage" true
     (member "turns24hCoverage" unavailable = `Null && member "turns24h" unavailable = `Null)
 

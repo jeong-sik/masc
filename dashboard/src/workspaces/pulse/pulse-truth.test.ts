@@ -193,6 +193,22 @@ describe('mapRelayPulseShell', () => {
       expect(notCounted.value.scorecard.turns_24h).toBeNull()
     }
 
+    const noRoster = mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: null },
+      counts: { configuredKeepers: null },
+      scorecard24h: { ...uncounted, tasksDone24h: 3 },
+      groups: null,
+    })
+    expect(noRoster).toMatchObject({
+      ok: true,
+      value: { groups: null, configured_keepers: null, scorecard: { tasks_done_24h: 3, turns_coverage: null } },
+    })
+    if (notCounted.ok) {
+      expect(notCounted.value.groups).toEqual([])
+      expect(notCounted.value.configured_keepers).toBe(0)
+    }
+
     const readTurns = (turns24h: number | null) => mapRelayPulseShell({
       generatedAt: '2026-12-07T00:00:00Z',
       status: { project: 'masc', version: null },

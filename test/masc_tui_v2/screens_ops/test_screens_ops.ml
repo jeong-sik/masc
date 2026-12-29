@@ -848,7 +848,7 @@ let make_populated_model ~cols ~rows ~lang =
             cost_24h_usd = Observed.known ~observed_at:now_mono 108.78;
           };
         tasks_done_24h_by_assignee = Some [ ("e-masc-the-leader", 34) ];
-        groups = [];
+        groups = Some [];
       }
       fleet
   in

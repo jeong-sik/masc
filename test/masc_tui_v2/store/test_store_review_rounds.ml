@@ -1498,7 +1498,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
           cost_24h_usd = Observed.unreported;
         };
       tasks_done_24h_by_assignee = None;
-      groups = [];
+      groups = Some [];
     }
   in
   let kc_initial : Wire_keeper_costs.keeper_costs_window =

@@ -112,6 +112,7 @@ type coverage =
   ; complete_keepers : int
   ; latest_known_since : float option
   ; observed_turns : int option
+  ; slot_turns : int list option
   }
 
 val coverage :
@@ -120,7 +121,9 @@ val coverage :
     [target_keepers] includes refused declarations, which never contribute.
     [latest_known_since] is the start of the shortest observed history.
     [observed_turns] sums executed turns over the aligned window, including
-    partial histories. It is absent when no history is available. *)
+    partial histories. It is absent when no history is available.
+    [slot_turns] holds the contributing half-hour counts, oldest first,
+    only when every target is observed for the whole window. *)
 
 val complete_turns : coverage -> int option
 (** Only a nonempty roster observed throughout the window supplies a total. *)

@@ -30,7 +30,7 @@ let test_wire_fleet () =
               "turns24hCoverage": {
                 "asOf": 1795252000.0, "windowStart": 1795167000.0,
                 "targetKeepers": 4, "invalidDeclarations": 1, "observedKeepers": 2,
-                "completeKeepers": 1, "latestKnownSince": 1795251400.0, "observedTurns": 0
+                "completeKeepers": 1, "latestKnownSince": 1795251400.0, "observedTurns": 0, "slotTurns": null
               },
               "cost24hUsd": null
             },
@@ -53,7 +53,7 @@ let test_wire_fleet () =
   Alcotest.(check int) "a rejected declaration stays visible" 1 partial.invalid_declarations;
   Alcotest.(check (list (option string))) "shell group identities"
     [ Some "review"; Some "wkbl"; None ]
-    (List.map (fun (row : Wire_dashboard_shell.shell_group) -> row.group) shell.groups);
+    (List.map (fun (row : Wire_dashboard_shell.shell_group) -> row.group) (Option.get shell.groups));
   (* Roster + company grouping *)
   let mk_gql_keeper ?(group = `Null) ~name ~health ~paused ~keepalive_running ~activation_mode ~runtime_id () =
     `Assoc

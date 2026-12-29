@@ -194,12 +194,20 @@ type coverage =
   ; complete_keepers : int
   ; latest_known_since : float option
   ; observed_turns : int option
+  ; slot_turns : int list option
   }
 
 let coverage ~base_path ~now ~keepers ~invalid_declarations =
   let pulses = Atomic.get state in
-  let window_start = Float.of_int (window_first_slot ~now) in
+  let first = window_first_slot ~now in
+  let window_start = Float.of_int first in
   let current_slot = slot_start now in
+  let bins = Array.make Half_hour_slots.per_day 0 in
+  let add_slot (slot : slot) =
+    if slot.starts_at >= first && slot.starts_at <= current_slot then
+      let i = (slot.starts_at - first) / slot_seconds in
+      bins.(i) <- bins.(i) + slot.tally.ok + slot.tally.failed
+  in
   let collect counts name =
     match KeyMap.find_opt (base_path, name) pulses with
     | Some pulse
@@ -208,17 +216,16 @@ let coverage ~base_path ~now ~keepers ~invalid_declarations =
                | [] -> true
                | newest :: _ -> newest.starts_at <= current_slot) ->
       let latest = Option.value ~default:pulse.known_since counts.latest_known_since in
-      let subtotal = Option.value ~default:0 counts.observed_turns in
+      List.iter add_slot pulse.slots;
       { counts with
         observed_keepers = counts.observed_keepers + 1
       ; complete_keepers = counts.complete_keepers + Bool.to_int (pulse.known_since <= window_start)
       ; latest_known_since = Some (Float.max latest pulse.known_since)
-      ; observed_turns = Some (subtotal + turns_in_window ~now pulse)
       }
     | Some _ | None -> counts
   in
   let keepers = List.sort_uniq String.compare keepers in
-  List.fold_left collect
+  let counts = List.fold_left collect
     { as_of = now
     ; window_start
     ; target_keepers = List.length keepers + invalid_declarations
@@ -227,8 +234,19 @@ let coverage ~base_path ~now ~keepers ~invalid_declarations =
     ; complete_keepers = 0
     ; latest_known_since = None
     ; observed_turns = None
+    ; slot_turns = None
     }
     keepers
+  in
+  if counts.observed_keepers = 0 then counts
+  else
+    { counts with
+      observed_turns = Some (Array.fold_left (+) 0 bins)
+    ; slot_turns =
+        if counts.complete_keepers = counts.target_keepers
+        then Some (Array.to_list bins)
+        else None
+    }
 ;;
 
 let complete_turns coverage =

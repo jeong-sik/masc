@@ -14,6 +14,7 @@ type turn_coverage = Dashboard_shell_graphql_t.dashboard_shell_turn_coverage = {
   complete_keepers : int;
   latest_known_since : float option;
   observed_turns : int option;
+  slot_turns : int list option;
 }
 
 type daily_scorecard = {
@@ -44,7 +45,8 @@ type dashboard_shell = {
   version : string option;
   scorecard_24h : daily_scorecard;
   tasks_done_24h_by_assignee : (string * int) list option;
-  groups : shell_group list;
+  groups : shell_group list option;
+  (** [None] means the declaration directory could not be read. *)
 }
 
 val decode_dashboard_shell :

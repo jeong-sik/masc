@@ -346,7 +346,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
           cost_24h_usd = Observed.unreported;
         };
       tasks_done_24h_by_assignee = None;
-      groups = [];
+      groups = Some [];
     }
   in
   let fleet =
@@ -438,11 +438,21 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   in
   Alcotest.(check bool) "short history stays partial" false group.turns_complete;
   Alcotest.(check bool) "missing slots are not a zero trend" true (group.sparkline_24h = []);
+  let combined = Fleet_roster.aggregate_sparkline_24h ~now_unix in
+  let members = [ "stale-keeper"; "active-keeper" ] in
+  Alcotest.(check (list (float 0.01))) "a quiet member contributes zero" active_spark
+    (combined ~keepers:members fleet);
+  Alcotest.(check (list (float 0.01))) "a short history suppresses the entire chart" []
+    (combined ~keepers:members partial_fleet);
+  Alcotest.(check (list (float 0.01))) "an absent member prevents a partial chart" []
+    (combined ~keepers:("no-pulse-keeper" :: members) fleet);
+  Alcotest.(check (list (float 0.01))) "a truncated roster has no fleet chart" []
+    (combined ~keepers:members { fleet with roster_truncated = true });
   let coverage : Wire_dashboard_shell.turn_coverage =
     { as_of = now_unix; window_start = Float.of_int slot_oldest_included;
       target_keepers = 3; invalid_declarations = 0; observed_keepers = 2;
       complete_keepers = 1; latest_known_since = Some (now_unix -. 600.);
-      observed_turns = Some 4 }
+      observed_turns = Some 4; slot_turns = None }
   in
   let partial_shell =
     { shell_stub with scorecard_24h =
@@ -922,7 +932,7 @@ let test_scorecard_read_boundaries () =
     Fleet_roster.apply_shell ~observed_at:t0
       { generated_at_unix = None; project = None; version = None;
         scorecard_24h = { card with board_posts_24h }; tasks_done_24h_by_assignee = None;
-        groups = [] } m.fleet
+        groups = Some [] } m.fleet
   in
   let projected fleet =
     let model = Pulse_scorecard.sync_effective_scorecard { m with knowledge; fleet } in
@@ -949,7 +959,7 @@ let test_pulse_verdicts_need_both_counts () =
       Fleet_roster.apply_shell ~observed_at:t0
         { generated_at_unix = None; project = None; version = None;
           scorecard_24h = scorecard; tasks_done_24h_by_assignee = None;
-          groups = [] }
+          groups = Some [] }
         m0.fleet
     in
     let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet } in

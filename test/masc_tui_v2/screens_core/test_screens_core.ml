@@ -158,7 +158,7 @@ let populated_model ~cols ~rows ~lang =
       version = Some "0.77.1";
       scorecard_24h = scorecard;
       tasks_done_24h_by_assignee = None;
-      groups = [];
+      groups = Some [];
     }
   in
   let fleet_reading : Wire_fleet_stream.fleet_stream_reading =

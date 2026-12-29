@@ -6,9 +6,11 @@ const [show,out]=process.argv.slice(2);
 const log=[];
 const save=()=>fs.writeFile(path.join(out,"viewed.json"),JSON.stringify(log,null,2));
 async function exercise(browser,name,width,height){
-  const context=await browser.newContext({locale:"ko-KR",viewport:{width,height},offline:true,serviceWorkers:"block"});
+  const context=await browser.newContext({locale:"ko-KR",viewport:{width,height},offline:name!=="webkit",serviceWorkers:"block"});
   try {
     const page=await context.newPage();
+    // WebKit also blocks file: navigation in offline mode. Intercept all HTTP(S) requests.
+    await context.route(/^https?:\/\//,route=>route.abort());
     const row={engine:name,version:browser.version(),width,height,external:[],errors:[],jumps:[],routes:[]};
     log.push(row);
     page.on("pageerror",err=>row.errors.push(String(err)));

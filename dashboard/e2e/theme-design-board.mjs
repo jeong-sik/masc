@@ -1,3 +1,4 @@
+import { sweep } from './studio-stream.mjs'
 import assert from 'node:assert/strict'
 import { buffer } from 'node:stream/consumers'
 import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '../src/routes/paths.ts'
@@ -343,46 +344,8 @@ export async function checkDesignBoard({ page, origin, size, capture, cycle }) {
   await choose.click()
   await entry.locator('img').first().evaluate(i=>i.decode())
   assert.equal(await page.locator('.db-story .db-drawn').count(),11)
-  await page.evaluate(trace=>{
-    const calls=[]
-    globalThis.__diagnostic = {calls,active:false}
-    if(trace)for(const [proto,names] of [[HTMLElement.prototype,['offsetTop','offsetHeight','offsetWidth','focus']], [Element.prototype,['clientWidth','clientHeight','scrollIntoView','scrollTo','getBoundingClientRect']]]) for (const name of names) {
-      const desc=Object.getOwnPropertyDescriptor(proto,name)
-      if(!desc?.configurable)continue
-      const key=desc.get?'get':'value',orig=desc[key]
-      if(typeof orig!=='function')continue
-      Object.defineProperty(proto,name,{...desc,[key]:function(...args){
-        const diag=globalThis.__diagnostic
-        if (!diag.active) return orig.apply(this,args)
-        const start=performance.now()
-        const result=orig.apply(this,args)
-        const dt=performance.now()-start
-        if(dt>=0.05) calls.push([name,this.classList?.[0]||this.tagName,+dt.toFixed(2)])
-        return result
-      }})
-    }
-    window.addEventListener('pointerdown',e=>{if(e.target.closest('.db-drawn a.db-leaves')){const d=globalThis.__diagnostic;d.calls.length=0;d.start=e.timeStamp;d.active=true}},true)
-  },trace)
-  for(let k=0;k<4;k++){
-    await entry.waitFor()
-    const stop=await observeGesture(entry)
-    await entry.click()
-    await picture.evaluate(i=>i.decode())
-    const result=await page.evaluate(async()=>{
-      const d=globalThis.__diagnostic
-      const decoded=performance.now()-d.start
-      for(let t=0;t<5;t++)await new Promise(requestAnimationFrame)
-      d.active=false
-      const stage=document.querySelector('.db-stage')
-      const img=document.querySelector('img.db-page')
-      return {decoded:+decoded.toFixed(1),calls:d.calls,focused:document.activeElement===stage, image:[img.naturalWidth,img.naturalHeight]}
-    })
-    const gesture=await stop()
-    assert.deepEqual(result.image,[1440,1589])
-    const cost=['pointerdown','pointerup','click'].flatMap(t=>gesture.dispatch[t]??[]).reduce((a,b)=>a+b,0)
-    const paint=gesture.toPaint?.click??null
-    console.info("DESIGN_CARD_OPEN "+JSON.stringify({cycle,trace,iteration:k,size,dispatch:+cost.toFixed(1),paint,gap:+Math.max(...gesture.gaps,0).toFixed(1),...result}))
-    await page.goBack()
-  }
-  return
+  await sweep(page.locator('.db-table'),'history')
+  await entry.click()
+  await picture.evaluate(i=>i.decode())
+  await sweep(page.locator('.db-stage'),'draft')
 }

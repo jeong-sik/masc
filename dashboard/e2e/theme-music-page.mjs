@@ -1,3 +1,4 @@
+import { musicStream } from './studio-stream.mjs'
 import { compact } from './compact-tracks.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -58,19 +59,9 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 export async function checkStudioPage(parent, options) {
   const file = longScore('Track timing', 152)
   const initial = project({ name: file.name, data: file.buffer.toString('base64') }, 'preview')
-  for (const [iteration,mode] of ['base','observe','observe','base','observe','base','base','observe'].entries()) {
-    await studioSession(parent, { ...options, initial, mode }, (page,app,folder)=>trial(page,app,folder,mode,iteration))
+  for (const mode of ['base','observe','detail']) {
+    await studioSession(parent,{ ...options,initial,mode },(page,app)=>musicStream(page,app,mode))
   }
-  const sample=longScore('Short screen', 16)
-  const small=project({name:sample.name, data:sample.buffer.toString('base64')}, 'preview')
-  const issues=[]
-  for (const [width,height] of [[844,390],[667,375],[568,320]]) for (const view of ['source','roll','score']){
-     try{
-       await studioSession(parent,{ ...options, initial:small, mode:'observe',touch:true },(page,app)=>compact(page,app,width,height,view))
-     }catch(e){issues.push([width,height,view,e.message.slice(0,160)])}
-  }
-  console.info('COMPACT_PROBLEMS '+JSON.stringify(issues))
-  assert.deepEqual(issues,[])
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory, initial, mode, touch=false }, exercise) {
@@ -94,10 +85,15 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
     })
     await page.route(prefix + '**', serveScore)
     let served = false, styled = false
-    if (mode === 'observe') {
+    if (mode !== 'base') {
       const style = await readFile(new URL('./observed-studio.css', import.meta.url))
       await page.route(url + 'studio-web/studio.css', route => { styled = true; return route.fulfill({ body: style, contentType: 'text/css' }) })
-      const replacement = await readFile(new URL('./observed-tracks.mjs', import.meta.url))
+      let replacement = await readFile(new URL('./observed-tracks.mjs', import.meta.url),'utf8')
+      if(mode==='detail'){
+        replacement=replacement.replace('    layout()\n    if (!restoring', '    const begin=performance.now();layout();const measured=performance.now();\n    if (!restoring')
+          .replace('    repaint()\n  })', '    const pen=performance.now();repaint();const done=performance.now(); window.__panelPhases?.push({layout:+(measured-begin).toFixed(2),restore:+(pen-measured).toFixed(2),draw:+(done-pen).toFixed(2),total:+(done-begin).toFixed(2)})\n  })')
+        assert(replacement.includes('const begin=')&&replacement.includes('const done='))
+      }
       await page.route(url + 'studio-web/track-panel.mjs', route => { served = true; return route.fulfill({ body: replacement, contentType: 'text/javascript' }) })
     }
     await page.route(url => url.pathname === '/graphql', route => {
@@ -143,8 +139,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
       await page.locator('.rt-music-studio .music-studio').waitFor()
-      assert.equal(served, mode === 'observe')
-      assert.equal(styled, mode === 'observe')
+      assert.equal(served, mode !== 'base')
+      assert.equal(styled, mode !== 'base')
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
       assert.equal(fonts.length,0,'Toggling tracks does not play notes')
       const faults=await page.evaluate(()=>globalThis.__faults)

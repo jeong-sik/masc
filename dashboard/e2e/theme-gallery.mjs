@@ -422,7 +422,7 @@ try {
     'editor',
     'routes',
   ]) {
-    if (journey !== 'studio') continue
+    if (journey !== 'studio' && journey !== 'design') continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {
@@ -441,7 +441,7 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          for(let cycle=0;cycle<(journey==='design'?8:1);cycle++)await scenario(origin, mobile, journey, { sheets, cycle })
+          await scenario(origin, mobile, journey, { sheets, cycle:0 })
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

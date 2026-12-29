@@ -192,8 +192,10 @@ let api_observation_is_body_deadline = function
   | Provider_refused _ | Completion_failed _ | Output_limit | Incomplete | Missing | Ambiguous _
   | Unexpected | Invalid_json -> false
 
+(* Exact_output.execution_error_cause maps both empty and nonempty
+   output stops to Output_limit_reached before the visit is captured. *)
 let api_observation_is_output_limit = function
-  | Output_limit | Completion_failed {sent=true;cause=Empty_completion Max_tokens} -> true
+  | Output_limit -> true
   | Provider_refused _ | Completion_failed _ | Incomplete | Missing | Ambiguous _
   | Unexpected | Invalid_json | Body_deadline -> false
 

@@ -487,13 +487,19 @@ let test_output_limit_usage () =
     in
     let prior = sample () in
     let ask = input fixture (tail_of state) in
-    let first = Ask.run fixture.env ask in
-    let bottom =
-      match first with
-      | No_answer { question; slots = ([ _, Refused (Sized Output_over_reserve) ] as slots) } ->
-        Librarian_bottom.learn Librarian_bottom.empty With_memory question.id slots
-      | _ -> failf "unexpected terminal outcome: %s" (result_text first)
+    let stopped (result : Read_result.t) =
+      match result with
+      | No_answer { question; slots } ->
+        let expected = [ Librarian_slot_outcome.Refused (Sized Output_over_reserve) ] in
+        if List.map snd slots <> expected
+        then failf "unexpected slot verdict: %s" (result_text result);
+        question.id, slots
+      | Answered _ | Nothing_to_ask | Nothing_readable _ | Span_unknown _
+      | Memory_diverged _ | Snapshot_fault _ | Input_fault _ | Ask_failed _ ->
+        failf "unexpected terminal outcome: %s" (result_text result)
     in
+    let question, slots = stopped (Ask.run fixture.env ask) in
+    let bottom = Librarian_bottom.learn Librarian_bottom.empty With_memory question slots in
     let expected =
       if reported then [ 1.; 0.; 0.; 0.; 27.; 14. ] else [ 0.; 1.; 0.; 0.; 0.; 0. ]
     in
@@ -502,9 +508,9 @@ let test_output_limit_usage () =
         expected (List.map2 ( -. ) (sample ()) prior)
     in
     check_counts ();
-    (match Ask.run fixture.env { ask with bottom } with
-     | No_answer { slots = [ _, Refused (Sized Output_over_reserve) ]; _ } -> ()
-     | _ -> fail "the same question lost its remembered output stop");
+    let same, _ = stopped (Ask.run fixture.env { ask with bottom }) in
+    check bool "the remembered stop belongs to this question" true
+      (Librarian_question_id.equal question same);
     check int "remembering this stop consumes no second visit" 1 (Fixture.post_count fixture.server);
     check_counts ()
   in

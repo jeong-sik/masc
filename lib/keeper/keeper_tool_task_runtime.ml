@@ -259,6 +259,19 @@ let task_projection_to_string = function
   | Full -> "full"
 ;;
 
+(* Offer a read of this row only where the claim leaves material out. The
+   Keeper can use the returned arguments unchanged, without scanning the queue. *)
+let full_task_lookup task_id =
+  `Assoc
+    [ "tool", `String Keeper_tooling.Name.(to_string Tasks_list)
+    ; "arguments",
+      `Assoc
+        [ "task_ids", `List [ `String task_id ]
+        ; "projection", `String (task_projection_to_string Full)
+        ]
+    ]
+;;
+
 (* Entry validity is a parse fact and is rejected here. A missing or empty
    evidence_refs list proceeds to the Task transition, which decides
    completion. *)
@@ -804,26 +817,41 @@ let handle_keeper_task_tool_with_outcome
          Task.Tool.build_claim_observation_payload
            ~now:(Time_compat.now ()) ~agent_name:meta.name ~task_id
        in
-       let fields =
-         [ "task_id", `String task_id; "title", `String title; "priority", `Int priority ]
-         @ claimed_task_goal_fields config task_id
-       in
-       let claimed more =
+       let goals = claimed_task_goal_fields config task_id in
+       let claimed message title_fields details =
+         let fields =
+           ("task_id", `String task_id)
+           :: (title_fields @ [ "priority", `Int priority ] @ goals @ details)
+         in
          response message
-           [ "claim_observation", observation; "claimed_task", `Assoc (fields @ more) ]
+           [ "claim_observation", observation; "claimed_task", `Assoc fields ]
        in
-       (* Keep a previously inline receipt inline. A description is context
-          for this claim only. It never becomes a verification criterion. *)
-       let with_detail key value =
-         let full = claimed [ key, value ] in
-         if String.length full <= Common.max_tool_result_wire_bytes then full
-         else claimed [ "details_omitted", `Bool true ]
-       in
-       let payload =
+       (* A description is context for this claim only. It never becomes a
+          verification criterion. *)
+       let has_description = not (String_util.is_blank description) in
+       let details =
          match Task.Completion_review.completion_requirements contract with
-         | Some requirements -> with_detail "completion_requirements" requirements
-         | None when String_util.is_blank description -> claimed []
-         | None -> with_detail "description" (`String description)
+         | Some requirements ->
+           let context =
+             if has_description then [ "description_lookup", full_task_lookup task_id ] else []
+           in
+           ("completion_requirements", requirements) :: context
+         | None -> if has_description then [ "description", `String description ] else []
+       in
+       let with_title = claimed message [ "title", `String title ] in
+       let fits payload = String.length payload <= Common.max_tool_result_wire_bytes in
+       let payload =
+         let full = with_title details in
+         if fits full then full
+         else (
+           let omitted =
+             [ "details_omitted", `Bool true; "details_lookup", full_task_lookup task_id ]
+           in
+           let summary = with_title omitted in
+           if fits summary then summary
+           (* An automatic claim repeats the title in its message. Even
+              without the contract those two copies can hide the receipt. *)
+           else claimed ("Claimed " ^ task_id) [] omitted)
        in
        Keeper_tool_execution.success payload)
     | Keeper_tooling.Name.Task_release ->

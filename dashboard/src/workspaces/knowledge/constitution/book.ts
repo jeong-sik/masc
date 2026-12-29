@@ -115,7 +115,10 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
   }
   return html`<section aria-label="헌법 열람" className="cb-reader" onKeyDown=${turnPage}>
     ${ledger.unreadableLines.length > 0 && html`<p role="alert">읽지 못한 원장 행 · ${ledger.unreadableLines.join(', ')}</p>`}
-    ${ledger.isolatedLines.length > 0 && html`<p role="status">기록 주체를 확인할 수 없어 보류한 원장 행 · ${ledger.isolatedLines.join(', ')}</p>`}
+    ${ledger.isolatedLines.length > 0 && html`<details>
+      <summary>기록 주체를 확인할 수 없어 보류한 기록 · ${ledger.isolatedLines.length}건</summary>
+      <p>해당 기록은 제정이나 철회의 근거로 쓰지 않습니다. 원장 행 · ${ledger.isolatedLines.join(', ')}</p>
+    </details>`}
     ${ledger.restricted && html`<p role="status">읽기 권한이 있는 기록만 표시합니다.</p>`}
     <div className="cb-controls" ref=${ribbon}>
       <div className="cb-line">
@@ -149,14 +152,14 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
 }
 
 function Volume(props: Navigation) {
-  const [result, refresh] = useSnapshot(readBook)
+  const [result, refresh] = useSnapshot<Book>(readBook)
   useEffect(() => subscribeObserverResync(refresh), [refresh])
   const [override, choose] = useState<PictureId | null>(null)
   const { artwork } = pictureChoice(override)
   useDisplayedPicture(artwork)
   return html`<div className="kn-scroll-body cb-root" data-illustration=${artwork ?? undefined} data-motion=${!reducedMotion.value}>
     <header className="cb-header">
-      <div><h1>세계 헌법</h1><p>Keeper들이 직접 정하고 기록한 규범</p></div>
+      <div><h1>세계 헌법</h1><p>Keeper들이 합의해 기록한 현행 조항은 각 Keeper의 다음 턴에 전달됩니다.</p></div>
       <div className="cb-line">
         <select aria-label="헌법 장정" value=${override ?? ''}
           onChange=${(event: ChangeEvent<HTMLSelectElement>) => choose(pictureId(event.currentTarget.value))}>

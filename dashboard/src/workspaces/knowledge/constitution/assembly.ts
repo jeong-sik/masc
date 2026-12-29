@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react'
 import { formatMilliCandleObserved } from '../../../api/keeper-diagnostics'
 import { KeeperBadge } from '../../../components/keeper-badge'
+import { formatDateTimeKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { keeperPath } from '../../../routes/paths'
+import { boardMemorySourceHref } from '../memory-graph-model'
 import { useSnapshot } from '../use-snapshot'
 import { pagePath, readSeat, type Book, type Discussion, type Edition } from './world-constitution'
 
@@ -45,7 +47,20 @@ function seats(book: Book, page: Edition, debate: Discussion | null) {
   return Array.from(people.values())
 }
 
-function Member({ person, book, page }: { person: Seat; book: Book; page: Edition }) {
+function Contributions({ name, debate }: { name: string; debate: Discussion }) {
+  const { post, cited, comments } = debate
+  const href = (commentId: string | null) => boardMemorySourceHref({ kind: 'observed_board', postId: post.postId, commentId })
+  const replies = (cited ? [cited, ...comments] : comments).filter(comment => comment.author === name)
+  return html`<div className="cb-contributions">
+    ${post.author === name && html`<a href=${href(null)}>근거 글 · ${post.title} ↗</a>`}
+    ${replies.map(comment => html`<details key=${comment.commentId}>
+      <summary>${formatDateTimeKo(comment.createdAt)} · ${comment.content}</summary>
+      <a href=${href(comment.commentId)}>해당 댓글로 이동 ↗</a>
+    </details>`)}
+  </div>`
+}
+
+function Member({ person, book, page, debate }: { person: Seat; book: Book; page: Edition; debate: Discussion | null }) {
   const { name } = person
   const [result, retry] = useSnapshot(useCallback((signal: AbortSignal) => readSeat(name, signal), [name]))
   const member = result.kind === 'value' ? result.data : null
@@ -63,6 +78,7 @@ function Member({ person, book, page }: { person: Seat; book: Book; page: Editio
         <span>현재 잔액 ${balance.kind === 'value' ? `${balance.data} Candle` : '확인 불가'}</span>
         <a href=${`#${keeperPath(name, 'portrait-candle')}`}>초상화와 Candle 원장 ↗</a>`}
     </div>
+    ${debate && html`<${Contributions} name=${name} debate=${debate} />`}
     ${works.length > 0 && html`<details>
       <summary>함께 기록한 다른 조항 · ${works.length}</summary>
       <ol className="cb-index">
@@ -92,6 +108,6 @@ export function Assembly({ book, page, debate }: { book: Book; page: Edition; de
         <small>${[...member.roles].join(' · ')}</small>
       </button>`)}
     </div>
-    ${active && html`<${Member} key=${active.name} person=${active} book=${book} page=${page} />`}
+    ${active && html`<${Member} key=${active.name} person=${active} book=${book} page=${page} debate=${debate} />`}
   </section>`
 }

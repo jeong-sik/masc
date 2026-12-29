@@ -250,6 +250,8 @@
 }
 .cb-member { text-align: start; padding: 1rem; border: 1px solid var(--cb-gilt); background: var(--bg-1); }
 .cb-member .cb-line { justify-content: center; gap: .6rem 1rem; }
+.cb-contributions details:not([open]) summary { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.cb-contributions details[open] summary { white-space: pre-wrap; font-weight: 400; color: var(--fg-1); }
 
 /* A different binding for each picture. The existing look supplies the
    landscape and the picture on the closed cover, including local palettes. */

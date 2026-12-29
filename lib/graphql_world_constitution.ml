@@ -113,14 +113,14 @@ let make_field ~authorize =
     Schema.obj "WorldConstitutionCitation"
       ~fields:
         [ field "reference" (required Schema.string) (fun (e : Norm.evidence) -> e.uri)
-        ; field "boardNodeId" Schema.guid (fun e -> board_node e.uri)
+        ; field "boardNodeId" Schema.guid (fun (e : Norm.evidence) -> board_node e.uri)
         ]
   in
   let article =
+    let field name typ (get : Norm.t -> _) = field name typ get in
     Schema.obj "WorldConstitutionArticle"
       ~fields:
-        [ field "articleId" (required Schema.string) (fun (a : Norm.t) ->
-            Norm.Article_id.to_string a.id)
+        [ field "articleId" (required Schema.string) (fun a -> Norm.Article_id.to_string a.id)
         ; field "text" (required Schema.string) (fun a -> a.text)
         ; field "author" (required Schema.string) (fun a -> a.author)
         ; field "writtenAt" (required Schema.float) (fun a -> a.at)

@@ -1,0 +1,132 @@
+{
+  "base": "d1da0eb9f1339973d9e3d148bd5d22b2a84f4fbf",
+  "head": "be37c21f569c0efe843da806fa4499443b215f6d",
+  "files": {
+    "piano-roll.mjs": {
+      "base": "8232cbce4c4614719242ed99d7bbb530bddeb1e6",
+      "change": "4078aed49d3f26d6dcafa2db656ce02a352f93cc",
+      "table": [
+        [
+          901,
+          2,
+          "      if (next.rows !== state?.rows) {",
+          "        const enlarged = next.rows === 13"
+        ],
+        [
+          896,
+          2,
+          "      if (drag && (newWindow || next.step !== state.step || next.high !== state.high || next.rows !== state.rows ||"
+        ],
+        [
+          888,
+          3,
+          "    viewport(first, high, beats, rows = state?.rows) {",
+          "      if (state) this.draw({ ...state, first, high, beats, rows })"
+        ],
+        [
+          821,
+          6,
+          "      actions.pan(e.deltaMode === 2 ? delta * state.beats : e.deltaMode === 1 ? delta : delta / grid.beat)"
+        ],
+        [
+          812,
+          1,
+          "  let zoomPixels = 0"
+        ],
+        [
+          778,
+          5,
+          "    if (resized(grid.rect)) return interrupt()",
+          "    const p = point(e, grid), start = endDrag(false),",
+          "      moved = start.moved || movedPointer(start.x, start.y, p.x, p.y)"
+        ],
+        [
+          763,
+          6,
+          "  function resized(rect) {",
+          "    return drag.rect.width !== rect.width || drag.rect.height !== rect.height"
+        ],
+        [
+          698,
+          4,
+          "    if (drag && resized(grid.rect)) return interrupt()"
+        ],
+        [
+          554,
+          1,
+          "        n.pitch <= high - state.rows"
+        ],
+        [
+          534,
+          1,
+          "    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - state.rows"
+        ],
+        [
+          473,
+          2,
+          "    for (let r = 0; r < state.rows; r++) {"
+        ],
+        [
+          441,
+          1,
+          "      row: (bottom - RULER) / state.rows,"
+        ],
+        [
+          408,
+          3
+        ]
+      ]
+    },
+    "roll-readout.css": {
+      "base": "6060c8227ff5226cb8039b3b96dfbbdb37c4c444",
+      "change": "6de22293f7dcf7b21fdfea2eb71296a0f773fc52",
+      "table": [
+        [
+          9,
+          1,
+          ".ms-editor .ms-roll.is-enlarged {flex-basis:21rem}"
+        ]
+      ]
+    },
+    "roll-readout.mjs": {
+      "base": "eeda3b754ccc7ebe5a6285e9d0b0bb3e61aabe8d",
+      "change": "0758260d3a6af1036b9c89499d81e13cac7fbf30",
+      "table": [
+        [
+          49,
+          1
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "4743c1d043cd0e8e14190f7803fc97a9030e2e8c",
+      "change": "88e9f09a87add07ef853146bb990f264a04e8f0d",
+      "table": [
+        [
+          1293,
+          1,
+          "      rows: rows(),"
+        ],
+        [
+          678,
+          1
+        ],
+        [
+          676,
+          1,
+          "      roll.viewport(first, high, span(), rows())"
+        ],
+        [
+          667,
+          1,
+          "  const rows = () => octaves * 12 + 1"
+        ],
+        [
+          7,
+          1,
+          "import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName } from './piano-roll.mjs'"
+        ]
+      ]
+    }
+  }
+}

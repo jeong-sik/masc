@@ -221,6 +221,75 @@ describe('Keeper workspace connector timeline', () => {
       counted_from: Number(url.searchParams.get('from')), turns: [], attention: [] })
   }
 
+  it('asks for the requested period of failed connector calls and opens the exact turn beyond that period', async () => {
+    const reads: string[] = []
+    let start = 0
+    let end = 0
+    network({ extra: url => {
+      const { pathname, searchParams: params } = url
+      if (pathname.endsWith('/activity-summary')) {
+        if (!pathname.endsWith('/studio/activity-summary')) return summaryAnswer(url)
+        start = Number(params.get('from'))
+        end = Number(params.get('until'))
+        return Response.json({ keeper: 'studio', from: start, until: end, calls: 2, calls_outside_turns: 0,
+          truncated: true, ledger_from: 0, counted_from: start + 60, turns: [],
+          attention: [{ kind: 'failed_calls', failure_class: null, calls: 1 }] })
+      }
+      if (!pathname.endsWith('/tool-calls') || !(params.has('selection') || params.has('turn_ref'))) return
+      reads.push(pathname + url.search)
+      const call = { record_kind: 'tool_call', keeper: 'studio', tool: 'github_get_pr_info', ts: start,
+        trace_id: 'trace#studio', keeper_turn_id: 4, outcome: 'failed', duration_ms: 5004 }
+      const turn = params.has('turn_ref')
+      return Response.json({ keeper: 'studio', health: 'ok',
+        window: turn ? { scope: 'turn', from: start - 2, until: end, truncated: false, clock_reversed: false }
+          : { scope: 'connector_failures', from: start, until: end, truncated: false, ledger_from: 0 },
+        entries: turn ? [{ ...call, ts: start - 1, outcome: 'succeeded' }, call] : [call] })
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.click(view.getByRole('button', { name: '요약' }))
+    fireEvent.click(await view.findByRole('button', { name: 'studio 이 기간의 커넥터 실패' }))
+    const show = await view.findByRole('button', { name: '같은 턴의 호출 보기' })
+    const query = `/api/v1/keepers/studio/tool-calls?limit=50&from=${start}&until=${end}&selection=connector_failures`
+    expect(reads).toEqual([query])
+    fireEvent.click(show)
+    await waitFor(() => expect(view.container.querySelector('.ct-turn-head')).not.toBeNull())
+    expect(reads).toEqual([query, '/api/v1/keepers/studio/tool-calls?limit=50&turn_ref=trace%23studio%234'])
+    fireEvent.click(view.getByRole('button', { name: '기간의 실패 목록으로' }))
+    await view.findByRole('button', { name: '같은 턴의 호출 보기' })
+    expect(reads.at(-1)).toBe(query)
+    fireEvent.click(view.getByRole('button', { name: /커넥터 실패 .*필터 해제/ }))
+    await view.findByText('#1 · studio revision')
+  })
+
+  it.each(['empty', 'mismatched', 'old-server', 'wrong-row', 'partial', 'unavailable'])(
+    'separates an empty failure period from an unconfirmed read (%s)', async mode => {
+      network({ extra: url => {
+        const { pathname, searchParams: p } = url
+        const from = Number(p.get('from'))
+        const until = Number(p.get('until'))
+        if (pathname.endsWith('/studio/activity-summary')) return Response.json({
+          keeper: 'studio', from, until, calls: 1, calls_outside_turns: 1, truncated: true,
+          ledger_from: 0, counted_from: from + 60, turns: [], attention: [],
+        })
+        if (!p.has('selection')) return summaryAnswer(url)
+        if (mode === 'unavailable') return Response.json({}, { status: 403 })
+        return Response.json({ keeper: 'studio', health: 'ok',
+          window: { from: mode === 'mismatched' ? from + 1 : from, until, truncated: false,
+            scope: mode === 'old-server' ? undefined : 'connector_failures', ledger_from: mode === 'partial' ? from + 1 : 0 },
+          entries: mode === 'wrong-row' ? [{ record_kind: 'tool_call', keeper: 'studio',
+            tool: 'github_get_pr_info', ts: from, outcome: 'succeeded', duration_ms: 1 }] : [] })
+      } })
+      resetRouterForTests(records)
+      const view = render(html`<${route} />`)
+      await view.findByText('#1 · studio revision')
+      fireEvent.click(view.getByRole('button', { name: '요약' }))
+      fireEvent.click(await view.findByRole('button', { name: 'studio 이 기간의 커넥터 실패' }))
+      await view.findByText(mode === 'empty' ? /이 기간에 보관된 기록에서/ : /조회가 불완전합니다/)
+      expect(view.queryByText(/이 기간에 보관된 기록에서/) !== null).toBe(mode === 'empty')
+    })
+
   it('narrows the timeline to the Keeper and period a summary names', async () => {
     const { periods } = network({ extra: summaryAnswer })
     resetRouterForTests(records)

@@ -164,6 +164,18 @@ val read_calls_for_tool :
   (call_page option, string) result
 (** Like {!read_calls}, filtering by tool before limiting the exact turn. *)
 
+val read_failures :
+  config:Workspace.config ->
+  keeper_name:string ->
+  from:float ->
+  until:float ->
+  limit:int ->
+  (Keeper_tool_call_index.window, string) result
+(** Newest failed calls of tools in this Keeper's attached catalogs in
+    [[from, until)], oldest first. Only matching calls consume the limit.
+    As for {!read_calls}, authorize the Keeper first, read off the serving
+    fiber and project the returned ledger rows for the caller. *)
+
 val turns_looked_at : int
 (** The most finished turns whose calls a page looks up. Each Keeper's log
     contributes at most that many candidates after the cursor and one for

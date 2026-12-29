@@ -111,7 +111,7 @@ export function fetchKeeperToolCallsApi(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?${query}`,
     {
       signal,
-      ...(period?.kind === 'turn' && { cache: 'no-store' as const }),
+      ...(period?.kind && { cache: 'no-store' as const }),
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
         if (!isRecord(raw) || !Array.isArray(raw.entries)) throw new Error('도구 호출 응답에 entries가 없습니다.')
@@ -154,6 +154,14 @@ export function fetchKeeperToolCallsApi(
           })
         }
         const window = readCallWindow(rec.window, period)
+        if (period?.kind === 'failures' && entries.some(entry => entry.record_kind !== 'tool_call'
+          || entry.outcome !== 'failed' || entry.ts < period.from || entry.ts >= period.until)) {
+          throw new Error('기간 내 실패한 호출과 일치하지 않습니다.')
+        }
+        if (period?.kind === 'failure-turn' && entries.some(entry => entry.record_kind !== 'tool_call'
+          || entry.trace_id !== period.trace || entry.keeper_turn_id !== period.turn)) {
+          throw new Error('실패한 호출과 같은 턴의 기록이 아닙니다.')
+        }
         return {
           keeper: asNonEmptyString(rec.keeper) ?? keeper,
           count: asFiniteNumber(rec.count) ?? entries.length,

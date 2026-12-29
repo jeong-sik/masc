@@ -346,7 +346,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   }
   const sources = useMemo(() => {
     const period = read.period
-    return period?.kind === 'turn' ? read.sources.filter(source => source.name === period.keeper) : read.sources
+    return period?.kind ? read.sources.filter(source => source.name === period.keeper) : read.sources
   }, [read.sources, read.period])
   const current = history?.request === read ? history : null
   const pages = current?.pages
@@ -391,6 +391,8 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
   ], [all, receipts, patchRead, decisionRows, changes?.rows])
   const issues = all.filter(page => page.failed || page.warning)
+  const failureLookup = read.period?.kind === 'failures' || read.period?.kind === 'failure-turn'
+  const partialCalls = issues.length > 0 || sources.length === 0 || all.some(page => page.full)
   const clockReversed = all.some(page => page.clockReversed)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
@@ -446,7 +448,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
         && html`<span key=${read.label}>${read.page.coverage}</span>`)}
       ${sources.length > 0 && html`
         <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
-        <span>${read.period ? '기간 안에서 ' : ''}Keeper당 최근 ${read.limit}건 기준</span>
+        <span>${read.period?.kind === 'failures' ? '기간 내 커넥터 실패 ' : read.period?.kind ? '이 턴에서 ' : read.period ? '기간 안에서 ' : ''}Keeper당 최근 ${read.limit}건 기준</span>
       `}
       ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
       ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
@@ -471,6 +473,8 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     ${clockReversed && html`<span className="ct-partial" role="status">
       턴이 시작보다 이른 시각에 끝나 일부 호출이 빠졌을 수 있습니다.
     </span>`}
+    ${failureLookup && !busy && all.some(page => page.full) && read.limit < HISTORY_MAX && html`
+      <span role="status" className="ct-partial">일부 조회 · 최근 ${read.limit}건만 불러왔습니다.</span>`}
     ${!busy && all.some(page => page.full) && read.limit < HISTORY_MAX && html`
       <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, HISTORY_MAX))}>이전 호출 50건 더 확인</button>
     `}
@@ -485,7 +489,8 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} changes=${changes} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
-    incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || clockReversed || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
+    incomplete=${!!props.partial || clockReversed || props.unavailable || (failureLookup ? partialCalls
+      : decisions.incomplete || issues.length > 0 || !!external.failed || !!patchIssue)} notice=${notice}
     onResetTarget=${() => navigate(connectorTimelinePath(RECORDS, personal), { replace: true })}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`

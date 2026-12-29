@@ -229,7 +229,7 @@ let personal_calls state _actor request reqd =
           (match int_of_string_opt raw with
            | Some n when n > 0 && n <= Calls.max_limit -> parse keeper (Some n) rest
            | None | Some _ -> bad ())
-      | (("from" | "until" | "turn_ref"), _) :: rest -> parse keeper limit rest
+      | (("from" | "until" | "turn_ref" | "selection"), _) :: rest -> parse keeper limit rest
       | _ :: _ -> bad ()
       | [] ->
           match keeper, Server_keeper_call_window.parse request with

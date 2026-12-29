@@ -613,6 +613,39 @@ let test_calls_are_selected_before_the_limit () =
     (Option.is_none (lookup 5 1))
 ;;
 
+let test_failure_window () =
+  with_workspace
+  @@ fun ws ->
+  List.iter (attach ws) [ "alpha"; "beta" ];
+  let failed = ticket ~outcome:Tool_result.Error "T-1" in
+  let from = ws.now and until = ws.now +. 2. in
+  let record keeper number at calls =
+    recorded_at_opening ws keeper ~at number ~closed_at:at calls
+  in
+  record "alpha" 1 from [ failed; ticket "T-1" ];
+  record "beta" 1 from [ failed ];
+  record "alpha" 2 from [ failed ];
+  record "alpha" 3 (from +. 1.)
+    ([ { failed with tool = own_call.tool }; { failed with tool = "tracker_unregistered" }
+     ; ticket ~disposition:(Tool_result.Deferred ()) "T-2" ]
+     @ List.init 440 (fun _ -> ticket "T-3"));
+  record "alpha" 4 until [ failed ];
+  let check from limit expected truncated =
+    let page =
+      Turns.read_failures ~config:ws.config ~keeper_name:"alpha" ~from ~until ~limit
+      |> ok "failures in the period"
+    in
+    Alcotest.(check (list int)) "exact catalog, owner, outcome, time and insertion order"
+      expected
+      (List.map (fun json -> Yojson.Safe.Util.(json |> member "keeper_turn_id" |> to_int)) page.entries);
+    Alcotest.(check bool) "only omitted failures count" truncated page.truncated
+  in
+  check from 1 [ 2 ] true;
+  check from 2 [ 1; 2 ] false;
+  check (from +. 1.) 1 [] false;
+  check until 1 [] false
+;;
+
 let test_a_secret_is_neither_shown_nor_a_name () =
   with_workspace
   @@ fun ws ->
@@ -1988,6 +2021,7 @@ let () =
         ; case "it comes when it ends" test_a_turn_comes_when_it_ends
         ; case "the clock stops or goes back" test_records_when_the_clock_does_not_advance
         ; case "the turn is selected before the limit" test_calls_are_selected_before_the_limit
+        ; case "connector failures precede the period limit" test_failure_window
         ; case "a secret is neither shown nor a name" test_a_secret_is_neither_shown_nor_a_name
         ; case "the next read sees what changed" test_the_next_read_sees_what_changed
         ; case "a journal that does not read names no path"

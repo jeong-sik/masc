@@ -247,7 +247,17 @@ let test_a_period_reads_its_calls () =
       Alcotest.(check int) query 400 status;
       Alcotest.(check string) query "invalid_activity_window" (body |> member "code" |> to_string))
       [ "from=5"; "until=10"; "from=10&until=5"; "from=-1&until=5"; "from=a&until=5"
-      ; "turn_ref=oops"; "turn_ref=t%231&turn_ref=t%232"; "turn_ref=t%231&from=5&until=10" ];
+      ; "turn_ref=oops"; "turn_ref=t%231&turn_ref=t%232"; "turn_ref=t%231&from=5&until=10"
+      ; "selection=connector_failures"; "turn_ref=t%231&selection=connector_failures"
+      ; "from=5&until=10&selection=other"
+      ; "from=5&until=10&selection=connector_failures&selection=connector_failures" ];
+    let status, failures = read "from=5&until=10&selection=connector_failures" in
+    Alcotest.(check int) "bounded failure read" 200 status;
+    Alcotest.(check string) "echo selection even on empty" "connector_failures"
+      (failures |> member "window" |> member "scope" |> to_string);
+    Alcotest.(check int) "no failed connector calls" 0 (failures |> member "count" |> to_int);
+    Alcotest.(check int) "do not mix selection and execution" 400
+      (fst (read "from=5&until=10&selection=connector_failures&execution_id=inside"));
     Alcotest.(check int) "do not mix turn and execution" 400
       (fst (read "turn_ref=t%231&execution_id=inside"));
     Alcotest.(check int) "missing turn does not fall through to recent calls" 404
@@ -345,6 +355,17 @@ let test_raw_io_routes_require_admin () =
             ("/api/v1/external-activity/mine/calls?keeper=" ^ keeper ^ "&turn_ref=trace-a%231&limit=1")
         in
         calls_at_closing config store "worker-editor";
+        let failures keeper =
+          get ~router:personal ~headers:(Masc_test_rbac_fixture.worker_headers fx) state
+            ("/api/v1/external-activity/mine/calls?keeper=" ^ keeper
+             ^ "&from=1&until=2&selection=connector_failures")
+        in
+        Alcotest.(check int) "failures respect ownership" 403 (fst (failures "editor"));
+        let status, own = failures "worker-editor" in
+        Alcotest.(check int) "owner reads failures" 200 status;
+        let window = member "window" own in
+        Alcotest.(check string) "selection confirmed" "connector_failures" (member "scope" window |> to_string);
+        Alcotest.(check bool) "global retention is private" false (List.mem "ledger_from" (keys window));
         Alcotest.(check int) "scope is checked before looking for a turn" 403 (fst (mine "editor"));
         let status, summary = mine "worker-editor" in
         Alcotest.(check int) "owner gets a turn summary" 200 status;

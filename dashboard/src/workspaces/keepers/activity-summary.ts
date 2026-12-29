@@ -92,6 +92,7 @@ interface Props {
   readonly waiting: number
   readonly onWaiting?: () => void
   readonly onKeeper: (name: string, period: SummaryRange) => void
+  readonly onFailures?: (name: string, period: SummaryRange) => void
   readonly label?: (name: string) => string
   readonly read?: ReadSummary
   readonly now?: () => number
@@ -100,7 +101,7 @@ interface Props {
 const named = (name: string) => name
 
 export function ActivitySummaryPanel({
-  keepers, waiting, onWaiting, onKeeper, label = named, read = fetchActivitySummaryApi, now = Date.now,
+  keepers, waiting, onWaiting, onKeeper, onFailures, label = named, read = fetchActivitySummaryApi, now = Date.now,
 }: Props) {
   const [preset, setPreset] = useState<Preset>('1h')
   const [range, setRange] = useState<SummaryRange>(() => presetRange('1h', now()))
@@ -176,6 +177,11 @@ export function ActivitySummaryPanel({
   const attention = summaries
     .flatMap(s => s.attention.map(item => ({ keeper: s.keeper, period: counted(s), item })))
     .sort((a, b) => b.item.calls - a.item.calls)
+  // The summary counts every tool and can stop short of the requested
+  // period. This is one separate connector query per Keeper, across classes.
+  const failures = (name: string) => onFailures && html`
+    <button type="button" className="as-name as-failures" aria-label=${label(name) + ' 이 기간의 커넥터 실패'}
+      onClick=${() => onFailures(name, range)}>이 기간의 커넥터 실패</button>`
   const cut = summaries.filter(s => s.truncated)
     .map(s => `${label(s.keeper)}: ${at(s.countedFrom)} 이후 호출만 셌습니다.`)
   // The ledger is one store for every Keeper: where it starts is said once.
@@ -225,6 +231,7 @@ export function ActivitySummaryPanel({
                 <span className="as-bar" aria-hidden="true"><span style=${{ width: `${(s.calls / most) * 100}%` }} /></span>
                 <span className="as-counts">${countsLine(s)}</span>
                 <small>${topTools(s).map(([tool, calls]) => `${tool} ${calls}`).join(' · ')}</small>
+                ${s.truncated && !s.attention.some(item => item.kind === 'failed_calls') && failures(s.keeper)}
               </li>`)}
           </ul>
           ${quiet > 0 && html`<p className="as-empty">호출 없는 Keeper ${quiet}명</p>`}
@@ -243,6 +250,8 @@ export function ActivitySummaryPanel({
               <li key=${`${keeper}-${i}`} className="as-attention" data-kind=${item.kind}>
                 <button type="button" className="as-name" onClick=${() => onKeeper(keeper, period)}>${label(keeper)}</button>
                 <span>${attentionText(item)}</span>
+                ${item.kind === 'failed_calls' && attention.findIndex(a => a.keeper === keeper && a.item.kind === 'failed_calls') === i
+                  && failures(keeper)}
               </li>`)}
           </ul>
         </div>

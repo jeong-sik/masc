@@ -146,10 +146,10 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
         "projection=patchbay requires a single turn_ref"
   | [] ->
   match batch_parameters, execution_parameters with
-  | (_ :: _, _ | [], _ :: _) when List.mem_assoc "turn_ref" query ->
+  | (_ :: _, _ | [], _ :: _) when List.mem_assoc "turn_ref" query || List.mem_assoc "selection" query ->
     error `Bad_request
       Server_refusal.Code.(Keeper_read Invalid_execution_query)
-      "turn_ref cannot be combined with an execution lookup"
+      "turn_ref or selection cannot be combined with an execution lookup"
   | [], _ -> single ()
   | _ :: _, _ :: _ ->
     error `Bad_request

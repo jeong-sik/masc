@@ -95,6 +95,13 @@
 .as-name:focus-visible {
   text-decoration: underline;
 }
+.as-failures {
+  grid-column: 1 / -1;
+  font-size: var(--fs-12);
+  min-height: 28px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .as-attention[data-kind="ended_not_completed"] span,
 .as-attention[data-kind="failed_calls"] span {
   color: var(--err-fg);

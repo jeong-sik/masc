@@ -23,16 +23,14 @@ type context = {
 let parse_iso_timestamp value = Time_codec.parse_rfc3339_opt value
 
 module Usage = Agent_timeline_usage
+module Task = Agent_timeline_task
 
 (* What a timeline row records. Every kind is produced in this module and the
    summary counts by kind, so the set is closed here; a turn carries the
    numbers the summary adds up. *)
 type event_kind =
   | Session_bound
-  | Task_claimed
-  | Task_started
-  | Task_completed
-  | Task_cancelled
+  | Task of Task.kind
   | Broadcast
   | Tool_call
   | Turn_completed of Usage.turn
@@ -40,10 +38,7 @@ type event_kind =
 
 let event_kind_to_string = function
   | Session_bound -> "session_bound"
-  | Task_claimed -> "task_claimed"
-  | Task_started -> "task_started"
-  | Task_completed -> "task_completed"
-  | Task_cancelled -> "task_cancelled"
+  | Task kind -> Task.kind_to_string kind
   | Broadcast -> "broadcast"
   | Tool_call -> "tool_call"
   | Turn_completed _ -> "turn_completed"
@@ -70,7 +65,7 @@ let dashboard_retention_json =
       ("roster_sources", `List [`String "agent_record"; `String "workspace_state"; `String "keeper_registry"]);
       ( "durable_store",
         `String
-          ".masc/agents/*.json + .masc/tasks/*.json + \
+          ".masc/agents/*.json + .masc/events/YYYY-MM/DD.jsonl + .masc/tasks/backlog.json + \
            .masc/messages/*.json + \
            .masc/activity-events/YYYY-MM/YYYY-MM-DD.jsonl + \
            .masc/keeper_chat/*.jsonl" );
@@ -78,7 +73,8 @@ let dashboard_retention_json =
         `List
           [
             `String ".masc/agents/*.json";
-            `String ".masc/tasks/*.json";
+            `String ".masc/events/YYYY-MM/DD.jsonl";
+            `String ".masc/tasks/backlog.json";
             `String ".masc/messages/*.json";
             `String ".masc/activity-events/YYYY-MM/YYYY-MM-DD.jsonl";
             `String ".masc/keeper_chat/*.jsonl";
@@ -162,88 +158,20 @@ let agent_events (config : Workspace.config) ~agent_name =
   events, observation
 ;;
 
-(* Collect task-related events for an agent *)
-let task_events (config : Workspace.config) ~agent_name :
-    timeline_event list =
-  let tasks = Workspace.get_tasks_safe config in
-  tasks
-  |> List.filter_map (fun (task : Masc_domain.task) ->
-         match task.task_status with
-         | Masc_domain.Claimed { assignee; claimed_at }
-           when identity_matches ~agent_name assignee -> (
-             match parse_iso_timestamp claimed_at with
-             | Some ts ->
-                 Some
-                   {
-                     ts;
-                     ts_iso = claimed_at;
-                     kind = Task_claimed;
-                     detail =
-                       `Assoc
-                         [
-                           ("task_id", `String task.id);
-                           ("title", `String task.title);
-                           ("priority", `Int task.priority);
-                         ];
-                   }
-             | None -> None)
-         | Masc_domain.InProgress { assignee; started_at }
-           when identity_matches ~agent_name assignee -> (
-             match parse_iso_timestamp started_at with
-             | Some ts ->
-                 Some
-                   {
-                     ts;
-                     ts_iso = started_at;
-                     kind = Task_started;
-                     detail =
-                       `Assoc
-                         [
-                           ("task_id", `String task.id);
-                           ("title", `String task.title);
-                           ("priority", `Int task.priority);
-                         ];
-                   }
-             | None -> None)
-         | Masc_domain.Done { assignee; completed_at; notes }
-           when identity_matches ~agent_name assignee -> (
-             match parse_iso_timestamp completed_at with
-             | Some ts ->
-                 Some
-                   {
-                     ts;
-                     ts_iso = completed_at;
-                     kind = Task_completed;
-                     detail =
-                       `Assoc
-                         [
-                           ("task_id", `String task.id);
-                           ("title", `String task.title);
-                           ("priority", `Int task.priority);
-                           ( "notes", Json_encode.string_opt notes );
-                         ];
-                   }
-             | None -> None)
-         | Masc_domain.Cancelled { cancelled_by; cancelled_at; reason }
-           when identity_matches ~agent_name cancelled_by -> (
-             match parse_iso_timestamp cancelled_at with
-             | Some ts ->
-                 Some
-                   {
-                     ts;
-                     ts_iso = cancelled_at;
-                     kind = Task_cancelled;
-                     detail =
-                       `Assoc
-                         [
-                           ("task_id", `String task.id);
-                           ("title", `String task.title);
-                           ( "reason", Json_encode.string_opt reason );
-                         ];
-                   }
-             | None -> None)
-         | Types_core.Todo | Types_core.AwaitingVerification _
-         | (Claimed _|InProgress _|Done _|Cancelled _) -> None)
+let task_events config ~agent_name ~since ~until ~limit ~include_tasks =
+  if not include_tasks then [], `Assoc [ "status", `String "disabled" ], false, false
+  else
+    let read =
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Task.read config ~matches:(identity_matches ~agent_name) ~since ~until ~limit)
+    in
+    let events =
+      List.map (fun (row : Task.event) ->
+        { ts = row.at; ts_iso = row.stamp; kind = Task row.kind; detail = row.detail })
+        read.events
+    in
+    events, read.observation, read.more, read.incomplete
+;;
 
 (* Collect broadcast messages from agent *)
 let message_events (config : Workspace.config) ~agent_name ~limit :
@@ -530,8 +458,8 @@ let empty_summary =
 
 let add_to_summary summary event =
   match event.kind with
-  | Task_completed -> { summary with tasks_completed = summary.tasks_completed + 1 }
-  | Task_claimed -> { summary with tasks_claimed = summary.tasks_claimed + 1 }
+  | Task Completed -> { summary with tasks_completed = summary.tasks_completed + 1 }
+  | Task Claimed -> { summary with tasks_claimed = summary.tasks_claimed + 1 }
   | Broadcast -> { summary with messages_sent = summary.messages_sent + 1 }
   | Tool_call -> { summary with tool_calls = summary.tool_calls + 1 }
   | Chat -> { summary with chat_messages = summary.chat_messages + 1 }
@@ -541,7 +469,7 @@ let add_to_summary summary event =
       turns_completed = summary.turns_completed + 1;
       usage = Usage.add summary.usage usage;
     }
-  | Session_bound | Task_started | Task_cancelled -> summary
+  | Session_bound | Task (Started | Submitted | Rejected | Released | Cancelled) -> summary
 ;;
 
 (* Build the full timeline. [load_chat] is the keeper-aware chat reader
@@ -565,11 +493,10 @@ let build_timeline ?load_chat
   in
   let lines, chat_observation = observed_chat chat in
   let agent_evts, session_observation = agent_events config ~agent_name in
+  let task_evts, task_observation, more_tasks, tasks_incomplete =
+    task_events config ~agent_name ~since:cutoff ~until:now ~limit ~include_tasks
+  in
   let all_events =
-    let task_evts =
-      if include_tasks then task_events config ~agent_name
-      else []
-    in
     let msg_evts = message_events config ~agent_name ~limit:lookahead in
     let chat_evts = chat_events lines in
     agent_evts @ task_evts @ msg_evts @ activity_evts @ chat_evts
@@ -599,7 +526,8 @@ let build_timeline ?load_chat
     else filtered
   in
   let limit_exceeded =
-    if List.length filtered > limit then `Bool true
+    if more_tasks || List.length filtered > limit then `Bool true
+    else if tasks_incomplete then `Null
     else
       match chat with
       | Read { stop = (More_history | Read_failed _); _ } -> `Null
@@ -629,6 +557,7 @@ let build_timeline ?load_chat
       ("unreadable_activity_rows", `Int unreadable_activity_rows);
       ("session_observation", session_observation);
       ("chat_observation", chat_observation);
+      ("task_observation", task_observation);
       ("limit_exceeded", limit_exceeded);
       ( "summary",
         `Assoc

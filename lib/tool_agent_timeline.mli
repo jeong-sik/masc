@@ -79,10 +79,14 @@ val build_timeline :
     includes measured subtotals and missing or invalid reading counts.
     [session_observation] reports the matching roster sources and public
     read failures. Only an agent record provides a session timestamp.
+    [task_observation] describes the retained Task records read and the
+    source of the separate backlog snapshot. Snapshot-only rows contribute
+    neither events nor active time. A release or cancellation by an operator
+    can affect this agent as an assignee. Verdicts identify the producer.
     [chat_observation] describes the transcript pages read, independently
     of [limit_exceeded], which reports extra observed events after merging.
-    That field is null when the chat read stopped early without showing any
-    excess. A false value covers the observed sources only.
+    That field is null when the chat read stopped early or the Task ledger
+    was incomplete without showing an excess. A false value covers the observed sources only.
     The chat cursor follows append order. Timestamps order the returned
     rows, not unread history.
 

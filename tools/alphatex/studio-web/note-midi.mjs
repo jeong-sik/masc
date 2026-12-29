@@ -37,6 +37,23 @@ export function scaleMidi({ ppq, tempos }, { channel, pitches, tick, velocity },
   return encodeMidiFile({ division: ppq, tracks: [events] })
 }
 
+// An exercise in 4/4 with evenly spaced notes, louder on the beat. The last one
+// rings until the bar is full, so that the exercise repeats in time.
+const exercisePpq = 480, beatsInBar = 4, onBeat = 100, offBeat = 78
+export function exerciseMidi({ bpm, pitches, notesPerBeat, channel }, sound) {
+  const { says, controls } = instrument(channel, sound)
+  const stepTicks = exercisePpq / notesPerBeat, barTicks = exercisePpq * beatsInBar
+  const endTick = Math.ceil(pitches.length * stepTicks / barTicks) * barTicks
+  const events = [tempo(0, bpm), { tick: 0, kind: 'meta', type: 0x58, data: [beatsInBar, 2, 24, 8] }, ...controls]
+  for (const [i, pitch] of pitches.entries()) {
+    const at = i * stepTicks
+    events.push(says(at, 0x90, pitch, i % notesPerBeat ? offBeat : onBeat),
+      says(i + 1 < pitches.length ? at + stepTicks : endTick, 0x80, pitch, 0))
+  }
+  events.push({ tick: endTick, kind: 'meta', type: 0x2f, data: [] })
+  return { midi: encodeMidiFile({ division: exercisePpq, tracks: [events] }), stepTicks, endTick }
+}
+
 export function chordMidi({ ppq, tempos }, { channel, notes, tick, duration }, sound) {
   const { says, controls } = instrument(channel, sound)
   const first = tempos.findLast((t) => t.tick <= tick)?.bpm ?? 120

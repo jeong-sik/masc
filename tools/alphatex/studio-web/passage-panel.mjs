@@ -1,3 +1,4 @@
+import { scaleLabel } from './scale-names.mjs'
 import { passageMap } from './passage-map.mjs'
 
 const chordBasis = { given: '지정', written: 'GP 코드', held: '동시에 울리는 음', collection: '구간의 음 모음' }
@@ -8,7 +9,7 @@ export function chordText({ chord, source }) {
 
 export function scaleText({ selected, scale, scaleSource }) {
   const origin = selected ? ' 지정' : scaleSource === 'written' ? ' (GP 조표)' : ' 후보'
-  return scale ? scale.tonic + ' ' + scale.scale + origin : '음계 미정'
+  return scale ? scale.tonic + ' ' + scaleLabel(scale.scale) + origin : '음계 미정'
 }
 
 function resolutions({ tensions }) {

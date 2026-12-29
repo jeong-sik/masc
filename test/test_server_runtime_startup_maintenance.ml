@@ -601,6 +601,12 @@ let test_sweep_atomic_orphans_removes_dead_stage_and_preserves_flocked () =
   let masc_root = Common.masc_dir_from_base_path ~base_path in
   Fs_compat.mkdir_p masc_root;
   Fs_compat.mkdir_p config_keepers;
+  let reviews = Filename.concat masc_root Masc.World_memory_review.dirname in
+  Fs_compat.mkdir_p reviews;
+  let review_stage = Filename.concat reviews ".private_jsonl_dead_0123.stage" in
+  let published = Filename.concat reviews (String.make 64 'a' ^ ".json") in
+  Fs_compat.save_file review_stage "interrupted decision\n";
+  Fs_compat.save_file published "published decision\n";
   let dead_stage = Filename.concat masc_root ".private_jsonl_dead_0001.stage" in
   let live_stage = Filename.concat masc_root ".private_jsonl_live_0002.stage" in
   let nonempty_atomic = Filename.concat masc_root ".atomic_99999_0.tmp" in
@@ -626,7 +632,10 @@ let test_sweep_atomic_orphans_removes_dead_stage_and_preserves_flocked () =
          (Fs_compat.try_lock_stage_fd_for_testing live_fd);
        let report = SM.sweep_atomic_orphans ~base_path in
        Alcotest.(check int) "zero failures" 0 (List.length report.failures);
-       Alcotest.(check int) "dead stage unlinked" 1 report.deleted;
+       Alcotest.(check int) "root and personal review stages unlinked" 2 report.deleted;
+       Alcotest.(check bool) "dead decision stage gone" false (Sys.file_exists review_stage);
+       Alcotest.(check string) "published personal file untouched" "published decision\n"
+         (In_channel.with_open_bin published In_channel.input_all);
        Alcotest.(check int) "2 dead nonempty atomics preserved (masc_root + config_keepers)" 2 report.preserved;
        Alcotest.(check bool) "dead stage gone" false (Sys.file_exists dead_stage);
        Alcotest.(check bool) "live flocked stage untouched" true (Sys.file_exists live_stage);

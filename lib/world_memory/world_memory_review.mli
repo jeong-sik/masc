@@ -4,7 +4,9 @@
 type reader
 val reader : config:Workspace.config -> Auth_gate.authenticated -> reader option
 (** An active human member's own dashboard session. The account and workspace
-    are taken from the request, never from an input field. *)
+    are taken from the request, never from an input field. The workspace
+    identity includes [config.base_path]. Moving or copying a workspace to a
+    different path starts a separate personal list, even with the same log. *)
 
 type scope = Current | History
 type decision = Unreviewed | Later | Checked
@@ -17,7 +19,9 @@ type mark = private
   }
 (** [version] binds an account, workspace and exact record. A newer decision
     for the same version has a higher generation and a new change id, including
-    on clearing. [None] is the first-write precondition only. *)
+    on clearing. [None] is the first-write precondition only. Clears and
+    old editions retain their preconditions. Dropping them would let an
+    earlier first write succeed again. *)
 
 type failure =
   | Stale

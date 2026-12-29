@@ -82,7 +82,7 @@ let put ~base_path ~fact_id claim =
     ~lifecycle:Working |> store
 ;;
 
-let decisions ~config ~base_path =
+let decisions ~base_path ~config =
   let desk = member_caller "desktop" and phone = member_caller "phone" in
   let fact = put ~base_path ~fact_id:"wf-harbour" "The pier opens at noon" in
   let first = read ~config ~caller:desk () in
@@ -129,12 +129,22 @@ let decisions ~config ~base_path =
     (List.for_all (fun row -> decision row = "UNREVIEWED") (now after |> to_list))
 ;;
 
-let failures ~config ~base_path ~assert_forbidden =
+let failures ~assert_forbidden ~base_path ~config =
   let caller = member_caller "desk" in
   let fact = put ~base_path ~fact_id:"wf-north" "Open only after inspection" in
   let original = read ~config ~caller () |> now |> entry fact.updated_seq in
   let player = { caller with Auth_gate.role = Masc_domain.Player } in
+  assert_forbidden "a player cannot read personal marks"
+    (run ~config ~caller:player ~reads_keeper:(Fun.const true) "{ worldMemory { myReviews { decision } } }");
   assert_forbidden "a player cannot change marks" (save ~config ~caller:player original "LATER");
+  let pat_binding = Authz_types.Pat_binding.Pat
+      { Authz_types.Pat_scope.scope = Authz_local_operator.mcp_pat_scope; expires_at = None } in
+  let pat = Masc_test_deps.gate_caller ~pat_binding "member-reading" in
+  let from_token = read ~config ~caller:pat () in
+  Alcotest.(check bool) "a PAT sees the shared record without the account's decisions" true
+    (now from_token = `Null && past from_token = `Null
+     && List.length (member "worldMemory" from_token |> member "claims" |> to_list) = 1);
+  assert_forbidden "the member's PAT cannot record a decision" (save ~config ~caller:pat original "CHECKED");
   let service_id = match Authz_types.Service_id.of_string "svc-memory" with
     | Ok id -> id | Error _ -> Alcotest.fail "service fixture" in
   let service = { (operator ()) with Auth_gate.principal = Authz_types.Principal.Service service_id } in

@@ -135,14 +135,16 @@ let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
     observe (Checking request);
     let now () = Eio.Time.now clock in
     let started = now () in
-    let result = match System_one_client.evaluate ~clock ~destinations:armed
+    let complete result = finish (Complete {request; result; elapsed_s = now () -. started}) in
+    match System_one_client.evaluate ~clock ~destinations:armed
         ~state:request.state ~questions:[question_id, request.question] () with
-      | Error failure -> Failed failure
+      | Error failure when System_one_client.withdrawn_before_dispatch failure ->
+        finish (Skipped (Unavailable Policy_changed))
+      | Error failure -> complete (Failed failure)
       | Ok receipt ->
         let decoded = match receipt.response.answers with
           | [id, answer] when String.equal id question_id -> Decision.decode_choice choices answer
           | _ -> Error "context review requires exactly one meaning_preservation answer" in
         match decoded with
-        | Ok answer -> Judged {receipt; verdict = answer.choice}
-        | Error detail -> Invalid_answer {receipt; detail}
-    in finish (Complete {request; result; elapsed_s = now () -. started})
+        | Ok answer -> complete (Judged {receipt; verdict = answer.choice})
+        | Error detail -> complete (Invalid_answer {receipt; detail})

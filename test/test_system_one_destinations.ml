@@ -174,7 +174,7 @@ let test_a_request_refusal_still_asks_the_next_destination () =
         (fun (attempt : Client.attempt) ->
            match attempt.refusal with
            | Client.Http_response_failure { status; _ } -> status
-           | Client.Not_dispatched detail -> Alcotest.fail detail
+           | Client.Not_dispatched _ -> Alcotest.fail (Client.refusal_to_string attempt.refusal)
            | Client.Order_refusal _ -> Alcotest.fail "unexpected model order"
            | Client.Transport_failure detail -> Alcotest.fail detail)
         evaluated.passed_over
@@ -344,7 +344,9 @@ api_key_env = "TEST_MEMORY_KEY"
   before_refusal := (fun () ->
     Masc_test_deps.publish_system_one_policy { policy with excluded_keepers = [ "polisher" ] });
   (match evaluate ~clock previously_armed with
-   | Error { later_attempts = [ { refusal = Client.Not_dispatched _; _ } ]; _ } -> ()
+   | Error ({ later_attempts = [ { refusal = Client.Not_dispatched Policy_changed; _ } ]; _ } as failure) ->
+     Alcotest.(check bool) "withdrawing a reserve cannot erase the primary's refusal" false
+       (Client.withdrawn_before_dispatch failure)
    | _ -> Alcotest.fail "a save before failover did not withdraw the request");
   check_requests "a newly excluded Keeper never reaches the reserve"
     [ "private", Some "Bearer private-key" ] (requests reserve);

@@ -87,7 +87,7 @@ let test_failure_bodies_omit_configured_credentials () =
      | Client.Http_response_failure { body; destination_uri; _ } ->
        Alcotest.(check string) "the typed observation already omits known credentials" expected body;
        Alcotest.(check string) "the typed destination is safe" displayed destination_uri
-     | Client.Not_dispatched detail -> Alcotest.fail detail
+     | Client.Not_dispatched _ -> Alcotest.fail (Client.refusal_to_string failure)
      | Client.Order_refusal _ -> Alcotest.fail "unexpected model order"
      | Client.Transport_failure detail -> Alcotest.fail detail);
     let json = Client.refusal_to_yojson failure in

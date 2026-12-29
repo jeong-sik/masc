@@ -1291,8 +1291,7 @@ let check_exclusion_while_queued ~sw ~clock ~keeper_id ~http_route =
     System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[ "q", question ] ()
   in
   let withdrawn = function
-    | Error { System_one_client.first_attempt = { refusal = Not_dispatched _; _ }
-            ; later_attempts = [] } -> ()
+    | Error failure when System_one_client.withdrawn_before_dispatch failure -> ()
     | _ -> Alcotest.fail "the superseded route did not stop before dispatch"
   in
   Eio.Time.with_timeout_exn clock Fixture.fixture_wait_seconds @@ fun () ->
@@ -1441,7 +1440,9 @@ context_review = "review"
   in
   let outcomes = System_one_client.destination_outcomes () in
   (match System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[] () with
-   | Error { first_attempt = { refusal = Not_dispatched _; _ }; later_attempts = [] } ->
+   | Error ({ first_attempt = { refusal = Not_dispatched _; _ }; later_attempts = [] } as failure) ->
+     Alcotest.(check bool) "a malformed request is not a policy withdrawal" false
+       (System_one_client.withdrawn_before_dispatch failure);
      Alcotest.(check bool) "an invalid local request does not mark a model as refusing" true
        (System_one_client.destination_outcomes () = outcomes)
    | _ -> Alcotest.fail "an empty question set was dispatched");
@@ -1452,14 +1453,28 @@ context_review = "review"
         `Assoc [ "lane_keeper_name", `String "beta"; "board_interests", `List [ `String "docs" ] ]
     }
   in
-  response := Fixture.openai_response
-      (`Assoc [ peer.candidate_id, `String "uncertain"; item.candidate_id, `String "relevant" ]);
-  (match System_one_board_attention.judge_candidates ~clock ~destinations
-          ~candidates:[ item; peer ] () with
+  let batch fields =
+    response := Fixture.openai_response (`Assoc fields);
+    System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:[ item; peer ] ()
+  in
+  let a = item.candidate_id, `String "relevant" in
+  let b = peer.candidate_id, `String "uncertain" in
+  (match batch [ b; a ] with
   | Ok [ (_, Ok { assessment = Decided { decision = Relevant; _ }; _ })
        ; (_, Ok { assessment = Needs_review _; _ }) ] -> ()
   | Error detail -> Alcotest.fail detail
   | Ok _ -> Alcotest.fail "the batch did not match the two decisions by candidate ID");
+  List.iter (fun (reason, fields) ->
+    let before = Fixture.post_count reserve in
+    (match batch fields with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.failf "the model order accepted a batch with %s" reason);
+    Alcotest.(check int) "the reserve's answer ended this order" (before + 1)
+      (Fixture.post_count reserve))
+    [ "a missing answer", [ a ]
+    ; "a repeated ID", [ a; b; b ]
+    ; "an extra ID", [ a; b; "other", `String "relevant" ]
+    ; "an unoffered choice", [ a; peer.candidate_id, `String "other" ] ];
   let counts () = Fixture.post_count rejected, Fixture.post_count reserve in
   let before = counts () in
   check_exclusion_while_queued ~sw ~clock ~keeper_id:item.keeper_name ~http_route:destinations;

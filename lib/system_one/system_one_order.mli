@@ -14,9 +14,15 @@ type target =
 
 val targets : t -> target * target list
 
+type non_dispatch =
+  | Policy_changed
+  | Local_failure of string
+
+val non_dispatch_detail : non_dispatch -> string
+
 type slot_refusal = string Exact_lane_slot_outcome.unanswered
 type refusal =
-  | Before_dispatch of string
+  | Before_dispatch of non_dispatch
   | Slot of slot_refusal
 
 val slot_detail : slot_refusal -> string

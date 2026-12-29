@@ -49,9 +49,18 @@ let target = function
 
 let targets t = target t.first, List.map target t.rest
 
+type non_dispatch =
+  | Policy_changed
+  | Local_failure of string
+
+let non_dispatch_detail = function
+  | Policy_changed -> "the decision settings changed before dispatch"
+  | Local_failure detail -> detail
+;;
+
 type slot_refusal = string Outcome.unanswered
 type refusal =
-  | Before_dispatch of string
+  | Before_dispatch of non_dispatch
   | Slot of slot_refusal
 
 let slot_detail : slot_refusal -> string = function
@@ -67,26 +76,30 @@ let slot_detail : slot_refusal -> string = function
   | Silent (Unusable detail) -> detail
 ;;
 
-type stop = Policy_changed
-
-let stop_detail Policy_changed = "the decision settings changed before dispatch"
-
-let flow_detail cause =
-  Exact.flow_execution_error_to_string
-    ~callback_error_to_string:stop_detail
-    ~raw_response_to_string:(fun _ -> "response omitted") cause
-  |> Observability_redact.redact_text
+let local_failure cause =
+  Local_failure
+    (Exact.flow_execution_error_to_string
+       ~callback_error_to_string:non_dispatch_detail
+       ~raw_response_to_string:(fun _ -> "response omitted") cause
+     |> Observability_redact.redact_text)
 ;;
 
 (* A stop belongs to the host or a withdrawn job. It is not a refusal
    from the server the walk was about to ask. *)
-let stopped_detail : (string, stop, stop) Slots.stop -> string = function
-  | Record_failed cause | Wait_ended cause -> stop_detail cause
-  | Http_unstartable { reason; _ } -> "could not start a decision flow: " ^ reason
-  | Http_stopped { error = Exact.Flow_execution_terminal { cause; _ }; _ } ->
-    flow_detail cause
+let stopped_reason : (string, non_dispatch, non_dispatch) Slots.stop -> non_dispatch = function
+  | Record_failed cause | Wait_ended cause -> cause
+  | Http_unstartable { reason; _ } -> Local_failure ("could not start a decision flow: " ^ reason)
+  | Http_stopped { error = Exact.Flow_execution_terminal { cause; prior_rejections }; _ } ->
+    (match cause with
+     | Flow_before_measurement_dispatch_callback_failed { cause = stop; _ }
+     | Flow_before_dispatch_callback_failed { cause = stop; _ } ->
+       if List.is_empty prior_rejections then stop else local_failure cause
+     | Flow_attempt_already_started _ | Flow_attempt_start_failed _
+     | Flow_measurement_start_failed _ | Flow_measurement_terminal_callback_failed _
+     | Flow_before_advance_callback_failed _ | Flow_candidates_exhausted _
+     | Flow_exact_execution_failed _ -> local_failure cause)
   | Http_stopped { error = Exact.Flow_semantic_candidates_exhausted { rejections; _ }; _ } ->
-    rejections.first.rejection
+    Local_failure rejections.first.rejection
 ;;
 
 type answer =
@@ -155,7 +168,7 @@ let rejected slot =
   in
   let refusal =
     match Visit.of_passed slot with
-    | Error cause -> Before_dispatch (flow_detail cause)
+    | Error cause -> Before_dispatch (local_failure cause)
     | Ok (Visit.Http_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Http visit))
     | Ok (Visit.Cli_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Cli visit))
   in
@@ -178,8 +191,8 @@ let ask ~is_current ~clock ~state ~questions t =
   in
   let fail reason = Error ((target t.first, reason), []) in
   match Eio_context.get_net_opt (), request ~state ~questions with
-  | None, _ -> fail (Before_dispatch "network context is unavailable")
-  | Some _, Error detail -> fail (Before_dispatch detail)
+  | None, _ -> fail (Before_dispatch (Local_failure "network context is unavailable"))
+  | Some _, Error detail -> fail (Before_dispatch (Local_failure detail))
   | Some net, Ok (prompt, requirement, decode) ->
     let validate_http success =
       match decode (Exact.flow_success_output success).output with
@@ -218,7 +231,7 @@ let ask ~is_current ~clock ~state ~questions t =
       Error (rejected first, List.map rejected rest)
     | Walk.Exhausted { passed = []; _ } -> fail (Slot (Outcome.Silent Not_called))
     | Walk.Stopped { slot; passed = earlier; stop } ->
-      let stopped = target slot, Before_dispatch (stopped_detail stop) in
+      let stopped = target slot, Before_dispatch (stopped_reason stop) in
       match List.map passed earlier with
       | [] -> Error (stopped, [])
       | first :: rest -> Error (first, rest @ [ stopped ])

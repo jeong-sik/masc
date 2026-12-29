@@ -21,7 +21,7 @@ type destination_id = System_one_order.target =
   }
 
 type refusal =
-  | Not_dispatched of string
+  | Not_dispatched of System_one_order.non_dispatch
   | Order_refusal of System_one_order.slot_refusal
   | Transport_failure of string
   | Http_response_failure of
@@ -93,7 +93,7 @@ let transport_failure ~endpoint ~api_key detail =
 ;;
 
 let refusal_to_string = function
-  | Not_dispatched reason -> "system_one: not dispatched: " ^ reason
+  | Not_dispatched reason -> "system_one: not dispatched: " ^ System_one_order.non_dispatch_detail reason
   | Order_refusal reason -> System_one_order.slot_detail reason
   | Transport_failure detail -> "system_one: transport failure: " ^ detail
   | Http_response_failure { status; destination_uri; detail; _ } ->
@@ -101,7 +101,8 @@ let refusal_to_string = function
 ;;
 
 let refusal_to_yojson = function
-  | Not_dispatched reason -> `Assoc [ "kind", `String "not_dispatched"; "detail", `String reason ]
+  | Not_dispatched reason ->
+    `Assoc [ "kind", `String "not_dispatched"; "detail", `String (System_one_order.non_dispatch_detail reason) ]
   | Order_refusal reason ->
     `Assoc [ "kind", `String "order"; "detail", `String (System_one_order.slot_detail reason) ]
   | Transport_failure detail ->
@@ -125,6 +126,21 @@ let refusal_to_yojson = function
 ;;
 
 let attempts { first_attempt; later_attempts } = first_attempt :: later_attempts
+
+(* Busy alternatives passed over while waiting have received nothing.
+   Never turn an earlier failure into a skip just because a later request
+   was withdrawn. *)
+let withdrawn_before_dispatch { first_attempt; later_attempts } =
+  let rec check attempt rest =
+    match attempt.refusal with
+    | Not_dispatched Policy_changed -> List.is_empty rest
+    | Order_refusal (Silent Not_called) ->
+      (match rest with [] -> false | next :: tail -> check next tail)
+    | Not_dispatched (Local_failure _) | Transport_failure _ | Http_response_failure _
+    | Order_refusal (Refused _ | Silent (Unavailable | Busy | Overdue | Lost | Unusable _)) -> false
+  in
+  check first_attempt later_attempts
+;;
 
 let attempt_to_yojson { destination_uri; model; refusal } =
   `Assoc
@@ -334,7 +350,7 @@ let evaluate_servers
   let rec walk refused_so_far destination rest =
     let answer =
       if is_current () then ask ~clock ~state ~questions destination
-      else Error (Not_dispatched "the decision settings changed before dispatch")
+      else Error (Not_dispatched Policy_changed)
     in
     match answer with
     | Ok (response, request_body_sha256) ->

@@ -1061,6 +1061,11 @@ kinds of route. A valid configuration must load before any job can send
 content. Check each enabled job’s route kind, model order and available
 targets in `/health?full=1` under `system_one.jobs`.
 
+Saving `runtime.toml` withdraws questions still waiting for an account and
+stops the remaining attempts. A context review withdrawn before its first
+request is skipped. If a target has already refused the review, withdrawing
+the reserve keeps the failure and the proposed summary stays on hold.
+
 **Full Board review.** `[runtime.exact_output_lanes.board_attention_exact]`
 sets the review steps independently. An uncertain choice, an unavailable
 first judgment or a server confidence below `board_attention_confidence_floor`

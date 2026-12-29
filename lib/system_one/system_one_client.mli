@@ -43,7 +43,7 @@ val identify_all : destinations -> destination_id * destination_id list
 val destination_id_to_yojson : destination_id -> Yojson.Safe.t
 
 type refusal =
-  | Not_dispatched of string
+  | Not_dispatched of System_one_order.non_dispatch
   | Order_refusal of System_one_order.slot_refusal
   | Transport_failure of string
   | Http_response_failure of
@@ -92,6 +92,10 @@ val attempt_to_yojson : attempt -> Yojson.Safe.t
 
 val attempts : failure -> attempt list
 (** In the order asked. *)
+
+val withdrawn_before_dispatch : failure -> bool
+(** The policy changed before the first question could be sent. A real
+    refusal followed by withdrawal of a reserve remains a failed review. *)
 
 val failure_to_string : failure -> string
 (** One attempt renders as its refusal; several render as the list of them. *)

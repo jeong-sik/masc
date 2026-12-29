@@ -47,6 +47,29 @@ let pocket sources context : Context.pocket =
   { id = "fixture"; sources; context; next_steps = [ "Read the original request" ]
   ; merge_contexts = []; completeness = Context.Current }
 
+(* Publish a Board setting while the Librarian records that it is about to
+   ask. No one received the proposal, so the same skip applies as if the
+   change had been observed when choosing the route. *)
+let check_withdrawn_review ~clock ~keeper_id ~input ~proposed ~requests =
+  let module Review = Keeper_librarian_context_review in
+  let policy = System_one_config.current () in
+  Masc_test_deps.with_system_one_policy policy @@ fun () ->
+  let previous = List.length !requests in
+  let last = ref None in
+  let observe observation =
+    if Option.is_none !last then
+      Masc_test_deps.publish_system_one_policy
+        { policy with board_attention = not policy.board_attention };
+    last := Some observation
+  in
+  let result = Review.run ~observe ~clock ~keeper_id ~input ~proposed () in
+  Alcotest.(check int) "no review sent under a superseded policy" previous (List.length !requests);
+  Alcotest.(check bool) "an unsent review does not hold back the proposal" true
+    (Review.withholding_kind result = Review.Not_withheld);
+  let recorded = Review.observation_to_yojson (Option.get !last) in
+  Alcotest.(check string) "the observer learned why review was skipped" "policy_changed"
+    (member "reason" recorded |> text)
+
 let test_case ~base_path ~registry scenario () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -245,6 +268,8 @@ let test_case ~base_path ~registry scenario () =
     let selected = member "selected_sources" state |> Yojson.Safe.Util.to_list |> List.hd in
     check_json "judge receives current raw request" sc.content (member "content" selected));
   if scenario = Faithful then (
+    check_withdrawn_review ~clock ~keeper_id ~input:input.working_context
+      ~proposed:[ pocket [ sc.reference ] "proposal" ] ~requests;
     let dir = Filename.concat base_path "missing-review-prompts" in
     Fs_compat.mkdir_p dir;
     let original = Prompt_registry.get_markdown_dir () |> Option.get in

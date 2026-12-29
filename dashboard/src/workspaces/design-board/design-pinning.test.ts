@@ -136,7 +136,7 @@ const openPicture = async () => {
 const mouse = (x: number, y: number, buttons = 0) =>
   ({ pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons, clientX: 100 + x / 2, clientY: y / 2 - 100 })
 const over = () => document.querySelector<HTMLElement>('.db-selection-box[data-over]')
-const lifted = () => document.querySelector('[data-lifted]')
+const lifted = () => document.querySelector<HTMLElement>('[data-lifted]')
 const release = (page: HTMLElement, at: ReturnType<typeof mouse>) => {
   fireEvent.pointerUp(page, at)
   fireEvent(page, new PointerEvent('lostpointercapture', { bubbles: true, pointerId: at.pointerId }))
@@ -224,6 +224,58 @@ it('puts an element back on Escape, and leaves nothing where the button goes up'
   expect(lifted()).toBeNull()
   fireEvent.pointerUp(piece, mouse(275, 562))
   expect((await proposal()).textContent).toContain('오른쪽 20px · 아래 12px')
+})
+
+it('scrolls on under an element that is held at the edge of the stage, until it is let go or given up', async () => {
+  const { page } = await openPicture()
+  let offset = 0
+  const sheet = () => new DOMRect(100, -100 - offset, 195, 450)
+  page.getBoundingClientRect = sheet
+  const stage = page.closest<HTMLElement>('.db-stage')!
+  stage.getBoundingClientRect = () => new DOMRect(0, 0, 415, 225)
+  Object.defineProperties(stage, {
+    clientWidth: { value: 400 }, clientHeight: { value: 210 }, scrollHeight: { value: 300 },
+    scrollTop: { get: () => offset, set: (to: number) => { offset = to } },
+    scrollBy: { value: ({ top }: ScrollToOptions) => { offset = Math.min(90, offset + (top ?? 0)) } },
+  })
+  const first = animationFrames()
+  // It is pressed 35px from the edge. Nothing scrolls until the pointer goes on from there.
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(215, 550, 1))
+  expect(first.frames.size).toBe(0)
+  fireEvent.pointerMove(page, mouse(195, 574, 1))
+  for (let i = 0; i <= 6; i++) act(() => first.step(i * 1000 / 60))
+  // The pointer is 12px beyond, so 100ms of motion at 360px/s.
+  expect(Math.abs(offset - 36)).toBeLessThanOrEqual(1)
+  release(page, mouse(195, 574))
+  expect(first.frames.size).toBe(0)
+  first.restore()
+  // It stayed under the pointer. A pixel of the screen is two of the page.
+  const place = () => `아래 ${24 + 2 * offset}px`
+  const moved = place()
+  expect((await proposal()).textContent).toContain(moved)
+
+  // The handle does the same, and Escape ends the scrolling with the move.
+  const piece = screen.getByRole('button', { name: '선택한 요소 이동' })
+  piece.setPointerCapture = vi.fn()
+  piece.parentElement!.getBoundingClientRect = sheet
+  const before = offset
+  const second = animationFrames()
+  fireEvent.pointerDown(piece, mouse(195, 500, 1))
+  // A wheel can scroll the page away from under it, too. It comes along, there and back.
+  for (const top of [before + 5, before]) {
+    offset = top
+    fireEvent.scroll(stage)
+    expect((await proposal()).textContent).toContain(place())
+  }
+  fireEvent.pointerMove(piece, mouse(195, 564, 1))
+  for (let i = 0; i <= 6; i++) act(() => second.step(i * 1000 / 60))
+  expect(Math.abs(offset - before - 36)).toBeLessThanOrEqual(1)
+  expect((await proposal()).textContent).not.toContain(moved)
+  fireEvent.keyDown(piece, { key: 'Escape' })
+  expect(second.frames.size).toBe(0)
+  second.restore()
+  expect((await proposal()).textContent).toContain(moved)
 })
 
 it('leaves the page to a finger that scrolls, and points where it taps', async () => {

@@ -64,6 +64,11 @@ const settled = {
   first_request: Schema.optional(Schema.NullOr(Schema.Struct(cacheInput))),
   ...cacheInput,
 }
+const CodexStartSchema = Schema.Literal(
+  'ephemeral_thread', 'no_saved_thread', 'no_settled_thread', 'recovery_restart', 'binding_changed',
+)
+export type CodexStart = Schema.Schema.Type<typeof CodexStartSchema>
+
 // A client's resolved delta or a single attempt's complete request sum.
 // No raw conversation counter is used as a denominator.
 const ClientCacheSchema = Schema.Union(
@@ -73,6 +78,14 @@ const ClientCacheSchema = Schema.Union(
     reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
   }),
   Schema.Struct({ ...settled, scope: Schema.Literal('client_turn') }),
+  // Admit a reason only for a fresh thread. The next variant preserves
+  // valid counts from older clients and from unknown future reasons.
+  Schema.Struct({
+    ...settled,
+    scope: Schema.Literal('conversation_delta'),
+    position: Schema.Literal('fresh'),
+    codex_start: CodexStartSchema,
+  }),
   Schema.Struct({
     ...settled,
     scope: Schema.Literal('conversation_delta'),

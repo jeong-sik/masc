@@ -1,7 +1,7 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
-import type { PromptCacheReading } from './prompt-capture-wire'
+import type { CodexStart, PromptCacheReading } from './prompt-capture-wire'
 import { type CachePoint, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import { turnCacheHitPromptBadgeTone } from './turn-cache-hit'
 
@@ -49,11 +49,19 @@ function unknownReason(record: TurnRecordEntry): string {
   }
 }
 
+const startExplanation: Record<CodexStart, string> = {
+  ephemeral_thread: '세션을 저장하지 않는 실행 방식입니다.',
+  no_saved_thread: '이 Keeper와 런타임에 저장된 세션이 없었습니다.',
+  no_settled_thread: '저장된 기록에 이어서 실행할 수 있는 세션이 없었습니다.',
+  recovery_restart: '이전 세션에 복구가 필요해 새로 시작했습니다.',
+  binding_changed: '도구 정의, 실행 권한, 계정 환경 또는 맥락 형식이 바뀌었습니다.',
+}
+
 export function TurnCachePanel({ record, reading }: {
   readonly record: TurnRecordEntry
   readonly reading?: PromptCacheReading
 }) {
-  const { main, aggregate, first, last, note } = promptCacheReading(record, reading)
+  const { main, aggregate, first, last, note, start } = promptCacheReading(record, reading)
   return html`
     <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${record.turn_ref}>
       <div className="kpt-ctx-head">
@@ -83,6 +91,12 @@ export function TurnCachePanel({ record, reading }: {
           </div>
         `}
       ` : html`<span className="kpt-note-muted">${unknownReason(record)}</span>`}
+      ${start && html`
+        <div className="kpt-ctx-sub" data-codex-start=${start}>
+          <strong>Codex 새 세션 사유</strong>
+          <span>${startExplanation[start]}</span>
+        </div>
+      `}
       ${note && html`<span role="note" className="kpt-note-muted">${note}</span>`}
     </div>
   `

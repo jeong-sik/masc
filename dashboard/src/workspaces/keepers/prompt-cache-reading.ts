@@ -56,7 +56,7 @@ export function promptCacheReading(record: TurnRecordEntry, reading: PromptCache
     ...measured, label: measured.scope === 'per_request' ? '마지막 요청' : '클라이언트 턴 합계',
   }
   const requestOnly = (note?: string) => ({
-    main: fallback, aggregate: false, first: null, last: null, note,
+    main: fallback, aggregate: false, first: null, last: null, note, start: undefined,
   })
   if (reading?.state === 'unresolved') return requestOnly(unresolvedReasons[reading.reason])
   if (reading?.state === 'unreadable') return requestOnly('집계 기록을 확인할 수 없습니다.')
@@ -81,6 +81,7 @@ export function promptCacheReading(record: TurnRecordEntry, reading: PromptCache
   const oneRequest = reading.scope === 'request_series' && reading.request_count === 1
   return {
     main, aggregate: true,
+    start: 'codex_start' in reading ? reading.codex_start : undefined,
     first: oneRequest ? null : first,
     last: oneRequest ? null : last,
     note: exclusions.length ? `이번 집계에서 ${exclusions.join(', ')} 제외` : undefined,

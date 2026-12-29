@@ -1490,17 +1490,29 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        does not save. It starts even when the store holds a settled session
        under this base path and name, and settles nothing ([Claim.Unsaved]),
        as Claude Code settles nothing of a sessionless input. *)
-    let thread, thread_mode, session =
+    let thread, thread_mode, session, codex_start =
       match native_posture, claim_plan.previous_settlement with
       | Runtime_native_tools.Native_none, (Some _ | None) ->
-        Runtime_codex_config.Ephemeral, Runtime_codex_config.Start, Claim.Unsaved
+        ( Runtime_codex_config.Ephemeral, Runtime_codex_config.Start, Claim.Unsaved
+        , Some Runtime_observation.Ephemeral_thread )
       | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), None ->
+        (* Only reconciliation can have removed a settlement from the
+           original plan. The binding covers more than tools, so its change
+           cannot tell us which component moved. *)
+        let reason : Runtime_observation.codex_start =
+          match found.plan.previous_settlement, stored_session with
+          | Some _, _ -> Binding_changed
+          | None, None -> No_saved_thread
+          | None, Some { phase = Recovery_required _; _ } -> Recovery_restart
+          | None, Some { phase = Ready | Start _ | Active _ | Turn_inflight _ | Settled _; _ } ->
+            No_settled_thread
+        in
         ( Runtime_codex_config.Persistent Runtime_codex_config.Start
         , Runtime_codex_config.Start
-        , Claim.Saved )
+        , Claim.Saved, Some reason )
       | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), Some { session_id; _ } ->
         let resume = Runtime_codex_config.Resume { thread_id = session_id } in
-        Runtime_codex_config.Persistent resume, resume, Claim.Saved
+        Runtime_codex_config.Persistent resume, resume, Claim.Saved, None
     in
     let turn_count = claim_plan.turn_count in
     let* historical_task_message =
@@ -1930,7 +1942,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         | Some detail -> Error (internal_error detail)
       in
       let+ result =
-        Finish.completed finish ~source:"codex_app_server"
+        Finish.completed ?codex_start finish ~source:"codex_app_server"
           ~settle:(fun () ->
             settle ~holding:!settled_held_context ~session_id:turn.thread_id
               ~turn_id:turn.turn_id ())

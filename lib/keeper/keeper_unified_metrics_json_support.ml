@@ -45,11 +45,8 @@ let redacted_runtime_attempt_to_json
 
 let redacted_runtime_observation_to_json
     (obs : Runtime_observation.runtime_observation) : Yojson.Safe.t =
-  let runtime_id =
-    obs.runtime_id
-  in
-  `Assoc
-    [ "runtime_id", `String runtime_id
+  let fields =
+    [ "runtime_id", `String obs.runtime_id
     ; "observation_id", `String obs.observation_id
     ; "host_acceptance", Runtime_observation.host_acceptance_to_json obs.host_acceptance
     ; "execution_evidence", Runtime_observation.execution_evidence_to_json obs.execution_evidence
@@ -59,6 +56,11 @@ let redacted_runtime_observation_to_json
     ; "attempt_details_available", `Bool obs.attempt_details_available
     ; "attempt_details_source", `String obs.attempt_details_source
     ]
+  in
+  match obs.codex_start with
+  | None -> `Assoc fields
+  | Some reason ->
+    `Assoc (("codex_start", `String (Runtime_observation.codex_start_to_string reason)) :: fields)
 ;;
 
 let tool_surface_json (result : Keeper_agent_run.run_result option) =

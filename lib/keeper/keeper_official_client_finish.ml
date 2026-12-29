@@ -144,7 +144,7 @@ let completion_hooks { runtime_label; keeper_name; ordinal; hooks; _ } response 
   Host.invoke_turn_completion_hooks ~runtime_label ~keeper_name ~turn_count:ordinal ~hooks response
 ;;
 
-let completed turn ~source ~settle answer =
+let completed ?codex_start turn ~source ~settle answer =
   let latency_ms = latency_ms turn in
   let response = response ~latency_ms answer in
   let* () = completion_hooks turn response in
@@ -162,6 +162,7 @@ let completed turn ~source ~settle answer =
       ~usage_scope:answer.usage_scope
       ?request_context:answer.request_context
       ?opening_request:answer.opening_request
+      ?codex_start
       ?reported_context_window:answer.context_window
       ()
   in

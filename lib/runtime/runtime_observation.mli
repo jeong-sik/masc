@@ -53,6 +53,20 @@ type opening_request =
           that same frame. The Keeper checks these against the conversation
           cursor before calling it the opening request. *)
 
+(** Why the Codex host selected a new thread. This describes its decision
+    before dispatch, independently of any cache usage the provider reports.
+    [Binding_changed] covers the whole session binding, including the tool
+    definitions, native posture, account home and context message format. *)
+type codex_start =
+  | Ephemeral_thread
+  | No_saved_thread
+  | No_settled_thread
+  | Recovery_restart
+  | Binding_changed
+
+val codex_start_to_string : codex_start -> string
+val codex_start_of_string : string -> codex_start option
+
 type host_acceptance =
   | Accepted
   | Rejected of string
@@ -89,6 +103,9 @@ type runtime_observation = {
           response usage. *)
   opening_request : opening_request option;
       (** Independent of the newest context and of billable spend. *)
+  codex_start : codex_start option;
+      (** Recorded only on a completed Codex start. A resume has no start
+          reason, even when its first request reads zero cached tokens. *)
   reported_context_window : int option;
       (** The model window the official client reported beside
           [request_context], separate from MASC's effective context ceiling.
@@ -188,6 +205,7 @@ val runtime_observation_of_capture :
   ?usage_scope:Runtime_usage_scope.t ->
   ?request_context:request_context ->
   ?opening_request:opening_request ->
+  ?codex_start:codex_start ->
   ?reported_context_window:int ->
   unit ->
   runtime_observation

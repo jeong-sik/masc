@@ -21,11 +21,14 @@ const readings = new Map([
   [4, { ...measured, scope: 'client_turn', excluded_attempts: 2, excluded_readings: 0,
     ...counts(988_277, 67_893, 920_378) }],
   [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0) }],
+  [2, { ...measured, scope: 'conversation_delta', position: 'fresh', codex_start: 'binding_changed',
+    ...counts(154_000, 76_000, 0), first_request: counts(77_000, 0, 0) }],
 ])
 for (const [turn, report] of [
   [5, counts(400, 398, 0)],
   [4, counts(51_906, 51_175, 729)],
   [3, { ...counts(173_142), input_provenance: 'agent_held_context', output_tokens: undefined }],
+  [2, counts(77_000, 76_000, 0)],
 ]) {
   turns.entries.push({
     diff_vs_prev: null, record: {
@@ -174,7 +177,14 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   await select(3, 184_552, 344_110)
   assert.equal(await panel.locator('[data-request]').count(), 0)
   await capture(page, size + '-keeper-prompt-held')
+  await select(2, 76_000, 154_000)
+  const start = panel.locator('[data-codex-start]')
+  assert.equal(await start.getAttribute('data-codex-start'), 'binding_changed')
+  assert.equal(await edge('first', 77_000), 0)
+  assert.equal(await edge('last', 77_000), 76_000)
+  await capture(page, size + '-keeper-prompt-start')
   await select(7, 3_049_233, 3_077_585)
+  assert.equal(await start.count(), 0)
   await page.locator('button[data-view="diff"]').click()
   const diff = page.getByTestId('keeper-prompt-diff-view')
   const details = diff.locator('details[data-carrier="assembled"]')

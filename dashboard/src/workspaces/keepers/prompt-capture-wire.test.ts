@@ -221,6 +221,19 @@ describe('prompt capture wire decoders', () => {
     expect(page.entries[1]?.request_cache).toBeUndefined()
   })
 
+  it('preserves historical and future totals without attributing unknown Codex start decisions', () => {
+    const total = {
+      state: 'measured', scope: 'conversation_delta', position: 'fresh', runtime_id: 'r',
+      input_tokens: 100, cache_read_input_tokens: 0,
+    }
+    const read = (codex_start?: unknown) => decodePromptCapture(capture({
+      client_cache: { ...total, codex_start },
+    })).client_cache
+    expect(read()).toEqual(total)
+    expect(read('future_reason')).toEqual(total)
+    expect(read('recovery_restart')).toEqual({ ...total, codex_start: 'recovery_restart' })
+  })
+
   it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {
     const page = decodePromptCaptureIndex(indexPayload())
     expect(page.entries).toHaveLength(2)

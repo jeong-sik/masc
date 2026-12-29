@@ -1458,6 +1458,13 @@ absolute turn together — rather than joining nearby timestamps.
   Claude Code supplies root assistant inputs separately from its result.
   An ACP client's held context describes occupancy only. Earlier records may
   lack the first measurement or request sum. No client reports per-block hits.
+- For a measured **new Codex session**, the prompt panel can show why the
+  host opened a thread. A temporary run, missing session, missing settlement,
+  recovery, or changed session binding can each require a start. The binding
+  covers tool definitions, native permissions, the account home and context
+  format. A changed binding does not identify which component changed.
+  A new session can still read cached input. Resumed sessions and older
+  records without a recorded decision show no start reason.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

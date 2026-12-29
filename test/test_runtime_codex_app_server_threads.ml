@@ -571,7 +571,7 @@ let test_keeper_resume_sends_changed_working_state_once () =
    and every later turn returned the same config error (#27992). The turn now
    proceeds as a fresh session -- new thread, ordinal back to 1 -- which keeps
    the property and drops the dead end. *)
-let test_keeper_starts_fresh_on_changed_tool_surface () =
+let test_keeper_starts_fresh_on_changed_tool_surface ~description_only () =
   let base_path = temp_workspace "masc-codex-tool-change-" in
   Fun.protect
     ~finally:(fun () -> cleanup_tree base_path)
@@ -591,16 +591,26 @@ let test_keeper_starts_fresh_on_changed_tool_surface () =
          ; turn_completed
          ]
          (fun cli_path ->
+            let initial_tools =
+              if description_only then [fixture_tool ~name:"probe" ~description:"old description" ()]
+              else []
+            in
             (match
                run_keeper_turn
                  ~base_path
+                 ~tools:initial_tools
                  ~cli_path
                  ~model:"gpt-fixture"
                  ()
              with
              | Error error -> fail (Agent_core.Error.to_string error)
-             | Ok _ -> ());
-            let tool = fixture_tool ~name:"new_tool" ~description:"new surface" () in
+             | Ok result ->
+               check bool "a first turn has no saved session" true
+                 ((Option.get result.runtime_observation).codex_start
+                  = Some Runtime_observation.No_saved_thread));
+            (* Equal tool counts, names and byte lengths cannot decide
+               whether the stored session still has the right definitions. *)
+            let tool = fixture_tool ~name:"probe" ~description:"new description" () in
             (match
                run_keeper_turn
                  ~base_path
@@ -613,7 +623,10 @@ let test_keeper_starts_fresh_on_changed_tool_surface () =
                fail
                  ("changed tool surface must start a fresh session, not fail: "
                   ^ Agent_core.Error.to_string error)
-             | Ok _ -> ());
+             | Ok result ->
+               check bool "the original plan would have resumed before the binding check" true
+                 ((Option.get result.runtime_observation).codex_start
+                  = Some Runtime_observation.Binding_changed));
             (* The store is where resume-versus-fresh is visible: a resumed
                session would carry ordinal 2 and the previous settlement. *)
             match
@@ -943,7 +956,11 @@ let suites =
       ; test_case
             "Keeper starts fresh on a changed Codex tool surface"
             `Quick
-            test_keeper_starts_fresh_on_changed_tool_surface
+            (test_keeper_starts_fresh_on_changed_tool_surface ~description_only:false)
+      ; test_case
+            "a same-length Codex tool description edit changes the session binding"
+            `Quick
+            (test_keeper_starts_fresh_on_changed_tool_surface ~description_only:true)
       ; test_case
             "production dynamic context reaches Codex instruction wire"
             `Quick

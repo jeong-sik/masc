@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<3fb935ade128e352b919fc35cb532927>>
- * @relayHash dddaa1b2b2c93b3405da3b4540db0974
+ * @generated SignedSource<<71a2b3f074e2bf9093d27f93f48aac77>>
+ * @relayHash dcf975fa23609b90531de86e94e924ea
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 5aa4cf9bb605b755390cc0ffe9fd765e4915f073af2153350a2b5929ed4891b8
+// @relayRequestID 57a1a6ac6ea0a296f83368c110c3ac7dc36740417bd2ca18e5022d8e99569bf8
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "OWNER_MISMATCH" | "PATCH_OWNER_INACTIVE" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "WRITER_FILTERED" | "%future added value";
@@ -16,8 +16,10 @@ export type ConnectorPatchActivityQuery$variables = Record<PropertyKey, never>;
 export type ConnectorPatchActivityQuery$data = {
   readonly patchbay: {
     readonly passageRecord: {
+      readonly oldestAt: number | null | undefined;
       readonly readError: string | null | undefined;
       readonly unreadQueues: ReadonlyArray<string>;
+      readonly unreadableLineCount: number | null | undefined;
     };
     readonly patches: ReadonlyArray<{
       readonly cables: ReadonlyArray<{
@@ -55,10 +57,17 @@ var v0 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "oldestAt",
+  "storageKey": null
+},
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "id",
   "storageKey": null
 },
-v1 = [
+v2 = [
   {
     "alias": null,
     "args": null,
@@ -106,6 +115,14 @@ v1 = [
             "kind": "ScalarField",
             "name": "unreadQueues",
             "storageKey": null
+          },
+          (v0/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "unreadableLineCount",
+            "storageKey": null
           }
         ],
         "storageKey": null
@@ -118,7 +135,7 @@ v1 = [
         "name": "patches",
         "plural": true,
         "selections": [
-          (v0/*:: as any*/),
+          (v1/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -134,7 +151,7 @@ v1 = [
             "name": "cables",
             "plural": true,
             "selections": [
-              (v0/*:: as any*/),
+              (v1/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -211,13 +228,7 @@ v1 = [
                         "name": "rowCount",
                         "storageKey": null
                       },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "oldestAt",
-                        "storageKey": null
-                      }
+                      (v0/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -240,7 +251,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "ConnectorPatchActivityQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v2/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -249,19 +260,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "ConnectorPatchActivityQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "dddaa1b2b2c93b3405da3b4540db0974",
-    "id": "5aa4cf9bb605b755390cc0ffe9fd765e4915f073af2153350a2b5929ed4891b8",
+    "cacheID": "dcf975fa23609b90531de86e94e924ea",
+    "id": "57a1a6ac6ea0a296f83368c110c3ac7dc36740417bd2ca18e5022d8e99569bf8",
     "metadata": {},
     "name": "ConnectorPatchActivityQuery",
     "operationKind": "query",
-    "text": "query ConnectorPatchActivityQuery {\n  patchbay {\n    refusedPatches {\n      idOrFile\n    }\n    passageRecord {\n      readError\n      unreadQueues\n    }\n    patches {\n      id\n      name\n      cables {\n        id\n        fromJack\n        toJack\n        lastFiredAt\n        passage {\n          undelivered {\n            reason\n            count\n            lastAt\n          }\n          waiting {\n            rowCount\n            oldestAt\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query ConnectorPatchActivityQuery {\n  patchbay {\n    refusedPatches {\n      idOrFile\n    }\n    passageRecord {\n      readError\n      unreadQueues\n      oldestAt\n      unreadableLineCount\n    }\n    patches {\n      id\n      name\n      cables {\n        id\n        fromJack\n        toJack\n        lastFiredAt\n        passage {\n          undelivered {\n            reason\n            count\n            lastAt\n          }\n          waiting {\n            rowCount\n            oldestAt\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "dad9442508ba0953e1c054ce327d4017";
+(node as any).hash = "ab4a6a1f006706fb8ac0a2f5825d3a6e";
 
 export default node;

@@ -7,7 +7,8 @@ type delivery_authority =
   | Host_frontier
   | Inspection
   | Turn of
-      { journal : string
+      { keeper_name : string
+      ; journal : string
       ; viewer : Keeper_execution_scope_id.t option
       ; loaded_owners : Keeper_chat_receipts.receipt_owners
       }
@@ -530,7 +531,7 @@ let load ~base_path ~keeper_name ~viewer =
         ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
     let* loaded_owners = read_receipt_owners ~path:journal in
     let visible entry = receipt_visible viewer ~owner:(entry_owner loaded_owners entry) in
-    Ok { snapshot with authority = Turn {journal; viewer = scope; loaded_owners};
+    Ok { snapshot with authority = Turn {keeper_name; journal; viewer = scope; loaded_owners};
                        entries = Receipts.filter (fun _ -> visible) snapshot.entries }
   in
   match viewer, Receipts.is_empty snapshot.entries with
@@ -538,8 +539,10 @@ let load ~base_path ~keeper_name ~viewer =
   | Unowned_only, false -> load_turn None
   | Owner_and_unowned scope, false -> load_turn (Some scope)
 
-let receipt_ids snapshot =
-  Receipts.fold (fun id _ acc -> id :: acc) snapshot.entries [] |> List.rev
+let entry_ids entries =
+  Receipts.fold (fun id _ acc -> id :: acc) entries [] |> List.rev
+
+let receipt_ids snapshot = entry_ids snapshot.entries
 
 let contains_receipt snapshot ~receipt_id = Receipts.mem receipt_id snapshot.entries
 
@@ -986,13 +989,15 @@ let retire_entries snapshot entries =
         error.removed (Keeper_fs.durable_remove_error_to_string error)))
     (with_stored_bytes_named snapshot entries) (Ok ())
 
-let acknowledge snapshot =
+let retire_snapshot snapshot =
   let entries = snapshot.entries in
   match snapshot.authority with
-  | _ when Receipts.is_empty entries -> Ok ()
+  | _ when Receipts.is_empty entries -> Ok None
   | Inspection -> Error "an outbox inspection cannot acknowledge delivery"
-  | Host_frontier -> retire_entries snapshot entries
-  | Turn {journal; viewer; loaded_owners} ->
+  | Host_frontier ->
+    let* () = retire_entries snapshot entries in
+    Ok None
+  | Turn {keeper_name; journal; viewer; loaded_owners} ->
     (* The read transaction ends before publication. Serialize new grants
        through the durable unlink, without retaining a SQLite lock during
        file I/O. Cancellation and settlement can only release ownership. *)
@@ -1002,11 +1007,26 @@ let acknowledge snapshot =
         Receipt_laws.may_retire Keeper_execution_scope_id.equal (Receipt_laws.Carry viewer)
           (entry_owner loaded_owners entry) (entry_owner current entry)
       in
-      retire_entries snapshot (Receipts.filter (fun _ -> allowed) entries))
+      let retiring = Receipts.filter (fun _ -> allowed) entries in
+      let* () = retire_entries snapshot retiring in
+      Ok (Some (keeper_name, retiring)))
 
-let settle_after_turn snapshot ~(stop_reason : Runtime_agent_context.stop_reason) =
+let acknowledge snapshot = Result.map ignore (retire_snapshot snapshot)
+
+(* Report after releasing the admission lock. A later, spent queue hint
+   cannot identify the turn that acknowledged these particular receipts. *)
+let report_retained_ack ?turn_id = function
+  | Some (keeper_name, entries) when not (Receipts.is_empty entries) ->
+    Log.Keeper.emit_lazy Log.Info ~keeper_name ?turn_id (fun () ->
+      let ids = List.map (fun id -> `String id) (entry_ids entries) in
+      ( Printf.sprintf "Acknowledged %d retained tool receipts" (List.length ids)
+      , `Assoc [ "event_kind", `String "retained_tool_receipts_acknowledged"
+               ; "receipt_ids", `List ids ] ))
+  | Some _ | None -> ()
+
+let settle_after_turn ?turn_id snapshot ~(stop_reason : Runtime_agent_context.stop_reason) =
   match stop_reason with
-  | Completed _ -> acknowledge snapshot
+  | Completed _ -> Result.map (report_retained_ack ?turn_id) (retire_snapshot snapshot)
   (* A rolled-over turn leaves its inputs to the turn that takes the work up
      (RFC turn-rolls-over-when-one-turn-overflows-the-window, R6). *)
   | Yielded_to_durable_stimulus _
@@ -1015,7 +1035,7 @@ let settle_after_turn snapshot ~(stop_reason : Runtime_agent_context.stop_reason
 
 type consumption = Consumption of snapshot list
 let pending_consumption snapshots = Consumption snapshots
-let settle_consumption (Consumption snapshots) ~stop_reason =
+let settle_consumption ?turn_id (Consumption snapshots) ~stop_reason =
   List.fold_left (fun outcome snapshot ->
     let* () = outcome in
-    settle_after_turn snapshot ~stop_reason) (Ok ()) snapshots
+    settle_after_turn ?turn_id snapshot ~stop_reason) (Ok ()) snapshots

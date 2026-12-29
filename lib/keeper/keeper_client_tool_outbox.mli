@@ -445,10 +445,17 @@ val acknowledge : snapshot -> (unit, string) result
     successful checkpoint cannot acknowledge unfinished consumption. *)
 
 val settle_after_turn :
+  ?turn_id:int ->
   snapshot -> stop_reason:Runtime_agent_context.stop_reason -> (unit, string) result
 (** Only [Completed] acknowledges the loaded receipts. Every checkpoint,
     scheduling handoff and input wait preserves their original content across
-    vendor session replacement. Provider failures never call this function. *)
+    vendor session replacement. Provider failures never call this function.
+
+    After a successful ACK of a nonempty set of retained inputs, the Keeper
+    log reports their receipt IDs and [turn_id] (the Keeper turn, when known).
+    This reports the host's settlement of the snapshot, including idempotent
+    ACKs. It cannot establish which bytes a model saw. A host frontier of
+    results produced during this turn is not a set of retained inputs. *)
 
 type consumption
 val pending_consumption : snapshot list -> consumption
@@ -456,7 +463,9 @@ val pending_consumption : snapshot list -> consumption
     settled adapter. Producing this token does not accept a model response. *)
 
 val settle_consumption :
+  ?turn_id:int ->
   consumption -> stop_reason:Runtime_agent_context.stop_reason -> (unit, string) result
 (** The caller invokes this only after its actual response acceptance succeeds,
     using the accepted result's final stop reason. Non-completion preserves all
-    receipts; failures are returned without executing any tool again. *)
+    receipts. Each snapshot settles and reports as in {!settle_after_turn}.
+    A later failure does not roll back an earlier ACK or repeat any tool. *)

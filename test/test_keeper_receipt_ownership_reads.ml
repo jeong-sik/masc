@@ -161,13 +161,39 @@ let test_an_unreadable_journal_is_not_an_empty_owner_set () =
       (holds Outbox.Every_receipt base_path owned_request))
 ;;
 
+(* Observe the same structured fields the operator receives. Never parse
+   the console line to decide which receipts were acknowledged. *)
+let observed_acks f =
+  let since_seq =
+    match Log.Ring.recent ~limit:1 () with
+    | newest :: _ -> newest.Log.Ring.seq
+    | [] -> -1
+  in
+  f ();
+  Log.Ring.recent ~module_filter:"Keeper" ~since_seq ~order:`Oldest_first ()
+  |> List.filter_map (fun (row : Log.Ring.entry) ->
+    match row.details with
+    | `Assoc fields when List.assoc_opt "event_kind" fields
+                         = Some (`String "retained_tool_receipts_acknowledged") ->
+      let ids = Yojson.Safe.Util.(row.details |> member "receipt_ids" |> to_list |> List.map to_string) in
+      Some (row.keeper_name, row.turn_id, ids)
+    | _ -> None)
+;;
+
+let check_acks = check (list (triple (option string) (option int) (list string)))
+
 let test_new_owner_protected_after_load viewer () =
   with_workspace (fun base_path ->
-    retain base_path owned_request;
     retain base_path free_request;
+    let free = get (Outbox.load ~base_path ~keeper_name ~viewer) in
+    retain base_path owned_request;
     let loaded = get (Outbox.load ~base_path ~keeper_name ~viewer) in
     let owner = waiting_task_owning base_path [owned_request] in
-    get (Outbox.settle_after_turn loaded ~stop_reason:(Completed {provider_turn_ordinal=1}));
+    let acks = observed_acks (fun () ->
+      get (Outbox.settle_after_turn ~turn_id:37 loaded
+             ~stop_reason:(Completed {provider_turn_ordinal=1}))) in
+    check_acks "only the still unowned input was acknowledged"
+      [Some keeper_name, Some 37, Outbox.receipt_ids free] acks;
     check bool "newly owned receipt stays pending" true
       (holds (Outbox.Owner_and_unowned owner) base_path owned_request);
     check bool "unchanged free receipt is acknowledged" false
@@ -213,8 +239,47 @@ let test_journal_damaged_after_load () =
     let read = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in
     Out_channel.with_open_bin (store_path base_path) (fun channel ->
       Out_channel.output_string channel "not a database");
-    check bool "uncertain authority refuses ACK" true (Result.is_error (Outbox.acknowledge read));
+    let acks = observed_acks (fun () ->
+      let result = Outbox.settle_after_turn ~turn_id:38 read
+          ~stop_reason:(Completed {provider_turn_ordinal=1}) in
+      check bool "uncertain authority refuses ACK" true (Result.is_error result)) in
+    check_acks "no receipt attributed to a failed settlement" [] acks;
     check bool "original still pending" true (holds Outbox.Every_receipt base_path free_request))
+;;
+
+let test_official_client_retained_inputs () =
+  with_workspace (fun base_path ->
+    retain base_path free_request;
+    retain base_path owned_request;
+    let inputs = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in
+    let producer =
+      get (Outbox.host_producer ~base_path ~keeper_name ~runtime_label:"fixture" ~turn_count:8
+             ~origin:(Keeper_continuation_channel.unrouted "fixture"))
+    in
+    let sent =
+      get (Outbox.retain_host_result_with_delivery producer ~invocation_index:1
+             ~call_id:"new-call" ~tool_name:"Read" ~arguments:(Outbox.Known (`Assoc []))
+             ~response:(`String "current result"))
+    in
+    Outbox.mark_response_sent sent;
+    let frontier = Outbox.close_delivery_frontier producer in
+    let pending = Outbox.pending_consumption [inputs; frontier] in
+    let settle turn_id stop_reason =
+      observed_acks (fun () -> get (Outbox.settle_consumption ~turn_id pending ~stop_reason))
+    in
+    check_acks "a handoff acknowledges neither snapshot" []
+      (settle 41 (Yielded_to_durable_stimulus {turns_used=1; provider_turn_ordinal=0}));
+    let remaining () =
+      get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)
+      |> Outbox.receipt_ids
+    in
+    check (list string) "handoff keeps earlier inputs and the newly returned result"
+      (List.sort String.compare (Outbox.receipt_ids inputs @ Outbox.receipt_ids frontier))
+      (remaining ());
+    check_acks "official completion distinguishes retained inputs from its own tool responses"
+      [Some keeper_name, Some 42, Outbox.receipt_ids inputs]
+      (settle 42 (Completed {provider_turn_ordinal=2}));
+    check (list string) "both snapshots were settled" [] (remaining ()))
 ;;
 
 let test_registration_stays_in_the_receipt () =
@@ -285,6 +350,8 @@ let () =
         ; test_case "admission and retirement share the journal lock" `Quick
             test_admission_waits_for_retirement
         ; test_case "journal damaged between load and ACK" `Quick test_journal_damaged_after_load
+        ; test_case "an official client reports only the earlier inputs it settles" `Quick
+            test_official_client_retained_inputs
         ] )
     ]
 ;;

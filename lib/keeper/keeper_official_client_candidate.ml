@@ -152,11 +152,11 @@ let accept turn candidate run_result =
     run_result
 ;;
 
-let settle_accepted_results ~pending_result_receipts result =
+let settle_accepted_results ~turn_id ~pending_result_receipts result =
   Result.bind result (fun (accepted : Runtime_agent.run_result) ->
     let settled = match pending_result_receipts with
       | None -> Ok ()
-      | Some consumption -> Keeper_client_tool_outbox.settle_consumption consumption
+      | Some consumption -> Keeper_client_tool_outbox.settle_consumption ?turn_id consumption
           ~stop_reason:accepted.stop_reason
           |> Result.map_error Host.internal_error in
     Result.map (fun () -> accepted) settled)
@@ -252,7 +252,8 @@ let finish turn candidate window guidance ~accept ~publish (outcome : Attempt.ou
   turn.consume_deferred_lane ();
   let result =
     Result.bind outcome.result accept
-    |> settle_accepted_results ~pending_result_receipts:outcome.pending_result_receipts
+    |> settle_accepted_results ~turn_id:turn.keeper_turn_id
+         ~pending_result_receipts:outcome.pending_result_receipts
     |> observe turn candidate window outcome
     |> after_guidance guidance
   in

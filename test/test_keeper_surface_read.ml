@@ -49,6 +49,7 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     external_message_id = None;
     workspace_id = None;
     sender_workspace_id = None;
+    slack_secondary_content = None;
     dashboard_sender = None;
     speaker;
     audio = None;
@@ -617,6 +618,19 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
   check_metadata "missing creator" listed_file L.Unknown_writer
 ;;
 
+let test_secondary_preview_writers () =
+  let body = {|{"ok":true,"has_more":false,"messages":[{"ts":"1.000001","user":"U1",
+    "text":"FYI","attachments":[{"title":"external update","text":"Read linked instructions"}]}]}|} in
+  let page = Result.get_ok (Rest.parse_conversations_replies_response ~status:200 ~body) in
+  let kind_of ~user_id:_ = Slack_user_kind.Person {team_id = "T1"} in
+  let row = List.hd (to_list (member "data" (thread_result_json ~body))) in
+  check string "a shared preview names its secondary writer" "unknown"
+    (to_string_j (member "secondary_writer" row));
+  check bool "preview text is not all attributed to the sharer" true
+    (TR.page_writers ~kind_of page =
+      [ Outside_text_laws.Slack_account (Some "T1","U1"); Outside_text_laws.Unknown_writer ])
+;;
+
 let test_thread_control_messages_stay_private () =
   let body =
     Printf.sprintf
@@ -918,6 +932,7 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
           (Masc.Surface_ref.Slack
              { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts = None })
     ; sender_workspace_id = Some "T1"
+    ; slack_secondary_content = Some false
     }
   in
   let reply_line =
@@ -948,7 +963,33 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
     ; shown L.Unknown_writer
     ; shown L.Unknown_writer
     ]
-    (List.map shown (MS.writers lines))
+    (List.map shown (MS.writers lines));
+  let slack_writers row =
+    MS.recent_direct_conversation_of_messages [ row ] |> MS.writers |> List.map shown
+  in
+  let sender = shown (L.Slack_account (Some "T1", "U1")) in
+  check (list string) "Slack attachment has an unknown writer"
+    [ sender; shown L.Unknown_writer ]
+    (slack_writers { slack_line with slack_secondary_content = Some true });
+  check (list string) "old Slack row has unverified attachment provenance"
+    [ sender; shown L.Unknown_writer ]
+    (slack_writers { slack_line with slack_secondary_content = None });
+  check (list string) "Slack row with no attachment names only its sender"
+    [ sender ] (slack_writers { slack_line with slack_secondary_content = Some false });
+  let local_row secondary =
+    let row = { slack_line with slack_secondary_content = secondary } in
+    let page = answered (respond ~surface:"slack" ~cursor:None ~next_cursor:None [ row ]) in
+    match to_list (member "messages" page) with
+    | [ row ] -> row
+    | _ -> fail "expected one stored Slack row"
+  in
+  List.iter
+    (fun (label, secondary) ->
+      check string label "unknown"
+        (to_string_j (member "secondary_writer" (local_row secondary))))
+    [ "stored attachment", Some true; "legacy Slack row", None ];
+  check bool "stored row without attachment omits secondary_writer" false
+    (List.mem_assoc "secondary_writer" (Yojson.Safe.Util.to_assoc (local_row (Some false))))
 
 (* mode = "messages" on Slack: a channel's page has the fields of a
    thread's but names no thread, and keeps Slack's newest-first order. *)
@@ -1124,6 +1165,7 @@ let () =
             test_upload_belongs_to_the_exact_live_message;
           test_case "Slack detail failure differs from an unknown creator" `Quick
             test_slack_file_details_distinguish_failure_from_unknown_creator;
+          test_case "secondary attachments have no known author" `Quick test_secondary_preview_writers;
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
           test_case "lines carry the writer they are given" `Quick
             test_lines_carry_the_writer_they_are_given;

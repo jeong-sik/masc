@@ -65,6 +65,23 @@ let test_user_mentions () =
   check string "blank label is not a mention" "<@U1ALICE|> hi" (render "<@U1ALICE|> hi");
   check string "short id is not a mention" "<@U> hi" (render "<@U> hi")
 
+let test_wire_and_prose_mentions () =
+  let wire = "🤝 &lt;@U9&gt; <<@U1|Ada> <bad link> <!subteam^S2|@dev> \
+              <@W2> <@U1> <!subteam^S1> <!subteam^S2> <!subteam^WRONG> <@U>" in
+  check (pair (list string) (list string)) "each stable id once in wire order"
+    (["U1"; "W2"], ["S2"; "S1"]) (W.mentioned_ids wire);
+  let kept = W.fold_direct_mentions (fun acc ~start ~stop id ->
+      (id, String.sub wire start (stop - start)) :: acc) [] wire |> List.rev in
+  check (list (pair string string)) "the exact tokens authored in prose"
+    ["S2", "<!subteam^S2|@dev>"; "W2", "<@W2>"; "U1", "<@U1>";
+     "S1", "<!subteam^S1>"; "S2", "<!subteam^S2>"] kept;
+  check string "unrecognized input on both sides of a mention survives"
+    "x <> & <broken @Ada end <"
+    (render "x <> &amp; <broken <@U1|Ada> end <");
+  check (list string) "escaped text and a long plain run do not create ids" []
+    (W.user_ids (String.make 100_000 'a' ^ "&lt;@U1&gt;"))
+;;
+
 let test_escape_round_trips () =
   List.iter
     (fun s -> check string ("render (escape " ^ s ^ ")") s (render (W.escape s)))
@@ -92,7 +109,8 @@ let test_malformed_brackets_are_text () =
 let () =
   run "slack_wire_text"
     [ ( "render",
-        [ test_case "entities" `Quick test_entities_decode
+        [ test_case "wire and prose mentions" `Quick test_wire_and_prose_mentions
+        ; test_case "entities" `Quick test_entities_decode
         ; test_case "links" `Quick test_links
         ; test_case "channels, groups, broadcasts" `Quick test_channels_groups_and_broadcasts
         ; test_case "dates and unknown specials" `Quick test_dates_and_unknown_specials

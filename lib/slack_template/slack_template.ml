@@ -56,10 +56,10 @@ and rows_error =
 (* The limits Slack documents for a data_table block, read 2026-12-17:
    https://docs.slack.dev/reference/block-kit/blocks/data-table-block
    The rows count includes the header row. *)
-let data_table_min_rows = 2
-let data_table_max_rows = 201
-let data_table_max_columns = 20
-let data_table_max_chars = 20_000
+let data_table_min_rows = Slack_limits.data_table_min_rows
+let data_table_max_rows = Slack_limits.data_table_rows
+let data_table_max_columns = Slack_limits.max_columns
+let data_table_max_chars = Slack_limits.data_table_chars
 let max_id_length = 40
 
 (* --- small helpers --- *)
@@ -134,13 +134,10 @@ let rec substitute filled (json : Yojson.Safe.t) : (Yojson.Safe.t, fill_error) r
 
 let cell_of_value ~row ~col (value : Yojson.Safe.t) =
   match row, value with
-  | 0, `String "" -> Error (Empty_cell { row; col })
-  | 0, `String text ->
-    Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], String_util.utf8_length text)
-  | 0, _ -> Error (Header_not_text { col })
   | _, `String "" -> Error (Empty_cell { row; col })
   | _, `String text ->
-    Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], String_util.utf8_length text)
+    Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], Slack_limits.utf_16_units text)
+  | 0, _ -> Error (Header_not_text { col })
   (* Slack's raw_number schema has [value] and a non-empty [text]. The example
      in its docs shows no number cell, so both are sent: [value] for sorting,
      [text] for display. *)

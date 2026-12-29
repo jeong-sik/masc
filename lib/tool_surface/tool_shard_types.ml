@@ -91,9 +91,7 @@ let wiki_tools : Masc_domain.tool_schema list =
   List.map schema_of_name [ "keeper_wiki_search"; "keeper_wiki_read" ]
 ;;
 
-(* Slack's chat.postMessage caps top-level blocks at 50. This lower tool-surface
-   layer owns the wire limit; the Keeper executor consumes the public value. *)
-let max_rich_blocks = 50
+let max_rich_blocks = Slack_limits.message_blocks
 
 let surface_tools : Masc_domain.tool_schema list =
   List.map

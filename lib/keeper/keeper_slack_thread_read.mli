@@ -21,6 +21,10 @@ val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
     [Internal_error]. Slack's error string is never inspected; it is shown to
     the Keeper as it came. *)
 
+val secondary_writer_fields : bool option -> (string * Yojson.Safe.t) list
+(** A Slack preview belongs to an unknown writer. Preserve the primary
+    sender on both live messages and local transcript rows. *)
+
 val file_json : Slack_file_object.t -> Yojson.Safe.t
 (** Share the history view of an upload without any Slack download URL. *)
 
@@ -65,7 +69,8 @@ val page_writers :
   Slack_rest_client.conversations_replies_ok ->
   Outside_text_writer.identity list
 (** The writers of what a page shows ({!result_fields}), one or more per
-    message. A message's text and files are its writer's
+    message. Link previews and other secondary attachments add an
+    unknown writer. A message's own text and files are its writer's
     ({!Outside_text_writer.slack_writer}). A reaction's name is the person
     who reacted, though it sits under the message: each listed user is a
     Slack account or a bot, and a reaction whose [count] exceeds its listed

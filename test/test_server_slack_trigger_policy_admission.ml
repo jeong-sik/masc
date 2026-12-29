@@ -469,9 +469,22 @@ let test_people_named_in_a_message_keep_their_ids () =
   trigger (message ~ts:"1710000030.000002" ~blocks "<@U777|에이다> 알림");
   ambient (message ~ts:"1710000030.000003" written);
   trigger (message ~ts:"1710000030.000004" "아무도 안 불러요");
+  let preview = Slack_block_text.of_message
+      (Yojson.Safe.from_string {|{"attachments":[{"text":"status from the page"}]}|}) in
+  trigger (message ~ts:"1710000030.000005" ~blocks:preview "link");
+  let context ts =
+    match Server_slack_original_messages.recorded_message_context
+      ~base_path:base ~keeper_name:"luna" ~channel_id:"C123" ~ts with
+    | Ok context -> context
+    | Error error ->
+      fail (Keeper_external_attention.read_error_to_string error)
+  in
+  check (option bool) "no preview in the original" (Some false)
+    (snd (context "1710000030.000004"));
+  check (option bool) "a preview remains attributed separately" (Some true)
+    (snd (context "1710000030.000005"));
   let people ts =
-    Server_slack_original_messages.recorded_named_mentions ~base_path:base ~keeper_name:"luna"
-      ~channel_id:"C123" ~ts
+    fst (context ts)
     |> List.map (fun (mention : Keeper_external_attention.named_mention) -> mention.user_id, mention.name)
   in
   let who = list (pair string string) in
@@ -811,6 +824,15 @@ let test_inbound_slack_files_ride_the_operation () =
   replay ~ts [ replacement ];
   check bool "the extra file never becomes input" true (!observed = Some ([], "original"));
   check bool "the original fork remains available" true (Option.is_some !fork_candidate);
+  let ts = "1765400100.000103" in
+  let blocks = Slack_block_text.of_message
+      (Yojson.Safe.from_string {|{"attachments":[{"text":"preview"}]}|}) in
+  expect_ingress
+    (submit (slack_message ~ts ~conversation:(Some Gw.Public_channel) ~text:"link" ~blocks ()));
+  check bool "a preview requires the route that credits both authors" true
+    (Option.is_none !fork_candidate);
+  replay ~ts [];
+  check bool "a retry cannot lose the preview's writer" true (Option.is_none !fork_candidate);
   let ts = "1765400100.000102" in
   replay ~ts [ replacement; replacement ];
   match !observed with

@@ -33,6 +33,7 @@ type reading =
   { authored_text : string
   ; written_text : string
   ; content : string
+  ; has_secondary_content : bool
   ; named_mentions : Keeper_external_attention.named_mention list
   }
 
@@ -40,22 +41,20 @@ type reading =
    body cannot name keeps the id there, so nothing is saved for them. *)
 let named_mentions ?bot_user_id ~name wire =
   let module A = Keeper_external_attention in
-  let known named user_id =
-    Option.equal String.equal bot_user_id (Some user_id)
-    || List.exists (fun (mention : A.named_mention) -> String.equal mention.user_id user_id) named
-  in
-  List.fold_left
-    (fun named piece ->
-       match piece with
-       | Slack_wire_text.User_mention { user_id; label; raw = (_ : string) }
-         when not (known named user_id) ->
-         (match name ~user_id ~label with
-          | Some name -> { A.user_id; name } :: named
-          | None -> named)
-       | Slack_wire_text.User_mention _ | Text _ | Channel_mention _ | Usergroup_mention _
-       | Broadcast _ | Date _ | Link _ | Unknown_special _ -> named)
-    [] (Slack_wire_text.pieces wire)
-  |> List.rev
+  let named = ref [] and seen = Hashtbl.create 8 in
+  Option.iter (fun id -> Hashtbl.add seen id ()) bot_user_id;
+  Slack_wire_text.iter_escapes
+    (function
+      | Slack_wire_text.User_mention {user_id; label; _} when not (Hashtbl.mem seen user_id) ->
+        (match name ~user_id ~label with
+         | Some name ->
+           Hashtbl.add seen user_id ();
+           named := { A.user_id; name } :: !named
+         | None -> ())
+      | User_mention _ | Text _ | Channel_mention _ | Usergroup_mention _
+      | Broadcast _ | Date _ | Link _ | Unknown_special _ -> ())
+    wire;
+  List.rev !named
 
 (* Text rendering (issues #28376, #28401): Slack's wire text becomes what a
    person reads in Slack before it reaches keeper prompts and durable
@@ -100,6 +99,7 @@ let read_message ~(app : Server_slack_gateway_app.gateway_app) ~base_dir ~writer
   { authored_text = render text
   ; written_text
   ; content = Gw.text_with_files ~text:written_text ~files
+  ; has_secondary_content = Slack_block_text.has_secondary_content blocks
   ; named_mentions =
       named_mentions ?bot_user_id
         ~name:(Slack_user_directory.mention_name ~self ~known_keeper_of_bot ~remembered directory)

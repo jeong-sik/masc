@@ -817,14 +817,7 @@ let test_large_connector_post_preserves_exact_durable_request () =
     ^ String.make (512 * 1024) 'x'
     ^ "\nCONNECTOR-END"
   in
-  let blocks =
-    [ `Assoc
-        [ "type", `String "section"
-        ; "text", `Assoc [ "type", `String "mrkdwn"; "text", `String content ]
-        ]
-    ]
-  in
-  let input =
+  let input_for blocks =
     `Assoc
       [ "connector", `String "slack"
       ; "channel_id", `String "C-exact"
@@ -833,6 +826,25 @@ let test_large_connector_post_preserves_exact_durable_request () =
       ; "mention_user_ids", `List [ `String "U123ABC" ]
       ]
   in
+  let mrkdwn text = `Assoc ["type", `String "mrkdwn"; "text", `String text] in
+  let one_section = `Assoc ["type", `String "section"; "text", mrkdwn content] in
+  Alcotest.(check bool) "an oversized section cannot be sent on replay" true
+    (Result.is_error (connector_post_replay_of_gate_input (input_for [one_section])));
+  (* Retain the entire half-megabyte ASCII body a second time in legal
+     section fields, so a shortened Gate payload still breaks this test. *)
+  let width = Slack_limits.section_field_chars and size = String.length content in
+  let fields = List.init (1 + (size - 1) / width) (fun index ->
+      let start = index * width in
+      mrkdwn (String.sub content start (min width (size - start)))) in
+  let rec sections = function
+    | [] -> []
+    | _ :: _ as remaining ->
+      let here = List.take Slack_limits.section_fields remaining in
+      `Assoc ["type", `String "section"; "fields", `List here]
+      :: sections (List.drop Slack_limits.section_fields remaining)
+  in
+  let blocks = sections fields in
+  let input = input_for blocks in
   match
     Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
       input

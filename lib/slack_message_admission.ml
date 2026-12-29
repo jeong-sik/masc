@@ -63,6 +63,29 @@ let writer (item : Keeper_external_attention.item) =
     Outside_text_laws.Unknown_writer
 ;;
 
+let secondary_content_key = "slack.has_secondary_content"
+
+let secondary_content metadata =
+  match List.filter (fun (key, _) -> String.equal key secondary_content_key) metadata with
+  | [ _, "false" ] -> Some false
+  | [ _, "true" ] -> Some true
+  | [] | _ :: _ -> None
+;;
+
+let secondary_writers = function
+  | Some false -> []
+  | Some true | None -> [ Outside_text_laws.Unknown_writer ]
+;;
+
+let content_writers ~sender ~secondary =
+  if sender = Outside_text_laws.Unknown_writer then [ sender ]
+  else sender :: secondary_writers secondary
+;;
+
+let writers item =
+  content_writers ~sender:(writer item) ~secondary:(secondary_content item.metadata)
+;;
+
 let owner_mention_channel (item : Keeper_external_attention.item) =
   match item.conversation.surface with
   | Surface_ref.Slack { channel_id; _ } ->

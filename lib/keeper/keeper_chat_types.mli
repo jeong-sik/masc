@@ -225,6 +225,9 @@ type chat_message = {
           reactor's. Through Slack Connect it differs from [workspace_id],
           the workspace the delivery named. [None] on other surfaces, when
           the gateway found none, and on rows written before this field. *)
+  slack_secondary_content : bool option;
+      (** Whether a Slack line includes secondary attachment text. [None]
+          means its presence was unrecorded or could not be verified. *)
   dashboard_sender : Authz_types.User_id.t option;
       (** The masc person the chat or AG-UI route's gate verified as the one
           who wrote the line ([Keeper_chat_operation_payload.dashboard_writer]):

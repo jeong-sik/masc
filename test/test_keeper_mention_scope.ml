@@ -61,6 +61,7 @@ let msg ~role ?(id = "test-msg") ?(ts = 1.0) ?(surface = None) ?(speaker = None)
   ; external_message_id = None
   ; workspace_id = None
   ; sender_workspace_id = None
+  ; slack_secondary_content = None
   ; dashboard_sender = None
   ; speaker
   ; audio
@@ -464,6 +465,7 @@ let tool_line : Store.chat_message =
   ; external_message_id = None
   ; workspace_id = None
   ; sender_workspace_id = None
+  ; slack_secondary_content = None
   ; dashboard_sender = None
   ; speaker = None
   ; audio = None

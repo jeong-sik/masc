@@ -47,6 +47,11 @@ val display_json : ?fallback:t -> t -> Yojson.Safe.t
 val valid_id : string -> bool
 (** An opaque file identifier, never a path, address or Slack markup. *)
 
+type image_source = Public of string | Hosted_id of string | Hosted_url
+val image_source : Yojson.Safe.t -> image_source option
+(** Exactly one [image_url], [slack_file.id] or [slack_file.url]. The
+    private URL is deliberately absent from the decoded source. *)
+
 val decode : Yojson.Safe.t -> t option
 (** [None] when the object has no unique, nonblank [id]. A file is described with whatever
     came, never dropped for a missing field. *)

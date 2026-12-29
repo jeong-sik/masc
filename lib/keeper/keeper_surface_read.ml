@@ -40,6 +40,14 @@ let user_line_writer (m : Store.chat_message) =
        (Some _ | None) -> Outside_text_laws.Unknown_writer)
 ;;
 
+let user_line_writers (m : Store.chat_message) =
+  let writer = user_line_writer m in
+  match m.surface with
+  | Some (Surface_ref.Slack _) ->
+    Slack_message_admission.content_writers ~sender:writer ~secondary:m.slack_secondary_content
+  | Some (Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _) | None -> [ writer ]
+;;
+
 let sending_keeper (m : Store.chat_message) =
   match m.speaker with
   | Some { speaker_authority = Store.Keeper; speaker_id = Some id; speaker_name = (_ : string option) } ->
@@ -58,8 +66,7 @@ let row_writer ~facts ~principal (m : Store.chat_message) =
   | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure | Store.Role.Tool ->
     None
   | Store.Role.User ->
-    let identity = user_line_writer m in
-    Some (Outside_text_writer.writer facts principal identity)
+    Some (Outside_text_writer.writer facts principal (user_line_writer m))
 ;;
 
 let coordinates = function
@@ -115,7 +122,12 @@ let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
        | Store.Conversation | Store.Fork_exchange | Store.Passive_row -> [])
     @ opt_string_field "tool_call_name" m.tool_call_name
     @ speaker_fields
-    @ writer_field)
+    @ writer_field
+    @ (match m.role, m.surface with
+       | Store.Role.User, Some (Surface_ref.Slack _) ->
+         Keeper_slack_thread_read.secondary_writer_fields m.slack_secondary_content
+       | Store.Role.User, (Some (Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _) | None)
+       | (Store.Role.Assistant | System | Request_failure | Tool), (Some _ | None) -> []))
 
 let participant_json (p : participant) : Yojson.Safe.t =
   `Assoc
@@ -269,13 +281,13 @@ let lane_rows ~surface (page : Store.history_page) =
 (* A line other than a user's keeps no record of the session that wrote it:
    the Keeper's own lines, tool lines and host lines (§3.5). *)
 let lane_writers ~surface page =
-  List.map
+  List.concat_map
     (fun (m : Store.chat_message) ->
       match m.role with
-      | Store.Role.User -> user_line_writer m
+      | Store.Role.User -> user_line_writers m
       | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure
       | Store.Role.Tool ->
-        Outside_text_laws.Unknown_writer)
+        [ Outside_text_laws.Unknown_writer ])
     (lane_rows ~surface:(String.trim surface) page)
 ;;
 

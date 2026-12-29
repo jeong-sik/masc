@@ -30,10 +30,22 @@ val fields :
     in the test operator environment. Never use an unregistered row to
     establish a registered app's thread. *)
 
-val writer : Keeper_external_attention.item -> Outside_text_writer.identity
-(** The Slack account that wrote the message, by the writer's own workspace as
-    the event named it. [Unknown_writer] for a row that is no Slack message or
-    whose admission record cannot be read. *)
+val secondary_content_key : string
+val secondary_content : (string * string) list -> bool option
+(** [None] means the gateway did not preserve an unambiguous answer. *)
+
+val secondary_writers : bool option -> Outside_text_writer.identity list
+(** Only an explicit absence rules out an external attachment writer. *)
+
+val content_writers :
+  sender:Outside_text_writer.identity ->
+  secondary:bool option -> Outside_text_writer.identity list
+(** The sender and any unverified secondary author. Use for both the
+    connector and its saved conversation rows. *)
+
+val writers : Keeper_external_attention.item -> Outside_text_writer.identity list
+(** The Slack account in the saved admission and any secondary author.
+    An unreadable admission leaves the writer unknown. *)
 
 val owner_mention_channel : Keeper_external_attention.item -> string option
 (** The channel of an {!Owner_mention_route} message. [None] for every other

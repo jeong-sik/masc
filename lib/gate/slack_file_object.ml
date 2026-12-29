@@ -118,19 +118,29 @@ let decode item =
        }
 ;;
 
-let of_image item =
+type image_source = Public of string | Hosted_id of string | Hosted_url
+
+let image_source item =
   let module Wire = Connector_choice.Wire in
   let absent key = function `Assoc fields -> not (List.mem_assoc key fields) | _ -> false in
-  let open Option.Syntax in
-  let* () =
-    if Wire.string "type" item = Some "image" && absent "image_url" item
-    then Some () else None
-  in
-  let* file = Wire.field "slack_file" item in
-  let* id = Wire.string "id" file in
+  if Wire.string "type" item <> Some "image" then None
+  else if absent "slack_file" item then Option.map (fun url -> Public url) (Wire.string "image_url" item)
+  else if not (absent "image_url" item) then None
+  else
+    let open Option.Syntax in
+    let* file = Wire.field "slack_file" item in
+    match Wire.string "id" file, Wire.string "url" file with
+    | Some id, None when valid_id id && absent "url" file -> Some (Hosted_id id)
+    | None, Some _ when absent "id" file -> Some Hosted_url
+    | (Some _ | None), (Some _ | None) -> None
+;;
+
+let of_image item =
   (* A composition object names a file. Only the API's file object may
      supply its name, content type, size or authenticated download URL. *)
-  if absent "url" file then decode (`Assoc ["id", `String id]) else None
+  match image_source item with
+  | Some (Hosted_id id) -> decode (`Assoc ["id", `String id])
+  | Some (Public _ | Hosted_url) | None -> None
 ;;
 
 let download_url file =

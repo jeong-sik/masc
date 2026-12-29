@@ -1519,9 +1519,9 @@ let test_a_waiting_call_of_the_owner_checks_its_cable_again () =
   let read () = Intake.observe_single_heartbeat_stimulus ~ctx ~meta_after_triage:meta stimulus in
   (match read () with
    | Intake.Stimulus_observed
-       [ { event_kind = Keeper_world_observation.External_attention { writer; _ }; _ } ] ->
+       [ { event_kind = Keeper_world_observation.External_attention { writers; _ }; _ } ] ->
      check bool "the turn's record names the account that wrote it" true
-       (writer = Outside_text_laws.Slack_account (Some "T123", "UCOLLEAGUE"))
+       (writers = [ Outside_text_laws.Slack_account (Some "T123", "UCOLLEAGUE") ])
    | Intake.Stimulus_observed _ -> fail "the turn did not get the post"
    | Intake.Stimulus_owner_mention_withdrawn _ -> fail "the cable was read as gone"
    | Intake.Stimulus_owner_mention_cable_unread _ -> fail "the cable was not read"

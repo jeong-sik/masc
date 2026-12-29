@@ -43,6 +43,17 @@ type piece =
       (** A [<!…>] escape this module does not name, or a date without its
           fallback, exactly as written. *)
 
+val valid_user_id : string -> bool
+val valid_subteam_id : string -> bool
+val valid_channel_id : string -> bool
+(** Exact IDs for structured mentions and channel destinations. *)
+
+val fold_direct_mentions :
+  ('a -> start:int -> stop:int -> string -> 'a) -> 'a -> string -> 'a
+(** In order, the bare [<@U…>] or [<@W…>] and strict [<!subteam^S…|label>]
+    tokens a Keeper may preserve in prose. A group label is optional. Byte
+    offsets delimit the original token, [stop] excluded. No entity decoding. *)
+
 val escape : string -> string
 (** Plain text as Slack writes it: [&], [<] and [>] as entities, nothing else
     changed, so it holds no escape. [render ~user (escape s) = s] for every
@@ -64,8 +75,20 @@ val pieces : string -> piece list
     label if it has one; a link needs a non-empty target without whitespace.
     Linear in the length of the text. *)
 
+val iter_escapes : (piece -> unit) -> string -> unit
+(** Visit the wire escapes in order without copying or decoding plain runs.
+    Equivalent to iterating {!pieces} with [Text] runs omitted. *)
+
+val mentioned_ids : string -> string list * string list
+(** User IDs and well-formed group IDs in one pass. Each list keeps the
+    first occurrence of each ID. This does not look up any names. *)
+
 val user_ids : string -> string list
 (** The user ids the text mentions, in first-mention order, each once. *)
+
+val web_link : ?https_only:bool -> string -> string option
+(** An HTTP(S) address suitable for display, without a userinfo field.
+    Does not initiate or authorize any request. *)
 
 val markdown_link : url:string -> label:string option -> string
 (** A link as {!render} writes it. *)

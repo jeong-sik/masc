@@ -6,7 +6,8 @@ module SP = Masc.Keeper_surface_post
 (* ── thread_ts / blocks tool args ───────────────────────────────── *)
 
 let block ?(block_type = "section") () =
-  `Assoc [ ("type", `String block_type); ("text", `String "t") ]
+  `Assoc [ ("type", `String block_type)
+         ; ("text", `Assoc ["type", `String "plain_text"; "text", `String "t"]) ]
 
 let test_thread_ts_args_decode () =
   check (result (option string) string) "absent decodes to None" (Ok None)
@@ -644,6 +645,38 @@ let test_approved_discord_input_carries_reply () =
   | Ok _ -> fail "a Discord post decoded as another connector"
   | Error detail -> fail detail
 
+(* Exercise the examples the built-in Skill actually ships, through the
+   same Markdown parser, post validation and approval replay as a Keeper. *)
+let test_shipped_slack_block_examples () =
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let guide =
+    match Embedded_skills.read "slack-keeper/references/blocks.md" with
+    | Some text -> text
+    | None -> fail "the shipped Slack Skill has no block guide"
+  in
+  let examples =
+    Masc.Keeper_chat_blocks.parse_text_to_blocks guide
+    |> List.filter_map (function
+      | Masc.Keeper_chat_blocks.Code { cap = Some "json"; source = Some body; _ } -> Some body
+      | _ -> None)
+  in
+  if examples = [] then fail "the Slack Skill gave no usable JSON examples";
+  List.iteri (fun i example ->
+    let expect = function
+      | Ok result -> result
+      | Error detail -> failf "Slack example %d: %s" (i + 1) detail
+    in
+    let blocks = expect (posted_blocks (Yojson.Safe.from_string example |> Yojson.Safe.Util.to_list)) in
+    let mention_user_ids = expect (SP.slack_mention_targets ~mention_user_ids:[] blocks) in
+    let approved = Replay.connector_post_gate_input ~connector:"slack" ~channel_id:"CDOCS"
+        ~content:"Example" ~mention_user_ids ~blocks () in
+    match expect (Replay.connector_post_replay_of_gate_input approved) with
+    | Replay.Replay_slack_post post ->
+      check bool "a reader can see the approved content" true
+        (post.blocks = blocks && String.trim (Slack_block_text.document post.blocks) <> "")
+    | _ -> fail "a Slack example replayed on another service") examples
+;;
+
 let test_blocks_args_decode () =
   check bool "absent decodes to None" true
     (SP.blocks_of_args ~surface:"slack" (`Assoc []) = Ok None);
@@ -707,20 +740,129 @@ let test_template_args_become_blocks () =
 let test_nested_block_limits_and_replay () =
   let module R = Masc.Keeper_connector_post_replay in
   let direct = posted_blocks in
-  let replay ?ask_id blocks =
-    R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content:"분기 매출"
-      ~mention_user_ids:[] ?ask_id ~blocks ()
+  let replay ?ask_id ?(mention_user_ids = []) ?(content = "분기 매출") blocks =
+    R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content
+      ~mention_user_ids ?ask_id ~blocks ()
     |> R.connector_post_replay_of_gate_input in
   let container children =
     `Assoc ["type", `String "container";
             "title", `Assoc ["type", `String "plain_text"; "text", `String "결과"];
             "child_blocks", `List children] in
   let divider = block ~block_type:"divider" () in
+  let rich = Yojson.Safe.from_string {|{"type":"rich_text","elements":[
+    {"type":"rich_text_section","elements":[{"type":"user","user_id":"U1"},
+     {"type":"text","text":"example <@U3>"},{"type":"usergroup","usergroup_id":"S1"}]}]}|} in
+  let calls = [container [rich; Yojson.Safe.from_string {|{"type":"section","text":
+     {"type":"mrkdwn","text":"<@U1> linked <@W2>"}}|}]] in
+  let targets = SP.slack_mention_targets ~mention_user_ids:["U1"] calls in
+  check (result (list string) string) "one recipient set for approval"
+    (Ok ["S1"; "U1"; "W2"]) targets;
+  check bool "approved recipients must include every called account" true
+    (Result.is_error (replay ~mention_user_ids:["U1"] calls));
+  check bool "exact recipients replay" true
+    (Result.is_ok (replay ~mention_user_ids:(Result.get_ok targets) calls));
+  let content = "check <!subteam^S1|@dev> with <@W2>" in
+  check bool "replay checks the fallback even without a block recipient" true
+    (Result.is_error (replay ~content ~mention_user_ids:["W2"] [divider]));
+  check bool "a complete prose roster can replay" true
+    (Result.is_ok (replay ~content ~mention_user_ids:["S1"; "W2"] [divider]));
+  let members = List.init SP.max_user_mentions (fun i -> "U" ^ string_of_int (100 + i)) in
+  check bool "the recipient cap spans content and blocks" true
+    (Result.is_error (SP.slack_mention_targets ~mention_user_ids:members calls));
   let full = List.init (SP.max_rich_blocks - 2) (fun _ -> divider) @ [container [divider]] in
   let over = divider :: full in
   let same name expected blocks =
     check bool (name ^ " direct") expected (Result.is_ok (direct blocks));
     check bool (name ^ " approval replay") expected (Result.is_ok (replay blocks)) in
+  let element kind fields = `Assoc (("type", `String kind) :: fields) in
+  let panel controls = [element "context_actions" ["elements", `List controls]] in
+  let label text = element "plain_text" ["text", `String text] in
+  let choice text = `Assoc ["text", label text; "value", `String "<@U9>"] in
+  let feedback = element "feedback_buttons"
+      ["positive_button", choice "Helpful"; "negative_button", choice "Unhelpful";
+       "disabled", `Bool true; "disabled_reason", label "Voting closed"] in
+  let icon = element "icon_button"
+      ["icon", `String "trash"; "text", label "Remove"; "value", `String "not for readers";
+       "visible_to_user_ids", `List [`String "U1"]] in
+  let pair = panel [feedback; icon] in
+  same "only the two documented context controls" true pair;
+  check string "keep the control labels without callback data" "Helpful\n\nUnhelpful\n\nRemove"
+    (Slack_block_text.document pair);
+  same "a missing feedback choice" false
+    (panel [element "feedback_buttons" ["positive_button", choice "Yes"]]);
+  same "only a trash icon is supported" false
+    (panel [element "icon_button" ["icon", `String "other"; "text", label "Other"]]);
+  same "the context panel holds five controls" true (panel (List.init 5 (fun _ -> icon)));
+  same "the sixth control is refused" false (panel (List.init 6 (fun _ -> icon)));
+  let misplaced = panel [icon; element "button" ["text", label "Open"]] in
+  same "a normal button cannot be a context control" false misplaced;
+  (match direct misplaced with
+   | Error reason ->
+     check bool "the repair points at the element" true
+       (String_util.contains_substring reason "blocks[0].elements[1].type")
+   | Ok _ -> fail "a normal button reached context_actions");
+  same "a feedback control belongs under context_actions" false
+    [element "actions" ["elements", `List [feedback]]];
+  let input widget = [element "input" ["label", label "Date"; "element", widget]] in
+  same "an input label with a date picker" true (input (element "datepicker" []));
+  let action widget = [element "actions" ["elements", `List [widget]]] in
+  let accessory widget = [element "section" ["text", label "Review"; "accessory", widget]] in
+  let menu_text = element "mrkdwn" ["text", `String "*Launch*"] in
+  let offered text = `Assoc ["text", text; "value", `String "launch"] in
+  let choices count = `List (List.init count (fun i ->
+    let value = Int.to_string (succ i) in `Assoc ["text", label value; "value", `String value])) in
+  let menu = element "static_select" ["options", choices 2] in
+  List.iter (fun place ->
+    same "the three interactive slots accept a menu" true (place menu);
+    same "reject a control unknown to Block Kit" false (place (element "surprise" [])))
+    [input; action; accessory];
+  same "a menu cannot omit its options" false (action (element "multi_static_select" []));
+  let group = `Assoc ["label", label "Plan"; "options", choices 2] in
+  let grouped = ["option_groups", `List [group]] in
+  same "a group supplies its own choices" true (action (element "multi_static_select" grouped));
+  same "a static menu cannot contain groups and plain options" false
+    (action (element "static_select" (("options", choices 2) :: grouped)));
+  same "the maximum static menu" true (action (element "static_select" ["options", choices 100]));
+  same "oversized static menu" false (action (element "static_select" ["options", choices 101]));
+  let styled = ["options", `List [offered menu_text]] in
+  same "radio labels accept mrkdwn" true (input (element "radio_buttons" styled));
+  same "select labels are plain" false (input (element "static_select" styled));
+  same "checkbox limit" false (accessory (element "checkboxes" ["options", choices 11]));
+  same "overflow accepts five" true (accessory (element "overflow" ["options", choices 5]));
+  same "overflow limit" false (action (element "overflow" ["options", choices 6]));
+  same "overflow does not collect input" false (input (element "overflow" ["options", choices 2]));
+  let linked = ["options", `List [`Assoc ["text", label "Docs"; "value", `String "a";
+                                          "url", `String "https://example.org/docs"]]] in
+  same "only overflow options can open a link" true (action (element "overflow" linked));
+  same "an input choice cannot open a link" false (input (element "radio_buttons" linked));
+  let plain = element "plain_text_input" [] in
+  same "plain text belongs to input" true (input plain);
+  same "plain text cannot be a section accessory" false (accessory plain);
+  same "plain text is not an action" false (action plain);
+  let other_surfaces =
+    [ "file_input", []
+    ; "number_input", ["is_decimal_allowed", `Bool false]
+    ; "email_text_input", []
+    ; "url_text_input", []
+    ; "rich_text_input", ["initial_value", rich] ] in
+  List.iter (fun (kind, fields) ->
+    let widget = element kind (("action_id", `String "note") :: fields) in
+    List.iter (fun place ->
+      same (kind ^ " is unavailable in messages") false (place widget))
+      [input; action; accessory]) other_surfaces;
+  same "datetime picker in actions" true (action (element "datetimepicker" []));
+  same "datetime picker outside actions or input" false (accessory (element "datetimepicker" []));
+  let workflow url =
+    element "workflow_button" ["text", label "Open"; "action_id", `String "launch-flow";
+      "workflow", `Assoc ["trigger", `Assoc ["url", `String url]]] in
+  same "workflow uses a link trigger" true
+    (accessory (workflow "https://slack.com/shortcuts/Ft123/example"));
+  same "an invalid trigger" false (action (workflow "local"));
+  same "a workflow button is not an input" false
+    (input (workflow "https://slack.com/shortcuts/Ft123/example"));
+  same "an input label cannot be mrkdwn" false
+    [element "input" ["label", element "mrkdwn" ["text", `String "Date"];
+                      "element", element "datepicker" []]];
   same "exact fit" true full;
   same "nested overflow" false over;
   let layout fallback =
@@ -733,7 +875,8 @@ let test_nested_block_limits_and_replay () =
     [`Assoc ["type", `String "container"; "title", `Assoc ["type", `String "mrkdwn"; "text", `String "title"];
              "child_blocks", `List [divider]]];
   let controls id =
-    let button = `Assoc ["type", `String "button"; "action_id", `String id] in
+    let button = `Assoc ["type", `String "button"; "action_id", `String id;
+                         "text", `Assoc ["type", `String "plain_text"; "text", `String "Go"]] in
     [container [`Assoc ["type", `String "actions"; "elements", `List [button]]]] in
   let ask_id = "ask0123456789abcdef" in
   let question = controls (Slack_ask_choice.action_id 1) in
@@ -803,6 +946,8 @@ let suites =
   [ ( "thread and blocks args"
     , [ test_case "thread_ts decode closes its domain" `Quick
             test_thread_ts_args_decode
+      ; test_case "the shipped Slack examples survive approval" `Quick
+        test_shipped_slack_block_examples
       ; test_case "blocks decode closes its domain" `Quick
             test_blocks_args_decode
       ; test_case "a template becomes blocks or is refused" `Quick

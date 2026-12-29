@@ -57,12 +57,11 @@ val record_external_attention :
   (Masc.Keeper_external_attention.item, string) result
 (** The durable attention producer of both the triggered and ambient lanes. *)
 
-val recorded_named_mentions :
+val recorded_message_context :
   base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->
-  Masc.Keeper_external_attention.named_mention list
-(** Whom the message [ts] mentions by name, from its first record. Empty for
-    a message this Keeper has no record of; a log that cannot be read is
-    logged and leaves the list empty. *)
+  (Masc.Keeper_external_attention.named_mention list * bool option,
+   Masc.Keeper_external_attention.read_error) result
+(** Saved mentioned accounts and the secondary content flag, if recorded. *)
 
 val record_reaction_attention :
   app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->

@@ -134,29 +134,11 @@ let page_writers ~kind_of (page : Rest.conversations_replies_ok) =
   in
   List.concat_map
     (fun ({ Rest.message; reactions; files = (_ : Slack_file_object.t list) } : Rest.thread_message) ->
-       message_writer ~kind_of message :: List.concat_map reactors reactions)
+       let others = List.concat_map reactors reactions in
+       Slack_message_admission.content_writers ~sender:(message_writer ~kind_of message)
+         ~secondary:(Some (Slack_block_text.has_secondary_content message.blocks))
+       @ others)
     messages
-;;
-
-let subteam_ids text =
-  let seen = Hashtbl.create 4 in
-  List.filter_map
-    (function
-      | Slack_wire_text.Usergroup_mention { usergroup_id; _ }
-        when Keeper_surface_post.valid_slack_subteam_id usergroup_id
-             && not (Hashtbl.mem seen usergroup_id) ->
-        Hashtbl.replace seen usergroup_id ();
-        Some usergroup_id
-      | Slack_wire_text.Usergroup_mention _
-      | Slack_wire_text.Text _
-      | Slack_wire_text.User_mention _
-      | Slack_wire_text.Channel_mention _
-      | Slack_wire_text.Broadcast _
-      | Slack_wire_text.Date _
-      | Slack_wire_text.Link _
-      | Slack_wire_text.Unknown_special _ ->
-        None)
-    (Slack_wire_text.pieces text)
 ;;
 
 let mentions_wire (message : Rest.history_message) =
@@ -200,6 +182,14 @@ let string_list_field name = function
   | values -> [ name, `List (List.map (fun value -> `String value) values) ]
 ;;
 
+let secondary_writer_fields secondary =
+  match Slack_message_admission.secondary_writers secondary with
+  | [] -> []
+  | _ :: _ ->
+    let unknown = Outside_text_writer.Standing Outside_text_laws.Unknown in
+    [ "secondary_writer", `String (Outside_text_writer.writer_label unknown) ]
+;;
+
 let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; reactions }
   : Yojson.Safe.t =
   let author_name =
@@ -212,8 +202,7 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
     | Some _, (Some _ | None) | None, None -> []
   in
   let mentions = mentions_wire message in
-  let mentioned_users = Slack_wire_text.user_ids mentions in
-  let mentioned_groups = subteam_ids mentions in
+  let mentioned_users, mentioned_groups = Slack_wire_text.mentioned_ids mentions in
   let render =
     Slack_wire_text.render
       ~user:(fun ~user_id ~label ->
@@ -229,6 +218,7 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
      @ author_name
      @ optional "team_id" message.Rest.team_id
      @ [ "writer", `String (writer message) ]
+     @ secondary_writer_fields (Some (Slack_block_text.has_secondary_content message.blocks))
      @ optional "bot_id" message.Rest.bot_id
      @ optional "subtype" message.Rest.subtype
      @ optional "thread_ts" message.Rest.thread_ts

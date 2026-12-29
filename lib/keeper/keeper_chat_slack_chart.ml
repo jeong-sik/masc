@@ -1,39 +1,8 @@
 module Blocks = Keeper_chat_blocks
 
-(* Slack's limits on a data_visualization block, in characters
-   (https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block). *)
-let title_chars = 50
-let axis_label_chars = 50
-let name_chars = 20
-let max_series = 12
-let max_points = 20
-let max_pie_segments = 12
-
 let charts_per_message = Slack_limits.charts_per_message
 
 open Result.Syntax
-
-let within ~what ~limit text =
-  let count = Slack_limits.utf_16_units text in
-  if count <= limit
-  then Ok text
-  else Error (Printf.sprintf "%s is %d characters; Slack takes %d" what count limit)
-;;
-
-(* A title and every name Slack needs to hold a character. *)
-let name ~what ~limit text =
-  if String.trim text = ""
-  then Error (Printf.sprintf "%s is empty" what)
-  else within ~what ~limit text
-;;
-
-let rec all_ok = function
-  | [] -> Ok []
-  | Ok value :: rest ->
-    let* rest = all_ok rest in
-    Ok (value :: rest)
-  | Error reason :: _ -> Error reason
-;;
 
 (* Keep short decimals readable without rounding distinct points together. *)
 let number value =
@@ -46,136 +15,42 @@ let axis_label = function
   | Some _ | None -> None
 ;;
 
-(* Descriptions use the validated slices and categories that go to Slack.
-   Defer number formatting when only the block or the prose is needed. *)
-let pie_segments (chart : Blocks.chart_block) =
-  match Blocks.pie_slices chart with
-  | [] -> Error "a pie needs a slice above zero"
-  | slices when List.exists (fun (_, value) -> not (Float.is_finite value)) slices ->
-    Error "a slice adds up past the largest number Slack can take"
-  | slices when List.length slices > max_pie_segments ->
-    Error
-      (Printf.sprintf "a pie has %d slices; Slack takes %d" (List.length slices) max_pie_segments)
-  | slices ->
-    let* segments =
-      all_ok
-        (List.map
-           (fun (label, value) ->
-              let* label = name ~what:"a slice name" ~limit:name_chars label in
-              Ok (`Assoc [ "label", `String label; "value", `Float value ]))
-           slices)
-    in
-    let describe () =
-      let lines = List.map (fun (label, value) -> label ^ " = " ^ number value) slices in
-      String.concat "\n" (chart.title :: lines)
-    in
-    Ok (`Assoc [ "type", `String "pie"; "segments", `List segments ], describe)
-;;
-
-let axis_chart ~kind (chart : Blocks.chart_block) =
-  let categories = Blocks.chart_categories chart in
-  let names = List.map (fun (s : Blocks.chart_series) -> s.label) chart.series in
-  let* () =
-    if List.length chart.series > max_series
-    then
-      Error
-        (Printf.sprintf "the chart has %d series; Slack takes %d" (List.length chart.series) max_series)
-    else Ok ()
-  in
-  let* () =
-    if List.length categories > max_points
-    then
-      Error
-        (Printf.sprintf "the chart has %d points; Slack takes %d" (List.length categories) max_points)
-    else Ok ()
-  in
-  let* () =
-    if List.length (List.sort_uniq String.compare names) <> List.length names
-    then Error "two series share a name; Slack needs each name once"
-    else Ok ()
-  in
-  let* () =
-    if List.length (List.sort_uniq String.compare categories) <> List.length categories
-    then Error "two points share a label; Slack needs each label once"
-    else Ok ()
-  in
-  let* categories =
-    all_ok (List.map (name ~what:"a point label" ~limit:name_chars) categories)
-  in
-  let* series =
-    all_ok
-      (List.map
-         (fun (s : Blocks.chart_series) ->
-            let* series_name = name ~what:"a series name" ~limit:name_chars s.label in
-            if List.length s.values <> List.length categories
-            then
-              Error
-                (Printf.sprintf
-                   "series %S has %d values for %d labels; Slack needs one value per label"
-                   s.label (List.length s.values) (List.length categories))
-            else
-              Ok
-                (`Assoc
-                    [ "name", `String series_name
-                    ; ( "data"
-                      , `List
-                          (List.map2
-                             (fun label value ->
-                                `Assoc [ "label", `String label; "value", `Float value ])
-                             categories s.values) )
-                    ]))
-         chart.series)
-  in
-  (* An empty axis title draws as no title, so it is left out. *)
-  let optional_label key label =
-    match axis_label label with
-    | None -> Ok []
-    | Some text ->
-      let* text = within ~what:key ~limit:axis_label_chars text in
-      Ok [ key, `String text ]
-  in
-  let* x_label = optional_label "x_label" chart.x_label in
-  let* y_label = optional_label "y_label" chart.y_label in
-  let describe () =
-    (* Print the shared labels once, even for a full 12 by 20 chart.
-       Repeating escaped labels per point can exceed the post limit. *)
-    let title = match axis_label chart.y_label with
-      | None -> chart.title
-      | Some unit -> chart.title ^ " (" ^ unit ^ ")"
-    in
-    let columns = String.concat ", " categories in
-    let heading = match axis_label chart.x_label with
-      | None -> columns
-      | Some label -> label ^ " · " ^ columns
-    in
-    let row (s : Blocks.chart_series) =
-      s.label ^ " = " ^ String.concat ", " (List.map number s.values)
-    in
-    String.concat "\n" (title :: heading :: List.map row chart.series)
-  in
-  Ok
-    (`Assoc
-        [ "type", `String kind
-        ; "series", `List series
-        ; ( "axis_config"
-          , `Assoc
-              ([ "categories", `List (List.map (fun label -> `String label) categories) ]
-               @ x_label
-               @ y_label) )
-        ], describe)
-;;
-
+(* Keep the prose lazy so a streaming prefix only builds the wire block.
+   Authored blocks and charts drawn from fences obey [Slack_chart]'s rules. *)
 let visualization (chart : Blocks.chart_block) =
-  let* title = name ~what:"the title" ~limit:title_chars chart.title in
-  let* body, describe =
-    match chart.chart_type with
-    | Some Blocks.Chart_pie -> pie_segments chart
-    | Some Blocks.Chart_bar -> axis_chart ~kind:"bar" chart
-    | Some Blocks.Chart_area -> axis_chart ~kind:"area" chart
-    | Some Blocks.Chart_line | None -> axis_chart ~kind:"line" chart
+  let title = chart.title in
+  let axes kind =
+    let categories = Blocks.chart_categories chart in
+    let x_label = axis_label chart.x_label and y_label = axis_label chart.y_label in
+    let series = List.map (fun (s : Blocks.chart_series) ->
+      s.label, List.map (fun v -> `Float v) s.values) chart.series in
+    let describe () =
+      let title = match y_label with
+        | None -> title | Some unit -> title ^ " (" ^ unit ^ ")" in
+      let columns = String.concat ", " categories in
+      let heading = match x_label with
+        | None -> columns | Some label -> label ^ " · " ^ columns in
+      let row (s : Blocks.chart_series) =
+        s.label ^ " = " ^ String.concat ", " (List.map number s.values) in
+      String.concat "\n" (title :: heading :: List.map row chart.series)
+    in
+    Slack_chart.Axis {kind; categories; series; x_label; y_label}, describe
   in
-  let block = `Assoc [ "type", `String "data_visualization"; "title", `String title; "chart", body ] in
-  Ok (describe, block)
+  let plot, describe =
+    match chart.chart_type with
+    | Some Blocks.Chart_pie ->
+      let slices = Blocks.pie_slices chart in
+      let describe () =
+        let lines = List.map (fun (label, v) -> label ^ " = " ^ number v) slices in
+        String.concat "\n" (title :: lines)
+      in
+      Slack_chart.Pie (List.map (fun (k, v) -> k, `Float v) slices), describe
+    | Some Blocks.Chart_bar -> axes Bar
+    | Some Blocks.Chart_area -> axes Area
+    | Some Blocks.Chart_line | None -> axes Line
+  in
+  let+ block = Slack_chart.block ~title plot in
+  describe, block
 ;;
 
 let data_visualization chart = Result.map snd (visualization chart)
@@ -205,7 +80,7 @@ let row_chars =
 
 (* A data table shows [<@U1>] as written. Markdown shows the name. *)
 let calls_nobody text =
-  List.for_all
+  not (String.contains text '<') || List.for_all
     (function
       | Slack_wire_text.Text _ -> true
       | User_mention _ | Channel_mention _ | Usergroup_mention _ | Broadcast _ | Date _ | Link _
@@ -404,6 +279,11 @@ let describe_visuals visuals =
 let split ?(block_budget = Tool_shard_types.max_rich_blocks) ?(fits = fun _ -> true) ~open_fence source =
   let text, visuals = drawn ~audience:Message ~block_budget ~fits ~open_fence source in
   { text; visuals = List.map snd visuals; visual_fallback = describe_visuals visuals }
+;;
+
+let prose source =
+  fst (drawn ~audience:Message ~block_budget:Tool_shard_types.max_rich_blocks
+         ~fits:(fun _ -> true) ~open_fence:Keep source)
 ;;
 
 let fallback_text ?(fits = fun _ -> true) source =

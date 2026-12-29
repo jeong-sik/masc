@@ -16,6 +16,7 @@ type reading =
   { authored_text : string  (** What the writer typed, without blocks or files. *)
   ; written_text : string  (** What the message shows in Slack. *)
   ; content : string  (** [written_text] with a line per file: what the Keeper reads. *)
+  ; has_secondary_content : bool  (** Whether the rendered message includes secondary attachments. *)
   ; named_mentions : Masc.Keeper_external_attention.named_mention list
       (** Whom the message mentions by a name in [content], apart from the
           app's own bot. A mention nobody could name keeps its id there. *)

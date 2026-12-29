@@ -177,6 +177,12 @@ val slack_files_of_args :
 (** The tool arguments' {!slack_files}. Slack-only: refuses [as_voice_message]
     on Slack and refuses [attachment_ids] on surfaces outside Slack. *)
 
+val slack_mention_targets :
+  ?content:string -> mention_user_ids:string list -> rich_block list -> (string list, string) result
+(** Combine the people and groups explicitly called by the post with
+    those called in the supplied prose and blocks. A recorded question has
+    no mentionable prose. One sorted roster goes to approval and replay. *)
+
 val validate_slack_blocks : question:bool -> rich_block list -> (unit, string) result
 (** Validate the full message tree before it waits for an approval, and again
     when the approved post is read back. Refuses more than {!max_rich_blocks}

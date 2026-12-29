@@ -886,7 +886,7 @@ let autonomous_input_speaker observation =
 let event_entry (event : Keeper_world_observation.pending_board_event) =
   match event.event_kind with
   | Keeper_world_observation.External_attention counterpart ->
-    Outside_text_laws.Embedded [ counterpart.writer ]
+    Outside_text_laws.Embedded counterpart.writers
   | Keeper_world_observation.Work_event { received = Some quoted; _ } ->
     Outside_text_laws.Embedded quoted.quoted_writers
   | Keeper_world_observation.Delegate_completed answer ->

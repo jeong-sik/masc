@@ -28,6 +28,7 @@ val encode_line :
   ?external_message_id:string ->
   ?workspace_id:string ->
   ?sender_workspace_id:string ->
+  ?slack_secondary_content:bool ->
   ?dashboard_sender:Authz_types.User_id.t ->
   ?speaker:speaker ->
   ?audio:audio_clip ->

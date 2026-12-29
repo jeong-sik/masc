@@ -102,7 +102,7 @@ let record_external_attention ~content =
       { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
       ; viewing_context = None }
     ~reading:
-      { Server_slack_names.authored_text = content; written_text = content; content; named_mentions = [] }
+      { Server_slack_names.authored_text = content; written_text = content; content; has_secondary_content = false; named_mentions = [] }
     ~files:[]
 
 (* The names of the conversations these tests write in. The gateway asks

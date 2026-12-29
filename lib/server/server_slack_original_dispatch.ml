@@ -72,7 +72,10 @@ let dispatch_original ~(app : Server_slack_gateway_app.gateway_app) ~writer ~bot
       ~is_app_mention:admission.Server_slack_original_messages.is_app_mention ~channel_id ~channel_name
       ~reply_to_thread_ts ~user_id ~sender_team_id:admission.Server_slack_original_messages.sender_team_id ~ts
       ~mentions:(Keeper_external_attention.authored_mentions original)
-      ~source_has_attachments:(original.attachments <> Some [])
+      (* A fork handles the sender's own text only. A preview needs the
+         full route so its secondary writer reaches the session record. *)
+      ~source_has_attachments:(original.attachments <> Some []
+        || Slack_message_admission.secondary_content original.metadata <> Some false)
       ~attachments:(Server_slack_inbound.slack_file_refs original)
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
   in

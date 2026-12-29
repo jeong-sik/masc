@@ -113,12 +113,23 @@ let test_group_fields () =
   let invalid name block =
     check bool name true (Result.is_error (Tree.message_block_count [block])) in
   let fallback kind = `Assoc ["type", `String kind] in
-  let stable = List.map fallback
-      ["context"; "divider"; "header"; "image"; "rich_text"; "section"; "table"; "video"] in
-  List.iter (fun items ->
-    check (result int string) "only the layout and its visible child count"
-      (Ok 2) (Tree.message_block_count [grid (`List items)])) [ []; stable ];
+  let stable =
+    [ `Assoc ["type", `String "context"; "elements", `List [plain "note"]]
+    ; fallback "divider"; `Assoc ["type", `String "header"; "text", plain "summary"]
+    ; json {|{"type":"image","alt_text":"example","slack_file":{"id":"F1"}}|}
+    ; json {|{"type":"rich_text","elements":[{"type":"rich_text_section",
+               "elements":[{"type":"text","text":"one"}]}]}|}
+    ; section "details"
+    ; json {|{"type":"table","rows":[[{"type":"raw_text","text":"summary"}]]}|}
+    ; json {|{"type":"video","alt_text":"tour","title":{"type":"plain_text","text":"Tour"},
+              "video_url":"https://example.org/embed","thumbnail_url":"https://example.org/t.png"}|} ] in
+  check (result int string) "the default view counts the layout and its child"
+    (Ok 2) (Tree.message_block_count [grid (`List [])]);
+  check (result int string) "fallback replaces the layout and its child"
+    (Ok 8) (Tree.message_block_count [grid (`List stable)]);
   invalid "fallback must be an array" (grid (`String "copy"));
+  reads "invalid fallback does not erase the displayed rows" ["분기"; "primary"]
+    (wire [grid (`String "copy")]);
   invalid "fallback items must be blocks" (grid (`List [`String "copy"]));
   invalid "a child layout is not a fallback" (grid (`List [grid (`List [])]));
   invalid "markdown is not a fallback" (grid (`List [fallback "markdown"]));
@@ -159,6 +170,21 @@ let test_plain_tables () =
       (List.hd (String.split_on_char ' ' reason))
   | Ok _ -> fail "accepted a malformed nested number"
 
+let test_fallback_table_limits () =
+  let cell text = `Assoc ["type", `String "raw_text"; "text", `String text] in
+  let table rows = `Assoc ["type", `String "table"; "rows", `List rows] in
+  let grid primary fallback = layout ~fallback:(`List [fallback]) [row [slot "standard" primary]] in
+  let short = `List [cell "x"] in
+  let wide = `List (List.init 21 (fun _ -> cell "x")) in
+  let large = table [`List [cell (String.make 6000 'x')]] in
+  let refused name blocks = check bool name true (Result.is_error (Tree.message_block_count blocks)) in
+  refused "fallback table row limit" [grid (section "x") (table (List.init 101 (fun _ -> short)))];
+  refused "fallback table column limit" [grid (section "x") (table [wide])];
+  refused "fallback shares the table budget with surrounding blocks"
+    [large; container [grid (section "x") large]];
+  check (result int string) "the two layouts spend separate table budgets"
+    (Ok 2) (Tree.message_block_count [grid large large])
+
 let test_cumulative_limits () =
   let valid name blocks =
     match Tree.message_block_count blocks with
@@ -186,12 +212,60 @@ let test_cumulative_limits () =
   let data_button = cells "data_table" [[text 1]; [action]] in
   valid "count only the button text" [data 19_996; data_button];
   refused "button text overflows" [data 19_997; data_button];
+  let alternate n fallback =
+    `Assoc ["type", `String "action_cell";
+            "element", `Assoc ["type", `String "button"; "text", plain (String.make n 'a')];
+            "fallback", fallback] in
+  let pair = cells "data_table" [[text 1; text 1]; [alternate 75 (text 1); alternate 1 (text 75)]] in
+  valid "budget counts one coherent client view" [data 19_921; pair];
+  refused "fallback must fit across the message"
+    [data 19_996; cells "data_table" [[text 1]; [alternate 1 (text 3)]]];
+  refused "button text must fit even if the replacement is short"
+    [cells "data_table" [[text 1]; [alternate 76 (text 1)]]];
+  refused "action cells cannot be nested in fallbacks"
+    [cells "data_table" [[text 1]; [alternate 1 action]]];
   refused "column count changes" [cells "data_table" [[text 1]; [text 1; text 1]]];
   refused "a data table needs a body" [cells "data_table" [[text 1]]];
   refused "a formatted header is not sortable"
     [cells "data_table" [[json {|{"type":"rich_text","elements":[]}|}]; [text 1]]];
   refused "number cell needs a sorting value"
     [cells "data_table" [[text 1]; [json {|{"type":"raw_number","text":"5건"}|}]]]
+
+let test_authored_charts_and_embeds () =
+  let refused name block =
+    check bool name true (Result.is_error (Tree.message_block_count [block])) in
+  let point label value = `Assoc ["label", `String label; "value", `Int value] in
+  let series name points = `Assoc ["name", `String name; "data", `List points] in
+  let plotted body = `Assoc ["type", `String "data_visualization"; "title", `String "Sales"; "chart", body] in
+  let axes rows = plotted (`Assoc ["type", `String "area"; "series", `List rows;
+    "axis_config", `Assoc ["categories", `List [`String "Mon"; `String "Tue"]]]) in
+  let reversed = [point "Tue" 7; point "Mon" (-1)] in
+  let good = axes [series "orders" reversed] in
+  check bool "area charts allow negative data" true (Result.is_ok (Tree.message_block_count [good]));
+  refused "missing category" (axes [series "orders" [point "Mon" 3]]);
+  refused "duplicate observation" (axes [series "orders" [point "Tue" 3; point "Tue" 4]]);
+  refused "duplicate series name" (axes [series "orders" reversed; series "orders" reversed]);
+  refused "measures the same emoji units as the chart fence"
+    (axes [series (String.concat "" (List.init 11 (fun _ -> "📈"))) reversed]);
+  refused "nonpositive pie slice" (plotted (`Assoc ["type", `String "pie";
+      "segments", `List [point "X" 0]]));
+  let video url title =
+    `Assoc ["type", `String "video"; "alt_text", `String "Demo"; "title", title;
+            "author_name", `String "Min"; "provider_name", `String "Studio";
+            "thumbnail_url", `String "https://example.org/poster";
+            "video_url", `String url] in
+  let embed = "https://example.org/embed" in
+  let demo = video embed (plain "Demo") in
+  check bool "published video" true (Result.is_ok (Tree.message_block_count [demo]));
+  reads "a video shows people and provider, not its iframe URL" ["Demo"; "Min · Studio"] (wire [demo]);
+  refused "a video needs an HTTPS player" (video "http://example.org/embed" (plain "Demo"));
+  refused "video title is a plain text object" (video embed (`String "Demo"));
+  refused "video title takes fewer than 200 characters" (video embed (plain (String.make 200 'v')));
+  refused "card actions must be buttons" (json {|{"type":"card","actions":[{"type":"image"}]}|});
+  refused "a disabled tooltip needs a disabled button" (json {|{"type":"actions","elements":[
+    {"type":"button","text":{"type":"plain_text","text":"go"},
+     "disabled_reason":{"type":"plain_text","text":"try tomorrow"}}]}|})
+;;
 
 let test_styled_text () =
   let rich = json {|{"type":"rich_text","elements":[
@@ -232,6 +306,11 @@ let test_styled_text () =
 let test_typed_message_is_read_once () =
   let typed text elements =
     wire ~text [`Assoc ["type", `String "rich_text"; "elements", json elements]] in
+  reads "an empty paragraph separates readable sections" ["first\n\nlast"]
+    (typed "first\n\nlast"
+       {|[{"type":"rich_text_section","elements":[{"type":"text","text":"first"}]},
+          {"type":"rich_text_section","elements":[]},
+          {"type":"rich_text_section","elements":[{"type":"text","text":"last"}]}]|});
   reads "a list" ["- list three\n- list two"]
     (typed "• list three\n• list two"
        {|[{"type":"rich_text_list","style":"bullet","indent":0,"elements":[
@@ -289,6 +368,8 @@ let test_a_post_an_app_made_is_read_once () =
    around it is read. *)
 let test_an_unknown_kind_is_named () =
   let unknown = json {|{"type":"future_block","value":"private"}|} in
+  check bool "an unknown block cannot leave as an approved post" true
+    (Result.is_error (Tree.message_block_count [unknown]));
   reads "a block" ["주간 요약"; "앞"; "[unread Slack content: future_block]"; "뒤"]
     (wire ~text:"주간 요약" [section "앞"; unknown; section "뒤"]);
   let sentence = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
@@ -365,6 +446,134 @@ let test_media_and_controls () =
   check (list string) "attachments with native blocks" (List.take 3 expected)
     (Text.shown ~render ~text:"" (Text.of_message (`Assoc ["attachments", `List [nested]])))
 
+let test_rich_content_and_notifications () =
+  let rich = json {|{"type":"rich_text","elements":[
+    {"type":"rich_text_section","elements":[
+      {"type":"text","text":"승인","style":{"underline":true,"highlight":true}},
+      {"type":"text","text":" "},{"type":"user","user_id":"UBOT"},
+      {"type":"text","text":" "},{"type":"date","timestamp":1700000000,"format":"{date_short}",
+       "fallback":"Nov 14","url":"https://example.org/calendar"},
+      {"type":"text","text":" "},{"type":"file","file_id":"F1","url":"private"},
+      {"type":"link","text":"표시","url":"https://example.org/internal","style":{"unlink":true}}]},
+    {"type":"rich_text_list","style":"ordered","indent":2,"offset":2,"border":0,
+      "elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"next"}]}]},
+    {"type":"rich_text_preformatted","language":"ocaml","border":1,
+      "elements":[{"type":"text","text":"let x = \"<@U2>\""}]},
+    {"type":"rich_text_quote","elements":[{"type":"text","text":"next line"}]}]}|} in
+  let blocks = [rich] in
+  check bool "the form can be sent" true (Result.is_ok (Tree.message_block_count blocks));
+  let expected =
+    "<mark><u>승인</u></mark> @봇 [Nov 14](https://example.org/calendar) [file F1]표시\n"
+    ^ "    3. next\n```ocaml\nlet x = \"<@U2>\"\n```\n> next line" in
+  reads "formatted message" [expected] (wire ~text:"fallback" blocks);
+  check (result (list string) string) "only a genuine user element calls someone" (Ok ["UBOT"])
+    (Text.notification_targets blocks);
+  let _, files = Text.with_files (wire blocks) in
+  check bool "a file link alone does not authorize a download" true (files = []);
+  let grid = layout ~fallback:(`List [json {|{"type":"section",
+      "text":{"type":"mrkdwn","text":"<@WFALLBACK>"}}|}])
+      [row [slot "standard" (section "<@UEXAMPLE>")]] in
+  check (result (list string) string) "fallback calls someone even when the primary is plain"
+    (Ok ["WFALLBACK"]) (Text.notification_targets [grid]);
+  let broadcast = json {|{"type":"rich_text","elements":[{"type":"rich_text_section",
+      "elements":[{"type":"broadcast","range":"everyone"}]}]}|} in
+  check bool "the post does not notify a whole workspace" true
+    (Result.is_error (Text.notification_targets [broadcast]))
+;;
+
+let test_invalid_rich_text_and_message_fields () =
+  let invalid name block =
+    check bool name true (Result.is_error (Tree.message_block_count [block])) in
+  let bad style = `Assoc ["type", `String "rich_text"; "elements", `List [
+    `Assoc ["type", `String "rich_text_list"; "style", `String style;
+      "elements", json {|[{"type":"rich_text_section","elements":[{"type":"text","text":"1"}]}]|}]]] in
+  invalid "list style" (bad "numbered");
+  reads "unknown list is not silently rendered as bullets"
+    ["one"; "[unread Slack content: rich_text_list]"] (wire ~text:"one" [bad "numbered"]);
+  let partial = json {|{"type":"rich_text","elements":[
+    {"type":"rich_text_list","style":"bullet","elements":[
+      {"type":"rich_text_section","elements":[{"type":"text","text":"before"}]},
+      {"type":"unknown"},
+      {"type":"rich_text_section","elements":42},
+      {"type":"rich_text_section","elements":[{"type":"date","fallback":"Nov 14"}]}]}]}|} in
+  reads "valid list entries survive unreadable siblings"
+    ["- before\n- [unread Slack content: unknown]\n- [unread Slack content: rich_text_section]\n- Nov 14"]
+    (wire [partial]);
+  invalid "a malformed list remains invalid for posting" partial;
+  invalid "nesting a list directly" (json {|{"type":"rich_text","elements":[
+    {"type":"rich_text_list","style":"bullet","elements":[{"type":"rich_text_list"}]}]}|});
+  let pre = json {|{"type":"rich_text","elements":[{"type":"rich_text_preformatted",
+     "elements":[{"type":"user","user_id":"UBOT"}]}]}|} in
+  invalid "no mentions inside preformatted content" pre;
+  invalid "same grammar for a nested table cell"
+    (`Assoc ["type", `String "table"; "rows", `List [`List [pre]]]);
+  invalid "same grammar for a container title"
+    (`Assoc ["type", `String "container"; "rich_text_title", pre; "child_blocks", `List [section "x"]]);
+  invalid "styles are booleans" (json {|{"type":"rich_text","elements":[{"type":"rich_text_section",
+    "elements":[{"type":"text","text":"A","style":{"bold":1}}]}]}|});
+  invalid "a date needs a format" (json {|{"type":"rich_text","elements":[{"type":"rich_text_section",
+    "elements":[{"type":"date","timestamp":10}]}]}|});
+  invalid "a section needs text or fields" (json {|{"type":"section"}|});
+  invalid "field length" (`Assoc ["type", `String "section";
+      "fields", `List [plain (String.make 2001 'x')]]);
+  invalid "header length" (`Assoc ["type", `String "header"; "text", plain (String.make 151 'x')]);
+  invalid "context maximum" (`Assoc ["type", `String "context";
+      "elements", `List (List.init 11 (fun _ -> plain "a"))]);
+  invalid "two hosted image sources" (json {|{"type":"image","alt_text":"caption",
+      "slack_file":{"id":"F1","url":"private"}}|});
+  invalid "hosted and public image at once" (json {|{"type":"section",
+      "text":{"type":"plain_text","text":"meeting"},"accessory":{"type":"image","alt_text":"agenda",
+        "slack_file":{"id":"F1"},"image_url":"https://example.org/p.png"}}|});
+  invalid "read-only remote file blocks" (json {|{"type":"file","external_id":"1","source":"remote"}|});
+  invalid "invalid accessible row heading" (json {|{"type":"data_table","caption":"numbers",
+      "row_header_column_index":1,"rows":[[{"type":"raw_text","text":"a"}],
+      [{"type":"raw_text","text":"b"}]]}|});
+  invalid "a repeated task identifier" (json {|{"type":"plan","title":"Review","tasks":[
+    {"task_id":"run","title":"One","status":"complete"},{"task_id":"run","title":"Two","status":"error"}]}|});
+  invalid "a plan task rejects a different block type"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":"section","task_id":"run","title":"Prepare","status":"pending"}]}|});
+  invalid "a plan task rejects a non-string type"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":42,"task_id":"run","title":"Prepare","status":"pending"}]}|});
+  let pending = json {|{"type":"plan","title":"Review","tasks":[
+    {"task_id":"run","title":"Prepare","status":"pending"},
+    {"type":"task_card","task_id":"next","title":"Check","status":"pending"}]}|} in
+  check (result int string) "plan accepts pending tasks with and without an explicit task card type"
+    (Ok 1) (Tree.message_block_count [pending]);
+  check string "pending status survives reading" "Review\n\nPrepare · pending\n\nCheck · pending"
+    (Text.document [pending]);
+  invalid "a plan task with explicit null has a malformed discriminator"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":null,"task_id":"run","title":"Prepare","status":"pending"}]}|});
+  invalid "a plan task type cannot be declared twice"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":"task_card","type":"task_card","task_id":"run","title":"Prepare","status":"pending"}]}|});
+  invalid "a standalone task card still requires a supported status"
+    (json {|{"type":"task_card","task_id":"run","title":"Prepare","status":"pending"}|});
+  let task = json {|{"type":"task_card","title":"검토","task_id":"check","status":"complete",
+     "sources":[{"type":"url","url":"https://example.org/proof","text":"근거"}]}|} in
+  check bool "task includes an attributed source" true (Result.is_ok (Tree.message_block_count [task]));
+  reads "sources are visible" ["검토 · complete"; "근거 (https://example.org/proof)"] (wire [task])
+;;
+
+let test_secondary_fields () =
+  let attached = json {|[
+    {"pretext":"start","author_name":"Reporter","title":"Summary","title_link":"https://example.org",
+     "text":"literal <@UBOT>","mrkdwn_in":["fields"],"private_metadata":"hidden",
+     "fields":[{"title":"owner","value":"<@UBOT>"}],"footer":"end","fallback":"hidden",
+     "actions":[{"text":"hidden","value":"hidden"}],
+     "blocks":[{"type":"context","elements":[{"type":"plain_text","text":"inside"}]}]},
+    {"fallback":"plain fallback","callback_id":"hidden"}
+  ]|} in
+  let payload = `Assoc (("attachments",attached) :: Yojson.Safe.Util.to_assoc (wire ~text:"body" [])) in
+  reads "legacy attachments keep visible text in order"
+    ["body"; "start"; "Reporter"; "[Summary](https://example.org)"; "literal <@UBOT>";
+     "owner — @봇"; "inside"; "end"; "plain fallback"] payload;
+  check bool "authorship requires a separate standing" true
+    (Text.has_secondary_content (Text.of_message payload))
+;;
+
 let () =
   run "Slack message blocks"
     [ "structure",
@@ -372,7 +581,12 @@ let () =
       ; test_case "invalid layout" `Quick test_invalid_tree
       ; test_case "layout fallback and container headings" `Quick test_group_fields
       ; test_case "plain table rows and nested error paths" `Quick test_plain_tables
+      ; test_case "fallback table budgets" `Quick test_fallback_table_limits
+      ; test_case "authored chart data, video and buttons" `Quick test_authored_charts_and_embeds
       ; test_case "shared message budgets" `Quick test_cumulative_limits
+      ; test_case "rich content and notifications" `Quick test_rich_content_and_notifications
+      ; test_case "authored message fields" `Quick test_invalid_rich_text_and_message_fields
+      ; test_case "secondary attachments" `Quick test_secondary_fields
       ; test_case "styled text" `Quick test_styled_text
       ; test_case "a typed message is read once" `Quick test_typed_message_is_read_once
       ; test_case "a mention keeps the name Slack wrote" `Quick

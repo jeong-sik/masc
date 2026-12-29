@@ -1,0 +1,6 @@
+(include_subdirs no)
+
+(library
+ (name slack_limits)
+ (public_name masc.slack_limits)
+ (wrapped false))

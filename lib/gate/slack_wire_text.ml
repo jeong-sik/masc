@@ -93,6 +93,10 @@ let without_mentions s =
 
 let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 let is_id s = (not (String.equal s "")) && String.for_all is_id_char s
+let prefixed_id prefixes s = String.length s >= 2 && String.contains prefixes s.[0] && is_id s
+let valid_user_id = prefixed_id "UW"
+let valid_subteam_id = prefixed_id "S"
+let valid_channel_id = prefixed_id "CDG"
 let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false
 
 let non_blank = function
@@ -109,13 +113,10 @@ let decoded_label label = Option.map decode_entities (non_blank label)
 
 let user_mention ~raw rest =
   let user_id, label = split_label rest in
-  let well_formed_id =
-    String.length user_id >= 2 && (user_id.[0] = 'U' || user_id.[0] = 'W') && is_id user_id
-  in
   match label with
   | Some written when String.equal (String.trim written) "" -> None
   | Some _ | None ->
-    if well_formed_id then
+    if valid_user_id user_id then
       Some (User_mention { user_id; label = Option.map decode_entities label; raw })
     else None
 
@@ -166,55 +167,101 @@ let rec close_of text from =
     | '<' -> None
     | _ -> close_of text (from + 1)
 
-let pieces text =
-  let len = String.length text in
-  let run = Buffer.create len in
-  let acc = ref [] in
-  let flush () =
-    if Buffer.length run > 0 then begin
-      acc := Text (decode_entities (Buffer.contents run)) :: !acc;
-      Buffer.clear run
-    end
+(* Both grammars use the same token boundaries. Malformed candidates
+   remain in the next plain run. [decode] sees just the bracket contents. *)
+let fold_brackets ~decode f init text =
+  let rec next acc pos =
+    match String.index_from_opt text pos '<' with
+    | None -> acc
+    | Some start ->
+      match close_of text (start + 1) with
+      | None -> next acc (start + 1)
+      | Some last ->
+        let stop = last + 1 in
+        match decode (start + 1) last with
+        | None -> next acc stop
+        | Some item -> next (f acc ~start ~stop item) stop
   in
-  let plain_char i =
-    Buffer.add_char run text.[i];
-    i + 1
-  in
-  let rec loop i =
-    if i < len then
-      if text.[i] <> '<' then loop (plain_char i)
-      else
-        match close_of text (i + 1) with
-        | None -> loop (plain_char i)
-        | Some close -> (
-          let raw = String.sub text i (close - i + 1) in
-          match escape_of ~raw (String.sub text (i + 1) (close - i - 1)) with
-          | None -> loop (plain_char i)
-          | Some piece ->
-            flush ();
-            acc := piece :: !acc;
-            loop (close + 1))
-  in
-  loop 0;
-  flush ();
-  List.rev !acc
+  next init 0
 
-let user_ids text =
-  let seen = Hashtbl.create 8 in
-  List.filter_map
-    (function
-      | User_mention { user_id; _ } when not (Hashtbl.mem seen user_id) ->
-        Hashtbl.replace seen user_id ();
-        Some user_id
-      | User_mention _ | Text _ | Channel_mention _ | Usergroup_mention _ | Broadcast _
-      | Date _ | Link _ | Unknown_special _ ->
-        None)
-    (pieces text)
+(* Authored prose has a narrower grammar than received wire text. A live
+   word boundary cannot split a group label or smuggle another escape. *)
+let fold_direct_mentions f init text =
+  let label_char c =
+    let n = Char.code c in
+    n > 0x20 && n <> 0x7f && c <> '&' && c <> '|' in
+  let group = "!subteam^" in
+  let direct first last =
+    let len = last - first in
+    if len > 1 && text.[first] = '@' then
+      let id = String.sub text (first + 1) (len - 1) in
+      if valid_user_id id then Some id else None
+    else if len > String.length group
+         && String.equal (String.sub text first (String.length group)) group then
+      let id, label = split_label (String.sub text (first + String.length group)
+          (len - String.length group)) in
+      let valid s = s <> "" && String.for_all label_char s in
+      if valid_subteam_id id && Option.fold ~none:true ~some:valid label
+      then Some id else None
+    else None
+  in
+  fold_brackets ~decode:direct f init text
+
+let fold_wire f init text =
+  let decode first last =
+    let raw = String.sub text (first - 1) (last - first + 2) in
+    escape_of ~raw (String.sub text first (last - first)) in
+  fold_brackets ~decode f init text
+
+let pieces text =
+  let length = String.length text in
+  let plain first stop acc =
+    if first = stop then acc
+    else
+      let run = if first = 0 && stop = length then text
+        else String.sub text first (stop - first) in
+      Text (decode_entities run) :: acc in
+  let add (first, acc) ~start ~stop piece =
+    stop, piece :: plain first start acc in
+  let first, acc = fold_wire add (0, []) text in
+  List.rev (plain first length acc)
+
+let iter_escapes visit text =
+  fold_wire (fun () ~start:_ ~stop:_ item -> visit item) () text
+
+let mentioned_ids text =
+  let users = ref [] and groups = ref [] in
+  let seen = lazy (Hashtbl.create 8) in
+  let add list id =
+    let seen = Lazy.force seen in
+    if not (Hashtbl.mem seen id) then (
+      Hashtbl.add seen id ();
+      list := id :: !list)
+  in
+  iter_escapes (function
+    | User_mention {user_id; _} -> add users user_id
+    | Usergroup_mention {usergroup_id; _} when valid_subteam_id usergroup_id ->
+      add groups usergroup_id
+    | Usergroup_mention _ | Text _ | Channel_mention _ | Broadcast _
+    | Date _ | Link _ | Unknown_special _ -> ()) text;
+  List.rev !users, List.rev !groups
+
+let user_ids text = fst (mentioned_ids text)
 
 let broadcast_text = function
   | Here -> "@here"
   | Channel_members -> "@channel"
   | Everyone -> "@everyone"
+
+let web_link ?(https_only = false) raw =
+  match Url_text.read_as_written raw with
+  | None -> None
+  | Some uri ->
+  match Uri.scheme uri, Uri.host uri, Uri.userinfo uri with
+  | Some (("https" | "http") as scheme), Some host, None
+    when (not https_only || scheme = "https") && host <> "" && not (String.exists (function
+      | '<' | '>' | '\\' | '\127' -> true | c -> c <= ' ') raw) -> Some raw
+  | _ -> None
 
 let markdown_link ~url ~label =
   match label with
@@ -222,7 +269,8 @@ let markdown_link ~url ~label =
   | Some _ | None -> url
 
 let render ~user ~channel ~usergroup text =
-  pieces text
+  if not (String.contains text '<') then decode_entities text
+  else pieces text
   |> List.map (function
     | Text plain -> plain
     | User_mention { user_id; label; raw } -> (

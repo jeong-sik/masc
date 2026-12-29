@@ -24,6 +24,30 @@ let contains haystack needle =
   in
   scan 0
 
+let test_slack_chart_keeps_observations () =
+  let module Blocks = Masc.Keeper_chat_blocks in
+  let read source =
+    let block = Yojson.Safe.from_string source in
+    let checked = Slack_block_structure.message_block_count [block] in
+    (match checked with Ok _ -> () | Error detail -> fail detail);
+    match Blocks.parse_text_to_blocks (Slack_block_text.document [block]) with
+    | [ Blocks.Chart chart ] -> chart
+    | _ -> fail "an incoming Slack visualization did not reach the chart reader"
+  in
+  let area = read {|{"type":"data_visualization","title":"Sales","chart":{"type":"area",
+    "axis_config":{"categories":["Mon","Tue"]},"series":[{"name":"orders","data":[
+      {"label":"Tue","value":7},{"label":"Mon","value":-1}]}]}}|} in
+  (match area.series with
+   | [series] ->
+     check (list (pair string (float 0.))) "values follow category names"
+       ["Mon", -1.; "Tue", 7.] (List.combine (Blocks.chart_categories area) series.values)
+   | _ -> fail "one series expected");
+  let pie = read {|{"type":"data_visualization","title":"By region","chart":{"type":"pie",
+    "segments":[{"label":"Seoul","value":14}]}}|} in
+  check (list (pair string (float 0.))) "one slice retains its own label"
+    ["Seoul", 14.] (Blocks.pie_slices pie)
+;;
+
 let test_a_bar_chart_becomes_a_slack_chart () =
   let split = split_keep ("Sales went up.\n\n" ^ fence bar ^ "\n\nThat is all.") in
   check string "the fence leaves the text" "Sales went up.\n\nThat is all." split.text;
@@ -339,7 +363,8 @@ let test_a_picture_slack_would_refuse_stays_a_link () =
 let () =
   run "Keeper_chat_slack_chart"
     [ ( "data_visualization"
-      , [ test_case "a bar chart becomes a Slack chart" `Quick test_a_bar_chart_becomes_a_slack_chart
+      , [ test_case "Slack observations survive the chart reader" `Quick test_slack_chart_keeps_observations
+        ; test_case "a bar chart becomes a Slack chart" `Quick test_a_bar_chart_becomes_a_slack_chart
         ; test_case "no type is a line with numbered points" `Quick
             test_no_type_is_a_line_with_numbered_points
         ; test_case "a pie reads both dashboard shapes" `Quick test_a_pie_reads_both_dashboard_shapes

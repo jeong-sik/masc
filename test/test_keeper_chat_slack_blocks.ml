@@ -232,13 +232,8 @@ let test_message_blocks_render_visible_stable_mentions () =
     Masc.Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[ "U060QL6SV1V"; "S01EXR354RF" ]
       "**PR report** <@U060QL6SV1V> <!subteam^S01EXR354RF> raw <@U_UNTRUSTED> <!here>"
   in
-  check int "mention plus markdown" 2 (List.length blocks);
-  let mention = json_string (List.hd blocks) in
-  check bool "a person the text calls is not named above it" false
-    (contains mention "<@U060QL6SV1V>");
-  check bool "Slack subteam mention remains visible" true
-    (contains mention "<!subteam^S01EXR354RF>");
-  let markdown = json_string (List.nth blocks 1) in
+  check int "neither inline recipient needs a prefix" 1 (List.length blocks);
+  let markdown = json_string (List.hd blocks) in
   check bool "report uses native markdown" true
     (contains markdown "**PR report**");
   check bool "validated inline user mention stays intact" true
@@ -255,8 +250,22 @@ let test_message_blocks_render_visible_stable_mentions () =
       "hi <@U060QL6SV1V> <!subteam^S01EXR354RF> <@U_UNTRUSTED> <!channel>"
   in
   check string "file comment keeps validated user and subteam mentions"
-    "<!subteam^S01EXR354RF>\nhi <@U060QL6SV1V> <!subteam^S01EXR354RF> &lt;@U_UNTRUSTED&gt; &lt;!channel&gt;"
-    comment
+    "hi <@U060QL6SV1V> <!subteam^S01EXR354RF> &lt;@U_UNTRUSTED&gt; &lt;!channel&gt;"
+    comment;
+  let content = "<!subteam^S1|@dev> and <!subteam^S2>" in
+  let mention_user_ids = ["S1"; "U2"] in
+  let expected = "<@U2>\n<!subteam^S1|@dev> and &lt;!subteam^S2&gt;" in
+  check string "file comments use the approved roster, including labelled groups" expected
+    (Masc.Keeper_chat_slack_blocks.file_comment_text ~mention_user_ids content);
+  let wire = Masc.Keeper_chat_slack_post.build_message_body ~allow_subteam:true
+      ~mention_user_ids ~channel:"C1" ~content ~blocks:[] () |> Yojson.Safe.from_string in
+  check string "the message fallback uses the same roster" expected
+    Yojson.Safe.Util.(wire |> member "text" |> to_string);
+  let wire = Masc.Keeper_chat_slack_post.build_message_body ~allow_subteam:true
+      ~mention_user_ids:[] ~channel:"C1" ~content ~blocks:[] () |> Yojson.Safe.from_string in
+  check string "an empty approved roster is explicit"
+    "&lt;!subteam^S1|@dev&gt; and &lt;!subteam^S2&gt;"
+    Yojson.Safe.Util.(wire |> member "text" |> to_string)
 
 (* The person is mentioned where the text calls them: in the block people read
    and in the text Slack notifies with, and on no line of their own. *)

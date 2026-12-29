@@ -54,6 +54,9 @@ val user_line_writer : Keeper_chat_store.chat_message -> Outside_text_writer.ide
     a-turn-that-read-others-text-asks-before-acting-outward §3.1): the row
     does not say who sent it. *)
 
+val user_line_writers : Keeper_chat_store.chat_message -> Outside_text_writer.identity list
+(** The sender and any unverified secondary writers on the row. *)
+
 val row_writer :
   facts:Outside_text_writer.facts ->
   principal:Outside_text_writer.principal ->
@@ -75,9 +78,9 @@ val sending_keeper : Keeper_chat_store.chat_message -> Keeper_identity.Keeper_id
 (** The Keeper that sent a user line. [None] for a line somebody else wrote. *)
 
 val lane_writers : surface:string -> Keeper_chat_store.history_page -> Outside_text_writer.identity list
-(** The writers of the rows {!respond} shows for [surface], one per row. A
-    user line is its writer ({!row_writer}'s identity); every other line keeps
-    no record of the session that wrote it and is [Unknown_writer]. *)
+(** All writers of the rows {!respond} shows for [surface]. A user row
+    contributes {!user_line_writers}. Every other row names no original
+    writer and contributes [Unknown_writer]. *)
 
 val own_rows :
   keeper_name:string ->

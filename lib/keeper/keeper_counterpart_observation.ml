@@ -8,7 +8,7 @@ type t = {
   user_id : string option;
   user_name : string option;
   authority : Keeper_chat_types.speaker_authority;
-  writer : Outside_text_writer.identity;
+  writers : Outside_text_writer.identity list;
   content : string;
 }
 
@@ -26,19 +26,19 @@ let workspace_id_of_surface = function
   | Keeper_external_attention.Gate _ -> None
 ;;
 
-let writer_of (item : Keeper_external_attention.item) =
+let writers_of (item : Keeper_external_attention.item) =
   match item.conversation.surface, item.actor.actor_id with
   | Keeper_external_attention.Slack _, (Some (_ : string) | None) ->
-    Slack_message_admission.writer item
-  | Keeper_external_attention.Discord _, Some user -> Outside_text_laws.Discord_account user
-  | Keeper_external_attention.Discord _, None -> Outside_text_laws.Unknown_writer
+    Slack_message_admission.writers item
+  | Keeper_external_attention.Discord _, Some user -> [ Outside_text_laws.Discord_account user ]
+  | Keeper_external_attention.Discord _, None -> [ Outside_text_laws.Unknown_writer ]
   | ( ( Keeper_external_attention.Dashboard _
       | Keeper_external_attention.Webhook _
       | Keeper_external_attention.Agent
       | Keeper_external_attention.Broadcast
       | Keeper_external_attention.Gate _ )
     , (Some (_ : string) | None) ) ->
-    Outside_text_laws.Unknown_writer
+    [ Outside_text_laws.Unknown_writer ]
 ;;
 
 let of_external_attention (item : Keeper_external_attention.item) =
@@ -48,7 +48,7 @@ let of_external_attention (item : Keeper_external_attention.item) =
   ; user_id = item.actor.actor_id
   ; user_name = item.actor.display_name
   ; authority = item.actor.authority
-  ; writer = writer_of item
+  ; writers = writers_of item
   ; content = item.content_preview
   }
 ;;

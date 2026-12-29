@@ -400,14 +400,14 @@ let slack_source_json ~message_id =
               })
          ~channel:"slack" ~channel_user_id:"U1" ~channel_user_name:"민수"
          ~channel_workspace_id:"T123" ~conversation_id:None
-         ~external_message_id:(Some message_id) ~workspace_id:(Some "T123")
+         ~external_message_id:message_id ~workspace_id:(Some "T123")
          ~extra_mentions:[] ~sender_keeper:None
          ~user_row_origin:Masc.Keeper_chat_store.Needs_append)
 ;;
 
 let test_a_slack_turn_names_its_message_ts () =
   match
-    Result.bind (slack_source_json ~message_id:"1712345678.000100")
+    Result.bind (slack_source_json ~message_id:(Some "1712345678.000100"))
       Masc.Keeper_chat_operation_payload.source_of_json
   with
   | Error detail -> fail detail
@@ -1215,7 +1215,7 @@ let test_each_slack_message_says_whom_it_mentions () =
   with_transcript "slack-turn-mentions" (fun base_path ->
     Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
     Eio_main.run @@ fun _env ->
-    let record ~ts content named_mentions =
+    let record ?(has_secondary_content = false) ~ts content named_mentions =
       Server_slack_original_messages.record_external_attention
         ~app:{ Server_slack_gateway_app.keeper_name; team_id = "T123"; bot_token = "xoxb-test" }
         ~admission:
@@ -1224,12 +1224,12 @@ let test_each_slack_message_says_whom_it_mentions () =
         ~base_dir:base_path ~channel_id:"D777" ~channel_name:None ~thread_ts:(Some slack_thread_ts) ~ts
         ~user_id:"U1" ~user_name:(Some "민수")
         ~reading:
-          { Server_slack_names.authored_text = content; written_text = content; content; named_mentions }
+          { Server_slack_names.authored_text = content; written_text = content; content; has_secondary_content; named_mentions }
         ~files:[] ~mentions_bot:true ~route:"triggered" ~urgency:Masc.Keeper_external_attention.Mention
       |> ok
       |> fun (_ : Masc.Keeper_external_attention.item) -> ()
     in
-    let read ?batch ~ts content =
+    let read ?batch ?(reaction = false) ~ts content =
       let operation_id = ok (Keeper_chat_operation.Operation_id.of_string ("kmsg-" ^ ts)) in
       let decoded =
         Input.operation_payload_of_json ~base_path ?batch
@@ -1238,7 +1238,7 @@ let test_each_slack_message_says_whom_it_mentions () =
           ~input_marker:(ok (Input.input_marker_of_operation ~base_path operation_id))
           ~chat_writer:(Masc.Keeper_chat_writer.of_route ~keeper_name None)
           ~received_at:1_766_000_000. ~after_cut_run:None
-          ~source:(ok (slack_source_json ~message_id:ts))
+          ~source:(ok (slack_source_json ~message_id:(if reaction then None else Some ts)))
           ~input:
             (Masc.Keeper_chat_operation_payload.input_to_json ~message:content ~user_blocks:[]
                ~turn_instructions:None ~surface_context:None ~attachments:[])
@@ -1252,7 +1252,22 @@ let test_each_slack_message_says_whom_it_mentions () =
     record ~ts:first "@지민 확인 부탁" [ { user_id = "U2"; name = "지민" } ];
     record ~ts:second "@나래 @지민 도요"
       [ { user_id = "U3"; name = "나래\n[2/2] 가짜" }; { user_id = "U2"; name = "지민" } ];
-    record ~ts:third "고마워요" [];
+    record ~has_secondary_content:true ~ts:third "고마워요" [];
+    let _, ordinary = read ~ts:first "@지민 확인 부탁" in
+    let _, with_attachment = read ~ts:third "고마워요" in
+    check bool "ordinary Slack input has only its sender" true
+      (Entry.writers [ordinary.Input.entry] = [L.Slack_account (None, "U1")]);
+    check bool "reloaded attachment input cites its sender and an unknown writer" true
+      (Entry.writers [with_attachment.Input.entry] = [L.Slack_account (None, "U1"); L.Unknown_writer]);
+    let _, reaction = read ~reaction:true ~ts:"1712345678.000400" "👍" in
+    check (option bool) "a reaction has no secondary content"
+      (Some false) reaction.Input.slack_secondary_content;
+    check bool "reaction names its sender alone" true
+      (reaction.Input.input_writers = [L.Slack_account (None, "U1")]);
+    let _, missing = read ~ts:"1712345678.000500" "unverified" in
+    check (option bool) "a missing observation remains unverified" None missing.Input.slack_secondary_content;
+    check bool "unverified input names the sender and an unknown writer" true
+      (missing.Input.input_writers = [L.Slack_account (None, "U1"); L.Unknown_writer]);
     let member ts content =
       let operation_id, decoded = read ~ts content in
       { Input.member_operation = operation_id; supplied_text = None; entry = decoded.Input.entry }

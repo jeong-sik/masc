@@ -83,6 +83,7 @@ let roster_message ~surface ~speaker_id : Store.chat_message =
   ; external_message_id = None
   ; workspace_id = None
   ; sender_workspace_id = None
+  ; slack_secondary_content = None
   ; dashboard_sender = None
   ; speaker =
       Some
@@ -387,14 +388,21 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
          ; in_thread ~channel_id:"C2" ~thread_ts:"T1" "U_OTHER_CHANNEL"
          ]))
 
-(* A post reads [<@ID>] in its text as a reply does. Everything else that
-   looks like a mention stays text and asks for nobody. *)
+(* The strict tokens the wire keeps also determine the approval roster. *)
 let test_a_post_mentions_the_people_its_text_calls () =
   let mentions = Masc.Keeper_surface_slack_post.mentions_of_post in
   check (result (list string) string) "called in the text and named beside it, each once"
     (Ok [ "S0GROUP"; "U0BESIDE"; "U0TEXT" ])
     (mentions ~mention_user_ids:[ "S0GROUP"; "U0BESIDE" ]
        "<@U0TEXT> please ask <@U0BESIDE>, then tell <@U0TEXT>");
+  check (result (list string) string) "a strict inline group counts once"
+    (Ok ["S1"; "W2"])
+    (mentions ~mention_user_ids:[]
+       "ask <!subteam^S1|@dev>, <!subteam^S1> and <@W2> about <!subteam^S9|a b> <@W3|text>");
+  let question = Masc.Keeper_surface_slack_post.slack_question_blocks
+      "ask <!subteam^S1|@dev> and <@W2>" in
+  check (result (list string) string) "a question cannot acquire recipients"
+    (Ok []) (SP.slack_mention_targets ~mention_user_ids:[] question);
   check (result (list string) string) "text that calls nobody"
     (Ok [])
     (mentions ~mention_user_ids:[]
@@ -402,7 +410,7 @@ let test_a_post_mentions_the_people_its_text_calls () =
   check (result (list string) string) "an id that is chart data calls nobody"
     (Ok [ "U0READER" ])
     (mentions ~mention_user_ids:[]
-       "For <@U0READER>\n\n```chart\n{\"type\":\"bar\",\"title\":\"Revenue\",\"labels\":[\"<@U0LABEL>\"],\"series\":[{\"label\":\"Won\",\"values\":[9]}]}\n```");
+       "For <@U0READER>\n\n```chart\n{\"type\":\"bar\",\"title\":\"Revenue\",\"labels\":[\"<@U0LABEL>\"],\"series\":[{\"label\":\"<!subteam^S0DATA>\",\"values\":[9]}]}\n```");
   let everyone count =
     List.init count (fun i -> Printf.sprintf "<@U0%03d>" i) |> String.concat " "
   in

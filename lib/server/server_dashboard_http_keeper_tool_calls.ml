@@ -36,7 +36,7 @@ let trace_row ~keeper_name row =
          | Error _ -> [])
     | [], _ | _ :: _, None -> []
   in
-  let effect =
+  let failure_effect =
     match outcome, Safe_ops.json_string_opt "tool" row with
     | Tool_result.Recorded_failed, Some "keeper_surface_post" ->
         (match Option.bind (Safe_ops.json_string_opt "post_failure_effect" row)
@@ -51,7 +51,7 @@ let trace_row ~keeper_name row =
     ([ "keeper", `String keeper_name; "record_kind", `String "tool_call"
      ; "ts", required "ts"; "tool", required "tool"; "duration_ms", required "duration_ms"
      ; "outcome", `String (Tool_result.recorded_call_outcome_to_string outcome) ]
-     @ receipt @ reference @ effect)
+     @ receipt @ reference @ failure_effect)
 ;;
 
 let trace_response ~config ~keeper_name req =

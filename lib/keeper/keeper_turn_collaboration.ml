@@ -34,40 +34,18 @@ let summary (turn : Log_turn.t) =
    agent prose, a prefix of a request, or a tool status lookup as a launch. *)
 let dispatched row =
   let open Option.Syntax in
-  let* raw = Safe_ops.json_string_opt "output" row in
-  let* output =
-    match Yojson.Safe.from_string raw with
-    | json -> Some json
-    | exception Yojson.Json_error _ -> None
-  in
-  let* () =
-    match Safe_ops.json_member_opt "truncated_to" row,
-          Safe_ops.json_member_opt "existing" output,
-          Safe_ops.json_string_opt "state" output,
-          Safe_ops.json_member_opt "queued_count" output with
-    | None, Some (`Bool false),
-      Some state, Some (`Int n)
-      when n >= 0 && Result.is_ok (Operation.State_name.of_label state) -> Some ()
-    | _ -> None
-  in
-  let* id = Safe_ops.json_string_opt "operation_id" output in
-  let* _ = Operation.Operation_id.of_string id |> Result.to_option in
-  let* peer =
-    match Safe_ops.json_member_opt "target_keeper" output with
-    | Some (`String peer) ->
-        let fields = Safe_ops.json_member_opt "input" row in
-        (match Option.bind fields (Safe_ops.json_member_opt "target") with
-         | None -> Some peer
-         | Some (`String target) when String.equal target peer -> Some peer
-         | Some _ -> None)
-    | Some _ -> None
-    | None ->
-        let* input = Safe_ops.json_member_opt "input" row in
-        let* target = Safe_ops.json_member_opt "target" input in
-        let* target = Keeper_invocation_contract.target_of_json target |> Result.to_option in
-        Some (Keeper_invocation_contract.target_name_of_target target)
-  in
-  Some (peer, id)
+  match Safe_ops.json_member_opt "truncated_to" row with
+  | Some _ -> None
+  | None ->
+    let* output = Safe_ops.json_string_opt "output" row in
+    (* The ledger may replace a large request with a text preview. *)
+    let input =
+      match Safe_ops.json_member_opt "input" row with
+      | Some (`String _) -> None
+      | other -> other
+    in
+    let* receipt = Keeper_delegate_receipt.submitted ~input ~output in
+    Some (receipt.target, receipt.operation_id)
 ;;
 
 let readable reads_keeper name =

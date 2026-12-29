@@ -1368,7 +1368,12 @@ yields `roster: null`. If the queue read itself fails, the row carries only
 Pass `name` to `masc_keeper_list` for details such as recent turns or a
 failure diagnosis. For a Keeper you may not read, the diagnosis says the kind of
 failure and not its cause. Submit the work with `masc_keeper_delegate`.
-Track the original target and operation ID to confirm the result.
+Use the original `target` and `operation_id` with `masc_keeper_delegate_status`
+to confirm the result. A new delegation can still be waiting when its tool
+call succeeds. When history is compacted, the sender keeps those two lookup
+values alongside the call ID for a matched acceptance. The delegated text
+stays in the archive. Older entries can roll out of the summary, so check
+the work record before repeating a request whose receipt is missing.
 
 ## Follow an input through a turn
 

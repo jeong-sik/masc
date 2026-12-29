@@ -11,6 +11,7 @@
   keeper_checkout_probe_source
   keeper_fork_installation
   keeper_turn_log_decode
+  keeper_delegate_receipt
   keeper_memory_journal_trend
   keeper_memory_snapshot_read
   keeper_memory_support_queue

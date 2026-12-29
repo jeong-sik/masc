@@ -1,21 +1,20 @@
 // Actual native preparation: no CoreMIDI destination is opened and no terminal
 // wording/layout is asserted. Inspect emitted wire decisions and saved files.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, writeFile, rm, access, mkdir, symlink, lstat, readlink, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
-const exec = promisify(execFile), native = dirname(fileURLToPath(import.meta.url))
+const exec = promisify(execFile)
 const root = await mkdtemp(join(tmpdir(), 'masc-vst-region-projection-'))
 const binary = join(root, 'music-midi')
 let cases = 0
 try {
-  await exec('xcrun', ['swiftc', '-parse-as-library', '-O', join(native, 'MidiTransport.swift'),
-    join(native, 'MidiRenderProjection.swift'), '-o', binary, '-framework', 'CoreMIDI'])
+  await exec('xcrun', ['swiftc', '-parse-as-library', '-O', ...programSources('music-midi'), '-o', binary, '-framework', 'CoreMIDI'])
   const wire = (seconds, bytes, port = 0) => ({ seconds, bytes, port })
   const region = { id: 'trimmed', source: 'source', startSeconds: 0.3, sourceStart: 0.1, sourceEnd: 0.4,
     repeatCount: 3, startNanoseconds: { numerator: '300000000', denominator: '1' },

@@ -1,4 +1,5 @@
 // The real command compiles actual playback prefix scopes without device I/O.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,10 +7,9 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 const directory=await mkdtemp(join(tmpdir(),'masc-live-midi-reservations-'))
 try {
- const names=['MidiTransport','UmpTransport','UmpOutput','UmpState','UmpLiveInput','UmpRegions','HybridMidiTransport','UmpLoopTransport','CaptureAudioClock','SourceAudioClock','WaveLoopClock','PulseAudioClock','PulseLoopClock','LiveMidiReservations','LiveMidiMain']
  const main=(await readFile(new URL('LiveMidiMain.swift',import.meta.url),'utf8')).replace('format: args[4])','format: args[4], nativeProtocol: { _ in CommandLine.arguments[3].contains("native1") ? .midi1 : .midi2 })')
  await writeFile(join(directory,'Main.swift'),main)
- let result=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...names.filter(name=>name!=='LiveMidiMain').map(name=>new URL(name+'.swift',import.meta.url).pathname),join(directory,'Main.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
+ let result=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...programSources('music-midi-live',{without:['LiveMidiMain']}),join(directory,'Main.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(result.status,0,result.stderr)
  let serial=0
  async function inspect(plan,format,fail=false,native1=false){

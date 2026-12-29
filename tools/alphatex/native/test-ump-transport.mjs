@@ -1,5 +1,6 @@
 // Production UMP protocol/clock/cleanup decisions with synthetic send and clock
 // edges. Real CoreMIDI delivery is a separate installed runtime scenario.
+import { sourceGroups, sourcePaths } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -201,7 +202,7 @@ precondition(reviewSent.isEmpty && expired.state == .ended && expiredEnds==1,"ex
 print("UMP_DECISIONS_PASS: UInt64 source clocks, no early send, complete ordered late stream, original release/expression, MIDI2 zero velocity ownership, uncertain release retry, pedals/SysEx cleanup, group/global ownership, invalid packet/binding refusal, endpoint loss; live voice/pedal/PN/bank/program/relative baseline reconstruction, attack and Detach baselines only, stateless timing messages, unchanged refused stage; silent staging, late epoch, pause/resume cleanup")
 `
   await writeFile(join(directory,'main.swift'),main)
-  let result=spawnSync('xcrun',['swiftc','-module-cache-path',join(directory,'modules'),'-D','MIDI_LIBRARY',new URL('./MidiTransport.swift',import.meta.url).pathname,new URL('./UmpState.swift',import.meta.url).pathname,join(directory,'Ump.swift'),join(directory,'main.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
+  let result=spawnSync('xcrun',['swiftc','-module-cache-path',join(directory,'modules'),'-D','MIDI_LIBRARY',...sourcePaths(sourceGroups.ump,{without:['UmpTransport','UmpOutput']}),join(directory,'Ump.swift'),join(directory,'main.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
   assert.equal(result.status,0,result.stderr)
   result=spawnSync(join(directory,'probe'),[],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);console.log(result.stdout.trim())
 }finally{await rm(directory,{recursive:true,force:true})}

@@ -1,5 +1,6 @@
 // Sample the production loop pulse against independent BigInt project/beat
 // intervals. No devices, display strings or repeat-sized message schedules.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -78,8 +79,8 @@ struct Case:Decodable{let tempo:Double;let unit:Int64,beats:Int64,rate:Double,st
 }}
 `
  await writeFile(join(root,'Probe.swift'),swift)
- const names=['WaveArrangement','WaveLoopClock','SourceAudioClock','CaptureAudioClock','PulseAudioClock','PulseLoopClock','MidiTransport','UmpTransport','UmpOutput','UmpRegions','UmpLoopTransport','HybridMidiTransport','UmpState']
- let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY','-D','ARRANGEMENT_LIBRARY',...names.map(n=>new URL(n+'.swift',import.meta.url).pathname),join(root,'Probe.swift'),'-o',join(root,'probe'),'-framework','AVFoundation','-framework','CoreAudio','-framework','CoreMIDI'],{encoding:'utf8'})
+ const files=programSources('music-arrangement')
+ let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY','-D','ARRANGEMENT_LIBRARY',...files,join(root,'Probe.swift'),'-o',join(root,'probe'),'-framework','AVFoundation','-framework','CoreAudio','-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(r.status,0,r.stderr);r=spawnSync(join(root,'probe'),[root],{encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr)
  let checked=0
  for(const row of JSON.parse(await readFile(join(root,'rows.json'),'utf8'))){

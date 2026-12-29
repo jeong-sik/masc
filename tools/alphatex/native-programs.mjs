@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// The Swift programs of the music runtime and the sources each one is made of.
+// The installer, CI and the native harnesses all compile from this table, so a
+// source added to a program reaches every one of them.
+import { spawn } from 'node:child_process'
+import { access, chmod, mkdtemp, rename, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+
+const ump = ['MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
+const sourceMidi = [...ump, 'UmpRegions', 'HybridMidiTransport', 'UmpLoopTransport']
+const clocks = ['WaveLoopClock', 'SourceAudioClock', 'CaptureAudioClock', 'PulseAudioClock', 'PulseLoopClock']
+
+export const sourceGroups = { ump, sourceMidi, clocks }
+
+// `script` marks a program whose first source holds top-level code instead of
+// an `@main` type.
+export const programs = {
+  'music-native': { sources: ['MusicSession'],
+    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true },
+  'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true },
+  'music-transport': { sources: ['MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'], script: true },
+  'music-pcm-output': { sources: ['PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
+  'music-midi': { sources: ['MidiTransport', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
+  'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
+  'music-arrangement': { sources: ['WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
+    frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'] },
+  'music-midi-input': { sources: ['MidiInput'], frameworks: ['CoreMIDI'] },
+  'music-midi-live': { sources: [...sourceMidi, 'UmpLiveInput', ...clocks, 'LiveMidiReservations', 'LiveMidiMain'],
+    defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
+}
+
+function program(name) {
+  if (!Object.hasOwn(programs, name)) throw new Error(`unknown music program: ${name}`)
+  return programs[name]
+}
+
+// `without` names the sources a harness replaces with its own edition. A name
+// the list does not hold is an error: the harness would compile both.
+export function sourcePaths(names, { without = [] } = {}) {
+  for (const name of without) if (!names.includes(name)) throw new Error(`${name} is not one of these sources`)
+  return names.filter(name => !without.includes(name)).map(name => join(here, 'native', `${name}.swift`))
+}
+export const programSources = (name, options) => sourcePaths(program(name).sources, options)
+
+export function compileArguments(name, output) {
+  const { frameworks, defines = [], script = false, infoPlist = false } = program(name)
+  return [...(script ? [] : ['-parse-as-library']), ...defines.flatMap(value => ['-D', value]), '-O',
+    ...programSources(name), '-o', output, ...frameworks.flatMap(value => ['-framework', value]),
+    ...(infoPlist ? ['-sectcreate', '__TEXT', '__info_plist', join(here, 'native', 'Info.plist')]
+      .flatMap(value => ['-Xlinker', value]) : [])]
+}
+
+export function compileProgram(name, output, { signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const compiler = spawn('xcrun', ['swiftc', ...compileArguments(name, output)],
+      { stdio: ['ignore', 'inherit', 'inherit'], signal })
+    compiler.once('error', reject)
+    compiler.once('close', (code, killed) => code === 0 ? resolve()
+      : reject(new Error(`${name} did not compile (${killed ?? `exit ${code}`})`)))
+  })
+}
+
+// A running program is never overwritten: each one is compiled beside its
+// place and renamed into it, and a program already there is left alone.
+export async function installPrograms(directory, { signal } = {}) {
+  for (const name of Object.keys(programs)) {
+    const place = join(directory, name)
+    if (await access(place, constants.X_OK).then(() => true, () => false)) continue
+    const scratch = await mkdtemp(join(directory, `.${name}.`))
+    try {
+      const built = join(scratch, name)
+      await compileProgram(name, built, { signal })
+      await chmod(built, 0o755)
+      await rename(built, place)
+    } finally { await rm(scratch, { recursive: true, force: true }) }
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const stop = new AbortController()
+  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(name, () => stop.abort())
+  const [command, name, output, ...rest] = process.argv.slice(2)
+  try {
+    if (command === 'install' && name && output === undefined) await installPrograms(name, stop)
+    else if (command === 'compile' && name && output && !rest.length) await compileProgram(name, output, stop)
+    else throw new Error('usage: native-programs.mjs install DIRECTORY | compile PROGRAM OUTPUT')
+  } catch (error) { console.error(error.message); process.exitCode = 1 }
+}

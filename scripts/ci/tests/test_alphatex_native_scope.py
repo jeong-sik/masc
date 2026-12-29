@@ -175,15 +175,14 @@ class WaveExports(unittest.TestCase):
         command = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
         # Exercise the real loop on Linux. Even the failed compiler leaves a file.
         tools = r"""
-xcrun() {
-  [[ $1 == swiftc ]] || return 1
-  while (( $# > 1 )) && [[ $1 != -o ]]; do shift; done
-  [[ $1 == -o ]] || return 1
-  echo build >> events
-  printf 'binary' > "$2" || return 1
-  [[ $FAIL != build ]]
-}
 node() {
+  if [[ ${1##*/} == native-programs.mjs ]]; then
+    [[ $# == 4 && $2 == compile && $3 == music-arrangement ]] || return 1
+    echo build >> events
+    printf 'binary' > "$4" || return 1
+    [[ $FAIL != build ]]
+    return
+  fi
   local name="${1##*/}"
   echo "$name" >> events
   if [[ $name == test-unrelated.mjs ]]; then

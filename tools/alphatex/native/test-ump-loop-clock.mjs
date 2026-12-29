@@ -1,5 +1,6 @@
 // Production rational clock/window with an independent BigInt interval oracle.
 // No MIDI/audio client, endpoint or player is constructed.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -100,7 +101,7 @@ struct ClockCase:Decodable{let tempo:Double;let start:Int64;let end:Int64;let n:
 }}
 `
  await writeFile(join(root,'Probe.swift'),swift)
- const files=['WaveArrangement.swift','WaveLoopClock.swift','SourceAudioClock.swift','CaptureAudioClock.swift','PulseAudioClock.swift','PulseLoopClock.swift','MidiTransport.swift','UmpTransport.swift','UmpOutput.swift','UmpRegions.swift','HybridMidiTransport.swift','UmpLoopTransport.swift','UmpState.swift'].map(n=>new URL(n,import.meta.url).pathname)
+ const files=programSources('music-arrangement')
  let result=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY','-D','ARRANGEMENT_LIBRARY',...files,join(root,'Probe.swift'),'-o',join(root,'probe'),'-framework','AVFoundation','-framework','CoreAudio','-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(result.status,0,result.stderr)
  result=spawnSync(join(root,'probe'),[root],{encoding:'utf8'});assert.equal(result.status,0,result.stderr)

@@ -1,10 +1,10 @@
 // Production native owner with a controlled monotonic clock and owned endpoint:
 // exact deadlines beyond binary64 precision, protocol admission and retirement.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 const directory = await mkdtemp(join(tmpdir(), 'masc-clip-clock-'))
 try {
@@ -79,8 +79,7 @@ import CoreMIDI
   print("MIDI_CLIP_CLOCK_PASS: adjacent UInt64 deadlines beyond binary64, no early send, pre-start cancel, empty Clip, overflow cleanup, metadata context isolation and malformed plan refusal")
  }
 }`)
-  const sources = ['MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState', 'MidiClipTransport']
-    .map(name => fileURLToPath(new URL(`${name}.swift`, import.meta.url)))
+  const sources = programSources('music-midi-clip')
   const built = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-D', 'MIDI_LIBRARY', '-D', 'MIDI_CLIP_LIBRARY',
     ...sources, join(directory, 'Probe.swift'), '-o', join(directory, 'probe'), '-framework', 'CoreMIDI'], { encoding: 'utf8' })
   assert.equal(built.status, 0, built.stderr)

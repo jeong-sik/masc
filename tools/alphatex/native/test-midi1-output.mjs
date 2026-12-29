@@ -1,5 +1,6 @@
 // Actual CoreMIDI private endpoints plus the production conversion/admission
 // boundary. No existing instrument, output protocol or default route is changed.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -244,8 +245,8 @@ func traceSend(_ port:MIDIPortRef,_ destination:MIDIEndpointRef,_ list:UnsafePoi
  wireTrace.record(.sendResult,port,destination,status:status);return status
 }
 `)
- const names=['MidiTransport','UmpTransport','UmpOutput','UmpState','UmpLiveInput','UmpRegions','UmpLoopTransport','HybridMidiTransport','CaptureAudioClock','SourceAudioClock','WaveLoopClock','PulseAudioClock','PulseLoopClock']
- let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...names.map(n=>n==='UmpOutput'?join(directory,'Output.swift'):new URL(n+'.swift',import.meta.url).pathname),join(directory,'Probe.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
+ const files=programSources('music-midi-live',{without:['UmpOutput','LiveMidiReservations','LiveMidiMain']})
+ let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...files,join(directory,'Output.swift'),join(directory,'Probe.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(r.status,0,r.stderr)
  r=spawnSync(join(directory,'probe'),[],{encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr);process.stdout.write(r.stdout)
 } finally {await rm(directory,{recursive:true,force:true})}

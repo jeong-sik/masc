@@ -1,10 +1,10 @@
 // Real production helper and owned CoreMIDI endpoints; no pre-existing output
 // is opened. Endpoint receipts prove native words, not physical/acoustic timing.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { importMidiClip } from '../midi-clip-source.mjs'
@@ -13,8 +13,7 @@ import { midiClipPlaybackPlan } from '../midi-clip-playback.mjs'
 const directory = await mkdtemp(join(tmpdir(), 'masc-clip-wire-'))
 const children = new Set()
 try {
-  const sources = ['MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState', 'MidiClipTransport']
-    .map(name => fileURLToPath(new URL(`${name}.swift`, import.meta.url)))
+  const sources = programSources('music-midi-clip')
   const binary = join(directory, 'music-midi-clip')
   let built = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-D', 'MIDI_LIBRARY', ...sources,
     '-o', binary, '-framework', 'CoreMIDI'], { encoding: 'utf8' })

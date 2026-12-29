@@ -1107,7 +1107,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     : null
   const toolScope = draft && toolPolicy ? {
     patch: draft, peers: peerEnabledPatches, keepers: shelf.directKeepers.map(k => k.name),
-    effects: toolPolicy.effects, pause: wiringPause, entry: judgeEntry, fromCable: splitFromCable,
+    effects: toolPolicy.effects, pause: wiringPause, entry: judgeEntry, fromCable: splitFromCable, inspect: inspectPatchCable,
   } : null
   const replaceDraft = (next: PatchbayPatch, cause: 'plan' | 'restore') => {
     if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canPlan) return
@@ -1765,7 +1765,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 ...${toolScope}
                 preferred=${approvalPath?.sources.length === 1 ? approvalPath.sources[0]!.rule.keeper : undefined}
                 startEditing=${viewing ? () => switchMode('edit') : undefined}
-                inspect=${inspectPatchCable}
                 connect=${(request: ToolConnection) => connection.connectTool(request, inspectPatchCable)}
               />
             `}

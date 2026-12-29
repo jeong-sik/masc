@@ -21,6 +21,24 @@
   min-width: 0;
 }
 .pb-split-pick > span { flex-basis: 100%; overflow-wrap: anywhere; }
+.pb-split-conflicts {
+  display: grid;
+  flex: 1 0 100%;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pb-split-conflicts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  padding-block-start: var(--sp-1);
+  border-block-start: 1px solid var(--pb-hairline-strong);
+}
+.pb-split-conflicts > div > span:first-child { color: var(--pb-ochre); font-weight: 600; }
+.pb-split-conflicts .pb-btn { min-width: 0; white-space: normal; overflow-wrap: anywhere; justify-self: start; }
 .pb-split-pick .pb-dsl-select { width: 100%; min-width: 0; }
 .pb-split-pick :is(select, button) {
   max-width: 100%;

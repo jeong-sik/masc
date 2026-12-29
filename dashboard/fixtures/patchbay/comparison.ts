@@ -22,6 +22,8 @@ const comparisons = [
     hint: 'dawn이 다른 대화에 게시할 때는 channel-check가, 코드를 실행할 때는 새로 연결한 code-check가 검토합니다.' },
   { name: '한 작업 분리', first: 'approval-tool-split', second: 'approval-tool-separated',
     hint: '같은 대화에 게시만 reply-check로 옮깁니다. 다른 대화에 게시와 코드 실행은 기존 심판에게 남습니다.' },
+  { name: '겹침 풀기', first: 'approval-tool-overlap', second: 'approval-tool-clear',
+    hint: '두 선이 모두 맡은 ‘같은 대화에 게시’를 코드 실행 선에서 빼면 reply-check만 그 작업을 맡습니다.' },
 ]
 
 export function Comparison({ source, active }: { source: HTMLElement; active: boolean }) {

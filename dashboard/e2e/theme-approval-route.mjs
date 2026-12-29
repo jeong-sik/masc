@@ -744,4 +744,34 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
     assert.ok(await inspector.getByRole('checkbox', { name: task }).isChecked())
   }
   console.info('Patchbay split', size, 'returned to the inspector on cancel, then checked replies, channel posts and code separately')
+
+  // Extend the code wire onto an already assigned action in this draft.
+  // Go to the other end of the conflict, then put the scope back.
+  const callsHere = inspector.getByRole('checkbox', { name: '같은 대화에 게시' })
+  const overlap = inspector.getByRole('group', { name: '함께 확인할 케이블' })
+  const jump = overlap.getByRole('button')
+  await callsHere.check()
+  await pick.selectOption('runs_code')
+  assert.equal(await launch.isEnabled(), true)
+  assert.equal(await pick.getByRole('option', { name: '같은 대화에 게시' }).count(), 0)
+  await jump.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert.ok(await jump.evaluate(el => {
+    const box = el.getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1 &&
+      el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+  }), 'The other cable must fit and be reachable in the inspector')
+  await capture(page, size + '-approval-tool-overlap')
+  await activate(jump)
+  await inspector.and(page.locator(':focus')).waitFor()
+  assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), 'reply-check')
+  assert.equal(await pick.count(), 0)
+  await activate(jump)
+  assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), 'code-check')
+  assert.ok(await callsHere.isChecked())
+  await callsHere.uncheck()
+  await overlap.waitFor({ state: 'detached' })
+  assert.ok(await inspector.getByRole('checkbox', { name: '코드 실행' }).isChecked())
+  await callsHere.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-approval-tool-clear')
+  console.info('Patchbay overlap', size, 'partial overlap, fully covered reply, return to code and repair in the draft')
 }

@@ -26,38 +26,52 @@ interface ToolScope {
   readonly pause: string | null
   readonly entry: JudgeEntry
   readonly fromCable: RefObject<StartToolSplit | null>
+  readonly inspect: (id: string) => void
 }
 
 interface Props extends ToolScope {
   readonly preferred?: string
   readonly startEditing?: () => void
-  readonly inspect: (id: string) => void
   readonly connect: (request: ToolConnection) => boolean
 }
 
 // Include hidden cables and closed conditions. If the scope cannot be read,
 // let the operator inspect it without treating it as a confirmed match.
-function claims(keeper: string, effect: string) {
+function keeperWires({ patch, peers, effects }: ToolScope, keeper: string) {
   const key = keeperKey(keeper)
   const from = outJack(key, 'tool_input')
   const to = inJack(key, 'tool_run')
-  return (patch: PatchbayPatch) => patch.cables.flatMap(cable => {
+  const read = (patch: PatchbayPatch) => patch.cables.flatMap(cable => {
     if (cable.fromJack !== from || cable.toJack !== to) return []
     const filter = parseEffectFilter(cable.whenFilter)
-    if (filter.kind === 'these' && !filter.effects.includes(effect)) return []
-    const scope = filter.kind === 'unreadable' ? '작업 범위 확인 불가' : effectFilterLabel(cable.whenFilter)
-    return [{ patch, cable, scope }]
+    const covers = (effect: string) => filter.kind !== 'these' || filter.effects.includes(effect)
+    return [{ patch, cable, filter, covers }]
   })
-}
-
-function matchingWires({ patch, peers, effects }: ToolScope, keeper: string, effect: string) {
-  const match = claims(keeper, effect)
-  const local = match(patch)
-  const other = peers.flatMap(match)
-  const source = local.length === 1 && !other.length ? local[0]?.cable : null
-  const candidate = source && patch.judges?.some(row => row.id === source.judge)
-    ? splitToolScope(source, effect, effects) : null
-  return { local, other, source, candidate }
+  const here = read(patch)
+  const peersHere = peers.flatMap(read)
+  const match = (effect: string) => {
+    const local = here.filter(wire => wire.covers(effect))
+    const other = peersHere.filter(wire => wire.covers(effect))
+    const source = local.length === 1 && !other.length ? local[0]?.cable : null
+    const candidate = source && patch.judges?.some(row => row.id === source.judge)
+      ? splitToolScope(source, effect, effects) : null
+    return { local, other, source, candidate }
+  }
+  // Group by the competing cable. A wire taking every call or an unreadable
+  // scope needs one explanation, even when it affects many choices.
+  const conflicts = (id: string) => {
+    const selected = here.find(row => row.cable.id === id)
+    // The effect picker already explains how to repair this wire. Until
+    // then we cannot attribute an overlap to any of its neighbours.
+    if (!selected || selected.filter.kind === 'unreadable') return []
+    return [...here, ...peersHere].flatMap(row => {
+      if (row === selected) return []
+      const shared = effects.filter(effect => selected.covers(effect) && row.covers(effect))
+      if (!shared.length) return []
+      return [{ patch: row.patch, cable: row.cable, shared: row.filter.kind === 'unreadable' ? null : shared }]
+    })
+  }
+  return { match, conflicts }
 }
 
 /** The inspector can enter the same editor from either rack mode. A pick
@@ -68,27 +82,47 @@ export function SplitFromCable({ scope, cable }: { readonly scope: ToolScope; re
   if (from?.owner.kind !== 'keeper' || from.port.kind !== 'tool_input') return null
   const keeper = from.owner.name
   if (!scope.keepers.includes(keeper)) return null
+  const wires = keeperWires(scope, keeper)
   const options = scope.effects.flatMap(effect => {
-    const { candidate } = matchingWires(scope, keeper, effect)
+    const { candidate } = wires.match(effect)
     return candidate?.source.id === cable.id ? [candidate] : []
   })
-  if (!options.length) return null
+  const conflicts = wires.conflicts(cable.id)
+  if (!options.length && !conflicts.length) return null
   const plan = options.find(item => item.key === picked)
   const reason = scope.pause ?? (scope.entry.value ? '작성 중인 심판을 먼저 추가하거나 취소하세요.' : null)
   return html`
     <div className="pb-split-pick">
-      <label>분리할 작업
-        <select className="pb-dsl-select" value=${plan?.effect ?? ''} disabled=${!!reason}
-          onChange=${(event: ChangeEvent<HTMLSelectElement>) =>
-            pick(options.find(item => item.effect === event.currentTarget.value)?.key ?? '')}>
-          <option value="">작업 선택</option>
-          ${options.map(item => html`<option key=${item.effect} value=${item.effect}>${approvalRuleLabel(item.effect)}</option>`)}
-        </select>
-      </label>
-      <button type="button" className="pb-btn" disabled=${!!reason || !plan}
-        onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-          if (plan && !reason) scope.fromCable.current?.(keeper, plan, event.currentTarget)
-        }}>분리 미리보기</button>
+      ${options.length > 0 && html`
+        <label>분리할 작업
+          <select className="pb-dsl-select" value=${plan?.effect ?? ''} disabled=${!!reason}
+            onChange=${(event: ChangeEvent<HTMLSelectElement>) =>
+              pick(options.find(item => item.effect === event.currentTarget.value)?.key ?? '')}>
+            <option value="">작업 선택</option>
+            ${options.map(item => html`<option key=${item.effect} value=${item.effect}>${approvalRuleLabel(item.effect)}</option>`)}
+          </select>
+        </label>
+        <button type="button" className="pb-btn" disabled=${!!reason || !plan}
+          onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+            if (plan && !reason) scope.fromCable.current?.(keeper, plan, event.currentTarget)
+          }}>분리 미리보기</button>
+      `}
+      ${conflicts.length > 0 && html`
+        <div className="pb-split-conflicts" role="group" aria-label="함께 확인할 케이블" aria-live="polite">
+          <strong>${conflicts.some(row => row.shared)
+            ? '검토할 호출에서 겹친 작업을 한 선에만 남기세요.'
+            : '다른 케이블의 검토 범위를 먼저 확인하세요.'}</strong>
+          ${conflicts.map(({ patch, cable: other, shared }) => html`
+            <div key=${JSON.stringify([patch.id, other.id])}>
+              <span>${shared ? `작업 겹침 · ${shared.map(approvalRuleLabel).join(' · ')}` : '작업 범위 확인 불가'}</span>
+              ${patch.id === scope.patch.id ? html`
+                <button type="button" className="pb-btn" disabled=${!!reason}
+                  onClick=${() => scope.inspect(other.id)}>이 패치 · ${other.judge || '심판 미지정'} · ${other.id} 열기</button>`
+                : html`<span>${patch.name && patch.name !== patch.id ? `${patch.name} (${patch.id})` : patch.id} · ${other.id}</span>`}
+            </div>
+          `)}
+        </div>
+      `}
       ${reason && html`<span>${reason}</span>`}
     </div>
   `
@@ -123,7 +157,7 @@ export function ToolWiring(props: Props) {
   const effect = wiring?.effect ?? task
   const missingKeeper = keeper !== '' && !keepers.includes(keeper)
   const missingTask = effect !== '' && !effects.includes(effect)
-  const match = open && keeper && effect && !missingKeeper && !missingTask ? matchingWires(props, keeper, effect) : null
+  const match = open && keeper && effect && !missingKeeper && !missingTask ? keeperWires(props, keeper).match(effect) : null
   const { local, other, source, candidate } = match ?? { local: [], other: [], source: null, candidate: null }
   const requested = wiring ? wiring.splitKey : dividing?.key ?? null
   const split = candidate?.key === requested ? candidate : null
@@ -236,8 +270,10 @@ export function ToolWiring(props: Props) {
               : !wiring && !judge ? (choices.length ? '심판을 선택하거나 새로 만드세요.' : '새 심판을 만들어 이 작업에 연결하세요.')
               : '패치를 저장하고 켜면 적용됩니다. 저장할 때 다른 패치와 겹치는 작업을 확인합니다.')}</p>
             ${!split && (local.length > 0 || other.length > 0) && html`<ul>
-              ${[...local, ...other].map(({ patch: source, cable, scope }) => html`
-                <li key=${JSON.stringify([source.id, cable.id])}>${source.id === patch.id ? '이 패치' : source.name || source.id} · ${cable.id} · ${scope}</li>`)}
+              ${[...local, ...other].map(({ patch: source, cable, filter }) => html`
+                <li key=${JSON.stringify([source.id, cable.id])}>
+                  ${source.id === patch.id ? '이 패치' : source.name || source.id} · ${cable.id} · ${filter.kind === 'unreadable' ? '작업 범위 확인 불가' : effectFilterLabel(cable.whenFilter)}
+                </li>`)}
             </ul>`}
           </div>
           ${requested && !wiring && html`<div className="pb-approval-actions">

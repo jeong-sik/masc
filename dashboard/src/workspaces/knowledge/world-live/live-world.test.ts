@@ -266,8 +266,12 @@ it('opens a single recorded event outside the period without substituting a pres
   expect(paper().queryByRole('link', { name: /기록된 판 분석/ })).toBeNull()
   expect(view.queryByRole('radio', { name: '24시간' })).toBeNull()
   expect(view.queryByRole('searchbox')).toBeNull()
+  expect(document.activeElement).toBe(view.getByRole('region', { name: '기억 본문' }))
+  log.recordedAt = change => change.seq === 49 ? null : change.recordedAt
   visit(49)
   await view.findByRole('heading', { name: '신호등을 켜면 출항 가능' })
+  expect(paper().getByText(/기록 시각 미상/)).toBeTruthy()
+  expect(view.queryByText(/기록을 확인할 수 없습니다/)).toBeNull()
   expect(paper().getByText('야간 출항 금지')).toBeTruthy()
   visit(48)
   await view.findByRole('heading', { name: '야간 출항 금지' })
@@ -289,6 +293,7 @@ it('opens a single recorded event outside the period without substituting a pres
   act(() => { navigate(MEMORY_HISTORY_PATH) })
   await view.findByRole('heading', { name: '부두 공사' })
   expect(view.getByRole('searchbox')).toHaveProperty('value', '공사')
+  expect(document.activeElement).toBe(view.getByRole('button', { name: /부두 공사.*r1/ }))
   expect(host.requests).toEqual([])
 })
 

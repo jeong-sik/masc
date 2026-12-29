@@ -12,7 +12,9 @@ import { decodeFailed, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isCount } from '../../lib/type-guards'
 import type { LiveWorldProps } from './world-live/use-scene'
-import { buildWorldMemoryChronology, type WorldMemoryChronology, type WorldMemoryNow } from './world-memory-chronology-model'
+import {
+  buildWorldMemoryChronology, readNumberedChange, type WorldMemoryHistory, type WorldMemoryNow,
+} from './world-memory-chronology-model'
 import { WORLD_MEMORY_READS, WORLD_MEMORY_TOPICS, WORLD_MEMORY_TTL_MS } from './world-memory-diff-reads'
 
 // Charts ask for retrieval heat across the fleet. Reading the actual
@@ -45,7 +47,7 @@ export interface CurrentReading {
 interface HistoryReading {
   readonly scope: 'changes'
   readonly limits: LiveWorldProps['limits']
-  readonly memory: WorldMemoryChronology
+  readonly memory: WorldMemoryHistory
 }
 
 const windows: Record<TimeWindow, WorldReaderQuery['variables']['window']> = {
@@ -60,8 +62,8 @@ async function history(period: TimeWindow, signal: AbortSignal, sequence?: numbe
   if (log.__typename !== 'WorldMemoryDiff' || log.diff?.storeState !== 'AVAILABLE') {
     return err(decodeFailed(log.detail ?? '월드 메모리를 확인할 수 없습니다.', 'unavailable_history'))
   }
-  const memory = buildWorldMemoryChronology(log.diff)
-  if (sequence !== undefined && (memory.events.length > 1 || memory.events.some(row => row.seq !== sequence))) {
+  const memory = sequence === undefined ? buildWorldMemoryChronology(log.diff) : readNumberedChange(log.diff, sequence)
+  if (!memory) {
     return err(decodeFailed('요청한 변경 번호와 다른 기록입니다.', 'unexpected_change'))
   }
   return ok({ scope: 'changes', limits: observerLimits(log.diff.observerLimits), memory })

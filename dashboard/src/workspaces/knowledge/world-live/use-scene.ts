@@ -11,7 +11,7 @@ import { loadKeeperRoster } from '../../keepers/keeper-roster-read'
 import { useRunningTurns } from '../../runtime/use-running-turns'
 import { executionKey, loadTaskSources, planningKey, useWorkTaskSources, type ExecutionTasks, type PlanningTasks } from '../../work/task-sources'
 import { useBoardNotices } from '../board/board-notices'
-import type { WorldMemoryChronology, WorldMemoryNow } from '../world-memory-chronology-model'
+import type { WorldMemoryHistory, WorldMemoryNow } from '../world-memory-chronology-model'
 import { useMemoryDistrict } from './current-memory'
 import { board, candle, goals, keepers, tasks, type MemoryScope, type Scene } from './scene'
 import { readSquare } from './world-board'
@@ -24,7 +24,7 @@ export interface LiveWorldProps {
   readonly scope: MemoryScope
   readonly setScope: (scope: MemoryScope) => void
   readonly limits: MemoryTabWorldMemoryQuery$data['worldMemory']['observerLimits'] | null
-  readonly memory: WorldMemoryChronology | 'loading' | 'unavailable' | 'stale'
+  readonly memory: WorldMemoryHistory | 'loading' | 'unavailable' | 'stale'
   readonly current: WorldMemoryNow | 'loading' | 'unavailable' | 'stale'
   readonly onRefresh: () => void
 }

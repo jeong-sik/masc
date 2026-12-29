@@ -82,11 +82,12 @@ export interface WorldMemoryChronicleRelation {
   readonly retiredPredecessorId?: string
 }
 
-export interface WorldMemoryChronicleEvent {
+/** A change selected by its log number can predate recorded timestamps. */
+export interface WorldMemoryLogEntry {
   /** The change's number in the World log, shown as `r<seq>`. No two changes share one. */
   readonly seq: number
   readonly kind: keyof typeof WORLD_MEMORY_CHANGE_LABELS
-  readonly timestampSec: number
+  readonly timestampSec: number | null
   /** What the change touched. Of a relation it is the raw `from` end, which may no longer be shared. */
   readonly factId: string
   /** The version of the memory that the change wrote. */
@@ -104,6 +105,10 @@ export interface WorldMemoryChronicleEvent {
   readonly relationReadMismatch?: boolean
 }
 
+export interface WorldMemoryChronicleEvent extends WorldMemoryLogEntry {
+  readonly timestampSec: number
+}
+
 export function chronicleDisplayFactId(event: WorldMemoryChronicleEvent): string | null {
   return event.kind === 'edge_added' ? null : event.factId
 }
@@ -111,27 +116,31 @@ export function chronicleDisplayFactId(event: WorldMemoryChronicleEvent): string
 export const RELATION_GAP_NOTICE = '관계를 기록한 당시 두 문장을 확인할 수 없습니다.'
 export const RELATION_READ_NOTICE = '지도와 변경 기록의 조회 시점이 일치할 때까지 관계 문장을 숨깁니다.'
 
-export function missingRelation(event: WorldMemoryChronicleEvent): boolean {
+export function missingRelation(event: WorldMemoryLogEntry): boolean {
   return event.kind === 'edge_added' && !event.relation
 }
 
 /** The sentence of the raw "from" memory at this change. A contradiction
  * keeps the recorded order, while directed edges are read cause first. */
-export function recordedStatement(event: WorldMemoryChronicleEvent): string | null {
+export function recordedStatement(event: WorldMemoryLogEntry): string | null {
   const { relation } = event
   if (!relation) return event.claimLabel ?? event.summary
   return relation.kind === 'contradicts' ? relation.sourceTitle : relation.resultTitle
 }
 
-export interface WorldMemoryChronology {
-  /** Newest first. */
-  readonly events: readonly WorldMemoryChronicleEvent[]
+export interface WorldMemoryHistory {
+  readonly events: readonly WorldMemoryLogEntry[]
   readonly rangeStartSec: number | null
   readonly rangeEndSec: number | null
   /** Changes of the range whose evidence the log no longer holds. They are not among `events`. */
   readonly missingEvidence: number
   /** The first change the log still holds. */
   readonly retainedFromSeq: number | null
+}
+
+export interface WorldMemoryChronology extends WorldMemoryHistory {
+  /** Only dated changes, newest first. */
+  readonly events: readonly WorldMemoryChronicleEvent[]
 }
 
 export interface WorldMemoryRelationRevisionRef {
@@ -169,11 +178,11 @@ function currentAtRead(id: string, ref: ClaimChange['currentRef'], map?: WorldMe
   return map ? map.claims.get(id) : ref?.claimId === id ? ref : undefined
 }
 
-function claimEvent(change: ClaimChange, timestampSec: number, now?: WorldMemoryNow): WorldMemoryChronicleEvent | null {
+function claimEvent(change: ClaimChange, now?: WorldMemoryNow): WorldMemoryLogEntry | null {
   const current = currentAtRead(change.claimId, change.currentRef, now)
   const event = {
     seq: change.seq,
-    timestampSec,
+    timestampSec: change.recordedAt ?? null,
     factId: change.claimId,
     revision: change.revision,
     summary: change.summary,
@@ -243,18 +252,17 @@ const NO_CLAIM = {
   currentClaimId: null,
 } as const
 
-function chronicleEvent(change: Change, now: WorldMemoryNow | undefined, readsAgree: boolean): WorldMemoryChronicleEvent | null {
+function chronicleEvent(change: Change, now: WorldMemoryNow | undefined, readsAgree: boolean): WorldMemoryLogEntry | null {
   switch (change.__typename) {
     case 'WorldMemoryDiffClaimChange':
-      return change.recordedAt == null ? null : claimEvent(change, change.recordedAt, now)
+      return claimEvent(change, now)
     case 'WorldMemoryDiffAddedEdge': {
-      if (change.recordedAt == null) return null
       const current = currentAtRead(change.fromFactId, change.currentRef, now)
       return {
         ...NO_CLAIM,
         seq: change.seq,
         kind: 'edge_added',
-        timestampSec: change.recordedAt,
+        timestampSec: change.recordedAt ?? null,
         factId: change.fromFactId,
         category: current?.category ?? null,
         currentClaimId: current?.claimId ?? null, currentRevision: current?.revision ?? null,
@@ -263,13 +271,25 @@ function chronicleEvent(change: Change, now: WorldMemoryNow | undefined, readsAg
       }
     }
     case 'WorldMemoryDiffUpdatedIndex':
-      return change.recordedAt == null ? null
-        : { ...NO_CLAIM, seq: change.seq, kind: 'index_upserted', timestampSec: change.recordedAt, factId: change.targetId }
+      return { ...NO_CLAIM, seq: change.seq, kind: 'index_upserted', timestampSec: change.recordedAt ?? null, factId: change.targetId }
     default: {
       const unnamed: '%other' = change.__typename
       void unnamed
       return null
     }
+  }
+}
+
+/** Validate the unfiltered answer. Neither a missing date nor an unknown
+ * kind may hide extra changes or turn another number into the one asked for. */
+export function readNumberedChange(diff: WorldMemoryChronologyModel_diff$key, seq: number): WorldMemoryHistory | null {
+  const { changes, missingEvidence, retainedFromSeq } = readInlineData(diffFragment, diff)
+  const [change] = changes
+  const event = change && chronicleEvent(change, undefined, true)
+  if (changes.length > 1 || (change && event?.seq !== seq)) return null
+  return {
+    events: event ? [event] : [], rangeStartSec: null, rangeEndSec: null, missingEvidence,
+    retainedFromSeq: retainedFromSeq ?? null,
   }
 }
 
@@ -280,6 +300,7 @@ export function buildWorldMemoryChronology(
 ): WorldMemoryChronology {
   const { observedRev, missingEvidence, retainedFromSeq, range, changes } = readInlineData(diffFragment, diff)
   const events = changes.flatMap((change) => chronicleEvent(change, now, !now || observedRev === now.observedRev) ?? [])
+    .filter((event): event is WorldMemoryChronicleEvent => event.timestampSec !== null)
   events.sort((left, right) => right.timestampSec - left.timestampSec || right.seq - left.seq)
   return {
     events,

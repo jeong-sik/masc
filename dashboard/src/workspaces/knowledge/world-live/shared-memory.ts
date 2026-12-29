@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import { copyToClipboard } from '../../../components/common/copyable-code'
 import { PeriodSwitch } from '../../../components/common/period-switch'
 import { authSession, canManageWorkspaceContent } from '../../../core/auth'
@@ -68,6 +68,7 @@ export function SharedMemory(props: Reader) {
   const memory = useMemoryDistrict(props)
   const scene = useMemo(() => forReading(memory), [memory])
   const [draft, compose] = useState<Draft | null>(null)
+  const singleOpen = useRef(false)
   const [positions] = useState(() => new Map<ReaderSection, { filter: string; count: number }>())
   const [picks, remember] = useState<Partial<Record<ReaderSection, Selection>>>({})
   const district = useMemo(() => section !== 'conflicts' ? memory : {
@@ -110,13 +111,14 @@ export function SharedMemory(props: Reader) {
     <p className="wl-hint">${sequence === undefined ? notes[section]
       : `r${sequence} · 조회 기간과 관계없이 이 변경 한 건만 확인합니다.`}</p>
     <${Pages} key=${sequence ?? section} ...${props} district=${district} scene=${scene} pick=${pick} change=${change}
-      draft=${draft} compose=${compose} positions=${positions} />
+      draft=${draft} compose=${compose} positions=${positions} singleOpen=${singleOpen} />
     ${section === 'conflicts' && html`<div className="wl-conflicts"><${CuratorConflicts} /></div>`}
   </section>`
 }
 
 interface PagesProps extends LiveWorldProps {
   readonly section: ReaderSection
+  readonly singleOpen: RefObject<boolean>
   readonly positions: Map<ReaderSection, { filter: string; count: number }>
   readonly district: District
   readonly scene: Scene
@@ -126,14 +128,14 @@ interface PagesProps extends LiveWorldProps {
   readonly compose: Dispatch<SetStateAction<Draft | null>>
 }
 
-function Pages({ section, sequence, district, scene, pick, change, limits, lastRead, draft, compose, positions }: PagesProps) {
+function Pages({ section, sequence, district, scene, pick, change, limits, lastRead, draft, compose, positions, singleOpen }: PagesProps) {
   const history = section === 'history'
   const exact = sequence !== undefined
   const searchRef = useRef<HTMLInputElement>(null)
   const back = useRef<HTMLButtonElement>(null)
   const [reading, showPaper] = useState(false)
   const [asking, ask] = useState(!!draft?.words.trim() && !draft?.answered)
-  const requested = useRef<'paper' | 'list' | 'question' | null>(null)
+  const requested = useRef<'paper' | 'list' | 'question' | 'resume' | null>(null)
   const focus = findFocus(scene, pick)
   const comparison = history && focus ? laterChange(scene, focus, pick.compareTo) : null
   const scroll = useReadingPosition(pick.key, district.state === 'ready')
@@ -155,10 +157,21 @@ function Pages({ section, sequence, district, scene, pick, change, limits, lastR
   const { found, index, older, newer } = results
   const canAsk = canManageWorkspaceContent(authSession.value)
   useLayoutEffect(() => {
+    // A numbered link replaces Pages, including the link that had focus.
+    if (exact) scroll.ref.current?.focus()
+    else if (history && singleOpen.current) requested.current = 'resume'
+    singleOpen.current = exact
+  }, [exact, history, singleOpen, scroll.ref])
+  useLayoutEffect(() => {
     const move = requested.current
     if (!move) return
+    if (move === 'resume') {
+      // A user who started another action while waiting owns the focus.
+      if (document.activeElement !== document.body) { requested.current = null; return }
+      if (district.state === 'loading' || district.state === 'stale') return
+    }
     requested.current = null
-    if (move === 'list') results.focusRow()
+    if (move === 'list' || move === 'resume') results.focusRow()
     if (move === 'paper' && back.current?.getClientRects().length) {
       const paper = scroll.ref.current
       paper?.focus({ preventScroll: true })

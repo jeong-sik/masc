@@ -13,7 +13,7 @@ import { formatMilliCandles, goalPhaseLabel, type GoalPhase, type TaskStatus } f
 import { labelForWorldEdgeKind, type WorldEdgeKind } from '../memory-graph-model'
 import {
   missingRelation, recordedStatement, RELATION_GAP_NOTICE, WORLD_MEMORY_CHANGE_LABELS,
-  type WorldMemoryChronicleEvent, type WorldMemoryChronology,
+  type WorldMemoryHistory, type WorldMemoryLogEntry,
 } from '../world-memory-chronology-model'
 import { worldMemoryHash } from '../world-memory-location'
 import type { Square } from './world-board'
@@ -39,7 +39,7 @@ interface SourceState {
   task: TaskStatus
   goal: GoalPhase
   board: 'PUBLIC' | 'INTERNAL'
-  memory: WorldMemoryChronicleEvent['kind'] | WorldEdgeKind | 'current'
+  memory: WorldMemoryLogEntry['kind'] | WorldEdgeKind | 'current'
   candle: PulseCandleDigest['policy_configuration']
 }
 
@@ -222,7 +222,7 @@ export function candle(obs: Observed<PulseCandleDigest>, opening: string | null)
   })
 }
 
-function change(event: WorldMemoryChronicleEvent): RecordView {
+function change(event: WorldMemoryLogEntry): RecordView {
   const { factId, revision, seq, relation, currentClaimId, currentRevision } = event
   const label = relation ? labelForWorldEdgeKind(relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]
   return {
@@ -233,13 +233,13 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
     ...(revision !== null && { memory: { factId, revision, retracted: event.kind === 'retracted' } }),
     ...(relation?.retiredPredecessorId && { replaces: relation.retiredPredecessorId }),
     title: recordedStatement(event) ?? label,
-    line: [`r${seq}`, label, event.authorKeeper].filter(Boolean).join(' · '),
+    line: [`r${seq}`, label, event.authorKeeper, event.timestampSec === null ? '기록 시각 미상' : null].filter(Boolean).join(' · '),
     ...(relation?.kind === 'contradicts'
       ? { opposing: relation.resultTitle }
       : { before: relation?.sourceTitle ?? event.previousClaimText }),
     detail: missingRelation(event) ? RELATION_GAP_NOTICE
       : relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
-    at: event.timestampSec * 1000,
+    at: event.timestampSec === null ? null : event.timestampSec * 1000,
     href: worldMemoryEventHref(seq),
     ...(revision !== null && revision > 0 && event.kind !== 'retracted' && {
       editions: currentClaimId && currentRevision && currentRevision !== revision
@@ -250,14 +250,16 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
   }
 }
 
-export function archive(history: WorldMemoryChronology, sequence?: number): District {
+export function archive(history: WorldMemoryHistory, sequence?: number): District {
   const { events, missingEvidence, rangeStartSec, rangeEndSec } = history
   let first: number | null = null
   let last: number | null = null
   let gaps = 0
   for (const event of events) {
-    if (first === null || event.timestampSec < first) first = event.timestampSec
-    if (last === null || event.timestampSec > last) last = event.timestampSec
+    if (event.timestampSec !== null) {
+      if (first === null || event.timestampSec < first) first = event.timestampSec
+      if (last === null || event.timestampSec > last) last = event.timestampSec
+    }
     if (missingRelation(event)) gaps++
   }
   const memoryPeriod = rangeStartSec === null || rangeEndSec === null ? undefined : {

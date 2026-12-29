@@ -265,6 +265,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await desk.getByRole('link', { name: '이 변경만 열기 →' }).click()
   await desk.getByRole('link', { name: '기록된 판 분석 →' }).waitFor()
   assert.deepEqual(log.askedChanges(), [46])
+  assert(await paperNow.evaluate(el => el === document.activeElement))
   assert.equal(new URL(page.url()).hash, worldMemoryEventHref(46))
   assert.equal(await desk.getByRole('searchbox').count(), 0)
   assert.equal(await desk.getByRole('radio', { name: '24시간' }).count(), 0)
@@ -273,6 +274,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await work.waitFor()
   assert.equal(await byNumber.inputValue(), 'r46')
   assert.equal(await work.getAttribute('aria-pressed'), 'true')
+  assert(await work.evaluate(el => el === document.activeElement))
   console.info(size, 'Shared memory held the same heading during and after a delayed read, with no unsolicited source or model request')
   if (size === 'desktop') {
     await page.goto(origin + '/dashboard/#' + ROUTE.lanes)

@@ -315,6 +315,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
       <div
         className="db-stage" ref=${stand.stage} onScroll=${stand.onScroll}
         data-one=${(view === 'alone' && !panning) || undefined}
+        data-comparing=${view !== 'alone' || undefined}
         data-zoomed=${panning || undefined}
         data-overlay=${isOverlay || undefined}
         role="region" aria-label="시안" tabIndex=${0}

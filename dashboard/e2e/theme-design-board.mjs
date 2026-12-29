@@ -949,6 +949,21 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await coordinates(Math.round(shift.x / zoom), Math.round(shift.y / zoom))
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
+
+    // Opening the editor must not move the primary drawing under the curtain.
+    await press('겹쳐 비교')
+    const under = primary.locator('.db-sheet > img.db-page')
+    await under.evaluate(image => image.decode())
+    const start = await under.boundingBox()
+    await under.click({ position: point })
+    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    await coordinates()
+    const inspected = await under.boundingBox()
+    assert.equal(inspected.x, start.x)
+    assert.equal(inspected.width, start.width)
+    await press('그만두기')
+    await properties.waitFor({ state: 'detached' })
+    await press('나란히')
   }
   await picture.click({ position: point })
   await press('배치·부품 제안')

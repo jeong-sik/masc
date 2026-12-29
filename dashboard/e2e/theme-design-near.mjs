@@ -97,11 +97,14 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   const text = Buffer.from(pageWith(sealed, words + wrong))
   const shot = { frame, width, height, picture: await sha256(picture), glance: await sha256(picture) }
   const itsPage = await sha256(text)
+  const sideBySide = size === 'desktop' && deviceScaleFactor === 2
+  const drafts = [aDraft(1, [shot], { who: owner, page: itsPage })]
+  if (sideBySide) drafts.unshift(aDraft(2, [shot], { who: owner, page: itsPage }))
   const studio = designStudio({
     installation,
     files: new Map([[shot.picture, { type: 'image/png', bytes: picture }], [itsPage, { type: 'text/html', bytes: text }]]),
     designs: [{
-      design, owner, brief: '동네 빵집', rounds: [], frames: [frame], drafts: [aDraft(1, [shot], { who: owner, page: itsPage })],
+      design, owner, brief: '동네 빵집', rounds: [], frames: [frame], drafts,
     }],
   })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
@@ -201,17 +204,19 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   }
 
   /** All of the draft that is in view is its page, and no longer only its picture. */
-  const covered = () => page.waitForFunction(() => {
+  const covered = (count = 1) => page.waitForFunction(count => {
     const view = document.querySelector('.db-stage').getBoundingClientRect()
-    const sheet = document.querySelector('.db-near')?.getBoundingClientRect()
-    if (sheet === undefined) return false
-    let to = Math.max(view.top, sheet.top)
-    const windows = [...document.querySelectorAll('.db-near-window')].filter(one => getComputedStyle(one).visibility === 'visible')
-    for (const { top, bottom } of windows.map(one => one.getBoundingClientRect()).sort((a, b) => a.top - b.top)) {
-      if (top <= to + 1) to = Math.max(to, bottom)
-    }
-    return to >= Math.min(view.bottom, sheet.bottom) - 1
-  })
+    const pages = [...document.querySelectorAll('.db-near')]
+    return pages.length === count && pages.every(layer => {
+      const sheet = layer.getBoundingClientRect()
+      let to = Math.max(view.top, sheet.top)
+      const windows = [...layer.querySelectorAll('.db-near-window')].filter(one => getComputedStyle(one).visibility === 'visible')
+      for (const { top, bottom } of windows.map(one => one.getBoundingClientRect()).sort((a, b) => a.top - b.top)) {
+        if (top <= to + 1) to = Math.max(to, bottom)
+      }
+      return to >= Math.min(view.bottom, sheet.bottom) - 1
+    })
+  }, count)
   const sample = async (clip, layer) => readDesignArea(
     await page.screenshot({ fullPage: true, clip, caret: 'initial' }), `${label}: ${layer}`, clip, dots)
   const pictureOnly = async read => {
@@ -249,11 +254,14 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     'Whoever points at the page points at the picture')
 
   /** Holds the page against its picture from the top to the end. */
-  const compare = async () => {
-    for (const share of [0, 0.36, 0.7, 1]) {
-      await stage.evaluate((node, share) => { node.scrollTop = share * (node.scrollHeight - node.clientHeight) }, share)
+  const compare = async (count = 1) => {
+    for (const share of count === 1 ? [0, 0.36, 0.7, 1] : [0.36]) {
+      await stage.evaluate((node, { share, count }) => {
+        if (count === 2) node.scrollLeft = (node.scrollWidth - node.clientWidth) / 2
+        node.scrollTop = share * (node.scrollHeight - node.clientHeight)
+      }, { share, count })
       await settled()
-      await covered()
+      await covered(count)
       const view = await stage.boundingBox()
       const fields = apart(await pictured(view.x, view.y, view.width, view.height), 40 * dots)
       const most = fields.at(-1), nearly = fields[Math.floor(fields.length * 0.95)]
@@ -272,6 +280,45 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   if (dots > 1) {
     await compare()
     await capture(page, label + '-fitting')
+  }
+  if (sideBySide) {
+    // At half size the two drawings just fit without a scrollbar. If zoom
+    // changes the vertical gutter, the stage can keep switching between
+    // fitting and panning, moving the seam under a stationary pointer.
+    const viewport = page.viewportSize()
+    const shell = viewport.width - (await stage.boundingBox()).width
+    await page.setViewportSize({ width: shell + width + 4, height: Math.ceil(height / 2) + 600 })
+    await board.getByLabel('비교할 버전').selectOption('2')
+    await board.getByRole('button', { name: '나란히', pressed: true }).waitFor()
+    await board.getByRole('button', { name: '확대 50%' }).click()
+    await settled()
+    const observed = await stage.evaluate(async node => {
+      const pages = [...node.querySelectorAll('img.db-page')]
+      const positions = []
+      for (let i = 0; i < 8; i++) {
+        await new Promise(requestAnimationFrame)
+        positions.push(pages.map(image => image.getBoundingClientRect().left))
+      }
+      return { width: node.offsetWidth, overflow: node.scrollHeight - node.clientHeight, positions }
+    })
+    assert.equal(observed.width, width + 4)
+    assert.equal(observed.overflow, 0)
+    assert.equal(observed.positions[0].length, 2)
+    for (const pair of observed.positions) {
+      assert.deepEqual(pair, observed.positions[0], 'The drawings must stay still at the zoom boundary')
+    }
+
+    // Both previews cross the end of their first window. Compare the
+    // visible portions of both pages against the same original pictures.
+    await page.setViewportSize({ width: viewport.width + 400, height: viewport.height })
+    await board.getByRole('button', { name: '확대 맞춤' }).click()
+    await settled()
+    await compare(2)
+    await board.getByRole('button', { name: '확대 200%' }).click()
+    await page.keyboard.press('=')
+    await settled()
+    assert(Math.abs((await middle()).scale - 4) < 0.01)
+    await compare(2)
   }
   console.info(label, 'a draft from close by passed')
 }

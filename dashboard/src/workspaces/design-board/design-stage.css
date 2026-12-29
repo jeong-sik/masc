@@ -21,11 +21,11 @@
   scrollbar-gutter: stable;
 }
 
-/* Opening properties can make short drawings scroll. In WebKit the custom
-   scrollbar can still shift a centred pair despite the stable gutter.
-   Keep the native overflow modes for swiping and zoomed previews. */
-.db-stage:not([data-one], [data-zoomed], [data-overlay]) {
-  overflow-y: scroll;
+/* Use the browser's scrollbar when comparing drawings. In WebKit the
+   custom one can shift them as the editor opens. Its width must not
+   depend on panning, which itself depends on the available width. */
+.db-stage[data-comparing] {
+  scrollbar-width: thin;
 }
 
 /* One draft at a time: the next one is a swipe away, at the same place of its page. */

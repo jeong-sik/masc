@@ -8,13 +8,13 @@ import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay
 import { withEarlier, type CablePassageLine } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
 import { html } from '../../lib/html'
-import { TurnEvents } from './patchbay-turn-events'
-import { postForApproval, receiptLabel } from './patchbay-delivery'
+import { TurnEvents } from '../../components/patchbay/patchbay-turn-events'
+import { postForApproval, receiptLabel } from '../../components/patchbay/patchbay-delivery'
 import { passageEvidence } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
-import { waitBreakdown } from './patchbay-wait'
+import { waitBreakdown } from '../../components/patchbay/patchbay-wait'
 import { blankRackSnapshot, container, makeMockTransport, mountListening, mountRack, patchbayChanged, setUpRack } from './patchbay-rack.test-fixture'
 
 const at = 1_800_000_000

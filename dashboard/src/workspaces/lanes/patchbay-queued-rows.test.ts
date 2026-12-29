@@ -6,7 +6,7 @@ import { ok } from '../../lib/result'
 import { buildFlowList } from './lanes-flows'
 import { FlowSection } from './lanes-flows-view'
 import type { CablePassageLine, CablePassagesOutcome } from '../../patchbay/cable-passages'
-import { CablePassageLog } from './patchbay-cable-passages'
+import { CablePassageLog } from '../../components/patchbay/patchbay-cable-passages'
 import type {
   PatchbayCable,
   PatchbayCableWaiting,
@@ -16,7 +16,7 @@ import type {
   PatchbayRoutedCable,
   PatchbaySnapshot,
 } from '../../patchbay/patchbay-model'
-import { QUEUED_ROWS_TEXT, queuedBeyondLogText } from './patchbay-queued-rows'
+import { QUEUED_ROWS_TEXT, queuedBeyondLogText } from '../../components/patchbay/patchbay-queued-rows'
 import { unreadQueuesText } from '../../lib/patchbay-delivery'
 import { savedPassageRoute } from './patchbay-rack-cables'
 

@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { defaultPatchbayTransport } from '../../patchbay/patchbay-relay'
-import { CablePassageLog } from '../lanes/patchbay-cable-passages'
+import { CablePassageLog } from '../../components/patchbay/patchbay-cable-passages'
 import type { TimelinePatch } from './connector-timeline-model'
 import './connector-cable-history.css'
 

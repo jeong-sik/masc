@@ -7,7 +7,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { h } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
-import { ForkIntakeDetails } from './patchbay-fork-intake'
+import { ForkIntakeDetails } from '../../components/patchbay/patchbay-fork-intake'
 
 const keeper = 'research'
 const parent = 'trace-one#12'

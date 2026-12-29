@@ -2,7 +2,7 @@
 
 import { html } from '../../lib/html'
 import { approvalProblems } from './patchbay-approval-rules'
-import { PASSAGE_RECORD_FAILED } from './patchbay-cable-passages'
+import { PASSAGE_RECORD_FAILED } from '../../components/patchbay/patchbay-cable-passages'
 import type { PatchbayRefusedFile, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
 import { shutGuestPathWords } from './patchbay-shut-guest-path'

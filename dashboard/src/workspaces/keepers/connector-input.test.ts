@@ -131,7 +131,7 @@ function dashboard(initial: unknown[] = [request]) {
       return Response.json({ pending: data.pending }, { status: data.status })
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
-      return Response.json({ data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, asks: [] } } })
+      return Response.json({ data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, olderByKeeper: [], asks: [] } } })
     }
     return Response.json({ data: { keeperToolApprovals: [] } })
   }))

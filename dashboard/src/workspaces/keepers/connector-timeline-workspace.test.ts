@@ -80,7 +80,7 @@ const gateSnapshot = (queue: unknown[] = [], resolved: unknown[] = []) => ({
 })
 const askNode = (row: { keeperName: string; askId: string }) => `${row.keeperName}/${row.askId}`
 const asksResponse = <Row extends { keeperName: string; askId: string }>(...asks: readonly Row[]) => Response.json({ data: { keeperAsks: {
-  __typename: 'KeeperAsksList', returned: asks.length, asks: asks.map(row => ({ ...row, id: askNode(row) })),
+  __typename: 'KeeperAsksList', returned: asks.length, olderByKeeper: [], asks: asks.map(row => ({ ...row, id: askNode(row) })),
 } } })
 const question = {
   questionId: 'q1', header: '여행 경로', prompt: '첫 목적지는 어디인가요?', mode: 'SINGLE',
@@ -368,6 +368,36 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: /^기간/ }))
     fireEvent.click(view.getByRole('button', { name: '전체' }))
     expect(view.queryByRole('button', period)).toBeNull()
+  })
+
+  it('keeps old open questions and requests earlier closures only on demand, inside the mounted roster', async () => {
+    const requests: (number | null)[] = []
+    const closed = { ...ask, askId: 'old01', context: '이전 요청', askedAt: 1,
+      resolution: { __typename: 'KeeperAskWithdrawn', reason: '이전 요청 취소', withdrawnAt: 2 } }
+    network({ extra: url => {
+      if (url.searchParams.get('operationName') !== 'ConnectorQuestionsQuery') return
+      const { resolvedWithinMinutes } = JSON.parse(url.searchParams.get('variables')!)
+      requests.push(resolvedWithinMinutes)
+      if (resolvedWithinMinutes === null) return asksResponse(ask, closed)
+      return Response.json({ data: { keeperAsks: {
+        __typename: 'KeeperAsksList', returned: 1, asks: [{ ...ask, id: askNode(ask) }],
+        olderByKeeper: [{ keeperName: 'unattached', count: 1 }, { keeperName: 'private', count: 250 }],
+      } } })
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByRole('button', { name: '답변 보내기' })
+    expect(requests).toEqual([1440])
+    expect(view.queryByText(/이전 요청 취소/)).toBeNull()
+    const controls = within(view.getByRole('group', { name: '결정 조회 범위' }))
+    fireEvent.click(controls.getByRole('button', { name: '과거 질문 1건 더 보기' }))
+    await view.findByText(/이전 요청 취소/)
+    expect(view.getByRole('button', { name: '답변 보내기' })).toBeTruthy()
+    expect(requests).toEqual([1440, null])
+    fireEvent.click(controls.getByRole('button', { name: '질문 이력 24시간으로' }))
+    await controls.findByRole('button', { name: '과거 질문 1건 더 보기' })
+    expect(requests).toEqual([1440, null, 1440])
+    expect(view.queryByText(/이전 요청 취소/)).toBeNull()
   })
 
   it('joins resolved and open Asks by the event time and submits the displayed identities exactly once', async () => {

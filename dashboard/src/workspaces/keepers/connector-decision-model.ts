@@ -135,6 +135,7 @@ export type GateScope = 'all' | 'reject'
 
 export interface DecisionPage {
   readonly rows: readonly TimelineDecision[]
+  readonly earlierQuestions?: number
   readonly issue?: string
   readonly temporaryFailure?: boolean
   readonly next?: string

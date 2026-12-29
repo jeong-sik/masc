@@ -36,8 +36,10 @@ const followedReads: Readonly<Record<ReadSource, readonly ServerRead[]>> = {
 }
 const labels = { inputs: 'MCP 입력', history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
 
+type ReadScope = GateScope | 'recent-questions'
+
 async function load(source: ReadSource, readers: ReadonlySet<string>, personal: boolean,
-  signal: AbortSignal, force: boolean, scope: GateScope, before?: string): Promise<DecisionPage> {
+  signal: AbortSignal, force: boolean, scope: ReadScope, before?: string): Promise<DecisionPage> {
   if (!readers.size) return { rows: [] }
   switch (source) {
     case 'inputs': {
@@ -48,8 +50,8 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         .map(item => item ? inputRow(item) : null))
     }
     case 'asks': {
-      const asks = await readTimelineAsks(signal)
-      return decisionPage(asks.filter(ask => readers.has(ask.keeperName)).map(askRow))
+      const asks = await readTimelineAsks(signal, readers, scope === 'recent-questions')
+      return { ...decisionPage(asks.rows.map(askRow)), earlierQuestions: asks.older }
     }
     case 'approvals': {
       const res = await readKeeperToolApprovals({ signal, noStore: force })
@@ -64,6 +66,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
       return settlementPage(res.value, readers, before)
     }
     case 'gate': {
+      if (scope === 'recent-questions') throw new Error('Gate 조회 범위가 다릅니다.')
       const path = personal ? '/api/v1/external-activity/mine/gate' : '/api/v1/external-activity/gate'
       const query = new URLSearchParams()
       if (scope === 'reject') query.set('resolution', 'reject')
@@ -108,8 +111,8 @@ function mergeHistory(prior: DecisionPage, snapshot: DecisionPage, before?: stri
 
 // A change while reading invalidates that sample immediately. Finish that
 // read and take one new sample so even shared GET flights cannot revive it.
-function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: boolean, settled?: Set<string>, scope: GateScope = 'all') {
-  const [received, publish] = useState<{ scope: GateScope; page: DecisionPage } | null>(null)
+function useSource(source: ReadSource, readers: ReadonlySet<string>, personal: boolean, settled?: Set<string>, scope: ReadScope = 'all') {
+  const [received, publish] = useState<{ scope: ReadScope; page: DecisionPage } | null>(null)
   const [pending, setPending] = useState(true)
   const current = useRef<DecisionPage | null>(null)
   const refresh = useRef<() => void>(() => {})
@@ -258,12 +261,14 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
   return unconfirmed
 }
 
-export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boolean, gateScope: GateScope = 'all') {
+export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boolean, gateScope: GateScope = 'all',
+  startWithHistory = false) {
   const epoch = currentSessionEpoch()
   const settled = useMemo(() => new Set<string>(), [readers, personal, epoch])
   const inputs = useSource('inputs', readers, personal)
   const inputDrafts = useInputDrafts(inputs.page, readers, epoch)
-  const asks = useSource('asks', readers, personal)
+  const [includeEarlier, setIncludeEarlier] = useState(startWithHistory)
+  const asks = useSource('asks', readers, personal, undefined, includeEarlier ? 'all' : 'recent-questions')
   const approvals = useSource('approvals', readers, personal)
   const gate = useSource('gate', readers, personal, undefined, gateScope)
   const history = useSource('history', readers, personal, settled)
@@ -349,7 +354,8 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   }
   const reads = Object.values(sources)
   return {
-    personal, history, gate, rows, reads, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
+    personal, history, gate, asks, rows, reads, submit, sending, canWrite, feedback, drafts, answer, inputDrafts, gateReason, setGateReason,
+    includeEarlier, setIncludeEarlier,
     dismiss: () => setFeedback(null),
     pending: reads.some(r => r.pending),
     incomplete: reads.some(r => r.page?.issue),

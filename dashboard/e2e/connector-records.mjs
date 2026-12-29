@@ -58,6 +58,14 @@ async function withRecords(page, origin) {
     && url.searchParams.get('webhooks') === 'problems', route =>
     route.fulfill({ json: { schema: 'masc.external_activity.v1', next: null,
       entries: entries.filter(row => row.service !== 'webhook' || row === refused) } }))
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity/gate'
+    && url.searchParams.get('resolution') === 'reject', route => route.fulfill({ json: {
+      identity_operations: [], approval_queue: [], resolution_scope: 'reject',
+      recent_resolved: [1, 2, 3].map(n => ({ ...resolved[0], id: 'refusal-' + n, decision: 'reject',
+        decision_kind: 'reject', decision_reason: '전송 취소', resolved_at: at - 3600 * n })),
+      recent_resolved_page: { returned: 3, matched: 3, limit: 20, window_minutes: 1440,
+        truncated: false, scan_exhausted: false },
+    } }))
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const req = route.request()
     const query = parseGraphqlRequest(req.url(), { body: req.postData() })
@@ -68,8 +76,16 @@ async function withRecords(page, origin) {
           keeper, connections: keeper === 'dawn'
             ? [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] : [],
         })) })
-      case 'ConnectorQuestionsQuery':
-        return data({ keeperAsks: { __typename: 'KeeperAsksList', returned: 0, asks: [] } })
+      case 'ConnectorQuestionsQuery': {
+        const all = query.vars.resolvedWithinMinutes === null
+        const older = { id: 'old-dawn', askId: 'earlier', keeperName: 'dawn', askedAt: at - 95000,
+          taskId: null, goalId: null, context: '이전 배포 일정', returnsTo: 'SLACK_CONVERSATION',
+          questions: [{ questionId: 'q1', header: '배포 일정', prompt: '언제 배포할까요?', mode: 'SINGLE',
+            freeText: { allowed: true, hint: null }, choices: [] }],
+          resolution: { __typename: 'KeeperAskWithdrawn', reason: '일정 변경', withdrawnAt: at - 93000 } }
+        return data({ keeperAsks: { __typename: 'KeeperAsksList', returned: all ? 1 : 0,
+          olderByKeeper: all ? [] : [{ keeperName: 'dawn', count: 1 }], asks: all ? [older] : [] } })
+      }
       case 'ConnectorPatchActivityQuery':
         return data({ patchbay: { refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] }, patches: [] } })
       default: return route.fallback()
@@ -122,6 +138,23 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await list.getByText('HTTP 403', { exact: true }).waitFor()
   await press(page.getByRole('button', { name: '웹훅 모두 보기' }))
   await hook.waitFor()
+  const coverage = page.getByRole('group', { name: '결정 조회 범위' })
+  await press(coverage.locator('summary'))
+  await coverage.locator('dl').waitFor()
+  await capture(page, size + '-connector-coverage')
+  await press(coverage.locator('summary'))
+  const earlier = coverage.getByRole('button', { name: '과거 질문 1건 더 보기' })
+  await press(earlier)
+  await list.locator('article[data-outcome="withdrawn"]').waitFor()
+  await press(coverage.getByRole('button', { name: '질문 이력 24시간으로' }))
+  await earlier.waitFor()
+  const refusals = coverage.getByRole('button', { name: '거절만 보기' })
+  await press(refusals)
+  await page.getByText('Gate 거절 · 최근 24시간 · 3건', { exact: true }).waitFor()
+  await list.locator('article[data-outcome="rejected"]').nth(2).waitFor()
+  await capture(page, size + '-connector-rejections')
+  await press(refusals)
+  await group.waitFor()
   await press(group)
   assert(await group.isChecked())
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')

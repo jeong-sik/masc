@@ -56,7 +56,7 @@ it('retains a Gate rejection draft across layouts, filters and ambiguous sends, 
       })
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return Response.json({
-      data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, asks: [] } },
+      data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, olderByKeeper: [], asks: [] } },
     })
     return Response.json({ data: { keeperToolApprovals: [] } })
   }))

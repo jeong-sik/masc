@@ -325,7 +325,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const external = useTimelineActivity(direct ? 'all' : preferences.view.webhooks, personal, channelSelection)
   const patches = useConnectorPatchActivity(!personal)
   const [rejections, setRejections] = useState(!target && preferences.view.filters?.outcome === 'rejected')
-  const decisions = useTimelineDecisions(readers, personal, rejections ? 'reject' : 'all')
+  const decisions = useTimelineDecisions(readers, personal, rejections ? 'reject' : 'all', target?.kind === 'task')
   const changes = props.changes
   const patchRead = patches.read
   const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'

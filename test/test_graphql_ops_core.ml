@@ -167,6 +167,46 @@ let test_world_memory_diff () =
        List.map
          (fun name -> change |> member name |> to_string)
          [ "kind"; "claimId"; "claim" ]));
+  let stored = function
+    | Ok value -> value
+    | Error error -> Alcotest.fail (World_memory_db.error_to_string error)
+  in
+  let other = write_world_claim ~base_path "the build is red" in
+  let edge = World_memory_facts.add_edge ~base_path ~now:101. ~actor:"alpha"
+      ~from_fact_id:other ~to_fact_id:claim_id ~kind:Contradicts ~reason:"two runs"
+    |> stored in
+  let edit ~scope claim =
+    World_memory_facts.put ~base_path ~now:102. ~actor:"alpha" ~fact_id:other ~claim
+      ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope ~lifecycle:Working
+      ~provenance:(Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
+    |> stored
+  in
+  let _ = edit ~scope:"workspace" "the build is pending" in
+  let read_edge () =
+    exec_api ~config ~caller ~reads_keeper:(String.equal "alpha")
+      (Printf.sprintf {|{
+        worldMemoryDiff(fromRev: %d, toRev: %d) {
+          ... on WorldMemoryDiff {
+            changes { ... on WorldMemoryDiffAddedEdge {
+              fromFactId endpoints { toFactId fromClaim toClaim }
+              replacement { predecessorClaim }
+            } }
+          }
+        }
+      }|} edge.created_seq edge.created_seq)
+    |> member "data" |> member "worldMemoryDiff" |> member "changes" |> to_list
+  in
+  (match read_edge () with
+   | [ row ] ->
+     Alcotest.(check string) "from the same fact" other (member "fromFactId" row |> to_string);
+     Alcotest.(check bool) "no replacement" true (member "replacement" row = `Null);
+     let pair = member "endpoints" row in
+     Alcotest.(check (list string)) "the two sentences when linked"
+       [ claim_id; "the build is red"; "the build is green" ]
+       (List.map (fun name -> member name pair |> to_string) [ "toFactId"; "fromClaim"; "toClaim" ])
+   | _ -> Alcotest.fail "missing dated relation");
+  let _ = edit ~scope:"keeper:alpha" "no longer shared" in
+  Alcotest.(check bool) "the historical pair goes away with either fact" true (read_edge () = []);
   List.iter
     (fun (label, arguments) ->
       assert_failed_no_extensions label

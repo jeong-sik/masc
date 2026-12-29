@@ -31,6 +31,7 @@ export const addedEdge = ({ at, ...change }:
   { readonly at: string } & Partial<AddedEdge> & Pick<AddedEdge, 'seq' | 'fromFactId'>): AddedEdge => ({
   __typename: 'WorldMemoryDiffAddedEdge',
   replacement: null,
+  endpoints: null,
   recordedAt: unixSeconds(at),
   ...change,
 })

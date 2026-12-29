@@ -42,6 +42,11 @@ const diffFragment = graphql`
           predecessorClaim
           successorClaim
         }
+        endpoints {
+          toFactId
+          fromClaim
+          toClaim
+        }
       }
       ... on WorldMemoryDiffUpdatedIndex {
         seq
@@ -96,6 +101,20 @@ export function chronicleDisplayFactId(event: WorldMemoryChronicleEvent): string
   return event.kind === 'edge_added' ? null : event.factId
 }
 
+export const RELATION_GAP_NOTICE = '관계를 기록한 당시 두 문장을 확인할 수 없습니다.'
+
+export function missingRelation(event: WorldMemoryChronicleEvent): boolean {
+  return event.kind === 'edge_added' && !event.relation
+}
+
+/** The sentence of the raw "from" memory at this change. A contradiction
+ * keeps the recorded order, while directed edges are read cause first. */
+export function recordedStatement(event: WorldMemoryChronicleEvent): string | null {
+  const { relation } = event
+  if (!relation) return event.claimLabel ?? event.summary
+  return relation.kind === 'contradicts' ? relation.sourceTitle : relation.resultTitle
+}
+
 export interface WorldMemoryChronology {
   /** Newest first. */
   readonly events: readonly WorldMemoryChronicleEvent[]
@@ -132,15 +151,8 @@ export function indexWorldMemoryNow(
   return { claims: new Map(claims.map((claim) => [claim.claimId, claim])), edges: edgesBySeq, observedRev }
 }
 
-export function describeWorldMemoryRelation(
-  edge: WorldMemoryEdge,
-  claims: WorldMemoryNow['claims'],
-): WorldMemoryChronicleRelation | undefined {
-  const from = claims.get(edge.fromFactId)
-  const to = claims.get(edge.toFactId)
-  if (!from || !to) return undefined
-  const [source, result] = edge.kind === 'contradicts' ? [from, to] : [to, from]
-  return { kind: edge.kind, sourceTitle: source.claim, resultTitle: result.claim, reason: edge.reason }
+export function visibleRelation(edge: WorldMemoryEdge, claims: WorldMemoryNow['claims']): boolean {
+  return claims.has(edge.fromFactId) && claims.has(edge.toFactId)
 }
 
 function claimEvent(change: ClaimChange, timestampSec: number, now: WorldMemoryNow): WorldMemoryChronicleEvent | null {
@@ -179,7 +191,8 @@ function claimEvent(change: ClaimChange, timestampSec: number, now: WorldMemoryN
 function relationOf(change: AddedEdge, now: WorldMemoryNow, readsAgree: boolean): WorldMemoryChronicleRelation | undefined {
   // The sentence of a replaced memory comes with the log alone. It is shown only while the log and the map are of the
   // same moment: a memory that is private by now would still be in the older of the two.
-  if (change.replacement && readsAgree) {
+  if (!readsAgree) return undefined
+  if (change.replacement) {
     return {
       kind: 'supersedes',
       sourceTitle: change.replacement.predecessorClaim,
@@ -187,8 +200,15 @@ function relationOf(change: AddedEdge, now: WorldMemoryNow, readsAgree: boolean)
       retiredPredecessorId: change.replacement.predecessorFactId,
     }
   }
+  // The live map confirms access and the direction of this very edge.
+  // Its claim texts may have changed since the relation was recorded.
   const edge = now.edges.get(change.seq)
-  return edge?.fromFactId === change.fromFactId ? describeWorldMemoryRelation(edge, now.claims) : undefined
+  const pair = change.endpoints
+  if (!edge || !pair || edge.fromFactId !== change.fromFactId || edge.toFactId !== pair.toFactId
+    || !visibleRelation(edge, now.claims)) return undefined
+  const [sourceTitle, resultTitle] = edge.kind === 'contradicts'
+    ? [pair.fromClaim, pair.toClaim] : [pair.toClaim, pair.fromClaim]
+  return { kind: edge.kind, sourceTitle, resultTitle, reason: edge.reason }
 }
 
 const NO_CLAIM = {

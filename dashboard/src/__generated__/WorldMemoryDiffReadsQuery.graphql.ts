@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<9b7cd494d5a8af0ce452b4b1edcbe6f5>>
- * @relayHash b12cde4afa7a9ca2424a6375c617dea7
+ * @generated SignedSource<<f50b50f95a8cc934be910b1c7b7a09a0>>
+ * @relayHash 9f548edd7c1449397e25a6f5ce539397
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 1d5640dc66f09a4bbce22bdf12c724b6772def30e46a9b1279ad194b1599b0c8
+// @relayRequestID fa9f9353d265aff28d71c53dcc89a5732144097caa16b4617d085ecb24539443
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -307,6 +307,38 @@ return {
                           }
                         ],
                         "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "WorldMemoryDiffEndpoints",
+                        "kind": "LinkedField",
+                        "name": "endpoints",
+                        "plural": false,
+                        "selections": [
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "toFactId",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "fromClaim",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "toClaim",
+                            "storageKey": null
+                          }
+                        ],
+                        "storageKey": null
                       }
                     ],
                     "type": "WorldMemoryDiffAddedEdge",
@@ -380,12 +412,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "b12cde4afa7a9ca2424a6375c617dea7",
-    "id": "1d5640dc66f09a4bbce22bdf12c724b6772def30e46a9b1279ad194b1599b0c8",
+    "cacheID": "9f548edd7c1449397e25a6f5ce539397",
+    "id": "fa9f9353d265aff28d71c53dcc89a5732144097caa16b4617d085ecb24539443",
     "metadata": {},
     "name": "WorldMemoryDiffReadsQuery",
     "operationKind": "query",
-    "text": "query WorldMemoryDiffReadsQuery(\n  $window: MemoryDiffWindow!\n) {\n  worldMemoryDiff(window: $window) {\n    __typename\n    ... on WorldMemoryDiff {\n      observedRev\n    }\n    ... on MemoryDiffUnavailable {\n      detail\n    }\n  }\n  ...MemoryTabDiff_query\n}\n\nfragment MemoryTabDiff_query on Query {\n  worldMemoryDiff(window: $window) {\n    __typename\n    ... on WorldMemoryDiff {\n      ...WorldMemoryChronologyModel_diff\n      ...WorldMemoryDiffTotals_diff\n      ...WorldMemoryDiffFlow_diff\n      ...WorldMemoryDiffChanges_diff\n    }\n  }\n}\n\nfragment WorldMemoryChronologyModel_diff on WorldMemoryDiff {\n  observedRev\n  missingEvidence\n  retainedFromSeq\n  range {\n    fromUnix\n    toUnix\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      revision\n      actor\n      summary\n      claim\n      previousClaim\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      seq\n      recordedAt\n      fromFactId\n      replacement {\n        predecessorFactId\n        predecessorClaim\n        successorClaim\n      }\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      seq\n      recordedAt\n      targetId\n    }\n  }\n}\n\nfragment WorldMemoryDiffChanges_diff on WorldMemoryDiff {\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      actor\n      summary\n      claim\n      previousClaim\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      recordedAt\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      recordedAt\n    }\n  }\n}\n\nfragment WorldMemoryDiffFlow_diff on WorldMemoryDiff {\n  range {\n    endTotal\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      recordedAt\n      kind\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      recordedAt\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      recordedAt\n    }\n  }\n}\n\nfragment WorldMemoryDiffTotals_diff on WorldMemoryDiff {\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      kind\n    }\n  }\n  retrievalHeat {\n    hot\n    warm\n    cold\n    neverRetrieved\n  }\n}\n"
+    "text": "query WorldMemoryDiffReadsQuery(\n  $window: MemoryDiffWindow!\n) {\n  worldMemoryDiff(window: $window) {\n    __typename\n    ... on WorldMemoryDiff {\n      observedRev\n    }\n    ... on MemoryDiffUnavailable {\n      detail\n    }\n  }\n  ...MemoryTabDiff_query\n}\n\nfragment MemoryTabDiff_query on Query {\n  worldMemoryDiff(window: $window) {\n    __typename\n    ... on WorldMemoryDiff {\n      ...WorldMemoryChronologyModel_diff\n      ...WorldMemoryDiffTotals_diff\n      ...WorldMemoryDiffFlow_diff\n      ...WorldMemoryDiffChanges_diff\n    }\n  }\n}\n\nfragment WorldMemoryChronologyModel_diff on WorldMemoryDiff {\n  observedRev\n  missingEvidence\n  retainedFromSeq\n  range {\n    fromUnix\n    toUnix\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      revision\n      actor\n      summary\n      claim\n      previousClaim\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      seq\n      recordedAt\n      fromFactId\n      replacement {\n        predecessorFactId\n        predecessorClaim\n        successorClaim\n      }\n      endpoints {\n        toFactId\n        fromClaim\n        toClaim\n      }\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      seq\n      recordedAt\n      targetId\n    }\n  }\n}\n\nfragment WorldMemoryDiffChanges_diff on WorldMemoryDiff {\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      actor\n      summary\n      claim\n      previousClaim\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      recordedAt\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      recordedAt\n    }\n  }\n}\n\nfragment WorldMemoryDiffFlow_diff on WorldMemoryDiff {\n  range {\n    endTotal\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      recordedAt\n      kind\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      recordedAt\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      recordedAt\n    }\n  }\n}\n\nfragment WorldMemoryDiffTotals_diff on WorldMemoryDiff {\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      kind\n    }\n  }\n  retrievalHeat {\n    hot\n    warm\n    cold\n    neverRetrieved\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<14ab29bff3b7a0d161754625ba108de2>>
+ * @generated SignedSource<<c2e8788ad3d3fcc8e13392ddb07e542b>>
  * @lightSyntaxTransform
  */
 
@@ -233,6 +233,38 @@ return {
                                 "args": null,
                                 "kind": "ScalarField",
                                 "name": "successorClaim",
+                                "storageKey": null
+                              }
+                            ],
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "concreteType": "WorldMemoryDiffEndpoints",
+                            "kind": "LinkedField",
+                            "name": "endpoints",
+                            "plural": false,
+                            "selections": [
+                              {
+                                "alias": null,
+                                "args": null,
+                                "kind": "ScalarField",
+                                "name": "toFactId",
+                                "storageKey": null
+                              },
+                              {
+                                "alias": null,
+                                "args": null,
+                                "kind": "ScalarField",
+                                "name": "fromClaim",
+                                "storageKey": null
+                              },
+                              {
+                                "alias": null,
+                                "args": null,
+                                "kind": "ScalarField",
+                                "name": "toClaim",
                                 "storageKey": null
                               }
                             ],

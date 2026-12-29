@@ -77,7 +77,7 @@ import {
   type WorldMemoryChronologySelection, type WorldMemoryChronologyView,
 } from './world-memory-chronology'
 import {
-  buildWorldMemoryChronology, describeWorldMemoryRelation, indexWorldMemoryNow,
+  buildWorldMemoryChronology, indexWorldMemoryNow, visibleRelation,
   type WorldMemoryChronicleEvent, type WorldMemoryRelationRevisionRef,
 } from './world-memory-chronology-model'
 import { WorldMemoryDiffChanges, WorldMemoryDiffFlow, WorldMemoryDiffTotals, type ClaimChangeKind } from './world-memory-diff'
@@ -804,7 +804,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   })), [chronologyView])
   const openWorldRelation = (ref: WorldMemoryRelationRevisionRef, mapClaimId?: string) => {
     const edge = worldNow.edges.get(ref.seq)
-    if (!edge || edge.fromFactId !== ref.factId || !describeWorldMemoryRelation(edge, worldNow.claims)) return
+    if (!edge || edge.fromFactId !== ref.factId || !visibleRelation(edge, worldNow.claims)) return
     const change: PickedChange = { ...ref, origin: 'relation', epoch }
     setMemorySelection({ claimId: mapClaimId === edge.toFactId ? mapClaimId : ref.factId, change })
     askWorldMemoryChange(change, chronology)

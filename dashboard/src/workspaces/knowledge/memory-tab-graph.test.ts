@@ -233,6 +233,26 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(reading.getByText('현재 참여 2명 · alpha, beta')).toBeTruthy()
   })
 
+  it('reads the dated from-memory in a conflict and opens its live edition separately', async () => {
+    const log = fakeWorldLog([addedEdge({ seq: 13, at: '2026-12-02T05:00:00Z', fromFactId: 'from',
+      endpoints: { toFactId: 'to', fromClaim: 'Observed at sea', toClaim: 'Disputed on land' } })])
+    serveWorld(() => ({
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
+      claims: [{ claimId: 'from', claim: 'Revised at port' }, { claimId: 'to', claim: 'Later on land' }],
+      edges: [{ fromFactId: 'from', toFactId: 'to', kind: 'CONTRADICTS', createdSeq: 13 }],
+    }), log)
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const reading = within(await view.findByRole('region', { name: '공유 기억 읽기' }))
+    const heading = await reading.findByRole('heading', { name: 'Observed at sea' })
+    const row = within(heading.closest('li')!)
+    expect(row.getByText(/Disputed on land/)).toBeTruthy()
+    expect(reading.queryByText('Revised at port')).toBeNull()
+    fireEvent.click(row.getByRole('button', { name: '이 기억의 관계' }))
+    await vi.waitFor(() => expect(view.getByTestId('mg-inspector').textContent).toContain('Revised at port'))
+    expect(view.getByRole('group', { name: '현재 선택' }).textContent).toContain('Observed at sea')
+  })
+
   it.each([
     {
       source: 'changes whose evidence is gone',
@@ -1130,8 +1150,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
   it('keeps the dated replacement selected while switching map endpoints and returning to its record', async () => {
     let priorIsPublic = true
-    const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: 'wf-after' })])
+    const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-02T03:04:05Z', fromFactId: 'wf-after',
+      endpoints: { toFactId: 'wf-before', fromClaim: 'Verified finding', toClaim: 'Original assumption' } })])
     serveWorld(() => ({
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
       claims: [
         { claimId: 'wf-after', claim: 'Verified finding' },
         ...(priorIsPublic ? [{ claimId: 'wf-before', claim: 'Original assumption' }] : []),
@@ -1171,9 +1193,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('keeps a picked relation on screen once it is older than the period', async () => {
-    const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-01T10:30:00Z', fromFactId: 'wf-after' })], '2026-12-02T10:00:00Z')
+    const log = fakeWorldLog([addedEdge({ seq: 48, at: '2026-12-01T10:30:00Z', fromFactId: 'wf-after',
+      endpoints: { toFactId: 'wf-before', fromClaim: 'Verified finding', toClaim: 'Original assumption' } })], '2026-12-02T10:00:00Z')
     let changeAnswers = Promise.resolve()
     serveWorld(() => ({
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
       claims: [
         { claimId: 'wf-after', claim: 'Verified finding' },
         { claimId: 'wf-before', claim: 'Original assumption' },
@@ -1269,12 +1293,14 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     ].map(({ keeper, ...claim }) => ({
       ...claim, category: 'fact', supportingKeepers: [keeper],
     }))
-    const log = fakeWorldLog([addedEdge({ seq: 12, at: '2026-11-28T04:00:00Z', fromFactId: 'wf-result' })])
+    const log = fakeWorldLog([addedEdge({ seq: 12, at: '2026-11-28T04:00:00Z', fromFactId: 'wf-result',
+      endpoints: { toFactId: 'wf-source', fromClaim: 'Result as recorded', toClaim: 'Source as recorded' } })])
     let resultIsPublic = true
     let releasePeriod: () => void = () => {}
     const periodRefresh = new Promise<void>((resolve) => { releasePeriod = resolve })
     serveWorld(() => ({
       claims: resultIsPublic ? claims : [claims[1]!],
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
       edges: resultIsPublic ? [{
         fromFactId: 'wf-result', toFactId: 'wf-source', kind: 'REFINES', createdSeq: 12,
         reason: 'Explains relation evidence',
@@ -1308,6 +1334,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       const selected = await history.findByRole('region', { name: '선택한 관계 기록' })
       expect(selected.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-28T04:00:00.000Z')
       expect(selected.textContent).toContain('Explains relation evidence')
+      expect(within(selected).getByText('Result as recorded')).toBeDefined()
+      expect(within(selected).getByText('Source as recorded')).toBeDefined()
+      expect(within(selected).queryByText('Current result of the relation')).toBeNull()
       expect(history.queryByText(unread)).toBeNull()
 
       pickPeriod('24h')
@@ -1342,6 +1371,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       await vi.waitFor(() => {
         const pinned = history.getByRole('region', { name: '선택한 관계 기록' })
         expect(pinned.textContent).not.toContain('Explains relation evidence')
+        expect(within(pinned).getByText('관계를 기록한 당시 두 문장을 확인할 수 없습니다.')).toBeTruthy()
         expect(view.getByRole('region', { name: '공유 기억 연대기' }).textContent).not.toContain('wf-result')
         expect(pinned.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-28T04:00:00.000Z')
         expect(within(pinned).queryByRole('button', { name: '현재 기억을 지도에서 보기' })).toBeNull()
@@ -1371,7 +1401,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   it('renders World relation/conflict graph from additive edges and structured Before/After diff cards', async () => {
     let sourceIsPublic = true
     const log = fakeWorldLog([
-      addedEdge({ seq: 12, at: '2026-11-01T14:12:36Z', fromFactId: 'wf-2' }),
+      addedEdge({ seq: 12, at: '2026-11-01T14:12:36Z', fromFactId: 'wf-2',
+        endpoints: { toFactId: 'wf-1', fromClaim: 'Synthesized multi-node memory visualization contract',
+          toClaim: 'Use strict OKLCH tokens across Dashboard CSS' } }),
       claimChange({
         seq: 16, at: '2026-12-02T07:00:00Z', kind: 'ADDED', actor: 'ocaml-dev',
         claimId: 'wf-2', claim: 'Synthesized multi-node memory visualization contract',
@@ -1382,6 +1414,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       }),
     ])
     serveWorld(() => ({
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
       claims: [
         {
           claimId: 'wf-1',

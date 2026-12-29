@@ -11,7 +11,10 @@ import type { RunningTurnsRead } from '../../runtime/use-running-turns'
 import type { ExecutionTasks, PlanningTasks } from '../../work/task-sources'
 import { formatMilliCandles, goalPhaseLabel, type GoalPhase, type TaskStatus } from '../../work/types'
 import { labelForWorldEdgeKind, type WorldEdgeKind } from '../memory-graph-model'
-import { WORLD_MEMORY_CHANGE_LABELS, type WorldMemoryChronicleEvent, type WorldMemoryChronology } from '../world-memory-chronology-model'
+import {
+  missingRelation, recordedStatement, RELATION_GAP_NOTICE, WORLD_MEMORY_CHANGE_LABELS,
+  type WorldMemoryChronicleEvent, type WorldMemoryChronology,
+} from '../world-memory-chronology-model'
 import { worldMemoryHash } from '../world-memory-location'
 import type { Square } from './world-board'
 
@@ -186,12 +189,13 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
       event.claimLabel, event.previousClaimText, event.summary, relation]),
     ...(revision !== null && { memory: { factId, revision, retracted: event.kind === 'retracted' } }),
     ...(relation?.retiredPredecessorId && { replaces: relation.retiredPredecessorId }),
-    title: relation?.resultTitle ?? event.claimLabel ?? event.summary ?? label,
+    title: recordedStatement(event) ?? label,
     line: [`r${seq}`, label, event.authorKeeper].filter(Boolean).join(' · '),
     ...(relation?.kind === 'contradicts'
-      ? { opposing: relation.sourceTitle }
+      ? { opposing: relation.resultTitle }
       : { before: relation?.sourceTitle ?? event.previousClaimText }),
-    detail: relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
+    detail: missingRelation(event) ? RELATION_GAP_NOTICE
+      : relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
     at: event.timestampSec * 1000,
     href: revision !== null ? worldMemoryReplyHref({ factId, revision, updatedSeq: seq })
       : currentClaimId ? worldMemoryHash({ kind: 'claim', id: currentClaimId }) : `#${ROUTE.knowledgeMemory}`,
@@ -200,8 +204,11 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
 
 export function archive(history: WorldMemoryChronology): District {
   const { events, missingEvidence } = history
-  return ready(events.map(change), missingEvidence ? `이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.` : null,
-    missingEvidence > 0)
+  const gaps = events.filter(missingRelation).length
+  const notes = []
+  if (missingEvidence) notes.push(`이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.`)
+  if (gaps) notes.push(`관계 ${gaps}건은 기록 당시의 두 문장을 확인할 수 없습니다.`)
+  return ready(events.map(change), notes.join(' ') || null, missingEvidence > 0 || gaps > 0)
 }
 
 /** Follow only the explicit turn → Task → Goal references. No title or author matching. */

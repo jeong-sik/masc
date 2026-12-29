@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<ee5bb02d0d7fac53ae7b197e72fc9a4a>>
- * @relayHash 272c8f95e67b37777fb268531e7722bc
+ * @generated SignedSource<<23d40b11e3298ced3463d92b2bac891b>>
+ * @relayHash d6a8d2347aca12bbc3a0ca59b6c48a2a
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 4f0d45b94e89d36b60a7ea5f9010c44cab1b8ae65c69383295279e0e2981518a
+// @relayRequestID d977e33aa6d7dbf57e0acd1d35ba1aef95f94efb98fe18d67cf65e3815801e05
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -290,6 +290,38 @@ return {
                           }
                         ],
                         "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "WorldMemoryDiffEndpoints",
+                        "kind": "LinkedField",
+                        "name": "endpoints",
+                        "plural": false,
+                        "selections": [
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "toFactId",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "fromClaim",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "toClaim",
+                            "storageKey": null
+                          }
+                        ],
+                        "storageKey": null
                       }
                     ],
                     "type": "WorldMemoryDiffAddedEdge",
@@ -324,12 +356,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "272c8f95e67b37777fb268531e7722bc",
-    "id": "4f0d45b94e89d36b60a7ea5f9010c44cab1b8ae65c69383295279e0e2981518a",
+    "cacheID": "d6a8d2347aca12bbc3a0ca59b6c48a2a",
+    "id": "d977e33aa6d7dbf57e0acd1d35ba1aef95f94efb98fe18d67cf65e3815801e05",
     "metadata": {},
     "name": "WorldMemoryDiffReadsChangeQuery",
     "operationKind": "query",
-    "text": "query WorldMemoryDiffReadsChangeQuery(\n  $seq: Int!\n) {\n  worldMemoryDiff(fromRev: $seq, toRev: $seq) {\n    __typename\n    ... on MemoryDiffUnavailable {\n      detail\n    }\n  }\n  ...WorldMemoryChange_query\n}\n\nfragment WorldMemoryChange_query on Query {\n  worldMemoryDiff(fromRev: $seq, toRev: $seq) {\n    __typename\n    ... on WorldMemoryDiff {\n      ...WorldMemoryChronologyModel_diff\n    }\n  }\n}\n\nfragment WorldMemoryChronologyModel_diff on WorldMemoryDiff {\n  observedRev\n  missingEvidence\n  retainedFromSeq\n  range {\n    fromUnix\n    toUnix\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      revision\n      actor\n      summary\n      claim\n      previousClaim\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      seq\n      recordedAt\n      fromFactId\n      replacement {\n        predecessorFactId\n        predecessorClaim\n        successorClaim\n      }\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      seq\n      recordedAt\n      targetId\n    }\n  }\n}\n"
+    "text": "query WorldMemoryDiffReadsChangeQuery(\n  $seq: Int!\n) {\n  worldMemoryDiff(fromRev: $seq, toRev: $seq) {\n    __typename\n    ... on MemoryDiffUnavailable {\n      detail\n    }\n  }\n  ...WorldMemoryChange_query\n}\n\nfragment WorldMemoryChange_query on Query {\n  worldMemoryDiff(fromRev: $seq, toRev: $seq) {\n    __typename\n    ... on WorldMemoryDiff {\n      ...WorldMemoryChronologyModel_diff\n    }\n  }\n}\n\nfragment WorldMemoryChronologyModel_diff on WorldMemoryDiff {\n  observedRev\n  missingEvidence\n  retainedFromSeq\n  range {\n    fromUnix\n    toUnix\n  }\n  changes {\n    __typename\n    ... on WorldMemoryDiffClaimChange {\n      seq\n      recordedAt\n      kind\n      claimId\n      revision\n      actor\n      summary\n      claim\n      previousClaim\n    }\n    ... on WorldMemoryDiffAddedEdge {\n      seq\n      recordedAt\n      fromFactId\n      replacement {\n        predecessorFactId\n        predecessorClaim\n        successorClaim\n      }\n      endpoints {\n        toFactId\n        fromClaim\n        toClaim\n      }\n    }\n    ... on WorldMemoryDiffUpdatedIndex {\n      seq\n      recordedAt\n      targetId\n    }\n  }\n}\n"
   }
 };
 })();

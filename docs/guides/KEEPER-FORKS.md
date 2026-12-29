@@ -413,7 +413,11 @@ uncached input. If the split is unknown, omit the incomplete attempt and
 keep the full attempt count. A documented human review without model calls
 has zero attempts. A complete worker ledger must cover at least the token
 counts reported with the answer, even in an interrupted run. Keep the
-source receipts for checking completeness.
+source receipts for checking completeness. Give each candidate a separate
+review. A single shared judge call cannot be charged in full to several
+answers. The runner records MASC worker IDs, so the provider trace must
+supply the link to its attempt IDs. If the runner exits before writing
+the batch, the provider trace may be the only record of those attempts.
 
 ```sh
 "$probe" --score-evidence case.json observations.jsonl reviews.jsonl usage.jsonl
@@ -427,8 +431,12 @@ clock starts at each configuration's input preparation and includes time
 waiting for the blind batch and reviewer. The separate parent intake time
 ends at queue admission. Only six complete triples permit rates. Sum the
 cost of accepted and rejected work, including review, and divide by accepted
-results for each mode. No approvals means no rate. Compare failure and
-rejection counts before considering a change to the production workflow.
+results for each mode. No approvals means no rate. An execution failure
+cannot receive a blind verdict, so even one such failure withholds the
+rates for this run. Keep every report, including failed and partial runs.
+Do not combine positions across runs or select the first success-only run.
+Compare failure and rejection counts before considering a change to the
+production workflow.
 
 ### Exercise the station and parent queue together
 

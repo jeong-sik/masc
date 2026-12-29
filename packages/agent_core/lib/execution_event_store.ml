@@ -876,7 +876,7 @@ let authority_payload_to_yojson ~format_version authority =
     ]
 ;;
 
-let authority_bytes ~format_version authority =
+let encode_authority ~format_version authority =
   let payload = authority_payload_to_yojson ~format_version authority in
   let payload_bytes = Yojson.Safe.to_string payload in
   let payload_sha256 = Sha256.(to_hex (digest_string payload_bytes)) in
@@ -884,7 +884,7 @@ let authority_bytes ~format_version authority =
     (`Assoc [ "authority", payload; "authority_sha256", `String payload_sha256 ])
 ;;
 
-let authority_to_string = authority_bytes ~format_version:store_format_version
+let authority_to_string = encode_authority ~format_version:store_format_version
 
 let decode_authority ~purpose payload =
   let corrupt detail = Error (Corrupt_store { offset = 0L; detail }) in
@@ -990,7 +990,7 @@ let decode_authority ~purpose payload =
     if last_seq >= 0 then Ok () else corrupt "commit authority sequence is negative"
   in
   let authority = { scope_id; correlation_id; committed_offset; last_seq } in
-  if String.equal payload (authority_bytes ~format_version authority)
+  if String.equal payload (encode_authority ~format_version authority)
   then Ok authority
   else corrupt "commit authority bytes are not canonical"
 ;;

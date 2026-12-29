@@ -257,14 +257,10 @@ final class MidiClipTransport {
         do {
             var args = Array(CommandLine.arguments.dropFirst())
             if args == ["destinations"] {
-#if canImport(CAlsa)
-                let catalog = try MidiDriver.catalog(.destination)
-#else
                 let catalog: [[String: Any]] = try destinations().map { destination in
                     ["kind": "midi", "protocol": 2, "nativeProtocol": try umpNativeProtocol(String(destination.uid)).rawValue,
                      "id": String(destination.uid), "name": destination.name]
                 }
-#endif
                 try emit(["kind": "destinations", "destinations": catalog]); return
             }
             guard args.first == "play" else { throw MidiFailure("usage: music-midi-clip play --file PLAN --destination UID") }

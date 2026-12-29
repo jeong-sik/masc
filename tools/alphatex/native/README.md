@@ -11,23 +11,6 @@ all channels of the selected audio input and selected MIDI sources concurrently.
 The input is identified by its persistent CoreAudio UID, MIDI sources by their
 CoreMIDI unique IDs. It does not change the system default input or output.
 
-## Linux MIDI selection
-
-Start playback with `music-midi play --file TIMELINE_JSON --destination choose`
-or recording with `music-midi-input --source choose`. Choose a numbered port
-in that running command. The prompt includes the current ALSA address, so
-same-name ports can be distinguished. A JSON client receives a `midi-select`
-object and sends the selected `choice` as an integer line before sending any
-playback or recording commands. For playback of a timeline with one explicit
-source binding, use `"destination": "choose"` in that binding too.
-
-ALSA sequencer addresses may be reused. The Linux catalogs expose current
-addresses without persistent IDs. If a port changes while the prompt is open,
-start a fresh command and select again. Automatic restoration of saved routes
-and multi-destination selection are unavailable on Linux.
-
-## Build the macOS helper
-
 Build the standalone helper with the Xcode command-line tools. The sources and
 frameworks of every helper are in `../native-programs.mjs`:
 

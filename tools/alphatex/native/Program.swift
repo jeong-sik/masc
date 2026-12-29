@@ -28,9 +28,27 @@ func onStopSignals(on queue: DispatchQueue = .main, _ stop: @escaping () -> Void
 // `queue` in the order they were read.
 func readCommands(on queue: DispatchQueue = .main, _ receive: @escaping (String) -> Void, end: @escaping () -> Void) {
     DispatchQueue.global().async {
-        while let line = readLine() { queue.async { receive(line) } }
-        queue.async(execute: end)
+        eachInputLine { line in queue.async { receive(line) } }
+        queue.async { end() }
     }
+}
+// Reads the descriptor and not `readLine`: glibc's `exit` waits for a stdio
+// stream that another thread is reading, so a program that was done would stay
+// until its input closed.
+private func eachInputLine(_ receive: (String) -> Void) {
+    var pending: [UInt8] = [], chunk = [UInt8](repeating: 0, count: 64 * 1024)
+    let newline = UInt8(ascii: "\n")
+    while true {
+        let count = read(STDIN_FILENO, &chunk, chunk.count)
+        if count < 0 && errno == EINTR { continue }
+        guard count > 0 else { break }
+        pending += chunk[..<count]
+        while let end = pending.firstIndex(of: newline) {
+            receive(String(decoding: pending[..<end], as: UTF8.self))
+            pending.removeFirst(end + 1)
+        }
+    }
+    if !pending.isEmpty { receive(String(decoding: pending, as: UTF8.self)) }
 }
 
 // Audio and MIDI drivers stamp their data in host ticks; one tick is

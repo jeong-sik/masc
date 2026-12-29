@@ -3,68 +3,33 @@
 // Needs /dev/snd/seq, two "Midi Through" ports (snd-seq-dummy ports=2) and
 // aseqdump, which reports what a program that is not ours received.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { giveUpAfter, killPrograms, startProgram as start } from '../test/helpers/line-program.mjs'
 
-const waitMilliseconds = 10_000
 const [installed] = process.argv.slice(2)
 assert.ok(installed, 'usage: check-alsa-midi.mjs DIRECTORY')
+giveUpAfter(120)
 const root = await mkdtemp(join(tmpdir(), 'masc-alsa-midi-'))
-const running = new Set()
-
-// One program that prints lines, with its lines kept in order.
-function start(command, args = []) {
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
-  const lines = []
-  let rest = '', errors = ''
-  running.add(child)
-  const ended = new Promise((resolve, reject) => {
-    child.once('error', reject)
-    child.once('close', (code, signal) => { running.delete(child); resolve(code ?? signal) })
-  })
-  const program = {
-    child, lines, ended, onLine() {},
-    json: () => lines.map(line => JSON.parse(line)),
-    tell: value => child.stdin.write(JSON.stringify(value) + '\n'),
-    async until(test, what) {
-      const deadline = Date.now() + waitMilliseconds
-      while (!test()) {
-        if (Date.now() > deadline) assert.fail(`${command} ${args.join(' ')}: no ${what}\n${lines.join('\n')}\n${errors}`)
-        await delay(5)
-      }
-    },
-  }
-  child.stdin.on('error', () => {})
-  child.stderr.setEncoding('utf8').on('data', text => { errors += text })
-  child.stdout.setEncoding('utf8').on('data', text => {
-    const parts = (rest + text).split('\n')
-    rest = parts.pop()
-    for (const line of parts) { lines.push(line); program.onLine(line) }
-  })
-  return program
-}
 const programs = Object.fromEntries(['music-midi', 'music-midi-clip', 'music-midi-input', 'music-midi-live'].map(name => [name, join(installed, name)]))
 function list(name, args, key) {
   const result = spawnSync(programs[name], args, { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stdout + result.stderr)
   return JSON.parse(result.stdout)[key]
 }
-async function offeredPort(program, name) {
-  await program.until(() => program.lines.length > 0, 'MIDI selection catalog')
-  const catalog = program.json()[0]
-  assert.equal(catalog.kind, 'midi-select', program.lines.join('\n'))
-  const options = catalog.ports.filter(port => port.name === name)
-  assert.equal(options.length, 1, `${name} in ${JSON.stringify(catalog.ports)}`)
-  return options[0].choice
+const listed = (entries, name) => {
+  const found = entries.filter(entry => entry.name === name)
+  assert.equal(found.length, 1, `${name} in ${JSON.stringify(entries)}`)
+  return found[0].id
 }
+const destination = name => listed(list('music-midi', ['destinations'], 'destinations'), name)
+const source = name => listed(list('music-midi-input', ['--sources'], 'sources'), name)
 
 // Arms the input program and acknowledges each packet as a consumer does.
 async function record(name) {
-  const input = start(programs['music-midi-input'], ['--source', 'choose'])
-  input.tell(await offeredPort(input, name))
+  const input = start(programs['music-midi-input'], ['--source', source(name)])
   input.packets = []
   input.onLine = line => {
     const event = JSON.parse(line)
@@ -72,8 +37,8 @@ async function record(name) {
     input.packets.push(event)
     input.tell({ kind: 'ack', ordinal: event.ordinal })
   }
-  await input.until(() => input.lines.length > 1, 'header')
-  assert.equal(input.json()[1].kind, 'midi-input')
+  await input.until(() => input.lines.length > 0, 'header')
+  assert.equal(input.json()[0].kind, 'midi-input')
   input.finish = async () => {
     input.tell({ kind: 'stop' })
     assert.equal(await input.ended, 0, input.lines.join('\n'))
@@ -86,9 +51,7 @@ async function record(name) {
 async function play(timeline, name) {
   const path = join(root, 'timeline.json')
   await writeFile(path, JSON.stringify(timeline))
-  const program = start(programs['music-midi'], ['play', '--file', path, '--destination', 'choose'])
-  program.tell(await offeredPort(program, name))
-  return program
+  return start(programs['music-midi'], ['play', '--file', path, '--destination', destination(name)])
 }
 const phrase = seconds => ({ schemaVersion: 1, duration: seconds, events: [
   { kind: 'program', seconds: 0, channel: 1, program: 5 },
@@ -99,14 +62,9 @@ const phrase = seconds => ({ schemaVersion: 1, duration: seconds, events: [
 
 try {
   const names = ['Midi Through Port-0', 'Midi Through Port-1']
-  for (const [program, args, key] of [['music-midi', ['destinations'], 'destinations'], ['music-midi-input', ['--sources'], 'sources']]) {
-    const ports = list(program, args, key)
-    for (const name of names) {
-      const entry = ports.find(port => port.name === name)
-      assert.equal(entry?.selection, 'live')
-      assert.equal(entry?.id, undefined)
-    }
-  }
+  assert.notEqual(destination(names[0]), destination(names[1]))
+  assert.notEqual(destination(names[0]), source(names[0]), 'a port is a different endpoint in each direction')
+  assert.equal(destination(names[0]), destination(names[0]), 'an identity survives a new process')
   console.log('PASS listed the ports')
 
   // A phrase that one program plays reaches the other one, on time.
@@ -130,7 +88,7 @@ try {
   // A SysEx message longer than one ALSA piece arrives whole.
   const payload = Array.from({ length: 700 }, (_, index) => index % 128)
   const dump = await record(names[1])
-  const sender = await play({ schemaVersion: 2, duration: 0.5, bindings: [{ port: 0, destination: 'choose' }],
+  const sender = await play({ schemaVersion: 2, duration: 0.5, bindings: [{ port: 0, destination: destination(names[1]) }],
     events: [{ seconds: 0, port: 0, bytes: [0xf0, ...payload, 0xf7] }] }, names[1])
   assert.equal(await sender.ended, 0, sender.lines.join('\n'))
   const received = (await dump.finish()).flatMap(packet => packet.words)
@@ -144,30 +102,29 @@ try {
   assert.deepEqual(bytes, payload)
   console.log(`PASS sent ${payload.length} bytes of SysEx whole`)
 
-  // Removing A and opening an identically named B invalidates A's pending choice.
+  // A saved ID must refuse two identical clients, in either connection order.
   const listen = async () => {
     const instance = start('stdbuf', ['-oL', 'aseqdump'])
     await instance.until(() => instance.lines.some(line => line.includes('Waiting for data')), 'aseqdump port')
     return instance
   }
-  const stalePath = join(root, 'stale-selection.json')
-  await writeFile(stalePath, JSON.stringify(phrase(0.1)))
-  const a = await listen()
-  const stale = start(programs['music-midi'], ['play', '--file', stalePath, '--destination', 'choose'])
-  const choice = await offeredPort(stale, 'aseqdump')
-  a.child.kill('SIGTERM')
-  await a.ended
-  const b = await listen()
-  stale.tell(choice)
-  assert.equal(await stale.ended, 1, stale.lines.join('\n'))
-  assert.match(stale.json().at(-1).message, /MIDI catalog changed/)
-  const saved = spawnSync(programs['music-midi'],
-    ['play', '--file', stalePath, '--destination', '123456'], { encoding: 'utf8' })
-  assert.equal(saved.status, 1, saved.stdout + saved.stderr)
-  assert.match(saved.stdout + saved.stderr, /does not restore saved device IDs/)
-  assert.ok(!b.lines.some(line => /Note on/i.test(line)))
-  b.child.kill('SIGTERM')
-  await b.ended
+  const duplicatePath = join(root, 'duplicate-check.json')
+  await writeFile(duplicatePath, JSON.stringify(phrase(0.1)))
+  let savedId
+  for (const order of [['A', 'B'], ['B', 'A']]) {
+    const listeners = new Map()
+    listeners.set(order[0], await listen())
+    savedId ??= destination('aseqdump')
+    listeners.set(order[1], await listen())
+    assert.ok(!list('music-midi', ['destinations'], 'destinations').some(entry => entry.name === 'aseqdump'))
+    const refused = spawnSync(programs['music-midi'], ['play', '--file', duplicatePath, '--destination', savedId], { encoding: 'utf8' })
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+    assert.match(refused.stdout + refused.stderr, /identity names several endpoints/)
+    for (const instance of listeners.values()) {
+      instance.child.kill('SIGTERM')
+      await instance.ended
+    }
+  }
 
   // A program that is not ours hears the same notes; when it goes away, the
   // player stops and says so instead of playing to nobody.
@@ -182,6 +139,6 @@ try {
   assert.equal(last.reason, 'destination-unavailable', longer.lines.join('\n'))
   console.log('PASS played to aseqdump and stopped when it left')
 } finally {
-  for (const child of running) child.kill('SIGKILL')
+  killPrograms()
   await rm(root, { recursive: true, force: true })
 }

@@ -782,7 +782,7 @@ struct Timeline: Decodable {
         var decoders: [Int: WireState] = [:]
         var destinations = Set<String>()
         for binding in bindings {
-            guard binding.port >= 0, binding.port < 128, MidiDeviceSelection(binding.destination) != nil,
+            guard binding.port >= 0, binding.port < 128, let uid = Int32(binding.destination), String(uid) == binding.destination,
                   decoders[binding.port] == nil, destinations.insert(binding.destination).inserted else {
                 throw MidiFailure("source ports require unique explicit destination bindings")
             }
@@ -1010,13 +1010,7 @@ final class MidiTransport {
             guard timeline.arrangement || !loop else { throw MidiFailure("source audition plays once; loop state reconstruction is not connected") }
             guard timeline.bindings.first?.destination == uid else { throw MidiFailure("primary source destination differs from explicit bindings") }
         }
-        guard MidiDeviceSelection(uid) != nil else {
-#if canImport(CAlsa)
-            throw MidiFailure("Linux MIDI does not restore saved device IDs; pass --destination choose")
-#else
-            throw MidiFailure("MIDI destination requires its exact unique ID")
-#endif
-        }
+        guard let value = Int32(uid), String(value) == uid else { throw MidiFailure("MIDI destination requires its exact unique ID") }
         guard cycle == nil || coordinated && loop else { throw MidiFailure("a shared cycle requires coordinated MIDI looping") }
         guard !coordinated || !loop || cycle != nil else { throw MidiFailure("coordinated MIDI looping requires the authored common clock") }
         self.cycle = cycle
@@ -1601,11 +1595,7 @@ _ = signal(SIGPIPE, SIG_IGN)
 do {
     var args = Array(CommandLine.arguments.dropFirst())
     if args == ["destinations"] {
-#if canImport(CAlsa)
-        try emit(["kind": "destinations", "destinations": try MidiDriver.catalog(.destination)])
-#else
         try emit(["kind": "destinations", "destinations": try destinations().map(\.json)])
-#endif
         exit(0)
     }
     if args.first == "export-vst" {
@@ -1634,9 +1624,6 @@ do {
         }
     }
     guard let path, let uid else { throw MidiFailure("--file and --destination are required") }
-#if canImport(CAlsa)
-    if uid == "choose" { try MidiDriver.enableLiveSelection() }
-#endif
     let transport = try MidiTransport(path: path, uid: uid, loop: loop)
     try transport.prepare()
     transport.queue.async { transport.start() }

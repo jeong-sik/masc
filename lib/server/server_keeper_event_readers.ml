@@ -32,6 +32,7 @@ let judged_now ~missing judge =
 
 let reads ~state caller = function
   | Sse.About.Workspace -> true
+  | Sse.About.State_readers -> Result.is_ok (Auth_gate.holds caller Masc_domain.CanReadState)
   | Sse.About.Keeper engine_name ->
     Server_auth_context.can_read_keeper_private
       ~state
@@ -59,7 +60,7 @@ let still_admitted { request; route_access; keepers } =
 
 let may_read { request; _ } = function
   | Sse.About.Workspace -> true
-  | (Sse.About.Keeper _ | Sse.About.Operators) as about ->
+  | (Sse.About.State_readers | Sse.About.Keeper _ | Sse.About.Operators) as about ->
     (* A REST private read passes [Read_auth] before the Keeper rule; a stream
        admitted under [CanPlayMachine] must not skip that step. *)
     judged_now ~missing:false (fun trusted now_ms ->

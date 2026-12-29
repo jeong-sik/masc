@@ -413,6 +413,7 @@ let account_observer_events_reach_only_their_readers () =
         in
         (* The events, each from the producer that sends it in production. *)
         let cursor_id = Masc.Sse.current_id () in
+        Masc.Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace `Memory_curator;
         Masc.Keeper_chat_broadcast.chat_appended ~keeper_name:owned_name ();
         Masc.Keeper_chat_broadcast.chat_appended ~keeper_name:fleet_name ();
         (* A run registry announces a change through the observers boot
@@ -452,6 +453,8 @@ let account_observer_events_reach_only_their_readers () =
           let reads event parts ~expected =
             Alcotest.(check bool) (Printf.sprintf "%s: %s" label event) expected (saw stream parts)
           in
+          reads "the workspace Curator notice"
+            [ "dashboard_observation"; "memory_curator" ] ~expected:true;
           reads
             "the owner's Keeper chat row"
             [ "keeper_chat_appended"; owned_name ]

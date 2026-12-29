@@ -153,7 +153,7 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       in
       let may_read = function
         | Sse_about.Workspace -> true
-        | Sse_about.Operators -> false
+        | Sse_about.State_readers | Sse_about.Operators -> false
         | Sse_about.Keeper keeper ->
           List.mem (Authz_types.Engine_name.to_string keeper) (Atomic.get seat_holders)
       in

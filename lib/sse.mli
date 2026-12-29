@@ -45,7 +45,7 @@ type delivery_stream
 (** A registered client's queue, observed whenever a delivery is taken.
 
     It holds the session's reader function. A reader function answers whether
-    the session may read a [Keeper] or [Operators] event; the hub never asks
+    the session may read a restricted event; the hub never asks
     it about [Workspace]. It must not block or raise: the hub calls it in the
     fiber that takes for the session ({!take_delivery}), in the fiber that
     replays ({!replay_after_for_session}), and in the publisher's fiber before
@@ -125,7 +125,7 @@ val register :
 
     [may_read] is the session's reader function ({!delivery_stream}). The
     session still receives every delivery its target reaches; it reads a
-    [Keeper] or [Operators] one only if [may_read] admits it.
+    restricted one only if [may_read] admits it.
 
     [last_event_id] is the client's delivery floor. One above {!current_id}
     was handed out by an earlier process, since ids only grow within one, and
@@ -230,7 +230,7 @@ val current_id : unit -> int
 
 val broadcast : about:About.t -> Yojson.Safe.t -> unit
 val broadcast_to : about:About.t -> broadcast_target -> Yojson.Safe.t -> unit
-(** Every broadcast names what it is about. A [Keeper] or [Operators] event
+(** Every broadcast names what it is about. A restricted event
     reaches a session only if its reader function admits it (RFC
     keeper-events-reach-their-readers D1). *)
 
@@ -264,7 +264,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
     replay-buffered and does not reach external subscribers. *)
 val send_to : string -> Yojson.Safe.t -> unit
 val take_delivery : delivery_stream -> delivery
-(** The next delivery this session may read. A [Keeper] or [Operators]
+(** The next delivery this session may read. A restricted
     delivery its reader function refuses is dropped and the next one taken. *)
 
 val take_delivery_nonblocking : delivery_stream -> delivery option
@@ -334,7 +334,7 @@ val subscribe_external :
   -> unit
   -> unit
 (** Every target but [Presence_only] reaches every subscriber. A
-    [Keeper] or [Operators] event reaches a
+    restricted event reaches a
     subscriber only if [may_read] admits it; it is asked in the publisher's
     fiber, which may run outside Eio, so it must not block. *)
 val unsubscribe_external : string -> unit
@@ -368,14 +368,14 @@ val replay_after_for_session :
     stale id, or a session replaced by different credentials, receives only
     unrestricted/shared events.
 
-    A [Keeper] or [Operators] delivery is replayed only if [may_read], the
+    A restricted delivery is replayed only if [may_read], the
     session's reader function, admits it. *)
 
 val replay_after_for_account_observer :
   may_read:(About.t -> bool) -> int -> replay
 (** Replay-buffer lookup for the account observer stream, read from one
     snapshot: what its publication input received live, an Observer's broadcasts read without an identity, so only
-    unrestricted/shared ones. A [Keeper] or [Operators] delivery is kept only
+    unrestricted/shared ones. A restricted delivery is kept only
     if [may_read], the stream's reader function, admits it. *)
 
 type replay_handoff

@@ -137,7 +137,7 @@ let observer_event_visible_to ~state caller ~about payload =
   then is_opaque_board_changed payload
   else (
     match about with
-    | Sse.About.Keeper _ | Sse.About.Operators ->
+    | Sse.About.State_readers | Sse.About.Keeper _ | Sse.About.Operators ->
       Server_keeper_event_readers.reads ~state caller about
     | Sse.About.Workspace ->
       (match non_empty_string_field "type" payload with
@@ -167,8 +167,8 @@ let project_observer_event ~state caller ~about ~event_id ~frame ~payload =
   else if not (observer_event_visible_to ~state caller ~about payload)
   then None
   else
-    match about, payload with
-    | (Sse.About.Workspace | Sse.About.Keeper _ | Sse.About.Operators), `Assoc fields
+    match payload with
+    | `Assoc fields
       when List.assoc_opt "type" fields = Some (`String Workspace_dataset_event.event_type)
         && List.assoc_opt "dataset" fields =
            Some (`String (Workspace_dataset_event.dataset_name World_memory)) ->
@@ -182,7 +182,7 @@ let project_observer_event ~state caller ~about ~event_id ~frame ~payload =
       else if List.mem_assoc "impact" fields
       then Some (Sse.format_event_yojson ~id:event_id (`Assoc (clean ())))
       else Some frame
-    | (Sse.About.Workspace | Sse.About.Keeper _ | Sse.About.Operators), _ -> Some frame
+    | _ -> Some frame
 ;;
 
 let with_authorized ?(forbid_query_token = false) ~login ~tier request reqd f =

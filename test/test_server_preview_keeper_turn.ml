@@ -1000,7 +1000,7 @@ let test_turn () =
           (List.length
              (hub_session_told ~may_read:(function
                 | Sse.About.Workspace -> true
-                | Sse.About.Keeper _ | Sse.About.Operators -> false)));
+                | Sse.About.State_readers | Sse.About.Keeper _ | Sse.About.Operators -> false)));
         Alcotest.(check (list string))
           "a hub session that reads her Keeper receives the same events"
           (List.map fst told)

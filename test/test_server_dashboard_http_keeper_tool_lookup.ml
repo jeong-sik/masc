@@ -370,6 +370,65 @@ let test_store_failure_is_unavailable () =
     let status, _ = get state (batch_target "editor" [ "unknown" ]) in
     Alcotest.(check int) "unreadable batch is not an empty success" 503 status)
 
+(* A notice exposes the timing of work even though the browser has to
+   request the phase separately. Compare the actual HTTP response with
+   live and buffered deliveries, including a reader revoked in between. *)
+let check_curator_delivery (fx : Masc_test_rbac_fixture.t) ~read =
+  let module Rbac = Masc_test_rbac_fixture in
+  let module Readers = Server_keeper_event_readers in
+  let request_authority =
+    Server_request_authority.of_host_port ~host:"localhost" ~port:8935 |> Result.get_ok in
+  let reader access headers =
+    let req = Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `GET "/mcp" in
+    let request = Server_auth_gate_wrappers.gate_request ~request_authority req in
+    let admission = Readers.admission access request in
+    Alcotest.(check bool) "credential may use its own stream" true (Readers.still_admitted admission);
+    Readers.may_read admission
+  in
+  let member = Rbac.pat_headers fx.worker_pat and player = Rbac.player_session_headers fx in
+  let permitted = reader Route_access.Read_auth member in
+  let denied = reader (Route_access.Permission Masc_domain.CanPlayMachine) player in
+  let announce scope = Workspace_dataset_event.announce_dashboard_observation ~scope `Memory_curator in
+  let floor = Sse.current_id () in
+  let curator payload =
+    Sse_event.dashboard_observation_changed_payload_of_json payload =
+      Ok { topic = `Memory_curator; scope = `Workspace } in
+  let count (replay : Sse.replay) =
+    replay.deliveries
+    |> List.filter (fun (d : Sse.delivery) ->
+      match Sse_event.dashboard_observation_changed_payload_of_json d.payload with
+      | Ok payload -> payload.topic = `Memory_curator
+      | Error _ -> false)
+    |> List.length in
+  let replayed may_read =
+    Sse.replay_after_for_session ~may_read ~session_id:"curator-observer"
+      ~kind:Sse.Observer floor |> count in
+  let listen may_read f =
+    let id = "curator:" ^ Random_id.uuid_v7 () and received = ref 0 in
+    Sse.subscribe_external ~id ~may_read
+      ~callback:(fun event -> if curator event.ext_payload then incr received) ();
+    Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () -> f received)
+  in
+  listen permitted @@ fun live ->
+  listen denied @@ fun hidden ->
+  announce `Workspace;
+  Alcotest.(check int) "a read token can get the status" 200 (fst (read member));
+  Alcotest.(check int) "a Player cannot get the status" 403 (fst (read player));
+  Alcotest.(check int) "a read token sees the change live" 1 !live;
+  Alcotest.(check int) "a read token sees it during replay" 1 (replayed permitted);
+  Alcotest.(check int) "a Player does not see it live" 0 !hidden;
+  Alcotest.(check int) "a Player does not see it during replay" 0 (replayed denied);
+  announce (`Keeper "editor");
+  Alcotest.(check int) "the Curator cannot announce a Keeper scope" 1 (replayed (fun _ -> true));
+  Authz_pat.revoke fx.zone ~user_id:fx.worker_user_id (Authz_credential_token.Pat.id fx.worker_pat)
+  |> Result.get_ok;
+  announce `Workspace;
+  Alcotest.(check bool) "the token no longer reads the status" false (fst (read member) = 200);
+  Alcotest.(check int) "the existing subscriber receives nothing more" 1 !live;
+  Alcotest.(check int) "revoking a token hides even the earlier notice" 0 (replayed permitted);
+  Alcotest.(check int) "both notices remain for a current reader" 2
+    (replayed (reader Route_access.Read_auth (Rbac.worker_headers fx)))
+
 let test_curator_status_follows_the_current_reader () =
   let module Rbac = Masc_test_rbac_fixture in
   let module Curator = Server_workspace_memory_curator in
@@ -413,8 +472,6 @@ let test_curator_status_follows_the_current_reader () =
       member "owner" body
     in
     Alcotest.(check int) "anonymous read denied" 401 (fst (read []));
-    Alcotest.(check int) "a Player cannot read workspace state" 403
-      (fst (read (Rbac.player_session_headers fx)));
     Alcotest.(check bool) "no owner still means no owner" true (owner worker = `Null);
     (* Produce an actual read failure. The owner must finish its pass before
        we compare what different sessions can see of that same failure. *)
@@ -443,7 +500,8 @@ let test_curator_status_follows_the_current_reader () =
       [worker; Rbac.pat_headers fx.worker_pat; Rbac.pat_headers fx.admin_pat; scoped_worker];
     Alcotest.(check string) "admin token naming the operator effect sees the same failure"
       detail (diagnostic privileged);
-    Alcotest.(check string) "switching readers did not consume the diagnostic" detail (diagnostic admin))
+    Alcotest.(check string) "switching readers did not consume the diagnostic" detail (diagnostic admin);
+    check_curator_delivery fx ~read:(fun headers -> read headers))
 
 let test_raw_io_routes_require_admin () =
   with_workspace (fun env sw state config store ->

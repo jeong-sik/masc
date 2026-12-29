@@ -32,6 +32,7 @@ import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkWorld } from './theme-world.mjs'
 import { checkConstitution } from './theme-constitution.mjs'
+import { checkMemoryJobs } from './theme-memory-jobs.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkRecipientRecovery } from './theme-recipient-recovery.mjs'
@@ -231,6 +232,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     }
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'constitution') return await checkConstitution({ page, origin, size, capture, choose, notifyBoard: fixtures.notifyBoard })
+    if (journey === 'memory-jobs') return await checkMemoryJobs({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'delegate-replies') return await checkDelegatedReplies({ page, origin, size, capture })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
@@ -425,6 +427,7 @@ try {
     'keeper-prompt',
     'world',
     'constitution',
+    'memory-jobs',
     'approval-notice',
     'approval-route',
     'recipient-recovery',

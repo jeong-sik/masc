@@ -4,7 +4,7 @@
     A stream keeps the request it was admitted with and judges it again on
     every call, against the authorization zone as it is then. A credential
     revoked or a role lowered after the stream connected stops the next
-    [Keeper] and [Operators] event; the role the request had when it
+    restricted event it can no longer read; the role the request had when it
     connected is never reused. {!may_read} answers for one topic, and
     {!still_admitted} for the stream itself, which ends when it is false. *)
 
@@ -40,6 +40,7 @@ val still_admitted : admission -> bool
 val reads : state:Authz_state.t -> Auth_gate.authenticated -> Sse.About.t -> bool
 (** The topic rule for a caller already judged under [Route_access.Read_auth]
     against [state].
+    - [State_readers]: the caller holds [CanReadState].
     - [Keeper k]: the caller may read [k] privately
       ({!Server_auth_context.can_read_keeper_private}).
     - [Operators]: the caller is an Admin session
@@ -52,7 +53,7 @@ val reads : state:Authz_state.t -> Auth_gate.authenticated -> Sse.About.t -> boo
     directly, so the hub sessions and the bridge share one rule. *)
 
 val may_read : admission -> Sse.About.t -> bool
-(** [Keeper k] and [Operators]: the request, judged again under
+(** [State_readers], [Keeper k] and [Operators]: the request, judged again under
     [Route_access.Read_auth] against the zone as it is now, is an
     authenticated caller that {!reads} the topic. That is how a REST private
     read is judged, whatever route access the stream itself was admitted

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { rereadMountedViews } from '../../core/observer'
 import { html } from '../../lib/html'
 import { CuratorStatus } from './curator-status'
 
@@ -29,12 +30,12 @@ afterEach(() => {
 it('drops the previous diagnostic when the new read only permits the current phase', async () => {
   const detail = 'fixture-keeper: rejected job'
   answer = ended({ kind: 'host_failed', detail })
-  const view = render(html`<${CuratorStatus} readAt=${1} />`)
+  const view = render(html`<${CuratorStatus} />`)
   await waitFor(() => expect(view.container.textContent).toContain(detail))
   let release!: (response: Response) => void
   const pending = new Promise<Response>(resolve => { release = resolve })
   vi.mocked(fetch).mockReturnValueOnce(pending)
-  view.rerender(html`<${CuratorStatus} readAt=${2} />`)
+  act(() => { rereadMountedViews() })
   expect(view.container.querySelector('[aria-busy="true"]')).not.toBeNull()
   expect(view.container.textContent).not.toContain(detail)
   release(Response.json({ owner: { phase: 'asking' } }))
@@ -47,8 +48,8 @@ it('drops the previous diagnostic when the new read only permits the current pha
 
 it('does not report a job that was never turned on as a failure', async () => {
   answer = ended({ kind: 'not_asked', reason: 'off', detail: 'the lane is off' })
-  const view = render(html`<${CuratorStatus} readAt=${1} />`)
-  await waitFor(() => expect(view.container.querySelector('p')).not.toBeNull())
+  const view = render(html`<${CuratorStatus} />`)
+  await waitFor(() => expect(view.container.querySelector('[aria-busy="false"]')).not.toBeNull())
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
   expect(view.container.textContent).not.toContain('the lane is off')
 })
@@ -60,7 +61,7 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   }
   const gaps = { kind: 'partial', ordinary: 2, source_bound: 1, departures: 3 }
   answer = observed({ kind: 'drained' }, gaps)
-  const view = render(html`<${CuratorStatus} readAt=${1} />`)
+  const view = render(html`<${CuratorStatus} />`)
   const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
   const refresh = () => fireEvent.click(view.getByRole('button'))
   const warning = () => view.container.querySelector('.kn-notice--warn')
@@ -70,6 +71,11 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   refresh()
   await waitFor(() => expect(counts()).toEqual([3]))
   expect(warning()).not.toBeNull()
+  answer = observed({ kind: 'host_failed', detail: 'fixture' }, { kind: 'not_collected' })
+  refresh()
+  await view.findByRole('status')
+  expect(warning()).not.toBeNull()
+  expect(counts()).toEqual([])
   answer = observed({ kind: 'lane_silent' }, { kind: 'collected' })
   refresh()
   await waitFor(() => expect(warning()).not.toBeNull())
@@ -102,7 +108,7 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
     },
   })
   answer = walking(waiting, { kind: 'waiting_for_slot' })
-  const view = render(html`<${CuratorStatus} readAt=${1} />`)
+  const view = render(html`<${CuratorStatus} />`)
   const since = () => view.container.querySelector('time')?.dateTime
   await waitFor(() => expect(since()).toBe(waiting))
   expect(view.container.querySelector('code')).toBeNull()
@@ -142,20 +148,19 @@ it('refreshes the subject count and only shows retrieved sources during classifi
       activity: { kind: 'walking_lane', facts, visit },
     },
   })
-  const status = (readAt: number) => html`<${CuratorStatus} readAt=${readAt} />`
   answer = walking(5, { kind: 'search' })
-  const view = render(status(1))
+  const view = render(html`<${CuratorStatus} />`)
   const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
   await waitFor(() => expect(counts()).toEqual([5]))
   const coverage = { original_only: 1, omitted_neighbors: 3 }
   answer = walking(2, { kind: 'classify', other_sources: 7, coverage })
-  view.rerender(status(2))
+  act(() => { rereadMountedViews() })
   await waitFor(() => expect(counts()).toEqual([2, 7, 1, 3]))
   const { owner } = ended({ kind: 'drained' })
   answer = { owner: { ...owner, last_pass: { ...owner.last_pass, coverage } } }
-  view.rerender(status(3))
+  act(() => { rereadMountedViews() })
   await waitFor(() => expect(counts()).toEqual([1, 3]))
   answer = walking(1, { kind: 'search' })
-  view.rerender(status(4))
+  act(() => { rereadMountedViews() })
   await waitFor(() => expect(counts()).toEqual([1]))
 })

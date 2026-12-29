@@ -113,7 +113,7 @@ export function jobWords(id: string): Named {
     case 'workspace_memory_curator':
       return {
         name: { ko: '공유 기억 정리', en: 'Shared memory' },
-        about: { ko: '모든 Keeper가 보는 기억을 다듬습니다.', en: 'Tidies the memory every Keeper reads.' },
+        about: { ko: '여러 Keeper의 기억을 비교해 일치하거나 어긋나는 내용을 찾습니다.', en: 'Compares memories across Keepers to find where they agree or conflict.' },
       }
     case 'verifier_exact':
       return {

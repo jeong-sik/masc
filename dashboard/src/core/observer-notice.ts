@@ -72,6 +72,8 @@ export type ServerRead =
   | 'world_memory'
   /** The writer health rows of `Query.worldMemory` also follow individual Keeper activity. */
   | 'world_writers'
+  /** Live state from the workspace Curator status endpoint. */
+  | 'memory_curator'
   /** On-demand classifications and sources visible to the current reader. */
   | 'memory_sources'
   /** The tools and how often each was called, `Query.dashboardTools`. */
@@ -93,6 +95,7 @@ export const TOPIC_READS: ReadsByName = {
   keeper_sandbox: [],
   keeper_turns: ['connector_turns', 'ask_followup', 'keeper_prompts'],
   keeper_memory_health: ['world_writers'],
+  memory_curator: ['memory_curator'],
   // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
   // from runtime.toml.
   runtime_resolved: ['runtime_resolved', 'model_settings', 'provider_accounts'],

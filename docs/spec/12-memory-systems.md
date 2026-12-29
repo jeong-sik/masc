@@ -489,7 +489,15 @@ step and its start time. A wait for provider capacity names no model.
 Input measurement and HTTP dispatch name the candidate from the flow
 receipt. A client visit names the admitted runtime. These are observations
 of a step starting, and say nothing about whether a model answered.
-Refreshing this line reads only the status.
+The jobs screen and the relation map follow the workspace-scoped
+`memory_curator` Dashboard observation. The owner announces a queued
+wake, each step and the return to idle even if no World record changes.
+The notice carries no model, Keeper, source or diagnostic. Its timing
+is visible only to current `CanReadState` readers. The hub and the
+browser bridge check that authority for live delivery and replay, even
+when a stream opened with different permissions. Refreshing
+this line reads only the status with the current caller's authority.
+The jobs screen can show this read even if the writer rows fail to load.
 
 While a request waits for capacity, the owner rechecks the captured pass,
 source stores and reader permissions on change notifications. An obsolete

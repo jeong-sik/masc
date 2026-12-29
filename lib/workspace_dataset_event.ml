@@ -292,6 +292,12 @@ let about = function
   | Keeper_metrics { keeper }
   | Keeper_oauth_attempts { keeper }
   | Memory_health { keeper } -> Keeper_event_topic.of_keeper_name keeper
+  (* Even without the phase, a notice reveals when a pass was active.
+     A Curator is per workspace. No narrower scope can represent it. *)
+  | Dashboard_observation payload when payload.topic = `Memory_curator ->
+    (match payload.scope with
+     | `Workspace -> Some Sse_about.State_readers
+     | `Keeper _ | `Operation _ | `Artifact _ -> None)
   | Dashboard_observation payload ->
     (match payload.Sse_event.Types.scope with
      | `Keeper keeper -> Keeper_event_topic.of_keeper_name keeper

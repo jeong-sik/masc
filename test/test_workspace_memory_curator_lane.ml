@@ -952,6 +952,64 @@ let test_refused_fact_is_set_aside () =
              seen)))
 ;;
 
+(* The model has not answered yet, so neither an assignment nor a new World
+   revision can explain the first read. The same subscriber follows the
+   job to idle without another Keeper commit. *)
+let test_curator_observer () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let changed = Change_signal.create () in
+  let callback (event : Sse.external_event) =
+    if Server_change_stream.concerns ~topics:[`Memory_curator] event
+       && Sse_event.dashboard_observation_changed_payload_of_json event.ext_payload
+          = Ok { topic = `Memory_curator; scope = `Workspace }
+    then Change_signal.announce changed
+  in
+  let id = "curator-status:" ^ Random_id.uuid_v7 () in
+  Sse.subscribe_external ~id ~may_read:(fun _ -> true) ~callback ();
+  Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);
+  let mono_clock = Option.get (Eio_context.get_mono_clock_opt ()) in
+  Server_dashboard_observation_broadcast.install ~config ~sw ~mono_clock;
+  let after_notice accept =
+    Eio.Time.with_timeout_exn clock F.fixture_wait_seconds @@ fun () ->
+    let rec next () =
+      Change_signal.await changed;
+      match Curator.Status.read ~base_path with
+      | Ok (Some state) when accept state -> state
+      | Ok _ -> next ()
+      | Error detail -> fail detail
+    in
+    next ()
+  in
+  let held, release = Eio.Promise.create () in
+  let server, asked = scene_server ~sw ~net ~clock (fun _ body ->
+    Eio.Promise.await held;
+    answered body) in
+  publish_lane base_path [server.base_url];
+  commit_facts ~base_path ~keeper_id:"observer-source" ["Unpublished observation"];
+  Curator.start ~sw ~config;
+  Fun.protect ~finally:(fun () ->
+    ignore (Eio.Promise.try_resolve release ());
+    Curator.For_testing.stop ~base_path) @@ fun () ->
+  let running = after_notice (fun state ->
+    match state.activity with
+    | Walking_lane { stage = Dispatching_http _; _ } -> true
+    | Walking_lane { stage = (Choosing_slot | Waiting_for_slot | Measuring_input _
+                              | Running_client _); _ }
+    | Waiting | Reading_stores _ | Preparing_request _ | Recording_answer _ -> false) in
+  check bool "the live notice precedes publication" true
+    (running.in_flight && Option.is_none running.last_pass && claim_count base_path = 0);
+  Change_signal.clear changed;
+  Eio.Promise.resolve release ();
+  let ended = after_notice (fun state -> state.activity = Curator.Waiting && not state.in_flight) in
+  check bool "the final notice names the completed pass" true
+    (match ended.last_pass with
+     | Some pass -> pass.outcome = Curator.Ended Curator.Drained
+     | None -> false);
+  check int "the decision is visible on notification" 1 (claim_count base_path);
+  check (list (list string)) "observing progress never reruns the model"
+    [["Unpublished observation"]] (asked ())
+;;
+
 (* A 400 on every request. With one slot, N facts take 2N - 1 requests and
    are all set aside. Another Keeper's commit asks only its own fact, and a
    newly saved prompt is asked about every fact again. *)
@@ -1637,6 +1695,8 @@ let () =
             test_search_loses_its_subject
         ; test_case "a lane replacement during search withdraws the old plan" `Quick
             test_search_lane_replaced
+        ; test_case "the observer can follow an outstanding request and its completion" `Quick
+            test_curator_observer
         ; test_case "stale classification and search leave the client queue before capacity returns" `Quick
             test_withdraw_waiting_requests
         ; test_case "operator rights gate both requests and are checked again on revocation" `Quick

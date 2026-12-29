@@ -218,7 +218,18 @@ let test_briefing_and_librarian_bounds () =
       (String_util.contains_substring body (claim 5)
        && not (String_util.contains_substring body (claim 1))))
     [ field "rendered" briefing, Masc.World_memory_digest.max_rendered_bytes
-    ; librarian, Librarian.max_bytes ]
+    ; librarian, Librarian.max_bytes ];
+  let limit = Masc.World_memory_digest.max_rendered_bytes in
+  let tag = "unabridged-" ^ String.make limit 'z' in
+  let oversize, _ = sync 9. tag in
+  let shown = read base_path (`Assoc ["view", `String "briefing"]) |> Json.member "briefing" in
+  let found = read base_path (`Assoc ["query", `String "unabridged"]) in
+  check bool "a long Wiki tag cannot evict claims or escape the briefing limit" true
+    (String.length oversize.rendered <= limit
+     && String.length (field "rendered" shown) <= limit
+     && String_util.contains_substring (field "rendered" shown) (claim 5));
+  check (list string) "an omitted tag still locates its page" ["wiki:dock"]
+    (items "matches" found |> List.map (field "target_id"))
 ;;
 
 let test_retired_peers () =

@@ -80,7 +80,10 @@ let sha256 ~facts ~entries =
     Agent_core_sha256.feed_string hash
       ("I|" ^ Yojson.Safe.to_string (index_entry_to_json entry) ^ "\n")
   in
-  let hash = List.fold_left add_fact (Agent_core_sha256.init ()) facts in
+  (* Recommit legacy unbounded renderings once, even in a workspace
+     with no index entries. Row identity alone cannot detect that change. *)
+  let seed = Agent_core_sha256.feed_string (Agent_core_sha256.init ()) "world-briefing-v2\n" in
+  let hash = List.fold_left add_fact seed facts in
   List.fold_left add_entry hash entries |> Agent_core_sha256.get |> Agent_core_sha256.to_hex
 ;;
 
@@ -95,7 +98,10 @@ let max_topics = 12
 
 let index_line kinds (entries : index_entry list) =
   let topics =
+    (* Wiki tags have no facet byte limit. Apply the World contract only
+       to this optional preview, leaving the search index intact. *)
     List.concat_map (fun (entry : index_entry) -> entry.facets) entries
+    |> List.filter_map (fun tag -> Result.to_option (validate_facet tag))
     |> List.sort_uniq String.compare
     |> List.take max_topics
   in

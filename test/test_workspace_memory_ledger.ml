@@ -681,7 +681,11 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   in
   let keepers = collect () in
   let observe ~reads_keeper =
-    Context.observe_originals ~base_path ~reads_keeper ~keeper_ids:[keeper_id]
+    let sources =
+      List.map (fun claim -> keeper_id, Os_types.memory_id (fact_of claim))
+        [molted_claim; dropped_claim; current_claim; current_claim]
+    in
+    Context.observe_originals ~base_path ~reads_keeper ~sources
   in
   let states = observe ~reads_keeper:(String.equal keeper_id) in
   let state claim = states ~keeper_id ~memory_id:(Os_types.memory_id (fact_of claim)) in
@@ -689,6 +693,13 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
     true (state molted_claim = Context.Archived_by_molt
           && state dropped_claim = Context.Not_in_snapshot
           && state current_claim = Context.In_snapshot);
+  let only_archived =
+    Context.observe_originals ~base_path ~reads_keeper:(String.equal keeper_id)
+      ~sources:[keeper_id, Os_types.memory_id (fact_of molted_claim)]
+  in
+  Alcotest.(check bool) "a page never discloses a current ID it did not request"
+    true (only_archived ~keeper_id ~memory_id:(Os_types.memory_id (fact_of current_claim))
+          = Context.Unresolved);
   let denied = observe ~reads_keeper:(Fun.const false) in
   Alcotest.(check bool) "an unreadable source supplies no current evidence" true
     (denied ~keeper_id ~memory_id:(Os_types.memory_id (fact_of current_claim)) = Context.Unresolved);

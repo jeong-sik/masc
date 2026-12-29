@@ -25,15 +25,14 @@ let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
 let source_states ~reads_keeper ~base_path facts =
   let module World = World_memory_types in
   let proposals (fact : World.world_fact) = World.proposals_of_provenance fact.provenance in
-  let keeper_ids =
+  let sources =
     List.concat_map proposals facts
-    |> List.filter_map (fun (p : World.proposal) ->
-      if List.exists Keeper_memory_os_types.is_ordinary_memory_id p.source_fact_ids
-      then Some p.keeper_id else None)
+    |> List.concat_map (fun (p : World.proposal) ->
+      List.map (fun id -> p.keeper_id, id) p.source_fact_ids)
   in
   let observe =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Workspace_memory_context.observe_originals ~base_path ~reads_keeper ~keeper_ids)
+      Workspace_memory_context.observe_originals ~base_path ~reads_keeper ~sources)
   in
   let of_proposal (p : World.proposal) =
     match p.source_fact_ids with

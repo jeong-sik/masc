@@ -405,7 +405,9 @@ when its question includes memory. An isolated item lacks that index.
 Open World endpoints individually by `id`. `view=index` also includes
 the full readable claim list. A World briefing has an 8 KiB limit.
 Its identity covers the visible facts and index entries, including
-changes to resource summaries and facets. Edges are read separately.
+changes to resource summaries and facets. A resource tag outside the World
+facet contract stays searchable but is omitted from the briefing's topic
+list. Edges are read separately.
 
 The Curator file uses strict atomic replacement and schema decoding. A
 missing file is a separate discovery state.

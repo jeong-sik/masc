@@ -22,7 +22,9 @@ val one_line : string -> string
 (** Every control character becomes a space. *)
 
 val max_rendered_bytes : int
-(** Bound on the rendered briefing, including the header and resource summary. *)
+(** Bound on the rendered briefing, including the header and resource summary.
+    A resource tag that does not fit the World facet contract stays searchable
+    but is omitted from the summary. *)
 
 val within : bytes:int -> rest:string -> render:('a -> string) -> 'a list -> string list
 (** The longest ranked prefix that fits with its omission count. Each line

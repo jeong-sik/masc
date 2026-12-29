@@ -12,7 +12,7 @@ related: []
 
 ## 구현 현황 (2026-12-29)
 
-아래 삭제 결정 중 `4.2와 `5.1은 아직 구현에 남아 있다.
+4.2절과 5.1절에서 삭제를 제안한 두 기능은 아직 코드에 남아 있다.
 `Librarian_plan`은 `Read (Range _)`에서도 `Molt`를 허용한다.
 `keeper_memory_select`와 공유 기억의 호스트 선택은 같은 정책을 확인하며
 저장소 설정은 `workspace_memory_selection_enabled = false`다. 꺼져 있으면

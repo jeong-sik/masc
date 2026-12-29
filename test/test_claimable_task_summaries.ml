@@ -127,7 +127,7 @@ let test_recovery_snapshot_is_not_claimable () =
       (Workspace.backlog_path config)
       (`Assoc [ "tasks", `String "corrupt" ]);
     let observed = snapshot config meta in
-    check (option int) "recovery has no authoritative revision" None observed.revision;
+    check bool "recovery has no authoritative revision" true (Option.is_none observed.revision);
     check int "recovery exposes no claimable rows" 0
       (List.length observed.claimable_tasks))
 ;;
@@ -153,10 +153,7 @@ let test_invalid_stored_task_id_makes_snapshot_non_authoritative () =
     in
     Workspace.write_backlog config { backlog with tasks };
     let observed = snapshot config meta in
-    check (option int)
-      "invalid identity removes authority"
-      None
-      observed.revision;
+    check bool "invalid identity removes authority" true (Option.is_none observed.revision);
     check int
       "invalid identity is never projected"
       0
@@ -221,8 +218,66 @@ let test_the_frame_states_the_backlog_revision () =
       check
         (option string)
         "the stated revision is the snapshot's"
-        (Option.map (Printf.sprintf "- Backlog revision: %d") observed)
+        (Option.map
+           (fun (r : Keeper_world_observation_inputs.backlog_revision) ->
+             Printf.sprintf "- Backlog revision: %d" r.version)
+           observed)
         (Some line))
+;;
+
+(* Read the values the model receives without tying the test to English prose.
+   A recovery read must not tell the Keeper that it has zero assignments. *)
+let test_assignments_reach_the_turn () =
+  with_config (fun config meta ->
+    let module D = Masc_domain in
+    let key = Prompt_names.keeper_world_namespace_state_assignments in
+    let previous = (Prompt_registry.resolve_prompt key).override_value in
+    let set value =
+      match Prompt_registry.set_override key value with
+      | Ok () -> ()
+      | Error reason -> fail reason
+    in
+    set "[{{claimed}},{{in_progress}},{{awaiting_verification}}]";
+    Fun.protect
+      ~finally:(fun () ->
+        match previous with Some value -> set value | None -> Prompt_registry.clear_prompt_override key)
+    @@ fun () ->
+    let read () =
+      String.split_on_char '\n' (frame config meta)
+      |> List.find_map (fun line ->
+        match Yojson.Safe.from_string line with
+        | `List [ `Int held; `Int doing; `Int pending ] -> Some (held, doing, pending)
+        | _ | exception Yojson.Json_error _ -> None)
+    in
+    let counts = option (triple int int int) in
+    check counts "a primary with no work" (Some (0, 0, 0)) (read ());
+    let now = D.now_iso () in
+    let active assignee = D.InProgress { assignee; started_at = now } in
+    let waiting verification_id =
+      D.AwaitingVerification
+        { assignee = meta.name; started_at = now; submitted_at = now; verification_id }
+    in
+    let rows =
+      [ D.Claimed { assignee = meta.name; claimed_at = now }
+      ; active meta.name; active meta.name; active "other"; D.Todo
+      ; waiting "v1"; waiting "v2"; waiting "v3"
+      ; D.Done { assignee = meta.name; completed_at = now; notes = None }
+      ; D.Cancelled { cancelled_by = meta.name; cancelled_at = now; reason = None }
+      ]
+    in
+    ignore (add config ~title:"Work" ~created_by:"other");
+    let backlog = Workspace.read_backlog config in
+    let example = List.hd backlog.tasks in
+    let tasks =
+      List.mapi (fun i task_status ->
+        { example with id = Printf.sprintf "task-%03d" (i + 1); task_status }) rows
+    in
+    Workspace.write_backlog config { backlog with tasks };
+    check counts "assigned, running and submitted work stay distinct"
+      (Some (1, 2, 3)) (read ());
+    Workspace.write_json config (Workspace.backlog_path config)
+      (`Assoc [ "tasks", `String "corrupt" ]);
+    check counts "recovery cannot establish absence" None (read ()))
 ;;
 
 let test_the_stated_revision_moves_with_the_backlog () =
@@ -531,6 +586,8 @@ let () =
     [ ( "revision"
       , [ test_case "the frame states the backlog revision" `Quick
             test_the_frame_states_the_backlog_revision
+        ; test_case "the turn distinguishes assignments from missing evidence" `Quick
+            test_assignments_reach_the_turn
         ; test_case "the stated revision moves with the backlog" `Quick
             test_the_stated_revision_moves_with_the_backlog
         ] )

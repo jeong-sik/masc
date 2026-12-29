@@ -2220,10 +2220,8 @@ let prepare_prompt
            a day while its stated reason, that the three were blocked, appeared
            nowhere in the backlog (#27629).
 
-           The revision is what changes when the backlog does. It is an int the
-           snapshot already carries and until now spent only on a presence check
-           in [backlog_statement_of_observation], so nothing new is read and no
-           keeper-authored text crosses into the frame. *)
+           The version and assignment counts come from that same primary
+           read. The host section carries no task-authored text. *)
          (match observation.backlog_revision with
           | None -> ()
           | Some revision ->
@@ -2231,7 +2229,16 @@ let prepare_prompt
               ubuf
               (render_fragment
                  Prompt_names.keeper_world_namespace_state_backlog_revision
-                 [ "revision", string_of_int revision ]
+                 [ "revision", string_of_int revision.version ]
+               ^ "\n");
+            Buffer.add_string
+              ubuf
+              (render_fragment
+                 Prompt_names.keeper_world_namespace_state_assignments
+                 [ "claimed", string_of_int revision.claimed
+                 ; "in_progress", string_of_int revision.in_progress
+                 ; "awaiting_verification", string_of_int revision.awaiting_verification
+                 ]
                ^ "\n"));
          if observation.unclaimed_task_count > 0
          then

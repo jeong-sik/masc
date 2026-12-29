@@ -415,10 +415,13 @@ World State sections sent with only the rows you have not yet received in this s
 - Task backlog: unavailable or recovery-only; task counts are non-authoritative and cannot drive task actions.
 
 ### world.namespace_state.backlog_empty
-- Task backlog: readable; it holds 0 unclaimed tasks and 0 claimable tasks for this keeper.
+- No unclaimed or claimable Tasks.
 
 ### world.namespace_state.backlog_revision (vars: revision)
 - Backlog revision: {{revision}}
+
+### world.namespace_state.assignments (vars: claimed, in_progress, awaiting_verification)
+- Yours · {{claimed}} claimed, {{in_progress}} in progress, {{awaiting_verification}} awaiting verification
 
 ### world.namespace_state.unclaimed (vars: count)
 - Unclaimed tasks: {{count}}

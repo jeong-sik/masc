@@ -82,10 +82,8 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       "recovery claimable rows are inert"
       0
       (List.length snapshot.claimable_tasks);
-    Alcotest.(check (option int))
-      "recovery has no authoritative revision"
-      None
-      snapshot.revision;
+    Alcotest.(check bool) "recovery has no revision or assignment counts"
+      true (Option.is_none snapshot.revision);
     write_corrupt (Workspace.backlog_recovery_path config);
     let meta = keeper_meta "keeper-backlog-failure-agent" in
     let snapshot =
@@ -102,10 +100,8 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       "unreadable claimable rows are inert"
       0
       (List.length snapshot.claimable_tasks);
-    Alcotest.(check (option int))
-      "unreadable backlog has no fabricated revision"
-      None
-      snapshot.revision;
+    Alcotest.(check bool) "unreadable backlog has no revision or assignment counts"
+      true (Option.is_none snapshot.revision);
     let board_event : Keeper_world_observation.pending_board_event =
       { event_kind = Board_post_created Addressed
       ; post_id = "post-backlog-unreadable"
@@ -125,10 +121,8 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
         ~config
         ~meta
     in
-    Alcotest.(check (option int))
-      "world observation preserves unreadable backlog"
-      None
-      observation.backlog_revision;
+    Alcotest.(check bool) "world observation preserves unreadable backlog"
+      true (Option.is_none observation.backlog_revision);
     Alcotest.(check int)
       "independent board stimulus survives unreadable backlog"
       1

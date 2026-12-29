@@ -37,10 +37,17 @@ type claimable_task_identity =
   ; goal_links : task_goal_links
   }
 
+type backlog_revision =
+  { version : int
+  ; claimed : int
+  ; in_progress : int
+  ; awaiting_verification : int
+  }
+
 type backlog_snapshot =
   { unclaimed_count : int
   ; claimable_tasks : claimable_task_identity list
-  ; revision : int option
+  ; revision : backlog_revision option
   }
 
 let empty_backlog_snapshot =
@@ -189,6 +196,29 @@ let claimable_rows ~(config : Workspace.config) ~keeper_name ~active_goals ~now 
     |> List.map snd
 ;;
 
+(* Count assignments during the existing scan for unclaimed work. A missing
+   current_task_id alone proves nothing about unselected or submitted tasks. *)
+let backlog_rows ~config ~keeper_name ~version tasks =
+  let mine assignee = Workspace_task_classify.same_task_actor config assignee keeper_name in
+  let rec collect (counts : backlog_revision) unclaimed = function
+    | [] -> counts, List.rev unclaimed
+    | (((task : Masc_domain.task), _) as row) :: rest ->
+      (match task.task_status with
+       | Todo -> collect counts (row :: unclaimed) rest
+       | Claimed { assignee; _ } when mine assignee ->
+         collect { counts with claimed = counts.claimed + 1 } unclaimed rest
+       | InProgress { assignee; _ } when mine assignee ->
+         collect { counts with in_progress = counts.in_progress + 1 } unclaimed rest
+       | AwaitingVerification { assignee; _ } when mine assignee ->
+         collect
+           { counts with awaiting_verification = counts.awaiting_verification + 1 }
+           unclaimed rest
+       | Claimed _ | InProgress _ | AwaitingVerification _ | Done _ | Cancelled _ ->
+         collect counts unclaimed rest)
+  in
+  collect { version; claimed = 0; in_progress = 0; awaiting_verification = 0 } [] tasks
+;;
+
 (** Read one authoritative backlog snapshot. Counts, claimable rows, and
     revision are projected from the same primary read. *)
 let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~active_goals
@@ -233,11 +263,8 @@ let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~ac
          reason;
        empty_backlog_snapshot
      | Ok tasks_with_ids ->
-       let unclaimed_tasks =
-         List.filter
-           (fun ((task : Masc_domain.task), _) ->
-              task.task_status = Masc_domain.Todo)
-           tasks_with_ids
+       let revision, unclaimed_tasks =
+         backlog_rows ~config ~keeper_name:meta.name ~version:backlog.version tasks_with_ids
        in
        let unclaimed = List.length unclaimed_tasks in
        let claimable_tasks =
@@ -253,7 +280,7 @@ let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~ac
        in
        { unclaimed_count = unclaimed
        ; claimable_tasks
-       ; revision = Some backlog.version
+       ; revision = Some revision
        })
   with
   | Eio.Cancel.Cancelled _ as e -> raise e

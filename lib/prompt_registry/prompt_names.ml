@@ -358,6 +358,7 @@ let keeper_world_namespace_state_backlog_revision =
   "keeper.world.namespace_state.backlog_revision"
 ;;
 
+let keeper_world_namespace_state_assignments = "keeper.world.namespace_state.assignments"
 let keeper_world_namespace_state_unclaimed = "keeper.world.namespace_state.unclaimed"
 let keeper_world_namespace_state_claimable = "keeper.world.namespace_state.claimable"
 

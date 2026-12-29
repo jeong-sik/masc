@@ -360,6 +360,7 @@ val keeper_world_namespace_state_heading : string
 val keeper_world_namespace_state_backlog_unreadable : string
 val keeper_world_namespace_state_backlog_empty : string
 val keeper_world_namespace_state_backlog_revision : string
+val keeper_world_namespace_state_assignments : string
 val keeper_world_namespace_state_unclaimed : string
 val keeper_world_namespace_state_claimable : string
 val keeper_world_namespace_state_claimable_rows : string

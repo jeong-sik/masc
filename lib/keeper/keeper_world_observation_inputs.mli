@@ -51,10 +51,19 @@ type claimable_task_identity =
   ; goal_links : task_goal_links
   }
 
+type backlog_revision =
+  { version : int
+  ; claimed : int
+  ; in_progress : int
+  ; awaiting_verification : int
+  }
+(** This Keeper's assignments on a primary backlog read. The last count is
+    submitted work awaiting a verdict, separate from work the Keeper holds. *)
+
 type backlog_snapshot =
   { unclaimed_count : int
   ; claimable_tasks : claimable_task_identity list
-  ; revision : int option
+  ; revision : backlog_revision option
   }
 
 val in_progress_goal_ids
@@ -70,7 +79,7 @@ val read_backlog_snapshot
   -> active_goals:(string list, Goal_store.unavailable) result
   -> backlog_snapshot
 (** One source-preserving primary backlog read. [claimable_tasks] and its count,
-    [unclaimed_count], and [revision] therefore cannot describe different
+    [unclaimed_count], the assignments and [revision] cannot describe different
     backlog revisions. Only typed task identities cross into prompt
     observation; task titles remain behind the task-tool boundary.
 

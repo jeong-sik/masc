@@ -335,7 +335,7 @@ type world_observation =
   ; claimable_tasks : Inputs.claimable_task_identity list
   ; scheduled_automation : scheduled_automation_observation
   ; approval_authority : approval_authority_observation
-  ; backlog_revision : int option
+  ; backlog_revision : Inputs.backlog_revision option
   ; running_keeper_fiber_count : int
   ; connected_surfaces : Gate_surface.surface_presence list
   ; connected_surface_failures : Gate_surface.presence_failure list

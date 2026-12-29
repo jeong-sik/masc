@@ -134,7 +134,11 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
         ("unclaimed_task_count", `Int observation.unclaimed_task_count);
         ( "claimable_task_count"
         , `Int (Keeper_world_observation.claimable_task_count observation) );
-        ("backlog_revision", Json_encode.int_opt observation.backlog_revision);
+        ( "backlog_revision"
+        , Json_encode.int_opt
+            (Option.map
+               (fun (r : Keeper_world_observation_inputs.backlog_revision) -> r.version)
+               observation.backlog_revision) );
         ("prompt_fingerprint", `String result.prompt_metrics.fingerprint);
         ("prompt", Keeper_agent_run.prompt_metrics_to_json result.prompt_metrics);
         ("ctx_composition", Keeper_agent_run.ctx_composition_to_json result.ctx_composition);

@@ -861,6 +861,7 @@ export function TasksTab(props: TasksTabProps) {
           </select>
           <input
             type="search"
+            enterKeyHint="search"
             data-shortcut-search="true"
             className="wk-input wk-filter-search"
             placeholder="Task 검색"
@@ -1213,8 +1214,19 @@ export function TasksTab(props: TasksTabProps) {
                   </div>
                 `}
                 ${canAdminThisTask && deleteAskedFor === selectedTask.id && html`
-                  <div role="alertdialog" aria-label="Task 삭제 확인" data-testid="task-delete-confirm"
-                    className="wk-notice wk-notice--err wk-delete-confirm wk-mt-1">
+                  <div
+                    role="alertdialog"
+                    aria-label="Task 삭제 확인"
+                    data-testid="task-delete-confirm"
+                    className="wk-notice wk-notice--err wk-delete-confirm wk-mt-1"
+                    onKeyDown=${(e: ReactKeyboardEvent) => {
+                      if (!isDismissEscape(e)) return
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setDeleteAskedFor(null)
+                      deleteButtonRef.current?.focus()
+                    }}
+                  >
                     <span>이 Task를 지웁니다. 되돌릴 수 없습니다.</span>
                     <div className="wk-actions">
                       <button type="button" className="btn-ghost" autoFocus=${true} onClick=${() => {
@@ -1225,6 +1237,7 @@ export function TasksTab(props: TasksTabProps) {
                         type="button"
                         className="wk-btn-danger"
                         disabled=${busyAction !== null}
+                        aria-busy=${busyAction === 'delete'}
                         onClick=${() => {
                           setDeleteAskedFor(null)
                           void handleDeleteTask(selectedTask.id, 'Task 삭제 실패')

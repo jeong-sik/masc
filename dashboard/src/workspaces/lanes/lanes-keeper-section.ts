@@ -46,6 +46,7 @@ export interface KeeperSectionProps {
   readonly filteredKeepers?: readonly SpotlightActor[]
   /** True when a non-empty quick filter is narrowing the list (expands past collapsed limit). */
   readonly filterActive?: boolean
+  readonly onClearFilter?: () => void
   /** Active `KeyJ`/`KeyK` keyboard navigation key (`keeper:<name>`). */
   readonly activeNavKey?: string | null
 }
@@ -218,7 +219,17 @@ export function KeeperSection(props: KeeperSectionProps) {
       ${visible.length > 0
         ? html`<div className="ln-spotlight-grid">${visible.map(renderCard)}</div>`
         : filterActive && snapshot.keepers.length > 0
-          ? html`<p className="ap-muted" data-testid="lanes-keepers-no-match">조건에 맞는 Keeper가 없습니다.</p>`
+          ? html`
+              <p className="ap-muted" data-testid="lanes-keepers-no-match">조건에 맞는 Keeper가 없습니다.</p>
+              ${props.onClearFilter && html`
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  data-testid="lanes-keepers-reset-filter"
+                  onClick=${props.onClearFilter}
+                >필터 초기화</button>
+              `}
+            `
           : props.cardsRead && unreadTurnCount > 0
             ? html`<p className="ap-muted" data-testid="lanes-keepers-unseen">턴이 안 보이는 Keeper가 ${unreadTurnCount}명 있습니다.</p>`
           : props.cardsRead

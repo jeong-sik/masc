@@ -303,7 +303,10 @@ describe('the preset sheet of the rack', () => {
     expect(submit.disabled).toBe(true)
     expect(field.disabled).toBe(true)
     const warning = within(q('pb-preset-sheet')!).getByRole('alert')
-    await act(async () => { fireEvent.click(within(warning).getByRole('button')) })
+    expect(within(warning).queryByRole('button')).toBeNull()
+    await act(async () => {
+      fireEvent.click(within(warning.parentElement!).getByRole('button', { name: '해당 선택 지우기' }))
+    })
     expect(submit.disabled).toBe(false)
     await act(async () => { fireEvent.click(submit) })
     expect(transport.setKeeperGroup).not.toHaveBeenCalled()

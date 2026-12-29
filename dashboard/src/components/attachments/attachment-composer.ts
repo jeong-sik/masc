@@ -9,6 +9,7 @@
  */
 
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import {
   type ReactNode,
   useCallback,
@@ -149,6 +150,9 @@ export function AttachmentComposer({
   children,
 }: AttachmentComposerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const trayRef = useRef<HTMLDivElement>(null)
+  const triggerBtnRef = useRef<HTMLButtonElement>(null)
+  const pendingFocusAfterRemoveRef = useRef<{ readonly nextId: string | null } | null>(null)
   const dragDepthRef = useRef(0)
   const [dragOver, setDragOver] = useState(false)
   const mountedRef = useRef(true)
@@ -199,7 +203,36 @@ export function AttachmentComposer({
     }
   }, [pickerRef, openPicker])
 
-  const handleRemove = useCallback((localId: string) => {
+  useEffect(() => {
+    const pending = pendingFocusAfterRemoveRef.current
+    if (!pending) return
+    pendingFocusAfterRemoveRef.current = null
+    if (pending.nextId !== null) {
+      const buttons = trayRef.current?.querySelectorAll<HTMLButtonElement>('.att-chip-remove')
+      const match = buttons
+        ? Array.from(buttons).find((btn) => btn.dataset.attachmentId === pending.nextId)
+        : undefined
+      const target = match ?? buttons?.[0] ?? null
+      if (target?.isConnected) {
+        target.focus()
+        return
+      }
+    }
+    if (triggerBtnRef.current?.isConnected && !triggerBtnRef.current.disabled) {
+      triggerBtnRef.current.focus()
+    }
+  }, [items])
+
+  const handleRemove = useCallback((localId: string, restoreFocus = false) => {
+    if (restoreFocus) {
+      const current = itemsRef.current
+      const idx = current.findIndex((x) => x.localId === localId)
+      const remaining = current.filter((x) => x.localId !== localId)
+      const nextItem = idx >= 0
+        ? (remaining[idx] ?? remaining[idx - 1] ?? null)
+        : (remaining[0] ?? null)
+      pendingFocusAfterRemoveRef.current = { nextId: nextItem?.localId ?? null }
+    }
     controllersRef.current.get(localId)?.abort('removed')
     controllersRef.current.delete(localId)
     onChange((prev) => {
@@ -428,7 +461,7 @@ export function AttachmentComposer({
       `}
 
       ${items.length > 0 && html`
-        <div className="att-chip-tray" role="list" aria-label="첨부 파일 목록" data-testid="attachment-chip-tray">
+        <div ref=${trayRef} className="att-chip-tray" role="list" aria-label="첨부 파일 목록" data-testid="attachment-chip-tray">
           ${items.map((item) => {
             const dims = item.width && item.height ? `${item.width}×${item.height}` : null
             const size = formatAttachmentBytes(item.bytes)
@@ -475,8 +508,10 @@ export function AttachmentComposer({
                 <button
                   type="button"
                   className="att-chip-remove"
+                  data-attachment-id=${item.localId}
                   aria-label=${`${item.filename} 첨부 제거`}
-                  onClick=${() => handleRemove(item.localId)}
+                  onKeyDown=${preventRepeatedEnter}
+                  onClick=${() => handleRemove(item.localId, true)}
                 >
                   ×
                 </button>
@@ -512,6 +547,7 @@ export function AttachmentComposer({
       ${showTrigger && html`
         <div className="att-composer-bar">
           <button
+            ref=${triggerBtnRef}
             type="button"
             className="btn-ghost btn-compact"
             disabled=${disabled || items.length >= maxItems}

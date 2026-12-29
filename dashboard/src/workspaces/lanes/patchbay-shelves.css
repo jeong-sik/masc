@@ -34,6 +34,10 @@
   }
 }
 
+:root[data-reduce-motion="on"] .pb-shelf {
+  scroll-behavior: auto;
+}
+
 /* Zero-width sticky item at each end of a shelf: it holds the "N more" button without taking room.
    The negative margin cancels the shelf's flex gap so the cards do not move. */
 .pb-shelf-cue {

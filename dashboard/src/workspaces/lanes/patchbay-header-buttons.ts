@@ -1,8 +1,9 @@
 /** The plain buttons of the rack's header: save, delete, 보기 and 편집, the three views and the webhook drawer. */
 
 import { Webhook } from 'lucide-react'
-import type { MouseEvent as ReactMouseEvent } from 'react'
+import { useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import type { RackMode, RackView } from './patchbay-rack-scope'
 import type { WebhookInventory } from './patchbay-webhook-inventory'
 
@@ -22,6 +23,7 @@ export function SaveButton(props: SaveButtonProps) {
       type="button"
       className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
       data-testid="patchbay-save-btn"
+      aria-busy=${saving}
       disabled=${props.disabled}
       title=${props.note}
       onClick=${props.onSave}
@@ -41,14 +43,28 @@ export function DeleteButtons(props: {
   readonly onCancel: () => void
 }) {
   const { confirming, warning } = props
+  const deleteBtnRef = useRef<HTMLButtonElement>(null)
+  const cancelConfirm = () => {
+    props.onCancel()
+    deleteBtnRef.current?.focus()
+  }
+  const handleConfirmKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!confirming || !isDismissEscape(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    cancelConfirm()
+  }
   return html`
     <button
+      ref=${deleteBtnRef}
       type="button"
       className=${`pb-btn ${confirming ? 'pb-btn--danger-solid' : 'pb-btn--danger pb-btn--quiet'}`}
       data-testid="patchbay-delete-btn"
       data-confirm=${confirming ? 'true' : 'false'}
+      aria-busy=${props.saving && confirming}
       disabled=${props.saving}
       onClick=${props.onPress}
+      onKeyDown=${handleConfirmKeyDown}
     >
       ${confirming ? '삭제 확인' : '삭제'}
     </button>
@@ -57,7 +73,8 @@ export function DeleteButtons(props: {
         type="button"
         className="pb-btn pb-btn--quiet"
         data-testid="patchbay-delete-cancel"
-        onClick=${props.onCancel}
+        onClick=${cancelConfirm}
+        onKeyDown=${handleConfirmKeyDown}
       >
         취소
       </button>

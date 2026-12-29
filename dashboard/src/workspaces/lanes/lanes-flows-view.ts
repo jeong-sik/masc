@@ -45,6 +45,7 @@ export interface FlowSectionProps {
   readonly totalOffCount?: number
   readonly totalRefusedCount?: number
   readonly filterActive?: boolean
+  readonly onClearFilter?: () => void
   /** Active `KeyJ`/`KeyK` keyboard navigation key (`flow:<id>`). */
   readonly activeNavKey?: string | null
 }
@@ -377,6 +378,14 @@ export function FlowSection(props: FlowSectionProps) {
 
       ${list !== null && filterActive && totalAny > 0 && visibleAny === 0 && html`
         <p className="ap-muted" data-testid="lanes-flows-no-match">조건에 맞는 흐름이 없습니다.</p>
+        ${props.onClearFilter && html`
+          <button
+            type="button"
+            className="btn-ghost"
+            data-testid="lanes-flows-reset-filter"
+            onClick=${props.onClearFilter}
+          >필터 초기화</button>
+        `}
       `}
 
       ${list !== null && (list.on.length > 0 || list.refused.length > 0) && html`

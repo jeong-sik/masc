@@ -23,7 +23,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
-import { focusNavigationControl, isImeComposing } from '../../lib/keyboard'
+import { focusNavigationControl, isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   bindRequestBody,
@@ -326,6 +326,8 @@ export function DiscordConnectorSection({
   const lastEpochRef = useRef(epoch)
   const tokenBusyRef = useRef(false)
   const tokenFlightRef = useRef(0)
+  const deleteBtnRef = useRef<HTMLButtonElement>(null)
+  const restoreDeleteFocusRef = useRef(false)
 
   const [subTab, setSubTab] = useState<DiscordSubTab>('bindings')
   const [inviteClientId, setInviteClientId] = useState('')
@@ -338,6 +340,20 @@ export function DiscordConnectorSection({
   const [tokenSaving, setTokenSaving] = useState(false)
   const [tokenDeleting, setTokenDeleting] = useState(false)
   const [tokenFeedback, setTokenFeedback] = useState<FeedbackBanner | null>(null)
+
+  useEffect(() => {
+    if (confirmDeleteToken || !restoreDeleteFocusRef.current) return
+    restoreDeleteFocusRef.current = false
+    if (deleteBtnRef.current?.isConnected) {
+      deleteBtnRef.current.focus()
+    }
+  }, [confirmDeleteToken])
+
+  const cancelDeleteTokenConfirm = () => {
+    restoreDeleteFocusRef.current = true
+    setConfirmDeleteToken(false)
+    setTokenFeedback(null)
+  }
   const [targetKind, setTargetKind] = useState<DiscordScope>('channel')
   const [searchQuery, setSearchQuery] = useState('')
   const [manualMode, setManualMode] = useState(false)
@@ -841,6 +857,7 @@ export function DiscordConnectorSection({
                 </button>
                 ${credentialSource === 'file' && html`
                   <button
+                    ref=${deleteBtnRef}
                     type="button"
                     className="btn-danger btn-sm"
                     data-testid="discord-token-delete-btn"
@@ -865,6 +882,13 @@ export function DiscordConnectorSection({
               role="region"
               aria-label="저장된 Discord 봇 토큰 삭제 확인"
               data-testid="discord-token-delete-confirm-bar"
+              onKeyDown=${(e: ReactKeyboardEvent) => {
+                if (!isDismissEscape(e) || tokenBusy) return
+                e.preventDefault()
+                e.stopPropagation()
+                e.nativeEvent.stopPropagation()
+                cancelDeleteTokenConfirm()
+              }}
             >
               <span className="conn-confirm-text">
                 저장된 Discord 봇 토큰을 지웁니다. 환경변수에 토큰이 없으면 Discord 연결이 끊깁니다.
@@ -875,6 +899,7 @@ export function DiscordConnectorSection({
                   className="btn-danger btn-sm"
                   data-testid="discord-token-delete-confirm"
                   disabled=${tokenBusy}
+                  aria-busy=${tokenDeleting}
                   onClick=${() => void handleTokenDelete()}
                 >
                   ${tokenDeleting ? '삭제 중…' : '삭제 확인'}
@@ -883,11 +908,9 @@ export function DiscordConnectorSection({
                   type="button"
                   className="btn-ghost btn-sm"
                   data-testid="discord-token-delete-cancel"
+                  autoFocus=${true}
                   disabled=${tokenBusy}
-                  onClick=${() => {
-                    setConfirmDeleteToken(false)
-                    setTokenFeedback(null)
-                  }}
+                  onClick=${cancelDeleteTokenConfirm}
                 >
                   취소
                 </button>
@@ -1191,6 +1214,7 @@ export function DiscordConnectorSection({
                     : html`
                         <input
                           type="search"
+                          enterKeyHint="search"
                           className="ap-input"
                           aria-label="채널/서버 이름 검색"
                           data-testid="discord-target-search"

@@ -1,8 +1,8 @@
 /** The second bar of the rack while the reader names something: a patch, a new patch or a new group. */
 
-import type { Ref, SyntheticEvent } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, Ref, SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { preventRepeatedEnter } from '../../lib/keyboard'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import type { GroupForm } from './patchbay-rack-helpers'
 import type { RackForms, RenameForm } from './patchbay-rack-forms'
 
@@ -21,6 +21,16 @@ const submitting = (onSubmit: () => void) => (event: SyntheticEvent) => {
 const typed = (onValue: (value: string) => void) => (event: SyntheticEvent<HTMLInputElement>) =>
   onValue(event.currentTarget.value)
 
+const handleFormKeyDown = (onCancel: () => void) => (event: ReactKeyboardEvent<HTMLFormElement>) => {
+  if (isDismissEscape(event)) {
+    event.preventDefault()
+    event.stopPropagation()
+    onCancel()
+    return
+  }
+  preventRepeatedEnter(event)
+}
+
 function RenameBar(props: FormBarProps & {
   readonly form: RenameForm
   readonly locked: boolean
@@ -29,7 +39,7 @@ function RenameBar(props: FormBarProps & {
 }) {
   const { form } = props
   return html`
-    <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-rename-form" onKeyDown=${preventRepeatedEnter} onSubmit=${submitting(props.onSubmit)}>
+    <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-rename-form" onKeyDown=${handleFormKeyDown(props.onCancel)} onSubmit=${submitting(props.onSubmit)}>
       <span className="pb-bar-label">패치 이름</span>
       <input
         type="text"
@@ -63,7 +73,7 @@ function NewPatchBar(props: FormBarProps & {
   readonly onSlug: (slug: string) => void
 }) {
   return html`
-    <form className="pb-bar2 pb-bar2--active" onKeyDown=${preventRepeatedEnter} onSubmit=${submitting(props.onSubmit)}>
+    <form className="pb-bar2 pb-bar2--active" onKeyDown=${handleFormKeyDown(props.onCancel)} onSubmit=${submitting(props.onSubmit)}>
       <span className="pb-bar-label">새 패치</span>
       <input
         type="text"
@@ -91,7 +101,7 @@ function NewGroupBar(props: FormBarProps & {
 }) {
   const { fields, onFields } = props
   return html`
-    <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onKeyDown=${preventRepeatedEnter} onSubmit=${submitting(props.onSubmit)}>
+    <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onKeyDown=${handleFormKeyDown(props.onCancel)} onSubmit=${submitting(props.onSubmit)}>
       <span className="pb-bar-label">새 그룹</span>
       <input
         type="text"
@@ -99,6 +109,8 @@ function NewGroupBar(props: FormBarProps & {
         ref=${props.inputRef}
         aria-label="그룹 ID"
         placeholder="reviewers"
+        spellCheck=${false}
+        autoCapitalize="off"
         value=${fields.id}
         onInput=${typed((id) => onFields({ ...fields, id }))}
       />
@@ -115,10 +127,12 @@ function NewGroupBar(props: FormBarProps & {
         className="pb-quiet-input mono"
         aria-label="연결 목표 ID"
         placeholder="g-1, g-2"
+        spellCheck=${false}
+        autoCapitalize="off"
         value=${fields.goals}
         onInput=${typed((goals) => onFields({ ...fields, goals }))}
       />
-      <button type="submit" className="pb-btn pb-btn--primary" disabled=${props.saving}>그룹 저장</button>
+      <button type="submit" className="pb-btn pb-btn--primary" aria-busy=${props.saving} disabled=${props.saving}>그룹 저장</button>
       <button type="button" className="pb-btn" onClick=${props.onCancel}>취소</button>
     </form>
   `

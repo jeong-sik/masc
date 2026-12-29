@@ -355,7 +355,7 @@
 .pb-cable-hit:focus { outline: none; }
 
 .pb-cable-hit:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   stroke: color-mix(in srgb, var(--pb-blue) 28%, transparent);
   stroke-width: 9;
 }

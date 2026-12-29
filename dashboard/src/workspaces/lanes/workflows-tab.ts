@@ -1102,6 +1102,7 @@ function WorkflowsTabBoard(props: {
   readonly onOpenPatch: (patchId: string) => void
 }) {
   useNowSecondsTicker()
+  const filterInputRef = useRef<HTMLInputElement>(null)
   const { graphql, settledLoad, onNavigate, onOpenPatch, filterQuery, activeNavKey, onActiveNavKeyChange, rootRef } = props
   const epoch = sessionEpoch.value
   const { listingObs, turnsObs, sourceWarnings, retainedSources, snapshot, rack, cardsRead } = useLanesListData(
@@ -1235,10 +1236,17 @@ function WorkflowsTabBoard(props: {
       ? `Keeper ${snapshot.keepers.length}`
       : `Keeper ${snapshot.keepers.length} · 흐름 ${totalFlowCount}`
 
+  const clearFilterAndFocus = () => {
+    props.onFilterQueryChange('')
+    filterInputRef.current?.focus()
+  }
+
   return html`
     <div className="ln-filter-bar" data-testid="lanes-filter-bar">
       <input
+        ref=${filterInputRef}
         type="search"
+        enterKeyHint="search"
         className="ap-input ln-filter-q"
         data-shortcut-search="true"
         data-testid="lanes-filter-input"
@@ -1251,6 +1259,7 @@ function WorkflowsTabBoard(props: {
         onKeyDown=${(event: SyntheticEvent<HTMLInputElement> & { readonly nativeEvent: KeyboardEvent }) => {
           if (event.nativeEvent.key !== 'Escape' || isImeComposing(event.nativeEvent)) return
           event.nativeEvent.preventDefault()
+          event.stopPropagation()
           if (filterQuery !== '') props.onFilterQueryChange('')
           event.currentTarget.blur()
         }}
@@ -1260,7 +1269,7 @@ function WorkflowsTabBoard(props: {
           type="button"
           className="btn-ghost ln-filter-clear"
           data-testid="lanes-filter-clear"
-          onClick=${() => props.onFilterQueryChange('')}
+          onClick=${clearFilterAndFocus}
         >지우기</button>
       `}
       <span className="ln-pill tnum ln-filter-count" data-testid="lanes-filter-count" role="status" aria-live="polite">
@@ -1290,6 +1299,7 @@ function WorkflowsTabBoard(props: {
       turnsObservation=${turnsObservation}
       showAll=${props.showAllKeepers}
       onToggleShowAll=${props.onToggleShowAllKeepers}
+      onClearFilter=${clearFilterAndFocus}
       onNavigate=${onNavigate}
     />
     <${FlowSection}
@@ -1305,6 +1315,7 @@ function WorkflowsTabBoard(props: {
       activeNavKey=${effectiveNavKey}
       offOpen=${props.offFlowsOpen}
       onOffOpenChange=${props.onOffFlowsOpenChange}
+      onClearFilter=${clearFilterAndFocus}
       onOpenPatch=${onOpenPatch}
       onOpenKeeper=${(name: string) => onNavigate(keeperPath(name, 'chat'))}
       onOpenPatchbay=${() => onNavigate(patchbayPath())}

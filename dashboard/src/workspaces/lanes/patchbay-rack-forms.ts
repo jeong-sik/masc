@@ -1,6 +1,7 @@
 /** The forms of the rack: renaming a patch, a new patch, a new group, a new walk and a new Keeper. */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { deepestActiveElement } from '../../lib/focus-scope'
 import { pushShellToast } from '../../shell/shell-state'
 import type { PatchbayPatch } from '../../patchbay/patchbay-model'
 import {
@@ -78,12 +79,38 @@ export function useRackForms(input: {
   readonly closePopover: () => void
 }): RackForms {
   const { isAdmin, draft } = input
-  const [newPatch, setNewPatch] = useState<NewPatchForm | null>(null)
+  const [newPatch, setNewPatchState] = useState<NewPatchForm | null>(null)
   const [renaming, setRenaming] = useState<Renaming | null>(null)
   const [groupForm, setGroupForm] = useState<GroupForm | null>(null)
   const [walkFor, openWalk] = useState<string | null>(null)
   const [creatingKeeper, setCreatingKeeper] = useState(false)
   const newGroup = isAdmin && groupForm?.open ? groupForm.fields : null
+  const naming = renaming !== null || newPatch !== null || newGroup !== null
+  const openerRef = useRef<HTMLElement | null>(null)
+  const wasNamingRef = useRef(false)
+  const captureOpener = useCallback(() => {
+    if (wasNamingRef.current || openerRef.current !== null) return
+    const active = deepestActiveElement()
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) {
+      openerRef.current = active
+    }
+  }, [])
+  useEffect(() => {
+    const wasNaming = wasNamingRef.current
+    wasNamingRef.current = naming
+    if (!wasNaming || naming) return
+    const opener = openerRef.current
+    openerRef.current = null
+    if (!opener?.isConnected) return
+    const active = deepestActiveElement()
+    if (!active || !active.isConnected || active === document.body || active === document.documentElement) {
+      opener.focus()
+    }
+  }, [naming])
+  const setNewPatch = useCallback((form: NewPatchForm | null) => {
+    if (form !== null) captureOpener()
+    setNewPatchState(form)
+  }, [captureOpener])
 
   const renameBase = renaming !== null && draft?.id === renaming.initial.id ? draft : renaming?.initial
   const renameName = renaming?.name ?? renameBase?.name ?? ''
@@ -117,7 +144,7 @@ export function useRackForms(input: {
 
   const putAway = useCallback(() => {
     // The server can withdraw a preview while the user is naming a different patch.
-    setNewPatch((form) => hasNewPatchInput(form) ? form : null)
+    setNewPatchState((form) => hasNewPatchInput(form) ? form : null)
     setGroupForm(hideGroupForm)
     setRenaming(null)
   }, [])
@@ -127,7 +154,7 @@ export function useRackForms(input: {
 
   return {
     inputRef,
-    naming: renaming !== null || newPatch !== null || newGroup !== null,
+    naming,
     hasInput: hasText || hasPendingRule,
     hasPendingRule,
     pendingRuleField,
@@ -146,7 +173,10 @@ export function useRackForms(input: {
     rename: renaming === null
       ? null
       : { patchId: renaming.initial.id, name: renameName, description: renameDescription },
-    openRename: ({ id, name, description }) => setRenaming({ initial: { id, name, description } }),
+    openRename: ({ id, name, description }) => {
+      captureOpener()
+      setRenaming({ initial: { id, name, description } })
+    },
     typeRename: (fields) => setRenaming((prev) => (prev === null ? null : { ...prev, ...fields })),
     closeRename,
 
@@ -155,7 +185,10 @@ export function useRackForms(input: {
 
     newGroup,
     holdsGroupDraft: groupForm?.open === false,
-    openNewGroup: () => setGroupForm((form) => ({ open: true, fields: form?.fields ?? EMPTY_GROUP })),
+    openNewGroup: () => {
+      captureOpener()
+      setGroupForm((form) => ({ open: true, fields: form?.fields ?? EMPTY_GROUP }))
+    },
     typeNewGroup: (fields) => setGroupForm({ open: true, fields }),
     closeNewGroup,
     putAwayNewGroup: () => setGroupForm(hideGroupForm),

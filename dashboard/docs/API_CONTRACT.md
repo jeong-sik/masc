@@ -11,7 +11,10 @@ or domain function.
 
 - The schema owns both runtime decoding and the TypeScript output type:
   `Schema.Schema.Type<typeof ResponseSchema>`.
-- API programs return `Effect.Effect<DomainValue, TypedError, Service>`.
+- API helpers return `Promise<Result<DomainValue, ApiError>>` using
+  `dashboard/src/lib/result.ts` (or throw a feature-specific
+  `SchemaDriftError` / `WireParseError` at boundary parsers); GraphQL reads use
+  Relay (`useLiveQuery` / `useStoreRead`).
 - Response interfaces, response casts, post-parse normalizers, permissive
   defaults, and generic `get<T>` at feature call sites are not allowed.
 - Missing required fields, excess fields, invalid numbers, and unknown closed
@@ -23,8 +26,7 @@ or domain function.
 
 Strict wire-boundary decoding uses `Schema` (`WireSchema`, `WireParseError`)
 from `dashboard/src/lib/wire-schema.ts` and `Result<A, E>` (`ok`, `err`) from
-`dashboard/src/lib/result.ts` (replacing the former `effect` `Schema`/`Option`/
-`Either` runtime); do not introduce another Result or ad-hoc schema
+`dashboard/src/lib/result.ts`; do not introduce another Result or ad-hoc schema
 representation.
 
 ```text
@@ -64,32 +66,40 @@ schemas describe the exact producer currently shipped by this repository.
 
 ## Async resource policy
 
-Controllers expose one discriminated `RemoteData<E, A>` signal:
+Shared read controllers expose one 5-state `Observed<T>` signal from
+`dashboard/src/core/resource-cache.ts`:
 
-- `Initial`
-- `Loading { previous: Option<A> }`
-- `Success { value: A }`
-- `Failure { error: E, previous: Option<A> }`
+- `loading`
+- `value { data, stale, updatedAt, refreshError? }`
+- `absent { reason? }`
+- `unreported { reason? }`
+- `failed { error, retryable }`
 
-Reads use latest-wins cancellation. A cancelled or older request cannot update
-state. Unmount disposes subscriptions, timers, and the active Effect fiber.
-Components must not maintain parallel `data`, `loading`, `error`, or inflight
-Promise state for the same resource.
+GraphQL list and store reads use `useLiveQuery` (`src/core/relay-live-query.ts`)
+and `useStoreRead` (`src/core/relay-store-read.ts`). Component-local reads and
+mutations use `useLatestRead` and `useOneWrite` (`src/lib/use-request.ts`).
+
+Reads use latest-wins `AbortController` and `sessionEpoch` cancellation. A
+cancelled or stale-epoch request cannot update state. Unmount disposes
+subscriptions, timers, and active abort controllers. Components must not
+maintain parallel `data`, `loading`, `error`, or inflight Promise state for the
+same resource.
 
 ## Incremental conversion
 
 Each PR converts a complete endpoint or tightly related endpoint group:
 
 1. Lock the producer shape with a positive fixture and drift cases.
-2. Replace that endpoint's decoder with Effect Schema.
-3. Return an Effect program from its API module.
-4. Feed one `RemoteData` state from the feature controller.
-5. Remove the endpoint's previous schema, nullable state, normalizer, and
-   compatibility helper in the same PR.
+2. Decode HTTP/SSE responses with `WireSchema` (`dashboard/src/lib/wire-schema.ts`)
+   or feature-scoped `valibot` + `parseOrThrow` (`dashboard/src/api/schemas/drift-error.ts`),
+   and GraphQL responses through Relay (`useLiveQuery` / `useStoreRead`).
+3. Return `Promise<Result<DomainValue, ApiError>>` from API helpers.
+4. Feed one `Observed<T>`, Relay hook, or `useLatestRead` / `useOneWrite` state
+   from the view controller.
+5. Remove duplicate ad-hoc decoders, permissive normalizers, and compatibility
+   helpers in the same PR.
 
-Untouched endpoints may retain their current Valibot implementation while the
-sequence is in progress. New endpoints and migrated endpoints use Effect
-Schema only; a single endpoint never mixes both implementations.
+A single endpoint never mixes parallel schema decoders for the same wire shape.
 
 ## Verification
 

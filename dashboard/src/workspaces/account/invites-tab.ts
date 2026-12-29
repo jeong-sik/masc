@@ -4,6 +4,8 @@
  */
 
 import { html } from '../../lib/html'
+import { canRestoreFocus } from '../../lib/focus-scope'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import {
   type ReactElement,
   useCallback,
@@ -42,6 +44,10 @@ export function InvitesTab(): ReactElement {
   const [loadedOnce, setLoadedOnce] = useState(false)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
+  const submitRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const restoreIssuedFocusRef = useRef(false)
+  const pendingRevokeFocusRef = useRef<{ readonly nextId: string | null; readonly origin: HTMLButtonElement; readonly epoch: number } | null>(null)
 
   const reload = useCallback(async () => {
     loadAbortRef.current?.abort()
@@ -59,6 +65,7 @@ export function InvitesTab(): ReactElement {
       setError(res.error.message)
     }
     setLoading(false)
+    return res.ok
   }, [])
 
   useEffect(() => {
@@ -68,6 +75,8 @@ export function InvitesTab(): ReactElement {
     setError(null)
     setIssued(null)
     setRevokingId(null)
+    restoreIssuedFocusRef.current = false
+    pendingRevokeFocusRef.current = null
     void reload()
     const onPageHide = () => setIssued(null)
     window.addEventListener('pagehide', onPageHide)
@@ -101,7 +110,49 @@ export function InvitesTab(): ReactElement {
     }
   }
 
-  const handleRevoke = async (id: string) => {
+  useEffect(() => {
+    if (issued !== null || !restoreIssuedFocusRef.current) return
+    restoreIssuedFocusRef.current = false
+    if (submitRef.current?.isConnected) {
+      submitRef.current.focus()
+    }
+  }, [issued])
+
+  useEffect(() => {
+    if (loading || revokingId !== null) return
+    const pending = pendingRevokeFocusRef.current
+    if (!pending) return
+    pendingRevokeFocusRef.current = null
+    if (!isEpochCurrent(pending.epoch) || !canRestoreFocus(pending.origin)) return
+    if (pending.nextId !== null) {
+      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-invite-id] button')
+      const match = buttons
+        ? Array.from(buttons).find((btn) => btn.closest<HTMLElement>('[data-invite-id]')?.dataset.inviteId === pending.nextId)
+        : undefined
+      const target = match ?? buttons?.[0] ?? null
+      if (target?.isConnected) {
+        target.focus()
+        return
+      }
+    }
+    if (submitRef.current?.isConnected) {
+      submitRef.current.focus()
+    }
+  }, [invites, loading, revokingId])
+
+  const handleRevoke = async (id: string, origin: HTMLButtonElement) => {
+    const revocable = invites.filter(
+      (inv) =>
+        inv.status.kind === 'open'
+        || inv.status.kind === 'expired'
+        || inv.status.kind === 'revocation_pending'
+        || inv.status.kind === 'issuer_ended',
+    )
+    const idx = revocable.findIndex((inv) => inv.id === id)
+    const remaining = revocable.filter((inv) => inv.id !== id)
+    const nextInvite = idx >= 0
+      ? (remaining[idx] ?? remaining[idx - 1] ?? null)
+      : (remaining[0] ?? null)
     const startEpoch = currentSessionEpoch()
     setRevokingId(id)
     try {
@@ -112,9 +163,11 @@ export function InvitesTab(): ReactElement {
         return
       }
       pushShellToast(`초대를 해지했습니다 (${id}).`, 'info')
-      await reload()
+      if (await reload() && mountedRef.current && isEpochCurrent(startEpoch)) {
+        pendingRevokeFocusRef.current = { nextId: nextInvite?.id ?? null, origin, epoch: startEpoch }
+      }
     } finally {
-      if (mountedRef.current) setRevokingId(null)
+      if (mountedRef.current && isEpochCurrent(startEpoch)) setRevokingId(null)
     }
   }
 
@@ -149,7 +202,7 @@ export function InvitesTab(): ReactElement {
               </select>
             </label>
             ${role === 'member' && html`<${PermissionSetField} value=${permissionSetId} onChange=${setPermissionSetId} />`}
-            <button type="submit" className="btn-primary" disabled=${issuing}>
+            <button ref=${submitRef} type="submit" className="btn-primary" disabled=${issuing} aria-busy=${issuing}>
               ${issuing ? '만드는 중…' : '초대 링크 만들기'}
             </button>
           </form>
@@ -159,7 +212,14 @@ export function InvitesTab(): ReactElement {
           <div className="ap-secret-box" role="status" data-testid="issued-invite-link">
             <div className="ap-secret-head">
               <strong>일회용 초대 링크 (${inviteRoleWords(issued.role)})</strong>
-              <button type="button" className="btn-ghost" onClick=${() => setIssued(null)}>닫기</button>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick=${() => {
+                  restoreIssuedFocusRef.current = true
+                  setIssued(null)
+                }}
+              >닫기</button>
             </div>
             <div className="ap-secret-value">
               <code className="mono">${fullInviteUrl}</code>
@@ -198,7 +258,7 @@ export function InvitesTab(): ReactElement {
           : invites.length === 0
             ? (error || !loadedOnce ? null : html`<p className="ap-muted">발급된 초대가 없습니다.</p>`)
             : html`
-                <ul className="ap-acct-list">
+                <ul ref=${listRef} className="ap-acct-list">
                   ${invites.map((inv) => {
                     const canRevoke =
                       inv.status.kind === 'open'
@@ -230,7 +290,9 @@ export function InvitesTab(): ReactElement {
                             type="button"
                             className="btn-ghost"
                             disabled=${revokingId === inv.id}
-                            onClick=${() => { void handleRevoke(inv.id) }}
+                            aria-busy=${revokingId === inv.id}
+                            onKeyDown=${preventRepeatedEnter}
+                            onClick=${(event: { currentTarget: HTMLButtonElement }) => { void handleRevoke(inv.id, event.currentTarget) }}
                           >
                             ${revokingId === inv.id ? '해지하는 중…' : '해지'}
                           </button>

@@ -76,6 +76,7 @@
   .ct-choice-description { margin: var(--sp-2) var(--sp-2) var(--sp-2) 0; }
 }
 @media (prefers-reduced-motion: reduce) { .ct-answer { transition: none; } }
+:root[data-reduce-motion="on"] .ct-answer { transition: none; }
 .ct-write, .ct-decision .ct-submit, .ct-approval-actions, .ct-decision-meta, .ct-submit button, .ct-decision-meta a {
   display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; min-width: 0;
 }

@@ -199,13 +199,25 @@ export function PresetRoles({ roster, saving, disabledNote, qualificationOf, onC
           <strong>${stepIndex + 1}/${roster.groups.length} · ${roster.label(step)}에 앉힐 Keeper</strong>
           ${changes.size > 0 && html`<span className="pb-tpl-note">${changes.size}명 변경</span>`}
         </div>
-        <input type="search" ref=${search} className="ap-input" aria-label="배정할 Keeper 검색" placeholder="Keeper 검색"
+        <input type="search" enterKeyHint="search" ref=${search} className="ap-input" aria-label="배정할 Keeper 검색" placeholder="Keeper 검색"
           value=${query}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
         ${(() => {
           const seats = seatsOf(step)
           return html`
-            ${term && html`<span role="status">${seats.length ? `검색 결과 ${seats.length}명` : '일치하는 Keeper가 없습니다.'}</span>`}
+            ${term && html`
+              <span role="status">${seats.length ? `검색 결과 ${seats.length}명` : '일치하는 Keeper가 없습니다.'}</span>
+              ${seats.length === 0 && html`
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--sm pb-btn--quiet"
+                  onClick=${() => {
+                    setQuery('')
+                    search.current?.focus()
+                  }}
+                >검색어 지우기</button>
+              `}
+            `}
             <div className="pb-roster-list">${seats.map(seat => seatRow(step, seat))}</div>
           `
         })()}
@@ -218,8 +230,8 @@ export function PresetRoles({ roster, saving, disabledNote, qualificationOf, onC
       </section>
     `}
     ${roster.invalid.length > 0 && html`
-      <div role="alert" className="pb-alert">
-        배정할 수 없는 Keeper · ${roster.invalid.map(([name]) => name).join(', ')}
+      <div className="pb-alert">
+        <span role="alert">배정할 수 없는 Keeper · ${roster.invalid.map(([name]) => name).join(', ')}</span>
         <button type="button" className="pb-btn" disabled=${saving} onClick=${() => {
           const next = new Map(changes)
           for (const [name] of roster.invalid) next.delete(name)

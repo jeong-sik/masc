@@ -449,3 +449,7 @@
     transition: none;
   }
 }
+
+:root[data-reduce-motion="on"] :is(.dpv-card-thumb-btn, .dpv-btn) {
+  transition: none;
+}

@@ -88,6 +88,7 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
     const close = (event: globalThis.KeyboardEvent) => {
       if (!isDismissEscape(event)) return
       event.preventDefault()
+      event.stopPropagation()
       point(null)
     }
     window.addEventListener('keydown', close)
@@ -201,6 +202,15 @@ function NewWord({ inspection, arrangement, hearer, onSay, onClose }: {
   onSay: (say: string) => void; onClose: () => void
 }) {
   const [own, setOwn] = useState('')
+  useEffect(() => {
+    const stage = document.querySelector<HTMLElement>('.db-stage')
+    return () => {
+      const active = document.activeElement
+      if (active && active.isConnected && active !== document.body && active !== document.documentElement) return
+      const target = stage?.isConnected ? stage : document.querySelector<HTMLElement>('.db-stage')
+      target?.focus({ preventScroll: true })
+    }
+  }, [])
   const change = arrangement && arrangement.open.value
   const changed = inspection?.kind === 'changed'
   const ready = !changed && (change ? arrangement.ready.value : own.trim() !== '')
@@ -246,11 +256,28 @@ function LeftWord({ pinning: { board, design, takeBack: onTakeBack, send: onSend
   const [leaving, setLeaving] = useState(false)
   const [stayed, setStayed] = useState<string | null>(null)
   const words = useRef<HTMLDivElement>(null)
-  // The focus comes here, and goes back to the pin.
+  // The focus comes here, and goes back to the pin — or to a surviving pin / stage when removed.
   useEffect(() => {
     const pin = document.querySelector<HTMLElement>('.db-pin[aria-expanded="true"]')
+    const stage = pin?.closest<HTMLElement>('.db-stage') ?? document.querySelector<HTMLElement>('.db-stage')
+    const initialPins = Array.from((stage ?? document).querySelectorAll<HTMLElement>('.db-pin:not(.db-was)'))
+    const prevIndex = pin ? initialPins.indexOf(pin) : -1
     words.current?.focus({ preventScroll: true })
-    return () => pin?.focus({ preventScroll: true })
+    return () => {
+      if (pin?.isConnected) {
+        pin.focus({ preventScroll: true })
+        return
+      }
+      const active = document.activeElement
+      if (active && active.isConnected && active !== document.body && active !== document.documentElement) return
+      const liveStage = stage?.isConnected ? stage : document.querySelector<HTMLElement>('.db-stage')
+      if (!liveStage) return
+      const remaining = Array.from(liveStage.querySelectorAll<HTMLElement>('.db-pin:not(.db-was)'))
+      const nextPin = remaining.length > 0
+        ? remaining[Math.min(Math.max(0, prevIndex), remaining.length - 1)]
+        : null
+      ;(nextPin ?? liveStage).focus({ preventScroll: true })
+    }
   }, [])
   const takeBack = async () => {
     setLeaving(true)
@@ -272,7 +299,7 @@ function LeftWord({ pinning: { board, design, takeBack: onTakeBack, send: onSend
         ${standing.offer && html`
           <button type="button" className="db-key" onClick=${standing.offer.send}>${standing.offer.keeper}에게 보내기</button>`}
         ${standing.heardBy !== undefined && conversation(standing.heardBy)}
-        <button type="button" className="db-key db-soft" disabled=${leaving || way.kind === 'sending'} onClick=${takeBack}>
+        <button type="button" className="db-key db-soft" aria-busy=${leaving || way.kind === 'sending'} disabled=${leaving || way.kind === 'sending'} onClick=${takeBack}>
           ${leaving ? '빼는 중' : '빼기'}
         </button>
         <${Close} onClose=${onClose} />

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
+import { useState } from 'react'
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 
@@ -69,5 +70,52 @@ describe('DocumentTabs (overflow-tabs)', () => {
     fireEvent.keyDown(firstTab, { key: 'ArrowRight', altKey: true })
     expect(onReorder).toHaveBeenCalledWith(0, 1)
     expect(reorderDocumentTabs(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a'])
+  })
+
+  it('restores focus to the tab close button on Escape/cancel and moves focus to a surviving tab on confirm close', async () => {
+    function ControlledTabs() {
+      const [tabs, setTabs] = useState<readonly DocumentTabItem[]>(sampleTabs)
+      const [activeId, setActiveId] = useState<string | null>('doc-2')
+      return html`
+        <${DocumentTabs}
+          tabs=${tabs}
+          activeId=${activeId}
+          onSelect=${setActiveId}
+          onClose=${(id: string) => {
+            setTabs((prev) => prev.filter((t) => t.id !== id))
+          }}
+        />
+      `
+    }
+
+    const view = render(html`<${ControlledTabs} />`)
+
+    // Open dirty-tab alertdialog and dismiss via Escape -> focus returns to that tab's close button
+    fireEvent.click(view.getByTestId('doc-tab-close-doc-2'))
+    const dialog = view.getByTestId('doc-tab-close-confirm')
+    const cancelBtn = view.getByTestId('doc-tab-close-cancel')
+    expect(document.activeElement).toBe(cancelBtn)
+
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(view.queryByTestId('doc-tab-close-confirm')).toBeNull()
+    await waitFor(() => {
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-close-doc-2'))
+    })
+
+    // Open again and dismiss via cancel button -> focus returns to that tab's close button
+    fireEvent.click(view.getByTestId('doc-tab-close-doc-2'))
+    fireEvent.click(view.getByTestId('doc-tab-close-cancel'))
+    expect(view.queryByTestId('doc-tab-close-confirm')).toBeNull()
+    await waitFor(() => {
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-close-doc-2'))
+    })
+
+    // Open again and confirm close -> focus moves to surviving neighbor tab (doc-3), not document.body
+    fireEvent.click(view.getByTestId('doc-tab-close-doc-2'))
+    fireEvent.click(view.getByTestId('doc-tab-close-confirm-btn'))
+    expect(view.queryByTestId('doc-tab-doc-2')).toBeNull()
+    await waitFor(() => {
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-doc-3'))
+    })
   })
 })

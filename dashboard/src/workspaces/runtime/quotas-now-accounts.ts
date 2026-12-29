@@ -329,6 +329,7 @@ function AccountRow(props: {
 export function NowAccountStandings(props: NowStandingsProps) {
   const { accounts, accountEmails, nowUnix } = props
   const sectionRef = useRef<HTMLElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
   const [query, setQuery] = useState('')
   const [openAccountKeys, setOpenAccountKeys] = useState<ReadonlySet<string>>(() => new Set())
   const [groupOpen, setGroupOpen] = useState<Readonly<Record<FoldedGroupKey, boolean>>>(GROUP_OPEN_NONE)
@@ -525,7 +526,9 @@ export function NowAccountStandings(props: NowStandingsProps) {
           : html`
               <div className="qo-now-toolbar">
                 <input
+                  ref=${searchInputRef}
                   type="search"
+                  enterKeyHint="search"
                   className="ap-input qo-now-search"
                   data-shortcut-search="true"
                   data-testid="qo-now-search"
@@ -547,7 +550,20 @@ export function NowAccountStandings(props: NowStandingsProps) {
                 >${allExpanded ? '모델 모두 접기' : '모델 모두 펼치기'}</button>
               </div>
               ${isFiltering && matchedCount === 0 && html`
-                <p className="qo-now-note" data-testid="qo-now-empty-filter">검색 조건에 맞는 계정이 없습니다.</p>
+                <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                  <p className="qo-now-note" data-testid="qo-now-empty-filter" style=${{ margin: 0 }}>검색 조건에 맞는 계정이 없습니다.</p>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-compact"
+                    data-testid="qo-now-clear-filter"
+                    onClick=${() => {
+                      setQuery('')
+                      searchInputRef.current?.focus()
+                    }}
+                  >
+                    검색어 지우기
+                  </button>
+                </div>
               `}
               ${visibleGroups.verified.length > 0 && html`
                 <div className="qo-now-group" data-testid="qo-now-verified">

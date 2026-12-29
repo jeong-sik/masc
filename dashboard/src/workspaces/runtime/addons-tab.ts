@@ -12,7 +12,7 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import {
   useEffect,
   useEffectEvent,
@@ -271,9 +271,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const createRunsOnHostHintId = useId()
   // A restart request cannot be withdrawn, so the tab asks first (RFC §3.6).
   const [restartConfirm, setRestartConfirm] = useState<RestartTarget | null>(null)
+  const restartBtnRef = useRef<HTMLButtonElement>(null)
+  const restoreRestartFocusRef = useRef(false)
+  const filterInputRef = useRef<HTMLInputElement>(null)
   // The ref stops a second click before the disabled button renders.
   const restartSendingRef = useRef<string | null>(null)
   const [restartSending, setRestartSending] = useState<string | null>(null)
+  const detachSendingRef = useRef<string | null>(null)
+  const [detachSending, setDetachSending] = useState<string | null>(null)
+  useEffect(() => {
+    if (restartConfirm !== null || !restoreRestartFocusRef.current) return
+    restoreRestartFocusRef.current = false
+    if (restartBtnRef.current?.isConnected) {
+      restartBtnRef.current.focus()
+    }
+  }, [restartConfirm])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [catalogPending, setCatalogPending] = useState(false)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
@@ -900,17 +912,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const undeclaredWorker = selectedAttached && selectedInstance !== null && configurationOf(selectedInstance) === null
 
   const handleDetach = async (instanceId: string) => {
-    if (!hasAdminAddonAccess() || !currentWorker(instanceId)) return
+    if (!hasAdminAddonAccess() || !currentWorker(instanceId) || detachSendingRef.current !== null) return
+    detachSendingRef.current = instanceId
+    setDetachSending(instanceId)
     const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `실행을 종료하지 못했습니다. ${res.error.message}` })
-      return
+    try {
+      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setBanner({ kind: 'err', text: `실행을 종료하지 못했습니다. ${res.error.message}` })
+        return
+      }
+      setBanner(null)
+      pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
+      void loadAddons('manual')
+    } finally {
+      if (detachSendingRef.current === instanceId) {
+        detachSendingRef.current = null
+        if (mountedRef.current) setDetachSending(null)
+      }
     }
-    setBanner(null)
-    pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
-    void loadAddons('manual')
   }
 
   const handleRestart = async (instanceId: string) => {
@@ -1337,6 +1358,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', minWidth: 0, flexWrap: 'wrap' }}
         >
           <input
+            ref=${filterInputRef}
             type="search"
             enterKeyHint="search"
             className="ap-input"
@@ -1350,8 +1372,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
               setAddonFilter(event.currentTarget.value)
             }}
             onKeyDown=${(event: SyntheticEvent<HTMLInputElement> & { readonly nativeEvent: KeyboardEvent }) => {
-              if (event.nativeEvent.key !== 'Escape' || isImeComposing(event.nativeEvent)) return
+              if (!isDismissEscape(event.nativeEvent)) return
               event.nativeEvent.preventDefault()
+              event.stopPropagation()
+              event.nativeEvent.stopPropagation()
               if (addonFilter !== '') setAddonFilter('')
               event.currentTarget.blur()
             }}
@@ -1362,7 +1386,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
               className="btn-ghost"
               data-testid="addon-filter-clear"
               style=${{ flex: 'none', whiteSpace: 'nowrap' }}
-              onClick=${() => setAddonFilter('')}
+              onClick=${() => {
+                setAddonFilter('')
+                filterInputRef.current?.focus()
+              }}
             >지우기</button>
           `}
           <span
@@ -1388,6 +1415,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 selectedModuleId=${selectedModule?.id ?? null}
                 kbdActiveModuleId=${kbdModuleId}
                 filterActive=${addonFilterActive}
+                onClearFilter=${() => {
+                  setAddonFilter('')
+                  filterInputRef.current?.focus()
+                }}
                 onSelect=${(id: string) => {
                   const next = modules.find(module => module.id === id)
                   if (settingsLink && next?.installationId && workshopOffer(actionSchemaOf(next.instance?.action_schema))) {
@@ -2271,20 +2302,34 @@ export function AddonsTab(props: WorkspaceViewProps) {
               <div className="la-admin">
                 ${canRestart(selectedInstance) && html`<section>
                   <p>이 Add-on만 멈춘 뒤 저장된 설정으로 다시 시작합니다.</p>
-                  <button type="button" className="btn-ghost"
+                  <button ref=${restartBtnRef} type="button" className="btn-ghost"
                     onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, name: selectedInstance.title })}>다시 시작</button>
                 </section>`}
                 ${restartConfirm !== null && restartConfirm.instanceId === selectedInstance.instance_id
                   && canRestart(selectedInstance) && html`
                   <div role="alertdialog" aria-label="다시 시작 확인" data-testid="addon-restart-confirm" className="wka-card"
-                    style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                    style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
+                    onKeyDown=${(event: SyntheticEvent & { readonly nativeEvent: KeyboardEvent }) => {
+                      if (!isDismissEscape(event.nativeEvent) || restartSending !== null) return
+                      event.nativeEvent.preventDefault()
+                      event.stopPropagation()
+                      event.nativeEvent.stopPropagation()
+                      restoreRestartFocusRef.current = true
+                      setRestartConfirm(null)
+                    }}>
                     <div style=${{ fontWeight: 600, overflowWrap: 'anywhere' }}>${restartConfirmTitle(restartConfirm)}</div>
                     <ul style=${{ margin: 0, paddingLeft: 'var(--sp-4)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                       ${RESTART_CONFIRM_LINES.map((line) => html`<li key=${line}>${line}</li>`)}
                     </ul>
                     <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                      <button type="button" className="btn-ghost" onClick=${() => setRestartConfirm(null)}>취소</button>
+                      <button type="button" className="btn-ghost" autoFocus=${true}
+                        disabled=${restartSending !== null}
+                        onClick=${() => {
+                          restoreRestartFocusRef.current = true
+                          setRestartConfirm(null)
+                        }}>취소</button>
                       <button type="button" className="btn-primary" disabled=${restartSending !== null}
+                        aria-busy=${restartSending !== null}
                         onClick=${() => void handleRestart(restartConfirm.instanceId)}>다시 시작 확인</button>
                     </div>
                   </div>
@@ -2292,7 +2337,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 ${undeclaredWorker && html`<section>
                   <p>이 워커에는 등록 파일이 없습니다. 누르면 현재 실행이 바로 종료됩니다.</p>
                   <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }}
-                    onClick=${() => void handleDetach(selectedInstance.instance_id)}>지금 종료</button>
+                    disabled=${detachSending !== null}
+                    aria-busy=${detachSending === selectedInstance.instance_id}
+                    onClick=${() => void handleDetach(selectedInstance.instance_id)}>${detachSending === selectedInstance.instance_id ? '종료하는 중…' : '지금 종료'}</button>
                 </section>`}
               </div>
             <//>
@@ -2309,8 +2356,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.addons)}</h1>
 
       ${rackError && html`
-        <div role="alert" className="ap-error wka-h">
-          <span>모듈 목록을 갱신하지 못해 이전 정보를 표시합니다. ${rackError.message}</span>
+        <div className="ap-error wka-h">
+          <span role="alert">모듈 목록을 갱신하지 못해 이전 정보를 표시합니다. ${rackError.message}</span>
           <${RefreshButton} label="모듈 목록 다시 불러오기" onRefresh=${() => loadAddons('manual')} />
         </div>
       `}

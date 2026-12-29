@@ -207,6 +207,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     setAutomatic(false)
     drop()
   }
+  const questionRef = useRef<HTMLTextAreaElement>(null)
 
   const ended = edition && endedTurns(scene, edition.story.selected)
 
@@ -227,8 +228,13 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
           ${ended.size > 0 && html`<p>해설에 사용한 턴 중 관측 이후 끝난 턴이 있습니다.</p>`}
           <${Report} edition=${edition} point=${point} ended=${ended} scene=${scene} />
         `)}
-      ${problem && html`<p className="wl-warning">${problem}</p>`}
-      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button>
+      ${problem && html`<p className="wl-warning" role="alert">${problem}</p>`}
+      ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${() => {
+        stop()
+        queueMicrotask(() => {
+          if (questionRef.current?.isConnected) questionRef.current.focus()
+        })
+      }}>중단</button>
         <small>중단해도 서버에서 후속 모델을 호출할 수 있습니다.</small></p>`}
     </div>
     <form onSubmit=${(event: SubmitEvent<HTMLFormElement>) => {
@@ -260,7 +266,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
             setEdition(null)
             setProblem(null)
           }}>질문 대상 변경 · ${fresh[0].title} · ${fresh[0].line}</button>`}
-      <textarea id="wl-question" aria-describedby=${moved || (pick && rows[0]) ? 'wl-subject' : undefined}
+      <textarea ref=${questionRef} id="wl-question" aria-describedby=${moved || (pick && rows[0]) ? 'wl-subject' : undefined}
         rows="2" maxLength=${2048} value=${words} disabled=${pick && !rows[0] && !words}
         placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?'
           : pick?.compareTo ? '그 뒤로 어떻게 달라졌어?' : '여기서 지금 무슨 일이 일어나고 있어?'}
@@ -271,7 +277,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       <${Scope} gaps=${gaps} />
       <div className="wl-flex">
         ${!moved && html`<${Preview} rows=${rows} focused=${Boolean(pick)} />`}
-        <button type="submit" className="btn-primary" disabled=${!ready || loading || (blank && mode === 'imagine')}>
+        <button type="submit" className="btn-primary" disabled=${!ready || loading || (blank && mode === 'imagine')} aria-busy=${loading}>
           ${mode === 'imagine' ? '가상 장면 보기' : !blank ? '물어보기' : pick?.compareTo ? '변화 해설' : '지금 해설'}
         </button>
       </div>

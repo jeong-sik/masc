@@ -1,9 +1,10 @@
-import { useMemo, useState, type ChangeEvent } from 'react'
+import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
 import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
+import { isDismissEscape } from '../../../lib/keyboard'
 import { matchesSearchQuery } from '../../../lib/shortcut-search'
 import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, report, type View } from './map'
@@ -97,6 +98,7 @@ function RecordQueue({ rows, focus, select, history }: Pick<View, 'select'> & {
 }) {
   const [count, setCount] = useState(PAGE)
   const [filter, setFilter] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
   const term = filter.trim().normalize()
   const found = useMemo(() => {
     if (!term) return rows
@@ -108,13 +110,29 @@ function RecordQueue({ rows, focus, select, history }: Pick<View, 'select'> & {
   if (!history && rows.length === 0) return null
   return html`<div>
     ${history && html`<div className="wl-flex">
-      <input type="search" aria-label="변경 목록 검색" data-shortcut-search="true"
+      <input ref=${searchRef} type="search" enterKeyHint="search" aria-label="변경 목록 검색" data-shortcut-search="true"
         placeholder="내용, Keeper, 기록 번호로 찾기" value=${filter}
         onChange=${(event: ChangeEvent<HTMLInputElement>) => {
           setFilter(event.currentTarget.value)
           setCount(PAGE)
+        }}
+        onKeyDown=${(event: KeyboardEvent<HTMLInputElement>) => {
+          if (isDismissEscape(event) && filter !== '') {
+            event.preventDefault()
+            event.stopPropagation()
+            setFilter('')
+            setCount(PAGE)
+          }
         }} />
       ${rows.length > 0 && html`<small role="status">${term ? `검색 결과 ${found.length}건` : `전체 ${rows.length}건`}</small>`}
+    </div>`}
+    ${term && found.length === 0 && html`<div className="wl-flex">
+      <p>검색 조건에 맞는 기록이 없습니다.</p>
+      <button type="button" className="btn-ghost btn-sm" onClick=${() => {
+        setFilter('')
+        setCount(PAGE)
+        searchRef.current?.focus()
+      }}>검색어 지우기</button>
     </div>`}
     ${(rows.length > 1 || !focus || term) && found.length > 0 && html`<ol className="wl-queue" aria-label="기록 목록">
       ${found.slice(0, count).map(row => html`<li key=${row.key}>

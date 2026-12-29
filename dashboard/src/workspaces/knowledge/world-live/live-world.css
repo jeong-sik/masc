@@ -8,10 +8,12 @@
   --wl-beacon: oklch(89% .14 86);
 }
 .wl-world :where(h1,h2,h3,p,ul,ol) { margin: 0; }
+.wl-world :where(h1,h2,h3,p) { word-break: keep-all; }
 .wl-world h1 { font-size: 1.3rem; letter-spacing: -.035em; }
 .wl-world h2 { font-size: 1.05rem; }
 .wl-world h3 { font-size: 1rem; white-space: pre-wrap; }
 .wl-world small, .wl-world time { font-size: var(--fs-12); color: var(--fg-2); }
+.wl-world time { font-variant-numeric: tabular-nums; }
 .wl-world :where(button,summary,select) { cursor: pointer; }
 .wl-world :where(button,select,textarea):disabled { cursor: default; }
 .wl-world :where(button,a,summary,select,textarea,input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -192,10 +194,17 @@
   .wl-queue { max-height: 12rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .wl-world[data-motion="true"] .wl-routes path { animation: wl-path 2s linear infinite; }
-  .wl-world[data-motion="true"] .wl-place[data-lit="true"]::after { animation: wl-glow 3.2s ease-in-out infinite; }
-  .wl-world[data-motion="true"] .wl-person { animation: wl-arrive .4s ease-out; }
+  :root:not([data-reduce-motion="on"]) .wl-world[data-motion="true"] .wl-routes path { animation: wl-path 2s linear infinite; }
+  :root:not([data-reduce-motion="on"]) .wl-world[data-motion="true"] .wl-place[data-lit="true"]::after { animation: wl-glow 3.2s ease-in-out infinite; }
+  :root:not([data-reduce-motion="on"]) .wl-world[data-motion="true"] .wl-person { animation: wl-arrive .4s ease-out; }
 }
 @keyframes wl-path { to { stroke-dashoffset: -44; } }
 @keyframes wl-glow { 50% { box-shadow: 0 0 .8rem .5rem oklch(86% .17 84 / .67); } }
 @keyframes wl-arrive { from { opacity: 0; transform: translateY(.4rem); } }
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .wl-world :is(button, select, input, summary) {
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+}

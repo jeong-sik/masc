@@ -811,6 +811,10 @@
     transition: none;
   }
 }
+
+:root[data-reduce-motion="on"] :is(.mg-seg-btn, .mg-cat-btn, .mg-node, .mg-node-rect, .mg-edge-path) {
+  transition: none;
+}
 .mg-world-scope {
   display: grid;
   gap: var(--sp-2);
@@ -907,7 +911,7 @@
 }
 
 .mg-shell--atlas .mg-world-map .mg-node:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   opacity: 1;
 }
 

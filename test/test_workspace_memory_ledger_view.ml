@@ -781,7 +781,8 @@ let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_pat
        Alcotest.(check int) (label ^ " shared claims") claims observation.claim_count
      | Ledger.Missing -> Alcotest.fail "the turn lost the World database"
      | Ledger.Unavailable detail -> Alcotest.fail detail);
-    match V.read ~reads_keeper:reads_all ~base_path |> require_world with
+    let reads_keeper = Masc.Keeper_access.reads_in_turn_of "writer" in
+    match V.read ~reads_keeper ~base_path |> require_world with
     | V.Missing -> Alcotest.fail "the GraphQL view lost the World database"
     | V.Available view ->
       Alcotest.(check int) (label ^ " in the GraphQL view") conflicts

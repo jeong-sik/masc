@@ -46,9 +46,13 @@ interface Props {
   readonly policy: Policy
   readonly keepers: readonly string[]
   readonly inspectRef?: Ref<InspectSavedScope>
+  readonly editor?: {
+    readonly rules: PatchbayPatch['outsideText']
+    readonly start: (keeper: string, writer: string) => void
+  }
 }
 
-export function SavedApprovalScope({ saved, policy, keepers, inspectRef }: Props) {
+export function SavedApprovalScope({ saved, policy, keepers, inspectRef, editor }: Props) {
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -91,6 +95,16 @@ export function SavedApprovalScope({ saved, policy, keepers, inspectRef }: Props
               </div>
               ${choices && html`
                 <div aria-live="polite">
+                  ${choices.unselected !== null && choices.selected.length === 0 && html`
+                    <p>켜진 패치에 ${who}의 ‘${approvalRuleLabel(source)}’ 출처로 승인을 요청할 작업이 없습니다.</p>
+                    ${editor && choices.unselected.length > 0 && (
+                      editor.rules?.some(rule => rule.keeper === who && rule.writers.includes(source))
+                        ? html`<p>이 패치의 편집 내용에 같은 출처가 있습니다. 저장과 활성화 상태를 확인하세요.</p>`
+                        : html`<button type="button" onClick=${() => editor.start(who, source)}>
+                            이 패치에 ‘${approvalRuleLabel(source)}’ 규칙 작성
+                          </button>`
+                    )}
+                  `}
                   ${choices.selected.map(({ effect, patches }) => html`
                     <p key=${effect}><strong>${approvalRuleLabel(effect)}</strong>
                       · ${patches.map(p => p.name === p.id ? p.id : `${p.name} (${p.id})`).join(' · ')}</p>

@@ -1,4 +1,4 @@
-import { useId, useState, type Ref, type SyntheticEvent } from 'react'
+import { useCallback, useId, useRef, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from '../../patchbay/patchbay-model'
@@ -107,9 +107,21 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
 
 export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, detailsRef, inspectRef, onChange }: Props) {
   const id = useId()
+  const moveToNewRule = useRef(false)
+  const registerPending = useCallback((field: HTMLSelectElement | null) => {
+    pendingField?.(field)
+    if (field && moveToNewRule.current) {
+      moveToNewRule.current = false
+      field.focus()
+    }
+  }, [pendingField])
   if (!editable && rules.length === 0 && (!saved || keepers.length === 0)) return null
   const { adding, setAdding } = entry
   const pending = editable && entry.pending !== undefined
+  const start = (initialKeeper: string, writer?: string) => {
+    moveToNewRule.current = writer !== undefined
+    setAdding({ initialKeeper, rule: { keeper: initialKeeper, writers: writer ? [writer] : [], ask: [] } })
+  }
 
   const form = (rule: Rule, index: number | null) => {
     const change = (next: Rule) => {
@@ -124,7 +136,7 @@ export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable
         <div className="pb-approval-head">
           <label>Keeper
             <select className="pb-dsl-select" value=${rule.keeper}
-              ref=${index === null && pending ? pendingField : undefined}
+              ref=${index === null && pending ? registerPending : undefined}
               aria-describedby=${index === null && pending ? id : undefined}
               onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
                 change({ ...rule, keeper: event.currentTarget.value })}>
@@ -173,15 +185,13 @@ export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable
             : html`<p key=${index}>${approvalSummary(rule)}</p>`)}
           ${editable && (adding !== null ? form(adding.rule, null)
             : html`<button type="button" disabled=${keepers.length === 0}
-                onClick=${() => {
-                  const initialKeeper = keepers.length === 1 ? keepers[0]! : ''
-                  setAdding({ initialKeeper, rule: { keeper: initialKeeper, writers: [], ask: [] } })
-                }}>
+                onClick=${() => start(keepers.length === 1 ? keepers[0]! : '')}>
                 승인 규칙 추가
               </button>`)}
           ${editable && keepers.length === 0 && html`<p>등록한 Keeper가 없습니다.</p>`}
           ${saved && keepers.length > 0 && html`
-            <${SavedApprovalScope} saved=${saved} policy=${policy} keepers=${keepers} inspectRef=${inspectRef} />
+            <${SavedApprovalScope} saved=${saved} policy=${policy} keepers=${keepers} inspectRef=${inspectRef}
+              editor=${editable && adding === null ? { rules, start } : undefined} />
           `}
         </div>
       </details>

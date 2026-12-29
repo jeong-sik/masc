@@ -420,6 +420,57 @@ describe('connector paths and walks on the rack', () => {
     })
   })
 
+  it.each([true, false])('starts a bot rule only from a complete saved view (complete=%s)', async complete => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const existing = { keeper: 'imp', writers: ['stranger'], ask: ['posts_elsewhere'] }
+    const rack = await mountConnectorPatch({
+      enabled: true, walks: [], outsideText: [existing],
+      cables: [
+        { ...request, whenFilter: 'writer:guest;slack_mention:C123:U123' },
+        { ...answer, whenFilter: 'writer:guest' },
+      ],
+    }, { saved, snapshot: {
+      configuredKeeperNames: ['b-1', 'imp'],
+      outsideTextPolicy: {
+        readable: true, problems: complete ? [] : ['unreadable patch'],
+        writers: ['stranger', 'guest', 'bot'], effects: ['posts_elsewhere', 'runs_code'],
+      },
+    } })
+    await startEditing(container)
+    const click = (element: Element) => act(async () => { fireEvent.click(element) })
+    await click(rack.getByTestId('patchbay-cable-receive').querySelector('.pb-cable-hit')!)
+    await click(rack.getByRole('button', { name: '저장된 봇 승인 범위 보기' }))
+    const scope = within(rack.getByRole('group', { name: '저장된 승인 범위' }))
+    const start = () => scope.queryByRole('button', { name: '이 패치에 ‘봇’ 규칙 작성' })
+    if (!complete) {
+      expect(scope.getByRole('note')).toBeDefined()
+      expect(start()).toBeNull()
+      expect(saved).toHaveLength(0)
+      return
+    }
+    await click(start()!)
+    const keeper = rack.getByRole<HTMLSelectElement>('combobox', { description: /패치에 추가/ })
+    expect(document.activeElement).toBe(keeper)
+    expect(keeper.value).toBe('imp')
+    const rule = within(keeper.closest<HTMLElement>('.pb-approval-row')!)
+    expect(rule.getByRole<HTMLInputElement>('checkbox', { name: '봇' }).checked).toBe(true)
+    const append = rule.getByRole<HTMLButtonElement>('button', { name: '패치에 추가' })
+    expect(append.disabled).toBe(true)
+    expect(start()).toBeNull()
+    await click(rule.getByRole('checkbox', { name: '다른 대화에 게시' }))
+    await click(append)
+    expect(start()).toBeNull()
+    expect(saved).toHaveLength(0)
+    await click(rack.getByTestId('patchbay-save-btn'))
+    expect(saved).toHaveLength(1)
+    expect(parseToml(saved[0]!.toml)).toMatchObject({
+      outside_text: [existing, { keeper: 'imp', writers: ['bot'], ask: ['posts_elsewhere'] }],
+      cables: [{ when: 'writer:guest;slack_mention:C123:U123' }, { when: 'writer:guest' }],
+    })
+  })
+
   it('can stop an existing oversized selection but cannot smuggle an edited list into the same save', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const oversized = 'W' + '1'.repeat(64)

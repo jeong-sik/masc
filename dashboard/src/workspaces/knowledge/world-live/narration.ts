@@ -76,7 +76,11 @@ export function description(row: RecordView) {
 }
 
 export function sameRecord(a: RecordView, b: RecordView) {
-  return a.key === b.key && a.state === b.state && a.version === b.version
+  if (a.place !== b.place || a.key !== b.key) return false
+  // A running turn's activity is a dated observation. Its task link can change
+  // the question's subject, while opening or closing a tool does not.
+  if (a.place === 'turn') return a.next === b.next
+  return a.state === b.state && a.version === b.version
 }
 
 // Districts are immutable. A token arriving in one turn need not sort the

@@ -4,23 +4,28 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { makeSignedInSession } from '../../../test-support/auth-session'
-import { Guide, type Citation } from './guide'
+import { Guide, type Citation, type Draft } from './guide'
 import type { District, RecordView, Scene } from './scene'
 
 const reviewed = (text: string, sources = [1]) => Response.json({
   text, sources, selected: sources, runtime_id: 'one', selector_runtime_ids: ['picker'], reviewer_runtime_id: 'judge',
 })
 
-function page(seq: number, connected = true, preview = '기다리는 중') {
+const runningTurn: RecordView = {
+  place: 'turn', state: 'waiting', version: 'same', key: 'one-turn', title: 'han', line: '기다리는 중', at: 10, href: '#han',
+}
+
+function page(seq: number, connected = true, preview = runningTurn.line,
+  turn: RecordView | null = runningTurn, draft: Draft | null = null) {
   const empty: District = { state: 'ready', note: null, records: [] }
   const scene: Scene = {
     board: empty, candle: empty, goal: empty, task: empty,
-    turn: { ...empty, records: [{ place: 'turn', state: 'waiting', version: 'same', key: 'one-turn', title: 'han', line: preview, at: 10, href: '#han' }] },
+    turn: { ...empty, records: turn ? [{ ...turn, line: preview }] : [] },
     memory: { ...empty, records: [{
       place: 'memory', state: 'added', version: String(seq), key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
     }] },
   }
-  return html`<${Guide} scene=${scene} pick=${null} draft=${null} compose=${vi.fn()} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${vi.fn()} />`
+  return html`<${Guide} scene=${scene} pick=${null} draft=${draft} compose=${vi.fn()} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${vi.fn()} />`
 }
 
 afterEach(() => {
@@ -115,7 +120,38 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   view.rerender(page(5))
   await advance()
   expect(sent).toHaveLength(4)
+  expect(view.getByText('관측')).toBeTruthy()
+  view.rerender(page(5, true, runningTurn.line, { ...runningTurn, key: 'next-turn' }))
   expect(view.queryByText('관측')).toBeNull()
+})
+
+it('keeps the report when the cited turn opens a tool during the request', async () => {
+  authSession.value = makeSignedInSession()
+  let release!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(() => new Promise(resolve => { release = resolve })))
+  const view = render(page(1))
+  fireEvent.click(view.getByRole('button', { name: '지금 해설' }))
+  const usingTool = { ...runningTurn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
+  view.rerender(page(1, true, '도구 사용 중', usingTool))
+  await act(async () => { release(reviewed('도구 이전 관측')) })
+  expect(view.getByText('도구 이전 관측')).toBeTruthy()
+
+  view.rerender(page(1, true, runningTurn.line, null))
+  expect(view.queryByText('도구 이전 관측')).toBeNull()
+})
+
+it('keeps a question bound through tool activity and blocks it when its task link changes', () => {
+  authSession.value = makeSignedInSession()
+  const turn = { ...runningTurn, next: 'task:task-a' }
+  const draft: Draft = { words: '어떤 일을 하고 있어?', target: { pick: { place: 'turn', key: turn.key }, records: [turn] } }
+  const view = render(page(1, true, turn.line, turn, draft))
+  const send = () => view.getByRole<HTMLButtonElement>('button', { name: '물어보기' })
+  expect(send().disabled).toBe(false)
+  const usingTool = { ...turn, state: 'tool', version: JSON.stringify([['tool', 'Read', 'open', 'tool-1']]) }
+  view.rerender(page(1, true, '도구 사용 중', usingTool, draft))
+  expect(send().disabled).toBe(false)
+  view.rerender(page(1, true, usingTool.line, { ...usingTool, next: 'task:task-b' }, draft))
+  expect(send().disabled).toBe(true)
 })
 
 it('refreshes after a non-leading withdrawal or state change and ignores ordering and copy', async () => {

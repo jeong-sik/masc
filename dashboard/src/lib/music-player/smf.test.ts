@@ -1,8 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { readSmf } from './smf'
+import { playingMidi, readSmf } from './smf'
 import { long, meter, midiFile, note, said, tempo } from './test-support/files'
 
 describe('a MIDI file', () => {
+  it('reuses only the current complete file and detects in-place changes in a view or its tempo', () => {
+    const reader = playingMidi()
+    const make = (pitch: number, quarter: number) => midiFile(480, 960, [tempo(0, quarter), ...note(480, 200, pitch)])
+    const first = make(60, 500_000)
+    const storage = new Uint8Array(first.length + 12)
+    const view = storage.subarray(6, -6)
+    view.set(first)
+    const file = reader.read(view)
+    storage[0] = 1
+    expect(reader.read(first.slice())).toBe(file)
+    view.set(make(63, 500_000))
+    expect(reader.read(view).messages[0]?.first).toBe(63)
+    view.set(make(63, 600_000))
+    const edited = reader.read(view)
+    expect(edited.tempos).toEqual([{ tick: 0, quarter: 600_000 }])
+    expect(file.messages[0]?.first).toBe(60)
+    expect(() => reader.read(view.subarray(0, -1))).toThrow()
+    expect(reader.read(view)).toBe(edited)
+    expect(playingMidi().read(view)).not.toBe(edited)
+    reader.clear()
+    expect(reader.read(view)).not.toBe(edited)
+    expect(reader.read(first)).toEqual(file)
+  })
+
   it('puts all tracks in one line, and at the same tick the earlier track first', () => {
     const file = readSmf(midiFile(480, 960,
       [said(0, 0xc0, 5), ...note(480, 480, 60)],

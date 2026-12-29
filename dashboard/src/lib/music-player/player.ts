@@ -6,7 +6,7 @@ import { backingParts, backingPath, checkBacking, recordingGain, type Backing } 
 import type { Progress, Where } from './core'
 import { OUTPUT_GAIN, PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
 import { checkedMastering, type Mastering } from './mastering'
-import { readSmf } from './smf'
+import { playingMidi } from './smf'
 import { instrumentsOf, NO_COUNT_IN, playbackTiming, songOf, type Instrument, type Pulse, type Song, type TempoMap, type Wish } from './song'
 
 export type { Pulse } from './song'
@@ -162,7 +162,8 @@ interface Start {
 export class MusicPlayer {
   private line: Promise<Line> | null = null
   /** Settles when no song is being made. */
-  private made: Promise<unknown> = Promise.resolve()
+  private made: Promise<void> = Promise.resolve()
+  private readonly midi = playingMidi()
   private songs = 0
   /** The song that was last told to begin. What is still said of an earlier one is old. */
   private begun = 0
@@ -267,6 +268,7 @@ export class MusicPlayer {
   stop(): void {
     this.songs += 1
     this.start = null
+    this.midi.clear()
     this.quiet()
     void this.line?.then(({ node }) => this.post(node, { kind: 'stop' }), () => undefined)
   }
@@ -310,10 +312,11 @@ export class MusicPlayer {
       this.line ??= this.open()
       // Songs are made one at a time, and of those that wait only the last.
       const making = this.made.then(() => (latest() ? make() : null))
-      this.made = making.catch(() => null)
+      // Queue the next maker behind completion, without retaining another file.
+      this.made = making.then(() => undefined, () => undefined)
       const [midi, line] = await Promise.all([making, this.line, woken])
       if (midi === null || !latest()) return
-      const smf = readSmf(midi)
+      const smf = this.midi.read(midi)
       const { map, speed } = playbackTiming(smf, context.sampleRate, wish)
       const countIn = wish.countIn && (this.start?.counts ?? this.counting)
       const parts = backingParts(smf, this.backing)
@@ -464,6 +467,10 @@ export class MusicPlayer {
 
   private finish(): void {
     if (this.visual?.silent) rest(this)
+    // Invalidate a change still making a replacement when the song ended.
+    // Its late answer must not refill the reader or fetch instruments.
+    this.songs += 1
+    this.midi.clear()
     this.quiet()
     this.listener.ended()
   }

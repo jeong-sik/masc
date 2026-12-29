@@ -793,9 +793,7 @@ let parse_utility idx entries =
    both. *)
 type cable_reader = Review_line of string | Judge_line of string
 
-let generation_key = "slack_mention_generation"
-
-let parse_cable ~stored idx entries =
+let parse_cable idx entries =
   let ctx = Printf.sprintf "[[cables]][%d]" idx in
   let rec walk cid from_s to_s wake_s when_s excl gate_s reader = function
     | [] -> (
@@ -983,25 +981,7 @@ let parse_cable ~stored idx entries =
               (Invalid_schema
                  (Printf.sprintf "%s: unknown key '%s'" ctx unknown)))
   in
-  let generation, entries =
-    if stored then List.partition (fun (key, _) -> String.equal key generation_key) entries
-    else [], entries
-  in
-  let open Result.Syntax in
-  let* cable = walk None None None None None None None None entries in
-  match generation with
-  | [] -> Ok cable
-  | [ _, value ] ->
-    let ctx = ctx ^ "." ^ generation_key in
-    let* value = expect_string ~ctx value in
-    (match cable.filter with
-     | Filter_slack_mentions { writers; allow } ->
-       let+ allow = map_schema_err ~ctx (Patchbay_slack_mentions.restore_generation allow value) in
-       { cable with filter = Filter_slack_mentions { writers; allow } }
-     | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
-     | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
-       Error (Invalid_schema (ctx ^ " requires a Slack mention list")))
-  | _ :: _ :: _ -> Error (Invalid_schema (ctx ^ ": duplicate " ^ generation_key))
+  walk None None None None None None None None entries
 
 let parse_walk idx entries =
   Result.map_error
@@ -1236,7 +1216,7 @@ let take_judges pairs =
 
 type sections = { has_rules : bool; has_judges : bool }
 
-let parse_document ~stored ~id content =
+let parse_submission ~id content =
   match validate_patch_id id with
   | Error msg -> Error (Invalid_schema msg)
   | Ok valid_id -> (
@@ -1345,7 +1325,7 @@ let parse_document ~stored ~id content =
                     else
                       Result.bind (expect_table_array ~ctx:"[[cables]]" value)
                         (fun tbls ->
-                          Result.bind (map_indexed_result (parse_cable ~stored) tbls)
+                          Result.bind (map_indexed_result parse_cable tbls)
                             (fun cs ->
                               walk header utilities walks (Some cs) bays rest))
                 | "bays" ->
@@ -1382,13 +1362,12 @@ let parse_document ~stored ~id content =
                (Printf.sprintf "TOML root must be a table, got %s"
                   (Otoml_strings.value_kind other))))
 
-let parse_submission ~id content = parse_document ~stored:false ~id content
 let parse_toml ~id content = Result.map fst (parse_submission ~id content)
 
 let render_string_array items =
   "[" ^ (items |> List.map Otoml_strings.quote |> String.concat ", ") ^ "]"
 
-let render_toml ~mention_generation (doc : patch_doc) =
+let to_toml_string (doc : patch_doc) =
   let buf = Buffer.create 512 in
   Buffer.add_string buf
     (Printf.sprintf
@@ -1472,9 +1451,6 @@ let render_toml ~mention_generation (doc : patch_doc) =
            (Otoml_strings.quote (Patchbay_first_class.wake_mode_to_string cable.wake))
            (Otoml_strings.quote (filter_to_string cable.filter))
            cable.exclude_actor);
-      Option.iter (fun generation ->
-          Printf.bprintf buf "%s = %s\n" generation_key (Otoml_strings.quote generation))
-        (mention_generation cable);
       let read_by key reader =
         Buffer.add_string buf
           (Printf.sprintf "%s = %s\n" key
@@ -1496,31 +1472,17 @@ let render_toml ~mention_generation (doc : patch_doc) =
     doc.cables;
   Buffer.contents buf
 
-let to_toml_string doc = render_toml ~mention_generation:(fun _ -> None) doc
-
 (* Save the grant identity with its cable in the same atomic replacement.
    The current document comes from the locked store. A draft, a copied
    patch or a recreated cable cannot choose the identity of an old grant. *)
 let stored_toml ~existing (doc : patch_doc) =
-  let prior (cable : Patchbay_signal.cable) =
-    let open Option.Syntax in
-    let* (before : patch_doc) = existing in
-    if before.enabled <> doc.enabled || before.authority <> doc.authority
-       || not (String.equal before.id doc.id) then None
-    else
-      let* previous = List.find_opt
-          (fun (old : Patchbay_signal.cable) ->
-            String.equal old.id cable.id && Patchbay_cable_changes.same_route old cable)
-          before.cables in
-      let* allow = Patchbay_signal.slack_mentions previous.filter in
-      Patchbay_slack_mentions.generation allow
+  let previous =
+    match existing with
+    | Some (before : patch_doc) when before.enabled = doc.enabled
+        && before.authority = doc.authority && String.equal before.id doc.id -> before.cables
+    | Some _ | None -> []
   in
-  let mention_generation (cable : Patchbay_signal.cable) =
-    Option.map (fun _ ->
-        match prior cable with Some id -> id | None -> Random_id.uuid_v7 ())
-      (Patchbay_signal.slack_mentions cable.filter)
-  in
-  render_toml ~mention_generation doc
+  Patchbay_slack_generations.encode ~previous ~cables:doc.cables (to_toml_string doc)
 
 type caller =
   | Operator of Owner.t
@@ -1585,11 +1547,15 @@ let unvouched_connector_path keeper_name =
     keeper_name
 
 let parse_stored ~id content =
-  Result.bind (parse_document ~stored:true ~id content) (fun ((doc : patch_doc), _) ->
-      match (doc.authority, connector_path_keepers doc) with
-      | Shared, keeper_name :: (_ : string list) ->
-          Error (Invalid_schema (unvouched_connector_path keeper_name))
-      | Shared, [] | (Operator_authority | Owned _), (_ : string list) -> Ok doc)
+  let open Result.Syntax in
+  let* doc = parse_toml ~id content in
+  match (doc.authority, connector_path_keepers doc) with
+  | Shared, keeper_name :: (_ : string list) ->
+      Error (Invalid_schema (unvouched_connector_path keeper_name))
+  | Shared, [] | (Operator_authority | Owned _), (_ : string list) ->
+      let+ cables = map_schema_err ~ctx:"stored patch"
+          (Patchbay_slack_generations.restore content doc.cables) in
+      { doc with cables }
 
 type auth_error =
   | Operator_authority_required of string

@@ -150,9 +150,11 @@ val refused_patch_may_have_judges : string -> bool
 val parse_stored : id:string -> string -> (patch_doc, parse_error) result
 (** {!parse_toml} for a patch file. A [Shared] patch that wires a connector path
     is [Invalid_schema]: it vouches for no Keeper, and no save writes one.
-    Stored Slack mention cables may carry a server-issued generation.
-    Drafts cannot supply it. A save keeps it only while the enabled state,
-    cable identity and route remain the same. *)
+    A versioned comment on the first line binds server-issued generations
+    to Slack mention cables. A reader without generation support sees the
+    same TOML and the same lists. Drafts cannot supply these identities.
+    A save keeps them only while the enabled state, cable identity and
+    route remain the same. *)
 
 val connector_path_keepers : patch_doc -> string list
 (** The Keepers whose connector jacks the patch wires, on or off, at either end of

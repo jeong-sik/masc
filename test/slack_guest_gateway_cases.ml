@@ -269,9 +269,28 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
   check (list string) "nobody is told" [] !(rig.ephemerals)
 ;;
 
-let mention_patch (rig : Rig.t) ~enabled ~selection =
+let mention_patch_id = "partner-requests"
+
+let save_mention_document (rig : Rig.t) toml =
   let config = Workspace.default_config rig.fixture.base_path in
   let owner = Patchbay_toml.Owner.of_string (Authz_types.User_id.to_string rig.fixture.admin_user_id) in
+  match Patchbay_patch_store.save ~config ~caller:(Patchbay_toml.Operator owner)
+          ~id:mention_patch_id ~replaces:Whatever_is_stored ~toml with
+  | Saved _ -> ()
+  | Save_validation_failure detail | Save_authority_denied detail | Save_jack_refused detail
+  | Save_already_exists detail | Save_revision_conflict detail -> fail detail
+  | Save_walk_law_failure _ -> fail "invalid guest path"
+  | Save_storage_failure _ -> fail "guest path could not be stored"
+;;
+
+let read_mention_document (rig : Rig.t) =
+  let base_path = rig.fixture.base_path in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:mention_patch_id in
+  In_channel.with_open_bin path In_channel.input_all
+;;
+
+let mention_patch rig ~enabled ~selection =
   let toml = Printf.sprintf {|[patch]
 name = "Partner requests"
 operator_authority = true
@@ -288,13 +307,41 @@ to = "keeper:luna.in.connector_reply"
 when = "writer:guest"
 review = ""
 |} enabled selection in
-  match Patchbay_patch_store.save ~config ~caller:(Patchbay_toml.Operator owner)
-          ~id:"partner-requests" ~replaces:Whatever_is_stored ~toml with
-  | Saved _ -> ()
-  | Save_validation_failure detail | Save_authority_denied detail | Save_jack_refused detail
-  | Save_already_exists detail | Save_revision_conflict detail -> fail detail
-  | Save_walk_law_failure _ -> fail "invalid guest path"
-  | Save_storage_failure _ -> fail "guest path could not be stored"
+  save_mention_document rig toml
+;;
+
+let older_reader_keeps_the_list_and_reply () =
+  Rig.with_rig @@ fun rig ->
+  let id = mention_patch_id in
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT";
+  let raw = read_mention_document rig in
+  (* The strict TOML reader from before generations sees the exact file
+     on disk. A draft also uses this reader, even if it copies the header. *)
+  let older = Result.get_ok (Patchbay_toml.parse_toml ~id raw) in
+  let stored = Result.get_ok (Patchbay_toml.parse_stored ~id raw) in
+  let open Patchbay_connector_path in
+  let carried = function
+    | Carried { cable; _ } -> cable
+    | Turned_off _ | Filtered _ | Not_wired -> fail "expected an open guest path"
+  in
+  let request patch =
+    let cable = carried (message_path ~keeper_name:Rig.keeper ~writer:Guest [patch]) in
+    Option.get (Patchbay_signal.slack_mentions cable.filter)
+  in
+  check bool "same member is allowed on the older server" true
+    (Patchbay_slack_mentions.allows (request older) ~channel_id:"C123" ~user_id:Rig.robot);
+  check bool "other members are still excluded" false
+    (Patchbay_slack_mentions.allows (request older) ~channel_id:"C123" ~user_id:"UOTHER");
+  let answer = carried (answer_path ~keeper_name:Rig.keeper ~writer:Guest [older]) in
+  check string "the reply cable is still connected" "reply" answer.id;
+  let generation patch = Patchbay_slack_mentions.generation (request patch) in
+  check bool "only the stored reader restores the identity" true (Option.is_some (generation stored));
+  check (option string) "drafts never choose the identity" None (generation older);
+  let editable = Patchbay_toml.to_toml_string stored in
+  let legacy = Result.get_ok (Patchbay_toml.parse_stored ~id editable) in
+  check (option string) "an unversioned list remains readable" None (generation legacy);
+  check bool "damaged metadata cannot turn into an unversioned grant" true
+    (Result.is_error (Patchbay_toml.parse_stored ~id ("# masc.slack-mentions {}\n" ^ editable)))
 ;;
 
 let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.team)
@@ -374,6 +421,7 @@ let a_mention_grant_has_one_lifetime () =
       ~keeper:Rig.keeper ~app_workspace:(Some Rig.team) asked.delivery.continuation_channel
   in
   save first;
+  let original_document = read_mention_document rig in
   check string "admitted" "durable" (send "1710000000.000820");
   rig.drain ();
   let original = List.hd !(rig.asked) in
@@ -381,7 +429,7 @@ let a_mention_grant_has_one_lifetime () =
   check bool "order does not revoke an answer" true (may_answer original);
   check (list string) "order does not revoke a queued turn" ["guest"] (judged_at_turn_start rig);
   save "writer:guest,linked_person;slack_mention:C123,G456:U0NEW";
-  save first;
+  save_mention_document rig original_document;
   check (list string) "restore before the next read cannot revive the turn"
     ["refused"] (judged_at_turn_start rig);
   check bool "restoring cannot revive an answer" false (may_answer original);
@@ -561,6 +609,7 @@ let cases =
   ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
   ; test_case "one listed bot handoff in a Slack thread" `Quick bot_handoff
   ; test_case "ACK follows patch read and recovery" `Quick mention_receipts_follow_patch_reads
+  ; test_case "older TOML reader keeps the list and reply" `Quick older_reader_keeps_the_list_and_reply
   ; test_case "one lifetime per effective mention selection" `Quick a_mention_grant_has_one_lifetime
   ; test_case "a G id needs Slack channel facts" `Quick channels_are_not_group_messages
   ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations

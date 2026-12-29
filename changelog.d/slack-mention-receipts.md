@@ -13,5 +13,6 @@
 
 - Patchbay stores a generation with each Slack mention list. The first save
   of an unversioned list starts a new grant. Finish pending replies before
-  that save. Remove the list in Patchbay before reverting to a release that
-  cannot read this field.
+  that save. Older releases with Slack mention support ignore the metadata
+  comment and retain the list and other cables. They do not check generations
+  and drop the comment on save. Finish pending replies before downgrading.

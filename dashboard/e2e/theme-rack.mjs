@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
-import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
+import { createEmptyPatch, parseOutJack, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { contrastOn } from './theme-legibility.mjs'
@@ -38,9 +38,10 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
     cables: [
       wire('submit', outJack('domain:tasks', 'task_submitted'), longName),
-      wire('handoff', outJack(keeper(longName), 'task_done'), 'dawn'),
+      wire('handoff', outJack(keeper(longName), 'verdict_approved'), 'dawn'),
     ],
   }
+  for (const cable of patch.cables) assert.ok(parseOutJack(cable.fromJack), 'Unknown output ' + cable.fromJack)
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     if (parseGraphqlRequest(req.url(), { body: req.postData() })?.op !== 'PatchbayRelayQuery') return route.fallback()
@@ -54,6 +55,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   const route = index => page.getByTestId('pb-flow-chip-' + index).filter({ hasText: longName })
   await route(2).waitFor()
   await choose('ink')
+  await page.mouse.move(0, 0)
   await page.evaluate(() => document.fonts.ready)
   await checkRouteText(route(1), 'long receiver')
   await checkRouteText(route(2), 'long sender')

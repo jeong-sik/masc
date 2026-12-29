@@ -41,9 +41,18 @@ export async function withFlowReadings(page, origin) {
 async function measurePicker(page, picker) {
   await picker.waitFor()
   await page.evaluate(() => document.fonts.ready)
+  // Reopening at a new width creates fresh lazy images. Let layout start
+  // every request before decode(), even when the file is already cached.
+  await page.waitForFunction(count => {
+    const images = [...document.querySelectorAll('.lk-looks img')]
+    return images.length === count && images.every(image => image.complete)
+  }, FLOW_VIEW_IDS.length)
   await picker.evaluate(async root => {
-    await Promise.all([...root.querySelectorAll('img')].map(img => img.decode()))
     await Promise.all(root.getAnimations().map(animation => animation.finished))
+    await Promise.all([...root.querySelectorAll('img')].map(async image => {
+      if (!image.naturalWidth || !image.naturalHeight) throw new Error('Missing flow thumbnail ' + image.src)
+      await image.decode()
+    }))
   })
   const captions = await picker.evaluate(root => {
     const tiles = [...root.querySelectorAll('button')]

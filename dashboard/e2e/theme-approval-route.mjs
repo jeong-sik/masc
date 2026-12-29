@@ -273,6 +273,19 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     assert.equal(readable, patch.cables.length * 2, 'A crossing wire covered a wrapped jack name')
   }
   await capture(page, size + '-rack-jacks')
+  if (phone) {
+    const deepWire = page.getByTestId('patchbay-cable-check-post').getByRole('button')
+    await deepWire.press('Enter')
+    const label = page.locator('[data-caption-for="check-post"]')
+    const visible = await label.evaluate(tag => {
+      const frame = tag.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
+      const box = tag.getBoundingClientRect()
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      return box.top >= frame.top && box.bottom <= frame.bottom && hit?.dataset.pbWire === 'check-post'
+    })
+    assert(visible, 'The last jack row hid the cable name or moved it off the wire')
+    await deepWire.press('Enter')
+  }
   await page.getByTestId('pb-view-stage').click()
   const stageWire = page.getByTestId('pb-stage-wire-called')
   await stageWire.press('Enter')
@@ -379,9 +392,10 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await stopLabel.waitFor()
   await reveal(rack)
   assert.ok(await stopLabel.evaluate(element => {
-    const box = element.getBoundingClientRect()
-    return box.left >= 0 && box.right <= innerWidth
-  }), 'The stopped wire label must fit the viewport')
+    const frame = element.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
+    const box = element.querySelector('.pb-cable-label').getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth && box.top >= frame.top && box.bottom <= frame.bottom
+  }), 'The stopped wire label must fit between the shelves and inside the viewport')
   await capture(page, size + '-rack-preview-stop')
   await page.getByRole('button', { name: '미리보기 표시 지우기' }).press('Enter')
   await stopped.waitFor({ state: 'detached' })

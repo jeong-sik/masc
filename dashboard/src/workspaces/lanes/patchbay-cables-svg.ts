@@ -3,10 +3,8 @@
  * inside the Central Open Patch Corridor between Row 1 (top shelf) and
  * Row 2 (bottom shelf).
  *
- * Because every cubic Bezier lies inside the convex hull of its four control
- * points and every control point `y` is clamped within `[from.y / to.y]` and
- * the open corridor bounds, cords can never intersect Row 1 upper control
- * zones, Row 2 lower voice zones, or port text labels.
+ * Jacks can wrap onto several rows. Wires pass behind their labels and
+ * meet in the open corridor where captions and stop marks can be read.
  */
 
 import { html } from '../../lib/html'
@@ -79,6 +77,10 @@ function fmt(n: number): string {
   return (Math.round(n * 10) / 10).toString()
 }
 
+function xy(point: Point2D): string {
+  return `${fmt(point.x)} ${fmt(point.y)}`
+}
+
 function cubicPointAndAngle(
   p0: Point2D,
   p1: Point2D,
@@ -124,8 +126,28 @@ export function computeCableGeometry(
 
   const pack = (c1: Point2D, c2: Point2D, isFeedback: boolean) => {
     const midPt = cubicPointAndAngle(from, c1, c2, to, 0.5)
+    // On deep jack banks even the midpoint of a loop can land behind a
+    // port name. Join two smooth cubics in the open space instead. Keep
+    // enough room for the 20px label, its border and staggered neighbours.
+    const inset = Math.min(12 + (laneIndex % 5) * 3, (corridor.bottom - corridor.top) / 2)
+    const y = clamp(midPt.y, corridor.top + inset, corridor.bottom - inset)
+    if (y !== midPt.y) {
+      const mid = { x: midPt.x, y }
+      const before = { x: mid.x - dx / 4, y }
+      const after = { x: mid.x + dx / 4, y }
+      const exit = { x: from.x, y }
+      const entry = { x: to.x, y }
+      // SVG's S mirrors the handle before the join. At t = 0.68 the
+      // arrow is 36% of the way through the second cubic.
+      return {
+        pathD: `M ${xy(from)} C ${xy(exit)}, ${xy(before)}, ${xy(mid)} S ${xy(entry)}, ${xy(to)}`,
+        mid,
+        arrow: cubicPointAndAngle(mid, after, entry, to, 0.36),
+        isFeedback,
+      }
+    }
     return {
-      pathD: `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(to.x)} ${fmt(to.y)}`,
+      pathD: `M ${xy(from)} C ${xy(c1)}, ${xy(c2)}, ${xy(to)}`,
       mid: { x: midPt.x, y: midPt.y },
       arrow: cubicPointAndAngle(from, c1, c2, to, 0.68),
       isFeedback,

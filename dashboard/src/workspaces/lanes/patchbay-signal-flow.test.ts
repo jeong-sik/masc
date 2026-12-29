@@ -68,7 +68,27 @@ describe('patchbay-signal-flow & catenary geometry', () => {
     ])
   })
 
-  it('routes every corridor cable strictly inside the open central corridor without intersecting card bodies', () => {
+  it('keeps captions and stop marks clear of wrapped ports on either shelf', () => {
+    const corridor = { top: 400, bottom: 482 }
+    for (const [fromShelf, fromY, toShelf, toY] of [
+      ['top', 50, 'top', 180],
+      ['bot', 700, 'bot', 790],
+      ['top', 50, 'bot', 510],
+      ['bot', 820, 'top', 380],
+    ] as const) {
+      for (const selected of [false, true]) {
+        const { mid, arrow } = computeCableGeometry(
+          { x: 245, y: fromY }, { x: 35, y: toY }, fromShelf, toShelf, 2, corridor, selected,
+        )
+        expect(mid.y - 11).toBeGreaterThan(corridor.top)
+        expect(mid.y + 11).toBeLessThan(corridor.bottom)
+        expect(arrow.x).toBeLessThan(mid.x)
+        expect(arrow.x).toBeGreaterThan(35)
+      }
+    }
+  })
+
+  it('routes the usual loops and handoffs with their direction and tension', () => {
     const corridor = { top: 240, bottom: 360 }
 
     const topRelaxed = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', 0, corridor, false)

@@ -2055,6 +2055,37 @@ let test_world_fact_reply_evidence () =
   store 11 calls (make_result ~result_id:"another-tool-call" ~json:payload execution.raw_output);
   store 12 ~wire:{wire with message_rows = Some
       {input_message_count = 2; source_indices_by_wire_row = [[0]]}} calls result;
+  (* A real mixed page, including a resource and a fact. The revision
+     changes after this request. Its historical evidence must stay put. *)
+  let entry : World_memory_index.input =
+    {entry_id = "wiki:service"; kind = Wiki_page; title = "service guide"
+    ; uri = "masc://wiki/service"; summary = "manual"; facets = []; sha256 = None} in
+  ignore (require_ok World_memory_db.error_to_string
+    (World_memory_index.put ~base_path ~now:100.5 ~actor:keeper_name entry));
+  let search = `Assoc ["query", `String "service"] in
+  let answer = Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:search in
+  let page = Yojson.Safe.from_string answer.raw_output in
+  let page_result = make_result ~json:page answer.raw_output in
+  let search_calls = [tool_call search] in
+  store 13 search_calls page_result;
+  store 14 [tool_call (`Assoc ["query", `String "other"])] page_result;
+  store 15 [tool_call ~name:"keeper_memory_search" search] page_result;
+  store 16 ~bound:false search_calls page_result;
+  let memory = Yojson.Safe.Util.member "workspace_memory" page in
+  let rows = Yojson.Safe.Util.(memory |> member "matches" |> to_list) in
+  let is_fact row = Yojson.Safe.Util.member "entry_type" row = `String "world_fact" in
+  let hit = List.find is_fact rows in
+  check int "one resource and one visible fact" 2 (List.length rows);
+  let modify key value obj =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc obj)) in
+  let page_with rows =
+    let edited = modify "workspace_memory" (modify "matches" (`List rows) memory) page in
+    make_result (Yojson.Safe.to_string edited) in
+  let change_fact next = page_with (List.map (fun row -> if is_fact row then next else row) rows) in
+  store 17 search_calls (page_with [hit; hit]);
+  store 18 search_calls (change_fact (`Assoc (List.remove_assoc "updated_seq" (Yojson.Safe.Util.to_assoc hit))));
+  store 19 search_calls (change_fact (modify "target_id" (`String "wf-malformed") hit));
+  store 20 search_calls (change_fact (modify "lifecycle" (`String "molted") hit));
   let corrected = "publish the new service at six" in
   let next =
     require_ok World_memory_db.error_to_string
@@ -2071,10 +2102,10 @@ let test_world_fact_reply_evidence () =
   check bool "the world fact advanced since the capture" true
     (latest.revision > fact.revision && latest.updated_seq > fact.updated_seq);
   let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
-  let path ?(index = "2") turn =
+  let path ?(index = "2") ?(origin = "world_fact") turn =
     Uri.with_query'
       (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/provider-input/memory-formation"))
-      [ "origin", "world_fact"; "turn_ref", Ids.Turn_ref.to_string (turn_ref turn); "index", index ]
+      [ "origin", origin; "turn_ref", Ids.Turn_ref.to_string (turn_ref turn); "index", index ]
     |> Uri.to_string
   in
   let expect label headers path expected =
@@ -2107,6 +2138,29 @@ let test_world_fact_reply_evidence () =
     let raw = expect "exact captured world fact" admin (path turn) 200 in
     check bool "the historical world revision alone is returned" true
       (Yojson.Safe.equal (exact turn) (json_body raw))) [ 1; 8 ];
+  let searched turn = path ~origin:"world_search" turn in
+  ignore (expect "worker cannot open another Keeper's result page" worker (searched 13) 403 : string);
+  ignore (expect "an explicit page is not a by-ID read" admin (path 13) 404 : string);
+  List.iter (fun (turn, label) -> ignore (expect label admin (searched turn) 404 : string))
+    [ 1, "a by-ID lookup cannot stand in for a page"; 14, "a different search"
+    ; 15, "another tool"; 16, "unbound result"; 17, "duplicate fact"; 18, "no recorded sequence"
+    ; 19, "malformed identity"; 20, "inactive record" ];
+  let captured = expect "a verified mixed page" admin (searched 13) 200 |> json_body in
+  let open Yojson.Safe.Util in
+  check bool "only the returned World fact and its original version are available" true
+    (Yojson.Safe.equal captured
+       (`Assoc [ "schema", `String "masc.reply-world-search.v1"
+               ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 13)
+               ; "index", `Int 2; "query", `String "service"; "all_terms_count", `Int 2
+               ; "facts", `List [modify "position" (`Int (Option.get (List.find_index is_fact rows)))
+                                   (member "fact" (exact 13))] ]));
+  let page_history id = searched 13 ^ "&view=history&fact_id=" ^ id in
+  ignore (expect "an unrelated ID cannot open history" admin (page_history mismatched_id) 404 : string);
+  let sequence = expect "search proves its exact history after retirement" admin
+      (page_history fact_id) 200 |> json_body in
+  check int "the historical search retained its sequence" fact.updated_seq
+    (member "updated_seq" sequence |> to_int);
+  check string "the ledger verifies that captured version" "complete" (member "status" sequence |> to_string);
   let history turn id = path turn ^ "&view=history&fact_id=" ^ id in
   ignore (expect "history requires a captured fact ID" admin (path 1 ^ "&view=history") 400 : string);
   ignore (expect "history cannot override the captured revision" admin

@@ -24,9 +24,10 @@ val handle_get :
     bound carrier and resolves its emitted facts together. An
     [origin=world_fact] lookup verifies a captured World Memory by-ID exchange
     and returns the observed fact version from the captured result.
-    [origin=world_recall] reads the fresh bound System-context carrier and
-    returns its selected World fact versions with their captured text. Either
-    World origin accepts [view=history&fact_id=...] to read the dated ledger
+    [origin=world_search] verifies the query and returns just the World facts
+    on the captured page, in result order. [origin=world_recall] reads the
+    bound System-context carrier and its recorded versions. Every World
+    origin accepts [view=history&fact_id=...] to read the dated ledger
     for one verified captured version and
     [view=source&fact_id=...&event_seq=...] to resolve the event's retained
     promotion sources. Current and event-time visibility apply to ledger

@@ -140,8 +140,8 @@ val is_private_scope : scope -> bool
 val is_indexable_fact : world_fact -> bool
 (** Active and shared. A reader still needs permission from all proponents. *)
 
-(** True when [id] is a World Memory fact identifier ([wf-...]), as opposed to
-    a Keeper-local Memory OS fact ID. *)
+(** The exact public form of a World fact ID, [wf-] followed by the
+    24 lowercase hex digits emitted by the fact ID constructors. *)
 val is_world_fact_id : string -> bool
 
 (** Whether a reader gets the fact. Its text is what every proposing Keeper

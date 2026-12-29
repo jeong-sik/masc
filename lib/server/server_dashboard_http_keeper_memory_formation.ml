@@ -6,6 +6,7 @@ module Event = Keeper_memory_os_events
 module Search = Keeper_memory_search_request
 module Message = Agent_core.Types
 module World_history = World_memory_fact_history
+module World_reader = Keeper_workspace_memory_read
 
 open Result.Syntax
 
@@ -17,7 +18,8 @@ type lookup =
   ; fact_version : string
   }
 
-type world_origin = World_fact | World_recall
+type world_tool = World_fact | World_search
+type world_origin = World_tool of world_tool | World_recall
 type world_evidence = History | Source of { event_seq : int }
 type world_view = Capture | Evidence of { fact_id : string; evidence : world_evidence }
 
@@ -100,7 +102,8 @@ let parse_lookup req =
       if List.exists (fun name -> List.mem_assoc name parameters) supplied_coordinates
       then Error "automatic digest accepts only captured turn and part coordinates"
       else Ok (Automatic_digest { turn_ref; index })
-    | [ [ "world_fact" ] ] -> captured_world World_fact
+    | [ [ "world_fact" ] ] -> captured_world (World_tool World_fact)
+    | [ [ "world_search" ] ] -> captured_world (World_tool World_search)
     | [ [ "world_recall" ] ] -> captured_world World_recall
     | [ [ _ ] ] -> Error "invalid origin"
     | _ -> Error "origin must occur exactly once with one value"
@@ -142,13 +145,6 @@ let assistant_index_for_result index (manifest : Snapshot.manifest) =
         | Some (Message.System | Message.User) | None -> walk None rest
   in
   walk None manifest.mf_parts
-;;
-
-let single_field name fields =
-  match List.filter_map (fun (key, value) -> if String.equal name key then Some value else None)
-          fields with
-  | [ value ] -> Some value
-  | [] | _ :: _ -> None
 ;;
 
 let rec unique_json_fields (json : Yojson.Safe.t) =
@@ -256,43 +252,11 @@ let verify_capture ~config ~keeper ~manifest lookup =
     ~memory_id:lookup.memory_id ~fact_version:lookup.fact_version)
 ;;
 
-let world_fact_of_payload (json : Yojson.Safe.t) : World_history.captured option =
-  let open Option.Syntax in
-  let fields = function
-    | `Assoc fields -> Some fields
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-  in
-  let* payload = fields json in
-  let* memory = Option.bind (single_field "workspace_memory" payload) fields in
-  if single_field "ok" payload <> Some (`Bool true)
-     || single_field "backend" payload <> Some (`String "sqlite_wal_mvcc")
-     || single_field "found" memory <> Some (`Bool true)
-  then None
-  else
-    let* fact = Option.bind (single_field "fact" memory) fields in
-    match single_field "fact_id" fact, single_field "claim" fact,
-          single_field "revision" fact, single_field "updated_seq" fact,
-          single_field "scope" fact, single_field "lifecycle" fact,
-          single_field "edges" memory with
-    | Some (`String fact_id), Some (`String claim), Some (`Int revision),
-      Some (`Int updated_seq), Some (`String scope), Some (`String lifecycle), Some (`List _)
-      when World_memory_types.is_world_fact_id fact_id
-           && (match World_memory_types.scope_of_string scope with
-               | Ok (World_memory_types.Shared _) -> true
-               | Ok (World_memory_types.Private _) | Error _ -> false)
-           && Option.exists World_memory_types.is_active_lifecycle
-                (World_memory_types.lifecycle_of_string lifecycle)
-           && revision > 0 && updated_seq > 0 ->
-      Some { World_history.fact_id; claim; revision; updated_seq }
-    | _, _, _, _, _, _, _ -> None
-;;
-
-let read_world_fact ~config ~keeper ~turn_ref ~index ~manifest =
+let read_world_tool ~config ~keeper ~turn_ref ~index ~manifest =
   let read_result () = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
   let* _, input, payload =
     captured_exchange ~config ~descriptor_id:"keeper.workspace.memory.read" manifest ~index ~read_result in
-  let* fact = require_evidence (world_fact_of_payload payload) in
-  if input <> `Assoc [ "id", `String fact.fact_id ] then Error Not_found else Ok fact
+  require_evidence (World_reader.captured ~input ~payload)
 ;;
 
 module Proof = Keeper_memory_formation_proof
@@ -542,32 +506,41 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
     | Source { event_seq } ->
       read_world_source ~config ~turn_ref ~index ~can_read_source fact ~event_seq
   in
-  match origin, view with
-  | World_fact, Capture ->
-    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index ~manifest in
-    Ok (world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
-      [ "fact", `Assoc
-          [ "fact_id", `String fact.fact_id
-          ; "claim", `String fact.claim
-          ; "revision", `Int fact.revision
-          ; "updated_seq", `Int fact.updated_seq
-          ]
-      ])
-  | World_recall, Capture ->
+  let captured_fields (fact : World_history.captured) =
+    [ "fact_id", `String fact.fact_id; "claim", `String fact.claim
+    ; "revision", `Int fact.revision; "updated_seq", `Int fact.updated_seq ]
+  in
+  let respond facts capture = match view with
+    | Capture -> Ok (capture ())
+    | Evidence { fact_id; evidence } ->
+      let* fact = require_evidence (List.find_opt (fun (fact : World_history.captured) ->
+          String.equal fact_id fact.fact_id) facts) in
+      read_evidence fact evidence
+  in
+  match origin with
+  | World_tool origin ->
+    let* returned = read_world_tool ~config ~keeper ~turn_ref ~index ~manifest in
+    (match origin, returned with
+     | World_fact, World_reader.By_id fact ->
+       respond [fact] (fun () ->
+         world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
+           [ "fact", `Assoc (captured_fields fact) ])
+     | World_search, Search_page {query; all_terms_count; facts} ->
+       respond (List.map snd facts) (fun () ->
+         let hit (position, fact) =
+           `Assoc (("position", `Int position) :: captured_fields fact) in
+         world_capture_json ~schema:"masc.reply-world-search.v1" ~turn_ref ~index
+           [ "query", `String query
+           ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
+           ; "facts", `List (List.map hit facts) ])
+     | World_fact, Search_page _ | World_search, By_id _ -> Error Not_found)
+  | World_recall ->
     let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
-    Ok (world_capture_json ~schema:"masc.reply-automatic-world-recall.v1" ~turn_ref ~index
-      [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_details:true) facts) ])
-  | World_fact, Evidence { fact_id; evidence } ->
-    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index ~manifest in
-    if not (String.equal fact_id fact.fact_id) then Error Not_found
-    else read_evidence fact evidence
-  | World_recall, Evidence { fact_id; evidence } ->
-    let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
-    match List.find_opt (fun (fact : Snapshot.captured_world_fact) ->
-      String.equal fact_id fact.fact_id) facts with
-    | None -> Error Not_found
-    | Some { fact_id; claim; revision; updated_seq; selection_use = _ } ->
-      read_evidence { fact_id; claim; revision; updated_seq } evidence
+    let historical ({fact_id; claim; revision; updated_seq; selection_use = _} : Snapshot.captured_world_fact) =
+      {World_history.fact_id; claim; revision; updated_seq} in
+    respond (List.map historical facts) (fun () ->
+      world_capture_json ~schema:"masc.reply-automatic-world-recall.v1" ~turn_ref ~index
+        [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_details:true) facts) ])
 ;;
 
 let read_manifest ~config ~keeper ~turn_ref = function

@@ -56,6 +56,23 @@ function capturedWorld(blocks = [worldToolBlock()], role = 'tool', call = 'actua
   return { part, text }
 }
 
+const worldSearchLabel = '공유 기억 검색 결과 대조'
+
+function worldPage(override: Record<string, unknown> = {}) {
+  const hit = (fact: typeof worldFact) => ({
+    entry_type: 'world_fact', target_id: fact.fact_id, body: fact.claim,
+    revision: fact.revision, updated_seq: fact.updated_seq, lifecycle: 'working',
+  })
+  return {
+    ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
+      status: 'available', query: '공유 공차', total_matches: 3, truncated: false,
+      all_terms_count: 2, query_truncated: false,
+      matches: [hit(worldFact), { entry_type: 'wiki_page', body: '공차 표' }, hit(secondWorldFact)],
+      ...override,
+    },
+  }
+}
+
 function worldProof(overrides: Record<string, unknown> = {}) {
   return Response.json({ schema: 'masc.reply-world-fact.v1', turn_ref: capturedReply.turnRef, index: 8, fact: worldFact, ...overrides })
 }
@@ -208,6 +225,64 @@ describe('captured World Memory input evidence', () => {
     expect(view.getByRole('button', { name: worldLabel }).getAttribute('aria-expanded')).toBe('false')
     expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('checks a mixed World page only when opened and follows the selected fact at the original reply', async () => {
+    const reply = { ...capturedReply, replyId: 'answer-7' }
+    const request = vi.fn(async (input: string) => input.includes('view=history')
+      ? worldHistoryProof({ reply_id: reply.replyId })
+      : Response.json({
+          schema: 'masc.reply-world-search.v1', turn_ref: reply.turnRef, reply_id: reply.replyId, index: 8,
+          query: '공유 공차', all_terms_count: 2,
+          facts: [{ ...worldFact, position: 0 }, { ...secondWorldFact, position: 2 }],
+        }))
+    vi.stubGlobal('fetch', request)
+    const result = worldPage()
+    const capture = capturedWorld([worldToolBlock({ content: JSON.stringify(result), tool_result_json: result })])
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${reply} />`)
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: worldSearchLabel }))
+    const facts = await view.findByRole('list', { name: '검색으로 받은 공유 기억' })
+    const entries = within(facts).getAllByRole('listitem')
+    expect(entries).toHaveLength(2)
+    expect(entries[0]!.textContent).toContain(worldFact.claim)
+    expect(entries[1]!.textContent).toContain(secondWorldFact.claim)
+    expect(entries[1]!.textContent).toContain('검색어 일부 일치')
+    expect(request).toHaveBeenCalledTimes(1)
+    const url = new URL(request.mock.calls[0]![0], 'http://localhost')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      origin: 'world_search', turn_ref: reply.turnRef, reply_id: reply.replyId, index: '8',
+    })
+    fireEvent.click(within(entries[0]!).getByRole('button', { name: '형성 기록' }))
+    await view.findByRole('list', { name: '공유 기억 형성 연대기' })
+    const history = new URL(request.mock.calls[1]![0], 'http://localhost')
+    expect(Object.fromEntries(history.searchParams)).toEqual({
+      origin: 'world_search', turn_ref: reply.turnRef, reply_id: reply.replyId, index: '8',
+      view: 'history', fact_id: worldFact.fact_id,
+    })
+  })
+
+  it('withholds World links for absent sequences, mismatched mirrors and a different returned page', async () => {
+    const request = vi.fn(async () => Response.json({
+      schema: 'masc.reply-world-search.v1', turn_ref: capturedReply.turnRef, index: 8,
+      query: '공유 공차', all_terms_count: 2,
+      facts: [{ ...worldFact, position: 0 }, { ...secondWorldFact, position: 1 }],
+    }))
+    vi.stubGlobal('fetch', request)
+    const page = worldPage()
+    const missing = worldPage({ matches: page.workspace_memory.matches.map(hit => ({ ...hit, updated_seq: undefined })) })
+    const capture = (result: unknown, json?: unknown) =>
+      capturedWorld([worldToolBlock({ content: JSON.stringify(result), tool_result_json: json })])
+    const view = render(html`<${KeeperInputPartContent} ...${capture(missing)} capturedReply=${capturedReply} />`)
+    expect(view.queryByRole('button', { name: worldSearchLabel })).toBeNull()
+    view.rerender(html`<${KeeperInputPartContent} ...${capture(page, missing)} capturedReply=${capturedReply} />`)
+    expect(view.queryByRole('button', { name: worldSearchLabel })).toBeNull()
+    expect(request).not.toHaveBeenCalled()
+    view.rerender(html`<${KeeperInputPartContent} ...${capture(page)} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldSearchLabel }))
+    await view.findByText('답변 당시 기록을 확인할 수 없습니다.')
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
   })
 
   it('reads the exact captured claim on demand and links its coordinates to World Memory', async () => {

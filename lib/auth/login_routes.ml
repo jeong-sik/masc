@@ -245,7 +245,7 @@ let json ?(cookies = []) status fields =
 
 let unsigned text = { (json Unauthorized_401 [ "error", `String text ]) with refusal = None }
 
-let json_refused ?cookies failure text = json ?cookies (failure_status failure) [ "error", `String text ]
+let json_refused failure text = json (failure_status failure) [ "error", `String text ]
 
 let no_content = { status = No_content_204; headers = [ no_store ]; body = ""; refusal = None }
 
@@ -577,7 +577,22 @@ let callback t provider ~transaction_cookie ~query =
 
 (* ---- sign-out and session ---- *)
 
-let request_failure refusal = if Q.is_unauthenticated refusal then Unauthorized else Forbidden
+let session_refused refusal =
+  let status = if Q.is_unauthenticated refusal then Unauthorized_401 else Forbidden_403 in
+  let code =
+    match refusal with
+    | Q.Csrf_missing -> [ "code", `String "csrf_missing" ]
+    | Q.Csrf_differs -> [ "code", `String "csrf_invalid" ]
+    | Q.Not_a_session_cookie
+    | Q.Session_refused _
+    | Q.Query_credential
+    | Q.Session_and_bearer
+    | Q.Several_session_cookies
+    | Q.Cross_origin
+    | Q.Origin_missing -> []
+  in
+  json status (("error", `String (Q.refusal_to_string refusal)) :: code)
+;;
 
 (* A cookie that does not act is of no use to the browser. A refusal for the
    origin or the token keeps the cookie: a request that another page made
@@ -604,8 +619,8 @@ let logout t request =
   | Ok trusted ->
     (match Q.check trusted ~now_ms:(ms_of (t.now ())) request with
      | Error refusal ->
-       let cookies = if clears_the_cookie refusal then [ Q.clear_session_cookie ] else [] in
-       json_refused ~cookies (request_failure refusal) (Q.refusal_to_string refusal)
+       let response = session_refused refusal in
+       if clears_the_cookie refusal then clearing_the_session response else response
      | Ok Q.No_session -> unsigned no_session
      | Ok (Q.Session { cookie = _; signed_in = { Bs.user_id; session_id; expires_at_ms = _ } }) ->
        (match Bs.sign_out t.zone ~user_id session_id with
@@ -618,7 +633,7 @@ let acting_in t request =
   | Error uncertain -> Error (zone_uncertain uncertain)
   | Ok trusted ->
     (match Q.check trusted ~now_ms:(ms_of (t.now ())) request with
-     | Error refusal -> Error (json_refused (request_failure refusal) (Q.refusal_to_string refusal))
+     | Error refusal -> Error (session_refused refusal)
      | Ok Q.No_session -> Error (unsigned no_session)
      | Ok (Q.Session { cookie; signed_in }) -> Ok (trusted, cookie, signed_in))
 ;;

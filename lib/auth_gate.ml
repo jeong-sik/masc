@@ -124,12 +124,12 @@ let answer reason =
   let text = reason_to_string reason in
   match reason with
   | Credential_required -> Login_routes.unsigned text
+  | Session_refused refusal -> Login_routes.session_refused refusal
   | Several_credentials
   | Query_credential
   | Unreadable _
   | Legacy_credential_forbidden
   | Mcp_oauth_token_not_bound
-  | Session_refused _
   | Pat_refused _
   | Service_credential_refused _
   | Player_credential_refused _

@@ -764,11 +764,17 @@ let a_request_that_is_refused () =
     List.iter
       (fun (label, route) ->
         let admin = Some t.admin_session in
-        check (label ^ " with no CSRF token") 403 (route (request ~csrf:false admin));
-        check
-          (label ^ " from another origin")
-          403
-          (route (request ~origin:Q.Other_origin admin)))
+        let denied label req expected =
+          let answer = route req in
+          check label 403 answer;
+          Alcotest.(check (option string)) label expected
+            Yojson.Safe.Util.(body answer |> member "code" |> to_string_option);
+          Alcotest.(check (list string)) "session is kept" [] (cookies answer)
+        in
+        denied (label ^ " with no CSRF token") (request ~csrf:false admin) (Some "csrf_missing");
+        denied (label ^ " with a different token")
+          { (request admin) with csrf = Some "other" } (Some "csrf_invalid");
+        denied (label ^ " from another origin") (request ~origin:Q.Other_origin admin) None)
       [ "an end", ends_one; "an end of the others", S.end_others r; "an end of all", ends_all ];
     List.iter
       (fun (label, cookie) ->

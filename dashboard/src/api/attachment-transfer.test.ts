@@ -211,6 +211,34 @@ describe('Attachment session ownership', () => {
     })
   })
 
+  it.each([
+    { label: 'plain text', body: { error: 'CSRF settings are unavailable' }, retry: false },
+    { label: 'permission', body: { error: { code: 'forbidden', message: 'CSRF settings require an admin' } }, retry: false },
+    { label: 'conflict', body: { code: 'forbidden', error: { code: 'csrf_missing' } }, retry: false },
+    { label: 'flat code', body: { error: '값을 확인하세요.', code: 'csrf_missing' }, retry: true },
+    { label: 'nested code', body: { error: { code: 'csrf_invalid', message: 'stale token' } }, retry: true },
+  ])('retries uploads only after a token refusal with a fresh token ($label)', async ({ body, retry }) => {
+    authSession.value = makeSignedInSession({ accountId: 'acct-1', csrfToken: 'old' })
+    const writes: Array<string | null> = []
+    let refreshes = 0
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith('/auth/session')) {
+        refreshes++
+        return Response.json({ user_id: 'acct-1', expires_at_ms: 1_800_000_000_000, csrf_token: 'fresh' })
+      }
+      if (String(input).endsWith('/api/v1/auth/whoami')) {
+        return Response.json({ principal: { kind: 'human', id: 'acct-1' }, role: 'admin' })
+      }
+      if (init?.method !== 'POST') return Response.json({ data: { max_bytes: 8, max_video_bytes: 8 } })
+      writes.push(new Headers(init.headers).get('x-masc-csrf-token'))
+      return Response.json(body, { status: 403 })
+    })
+    const result = await uploadAttachment(new File([bytes], file.filename, { type: file.mime_type }), { fetchImpl })
+    expect(result).toMatchObject({ ok: false, error: { kind: retry ? 'csrf_rejected' : 'forbidden' } })
+    expect(writes).toEqual(retry ? ['old', 'fresh'] : ['old'])
+    expect(refreshes).toBe(retry ? 1 : 0)
+  })
+
   it('does not adopt a previous session’s upload receipt or report that it finished', async () => {
     const response = Response.json({ ok: true, data: {
       ...file, sha256: id.slice(4), kind: 'document', bytes: bytes.length,

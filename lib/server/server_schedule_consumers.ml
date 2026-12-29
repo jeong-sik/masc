@@ -1052,6 +1052,7 @@ let fenced_targets (held : Schedule_runner.held list) =
   |> List.filter_map (fun ({ reason; _ } : Schedule_runner.held) ->
     match reason with
     | Schedule_runner.Target_intake_fenced { target; _ } -> Some target
+    | Schedule_runner.Consumption_unavailable _
     | Schedule_runner.Previous_occurrence_unconsumed | Schedule_runner.Waiting_until _
     | Schedule_runner.Target_not_started _ -> None)
   |> List.sort_uniq String.compare

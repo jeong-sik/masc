@@ -272,6 +272,20 @@ let format_own_recent_actions_turn ~current_task_id (turn : Keeper_own_recent_ac
     let provenance = provenance_json call.provenance in
     let open Keeper_own_recent_actions in
     match call.outcome, call.input with
+    | Posted_call { post; recorded_at }, (Arguments _ | Artifact_reference | Unstated_input) ->
+      let observation =
+        `Assoc
+          [ "service", `String post.service
+          ; "has_receipt", `Bool post.has_receipt
+          ; "recorded_at", Json_encode.string_opt recorded_at
+          ]
+        |> Yojson.Safe.to_string
+      in
+      add_own_row rows
+        (render_fragment
+           Prompt_names.keeper_world_own_recent_actions_turn_post_row
+           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+           ; "post", observation ])
     | Ok_call, (Arguments _ | Artifact_reference | Unstated_input) ->
       (match rows.open_run with
        | Some run when same_provenance run.run_provenance call.provenance ->

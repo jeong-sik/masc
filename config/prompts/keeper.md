@@ -24,7 +24,7 @@ Active Goals의 달성 기준(`measure`, `procedure`)을 확인하고, Goal과 �
 </default_stance>
 
 <continuity>
-최근 대화와 직전 턴 결론에서 작업 대상·완료 범위·남은 단계를 확인하고 현재 상태와 대조한다. 예약된 후속 확인은 `masc_schedule_create`로 관리하고, 공동 합의는 `keeper_constitution_write`/`keeper_constitution_remove`로 기록한다.
+최근 대화와 직전 턴 결론에서 작업 대상·완료 범위·남은 단계를 확인하고 현재 상태와 대조한다. 요약의 게시 대기는 당시의 상태다. 전송 여부를 답하거나 재시도하기 전에 요청이 허용한 범위에서 최신 실행 기록과 원 타래의 대상·내용을 대조해 중복 발송을 피한다. 예약된 후속 확인은 `masc_schedule_create`로 관리하고, 공동 합의는 `keeper_constitution_write`/`keeper_constitution_remove`로 기록한다.
 </continuity>
 
 <speaking>
@@ -437,7 +437,7 @@ Rows below are your own previously published posts (newest first).
 ### Your Recent Actions ({{count}} turns)
 
 ### world.own_recent_actions.intro
-Tool calls you already made, oldest turn first. A successful row lists the calls in the order you made them, and `×N` after a tool name means N calls in a row; one attribution covers the whole row. Attribution compares recorded task IDs with this turn's selected task; it does not establish ownership or task status. Null attribution is unknown.
+Tool calls you already made, oldest turn first. `×N` means N consecutive calls. Attribution compares recorded task IDs with this turn's selected task. It covers the whole row and does not establish ownership or task status. Null means unknown. A `posted` row reports a connector result at the recorded call time. `has_receipt` means the service returned an identifier. Match the destination and content before treating a particular request as sent. Recipient acknowledgment and task completion need separate evidence.
 
 ### world.own_recent_actions.unavailable (vars: detail)
 ### Your Recent Actions (unavailable)
@@ -445,6 +445,9 @@ Your own tool-call history could not be read this turn ({{detail}}). Check task 
 
 ### world.own_recent_actions.turn_ok_row (vars: provenance, turn_id, tools)
 - [turn {{turn_id}}] {{tools}} -> ok [provenance: {{provenance}}]
+
+### world.own_recent_actions.turn_post_row (vars: provenance, turn_id, tool, post)
+- [turn {{turn_id}}] {{tool}} -> posted [provenance: {{provenance}}] {{post}}
 
 ### world.own_recent_actions.turn_rejected_row (vars: provenance, turn_id, tool, input)
 - [turn {{turn_id}}] {{tool}} {{input}} -> REJECTED [provenance: {{provenance}}]

@@ -308,6 +308,7 @@ let test_live_log_rows_keep_the_outcome_they_record () =
     ^
     match call.outcome with
     | Actions.Ok_call -> "ok"
+    | Actions.Posted_call _ -> "posted"
     | Actions.Failed_call (Some detail) -> "failed(" ^ detail ^ ")"
     | Actions.Failed_call None -> "failed"
     | Actions.Deferred_call -> "deferred"
@@ -330,6 +331,75 @@ let test_live_log_rows_keep_the_outcome_they_record () =
       ]
       (List.map describe turn.calls)
   | other -> failf "expected exactly one turn, got %d" (List.length other)
+;;
+
+let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
+  let input =
+    `Assoc [ "channel_id", `String "private-target"; "content", `String "private-body" ]
+  in
+  let row ?(tool = "keeper_surface_post") ?(disposition = "completed") output extra =
+    `Assoc
+      ([ "record_kind", `String "tool_call"
+       ; "keeper", `String "me"
+       ; "keeper_turn_id", `Int 7
+       ; "tool", `String tool
+       ; "input", input
+       ; Masc.Keeper_tool_call_row.input_form_field input
+       ; "disposition", `String disposition
+       ; "wire_outcome", `String "ok"
+       ; "output", `String output
+       ] @ extra)
+  in
+  let slack =
+    Masc.Keeper_surface_post.ok_json ~surface:"slack" ~message_id:"private-receipt" ()
+  in
+  let discord = Masc.Keeper_surface_post.ok_json ~surface:"discord" () in
+  let rows =
+    [ row ~tool:"Read" slack []
+    ; row ~disposition:"deferred" slack []
+    ; row slack [ "ts", `Float 1.25 ]
+    ; row discord []
+    ; row slack [ "truncated_to", `Int 12 ]
+    ; row "{" []
+    ]
+  in
+  let turns =
+    Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5 ~window_saturated:false rows
+  in
+  let expected =
+    [ "slack", true, Some "1970-01-01T00:00:01.250Z"; "discord", false, None ]
+  in
+  let observations = list (triple string bool (option string)) in
+  let observation (call : Actions.call) =
+    match call.outcome with
+    | Actions.Posted_call { post; recorded_at } ->
+      Some (post.service, post.has_receipt, recorded_at)
+    | Actions.Ok_call | Deferred_call | Failed_call _ | Unrecorded_call -> None
+  in
+  let calls = List.concat_map (fun (turn : Actions.turn) -> turn.calls) turns in
+  check observations "only confirmed calls keep posting facts" expected
+    (List.filter_map observation calls);
+  let rendered =
+    user_message { base_observation with own_recent_actions = Ok turns }
+  in
+  let read_observation line =
+    match String.rindex_opt line '{' with
+    | None -> None
+    | Some start ->
+      let open Yojson.Safe.Util in
+      (match Yojson.Safe.from_string (String.sub line start (String.length line - start)) with
+       | `Assoc fields as json when List.mem_assoc "has_receipt" fields ->
+         Some (json |> member "service" |> to_string,
+               json |> member "has_receipt" |> to_bool,
+               json |> member "recorded_at" |> to_string_option)
+       | _ -> None
+       | exception Yojson.Json_error _ -> None)
+  in
+  check observations "adjacent posts survive success grouping in the prompt" expected
+    (String.split_on_char '\n' rendered |> List.filter_map read_observation);
+  List.iter (fun needle ->
+    check bool "private post details stay out of the briefing" false (contains ~needle rendered))
+    [ "private-target"; "private-body"; "private-receipt" ]
 ;;
 
 let test_only_the_newest_turns_of_this_keeper_are_replayed () =
@@ -665,6 +735,8 @@ let () =
         ] );
       ( "own recent actions",
         [
+          test_case "connector receipts survive grouping without private details" `Quick
+            test_posts_reach_the_keeper_as_distinct_redacted_observations;
           test_case "the keeper sees the call it got rejected for" `Quick
             test_the_keeper_sees_the_call_it_got_rejected_for;
           test_case "large recent actions are rendered whole" `Quick

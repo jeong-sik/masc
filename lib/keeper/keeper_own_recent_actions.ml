@@ -1,5 +1,9 @@
 type outcome =
   | Ok_call
+  | Posted_call of
+      { post : Keeper_surface_post.posted
+      ; recorded_at : string option
+      }
   | Failed_call of string option
   | Deferred_call
   | Unrecorded_call
@@ -80,9 +84,9 @@ let turn_id_field json =
   | _ -> None
 ;;
 
-(* Only a refusal carries its output. What a successful call returned is not
-   what the keeper needs -- that the call landed is the fact -- and it is where
-   the bytes are: measured 2026-08-16, a success returns a median 1310 bytes
+(* Only a refusal carries its output. For a post, preserve enough to locate
+   the connector result separately from an earlier approval request.
+   Measured 2026-08-16, a success returns a median 1310 bytes
    against a refusal's 417 (max 2116). Carrying both would put a 10-turn window
    over 80 KB for no added recall, and would force a truncation rule over the
    exact text the keeper has to read to recognise its mistake.
@@ -95,7 +99,14 @@ let turn_id_field json =
    refusal: only a refusal carries its input back to the keeper. *)
 let outcome_of_row json =
   match Tool_result.recorded_call_outcome json with
-  | Tool_result.Recorded_succeeded -> Ok_call
+  | Tool_result.Recorded_succeeded ->
+    (match Keeper_surface_post.recorded_post json with
+     | None -> Ok_call
+     | Some post ->
+       let recorded_at =
+         Option.bind (Safe_ops.json_float_opt "ts" json) Time_codec.rfc3339_of_unix_exact
+       in
+       Posted_call { post; recorded_at })
   | Tool_result.Recorded_failed -> Failed_call (string_field "output" json)
   | Tool_result.Recorded_deferred -> Deferred_call
   | Tool_result.Recorded_unsettled | Tool_result.Recorded_malformed -> Unrecorded_call
@@ -305,7 +316,7 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
            List.fold_left
              (fun by_key (call : call) ->
                 match call.outcome with
-                | Ok_call | Deferred_call | Unrecorded_call -> by_key
+                | Ok_call | Posted_call _ | Deferred_call | Unrecorded_call -> by_key
                 | Failed_call detail ->
                   let unknown_turn =
                     match call.provenance.task_id, call.provenance.trace_id with
@@ -416,7 +427,7 @@ let externalize_failures ~base_path ~keeper_name ~tools turns =
     let turns = List.map (fun (turn : turn) ->
       let calls = List.map (fun (call : call) ->
         match call.outcome, call.input with
-        | (Ok_call | Deferred_call | Unrecorded_call),
+        | (Ok_call | Posted_call _ | Deferred_call | Unrecorded_call),
           (Arguments _ | Artifact_reference | Unstated_input) -> call
         (* Neither such an input nor its refusal text is rendered, so nothing
            is stored for them. *)

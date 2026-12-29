@@ -8,10 +8,16 @@
 
 type outcome =
   | Ok_call
+  | Posted_call of
+      { post : Keeper_surface_post.posted
+      ; recorded_at : string option
+      }
+      (** A connector reported a post. Keep the service and whether it
+          returned an identifier. [recorded_at] is the call log timestamp
+          in RFC 3339 UTC when available. The identifier and body stay out. *)
   | Failed_call of string option
       (** The refusal text verbatim, [None] when the tool refused without
-          describing why. A successful call carries no output: that it landed
-          is the fact, and the returned body is where the bytes are. *)
+          describing why. Successful calls carry no output body. *)
   | Deferred_call
       (** Accepted, but its effect has not happened
           ({!Tool_result.Recorded_deferred}). Not a success: the keeper must
@@ -37,9 +43,7 @@ type input =
       (** The argument object as the log persisted it, which may already
           have shortened long values or replaced an oversized object with a
           preview string; this module cuts nothing further. The prompt
-          renders it on a refusal only: recognising the call it got refused
-          for is what the keeper needs it for, and on a success the fact that
-          the call landed is the whole of what this section is there to say. *)
+          renders it only to help identify a refused call. *)
   | Artifact_reference
       (** The row states {!Keeper_tool_call_row.Artifact_reference_input}:
           the input carried the reserved [_blob] key. Nothing of the input is

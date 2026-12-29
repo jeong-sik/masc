@@ -391,6 +391,7 @@ val keeper_world_webhooks_received_intro : string
 val keeper_world_own_recent_actions_heading : string
 val keeper_world_own_recent_actions_intro : string
 val keeper_world_own_recent_actions_turn_ok_row : string
+val keeper_world_own_recent_actions_turn_post_row : string
 val keeper_world_own_recent_actions_turn_rejected_row : string
 val keeper_world_own_recent_actions_turn_rejected_detail_row : string
 val keeper_world_own_recent_actions_turn_rejected_artifact_reference_row : string

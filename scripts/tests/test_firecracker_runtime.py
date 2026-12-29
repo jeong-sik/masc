@@ -2,6 +2,7 @@
 """Exercise the shipped host CLI, including real Linux process ownership and API sockets."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
@@ -461,8 +462,71 @@ class FirecrackerGuests(_Fixture):
             fcntl.flock(fd, fcntl.LOCK_EX)
             observed = json.loads(self.run_cli("inspect", _GUEST))[0]
             self.assertEqual(current["generation"], observed["generation"])
+            listed, = json.loads(self.run_cli("list", "--workspace", _WORKSPACE))
+            self.assertEqual(current["generation"], listed["generation"])
         finally:
             os.close(fd)
+
+    def test_list_observes_publication_and_removal_under_the_slot_lock(self) -> None:
+        current = self.ensure(self.request())
+        record, = self.store.glob("guests/*/*/guest.json")
+        ready = record.with_name("prepared")
+        booting: dict[str, object] = json.loads(record.read_bytes())
+        booting["child"] = None
+
+        def read_during(publish: Callable[[], object], *args: str, status: int = 0) -> str:
+            # Hold the real writer lock until the CLI attempts its shared
+            # lock. Signal just before flock so no sleep or race is needed.
+            reader, writer = socket.socketpair()
+            with reader, writer:
+                reader.settimeout(8)
+                signal = f"""
+import fcntl, os
+flock = fcntl.flock
+def notified(fd, mode):
+    if mode == fcntl.LOCK_SH:
+        os.write({writer.fileno()}, b"r")
+    return flock(fd, mode)
+fcntl.flock = notified
+"""
+                fd = os.open(record.parent, os.O_DIRECTORY | os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    with subprocess.Popen(
+                        [sys.executable, "-I", "-c", signal + _RUN, str(self.archive), str(self.store),
+                         str(Path(__file__).resolve()), *args],
+                        pass_fds=(writer.fileno(),), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    ) as child:
+                        try:
+                            self.assertEqual(reader.recv(1), b"r")
+                            publish()
+                        finally:
+                            fcntl.flock(fd, fcntl.LOCK_UN)
+                        out, err = child.communicate(timeout=10)
+                        self.assertEqual(child.returncode, status, (out, err))
+                        return out
+                finally:
+                    os.close(fd)
+
+        def begin_launch() -> None:
+            record.rename(ready)
+            record.write_text(json.dumps(booting))
+            record.chmod(0o600)
+
+        begin_launch()
+        out = read_during(lambda: ready.replace(record), "list", "--workspace", _WORKSPACE)
+        row, = json.loads(out)
+        self.assertEqual(row["generation"], current["generation"])
+        self.assertEqual(row["status"]["state"], "running")
+
+        # A named inspection must still reject a changed selection.
+        begin_launch()
+        read_during(lambda: ready.replace(record), "inspect", _GUEST, status=2)
+
+        self.run_cli("stop", _GUEST, "--generation", str(current["generation"]))
+        removed = read_during(record.unlink, "list", "--workspace", _WORKSPACE, "--keeper", "alice")
+        self.assertEqual(json.loads(removed), [])
+        self.assertTrue(self.disk.is_file())
 
     def exit_vmm(self, workspace: str, guest: dict[str, object]) -> None:
         record, = (self.store / "guests" / workspace).glob("*/guest.json")

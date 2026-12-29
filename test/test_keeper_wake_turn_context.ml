@@ -1638,7 +1638,10 @@ let test_recent_calls_follow_turn_boundaries () =
   refused 4 "after";
   refused 2 "late_cleared";
   check (list string) "a delayed earlier row cannot displace a visible turn"
-    [ "after" ] (calls ~max_turns:1)
+    [ "after" ] (calls ~max_turns:1);
+  refused 5 "newest";
+  check (list string) "a partially filled window keeps both sides of the delayed row"
+    ["after"; "newest"] (calls ~max_turns:10)
 ;;
 
 let test_untraced_indexed_call_occurrences () =

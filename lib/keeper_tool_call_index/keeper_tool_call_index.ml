@@ -1757,6 +1757,7 @@ let fold_by_answer_source ~store ~keeper_name ~source_id ~init ~f =
 ;;
 
 module For_testing = struct
+  let schema_version = schema_version
   let select_execution_sql = select_execution_sql
   let recent_rows ?(after_scan = fun ~path:_ -> ()) ~before_scan ~store ?keeper_name ~n () =
     let on_scan edge ~path =

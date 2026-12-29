@@ -211,6 +211,9 @@ val forget_for_ledger : ledger_dir:string -> unit
     directory. *)
 
 module For_testing : sig
+  val schema_version : int
+  (** The schema this reader installs and accepts on reopen. *)
+
   val select_execution_sql : string
   (** Exact query used by the batch reader, for query-plan regression checks. *)
 

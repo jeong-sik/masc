@@ -92,8 +92,9 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
       {(Masc_test_deps.shipped_system_one ()) with
        lane_enabled=true; workspace_memory_selection_enabled=enabled;
        excluded_keepers=(if excluded then [meta.name] else []);
-       destinations=({Runtime_schema.endpoint="http://127.0.0.1:1";
-                      model="notice-only"; api_key_env=key},[])} f in
+       default_route=Decision_servers
+         ({Runtime_schema.endpoint="http://127.0.0.1:1";
+           model="notice-only"; api_key_env=key},[])} f in
   let offers_selection () =
     let authority =
       Masc.Keeper_turn_tool_authority.capture_with_exports

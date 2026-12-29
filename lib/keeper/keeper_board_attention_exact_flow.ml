@@ -518,6 +518,8 @@ let ask_system_one ~clock prepared =
   let policy = System_one_config.current () in
   match System_one_config.for_keeper policy Board_attention ~keeper_id:prepared.candidate.keeper_name with
   | Error (System_one_config.Order_unavailable reason) -> System_one_failed { reason }
+  | Error System_one_config.Policy_changed ->
+    System_one_failed { reason = "the decision settings changed before dispatch" }
   | Error System_one_config.Keeper_excluded ->
     (* The record says [off]; this line says why, by name. *)
     Log.Keeper.info
@@ -533,7 +535,7 @@ let ask_system_one ~clock prepared =
     System_one_off
   | Ok (System_one_client.Servers _) when not (declares_http_slot prepared.slots) ->
     System_one_cli_only
-  | Ok destinations ->
+  | Ok ((System_one_client.Servers _ | System_one_client.Order _) as destinations) ->
       (* [prepare] admits only a pending candidate; System One is asked for the
          same one. *)
       (match prepared.candidate.Keeper_board_attention_candidate.status with
@@ -743,37 +745,39 @@ let execute
       , None )
   in
   let system_one_first, (result, selected_slot, usage) =
-    Exact_lane_slot_capture.with_capture slot_capture (fun () ->
-      try
-        let system_one_first = ask_system_one ~clock prepared in
-        match system_one_first with
-        | System_one_decided { provenance; verdict; judged_at; confidence = _ } ->
-          ( system_one_first
-          , ( Ok
-                { Keeper_board_attention_candidate.verdict
-                ; slot_id = provenance.answering_model_id
-                ; source = Keeper_board_attention_candidate.Vendor_system_one provenance
-                ; judged_at
-                }
-            , None
-            , None ) )
-        | System_one_off
-        | System_one_cli_only
-        | System_one_not_pending
-        | System_one_review _
-        | System_one_uncertain _
-        | System_one_failed _ -> system_one_first, walk ()
-      with
-      | Eio.Cancel.Cancelled _ as exn ->
-        complete ~selected_slot:None Exact_lane_run_registry.Cancelled `Null;
-        raise exn
-      | exn ->
-        complete
-          ~selected_slot:None
-          (Exact_lane_run_registry.Failed
-             { code = "board_attention_raised"; detail = Printexc.to_string exn })
-          `Null;
-        raise exn)
+    try
+      let system_one_first = ask_system_one ~clock prepared in
+      match system_one_first with
+      | System_one_decided { provenance; verdict; judged_at; confidence = _ } ->
+        ( system_one_first
+        , ( Ok
+              { Keeper_board_attention_candidate.verdict
+              ; slot_id = provenance.answering_model_id
+              ; source = Keeper_board_attention_candidate.Vendor_system_one provenance
+              ; judged_at
+              }
+          , None
+          , None ) )
+      | System_one_off
+      | System_one_cli_only
+      | System_one_not_pending
+      | System_one_review _
+      | System_one_uncertain _
+      | System_one_failed _ ->
+        (* Visits of the first decision have their own receipt. They are
+           not attempts of board_attention_exact, even on the same model. *)
+        system_one_first, Exact_lane_slot_capture.with_capture slot_capture walk
+    with
+    | Eio.Cancel.Cancelled _ as exn ->
+      complete ~selected_slot:None Exact_lane_run_registry.Cancelled `Null;
+      raise exn
+    | exn ->
+      complete
+        ~selected_slot:None
+        (Exact_lane_run_registry.Failed
+           { code = "board_attention_raised"; detail = Printexc.to_string exn })
+        `Null;
+      raise exn
   in
   (match result with
    | Ok judgment ->

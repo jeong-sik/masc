@@ -23,7 +23,7 @@ let users ~keepers ~decisions ~default ~spare =
          (match keepers with
           | [] -> []
           | _ :: _ -> [ Models_reach.keepers (List.length keepers) ]);
-         List.map (fun ref -> Say.make ~ko:ref ~en:ref) decisions;
+         List.map (fun path -> Say.make ~ko:path ~en:path) decisions;
          (if default then [ Say.make ~ko:"기본 순서" ~en:"default order" ]
           else []);
          (if spare then [ Say.make ~ko:"예비 순서" ~en:"spare order" ] else []);

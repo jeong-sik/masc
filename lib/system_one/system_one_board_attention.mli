@@ -9,7 +9,8 @@ type assessment =
 type judged =
   { assessment : assessment
   ; provenance : Keeper_board_attention_candidate.system_one_provenance
-      (** The answering destination, request digest and model. *)
+      (** The configured destination, exact request-body digest, and the model
+          the server reported or the model order admitted. *)
   ; confidence : float option
       (** A server reports confidence in [0,1]. A model order
           has no numeric confidence. Both can request review. *)
@@ -48,6 +49,6 @@ val judge_candidates :
 (** Evaluate one signal with one question per candidate. All candidates must
     carry the same signal and distinct identities. Empty input makes no call.
     Transport failures and structurally malformed responses affect the batch.
-    A model order must answer the whole batch. A decision server's missing
-    or unoffered choices affect only their candidate. Callers apply Keeper
-    exclusions before calling. *)
+    For an order, an incomplete or unoffered set of choices advances
+    the whole batch. A direct server response is assessed per candidate.
+    Callers apply Keeper exclusions before calling. *)

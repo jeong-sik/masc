@@ -34,6 +34,7 @@ val identify : destination -> destination_id
 val identify_all : destinations -> destination_id * destination_id list
 (** Ordered targets captured for a decision. Client slots have a logical
     [masc:runtime/] identifier. HTTP targets have a sanitized URL. *)
+
 val destination_id_to_yojson : destination_id -> Yojson.Safe.t
 
 type refusal =
@@ -59,15 +60,14 @@ type attempt =
   ; model : string
   ; refusal : refusal
   }
-(** One destination asked, the model id it was asked for, and its refusal. *)
+(** A selected destination, the requested model and what prevented an answer. *)
 
 type failure =
   { first_attempt : attempt
   ; later_attempts : attempt list
   }
-(** Every destination refused, in the order asked. The walk always asks the
-    first destination, so there is always a first attempt, and it asks every
-    destination before it fails, so the attempts are the whole list. *)
+(** A route that produced no decision, in visit order. Held slots and
+    failures before dispatch remain distinguishable from model refusals. *)
 
 type evaluated =
   { response : System_one_types.eval_response
@@ -75,11 +75,9 @@ type evaluated =
   ; request_body_sha256 : string
   ; passed_over : attempt list
   }
-(** A decoded response, the destination that gave it, the sha256 of the exact
-    request bytes that destination received, and the destinations asked
-    before it with their refusals: [[]] when the first destination answered.
-    [destination.model] is the id requested; [response.model] is the id the
-    server says answered. *)
+(** A decoded answer, its destination, the SHA-256 of the HTTP request
+    body or official client prompt, and earlier visits. A decision server
+    reports its own [response.model]. An order names the admitted model. *)
 
 val endpoint_for_observation : string -> string
 val refusal_to_string : refusal -> string
@@ -99,6 +97,8 @@ val failure_summary : failure -> string
 val failure_to_yojson : failure -> Yojson.Safe.t
 
 type refusal_class =
+  | Runtime_unavailable
+  | Runtime_busy
   | Payment_required  (** HTTP 402: the account has no credit left. *)
   | Credential_refused  (** HTTP 401 or 403: the key is not accepted. *)
   | Rate_limited  (** HTTP 429 *)
@@ -108,9 +108,6 @@ type refusal_class =
       (** a response outside 4xx and 5xx the client could not use, such as a
           200 whose body does not decode *)
   | Transport  (** no response arrived *)
-
-val refusal_class : refusal -> refusal_class
-(** The kind of a refusal, read from the HTTP status it carries. *)
 
 val refusal_class_to_string : refusal_class -> string
 

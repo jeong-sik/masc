@@ -1,16 +1,32 @@
-(* The lane's settings are the [system_one] table of runtime.toml, published
-   on load by [Runtime.set_loaded] into [Runtime_system_one_policy]; only the
-   keys are read from the environment, because they are secrets, and each
-   destination names the variable holding its own. *)
-
 type t = Runtime_schema.system_one
 
-let current = Runtime_system_one_policy.current
+(* Orders, exclusions and opt-ins belong to the same runtime publication.
+   A failed save cannot leave the previous model under new permissions. *)
+let current () =
+  match Runtime.source_config () with
+  | Some source -> source.system_one
+  | None ->
+    (match Runtime_toml.shipped_system_one () with
+     | Ok policy ->
+       (* No file has supplied its exclusions. This also covers a refused
+          file during setup, even if the default server has a key. *)
+       { policy with lane_enabled = false }
+     | Error errors ->
+       let detail (error : Runtime_toml.parse_error) = error.path ^ ": " ^ error.message in
+       raise (Env_config_core.Config_error (String.concat "; " (List.map detail errors))))
+;;
+
+let is_current policy =
+  match Runtime.source_config () with
+  | Some source -> source.system_one == policy
+  | None -> false
+;;
 
 type destinations = System_one_client.destinations
 
 type unavailable_reason =
   | Lane_disabled
+  | Policy_changed
   | Order_unavailable of string
   | No_armed_destination
   | Board_attention_disabled
@@ -23,6 +39,7 @@ type unavailable_reason =
 
 let unavailable_reason_to_string = function
   | Lane_disabled -> "lane_disabled"
+  | Policy_changed -> "policy_changed"
   | Order_unavailable _ -> "order_unavailable"
   | No_armed_destination -> "no_armed_destination"
   | Board_attention_disabled -> "board_attention_disabled"
@@ -84,14 +101,19 @@ let unarmed_destinations () =
       | Decision_servers (first, rest) -> first :: rest)
     |> List.sort_uniq Stdlib.compare
   in
-  if policy.lane_enabled && List.exists has_key destinations
-  then List.filter (fun destination -> not (has_key destination)) destinations
-  else []
+  match Runtime_account_access.host_access_for Operator_call with
+  | Error _ -> []
+  | Ok _ ->
+    if policy.lane_enabled && List.exists has_key destinations
+    then List.filter (fun destination -> not (has_key destination)) destinations
+    else []
 ;;
 
 let lane_destinations ~account_request (policy : t) job =
   if not policy.lane_enabled
   then Error Lane_disabled
+  else if not (is_current policy)
+  then Error Policy_changed
   else (
     match Runtime_account_access.host_access_for account_request with
     | Error Runtime_account_access.Host_unpublished -> Error Access_unpublished
@@ -101,10 +123,9 @@ let lane_destinations ~account_request (policy : t) job =
       | Model_order name ->
         (match System_one_order.resolve host ~name with
          | Error detail -> Error (Order_unavailable detail)
-         | Ok _ when current () != policy ->
-           (* Resolution can wait for a concurrent configuration save.
-              Never send an older job's data through the new order. *)
-           Error (Order_unavailable "the decision policy changed during resolution")
+         | Ok _ when not (is_current policy) ->
+           (* Resolution can wait for a concurrent configuration save. *)
+           Error Policy_changed
          | Ok order -> Ok (System_one_client.Order order))
       | Decision_servers (first, rest) ->
         (match List.filter_map (arm host) (first :: rest) with

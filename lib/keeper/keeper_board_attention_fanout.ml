@@ -164,6 +164,10 @@ let run ~clock ~base_path ~wake ~admit candidates =
     let eligible = List.filter (fun (candidate, _) -> admit candidate) eligible in
     match eligible with
     | [] -> ()
+    | _ :: _ when not (System_one_config.is_current policy) ->
+      (* The claims above may have suspended across a change to exclusions
+         or routing. Release them to the owners below without sending. *)
+      ()
     | (first, destinations) :: _ ->
       let started = Time_compat.now () in
       let answers = Decision.judge_candidates ~clock ~destinations ~candidates:(List.map fst eligible) () in

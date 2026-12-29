@@ -498,13 +498,33 @@ let decision_servers (policy : Runtime_schema.system_one) =
   | Model_order _ -> Alcotest.fail "expected a decision server fixture"
 ;;
 
-(** Publish a [system_one] policy for the duration of [f], then restore the
-    one that was published: what [Runtime.set_loaded] does on load, for a test
-    that has no runtime.toml. *)
+(* Isolated tests can supply a policy without a model catalog. Only the
+   source projection is changed, and the fixture restores it afterwards. *)
+let publish_system_one_policy system_one =
+  let state = Runtime.runtime_state () in
+  let revision, source =
+    match state.source with
+    | Some source -> source
+    | None ->
+      let text = {|[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+|} in
+      let source = match Runtime_toml.parse_string text with
+        | Ok source -> source
+        | Error _ -> Alcotest.fail "the decision policy fixture did not parse"
+      in
+      Runtime_config_projection.config_source_revision_of_text text, source
+  in
+  Runtime.publish_loaded_state { state with source = Some (revision, { source with system_one }) }
+;;
+
 let with_system_one_policy (policy : Runtime_schema.system_one) f =
-  let inherited = Runtime_system_one_policy.current () in
-  Runtime_system_one_policy.publish policy;
-  Fun.protect ~finally:(fun () -> Runtime_system_one_policy.publish inherited) f
+  let source = (Runtime.runtime_state ()).source in
+  publish_system_one_policy policy;
+  Fun.protect
+    ~finally:(fun () -> Runtime.publish_loaded_state { (Runtime.runtime_state ()) with source })
+    f
 ;;
 
 let init_unified_tool_registry () =

@@ -1024,7 +1024,9 @@ including HTTP and official client failover. A model must choose one offered
 label for each question ID. Missing, extra, repeated or unknown answers
 advance to the next eligible model. A named order never uses the Keeper's
 spare or an unlisted decision server. An absent order is a configuration
-error. An order without an eligible account is unavailable.
+error. HTTP accounts need `exact-body-timeout-s` and official clients
+need `max-concurrent` to take these jobs. An order without an eligible
+account is unavailable.
 
 A decision server can also answer directly. It must accept a bearer key,
 `state` and `questions` and return a choice, probabilities for every label
@@ -1055,8 +1057,9 @@ Exhausting the list leaves that job without a decision.
 
 `enabled = false` disables every first decision. Naming a route never
 enables a job. `excluded_keepers` and operator account access apply to both
-kinds of route. Check the enabled jobs and their available targets in
-`/health?full=1` under `system_one.jobs`.
+kinds of route. A valid configuration must load before any job can send
+content. Check each enabled job’s route kind, model order and available
+targets in `/health?full=1` under `system_one.jobs`.
 
 **Full Board review.** `[runtime.exact_output_lanes.board_attention_exact]`
 sets the review steps independently. An uncertain choice, an unavailable

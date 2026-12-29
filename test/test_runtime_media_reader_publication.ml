@@ -64,14 +64,12 @@ let fixture_declarations base =
 let with_fixture use =
   let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
-  let previous_policy = Runtime_system_one_policy.current () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   let base = Filename.temp_dir "media-reader-publication-" "" in
   Fun.protect ~finally:(fun () ->
     Llm_provider.Catalog_snapshot.publish previous_catalog;
     Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
-    Runtime_system_one_policy.publish previous_policy;
     Fs_compat.remove_tree base) @@ fun () ->
   let state_dir = Filename.concat base ".masc" in
   Unix.mkdir state_dir 0o700;

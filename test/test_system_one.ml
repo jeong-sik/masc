@@ -398,10 +398,13 @@ let test_choice_set_rejects_no_options_and_shared_labels () =
 (* Before any load the lane reads the [system_one] table of the runtime.toml
    this build carries: the code holds no table of its own. *)
 let test_config_before_any_load_is_the_shipped_table () =
+  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "unused") @@ fun () ->
+  Alcotest.(check bool) "a key alone cannot bypass an unloaded exclusion list" true
+    (C.for_keeper (C.current ()) Board_attention ~keeper_id:"test" = Error C.Lane_disabled);
   Alcotest.(check bool) "the table of this build's runtime.toml" true
-    (Runtime_schema.equal_system_one
-       (Runtime_system_one_policy.current ())
-       (Masc_test_deps.shipped_system_one ()))
+    (Runtime_schema.equal_system_one_route
+       (C.configured_route (C.current ()) Board_attention)
+       (Masc_test_deps.shipped_system_one ()).default_route)
 ;;
 
 

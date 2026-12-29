@@ -500,8 +500,8 @@ let test_source_read_failure () =
 let test_policy_revoked_during_judgment () =
   with_fixture @@ fun ~config:_ ~meta:_ ~keepers_dir:_ ~keeper_id:_ ~observed ~reply ~dispatch ->
   reply:=(fun body ->
-    let policy=Runtime_system_one_policy.current () in
-    Runtime_system_one_policy.publish {policy with workspace_memory_selection_enabled=false};
+    let policy=(Option.get (Runtime.source_config ())).system_one in
+    Masc_test_deps.publish_system_one_policy {policy with workspace_memory_selection_enabled=false};
     response ~choose:(fun _ -> "current_decision") body);
   let output=dispatch () in
   check int "one judgment before revocation" 1 (List.length !observed);

@@ -100,7 +100,11 @@ let refusal_to_string = function
 
 let refusal_to_yojson = function
   | Order_refusal reason ->
-    `Assoc [ "kind", `String "order"; "detail", `String (System_one_order.refusal_detail reason) ]
+    let kind = match reason with
+      | Before_dispatch _ -> "order_not_dispatched"
+      | Slot _ -> "order"
+    in
+    `Assoc [ "kind", `String kind; "detail", `String (System_one_order.refusal_detail reason) ]
   | Transport_failure detail ->
     `Assoc [ "kind", `String "transport"; "detail", `String detail ]
   | Http_response_failure { status; destination_uri; body; detail } ->
@@ -135,7 +139,9 @@ let failure_to_string failure =
   match attempts failure with
   | [ only ] -> refusal_to_string only.refusal
   | asked ->
-    "system_one: every destination refused: "
+    (match failure.first_attempt.refusal with
+     | Order_refusal _ -> "system_one: model order produced no decision: "
+     | Http_response_failure _ | Transport_failure _ -> "system_one: every destination refused: ")
     ^ String.concat
         "; "
         (List.map
@@ -164,8 +170,12 @@ let failure_summary failure =
 ;;
 
 let failure_to_yojson failure =
+  let kind = match failure.first_attempt.refusal with
+    | Order_refusal _ -> "order_failed"
+    | Http_response_failure _ | Transport_failure _ -> "every_destination_refused"
+  in
   `Assoc
-    [ "kind", `String "every_destination_refused"
+    [ "kind", `String kind
     ; "attempts", `List (List.map attempt_to_yojson (attempts failure))
     ]
 ;;
@@ -214,6 +224,8 @@ let ask ~clock ~state ~questions { endpoint; model; api_key } =
 ;;
 
 type refusal_class =
+  | Runtime_unavailable
+  | Runtime_busy
   | Payment_required
   | Credential_refused
   | Rate_limited
@@ -223,21 +235,25 @@ type refusal_class =
   | Transport
 
 let refusal_class = function
-  | Order_refusal (Refused _) -> Request_refused
-  | Order_refusal (Silent (Unusable _)) -> Response_unusable
-  | Order_refusal (Silent (Not_called | Unavailable | Busy)) -> Server_error
-  | Order_refusal (Silent (Overdue | Lost)) -> Transport
-  | Transport_failure _ -> Transport
+  | Order_refusal (Before_dispatch _ | Slot (Silent Not_called)) -> None
+  | Order_refusal (Slot (Refused _)) -> Some Request_refused
+  | Order_refusal (Slot (Silent (Unusable _))) -> Some Response_unusable
+  | Order_refusal (Slot (Silent Unavailable)) -> Some Runtime_unavailable
+  | Order_refusal (Slot (Silent Busy)) -> Some Runtime_busy
+  | Order_refusal (Slot (Silent (Overdue | Lost))) | Transport_failure _ -> Some Transport
   | Http_response_failure { status; _ } ->
-    if status = 402 then Payment_required
-    else if status = 401 || status = 403 then Credential_refused
-    else if status = 429 then Rate_limited
-    else if status >= 500 && status <= 599 then Server_error
-    else if status >= 400 && status <= 499 then Request_refused
-    else Response_unusable
+    Some
+      (if status = 402 then Payment_required
+       else if status = 401 || status = 403 then Credential_refused
+       else if status = 429 then Rate_limited
+       else if status >= 500 && status <= 599 then Server_error
+       else if status >= 400 && status <= 499 then Request_refused
+       else Response_unusable)
 ;;
 
 let refusal_class_to_string = function
+  | Runtime_unavailable -> "runtime_unavailable"
+  | Runtime_busy -> "runtime_busy"
   | Payment_required -> "payment_required"
   | Credential_refused -> "credential_refused"
   | Rate_limited -> "rate_limited"
@@ -283,12 +299,14 @@ let note_outcome key update =
 let note_answer key ~at = note_outcome key (fun _ -> Answered { at })
 
 let note_refusal key ~at refusal =
-  let last = refusal_class refusal in
-  note_outcome key (function
-    | None -> Refusing { since = at; last_at = at; last; last_answer_at = None }
-    | Some (Answered { at = answered_at }) ->
-      Refusing { since = at; last_at = at; last; last_answer_at = Some answered_at }
-    | Some (Refusing refusing) -> Refusing { refusing with last_at = at; last })
+  match refusal_class refusal with
+  | None -> ()
+  | Some last ->
+    note_outcome key (function
+      | None -> Refusing { since = at; last_at = at; last; last_answer_at = None }
+      | Some (Answered { at = answered_at }) ->
+        Refusing { since = at; last_at = at; last; last_answer_at = Some answered_at }
+      | Some (Refusing refusing) -> Refusing { refusing with last_at = at; last })
 ;;
 
 let destination_outcomes () = Outcomes.bindings (Atomic.get outcomes)
@@ -345,10 +363,7 @@ let evaluate_order ~clock ~state ~questions order =
   let record ((target : System_one_order.target), reason) =
     let id = order_id target in
     let refusal = Order_refusal reason in
-    (match reason with
-     | Silent Not_called -> ()
-     | Silent (Unavailable | Busy | Overdue | Lost | Unusable _) | Refused _ ->
-       note_refusal id ~at:(Time_compat.now ()) refusal);
+    note_refusal id ~at:(Time_compat.now ()) refusal;
     { destination_uri = id.destination_uri; model = id.model; refusal }
   in
   match System_one_order.ask ~clock ~state ~questions order with
@@ -384,7 +399,7 @@ let failure_kind failure =
           | _ -> false)
        | _ -> false
        with Yojson.Json_error _ -> false)
-    | Order_refusal (Refused (Sized _)) -> true
-    | Order_refusal (Refused Unsized | Silent _)
+    | Order_refusal (Slot (Refused (Sized _))) -> true
+    | Order_refusal (Before_dispatch _ | Slot (Refused Unsized | Silent _))
     | Transport_failure _ | Http_response_failure _ -> false in
   if List.for_all capacity (attempts failure) then Capacity_refused else Other_refusal

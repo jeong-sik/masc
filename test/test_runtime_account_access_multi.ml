@@ -987,30 +987,38 @@ let test_multi_account () =
             "the Files API reads the key for an Operator Keeper"
             (Some "masc_file requires the DEEPSEEK_API_KEY environment variable")
             (files_error ~keeper_name:op_keeper_name);
-          (* TypeSafe AI: a person's turn and Person Keepers' gates are refused
-             with Host_account_not_shared; the operator's view of the lane and
-             registered Operator Keepers are admitted via host_access_for. *)
-          let jev_key_variable = "MASC_TEST_D4C_JEV_KEY" in
-          let found_policy = Runtime_system_one_policy.current () in
-          let shipped_policy =
-            match Runtime_toml.shipped_system_one () with
-            | Ok policy -> policy
-            | Error _ -> Alcotest.fail "this build's runtime.toml cannot supply [system_one]"
+          (* Both route kinds need host-account permission. This process
+             owns its multi-account zone, so no single-user fixture is linked. *)
+          let key_variable = "MASC_TEST_D4C_DECISION_KEY" in
+          let text = Printf.sprintf {|
+[providers.probe]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:%d/v1"
+[runtime.orders.advice]
+steps = [{ service = "probe", model = "judge" }]
+[runtime.services.probe.models.judge]
+max-context = 4096
+tools-support = false
+[system_one]
+destinations = [{ endpoint = "http://127.0.0.1:%d/v1/systemone", model = "decision", api_key_env = %S }]
+context_review = true
+skill_applicability = true
+[system_one.routes]
+skill_applicability = "advice"
+context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", api_key_env = "MASC_TEST_D4C_NO_REVIEW_KEY" }]
+|} port port key_variable port in
+          let source = match Runtime_toml.parse_string text with
+            | Ok source -> source
+            | Error _ -> Alcotest.fail "System One fixture cannot load"
           in
+          let revision = Runtime_config_projection.config_source_revision_of_text text in
+          let saved = Runtime.runtime_state () in
           let lane, operator_lane, person_gates, health, op_gate =
-            with_env jev_key_variable "jev-key" (fun () ->
-              Runtime_system_one_policy.publish
-                { shipped_policy with
-                  default_route = Decision_servers
-                    ( { (fst (Masc_test_deps.decision_servers shipped_policy)) with
-                        endpoint = Printf.sprintf "http://127.0.0.1:%d/v1/systemone" port
-                      ; api_key_env = jev_key_variable
-                      }
-                    , [] )
-                ; context_review = true
-                };
+            with_env "MASC_TEST_D4C_NO_REVIEW_KEY" "" @@ fun () ->
+            with_env key_variable "test-key" (fun () ->
+              Runtime.publish_loaded_state { saved with source = Some (revision, source) };
               Fun.protect
-                ~finally:(fun () -> Runtime_system_one_policy.publish found_policy)
+                ~finally:(fun () -> Runtime.publish_loaded_state saved)
                 (fun () ->
                   let module Decisions = Masc.System_one_config in
                   let policy = Decisions.current () in
@@ -1020,6 +1028,8 @@ let test_multi_account () =
                       , Decisions.for_keeper policy Board_attention ~keeper_id:"kp-alice" )
                     ; ( "Person context review"
                       , Decisions.for_keeper policy Context_review ~keeper_id:"kp-alice" )
+                    ; ( "Person skill advice through an order"
+                      , Decisions.for_keeper policy Skill_applicability ~keeper_id:"kp-alice" )
                     ]
                   , Server_system_one_health.health_json ()
                   , Decisions.for_keeper policy Board_attention ~keeper_id:op_keeper_name )))
@@ -1051,6 +1061,17 @@ let test_multi_account () =
                 | Some (`String status), None -> not (String.equal status "disabled")
                 | _ -> false)
              | _ -> false);
+          let jobs = Yojson.Safe.Util.member "jobs" health in
+          Alcotest.(check string)
+            "a working Board credential cannot make a separate review server available"
+            "no_armed_destination"
+            Yojson.Safe.Util.(jobs |> member "context_review" |> member "reason" |> to_string);
+          let advice = Yojson.Safe.Util.member "skill_applicability" jobs in
+          Alcotest.(check (pair string string))
+            "an unavailable model order is reported separately from a missing server key"
+            ("advice", "order_unavailable")
+            Yojson.Safe.Util.(advice |> member "order" |> to_string,
+                              advice |> member "reason" |> to_string);
           (match op_gate with
            | Ok (_ : Masc.System_one_config.destinations) -> ()
            | Error reason ->

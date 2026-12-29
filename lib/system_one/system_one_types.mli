@@ -1,5 +1,5 @@
 (** System One core types and JSON codecs.
-    Designed for zero-parsing, typed, calibrated decision models. *)
+    Order answers carry only a label. Server answers carry their reported values. *)
 
 type choice_question =
   { instructions : string

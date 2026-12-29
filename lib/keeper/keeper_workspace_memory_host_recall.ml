@@ -360,13 +360,13 @@ let prepare ~config ~keeper_id ~purpose =
     retain=(fun ~reason:_ ~payload:_ -> Error "no selected memory")} in
   (* A disabled selector has no consumer. Avoid resolving every candidate
      and its sources. Admission is checked again after I/O before evaluation. *)
-  match Typesafeai_config.workspace_memory_selection_destinations ~keeper_id with
+  match System_one_config.for_keeper (System_one_config.current ()) Workspace_memory_selection ~keeper_id with
   | Error (Workspace_memory_selection_disabled | Keeper_excluded) -> empty ""
-  | Error ((Lane_disabled | No_armed_destination | Access_unpublished
+  | Error ((Lane_disabled | Policy_changed | Order_unavailable _ | No_armed_destination | Access_unpublished
            | Host_account_not_shared | Board_attention_disabled
            | Context_review_disabled | Skill_applicability_disabled) as reason) ->
     empty ("\n\nShared memory selection unavailable: "
-           ^ Typesafeai_config.unavailable_reason_to_string reason)
+           ^ System_one_config.unavailable_reason_to_string reason)
   | Ok _ ->
     (match
        start_read ~reads_keeper:(Keeper_access.reads_in_turn_of keeper_id)

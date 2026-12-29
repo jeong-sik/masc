@@ -24,6 +24,7 @@ val section_json :
     destination the table no longer names are left out. *)
 
 val health_json : unit -> Yojson.Safe.t
-(** The aggregate and the effective ordered destinations of each enabled
-    job. A job with no armed destination remains visible beside healthy jobs.
-    No Keeper input, credentials or unredacted URLs are returned. *)
+(** Each enabled job reports the chosen route kind, the order name when
+    applicable and its effective destinations. Jobs with no available
+    model remain visible beside healthy jobs. The top-level section counts
+    each destination once. No Keeper input or credentials are returned. *)

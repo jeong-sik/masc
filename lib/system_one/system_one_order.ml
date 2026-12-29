@@ -23,9 +23,10 @@ let resolve (_ : Runtime_account_access.host_account) ~name =
     Runtime_order_slots.resolve ~order:(Some name)
     |> Result.map_error Runtime_order_slots.unavailable_to_string
   in
-  match Slots.of_resolved_lane order with
-  | [] -> Error (Printf.sprintf "no account of order %S takes a decision" name)
-  | first :: rest -> Ok { base_path; first; rest }
+  match Runtime.exact_output_registry_stale (), Slots.of_resolved_lane order with
+  | Some _, _ -> Error "the active model registry does not match the saved configuration"
+  | None, [] -> Error (Printf.sprintf "no account of order %S takes a decision" name)
+  | None, first :: rest -> Ok { base_path; first; rest }
 ;;
 
 type target =
@@ -48,9 +49,11 @@ let target = function
 
 let targets t = target t.first, List.map target t.rest
 
-type refusal = string Outcome.unanswered
+type refusal =
+  | Before_dispatch of string
+  | Slot of string Outcome.unanswered
 
-let refusal_detail : refusal -> string = function
+let slot_detail : string Outcome.unanswered -> string = function
   | Refused (Sized Input_too_large) -> "input too large"
   | Refused (Sized Output_over_reserve) -> "output too large"
   | Refused (Sized Window_reached) -> "context window reached"
@@ -61,6 +64,11 @@ let refusal_detail : refusal -> string = function
   | Silent Overdue -> "request overdue"
   | Silent Lost -> "request lost"
   | Silent (Unusable detail) -> detail
+;;
+
+let refusal_detail = function
+  | Before_dispatch detail -> "not dispatched: " ^ detail
+  | Slot reason -> slot_detail reason
 ;;
 
 type answer =
@@ -99,8 +107,9 @@ let request ~state ~questions =
   in
   let fields = List.map (fun (id, q) -> id, Types.question_to_yojson q) questions in
   let json = `Assoc [ "state", state; "questions", `Assoc fields ] in
-  let* prompt =
-    Prompt_registry.render_prompt_template Prompt_names.judge_decision
+  let* _, prompt =
+    Prompt_registry.resolve_and_render_prompt_template
+      ~required_variables:[ "request_json" ] Prompt_names.judge_decision
       [ "request_json", Yojson.Safe.to_string json ]
   in
   let decode = function
@@ -132,12 +141,12 @@ let rejected slot =
     | Ok (Visit.Http_visit (_, visit)) -> Visit.classify_unanswered bodies (Http visit)
     | Ok (Visit.Cli_visit (_, visit)) -> Visit.classify_unanswered bodies (Cli visit)
   in
-  destination, refusal
+  destination, Slot refusal
 ;;
 
 let passed = function
   | Walk.Ruled_out slot -> rejected slot
-  | Walk.Seats_full slot -> target slot, Outcome.Silent Not_called
+  | Walk.Seats_full slot -> target slot, Slot (Outcome.Silent Not_called)
 ;;
 
 type no_record_error = |
@@ -146,8 +155,8 @@ let proceed (_ : 'a) : (unit, no_record_error) result = Ok ()
 let ask ~clock ~state ~questions t =
   let fail reason = Error ((target t.first, reason), []) in
   match Eio_context.get_net_opt (), request ~state ~questions with
-  | None, _ -> fail (Outcome.Silent Unavailable)
-  | Some _, Error detail -> fail (Outcome.Silent (Unusable detail))
+  | None, _ -> fail (Before_dispatch "network context is unavailable")
+  | Some _, Error detail -> fail (Before_dispatch detail)
   | Some net, Ok (prompt, requirement, decode) ->
     let validate_http success =
       match decode (Exact.flow_success_output success).output with
@@ -184,9 +193,9 @@ let ask ~clock ~state ~questions t =
       Ok { target; response; request_body_sha256; passed = List.map passed earlier }
     | Walk.Exhausted { passed = first :: rest; _ } ->
       Error (rejected first, List.map rejected rest)
-    | Walk.Exhausted { passed = []; _ } -> fail (Outcome.Silent Not_called)
+    | Walk.Exhausted { passed = []; _ } -> fail (Slot (Outcome.Silent Not_called))
     | Walk.Stopped { slot; passed = earlier; _ } ->
-      let stopped = target slot, Outcome.Silent Unavailable in
+      let stopped = target slot, Slot (Outcome.Silent Unavailable) in
       match List.map passed earlier with
       | [] -> Error (stopped, [])
       | first :: rest -> Error (first, rest @ [ stopped ])

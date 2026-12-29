@@ -14,10 +14,10 @@ let outcome_of outcomes destination =
     outcomes
 ;;
 
-(* Only the operator can add credit or change a key; every other refusal
-   ends on the vendor's side. *)
+(* Only explicit billing or credential evidence asks the operator to act. *)
 let operator_can_fix : Client.refusal_class -> bool = function
   | Payment_required | Credential_refused -> true
+  | Runtime_unavailable | Runtime_busy
   | Rate_limited | Server_error | Request_refused | Response_unusable | Transport -> false
 ;;
 
@@ -122,7 +122,7 @@ let health_json () =
         Config.lane_destinations ~account_request:Runtime_account_access.Operator_call policy job
         |> Result.map Client.identify_all
       in
-      Runtime_schema.system_one_job_key job, configured)
+      job, configured)
   in
   let destinations =
     List.concat_map
@@ -141,7 +141,16 @@ let health_json () =
     | [], [] -> Error Config.Lane_disabled
   in
   let jobs =
-    List.map (fun (key, configured) -> key, section_json ~configured ~outcomes) routes
+    List.map
+      (fun (job, configured) ->
+         let route =
+           match Config.configured_route policy job with
+           | Model_order name -> [ "kind", `String "order"; "order", `String name ]
+           | Decision_servers _ -> [ "kind", `String "servers" ]
+         in
+         Runtime_schema.system_one_job_key job,
+         `Assoc (route @ section_fields ~configured ~outcomes))
+      routes
   in
   `Assoc (("jobs", `Assoc jobs) :: section_fields ~configured ~outcomes)
 ;;

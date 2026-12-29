@@ -360,11 +360,8 @@ let test_unknown_system_one_exclusions_come_from_declarations () =
     (fun name ->
        Out_channel.with_open_text (Filename.concat root name) (fun oc -> output_string oc ""))
     [ "alpha.toml"; "beta.toml"; "Foo.toml"; "alpha.memory-current.json" ];
-  let inherited = Runtime_system_one_policy.current () in
-  Runtime_system_one_policy.publish
-    { (Masc_test_deps.shipped_system_one ()) with excluded_keepers = [ "alpha"; "gamma"; "Foo" ] };
-  Fun.protect
-    ~finally:(fun () -> Runtime_system_one_policy.publish inherited)
+  Masc_test_deps.with_system_one_policy
+    { (Masc_test_deps.shipped_system_one ()) with excluded_keepers = [ "alpha"; "gamma"; "Foo" ] }
     (fun () ->
        Alcotest.(check (list string)) "declared names are the Keeper-named tomls"
          [ "alpha"; "beta" ]
@@ -394,11 +391,8 @@ let test_a_name_inside_a_file_declares_nobody () =
        (Keeper_id.Keeper_name.to_string keeper_name)
    | Invalid { error; _ } | Not_a_keeper { error } ->
      Alcotest.fail (Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error));
-  let inherited = Runtime_system_one_policy.current () in
-  Runtime_system_one_policy.publish
-    { (Masc_test_deps.shipped_system_one ()) with excluded_keepers = [ "alpha"; "beta" ] };
-  Fun.protect
-    ~finally:(fun () -> Runtime_system_one_policy.publish inherited)
+  Masc_test_deps.with_system_one_policy
+    { (Masc_test_deps.shipped_system_one ()) with excluded_keepers = [ "alpha"; "beta" ] }
     (fun () ->
        Alcotest.(check (list string)) "beta is no keeper" [ "beta" ]
          (SM.unknown_system_one_exclusions ~keepers_dir:root |> Result.get_ok))

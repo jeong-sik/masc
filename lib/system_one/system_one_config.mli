@@ -7,6 +7,7 @@ type destinations = System_one_client.destinations
 
 type unavailable_reason =
   | Lane_disabled  (** [\[system_one\] enabled = false] *)
+  | Policy_changed  (** A save replaced the selected route or its permissions. *)
   | Order_unavailable of string
   | No_armed_destination
       (** none of the variables the destinations name holds a key *)
@@ -29,8 +30,13 @@ val unavailable_reason_to_string : unavailable_reason -> string
 type t
 
 val current : unit -> t
-(** Take one published policy for a decision or a batch. Server selection,
-    exclusions and the Board confidence floor then belong to the same load. *)
+(** Take the policy from the same atomic publication as the runtime orders.
+    One decision or batch keeps the same route, exclusions and Board threshold.
+    Until a valid configuration has been loaded the embedded settings can
+    be displayed, but no destination can be armed. *)
+
+val is_current : t -> bool
+(** Check again before asking after an intervening wait, e.g. a batch claim. *)
 
 val enabled_jobs : t -> Runtime_schema.system_one_job list
 (** The independent job switches, before applying the lane switch and keys. *)

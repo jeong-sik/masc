@@ -1181,9 +1181,9 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
        | System_one_board_attention.Decided { Judgment.decision = Judgment.Relevant; _ }
        | System_one_board_attention.Needs_review _ ->
          Alcotest.fail "a not_relevant answer decoded as another assessment");
-      Alcotest.(check (float 0.0))
+      Alcotest.(check (option (float 0.0)))
         "the adapter returns Jev's confidence"
-        0.6
+        (Some 0.6)
         judged.confidence;
       match Fixture.request_bodies jev with
       | [ body ] ->
@@ -1287,20 +1287,18 @@ let test_model_order_decides_without_a_decision_server () =
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "fixture-key") @@ fun () ->
   let saved = Runtime_config_commit.For_testing.snapshot () in
   let startup = Runtime_startup_state.get () in
-  let previous = Runtime_system_one_policy.current () in
   let catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     ignore (Runtime_exact_output_registry.unpublish ());
     Llm_provider.Catalog_snapshot.publish catalog;
     Runtime_config_commit.For_testing.restore saved;
-    Runtime_startup_state.set startup;
-    Runtime_system_one_policy.publish previous) @@ fun () ->
+    Runtime_startup_state.set startup) @@ fun () ->
   Llm_provider.Catalog_snapshot.reset ();
   let respond choice = Fixture.openai_response (`Assoc [ "relevance", `String choice ]) in
   let rejected = Fixture.start_server ~sw ~net ~clock (Fixture.Reply (respond "unknown")) in
-  let choice = ref "not_relevant" in
+  let response = ref (respond "not_relevant") in
   let reserve = Fixture.start_server ~sw ~net ~clock
-      (Fixture.Reply_with (fun _ _ -> `OK, respond !choice)) in
+      (Fixture.Reply_with (fun _ _ -> `OK, !response)) in
   let full_candidate = candidate "order-needs-review" in
   let full = Fixture.start_server ~sw ~net ~clock
       (Fixture.Reply (Fixture.openai_response
@@ -1359,7 +1357,10 @@ board_attention = "triage"
   in
   let item = candidate "order-chooses" in
   let since_seq = last_log_seq () in
+  let before = board_attention_run_ids () in
   let decided = execute item in
+  Alcotest.(check bool) "first decisions are not recorded as visits of the full Board lane" true
+    (Option.is_none (new_board_attention_run_full ~before).slot_observations);
   (match decided.source, decided.verdict.decision, Fixture.request_bodies reserve with
    | Candidate.Vendor_system_one provenance, Judgment.Not_relevant, [ sent ] ->
      Alcotest.(check string) "the accepted request has the reserve's actual wire digest"
@@ -1370,12 +1371,44 @@ board_attention = "triage"
   (match terminal_jev_entries ~since_seq ~candidate_id:item.candidate_id with
    | [ evidence ] when json_field "confidence" evidence = Some `Null -> ()
    | _ -> Alcotest.fail "order choice was given invented confidence");
-  choice := "uncertain";
+  response := respond "uncertain";
+  let before = board_attention_run_ids () in
   let reviewed = execute full_candidate in
-  match reviewed.source, reviewed.verdict.decision with
-  | Candidate.Exact_attempt _, Judgment.Relevant ->
-    Alcotest.(check int) "explicit uncertainty requested the Board lane" 1 (Fixture.post_count full)
-  | _ -> Alcotest.fail "uncertainty did not reach the full Board judgment"
+  (match reviewed.source, reviewed.verdict.decision with
+   | Candidate.Exact_attempt _, Judgment.Relevant ->
+     Alcotest.(check int) "explicit uncertainty requested the Board lane" 1 (Fixture.post_count full)
+   | _ -> Alcotest.fail "uncertainty did not reach the full Board judgment");
+  (match (new_board_attention_run_full ~before).slot_observations with
+   | Some (Ok [ visit ]) ->
+     Alcotest.(check string) "only the full judgment ran on the Board lane" "full" visit.slot_id
+   | _ -> Alcotest.fail "the Board lane mixed first decisions into its own observations");
+  let destinations =
+    match System_one_config.for_keeper (System_one_config.current ()) Board_attention
+            ~keeper_id:item.keeper_name with
+    | Ok route -> route
+    | Error reason -> Alcotest.fail (System_one_config.unavailable_reason_to_string reason)
+  in
+  let outcomes = System_one_client.destination_outcomes () in
+  (match System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[] () with
+   | Error { first_attempt = { refusal = Order_refusal (Before_dispatch _); _ }; later_attempts = [] } ->
+     Alcotest.(check bool) "an invalid local request does not mark a model as refusing" true
+       (System_one_client.destination_outcomes () = outcomes)
+   | _ -> Alcotest.fail "an empty question set was dispatched");
+  let peer =
+    { item with keeper_name = "beta"
+    ; candidate_id = Candidate.candidate_id_of_signal ~keeper_name:"beta" item.signal
+    ; keeper_context =
+        `Assoc [ "lane_keeper_name", `String "beta"; "board_interests", `List [ `String "docs" ] ]
+    }
+  in
+  response := Fixture.openai_response
+      (`Assoc [ peer.candidate_id, `String "uncertain"; item.candidate_id, `String "relevant" ]);
+  match System_one_board_attention.judge_candidates ~clock ~destinations
+          ~candidates:[ item; peer ] () with
+  | Ok [ (_, Ok { assessment = Decided { decision = Relevant; _ }; _ })
+       ; (_, Ok { assessment = Needs_review _; _ }) ] -> ()
+  | Error detail -> Alcotest.fail detail
+  | Ok _ -> Alcotest.fail "the batch did not match the two decisions by candidate ID"
 ;;
 
 let suites =

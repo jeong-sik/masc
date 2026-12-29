@@ -454,7 +454,15 @@ let system_one_problem switch =
       Some "system_one.enabled is off, so nothing is asked"
     | Question_switch _ ->
       List.find_map
-        (function Some (Config.Order_unavailable detail) -> Some detail | _ -> None)
+        (function
+          | Some (Config.Order_unavailable detail) -> Some detail
+          | Some Config.Policy_changed -> Some "the decision settings changed, refresh to see the current route"
+          | None
+          | Some (Config.Lane_disabled | Config.No_armed_destination
+                 | Config.Board_attention_disabled | Config.Context_review_disabled
+                 | Config.Skill_applicability_disabled | Config.Workspace_memory_selection_disabled
+                 | Config.Keeper_excluded | Config.Access_unpublished
+                 | Config.Host_account_not_shared) -> None)
         reasons
     | Lane_switch -> None
 ;;

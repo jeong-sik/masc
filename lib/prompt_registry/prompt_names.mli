@@ -6,8 +6,6 @@
 val keeper : string
 (** The Keeper's standing rules. *)
 
-(** Read-only Tool-plan proposal assembly from exact capability references. *)
-
 val judge_decision : string
 (** A model order chooses one declared label per question. *)
 

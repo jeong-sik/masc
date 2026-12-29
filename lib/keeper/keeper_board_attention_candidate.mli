@@ -50,10 +50,9 @@ type judgment_source =
           to name and none is invented: the slot id is the whole
           provenance. *)
   | Vendor_system_one of system_one_provenance
-      (** System One answered before any catalog slot was tried.
-          It is not a slot and no AGENT_CORE attempt was allocated, so there
-          is no receipt. Its own provenance identifies the outbound request
-          and the response that answered it. *)
+      (** System One answered before any full Board review slot was tried.
+          The decision server or model order has its own provenance. It
+          cannot supply a receipt for a slot of the full Board lane. *)
 
 type judgment =
   { verdict : Keeper_board_attention_judgment.t

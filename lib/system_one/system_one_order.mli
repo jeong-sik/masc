@@ -14,7 +14,9 @@ type target =
 
 val targets : t -> target * target list
 
-type refusal = string Exact_lane_slot_outcome.unanswered
+type refusal =
+  | Before_dispatch of string
+  | Slot of string Exact_lane_slot_outcome.unanswered
 
 val refusal_detail : refusal -> string
 

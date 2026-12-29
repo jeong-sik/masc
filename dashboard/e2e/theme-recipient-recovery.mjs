@@ -135,4 +135,19 @@ export async function checkRecipientRecovery({ page, origin, size, capture }) {
   assert.deepEqual(calls, ['dawn', 'mist', 'dawn'])
   assert.deepEqual(approvals, calls)
   await show('recipient-back')
+
+  fail = true
+  await picker.selectOption('1')
+  await log.locator('.pb-passage-selection').getByRole('alert').waitFor()
+  await log.getByRole('button', { name: '전체 기록 보기' }).click()
+  await picker.waitFor({ state: 'detached' })
+  await log.getByRole('alert').waitFor()
+  assert.equal(await log.getByRole('button', { name: 'group-case' }).count(), 2)
+  fail = false
+  await log.getByTestId('pb-cable-passages-reread').click()
+  await log.getByRole('button', { name: 'group-case' }).first().waitFor()
+  assert.equal(await log.getByRole('alert').count(), 0)
+  assert.equal(reads.at(-1).historyForEvent ?? null, null)
+  assert.deepEqual(calls, ['dawn', 'mist', 'dawn'])
+  assert.deepEqual(approvals, calls)
 }

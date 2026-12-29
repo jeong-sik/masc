@@ -225,7 +225,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
       // Keep the recipient picker mounted, including its keyboard focus.
       // Selecting a peer does not change whether the reader follows updates.
       choose(selection)
-      setState(old => old.kind === 'read' ? { ...old, stale: undefined, recipient: 'checking' } : old)
+      setState(old => old.kind === 'read' ? { ...old, recipient: 'checking' } : old)
     } else if (load.kind !== 'follow') {
       choose(selection)
       // Keep the first page's anchor across both selection and follow-up
@@ -387,7 +387,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
                 pending.current?.abort()
                 pending.current = null
                 dirty.current = false
-                if (recipient) setState({ kind: 'read', outcome })
+                if (recipient) setState({ kind: 'read', outcome, stale: state.stale })
                 choose(null)
               }}>전체 기록 보기</button>
               ${anchor && html`

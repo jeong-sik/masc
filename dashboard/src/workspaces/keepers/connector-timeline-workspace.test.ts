@@ -1267,7 +1267,9 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.keyDown(question, { key: 'Enter', metaKey: true, isComposing: true })
     expect(posts).toEqual([])
     fireEvent.click(drawer.getByRole('button', { name: '보내기' }))
-    await drawer.findByText('answer-from-keeper')
+    // happy-dom takes the Markdown renderer's escaped-text path. The reply
+    // still belongs to the same exchange as its selected sources.
+    await waitFor(() => expect(drawer.getByRole('article').textContent).toContain('answer-from-keeper'))
     expect(posts).toHaveLength(1)
     const request = JSON.parse(String(posts[0]?.body))
     expect(request.name).toBe('unattached')

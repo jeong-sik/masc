@@ -342,11 +342,18 @@ let retain_planned_with ~write_checkpoint_bytes ~session_dir ~(reference : Keepe
       recover_unwind exn (Printexc.get_raw_backtrace ())
   | exn -> recover_unwind exn (Printexc.get_raw_backtrace ())
 
+(* A retained head planned in full holds the same history as one planned onto
+   the canonical; only this line tells them apart. *)
+let log_retain_plan (reference : Keeper_checkpoint_ref.t) (route, planned) =
+  Log.Keeper.info "checkpoint_retain trace_id=%s turn_count=%d plan=%s"
+    (Keeper_id.Trace_id.to_string reference.trace_id) reference.turn_count (plan_route_label route);
+  planned
+
 let retain_exact_snapshot_with ~write_checkpoint_bytes ~session_dir snapshot =
   retain_planned_with ~write_checkpoint_bytes ~session_dir ~reference:snapshot.reference
     ~plan:(fun session_dir ->
       plan_snapshot_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot
-      |> snd
+      |> log_retain_plan snapshot.reference
       |> Result.map_error (fun error -> Candidate_unencodable error))
 
 let retain_exact_snapshot ~session_dir snapshot =
@@ -360,7 +367,7 @@ let retain_exact_tail_snapshot ~session_dir snapshot =
     ~reference:(exact_tail_snapshot_reference snapshot)
     ~plan:(fun session_dir ->
       plan_tail_snapshot_for_session ~session_dir ~boundary:Objects.Turn_continues snapshot
-      |> snd
+      |> log_retain_plan (exact_tail_snapshot_reference snapshot)
       |> Result.map_error cas_error_of_tail_plan_error)
 
 type release_failure =

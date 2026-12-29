@@ -482,13 +482,13 @@ export function mountStudio(host, bridge) {
   const played = () => loop ?? { startTick: 0, endTick: maxTick }
   // The page can stand before the range that repeats, or at the end, where nothing begins any more.
   const standing = () => clamp(tick, played().startTick, played().endTick - 1)
-  function seek(value, follow = true) {
+  function seek(value, follow = true, refresh = drawRoll) {
     pausedTick = null
     entry = null
     const page = first
     updateTime(value, follow)
     player.move(songMidi, wish(), standing())
-    if (!picked.length && (view !== 'roll' || first === page)) drawRoll()
+    if (!picked.length && (view !== 'roll' || first === page)) refresh()
   }
   function stop(reset = true) {
     pausedTick = null
@@ -559,10 +559,15 @@ export function mountStudio(host, bridge) {
       made = null
       render()
     }
-    if (fromStart && range) seek(range.startTick)
-    else adjust()
+    if (fromStart && range) {
+      // A loop on the same page moves two overlays. Only the new-note
+      // fields follow its start. Paging and clearing the entry still redraw.
+      const t = track()
+      const refresh = view === 'roll' && !entry && t ? () => drawInspector(t, null, writable()) : drawRoll
+      seek(range.startTick, true, refresh)
+    } else adjust()
     roll.repeat(range)
-    ui.loop.setAttribute('aria-pressed', String(!!range))
+    updateControl(ui.loop, { pressed: !!range })
     updateArrangement()
     drawNotation()
   }
@@ -1424,6 +1429,10 @@ export function mountStudio(host, bridge) {
       step: step(),
       meter: (v) => meterAt(timing, v),
     })
+    drawInspector(t, n, editable)
+    drawNotation()
+  }
+  function drawInspector(t, n, editable) {
     const at = n ?? insertionPoint(), chosen = pickedNotes()
     const label = n || entry ? pitchName(at.pitch) : editable ? '새 음' : '원본'
     writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : label)
@@ -1460,7 +1469,6 @@ export function mountStudio(host, bridge) {
     updateControl(ui.insert, { disabled: locked })
     updateControl(ui.rest, { disabled: locked })
     showSaveState(!!propertyInput)
-    drawNotation()
   }
   function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return

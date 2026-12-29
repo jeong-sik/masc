@@ -85,7 +85,8 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
   strip.append(row)
   container.after(strip)
 
-  function label(action, edit = false) {
+  function label(action, edit = false, bounds = false) {
+    row.classList.toggle('is-loop', bounds)
     updateControl(properties, { hidden: !edit })
     updateControl(mode, { hidden: edit })
     writeLabel(edit ? properties : mode, action)
@@ -107,8 +108,19 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
 
   const labels = { note: '이동', length: '길이 조절', velocity: '세기 조절' }
   const count = state => state.picked.size > 1 ? ' · ' + state.picked.size + '개' : ''
+  function loop(state, range, moving) {
+    if (!range) return show(state, '눈금자', null, moving
+      ? '곡 안에서 한 칸 이상 끌어 주세요' : '클릭해 이동 · 끌어서 A–B 반복')
+    label(moving ? '반복 설정' : '반복 구간', false, true)
+    writeLabel(key, 'A ' + position(state, range.startTick))
+    writeLabel(when, 'B ' + position(state, range.endTick))
+    writeLabel(length, '')
+    writeLabel(strength, '')
+    writeLabel(hint, moving ? '놓아서 설정 · Esc 취소' : '끌어서 변경 · L 해제')
+  }
   function selection(state) {
     const at = state.lead ?? (state.entry && { ...state.entry, duration: state.step })
+    if (!at && state.loop) return loop(state, state.loop, false)
     const name = !state.writable ? '읽기 전용' : state.lead ? '속성 I' + count(state) : at ? '입력' : '피아노 롤'
     const help = !state.writable ? '원본 트랙 · 새 파트에서 편집할 수 있습니다'
       : at ? '시작 ' + at.tick + '틱 · 4분음표 ' + state.ppq + '틱 · 곡 처음은 0' : '빈 곳을 누르면 입력 · 끌면 여러 음 선택'
@@ -117,16 +129,7 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
   return {
     selection,
     reveal: () => strip.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
-    loop(state, range, moving) {
-      if (!range) return show(state, '눈금자', null, moving
-        ? '곡 안에서 한 칸 이상 끌어 주세요' : '클릭해 이동 · 끌어서 A–B 반복')
-      label(moving ? '반복 설정' : '반복 구간')
-      writeLabel(key, 'A ' + position(state, range.startTick))
-      writeLabel(when, 'B ' + position(state, range.endTick))
-      writeLabel(length, '')
-      writeLabel(strength, '')
-      writeLabel(hint, moving ? '놓아서 설정 · Esc 취소' : '끌어서 변경 · L 해제')
-    },
+    loop,
     point(state, note, input) {
       if (note) show(state, state.writable ? '음표' : '읽기 전용', note,
         state.writable ? '끌어서 이동 · 끝을 끌어 길이 조절' : '원본 트랙')

@@ -619,7 +619,7 @@ export function pianoRoll(container, palette, actions) {
   function drawLoop() {
     const loop = drag?.kind === 'loop' && drag.moved ? drag.preview : state.loop
     const end = state.first + state.beats * state.ppq
-    band.hidden = !painted || !loop || loop.endTick <= state.first || loop.startTick >= end
+    updateControl(band, { hidden: !painted || !loop || loop.endTick <= state.first || loop.startTick >= end })
     if (band.hidden) return
     const startTick = Math.max(loop.startTick, state.first)
     const width = Math.min(end, loop.endTick) - startTick
@@ -904,6 +904,7 @@ export function pianoRoll(container, palette, actions) {
       if (drag?.kind === 'loop') interrupt(false)
       state = { ...state, loop }
       drawLoop()
+      if (!drag && !container.hidden) showSelection()
     },
     reveal: readout.reveal,
     viewport(first, high, beats, octaves = state?.octaves) {

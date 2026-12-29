@@ -214,6 +214,19 @@ for r in paths["runs"]:
 quality=dict(samples=series,selected=lowest+1,pts=float(times[lowest]["pts_time"]),score=scores[lowest],
              failed=bad["pictures"]["total"]-bad["pictures"]["sequential"],passed=sum(r["passed"] for r in series),
              ordered=sum(r["frames"]==480 and r["packets"]==750 for r in series),sha=paths["input_sha256"])
+second=root/"ordered"/"paths.json"
+update=read(second)
+assert update["source"]==sources["ordered"]["sha"] and update["input_sha256"]==quality["sha"]
+assert update["aircheck"]==paths["aircheck"] and len(update["runs"])==len(paths["runs"])
+quality["updated"]=[]
+for prev,row in zip(paths["runs"],update["runs"],strict=True):
+    for key in ("condition","receiver_latency_ms","batch","latency_ms","jitter_ms","drop_each","blackout_s"):
+        assert prev[key]==row[key]
+    quality["updated"].append(dict(name=row["condition"],ms=row["receiver_latency_ms"],i=row["batch"],
+        passed=row["complete"],dropped=row["sent"]["dropped"],frames=row["pictures"]["total"],packets=row["aac"]["total"]))
+quality["updated_passed"]=sum(x["passed"] for x in quality["updated"])
+quality["updated_clean"]=sum(x["rx"]==x["tx"]==0 for x in update["runs"])
+shutil.copyfile(second,raw/"ordered-receptions.json")
 save(raw/"srt-quality.json",quality)
 print("SSIM",lowest+1,quality["pts"],quality["score"],"sampled",len(scores),"passed",quality["passed"],flush=True)
 

@@ -161,12 +161,15 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
 .damage-grid{margin-block:26px}
 .latencies{margin-top:18px}
 #path-groups{margin-top:16px}
-.route-row{display:grid;align-items:center;gap:12px;grid-template-columns:2fr 1fr auto;border-bottom:1px solid var(--line);padding:10px 0;color:var(--soft);font-size:.91rem}
+.route-row{display:grid;align-items:center;gap:12px;grid-template-columns:1.6fr 1fr 1fr;border-bottom:1px solid var(--line);padding:10px 0;color:var(--soft);font-size:.91rem}
 .route-row b{color:var(--paper);font:600 .88rem var(--digits)}
 .route-bar{display:flex;gap:4px}
 .route-bar i{display:grid;place-items:center;flex:1;min-height:20px;background:#17433b;color:#99edd9;border-radius:4px;font:750 .8rem var(--digits)}
 .route-bar i[data-lost]{background:#4a292a;color:#ffa68d}
-@media(max-width:560px){.route-row{grid-template-columns:1fr auto;gap:6px}.route-bar{grid-row:2;grid-column:1/-1}}
+.path-stat{display:grid;gap:5px}
+.path-caption{display:flex;align-items:center;gap:6px;justify-content:space-between;color:var(--paper);font-size:.87rem}
+.path-stat small{color:var(--muted);font-size:.79rem}
+@media(max-width:720px){.route-row{grid-template-columns:1fr 1fr;gap:8px 16px;padding-block:15px}.route-row>span{grid-column:1/-1;font-weight:600;color:var(--paper)}.path-caption{flex-wrap:wrap}.route-row b{font-size:.81rem}}
 </style>
 </head>
 <body>
@@ -282,7 +285,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
   <section id="impairment" class="unit" aria-labelledby="damage">
     <div class="section-id">03　/　손실 재현</div>
     <h2 id="damage">파일 길이는 같아도 그림은 달랐습니다</h2>
-    <p class="prose">같은 16초를 SRT로 보냈습니다. 두 수신 파일은 1080p 영상 480장과 AAC 750개를 담고 있습니다. 두 송신기와 수신기 모두 정상 종료했습니다. 아래 두 화면은 같은 재생 시각에 표시된 프레임입니다.</p>
+    <p class="prose">전송 순서를 고치기 전 같은 16초를 SRT로 보냈습니다. 두 수신 파일은 1080p 영상 480장과 AAC 750개를 담고 있습니다. 두 송신기와 수신기 모두 정상 종료했습니다. 아래 두 화면은 같은 재생 시각에 표시된 프레임입니다.</p>
     <div class="lanes reverse damage-grid">
       <figure>
         <div class="split" id="reveal">
@@ -304,7 +307,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     </div>
     <div class="block">
       <h3 id="receiver-total"></h3>
-      <p class="details">한 기기 안에 6가지 전송 조건을 만들고, 지연 설정마다 같은 구간을 네 번씩 보냈습니다. 실험마다 64×36으로 축소해 디코딩한 영상과 압축 AAC의 순서, 시각과 오류를 확인했습니다.</p>
+      <p class="details">한 기기 안에서 같은 입력을 같은 차단·지연 조건으로 네 번씩 보냈습니다. 영상은 64×36으로 디코딩해 모든 프레임을 대조하고 압축 AAC의 순서, 시각과 오류를 확인했습니다. 녹색 ✓는 해당 회차의 수신 성공입니다.</p>
       <div class="keys latencies" role="group" aria-label="수신기 지연 설정">
         <button data-delay="200" type="button" aria-pressed="true">200 ms</button>
         <button data-delay="600" type="button" aria-pressed="false">600 ms</button>
@@ -312,8 +315,8 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       </div>
       <div id="path-groups" aria-live="polite"></div>
       <p id="per-delay" class="metric"></p>
-      <p class="details">55ms와 420ms 차단은 송신 데이터가 들어온 순간부터 양방향에 적용했습니다. 24회 모두 영상 480장이 도착했고 AAC는 749개만 남았습니다. 이 시험으로 실제 인터넷 회선의 성공률을 추정할 수는 없습니다.</p>
-      <div class="links"><a href="media/missing.mp4" download>음성 패킷 누락 MP4</a><a href="data/srt-receptions.json">72회 원본</a><a href="data/srt-decode.txt">디코더 오류</a></div>
+      <p class="details">송신 데이터가 들어온 순간부터 양방향으로 55ms 또는 420ms를 차단했습니다. 전송 간격이 달라져 같은 차단 시간에 들어간 패킷 수가 달랐습니다. 각 칸 아래는 네 번 동안 송신 방향에서 제외한 데이터그램의 합계입니다. 실제 인터넷 회선의 성공률은 별도로 확인해야 합니다.</p>
+      <div class="links"><a href="media/missing.mp4" download>음성 패킷 누락 MP4</a><a href="data/srt-receptions.json">이전 72회 기록</a><a href="data/ordered-receptions.json">변경 후 72회 기록</a><a href="data/srt-decode.txt">디코더 오류</a></div>
     </div>
   </section>
   <section class="unit" id="checks" aria-labelledby="level">
@@ -575,38 +578,51 @@ share.oninput=reveal
 reveal()
 put("different","순서대로 맞지 않은 그림 "+quality.failed+"장")
 put("difference",quality.selected+"번째 그림 · "+quality.pts.toFixed(3)+"초 · SSIM "+quality.score.toFixed(4)+" / 1")
-put("receiver-total","정상 종료 "+quality.samples.length+"회 중 내용과 시각이 일치한 수신본은 "+quality.passed+"개였습니다")
+put("receiver-total","72회 중 완전 수신 "+quality.passed+"회 → "+quality.updated_passed+"회")
 function showDelay(key){
   const group=el("path-groups")
   group.replaceChildren()
-  const current=quality.samples.filter(r=>r.ms===Number(key))
-  for (const [code,label] of Object.entries(paths)){
-    const trials=current.filter(r=>r.name===code).sort((a,b)=>a.i-b.i)
-    const row=document.createElement("div"), title=document.createElement("span")
-    const marks=document.createElement("span"), amount=document.createElement("b")
+  const results=[]
+  for(const [code,label] of Object.entries(paths)){
+    const row=document.createElement("div"),name=document.createElement("span")
     row.className="route-row"
     row.dataset.condition=code
-    title.textContent=label
-    marks.className="route-bar"
-    marks.setAttribute("aria-hidden","true")
-    for (const trial of trials){
-      const badge=document.createElement("i")
-      if(!trial.passed)badge.dataset.lost="true"
-      badge.textContent=trial.passed?"✓":"×"
-      badge.title=(trial.i+1)+"회 · 송신 방향 제외 "+trial.dropped+"개 · 수신 "+trial.frames+"장 / AAC "+trial.packets+"개"
-      marks.append(badge)
+    name.textContent=label
+    row.append(name)
+    for(const [method,caption] of [["samples","기존"],["updated","변경 후"]]){
+      const trials=quality[method].filter(r=>r.ms===Number(key)&&r.name===code).sort((a,b)=>a.i-b.i)
+      const stat=document.createElement("div"), title=document.createElement("div"),marks=document.createElement("span")
+      const amount=document.createElement("b"),count=document.createElement("small")
+      stat.className="path-stat"
+      stat.dataset.method=method
+      title.className="path-caption"
+      title.textContent=caption
+      marks.className="route-bar"
+      marks.setAttribute("aria-hidden","true")
+      for (const trial of trials){
+        const badge=document.createElement("i")
+        if(!trial.passed)badge.dataset.lost="true"
+        badge.textContent=trial.passed?"✓":"×"
+        badge.title=(trial.i+1)+"회 · 송신 방향 제외 "+trial.dropped+"개 · 수신 "+trial.frames+"장 / AAC "+trial.packets+"개"
+        marks.append(badge)
+      }
+      const n=trials.filter(t=>t.passed).length
+      amount.textContent=n+" / "+trials.length
+      amount.setAttribute("aria-label",trials.length+"회 중 "+n+"회 통과")
+      title.append(amount)
+      count.textContent=fmt(trials.reduce((m,t)=>m+t.dropped,0))+"개 제외"
+      stat.append(title,marks,count)
+      row.append(stat)
+      results.push([method,n])
     }
-    const n=trials.filter(t=>t.passed).length
-    amount.textContent=n+" / "+trials.length
-    amount.setAttribute("aria-label",trials.length+"회 중 "+n+"회 통과")
-    row.append(title,marks,amount)
     group.append(row)
   }
-  put("per-delay",fmt(Number(key))+"ms로 받은 "+current.length+"개 중 "+current.filter(t=>t.passed).length+"개가 통과했습니다.")
+  const total=(method)=>results.filter(r=>r[0]===method).reduce((a,r)=>a+r[1],0)
+  put("per-delay",fmt(Number(key))+"ms · 각 24회 중 완전 수신 "+total("samples")+"회 → "+total("updated")+"회")
 }
 bindGroup("delay",showDelay)
 showDelay("200")
-const names={impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+const names={ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

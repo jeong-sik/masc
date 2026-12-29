@@ -159,7 +159,6 @@ async function exercise(browser,name,width,height) {
       }
     }
     await shot("relay","#outputs")
-    const impairment=getJson("data/srt-receptions.json")
     log.quality={points:[],profiles:[]}
     const pair=await pg.locator("#reveal img").evaluateAll(images=>Promise.all(images.map(async v=>{
       await v.decode()
@@ -180,15 +179,20 @@ async function exercise(browser,name,width,height) {
     await share.evaluate(slider=>{slider.value="50";slider.dispatchEvent(new Event("input",{bubbles:true}))})
     for(const ms of [1000,600,200]){
       await pg.click('[data-delay="'+ms+'"]')
-      const observed=await pg.locator(".route-row").evaluateAll(nodes=>nodes.map(row=>({
-        name:row.dataset.condition,pass:[...row.querySelectorAll("i")].map(b=>!b.dataset.lost)})))
-      assert.equal(observed.length,6)
-      for (const group of observed) {
-        const orig=impairment.runs.filter(r=>r.condition===group.name&&r.receiver_latency_ms===ms)
-          .sort((a,b)=>a.batch-b.batch)
-        assert.deepEqual(group.pass,orig.map(r=>r.complete))
+      for(const [method,file] of [["samples","srt-receptions"],["updated","ordered-receptions"]]){
+        const reports=getJson("data/"+file+".json")
+        const observed=await pg.locator('.path-stat[data-method="'+method+'"]').evaluateAll(nodes=>nodes.map(el=>({
+          name:el.parentNode.dataset.condition,pass:[...el.querySelectorAll("i")].map(b=>!b.dataset.lost),
+          dropped:parseInt(el.querySelector("small").textContent.replaceAll(",",""))
+        })))
+        assert.equal(observed.length,6)
+        for (const g of observed){
+          const orig=reports.runs.filter(r=>r.condition===g.name&&r.receiver_latency_ms===ms).sort((a,b)=>a.batch-b.batch)
+          assert.deepEqual(g.pass,orig.map(r=>r.complete))
+          assert.equal(g.dropped,orig.reduce((a,b)=>a+b.sent.dropped,0))
+        }
+        log.quality.profiles.push([ms,method,observed.flatMap(t=>t.pass).filter(Boolean).length])
       }
-      log.quality.profiles.push([ms,observed.flatMap(t=>t.pass).filter(Boolean).length])
       await bounds()
     }
     await shot("loss","#impairment")

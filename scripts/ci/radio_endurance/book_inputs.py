@@ -9,6 +9,7 @@ assert re.fullmatch("[a-f0-9]{40}",source)
 runs=json.loads(os.environ["SOURCE_RUNS"])
 item=folder/"source-runs.json"
 expected={
+    "ordered":("radio-buffer","srt-delay","1f668c844eff2550f1a9f2e478fce7762463a6fd"),
     "impairment":("radio-buffer","srt-delay","35f4e8f7e642587fd6f76442afdc0cedc1a5839d"),
     "storage":("radio-reopen","reopened",source),
     "programme":("radio-archive","archive","f6bc7c5bbccd6c5842dfaf1ec303cc2a3e55a0ed"),

@@ -43,6 +43,7 @@ type draft =
   ; text : string
   ; sources : int list
   ; objections : int list
+  ; other_memory : int list
   }
 
 type verdict = Supported | Unsupported | Insufficient
@@ -441,17 +442,24 @@ let narrate scene selected =
       else
         let objections = objections scene sources in
         let extra = List.filter (fun n -> not (Positions.mem n allowed)) objections in
-        Ok { selected = selected @ extra; text; sources; objections })
+        let accounted = Positions.of_list (sources @ objections) in
+        let other_memory = List.filter (fun n ->
+          scene.rows.(n - 1).kind = Memory && not (Positions.mem n accounted)) selected in
+        Ok { selected = selected @ extra; text; sources; objections; other_memory })
 ;;
 
 let review scene draft =
-  (* The reviewer must see a known objection even when the draft omitted
-     it. It is not a citation and cannot support an otherwise ungrounded claim. *)
+  (* A later observation can qualify a claim without any recorded edge.
+     Keep those records separate from both citations and known objections. *)
   let input = [ evidence scene draft.sources; "draft", string draft.text ] in
-  let input = match draft.objections with
+  let include_records name rows input =
+    match rows with
     | [] -> input
-    | rows -> ("counterevidence", `List (List.map (numbered scene ~details:true) rows)) :: input
+    | _ :: _ -> (name, `List (List.map (numbered scene ~details:true) rows)) :: input
   in
+  let input = input
+    |> include_records "counterevidence" draft.objections
+    |> include_records "other_memory" draft.other_memory in
   let verdict =
     `Assoc
       [ "type", string "string"
@@ -477,6 +485,7 @@ let publish ~selectors ~narrator ~reviewer draft =
     ; "reviewer_runtime_id", string reviewer
     ; "selected", numbers draft.selected
     ; "sources", numbers draft.sources
+    ; "reviewed_memory", numbers (draft.objections @ draft.other_memory)
     ; "text", string draft.text
     ]
 ;;

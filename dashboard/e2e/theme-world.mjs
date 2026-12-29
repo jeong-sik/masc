@@ -93,9 +93,11 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     if (asked.focus === null) {
       if (asked.evidence.every(row => row.kind === 'memory' && row.fact_id)) {
         const sources = ['west-tide', 'west-tide-limit'].map(id => asked.evidence.findIndex(row => row.fact_id === id) + 1)
+        const pier = asked.evidence.findIndex(row => row.fact_id === 'pier') + 1
         return route.fulfill({ json: {
           text: '기억 전체에서 썰물 때의 이용 규정 두 건을 찾았습니다. 서로 다른 내용을 담고 있습니다.',
-          selected: sources, sources, runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'],
+          selected: [...sources, pier], sources, reviewed_memory: [pier],
+          runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'],
           reviewer_runtime_id: 'gallery-reader',
         } })
       }
@@ -253,6 +255,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.equal(questions[3].focus, null)
   assert.equal(questions[3].memory_range.to_unix, instant / 1000)
+  assert.equal(questions[3].memory_range.missing_evidence, 0)
   assert.deepEqual(questions[3].evidence.find(row => row.seq === 47), { kind: 'memory', seq: 47 })
   assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'executing')
   assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
@@ -311,6 +314,16 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
   await world.locator('.wl-report').scrollIntoViewIfNeeded()
   await capture(page, size + '-world-collection')
+  await report.locator('summary').click()
+  const checked = report.getByRole('list', { name: '인용 외에 검토한 기억' })
+  await checked.getByRole('link', { name: '서쪽 부두가 다시 열렸다.' }).waitFor()
+  assert.equal(await report.getByRole('list', { name: '해설의 근거' }).getByRole('link').count(), 2)
+  assert.equal(await checked.getByRole('link').count(), 1)
+  assert.equal(questions.length, 7)
+  assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await checked.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-reviewed-memory')
+  console.info(size, 'World kept the uncited memory available for inspection without adding a citation or another call')
   console.info(size, 'World selected from all current memories without sending search text or other places')
   assert.deepEqual(log.faults, [])
   console.info(size, 'World sent two conflicting current revisions outside the selected period without browser prose')

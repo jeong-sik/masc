@@ -971,6 +971,7 @@ describe('Keeper connections', () => {
       if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
+      if (url.includes('/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
       if (url.includes('/graphql')) {
         return json({ data: {
           gateConnectors: [],
@@ -1007,7 +1008,9 @@ describe('Keeper connections', () => {
     await act(async () => {
       resolvers[0]!(json({ error: { message: 'stale refresh error' } }, 400))
     })
+    expect(within(view.getByTestId('keeper-service-logins')).queryByRole('alert')).toBeNull()
     expect(view.queryByRole('alert')).toBeNull()
+    expect(view.queryByText(/stale refresh error/)).toBeNull()
     expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('true')
 
     // Settling Request 2 unlocks cleanly

@@ -68,7 +68,7 @@ type skill_write = {
 (* Model.next_modal_submission_id allocates strictly positive numbers. *)
 let action_refresh_id = 0
 
-type action_progress = Awaiting_receipt | Acknowledged | Uncertain_result
+type action_progress = Awaiting_receipt of int option | Acknowledged | Uncertain_result
 
 type pending_action = {
   worker : string;
@@ -79,7 +79,6 @@ type pending_action = {
 
 type action_intent =
   | Submit_action
-  | Recover_action
   | Check_action
   | Repeat_action of {
       previous : pending_action;

@@ -7,6 +7,13 @@ val invalidate_impact : Runtime_state.t -> Runtime_state.t
 (** Re-read the installation's connections on the next visible step.
     A notice about wiring does not change the open log or the inventory. *)
 
+val live_action_worker :
+  Wire_lane_addons.lane_addons_snapshot -> Runtime_state.pending_action -> bool
+
+val unlisted_actions : session:Rbac.auth_session -> Runtime_state.t -> Runtime_state.pending_action list
+(** Locally tracked requests that cannot be refreshed from the live inventory.
+    The operator can still ask for a specific receipt. *)
+
 val apply_lane_addons :
   observed_at:Clock.Mono.t -> Wire_lane_addons.lane_addons_snapshot -> Runtime_state.t -> Runtime_state.t
 

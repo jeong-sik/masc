@@ -778,8 +778,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      copy ID (full CLI via `/addon`).
      The action form and `/addon act` share pending requests. The detail pane
      shows `/addon status <instance_id> <request_id>` for a read-only check.
-     The TUI rechecks queued and running requests on Add-on updates. Repeating
-     the same input on the same worker checks the old request first. A known
+     The TUI rechecks queued and running requests on Add-on updates while
+     their worker is live. If it leaves the list, the Installations detail
+     pane keeps the original IDs and manual commands, even on an empty list.
+     Repeating the same input on the same worker checks the old request first. A known
      queued request that has finished allows a new execution. After a lost
      response, a lookup rejected with HTTP 400 can lead to admission under
      the original ID, only when you resubmit that input. The server decides

@@ -63,15 +63,19 @@ let action_input action = action |> Yojson.Safe.to_string |> Agent_core_sha256.d
 let post_action ?modal ~instance_id ~expected_incarnation ~request action (m : Model.t) =
   let submission_id, m = action_number modal m in
   let pending = m.runtime.addon_pending_actions in
-  let request_id, addon_pending_actions, intent = match request with
+  let request_id, addon_pending_actions = match request with
     | `New ->
         let request_id = "tui-addon-" ^ Random_id.uuid_v7 () in
         let item : Runtime_state.pending_action =
-          { worker = instance_id; request = request_id; input = action_input action; progress = Awaiting_receipt } in
-        request_id, item :: pending, Runtime_state.Submit_action
+          { worker = instance_id; request = request_id; input = action_input action;
+            progress = Awaiting_receipt (Some submission_id) } in
+        request_id, item :: pending
     | `Recover (item : Runtime_state.pending_action) ->
-        item.request, pending, Runtime_state.Recover_action in
-  let runtime = { m.runtime with addon_pending_actions; addon_action_visit = Some (submission_id, intent) } in
+        let recovery (other : Runtime_state.pending_action) =
+          if String.equal other.request item.request && String.equal other.worker item.worker
+          then { other with progress = Awaiting_receipt None } else other in
+        item.request, List.map recovery pending in
+  let runtime = { m.runtime with addon_pending_actions; addon_action_visit = Some (submission_id, Submit_action) } in
   { m with runtime }, [Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_lane_addon_action
     { instance_id; expected_incarnation; request_id; submission_id; action } }]
 

@@ -30,6 +30,16 @@ let impact_sources id (snap : Wire_lane_addons.lane_addons_snapshot) =
   let by_id (a, _, _, _) (b, _, _, _) = String.compare a b in
   snap.configuration_complete, snap.issues, List.sort by_id (List.map source snap.declarations)
 
+let live_action_worker (snap : Wire_lane_addons.lane_addons_snapshot) (item : Runtime_state.pending_action) =
+  List.exists (fun (inst : Wire_lane_addons.addon_instance) ->
+    inst.runtime_presence = Addon_live && String.equal inst.instance_id item.worker) snap.instances
+
+let unlisted_actions ~session (t : Runtime_state.t) =
+  if not (Rbac.is_allowed session Rbac.Workspace_write) then [] else
+  match Observed.to_option t.lane_addons with
+  | None -> []
+  | Some snap -> List.filter (fun item -> not (live_action_worker snap item)) t.addon_pending_actions
+
 let apply_lane_addons ~observed_at snap (t : Runtime_state.t) =
   let lane_addons = Observed.settle (Observed.answer ~observed_at snap) t.lane_addons in
   let next = { t with lane_addons } in

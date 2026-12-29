@@ -142,7 +142,8 @@ let lane_addons ~now
         if not (Rbac.is_allowed m.auth_session Rbac.Workspace_write) then []
         else List.filter_map (fun (item : Runtime_state.pending_action) ->
           match item.progress with
-          | Awaiting_receipt | Uncertain_result -> None
+          | Awaiting_receipt _ | Uncertain_result -> None
+          | Acknowledged when not (Runtime_addons_store.live_action_worker snap item) -> None
           | Acknowledged ->
               Some (Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_action_status
                 { instance_id = item.worker; request_id = item.request; submission_id = Runtime_state.action_refresh_id } }))

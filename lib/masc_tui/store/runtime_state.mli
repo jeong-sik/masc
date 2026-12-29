@@ -73,7 +73,9 @@ type skill_write = {
 val action_refresh_id : int
 (** A read from the rack refresh. It cannot own a form or resume a submission. *)
 
-type action_progress = Awaiting_receipt | Acknowledged | Uncertain_result
+type action_progress = Awaiting_receipt of int option | Acknowledged | Uncertain_result
+(** Only the original POST can rule out admission by returning a refusal.
+    Its submission number is discarded when a recovery POST is sent. *)
 
 type pending_action = {
   worker : string;
@@ -84,7 +86,6 @@ type pending_action = {
 
 type action_intent =
   | Submit_action
-  | Recover_action
   | Check_action
   | Repeat_action of {
       previous : pending_action;

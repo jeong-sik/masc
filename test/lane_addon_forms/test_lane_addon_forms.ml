@@ -98,40 +98,105 @@ let unlisted () =
   Alcotest.(check bool) "a valid object with no required selection stays raw" true
     (selector (envelope plain) = Nav.Json_action)
 
+let instance_id = "dispute-worker"
+let now = Clock.Mono.of_ns 1_500_000_000L
+
+let post = function
+  | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {request_id;submission_id;_};_}] ->
+      request_id, submission_id
+  | _ -> Alcotest.fail "expected exactly one post"
+
+let lookup request = function
+  | [Cmd.Http_get {req=Cmd.Get_lane_addon_action_status {instance_id=worker;request_id;submission_id};_}] ->
+      Alcotest.(check (pair string string)) "original worker and request" (instance_id,request) (worker,request_id);
+      submission_id
+  | _ -> Alcotest.fail "expected exactly one status lookup, without another post"
+
+let step (m : Model.t) request_id submission_id operation result =
+  let reply = Msg.Reply_lane_addon_action_receipt {instance_id;request_id;submission_id;operation;result} in
+  Update.step ~now m (Msg.Http_reply {epoch=m.epoch;reply})
+let reply m id n op result = fst (step m id n op result)
+let payload = {|{"revision":7,"kind":"dispute"}|}
+let action = Yojson.Safe.from_string payload
+let initial () = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+
+let read id ?(worker=instance_id) ?(input=action) state result =
+  let receipt : Action.receipt = {instance_id;incarnation=worker;request_id=id;
+    requester="operator";executor=None;input_sha256="";action=input;state;result;detail=None} in
+  Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id:id (Action.to_json receipt)
+  |> Result.map_error (fun reason -> Msg.Decode_error reason)
+
+module Slash = Masc_tui_keymap.Slash
+let slash m text = match Slash.parse text with
+  | Ok parsed -> Update.execute_slash ~now m parsed
+  | Error _ -> Alcotest.fail "expected a valid slash command"
+let missing = Error (Msg.Http_error {status=400;body="";api_error=None})
+
+let run = "/addon act " ^ instance_id ^ " " ^ payload
+let worker = { (decode ~name:"test" (`Assoc [])) with instance_id }
+
+let refresh (m : Model.t) instances =
+  let empty = Wire_lane_addons.decode_lane_addons (`Assoc ["instances",`List []]) |> ok in
+  Update.step ~now m (Msg.Http_reply {epoch=m.epoch;reply=Msg.Reply_lane_addons (Ok {empty with instances})})
+
+let late_refusal () =
+  let sending, commands = slash (initial ()) run in
+  let id, first = post commands in
+  let second, commands = slash sending ("/addon act " ^ instance_id ^ {| {"kind":"another"}|}) in
+  let other, visit = post commands in
+  let retired = reply second id first `Post missing in
+  Alcotest.(check bool) "the first refusal retires only its own request" true
+    (match retired.runtime.addon_pending_actions, retired.runtime.addon_action_visit with
+     | [item], Some (current, Submit_action) -> item.request = other && current = visit
+     | _ -> false);
+  let _, commands = slash retired run in
+  Alcotest.(check bool) "an explicitly refused action can start again" true (fst (post commands) <> id);
+  let checking, commands = slash sending run in
+  let recovering, commands = step checking id (lookup id commands) `Lookup missing in
+  let same, retry = post commands in
+  Alcotest.(check string) "recovery keeps the request id" id same;
+  let unresolved = reply recovering id retry `Post missing in
+  let still_unresolved = reply unresolved id first `Post missing in
+  let _, commands = slash still_unresolved run in
+  ignore (lookup id commands)
+
+let retired_worker () =
+  let sending, commands = slash (initial ()) run in
+  let id, first = post commands in
+  let acknowledged = reply sending id first `Post (read id Queued None) in
+  let tracked (m : Model.t) = Runtime_addons_store.unlisted_actions ~session:m.auth_session m.runtime in
+  let retiring = { worker with runtime_presence = Addon_retained } in
+  let replacement = { worker with instance_id = "replacement" } in
+  List.iter (fun instances ->
+    let model, commands = refresh acknowledged instances in
+    Alcotest.(check bool) "no automatic lookup or resubmission for a retired worker" true (commands = []);
+    Alcotest.(check bool) "manual recovery retains the original coordinates" true
+      (match tracked model with
+       | [item] -> item.worker = instance_id && item.request = id
+       | _ -> false);
+    Alcotest.(check bool) "pending requests stay private while reauthenticating" true
+      (tracked {model with auth_session=Rbac.Probing_health} = []);
+    let manual, commands = slash model ("/addon status " ^ instance_id ^ " " ^ id) in
+    let missed = reply manual id (lookup id commands) `Lookup missing in
+    let _, commands = refresh missed [worker] in
+    ignore (lookup id commands);
+    let stopped, commands = slash missed ("/addon forget " ^ instance_id ^ " " ^ id ^ " --allow-duplicate") in
+    Alcotest.(check bool) "forgetting stops tracking without a remote operation" true
+      (tracked stopped = [] && stopped.runtime.addon_pending_actions = [] && commands = []))
+    [[]; [retiring; replacement]; [replacement]]
+
 let receipt_recovery () =
-  let instance_id = "dispute-worker" in
-  let now = Clock.Mono.of_ns 1_500_000_000L in
   let submit (model : Model.t) form key payload =
     let opened, _ = Nav_forms.open_inline_modal model form in
     let modal = Option.get opened.inline_modal in
     let fields = List.map (fun (field : Model.modal_form_field) ->
       if String.equal field.key key then {field with value=payload} else field) modal.fields in
     Update_nav_submit.submit_inline_modal ~now {opened with inline_modal=Some {modal with fields}} in
-  let post = function
-    | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {request_id;submission_id;_};_}] ->
-        request_id, submission_id
-    | _ -> Alcotest.fail "expected exactly one post" in
-  let lookup request = function
-    | [Cmd.Http_get {req=Cmd.Get_lane_addon_action_status {instance_id=worker;request_id;submission_id};_}] ->
-        Alcotest.(check (pair string string)) "original worker and request" (instance_id,request) (worker,request_id);
-        submission_id
-    | _ -> Alcotest.fail "expected exactly one status lookup, without another post" in
-  let step (m : Model.t) request_id submission_id operation result =
-    let reply = Msg.Reply_lane_addon_action_receipt {instance_id;request_id;submission_id;operation;result} in
-    Update.step ~now m (Msg.Http_reply {epoch=m.epoch;reply}) in
-  let reply m id n op result = fst (step m id n op result) in
   let menu = Nav.Addon_invoke_action {instance_id; action_selector=Nav.Json_action} in
   let command = Nav.Addon_act_form {instance_id;expected_incarnation=instance_id} in
-  let payload = {|{"revision":7,"kind":"dispute"}|} in
-  let action = Yojson.Safe.from_string payload in
-  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
-  let sending, commands = submit initial menu "addon_action_payload" payload in
+  let sending, commands = submit (initial ()) menu "addon_action_payload" payload in
   let id, first = post commands in
-  let read ?(worker=instance_id) ?(input=action) state result =
-    let receipt : Action.receipt = {instance_id;incarnation=worker;request_id=id;
-      requester="operator";executor=None;input_sha256="";action=input;state;result;detail=None} in
-    Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id:id (Action.to_json receipt)
-    |> Result.map_error (fun reason -> Msg.Decode_error reason) in
+  let read = read id in
   let lost = reply sending id first `Post (Error (Msg.Transport (Health.Other_io "lost"))) in
   Alcotest.(check bool) "lost response keeps the entered action"
     true (Option.exists (fun (m : Model.inline_modal_state) ->
@@ -143,9 +208,7 @@ let receipt_recovery () =
     (Option.exists (fun (m : Model.inline_modal_state) -> m.submitting && m.submission_id=second) late.inline_modal);
   let success = Some (`Assoc ["disputed",`Bool true]) in
   let acknowledged = reply sending id first `Post (read Queued None) in
-  let snapshot = Wire_lane_addons.decode_lane_addons (`Assoc ["instances",`List []]) |> ok in
-  let refreshed, reads = Update.step ~now acknowledged
-      (Msg.Http_reply {epoch=acknowledged.epoch;reply=Msg.Reply_lane_addons (Ok snapshot)}) in
+  let refreshed, reads = refresh acknowledged [worker] in
   let background = lookup id reads in
   let done_, commands = step refreshed id background `Lookup (read Confirmed success) in
   Alcotest.(check bool) "an observation refresh removes settled actions without execution"
@@ -167,7 +230,6 @@ let receipt_recovery () =
     (fst (post commands) <> id);
   let _, commands = step { repeat with inline_modal = None } id fourth `Lookup (read Confirmed success) in
   Alcotest.(check bool) "closing the form cancels the continuation" true (commands = []);
-  let missing = Error (Msg.Http_error {status=400;body="";api_error=None}) in
   let _, commands = step checking id second `Lookup missing in
   Alcotest.(check string) "the host decides admission under the same id when the first reply was lost"
     id (fst (post commands));
@@ -179,10 +241,6 @@ let receipt_recovery () =
     (receipt.request_id=id && receipt.state=Confirmed && receipt.result_json=success);
   let _, commands = submit completed menu "addon_action_payload" payload in
   Alcotest.(check bool) "after completion a deliberate new action gets its own id" true (fst (post commands) <> id);
-  let module Slash = Masc_tui_keymap.Slash in
-  let slash m text = match Slash.parse text with
-    | Ok parsed -> Update.execute_slash ~now m parsed
-    | Error _ -> Alcotest.fail "expected a valid slash command" in
   let status, commands = slash { lost with inline_modal=None } ("/addon status " ^ instance_id ^ " " ^ id) in
   let check_id = lookup id commands in
   let _, commands = step status id check_id `Lookup missing in
@@ -207,6 +265,8 @@ let receipt_recovery () =
     (fst (post commands) <> id)
 
 let () = Alcotest.run "Lane action forms" ["submit", [
+  Alcotest.test_case "Late refusal and overlapping recovery" `Quick late_refusal;
+  Alcotest.test_case "Manual recovery outside the current worker list" `Quick retired_worker;
   Alcotest.test_case "One receipt across menu and command, failure and re-entry" `Quick receipt_recovery;
   Alcotest.test_case "Camera revision and default action" `Quick camera;
   Alcotest.test_case "Table command and cable schema" `Quick table;

@@ -31,6 +31,15 @@ UNFOLD = """(() => {
 
 PICTURES_READY = "[...document.images].every((picture) => picture.complete)"
 
+# A browser shows a broken picture; paper and an editor would show nothing.
+NAME_MISSING_PICTURES = """(() => {
+  for (const picture of [...document.images]) {
+    if (picture.naturalWidth !== 0 || getComputedStyle(picture).display === 'none') continue
+    const said = picture.alt.trim()
+    picture.replaceWith(said === '' ? '[그림을 불러오지 못했습니다]' : `[그림을 불러오지 못했습니다: ${said}]`)
+  }
+})()"""
+
 # A reader of the text cannot see that CSS put two pieces on their own lines.
 SEPARATE_LINES = """(() => {
   const phrasing = 'a,abbr,b,bdi,cite,code,data,dfn,em,i,kbd,label,mark,q,s,samp,'
@@ -61,7 +70,7 @@ FIND_DRAWINGS = """((kept) => {
     if (element.parentElement.closest('svg') !== null) continue
     if (element.localName === 'img') {
       if (element.naturalWidth === 0) {
-        element.replaceWith(element.alt)
+        element.remove()
         continue
       }
       const address = new URL(element.src)
@@ -146,6 +155,7 @@ def settle(browser: page_browser.PageBrowser) -> None:
     browser.run(UNFOLD % json.dumps(page_browser.PAGE_URL))
     while browser.run(PICTURES_READY) is not True:
         time.sleep(PICTURES_POLL_SECONDS)
+    browser.run(NAME_MISSING_PICTURES)
 
 
 def open_page(files: dict[str, str], workdir: str) -> page_browser.PageBrowser:

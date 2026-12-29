@@ -315,14 +315,25 @@ val export_document :
     queue, verifying the output tar and {!Media_format.detect} identity before
     returning [(exported_bytes, exported_sha256, renderer)]. *)
 
+val page_input_max_bytes : int
+(** The most that a page and its pictures may weigh together: as much as one
+    conversion may answer. *)
+
+type 'input page_export_error =
+  | Page_input of 'input  (** [input_tar] gave no archive. *)
+  | Page_export of export_error
+
 val export_page :
   ?runner:runner ->
   base_path:string ->
   format:Page_export_format.t ->
-  input_tar:string ->
+  input_tar:(unit -> (string, 'input) result) ->
   unit ->
-  (string * Agent_core_sha256.t * renderer, export_error) result
-(** {!export_document} for a whole HTML page: [input_tar] holds [page.html] and
+  (string * Agent_core_sha256.t * renderer, 'input page_export_error) result
+(** {!export_document} for a whole HTML page: the archive holds [page.html] and
     each picture it names as [media/<sha256><extension>]. The page opens in a
     browser inside the container, without a network and without running its
-    scripts. *)
+    scripts.
+
+    [input_tar] is called once, when the turn in the queue has come, so a
+    request that waits holds no archive. *)

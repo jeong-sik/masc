@@ -4,6 +4,7 @@ let ( >>= ) = Result.bind
 
 let render_wall_clock_bound = 300.0
 let render_output_max_bytes = 128 * 1024 * 1024
+let page_input_max_bytes = render_output_max_bytes
 let container_memory_bytes = Int64.mul 2L (Int64.mul 1024L (Int64.mul 1024L 1024L))
 let container_cpus = 2.0
 let container_pids = Some 256
@@ -1877,34 +1878,46 @@ type export_error =
   | Export_refused of refusal
   | Export_unavailable of unavailable
 
-let run_export ~runner ~base_path ~op ~validate ~input_tar =
+let run_export ~runner ~renderer ~base_path ~op ~validate input_tar =
+  match runner.run ~renderer ~base_path ~op ~stdin:input_tar with
+  | Reply_unavailable reason -> Error (Export_unavailable reason)
+  | Reply_refused reason -> Error (Export_refused reason)
+  | Reply_tar { stdout; stderr = _ } ->
+    (match validate stdout with
+     | Error reason -> Error (Export_unavailable reason)
+     | Ok (bytes, sha) -> Ok (bytes, sha, renderer))
+;;
+
+let export_document ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
   match runner.resolve_renderer () with
   | Error reason -> Error (Export_unavailable reason)
   | Ok renderer ->
     with_serial_turn (fun () ->
-      match runner.run ~renderer ~base_path ~op ~stdin:input_tar with
-      | Reply_unavailable reason -> Error (Export_unavailable reason)
-      | Reply_refused reason -> Error (Export_refused reason)
-      | Reply_tar { stdout; stderr = _ } ->
-        (match validate stdout with
-         | Error reason -> Error (Export_unavailable reason)
-         | Ok (bytes, sha) -> Ok (bytes, sha, renderer)))
+      run_export
+        ~runner
+        ~renderer
+        ~base_path
+        ~op:(Export format)
+        ~validate:(validate_export_tar ~format)
+        input_tar)
 ;;
 
-let export_document ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
-  run_export
-    ~runner
-    ~base_path
-    ~op:(Export format)
-    ~validate:(validate_export_tar ~format)
-    ~input_tar
-;;
+type 'input page_export_error =
+  | Page_input of 'input
+  | Page_export of export_error
 
 let export_page ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
-  run_export
-    ~runner
-    ~base_path
-    ~op:(Export_page format)
-    ~validate:(validate_page_export_tar ~format)
-    ~input_tar
+  match runner.resolve_renderer () with
+  | Error reason -> Error (Page_export (Export_unavailable reason))
+  | Ok renderer ->
+    with_serial_turn (fun () ->
+      let* input_tar = input_tar () |> Result.map_error (fun error -> Page_input error) in
+      run_export
+        ~runner
+        ~renderer
+        ~base_path
+        ~op:(Export_page format)
+        ~validate:(validate_page_export_tar ~format)
+        input_tar
+      |> Result.map_error (fun error -> Page_export error))
 ;;

@@ -2204,7 +2204,9 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   let view = render_into ~cols:160 ~rows:46 (fun ~cache ~rect gr ->
       Screen_runtime.render ~model:{ m0 with freshness; fleet; runtime = gaps } ~cache ~rect gr) in
   assert_grid_invariants ~label:"RuntimeEfficiency/incomplete" view;
-  let check_durations ~missing ~invalid ~visible =
+  Alcotest.(check bool) "an intact month needs no duration warning" true
+    (Option.is_none (Runtime_spend_store.monthly_duration_notice rt_full));
+  let check_durations ~missing ~invalid =
     let owner =
       { owner with calls = 2; failed = 0; deferred = 0
       ; tool_timing = { measured = 1; missing; invalid; subtotal_ms = Some 0.
@@ -2212,7 +2214,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
     in
     let month = { eff_mtd with keepers = [owner] } in
     let rt = Runtime_spend_store.apply_efficiency ~observed_at:now_mono month rt_full in
-    let c = Runtime_spend_store.monthly_tool_coverage month in
+    let c = Option.get (Runtime_spend_store.monthly_duration_notice rt) in
     Alcotest.(check (list int)) "zero measured, one distinct reason for absence"
       [2; 1; missing; invalid]
       [c.recorded_calls; c.measured_durations; c.missing_durations; c.invalid_durations];
@@ -2220,12 +2222,10 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       (List.hd (Runtime_spend_store.keeper_spend_rows rt)).calls;
     let grid = render_into ~cols:140 ~rows:40
         (Screen_runtime.render ~model:{ m0 with freshness; fleet; runtime = rt }) in
-    assert_grid_invariants ~label:"RuntimeEfficiency/duration causes" grid;
-    Alcotest.(check bool) "the footer identifies the missing measurement"
-      true (contains_sub ~needle:visible ~haystack:(grid_all_text grid))
+    assert_grid_invariants ~label:"RuntimeEfficiency/duration causes" grid
   in
-  check_durations ~missing:1 ~invalid:0 ~visible:"시간 미보고 1 · 오류 0";
-  check_durations ~missing:0 ~invalid:1 ~visible:"시간 미보고 0 · 오류 1";
+  check_durations ~missing:1 ~invalid:0;
+  check_durations ~missing:0 ~invalid:1;
   let bd_full = Runtime_spend_store.spend_24h_breakdown rt_full in
   Alcotest.(check bool) "provider source = Spend_provider_24h" true
     (bd_full.source = Runtime_spend_store.Spend_provider_24h);

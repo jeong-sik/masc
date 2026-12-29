@@ -94,8 +94,9 @@ type monthly_tool_coverage = {
   duration_overflow : bool;
 }
 
-val monthly_tool_coverage : Wire_keeper_efficiency.efficiency_month -> monthly_tool_coverage
-(** Coverage of readable calls in the entire selected month. A malformed
+val monthly_duration_notice : Runtime_state.t -> monthly_tool_coverage option
+(** When the monthly spend table needs a duration notice, the coverage
+    of readable calls in the entire selected month. A malformed
     time differs from an unreported one. Unreadable rows are counted apart. *)
 
 val tool_series_totals : Runtime_state.t -> (int * int * float option) option

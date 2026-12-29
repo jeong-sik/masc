@@ -217,6 +217,12 @@ let monthly_tool_coverage (month : Wire_keeper_efficiency.efficiency_month) =
     ; invalid_durations = 0; duration_overflow = false }
     month.keepers
 
+let monthly_duration_notice t =
+  Option.bind (Observed.to_option t.Runtime_state.efficiency) (fun month ->
+    let c = monthly_tool_coverage month in
+    if c.duration_overflow || c.missing_durations > 0 || c.invalid_durations > 0
+    then Some c else None)
+
 let tool_series_totals t =
   match Observed.to_option (Runtime_tools_store.daily_tool_usage t) with
   | None -> None

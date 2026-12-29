@@ -591,8 +591,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
     | Runtime_spend_store.Spend_window_none -> (None, groups_subtitle)
   in
   let footer_hint =
-    Option.bind (Observed.to_option rt.Runtime_state.efficiency) (fun reading ->
-      let c = Runtime_spend_store.monthly_tool_coverage reading in
+    Option.bind (Runtime_spend_store.monthly_duration_notice rt) (fun c ->
       let measurement =
         if c.missing_durations = 0 && c.invalid_durations = 0 then None
         else

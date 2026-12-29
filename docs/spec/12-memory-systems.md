@@ -449,6 +449,21 @@ workspace-wide counts and diagnostics. An admin's PAT needs the explicit
 operator Keeper effect for that view. Responses are private and must not
 be stored.
 
+During search planning or classification, the owner reports the current
+step and its start time. A wait for provider capacity names no model.
+Input measurement and HTTP dispatch name the candidate from the flow
+receipt. A client visit names the admitted runtime. These are observations
+of a step starting, and say nothing about whether a model answered.
+Refreshing this line reads only the status.
+
+While a request waits for capacity, the owner rechecks the captured pass,
+source stores and reader permissions on change notifications. An obsolete
+request leaves the queues without waiting for capacity to return. A
+withdrawal cannot trigger original-only search, a classification refusal
+or a ledger write. A visit already started still checks its authority
+before publication. An unrelated store change queues a later read and
+leaves the current request in place.
+
 On full surfaces that cannot call or load the shared reader, host
 selection can supply evidence when the same selection policy admits
 the Keeper. With selection disabled or the Keeper excluded, it skips

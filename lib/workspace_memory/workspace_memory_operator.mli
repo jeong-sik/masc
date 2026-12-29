@@ -13,6 +13,9 @@ val capture :
 val ledger : t -> Workspace_memory_ledger.t -> Workspace_memory_ledger.t
 (** Project the updated ledger for the next ask in this pass. *)
 
-val confirm : t -> (unit, string) result
+type readership = Unchanged | Changed
+
+val confirm : t -> (readership, string) result
 (** Recheck this inventory's reader decisions before dispatch and admission.
-    A signal to reread cannot authorize reuse of an old model request. *)
+    A changed decision withdraws the request. Only an unavailable authority
+    is a read failure. A notification alone cannot authorize reuse. *)

@@ -6,6 +6,7 @@ module Log_store = Workspace_memory_log
 module Current = Keeper_memory_os_current
 module Types = Keeper_memory_os_types
 module F = Exact_output_fixture
+module Rbac = Masc_test_rbac_fixture
 
 let get = function Ok value -> value | Error detail -> fail detail
 let member = Yojson.Safe.Util.member
@@ -282,6 +283,7 @@ let classification_end base_path =
   | Some Curator.Nothing_pending -> "nothing pending"
   | Some (Curator.Not_asked _) -> "not asked"
   | Some Curator.Drained -> "drained"
+  | Some Curator.Withdrawn -> "withdrawn"
   | Some Curator.Lane_silent -> "lane silent"
   | Some (Curator.Host_failed (_, detail)) -> "host failed: " ^ detail
 ;;
@@ -322,12 +324,21 @@ let test_cross_language_search_before_classification () =
     let berth = "The marina permits overnight berthing" and beacon = "Beacon maintenance" in
     let fixtures = [dock, (berth, "mooring berthing"); light, (beacon, "beacon")] in
     let seen = Atomic.make [] and retried = Atomic.make [] in
-    let visit () =
+    let activity () =
       match Curator.Status.read ~base_path with
-      | Ok (Some status) -> Curator.Status.to_json status |> member "activity" |> member "visit"
+      | Ok (Some status) -> Curator.Status.to_json status |> member "activity"
       | Ok None | Error _ -> fail "missing curator status during a provider call"
     in
+    let visit () = activity () |> member "visit" in
+    let check_http expected =
+      let stage = activity () |> member "stage" in
+      check string "dispatch callback carries a slot" "http"
+        Yojson.Safe.Util.(stage |> member "kind" |> to_string);
+      check string "the current candidate replaces the last one" expected
+        Yojson.Safe.Util.(stage |> member "slot_id" |> to_string)
+    in
     let invalid subjects =
+      check_http "candidate-0";
       check string "a search does not report an assignment" "search"
         Yojson.Safe.Util.(visit () |> member "kind" |> to_string);
       Atomic.set seen (subjects :: Atomic.get seen);
@@ -336,6 +347,7 @@ let test_cross_language_search_before_classification () =
       ] ])
     in
     let search subjects =
+      check_http "candidate-1";
       Atomic.set retried (subjects :: Atomic.get retried);
       search_answer (fun subject ->
         let statement = Yojson.Safe.Util.(member "statement" subject |> to_string) in
@@ -457,18 +469,22 @@ let test_search_reset_and_retry () =
       check int "all facts are available" 3 (claim_count base_path)))
 ;;
 
+let with_readers base_path f =
+  Rbac.with_fixture ~base_path ~operator_keepers:["pilot"; "harbor"] @@ fun people ->
+  let person = "worker-keeper" and keeper_id = "keeper-w" in
+  Rbac.create_person_keeper people ~owner:people.worker_user_id ~keeper_id ~engine_name:person;
+  let set readers =
+    let id = Authz_types.Keeper_id.of_string keeper_id |> Result.get_ok in
+    match Authz_keeper.set_readers people.zone ~user_id:people.worker_user_id ~keeper_id:id readers with
+    | Ok () -> ()
+    | Error e -> fail (Authz_keeper.error_detail e)
+  in
+  f people person set
+;;
+
 let test_operator_scope_for_both_steps () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
-    let module Rbac = Masc_test_rbac_fixture in
-    Rbac.with_fixture ~base_path ~operator_keepers:["pilot"; "harbor"] @@ fun people ->
-      let person = "worker-keeper" and keeper_id = "keeper-w" in
-      Rbac.create_person_keeper people ~owner:people.worker_user_id ~keeper_id ~engine_name:person;
-      let set readers =
-        let id = Authz_types.Keeper_id.of_string keeper_id |> Result.get_ok in
-        match Authz_keeper.set_readers people.zone ~user_id:people.worker_user_id ~keeper_id:id readers with
-        | Ok () -> ()
-        | Error e -> fail (Authz_keeper.error_detail e)
-      in
+    with_readers base_path @@ fun people person set ->
       let private_claim = "Private berth" and published = "Berth at the pier" in
       let first = "계류장" and later = "정박지" in
       let searches = Atomic.make [] and requests = Atomic.make [] and revoke = Atomic.make true in
@@ -526,9 +542,81 @@ let test_operator_scope_for_both_steps () =
           ["berth"] (List.hd (List.rev (assigned ())))
 ;;
 
+(* No client seat is returned until both the withdrawal and the replacement
+   have finished. A flag checked only before dispatch cannot pass this. *)
+let test_withdraw_waiting_requests () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  F.with_official_client_runtimes @@ fun () ->
+  with_readers base_path @@ fun _ person set ->
+  let module Scheduler = Llm_provider.Slot_scheduler in
+  let runtime_id = F.cli_primary_runtime in
+  let seats =
+    match Option.bind (Runtime.get_runtime_by_id runtime_id) Exact_lane_slots.account_scheduler with
+    | Some seats -> seats
+    | None -> fail "missing client account"
+  in
+  let server, assigned = scene_server ~sw ~net ~clock (fun _ -> answered) in
+  let busy_lane () =
+    let catalog = F.resolver_snapshot ~source:base_path [{ F.id = "fixture"; base_url = server.base_url }] in
+    ignore (F.publish_registry ~lane_id:curator_lane_id ~official_clients:[runtime_id] ~slot_ids:[] catalog)
+  in
+  let free_lane () = publish_lane base_path [server.base_url] in
+  let queue () = (Scheduler.snapshot seats).queue_length in
+  let blocked visit =
+    await_owner clock (fun () ->
+      match Curator.Status.read ~base_path with
+      | Ok (Some { activity = Curator.Walking_lane { stage; visit = active; _ }; _ }) ->
+        stage = Curator.Waiting_for_slot && active = visit && queue () > 0
+      | Ok (Some { activity = (Waiting | Reading_stores _ | Preparing_request _
+                              | Recording_answer _); _ })
+      | Ok None | Error _ -> false)
+  in
+  let acquired = ref 0 in
+  Fun.protect ~finally:(fun () -> for _ = 1 to !acquired do Scheduler.release seats done) @@ fun () ->
+  for _ = 1 to (Scheduler.snapshot seats).max_slots do
+    check bool "client seat held by another caller" true (Scheduler.try_acquire seats);
+    incr acquired
+  done;
+  set Authz_keeper_event.Shared_pool;
+  busy_lane ();
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    after_pass ~clock base_path (fun () ->
+      commit_facts ~base_path ~keeper_id:"pilot" ["withdraw this fact"];
+      blocked (Curator.Classifying { other_sources = 0; coverage = { original_only = 0; omitted_neighbors = 0 } });
+      commit_facts ~base_path ~keeper_id:"pilot" []);
+    check int "removing a subject leaves the queue" 0 (queue ());
+    check int "no claim for a withdrawn fact" 0 (claim_count base_path);
+    after_pass ~clock base_path free_lane;
+    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"pilot" ["published"]);
+    after_pass ~clock base_path busy_lane;
+    after_pass ~clock base_path (fun () ->
+      commit_facts ~base_path ~keeper_id:person ["private again"];
+      blocked Curator.Choosing_queries;
+      set Authz_keeper_event.Owner_only);
+    check int "revoking access releases the wait without another memory write" 0 (queue ());
+    check int "the revoked source did not get a fallback assignment" 1 (claim_count base_path);
+    after_pass ~clock base_path (fun () ->
+      commit_facts ~base_path ~keeper_id:"harbor" ["new fact"];
+      blocked Curator.Choosing_queries;
+      free_lane ());
+    check int "replacing the lane releases the search wait" 0 (queue ());
+    check (list (list string)) "only fresh classifications" [["published"]; ["new fact"]] (assigned ());
+    check int "the replacement planned the lookup before classifying" 3 (F.post_count server);
+    check int "no lost fact and no duplicate" 2 (claim_count base_path)
+;;
+
 let test_search_lane_replaced () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let replacement, assigned = scene_server ~sw ~net ~clock (fun _ -> answered) in
+    let fresh_search subjects =
+      (match Curator.Status.read ~base_path with
+       | Ok (Some status) ->
+         let ended = Option.map (fun (pass : Curator.pass) -> pass.outcome) status.last_pass in
+         check bool "the interrupted search did not finish its work" true
+           (ended = Some (Curator.Ended Curator.Withdrawn))
+       | Ok None | Error _ -> fail "missing last pass after replacing the lane");
+      search_answer (fun _ -> []) subjects
+    in
+    let replacement, assigned = scene_server ~sw ~net ~clock ~search:fresh_search (fun _ -> answered) in
     let search subjects =
       publish_lane base_path [replacement.base_url];
       search_answer (fun _ -> []) subjects
@@ -752,7 +840,10 @@ let test_refused_fact_is_set_aside () =
         check bool "while a slot holds a request, the owner walks the lane for it" true
           (List.for_all
              (function
-               | Some (Curator.Walking_lane { facts; since = _; visit = _ }) -> facts >= 1
+               | Some (Curator.Walking_lane { facts; stage; _ }) ->
+                 (match stage with
+                  | Curator.Dispatching_http _ -> facts >= 1
+                  | Choosing_slot | Waiting_for_slot | Measuring_input _ | Running_client _ -> false)
                | Some
                    ( Curator.Waiting | Curator.Reading_stores _ | Curator.Preparing_request _
                    | Curator.Recording_answer _ )
@@ -1397,6 +1488,8 @@ let () =
             test_search_loses_its_subject
         ; test_case "a lane replacement during search withdraws the old plan" `Quick
             test_search_lane_replaced
+        ; test_case "stale classification and search leave the client queue before capacity returns" `Quick
+            test_withdraw_waiting_requests
         ; test_case "operator rights gate both requests and are checked again on revocation" `Quick
             test_operator_scope_for_both_steps
         ; test_case "a conflict needs explicit members before publication" `Quick

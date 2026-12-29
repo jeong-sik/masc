@@ -39,8 +39,10 @@ let capture (raw : Ledger.reconciliation) =
              ; vanished = [] })
 ;;
 
+type readership = Unchanged | Changed
+
 let confirm scope =
-  let* reads = Keeper_access.operator_reader () in
-  if Owners.for_all (fun keeper prior -> Bool.equal (reads keeper) prior) scope then Ok ()
-  else Error "workspace memory reader permissions changed"
+  let+ reads = Keeper_access.operator_reader () in
+  if Owners.for_all (fun keeper prior -> Bool.equal (reads keeper) prior) scope
+  then Unchanged else Changed
 ;;

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { TimeAgo } from '../../components/common/time-ago'
-import { type ApiError, apiGet } from '../../core/transport'
+import { type ApiError, apiReadOnce } from '../../core/transport'
 import { html } from '../../lib/html'
 import type { Result } from '../../lib/result'
 import { useLatestRead } from '../../lib/use-request'
@@ -13,6 +13,11 @@ const CoverageSchema = Schema.Struct({
   omitted_neighbors: Schema.NonNegativeInt,
 })
 
+const StageSchema = Schema.Union(
+  Schema.Struct({ kind: Schema.Literal('choosing', 'waiting_for_slot') }),
+  Schema.Struct({ kind: Schema.Literal('measuring', 'http', 'client'), slot_id: Schema.String }),
+)
+
 const ActivitySchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('waiting', 'reading_stores') }),
   Schema.Struct({
@@ -22,6 +27,8 @@ const ActivitySchema = Schema.Union(
   Schema.Struct({
     kind: Schema.Literal('walking_lane'),
     facts: Schema.NonNegativeInt,
+    since: Schema.optional(Schema.String),
+    stage: Schema.optional(StageSchema),
     visit: Schema.optional(Schema.Union(
       Schema.Struct({ kind: Schema.Literal('search') }),
       Schema.Struct({
@@ -34,7 +41,7 @@ const ActivitySchema = Schema.Union(
 )
 
 const PassEndSchema = Schema.Union(
-  Schema.Struct({ kind: Schema.Literal('nothing_pending', 'drained', 'lane_silent') }),
+  Schema.Struct({ kind: Schema.Literal('nothing_pending', 'drained', 'lane_silent', 'withdrawn') }),
   Schema.Struct({
     kind: Schema.Literal('not_asked'),
     reason: Schema.Literal('off', 'not_configured', 'no_slots', 'not_published', 'replacing'),
@@ -82,13 +89,30 @@ function limits(coverage: Schema.Schema.Type<typeof CoverageSchema> | undefined)
   </span>`
 }
 
+function currentStage(stage: Schema.Schema.Type<typeof StageSchema>) {
+  switch (stage.kind) {
+    case 'choosing': return '사용할 모델을 고르고 있습니다.'
+    case 'waiting_for_slot': return '모델을 사용할 수 있을 때까지 기다리고 있습니다.'
+    case 'measuring': return html`<span><code>${stage.slot_id}</code>에 보낼 입력 크기를 확인하고 있습니다.</span>`
+    case 'http': return html`<span><code>${stage.slot_id}</code>에 요청을 시작했습니다.</span>`
+    case 'client': return html`<span><code>${stage.slot_id}</code> 클라이언트를 실행하고 있습니다.</span>`
+  }
+}
+
 function doing({ activity, pending }: Owner) {
   switch (activity.kind) {
     case 'waiting': return pending ? '곧 시작합니다.' : '새 기억을 기다리고 있습니다.'
     case 'reading_stores': return 'Keeper들의 기억을 읽고 있습니다.'
     case 'preparing_request': return `기억 ${activity.facts}건을 모델에 물을 준비를 하고 있습니다.`
     case 'walking_lane': {
-      const { visit, facts } = activity
+      const { visit, facts, stage, since } = activity
+      if (stage && visit) {
+        return html`<span>
+          기억 ${count(facts)}건 ${visit.kind === 'search' ? '검색어 선택' : '분류'} · ${currentStage(stage)}
+          ${since && html`<span> (단계 시작 <${TimeAgo} timestamp=${since} />)</span>`}
+          ${visit.kind === 'classify' && html`<span> 함께 보는 다른 원문은 ${count(visit.other_sources)}건입니다.${limits(visit.coverage)}</span>`}
+        </span>`
+      }
       if (visit?.kind === 'search') {
         return html`<span>기억 ${count(facts)}건과 대조할 원문을 찾기 위해 검색어를 고르고 있습니다.</span>`
       }
@@ -108,6 +132,7 @@ function ending({ outcome }: LastPass): { readonly words: string; readonly well:
   const { classification } = outcome
   switch (classification.kind) {
     case 'drained': return { words: '는 끝까지 마쳤습니다.', well: true }
+    case 'withdrawn': return { words: '에서는 조건이 바뀌어 진행 중이던 요청을 거두었습니다.', well: true }
     case 'nothing_pending': return { words: '에는 새로 분류할 기억이 없었습니다.', well: true }
     case 'lane_silent': return { words: '에서는 모델이 답하지 않았습니다. 잠시 뒤 다시 묻습니다.', well: false }
     case 'not_asked': return classification.reason === 'replacing'
@@ -130,7 +155,7 @@ const phaseWords: Record<Summary['phase'], string> = {
   queued: '곧 공유 기억 정리를 시작합니다.',
   reading: '공유할 수 있는 기억을 읽고 있습니다.',
   preparing: '공유 기억을 정리할 자료를 준비하고 있습니다.',
-  asking: '공유 기억을 정리하기 위해 모델에 묻고 있습니다.',
+  asking: '모델을 통해 공유 기억을 정리하는 단계입니다.',
   recording: '공유 기억 정리 결과를 기록하고 있습니다.',
 }
 
@@ -140,27 +165,31 @@ const phaseWords: Record<Summary['phase'], string> = {
  * time is `readAt`: a pass that failed leaves that memory as it was.
  */
 export function CuratorStatus({ readAt }: { readonly readAt: number }) {
-  const { run } = useLatestRead()
+  const { run, loading } = useLatestRead()
   const [snapshot, setSnapshot] = useState<{
     readonly readAt: number
     readonly answer: Result<Answer, ApiError>
   } | null>(null)
-  useEffect(() => {
+  const refresh = useCallback(() => {
     void run(async (signal, wanted) => {
-      const answer = await apiGet(PATH, { signal, cache: 'no-store', decode })
+      const answer = await apiReadOnce({ method: 'GET', path: PATH, cache: 'no-store' }, { signal, decode })
       if (wanted()) setSnapshot({ readAt, answer })
     })
   }, [run, readAt])
+  useEffect(refresh, [refresh])
 
   if (snapshot === null) return null
+  const busy = snapshot.readAt !== readAt || loading
+  const line = (words: unknown, well = true) => html`
+    <p className=${well ? 'kn-curator-status kn-row-meta' : 'kn-curator-status kn-notice kn-notice--warn'} aria-busy=${busy}>
+      <span>${words}</span>
+      <button type="button" className="btn-ghost kn-btn-compact" disabled=${busy} onClick=${refresh}
+        aria-label="공유 기억 정리 상태 새로고침">상태 새로고침</button>
+    </p>`
   // An earlier diagnostic may no longer belong to the reader. Withdraw
   // it in the render that requests a fresh observation, before the effect.
-  if (snapshot.readAt !== readAt) {
-    return html`<p className="kn-row-meta" aria-busy="true">공유 기억 정리 상태를 확인하고 있습니다.</p>`
-  }
+  if (busy) return line('공유 기억 정리 상태를 확인하고 있습니다.')
   const reading = snapshot.answer
-  const line = (words: unknown, well = true) =>
-    html`<p className=${well ? 'kn-row-meta' : 'kn-notice kn-notice--warn'}><span>${words}</span></p>`
   if (!reading.ok) return line(`공유 기억 정리의 상태를 읽지 못했습니다: ${reading.error.message}`, false)
   const { owner } = reading.value
   if (owner === null) return line('이 서버에는 지금 공유 기억을 정리하는 작업이 없습니다.')

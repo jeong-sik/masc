@@ -6,7 +6,7 @@ import { formatTimeHmMs, formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
 import { description, endedTurns, evidence, materials, narrate, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
-import { PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
+import { observedChanges, PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 
 const MINUTE = 60_000
 
@@ -91,7 +91,7 @@ interface Pointer {
 }
 
 function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; ended: ReadonlySet<string>; scene: Scene }) {
-  const { story, mode, question, started } = edition
+  const { story, mode, question, started, memoryPeriod } = edition
   const pin = useRef<Citation | null>(null)
   // Keep the reader's choice until that particular turn ends or a new
   // report replaces this one. Other citations may end independently.
@@ -118,7 +118,9 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
     ${question && html`<b>${question}</b>`}
     <p>${story.text}</p>
     <small>조회 ${edition.count}건 · 해설에 사용 ${story.selected.length}건 · 인용 ${story.sources.length}건</small>
-    ${edition.memoryPeriod && html`<small>기억 변경 조회 기간 · ${formatTimestampKo(edition.memoryPeriod.from_unix)} ~ ${formatTimestampKo(edition.memoryPeriod.to_unix)}</small>`}
+    ${memoryPeriod && html`<small>기억 변경 조회 기간 · ${formatTimestampKo(memoryPeriod.bounds.from_unix)} ~ ${formatTimestampKo(memoryPeriod.bounds.to_unix)}
+      <br />${observedChanges(memoryPeriod)}
+      <br />보존 기록 중 읽을 수 있는 변경만 집계했습니다.${memoryPeriod.missing > 0 && ` 원문 근거 누락 ${memoryPeriod.missing}건.`}</small>`}
     <${Scope} gaps=${edition.gaps} />
     <ol aria-label="해설의 근거">
       ${story.sources.map((row, i) => html`<li key=${row.key}>
@@ -310,7 +312,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       ? '서버가 현재 공유 중인 기억과 판, 제안한 Keeper, 연결을 원장에서 확인합니다. '
       : '서버가 변경 번호로 당시 기록을 원장에서 확인합니다. ')}
       ${(!pick || pick.collection) && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
-      ${(!pick || pick.place === 'memory') && '기억의 문장은 비밀값을 가린 후 전체를 사용하고 관계 사유는 720자까지 발췌합니다. '}
+      ${(!pick || pick.place === 'memory') && '기억 문장은 비밀값을 가린 뒤 끝까지 읽습니다. 저장된 변경 요약과 관계 사유는 각각 최대 720자까지 발췌합니다. '}
       ${(!pick || pick.place !== 'memory') && '다른 장소의 제목과 발췌는 각각 720자 이내입니다. '}
       ${pick && !pick.collection ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.
       ${!pick && ' 실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>

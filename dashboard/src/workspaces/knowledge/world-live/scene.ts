@@ -1,6 +1,6 @@
 import type { Observed } from '../../../core/resource-cache'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
-import { readInstantMs } from '../../../lib/format-time'
+import { formatTimestampKo, readInstantMs } from '../../../lib/format-time'
 import { entityPath, keeperPath, ROUTE } from '../../../routes/paths'
 import { worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import { observedTurn } from '../../keepers/fleet-turn-previews'
@@ -66,10 +66,24 @@ export type RecordView = {
   readonly replaces?: string
 }
 
+interface MemoryPeriod {
+  readonly bounds: { readonly from_unix: number; readonly to_unix: number }
+  readonly first: number | null
+  readonly last: number | null
+  readonly missing: number
+}
+
+export function observedChanges(period: MemoryPeriod) {
+  const { first, last } = period
+  if (first === null || last === null) return '이 기간에 읽을 수 있는 변경 기록이 없습니다.'
+  return first === last ? `확인한 변경 시각 · ${formatTimestampKo(first)}`
+    : `확인한 첫 변경 · ${formatTimestampKo(first)} · 마지막 변경 · ${formatTimestampKo(last)}`
+}
+
 export interface District {
   readonly memoryScope?: MemoryScope
-  /** Exact seconds from the World diff. A new read can move both bounds. */
-  readonly memoryPeriod?: { readonly from_unix: number; readonly to_unix: number }
+  /** The interval belongs to the diff, the observed times to this reader's retained rows. */
+  readonly memoryPeriod?: MemoryPeriod
   readonly records: readonly RecordView[]
   readonly note: string | null
   readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
@@ -217,8 +231,12 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
 
 export function archive(history: WorldMemoryChronology): District {
   const { events, missingEvidence, rangeStartSec, rangeEndSec } = history
-  const memoryPeriod = rangeStartSec === null || rangeEndSec === null ? undefined
-    : { from_unix: rangeStartSec, to_unix: rangeEndSec }
+  const memoryPeriod = rangeStartSec === null || rangeEndSec === null ? undefined : {
+    bounds: { from_unix: rangeStartSec, to_unix: rangeEndSec },
+    first: events.at(-1)?.timestampSec ?? null,
+    last: events[0]?.timestampSec ?? null,
+    missing: missingEvidence,
+  }
   const gaps = events.filter(missingRelation).length
   const notes = []
   if (!memoryPeriod) notes.push('변경 기록의 조회 기간을 확인할 수 없습니다.')

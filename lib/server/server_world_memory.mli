@@ -29,7 +29,11 @@ type item = private
 
 type t
 type error = Invalid | Changed | Unavailable
-type period = { from_unix : float; to_unix : float }
+type period =
+  { from_unix : float
+  ; to_unix : float
+  ; expected_missing : int option  (** The diff's gap count when the client sent it. *)
+  }
 
 val read :
   base_path:string -> reads_keeper:(string -> bool) -> focus:int option -> period:period option ->
@@ -41,9 +45,17 @@ val read :
     pinned memory, exactly the focus and its direct neighbours. With a
     period, every change that this reader can see in it must be present. *)
 
-val checked_period : t -> (period * int) option
-(** Bounds of the diff actually checked and its count of missing evidence.
-    A focused question never represents the whole period. *)
+type checked_period = private
+  { bounds : period
+  ; missing_evidence : int
+  ; first_change_ms : int option
+  ; last_change_ms : int option
+  }
+
+val checked_period : t -> checked_period option
+(** The requested interval and the actual extrema of the retained, visible
+    changes in it. With no visible changes both instants are absent. Times
+    do not follow sequence order. A focused question has no interval. *)
 
 val find : t -> int -> item option
 (** The item at this position in the original scene, if it was a memory. *)

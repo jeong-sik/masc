@@ -44,13 +44,30 @@ type item =
   ; missing_relation : bool
   }
 
-type period = { from_unix : float; to_unix : float }
+type period = { from_unix : float; to_unix : float; expected_missing : int option }
 type t = { items : item Numbers.t; checked_period : (period * int) option }
+type checked_period =
+  { bounds : period
+  ; missing_evidence : int
+  ; first_change_ms : int option
+  ; last_change_ms : int option
+  }
 type error = Invalid | Changed | Unavailable
 type coverage = Catalog | Used of int list
 
 let without_period items = { items; checked_period = None }
-let checked_period ledger = ledger.checked_period
+let checked_period ledger =
+  Option.map (fun (bounds, missing_evidence) ->
+    let include_time _ item (first, last) =
+      match item.at_ms with
+      | None -> first, last
+      | Some at ->
+        Some (Int.min at (Option.value first ~default:at)),
+        Some (Int.max at (Option.value last ~default:at))
+    in
+    let first_change_ms, last_change_ms = Numbers.fold include_time ledger.items (None, None) in
+    { bounds; missing_evidence; first_change_ms; last_change_ms }) ledger.checked_period
+;;
 
 (* [None] watches the entire scene. A selector's choice can narrow the
    content to check, never the read permissions or the initial counts. *)
@@ -118,7 +135,7 @@ let history ~reads_keeper ~base_path ~period wanted =
         if Numbers.mem event.seq wanted then Diff.world_change event visible else None
       in
       List.filter_map requested snapshot.changes, None
-    | Some ({ from_unix; to_unix } as bounds) ->
+    | Some ({ from_unix; to_unix; _ } as bounds) ->
       let changes, missing = Diff.world_changes_in_period ~from_unix ~to_unix snapshot in
       changes, Some (bounds, missing)
   in
@@ -130,7 +147,11 @@ let history ~reads_keeper ~base_path ~period wanted =
   in
   let items = List.fold_left include_event Numbers.empty rows in
   let count = Numbers.cardinal wanted in
-  if List.length rows = count && Numbers.cardinal items = count
+  let gaps_agree = match checked_period with
+    | Some ({ expected_missing = Some expected; _ }, missing) -> expected = missing
+    | Some ({ expected_missing = None; _ }, _) | None -> true
+  in
+  if gaps_agree && List.length rows = count && Numbers.cardinal items = count
   then Ok { items; checked_period }
   else Error Changed
 ;;

@@ -19,11 +19,14 @@ let row ?next ?(text = "기록") kind state title =
     ([ "kind", `String kind; "state", `String state; "title", `String title; "text", `String text ] @ link)
 ;;
 
-let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?period ?(incomplete = []) rows =
+let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?period
+      ?missing ?(incomplete = []) rows =
   let comparison = match compare_to with None -> [] | Some n -> [ "compare_to", `Int n ] in
   let range = match period with
     | None -> []
-    | Some (lo, hi) -> [ "memory_range", `Assoc [ "from_unix", `Float lo; "to_unix", `Float hi ] ]
+    | Some (lo, hi) ->
+      let gap = match missing with Some n -> [ "missing_evidence", `Int n ] | None -> [] in
+      [ "memory_range", `Assoc ([ "from_unix", `Float lo; "to_unix", `Float hi ] @ gap) ]
   in
   Yojson.Safe.to_string
     (`Assoc
@@ -139,6 +142,38 @@ let run scenario ~base_path ~serve ~configure ~ask =
       | _ -> ());
     ignore (request 409 (scene ~period all) [ select [ 8 ] ]);
     on_response := ignore;
+    (* An earlier date can have a later sequence. A record without the
+       evidence to show it counts as a gap, never as an observable instant. *)
+    let gap = put ~now:300. "wf-gap" "absent from the period's evidence" in
+    let late = put ~now:302.25 "wf-late" "the newest observation" in
+    let early = put ~now:301.125 "wf-early" "the first observation" in
+    let module Db = Masc.World_memory_db in
+    Db.write ~base_path ~now:304. ~actor:"fixture" (fun db ->
+      Db.Sql.run db ~operation:"simulate a historical gap"
+        "DELETE FROM world_change_evidence WHERE seq = ?1" [ Db.int gap.updated_seq ]) |> written;
+    let period = 298., 303. in
+    let rows = [ change late; change early ] in
+    ignore (request 400 (scene ~period ~missing:(-1) rows) []);
+    ignore (request 409 (scene ~period ~missing:0 rows) []);
+    let _, calls = request 200 (scene ~period ~missing:1 rows)
+        [ select [ 1 ]; narrate "마지막에 기록된 관측" [ 1 ]; supported ] in
+    List.iter (fun input ->
+      let bounds = Json.member "memory_range" input in
+      check int "one unavailable change" 1 Json.(member "missing_evidence" bounds |> to_int);
+      check int "earliest visible instant independent of selection" 301125
+        Json.(member "first_change_ms" bounds |> to_int);
+      check int "latest visible instant independent of sequence" 302250
+        Json.(member "last_change_ms" bounds |> to_int);
+      check (list string) "the server adds memory to the incomplete sources" [ "memory" ]
+        (Json.filter_string (entries "incomplete" input))) calls;
+    let _, calls = request 200 (scene ~period:(299., 300.) [ board ])
+        [ select [ 1 ]; narrate "광장" [ 1 ]; supported ] in
+    List.iter (fun input ->
+      let bounds = Json.member "memory_range" input in
+      check int "an older client still gets the actual gap count" 1
+        Json.(member "missing_evidence" bounds |> to_int);
+      check bool "the period edges do not stand in for observations" true
+        (List.for_all (fun key -> Json.member key bounds = `Null) [ "first_change_ms"; "last_change_ms" ])) calls;
     let limit = Env_config_runtime.Transport.max_body_bytes_env in
     Masc_test_deps.with_process_env limit None (fun () ->
       Masc_test_deps.with_saved_value limit (string_of_int (String.length pinned - 1)) (fun () ->

@@ -45,7 +45,7 @@ interface RequestBody {
   question: string | null
   focus: number | null
   incomplete: string[]
-  memory_range?: { from_unix: number; to_unix: number }
+  memory_range?: { from_unix: number; to_unix: number; missing_evidence: number }
   evidence: { kind: string; title?: string; ref?: string; text?: string; state?: string; next?: number
     seq?: number; fact_id?: string; revision?: number }[]
 }
@@ -434,9 +434,10 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   expect(host.requests[0]?.focus).toBeNull()
   expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 2 }, { kind: 'memory', seq: 1 }])
   expect(host.requests[0]?.memory_range).toEqual({
-    from_unix: Date.parse('2026-12-01T10:00:00Z') / 1000, to_unix: Date.parse(log.now) / 1000,
+    from_unix: Date.parse('2026-12-01T10:00:00Z') / 1000, to_unix: Date.parse(log.now) / 1000, missing_evidence: 0,
   })
   log.now = '2026-12-02T10:01:02.375Z'
+  log.missingEvidence = 1
   fireEvent.click(view.getByRole('radio', { name: '7일' }))
   expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
   expect(view.queryByText('조회한 공사 기록')).toBeNull()
@@ -444,8 +445,11 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   click('물어보기')
   await view.findByText('조회한 공사 기록')
   expect(host.requests[1]?.memory_range).toEqual({
-    from_unix: Date.parse('2026-11-25T10:01:02.375Z') / 1000, to_unix: Date.parse(log.now) / 1000,
+    from_unix: Date.parse('2026-11-25T10:01:02.375Z') / 1000, to_unix: Date.parse(log.now) / 1000, missing_evidence: 1,
   })
+  expect(host.requests[1]?.incomplete).toEqual(['memory'])
+  const answer = within(view.getByRole('region', { name: '세계 해설' })).getByRole('article')
+  expect(answer.textContent).toContain('원문 근거 누락 1건')
   fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
   expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
   expect(view.queryByText('조회한 공사 기록')).toBeNull()
@@ -456,6 +460,7 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   expect(host.requests[2]?.question).toBe(words)
   expect(host.requests[2]?.focus).toBeNull()
   expect(host.requests[2]?.memory_range).toBeUndefined()
+  expect(host.requests[2]?.incomplete).toEqual([])
   expect(host.requests[2]?.evidence).toEqual([{ kind: 'memory', fact_id: 'wf-1', revision: 1 }])
   expect(host.requests).toHaveLength(3)
 })

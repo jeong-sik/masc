@@ -71,7 +71,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map([[initial.id, initial]])
   const page = await context.newPage()
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', error => { console.info('FIXTURE_ERROR', error.message);errors.push(error.message) })
+  page.on('console', msg=>{if(msg.type()==='error')console.info('FIXTURE_CONSOLE',msg.text().slice(0,120))})
   let song
   try {
     await context.route('**/*', route => {

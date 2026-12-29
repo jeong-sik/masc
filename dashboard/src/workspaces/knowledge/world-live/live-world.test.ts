@@ -38,7 +38,7 @@ const change = (seq: number, claim: string) => claimChange({
 })
 const reply = (text: string, sources: number[] = [1]) => Response.json({ text, sources, runtime_id: 'host-model' })
 
-function openWorld() {
+function openWorld({ revision = 2, ledger = true } = {}) {
   const log = fakeWorldLog([change(1, '부두 공사'), change(2, '부두 개방')])
   const board = fakeBoard([
     fakePost('private', { visibility: 'DIRECT', title: '비공개 편지' }),
@@ -48,8 +48,8 @@ function openWorld() {
     ] }),
   ])
   const host = {
-    revision: 2,
-    ledger: true,
+    revision,
+    ledger,
     balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
     requests: [] as { mode: string; question: string | null; focus: number | null; theme: string; evidence: { kind: string; text: string }[] }[],
@@ -217,16 +217,17 @@ it('sends only a visible post and its last reply, and withdraws the answer with 
 })
 
 it('excludes mismatched memory revisions, never turns a failed ledger into a zero and rejects invented sources', async () => {
-  const { view, host, click } = openWorld()
-  host.revision = 3
-  host.ledger = false
+  const { view, host, click } = openWorld({ revision: 3, ledger: false })
   host.answer = async () => reply('지어낸 답', [90])
   await view.findByRole('button', { name: /· 월드 메모리 · 갱신 대기/ })
   await view.findByRole('button', { name: /· Candle · 확인 불가/ })
   await view.findByRole('button', { name: /· Board · 1건/ })
   click('지금 해설')
   await view.findByText(/이 장면에 없는 기록/)
-  expect(host.requests.flatMap(item => item.evidence.map(row => row.kind))).not.toContain('memory')
+  const kinds = host.requests.flatMap(item => item.evidence.map(row => row.kind))
+  expect(kinds).toContain('board')
+  expect(kinds).not.toContain('memory')
+  expect(kinds).not.toContain('candle')
   expect(view.queryByText('지어낸 답')).toBeNull()
 })
 
@@ -235,7 +236,7 @@ it('measures a milli-Candle against the first reading without rounding a large b
   fireEvent.click(await view.findByRole('button', { name: /· Candle · 유통/ }))
   host.balance = '9007199254740993001'
   click('다시 읽기')
-  await view.findByText(/첫 관측 대비 유통량 \+0\.001/)
+  await view.findByText(/첫 관측 대비 유통량 \+0\.001/, { selector: 'p' })
   click('지금 해설')
   await view.findByText('사관의 답변')
   expect(host.requests[0]?.evidence).toMatchObject([{ kind: 'candle', text: expect.stringContaining('+0.001') }])

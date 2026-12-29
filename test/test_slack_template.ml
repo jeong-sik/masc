@@ -250,7 +250,8 @@ let test_rows_limits () =
   Alcotest.check rows_error "202 rows" (T.Too_many_rows 202) (rows_refusal (many 202));
   Alcotest.(check bool) "201 rows" true (Result.is_ok (fill_rows (many 201)));
   let emoji = String.concat "" (List.init 9_998 (fun _ -> "📁")) in
-  let with_emoji more = row [header; row [str (emoji ^ more); str "y"]] in
+  (* A, B, x and y take four units. Each folder takes two. *)
+  let with_emoji more = row [header; row [str (emoji ^ more); str "xy"]] in
   Alcotest.(check bool) "table at the shared UTF-16 limit" true
     (Result.is_ok (fill_rows (with_emoji "")));
   Alcotest.check rows_error "one unit past the shared limit"

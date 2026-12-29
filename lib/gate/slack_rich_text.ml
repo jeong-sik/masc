@@ -198,6 +198,8 @@ let row purpose path item =
     | Some _ -> error (path ^ ".border") "requires 0 or 1" in
   let line = spans purpose ~code:false in
   match kind item with
+  | "rich_text_section" when purpose = Display && Wire.items "elements" item = Some [] ->
+    Ok (Section [])
   | "rich_text_section" -> let+ values = line path item in Section values
   | "rich_text_quote" -> let+ values = line path item in Quote values
   | "rich_text_preformatted" ->

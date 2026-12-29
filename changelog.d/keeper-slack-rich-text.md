@@ -14,3 +14,6 @@
 - Context actions accept feedback or icon buttons only. Malformed controls
   and unknown message blocks fail before a post. On receipt a malformed
   layout fallback leaves its primary rows visible.
+- A pending task can appear in a plan. Empty paragraphs in received
+  messages keep their spacing. Slack preview text carries an unknown
+  writer alongside the author of the original message.

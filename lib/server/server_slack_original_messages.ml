@@ -180,6 +180,8 @@ let read_admission ~(app : Server_slack_gateway_app.gateway_app) ~sender_team_id
   | Error detail -> Server_slack_gateway_app.ingress_refusal detail
   | Ok (fields, registration) -> read fields registration
 
+let secondary_content_key = "slack.has_secondary_content"
+
 (* The timeline shows the message before its file lines, beside the files. *)
 let record_external_attention ~(app : Server_slack_gateway_app.gateway_app) ~admission ~base_dir ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files ~mentions_bot ~route ~urgency =
@@ -219,7 +221,7 @@ let record_external_attention ~(app : Server_slack_gateway_app.gateway_app) ~adm
         ; "slack_team_id", app.team_id
         ]
         @ metadata_opt "slack_thread_ts" thread_ts
-        @ metadata_bool "slack.has_secondary_content" has_secondary_content
+        @ metadata_bool secondary_content_key has_secondary_content
         @ Keeper_external_attention.named_mentions_metadata named_mentions
         @ admission_metadata ~app admission
     ; attachments = Some (attention_attachments files)
@@ -235,14 +237,11 @@ let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts =
   | Ok items ->
     ( List.concat_map (fun (_, item) -> Keeper_external_attention.named_mentions item) items
     , List.exists (fun (_, (item : Keeper_external_attention.item)) ->
-        List.mem ("slack.has_secondary_content", "true") item.metadata) items )
+        List.mem (secondary_content_key, "true") item.metadata) items )
   | Error error ->
     Log.Server.warn "slack message %s: its context was not read (keeper=%s): %s" ts keeper_name
       (Keeper_external_attention.read_error_to_string error);
     [], false
-
-let recorded_named_mentions ~base_path ~keeper_name ~channel_id ~ts =
-  fst (recorded_message_context ~base_path ~keeper_name ~channel_id ~ts)
 
 (* A person's emoji on a message of this app's bot. It is no message, so
    [external_message] is [None]: the message it names is the Keeper's own,

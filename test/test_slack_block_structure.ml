@@ -306,6 +306,11 @@ let test_styled_text () =
 let test_typed_message_is_read_once () =
   let typed text elements =
     wire ~text [`Assoc ["type", `String "rich_text"; "elements", json elements]] in
+  reads "an empty paragraph separates readable sections" ["first\n\nlast"]
+    (typed "first\n\nlast"
+       {|[{"type":"rich_text_section","elements":[{"type":"text","text":"first"}]},
+          {"type":"rich_text_section","elements":[]},
+          {"type":"rich_text_section","elements":[{"type":"text","text":"last"}]}]|});
   reads "a list" ["- list three\n- list two"]
     (typed "• list three\n• list two"
        {|[{"type":"rich_text_list","style":"bullet","indent":0,"elements":[

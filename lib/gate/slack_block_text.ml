@@ -168,7 +168,9 @@ let rich_text ?(format = Markdown) ~render item =
     | Section spans -> line format spans
     | Unread_row kind -> unread_kind kind
   in
-  Slack_rich_text.read item |> List.map row |> List.filter says_something |> concat "\n"
+  (* Empty sections separate paragraphs. Only the whole block decides
+     whether to fall back to the accompanying text. *)
+  Slack_rich_text.read item |> List.map row |> concat "\n"
 
 let cell ~render item =
   match string "type" item with

@@ -469,9 +469,17 @@ let test_people_named_in_a_message_keep_their_ids () =
   trigger (message ~ts:"1710000030.000002" ~blocks "<@U777|에이다> 알림");
   ambient (message ~ts:"1710000030.000003" written);
   trigger (message ~ts:"1710000030.000004" "아무도 안 불러요");
-  let people ts =
-    Server_slack_original_messages.recorded_named_mentions ~base_path:base ~keeper_name:"luna"
+  let preview = Slack_block_text.of_message
+      (Yojson.Safe.from_string {|{"attachments":[{"text":"status from the page"}]}|}) in
+  trigger (message ~ts:"1710000030.000005" ~blocks:preview "link");
+  let context ts =
+    Server_slack_original_messages.recorded_message_context ~base_path:base ~keeper_name:"luna"
       ~channel_id:"C123" ~ts
+  in
+  check bool "no preview in the original" false (snd (context "1710000030.000004"));
+  check bool "a preview remains attributed separately" true (snd (context "1710000030.000005"));
+  let people ts =
+    fst (context ts)
     |> List.map (fun (mention : Keeper_external_attention.named_mention) -> mention.user_id, mention.name)
   in
   let who = list (pair string string) in

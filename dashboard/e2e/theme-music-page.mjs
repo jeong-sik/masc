@@ -54,8 +54,12 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const failed = []
+  for (const scenario of [undefined, checkInteraction]) {
+    try { await studioSession(parent, options, scenario) }
+    catch (error) { console.error('STUDIO_CHECK', scenario?.name ?? 'original', error); failed.push(error) }
+  }
+  if (failed.length) throw new AggregateError(failed, 'One or more Music sessions failed')
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
@@ -65,6 +69,10 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
+  const instrumentRequest = Promise.withResolvers()
+  page.on('console', msg => {
+    if (['warning','error'].includes(msg.type())) console.log('MUSIC_HINT', msg.text().slice(0,280))
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {
@@ -95,6 +103,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
         return route.fulfill({ contentType: 'text/css', body: '@import "' + url + 'studio-web/studio.css";' })
       if (path.startsWith('instruments/')) {
         fonts.push(path)
+        instrumentRequest.resolve()
         return route.fulfill({ status: 404, json: { code: 'no_soundfont' } })
       }
       if (path === 'command') {
@@ -127,6 +136,11 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
+      if(fonts.length===0) {
+        let handle
+        try { await Promise.race([instrumentRequest.promise, new Promise(r=>handle=setTimeout(r,8000))]) }
+        finally { clearTimeout(handle) }
+      }
       assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
       assert.deepEqual(errors, [])
       assert.deepEqual(await reported.jsonValue(), [])
@@ -159,6 +173,45 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert.equal(imports[0].name, 'Single.gp')
     assert(!JSON.stringify(imports[0]).includes('12----------'))
     assert.deepEqual(song.tracks.flatMap(t => t.notes.map(note => note.pitch)), [77])
+    {
+      const roll=el('roll').locator('canvas')
+      const oldEnd=await el('loopB').inputValue()
+      await el('rollView').click()
+      await el('loopB').fill('0.5')
+      await el('loopB').blur()
+      await el('loop').click()
+      assert.equal(await el('loop').getAttribute('aria-pressed'),'true')
+      await roll.scrollIntoViewIfNeeded()
+      await page.evaluate(()=>document.fonts.ready)
+      const info=()=>app.locator('.ms-roll-readout').evaluate(read=>{
+        const shown=[...read.querySelectorAll('span')].filter(node=>node.offsetWidth>0&&node.textContent)
+        return {labels:shown.map(node=>node.textContent),clipped:shown.filter(node=>node.scrollWidth>node.clientWidth+1).map(node=>node.textContent)}
+      })
+      const at=await roll.boundingBox()
+      await roll.hover({position:{x:at.width*.55,y:41}})
+      const hint=await info()
+      assert.equal(hint.labels[0],'읽기 전용')
+      assert(hint.labels.some(s=>s.includes('새 파트')))
+      assert.deepEqual(hint.clipped,[])
+      assert(await el('pitch').evaluate(node=>node.readOnly))
+      assert(await el('insert').isDisabled())
+      assert(await el('apply').isDisabled())
+      await page.screenshot({path:join(directory,'desktop-loop-original.png')})
+      await roll.hover({position:{x:at.width*.55,y:11}})
+      const ruler=await info()
+      assert.equal(ruler.labels[0],'반복 구간')
+      await el('stop').hover()
+      const after=await info()
+      assert.deepEqual(after,ruler)
+      await el('loop').click()
+      assert.equal(await el('loop').getAttribute('aria-pressed'),'false')
+      await el('loopB').fill(oldEnd)
+      await el('loopB').blur()
+      const off=await info()
+      assert.equal(off.labels[0],'읽기 전용')
+      await el('sourceView').click()
+      console.info('MUSIC_LOOP_ORIGINAL '+JSON.stringify({hint,ruler,after,off}))
+    }
     await checkBatch(page, app, directory, song)
     assert.equal(imports.length, 1)
     await el('fileMenu').locator('summary').click()

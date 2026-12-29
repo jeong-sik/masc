@@ -43,7 +43,7 @@ function feedback(connection: Connection) {
   if (connection.kind === 'empty') return '내보냄 잭에서 작업 제출을 누르세요.'
   if (connection.kind === 'armed') return connection.error ?? '아래에서 받을 팀의 잭을 누르세요.'
   const { team, wave } = connection
-  if (!wave) return `${team.name}에 연결했습니다. 제출 신호를 보내 보세요.`
+  if (!wave) return `${team.name}에 연결했습니다. 선을 눌러 통과 조건을 확인하고 제출 신호를 보내 보세요.`
   switch (wave.hops[0]?.stop) {
     case 'closed': return `조건에서 멈췄습니다. ${team.name}에 쉬는 구성원이 없습니다.`
     case 'dynamic': return '사건 확인 필요 · 기다리는 승인이 있는지 확인해야 통과 여부를 알 수 있습니다.'
@@ -74,7 +74,14 @@ export function Wiring() {
     selectedCableId: cables[0]?.id ?? null, hoveredCableId: hover, focusedCableIds: null,
     unsavedCableIds: new Set(), ghostWire: null, activity, workByCable: new Map(),
     previewStops: new Map(wave?.hops.flatMap(hop => hop.stop ? [[hop.cableId, hop.stop] as const] : [])),
-    layoutSignature: team?.id ?? '', onHoverCable: setHover, onSelectCable: () => gateSelect.current?.focus(),
+    layoutSignature: team?.id ?? '', onHoverCable: setHover, onSelectCable: focusCondition,
+  }
+
+  function focusCondition() {
+    const select = gateSelect.current
+    if (!select) return
+    select.focus({ preventScroll: true })
+    select.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }
 
   function receive(jack: string) {

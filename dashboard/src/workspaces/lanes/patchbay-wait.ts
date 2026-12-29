@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { PassageAttempt, PassageTurnHistory, WaitOverlap } from '../../patchbay/cable-passages'
-import { waitBreakdown } from '../../patchbay/run-replay'
+import { coversDelivery, waitBreakdown } from '../../patchbay/run-replay'
 import { formatTimeHms } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
@@ -30,6 +30,7 @@ function PriorTurn({ read, keeper, turn }: {
 }) {
   const [record, set] = useState<PriorRecord>()
   const calls = useTurnCalls(read, keeper, turn)
+  const reading = record === undefined && read.waitRecord !== undefined
   useEffect(() => {
     const controller = new AbortController()
     void read.waitRecord?.(keeper, turn.ref, controller.signal).catch(() => null).then(value => {
@@ -42,10 +43,10 @@ function PriorTurn({ read, keeper, turn }: {
   return html`
     <section className="pb-wait-details" aria-label="겹친 턴의 근거">
       <header><strong>${turn.ref} · ${turnOutcomeLabel(turn.outcome)}</strong>
-        <span>${record ? record.kind === 'direct' ? '직접 요청 턴' : '자율 턴' : '요청 유형 미확인'}</span>
+        <span>${reading ? '요청 유형 조회 중' : record ? record.kind === 'direct' ? '직접 요청 턴' : '자율 턴' : '요청 유형 미확인'}</span>
         <span>전체 ${seconds(turn.end - turn.start)}</span>
       </header>
-      <p>모델 요청 ${record?.requestMs == null ? '시간 미확인' : seconds(record.requestMs / 1000)}
+      <p>모델 요청 ${reading ? '시간 조회 중' : record?.requestMs == null ? '시간 미확인' : seconds(record.requestMs / 1000)}
         · 도구 ${callSummary(calls).value}</p>
       ${longest && html`<p>
         가장 긴 호출 · <strong>${longest.tool}</strong> · ${seconds(longest.durationMs! / 1000)}
@@ -69,6 +70,9 @@ export function WaitBreakdown({ received, turn, history, read }: {
   const start = previous?.end ?? received
   const wait = waitBreakdown(start, turn.start, history.overlaps ?? [])
   const runtime = turn.closed && turn.closed.end >= turn.start ? turn.closed.end - turn.start : null
+  if (history.waitCoverage === 'CLOCK_CONFLICT') {
+    return html`<p role="note">수신 전 기록의 시각이 순서와 맞지 않아 대기 구간과 모의 결과를 표시하지 않습니다.</p>`
+  }
   if (!wait || start < received || (previous && previous.end < previous.start)) {
     return html`<p role="note">기록 시각이 역전되어 대기를 계산하지 않았습니다.</p>`
   }
@@ -119,7 +123,7 @@ export function WaitBreakdown({ received, turn, history, read }: {
           <p>같은 Keeper에서 시간이 겹친 기록입니다. 중복 구간은 한 번만 세며 지연 원인은 확정할 수 없습니다.</p>
         </details>
       `}
-      ${history.boundary !== 'LOG_START' && html`<p role="note">조회 범위 밖의 이전 시도와 겹친 턴은 빠질 수 있습니다.</p>`}
+      ${!coversDelivery(history, received) && html`<p role="note">조회 범위 밖의 이전 시도와 겹친 턴은 빠질 수 있습니다.</p>`}
     </section>
   `
 }

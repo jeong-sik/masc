@@ -12,6 +12,7 @@ type attempt = {
 }
 
 type boundary = Log_start | Window_limit | Read_error
+type wait_coverage = Reached_delivery | Earlier_needed | Clock_conflict | Not_measured
 type running = { running_ref : Ids.Turn_ref.t; started_at : float }
 type activity =
   | Scheduled | Tool_result | Approval | Connector | Patchbay | Collaboration
@@ -29,6 +30,7 @@ type selection =
 type history = {
   attempts : attempt list;
   boundary : boundary;
+  wait_coverage : wait_coverage;
   before : string option;
   overlaps : overlap list;
   active : running option;
@@ -99,6 +101,35 @@ let overlapping ~event ~received ~until turns =
         else None) turns
   | None -> []
 
+(* A gap at delivery produces no overlap. The oldest scanned opening
+   still tells us whether we reached delivery. Check the original log
+   order before filtering out non-positive spans, including the join to
+   the next page. An unrelated clock change outside the wait is harmless. *)
+let wait_coverage ~boundary ~received ~until ~following_start turns =
+  match boundary, received with
+  | Read_error, _ | _, None -> Not_measured
+  | (Log_start | Window_limit), Some since ->
+      let reversed later earlier =
+        later > earlier && later >= since
+        && Option.fold ~none:true ~some:(fun stop -> earlier <= stop) until
+      in
+      let rec conflict = function
+        | [] -> false
+        | (turn : Log_turn.t) :: rest ->
+            let next =
+              match rest with
+              | [] -> following_start
+              | entry :: _ -> Some entry.opened_at
+            in
+            reversed turn.opened_at turn.closed_at
+            || Option.fold ~none:false ~some:(reversed turn.closed_at) next
+            || conflict rest
+      in
+      if conflict turns then Clock_conflict
+      else match turns with
+      | oldest :: _ when oldest.opened_at <= since -> Reached_delivery
+      | _ -> if boundary = Log_start then Reached_delivery else Earlier_needed
+
 type window =
   | Recent
   | Selected of { digest : string; before : string option; arrivals : float Rows.t }
@@ -126,11 +157,11 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
     else Private_jsonl_scan.Continue next
   in
   let init = Log_turn.page_size, events, Rows.empty in
-  let (left, _, seen), problem, before, turns =
+  let (left, _, seen), problem, before, turns, following_start =
     match window with
     | Recent ->
         let result, problem = Log_turn.fold ~path ~keeper_name ~init ~f:visit in
-        result, problem, None, []
+        result, problem, None, [], None
     | Selected { digest; before; arrivals = _ } ->
         let page = Log_turn.page ~path ~keeper_name ~scope:digest ~before in
         let result =
@@ -139,7 +170,7 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
             | Private_jsonl_scan.Continue next | Private_jsonl_scan.Stop next -> next)
             init (List.rev page.turns)
         in
-        result, page.problem, page.before, page.turns
+        result, page.problem, page.before, page.turns, page.following_start
   in
   let boundary =
     match problem with
@@ -169,22 +200,24 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
     let active =
       match latest with Running turn -> Some turn | Finished _ | Unreadable | Unobserved -> None
     in
-    let overlaps =
+    let overlaps, wait_coverage =
       match window with
-      | Recent -> []
+      | Recent -> [], Not_measured
       | Selected { arrivals; before = resume; digest = _ } ->
           let received = Rows.find_opt key arrivals in
           (* On an earlier page, a later attempt may be on the next
              page. Keep every intersecting turn through the page end,
              even after a prior attempt and on pages with none. The
              selected attempt clips this interval after pages are joined. *)
-          (match resume, last_start attempts active with
-           | Some _, _ -> overlapping ~event ~received ~until:None turns
-           | None, Some stop -> overlapping ~event ~received ~until:(Some stop) turns
-           | None, None -> [])
+          let until = if Option.is_some resume then None else last_start attempts active in
+          let overlaps =
+            if Option.is_none resume && Option.is_none until then []
+            else overlapping ~event ~received ~until turns
+          in
+          overlaps, wait_coverage ~boundary ~received ~until ~following_start turns
     in
     let history =
-      if include_history then Some { attempts; boundary; active; before; overlaps } else None
+      if include_history then Some { attempts; boundary; wait_coverage; active; before; overlaps } else None
     in
     Rows.add key { latest; history } rows
   in

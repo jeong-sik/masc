@@ -83,7 +83,11 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
           ${measure('모델 요청', s => s.usage?.latency, n => count(n) + ' ms', comparable)}
           ${measure('입력 블록 합계', s => s.usage?.bytes, bytes)}
           ${row('위임 작업', peers)}
-          ${measure('최대 동시 턴', s => s.swarm?.count ? s.swarm.peak : null, count, false)}
+          ${measure('최대 동시 턴', s => {
+            const data = s.swarm
+            if (!data || data.partial || data.count === 0 && data.dispatched > 0) return null
+            return data.peak
+          }, count, false)}
         </tbody>
       </table>
       <p>대기는 전달 또는 앞선 시도 종료부터 잽니다. 도구와 접수는 수신 턴에서 확인된 건수이며 후속 턴은 제외합니다.

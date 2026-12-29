@@ -64,6 +64,21 @@ describe('isolated policy comparisons on recorded work', () => {
       .toMatchObject({ reason: 'retry' })
   })
 
+  it('uses a covered idle gap without reading an unrelated older page and refuses contradictory clocks', () => {
+    const idle = { ...history, waitCoverage: 'REACHED_DELIVERY', boundary: 'WINDOW_LIMIT',
+      before: 'older', overlaps: history.overlaps!.slice(1) } as const
+    expect(replayQueue(100, turn, idle)).toMatchObject({ observed: 22, alternate: 5 })
+    expect(summarizeRun({ ...source, history: idle }, null))
+      .toMatchObject({ wait: 22, occupied: 17, attempt: 1, waitPartial: false })
+    const reversed = { ...history, waitCoverage: 'CLOCK_CONFLICT' } as const
+    expect(replayQueue(100, turn, reversed)).toEqual({ kind: 'unavailable', reason: 'clock' })
+    expect(summarizeRun({ ...source, history: reversed }, null))
+      .toMatchObject({ wait: null, occupied: null, attempt: null })
+    for (const waitCoverage of ['EARLIER_NEEDED', 'NOT_MEASURED'] as const) {
+      expect(replayQueue(100, turn, { ...idle, waitCoverage })).toMatchObject({ reason: 'missing' })
+    }
+  })
+
   it('keeps a batch together and serializes jobs assigned to the same Keeper', () => {
     const work = (peer: string, turnRef: string, openedAt: number, closedAt: number): CollaborationBranch =>
       ({ peer, relation: 'DISPATCHED', state: 'SUCCEEDED', operationRef: turnRef, execution: { turnRef, openedAt, closedAt },
@@ -89,6 +104,9 @@ describe('isolated policy comparisons on recorded work', () => {
       expect(comparableUsage(base, { ...base, usage: { ...base.usage!, ...change } })).toBe(false)
     }
     const original = base.usage!.blocks
+    const missingBlocks = summarizeRun(source, { ...context, record: { ...context.record!, blocks: [] } })
+    expect(missingBlocks.usage?.bytes).toBeNull()
+    expect(matchingBlocks(original, missingBlocks.usage?.blocks)).toBeNull()
     expect(matchingBlocks(original, [...original, ...original])).toEqual({ names: ['dynamic_context'], bytes: 128 })
     expect(matchingBlocks(original, [{ ...original[0]!, digest: 'other' }])?.bytes).toBe(0)
     expect(matchingMemory(base.memory, [['one', '2'], ['two', '1']])).toEqual({ same: 0, changed: 1, added: 1, absent: 0 })
@@ -131,7 +149,9 @@ describe('isolated policy comparisons on recorded work', () => {
 
   it('pins one observation, compares a second and drops the baseline, without a replay request', async () => {
     const read = vi.fn(async (keeper: string, ref: string) => ({
-      ...context, keeper, ref, record: { ...context.record!, input_tokens: ref === turn.ref ? 1000 : 950 },
+      ...context, keeper, ref, record: { ...context.record!, input_tokens: ref === turn.ref ? 1000 : 950,
+        blocks: ref === turn.ref ? context.record!.blocks : [] },
+      collaboration: { partial: false, branches: [] },
     }))
     function Example({ run }: { run: RecordedRun }) {
       const [pinned, pin] = useState<RunSample | null>(null)
@@ -154,6 +174,10 @@ describe('isolated policy comparisons on recorded work', () => {
     const table = within(await ui.findByRole('table', { name: '기준과 선택한 실행' }))
     expect(table.getByRole('row', { name: /입력 토큰/ }).textContent).toContain('−50')
     expect(table.getByRole('row', { name: /시작 대기/ }).textContent).toContain('−12초')
+    const cells = (pattern: RegExp) => within(table.getByRole('row', { name: pattern }))
+      .getAllByRole('cell').map(cell => cell.textContent)
+    expect(cells(/입력 블록 합계/)).toEqual(['128 B', '미확인', '—'])
+    expect(cells(/최대 동시 턴/)).toEqual(['0', '0', '—'])
     expect(ui.getByText('서로 다른 사건')).toBeTruthy()
     expect(ui.getByText('직렬화된 모델 요청 본문 일치')).toBeTruthy()
     await act(async () => { fireEvent.click(button('비교 닫기')) })

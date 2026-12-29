@@ -57,7 +57,8 @@ export function summarizeRun(source: RecordedRun, context: RunContext | null) {
   const prior = history.attempts[index - 1]
   const start = prior?.end ?? delivered
   const covered = coversDelivery(history, delivered)
-  const valid = history.keeper === keeper && start >= delivered && turn.end >= turn.start
+  const valid = history.keeper === keeper && history.waitCoverage !== 'CLOCK_CONFLICT'
+    && start >= delivered && turn.end >= turn.start
     && (!prior || prior.end >= prior.start) && index >= 0
   const timing = valid ? waitBreakdown(start, turn.start, history.overlaps ?? []) : null
   const memory = body?.memory?.facts.map(item => [item.memoryId, item.factVersion] as const) ?? null
@@ -74,7 +75,7 @@ export function summarizeRun(source: RecordedRun, context: RunContext | null) {
       scope: record.usage_scope, provenance: record.input_provenance, model: record.selected_model,
       input: record.input_tokens, output: record.output_tokens, cache: record.cache_read_input_tokens,
       latency: record.request_latency_ms, blocks: record.blocks,
-      bytes: record.blocks.reduce((sum, block) => sum + block.bytes, 0),
+      bytes: record.blocks.length ? record.blocks.reduce((sum, block) => sum + block.bytes, 0) : null,
     },
     body: body && { hash: body.bodyHash, bytes: body.bodyBytes, reply: body.replyRequest },
     memory, world,
@@ -109,7 +110,7 @@ export function comparableUsage(a: RunSample, b: RunSample) {
 }
 
 export function matchingBlocks(a?: TurnComposition['blocks'], b?: TurnComposition['blocks']) {
-  if (!a || !b) return null
+  if (!a?.length || !b?.length) return null
   const remaining = a.slice()
   const matching = b.filter(current => {
     if (!current.digest || !current.bytes) return false

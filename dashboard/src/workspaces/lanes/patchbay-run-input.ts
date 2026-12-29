@@ -56,7 +56,7 @@ function InputBlocks({ record }: { readonly record: TurnComposition }) {
   return html`
     <section aria-label="턴 입력 구성">
       <header>
-        <strong>구성한 프롬프트 ${count(total)} B</strong>
+        <strong>구성한 프롬프트 ${blocks.length ? count(total) + ' B' : '크기 미확인'}</strong>
         <span>${record.input_provenance && origins[record.input_provenance]} · ${record.selected_model ?? '모델 미확인'}</span>
       </header>
       <dl>

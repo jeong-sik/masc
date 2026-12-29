@@ -233,8 +233,15 @@ export function CablePassageLog(props: CablePassageLogProps) {
         })
         return
       }
-      if (res.value.kind === 'unreadable') pin(null)
-      setState({ kind: 'read', outcome: load.kind === 'older' ? withEarlier(load.lines, load.line, res.value) : res.value })
+      const outcome = load.kind === 'older' ? withEarlier(load.lines, load.line, res.value) : res.value
+      if (outcome.kind === 'unreadable') pin(null)
+      else if (selection?.kind === 'delivered') {
+        // A visible cable can outlive access to its recipient's turn log.
+        const visible = outcome.newest.some(line => line.event?.ref === selection.event
+          && line.keeperName === selection.keeper && line.at === selection.at && line.event?.history)
+        if (!visible) pin(current => current?.keeper === selection.keeper ? null : current)
+      }
+      setState({ kind: 'read', outcome })
     })
   }, [read, patchId, cableId, fromJack, toJack])
   useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])

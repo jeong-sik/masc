@@ -139,7 +139,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           at: other.delivered, subjectKey: 'second-run', channelId: channel.mappingId, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false,
           eventRef: other.event, verificationId: null, turnHistory: vars.historyForEvent !== other.event ? null : {
-            boundary: 'LOG_START', runningSince: null, runningRef: null, before: null, overlaps: [],
+            boundary: 'WINDOW_LIMIT', waitCoverage: 'REACHED_DELIVERY', runningSince: null,
+            runningRef: null, before: 'outside-delivery', overlaps: [],
             attempts: [{ turnRef: other.ref, openedAt: other.opened, closedAt: other.closed, callsUntil: other.closed + 1,
               outcome: 'COMPLETED' }],
           },
@@ -152,7 +153,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef,
           verificationId: null,
           turnHistory: vars.historyForEvent !== eventRef ? null : {
-            boundary: 'LOG_START', runningSince: null, runningRef: null, before: null,
+            boundary: 'LOG_START', waitCoverage: 'REACHED_DELIVERY', runningSince: null, runningRef: null, before: null,
             overlaps: [
               { activity: 'TOOL_RESULT', turn: { turnRef: 'sample#5', openedAt: 1782522077, closedAt: 1782522083,
                 callsUntil: 1782522084, outcome: 'COMPLETED' } },

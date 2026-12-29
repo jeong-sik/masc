@@ -1297,7 +1297,7 @@ let test_cable_event_turn () =
             newest {
               subjectKey eventRef inQueue
               turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable
-              turnHistory { boundary before runningSince runningRef attempts { turnRef openedAt closedAt callsUntil outcome } }
+              turnHistory { boundary waitCoverage before runningSince runningRef attempts { turnRef openedAt closedAt callsUntil outcome } }
             }
           }
         }
@@ -1443,6 +1443,9 @@ let test_cable_event_turn () =
     let reference n = Ids.Turn_ref.to_string (turn_ref "alpha" n) in
     Alcotest.(check string) "the log reports where it stopped" boundary
       (Yojson.Safe.Util.to_string (member "boundary" result));
+    if boundary = "READ_ERROR" then
+      Alcotest.(check bool) "a failed scan never confirms the wait interval" true
+        (member "waitCoverage" result = `String "NOT_MEASURED");
     Alcotest.(check (list (pair string string))) "one row per attempt in append order"
       [ reference failed, "ERRORED"; reference (failed + 1), "CANCELLED"; reference (failed + 2), "COMPLETED" ]
       (List.map (fun attempt ->
@@ -1567,6 +1570,68 @@ let test_cable_wait_overlap () =
   in
   across line 0;
   across { line with at = ws.now -. 11.; envelope = {envelope with event_id = retry_event} } 1
+;;
+
+let test_wait_coverage () =
+  with_workspace @@ fun ws ->
+  let module T = Keeper_patchbay_turns in
+  attach ws "alpha";
+  let ends : Patchbay_signal.cable_ends =
+    { from_end = ok "from" (Patchbay_first_class.parse_out_jack "keeper:alpha.out.owner_mention")
+    ; to_end = ok "to" (Patchbay_first_class.parse_in_jack "keeper:alpha.in.inbox") }
+  in
+  let delivery id at : Patchbay_passage.t =
+    let envelope = Patchbay_connector_path.owner_mention_event ~keeper_name:"alpha"
+        ~channel_id:"fixture" ~event_id:id in
+    { at = ws.now +. at; patch_id = "p"; cable_id = "c"; ends; envelope;
+      receiver = Keeper {name = "alpha"; wake = Wake_now};
+      outcome = Delivered {row_id = Some id} }
+  in
+  let idle = delivery "idle" 2. and earlier = delivery "earlier" (-1.)
+  and reversed = delivery "reversed" 7. in
+  let take (item : Patchbay_passage.t) =
+    Turn_log.Connector {attention = item.envelope.event_id}
+  in
+  append_page ws "alpha" (fun write ->
+    let turn number from until stimuli =
+      let opened = open_turn ws "alpha" ~write ~at:(ws.now +. from) ~stimuli number in
+      close_turn_at ws "alpha" ~write ~opened (ws.now +. until)
+    in
+    (* Turn 2 is the oldest record in the recent page. The reversal
+       between 1 and 2 is visible only when following the cursor. *)
+    turn 1 (-4.) 0.5 [];
+    turn 2 0. 1. [];
+    turn 3 3. 4. [by_schedule "private"];
+    turn 4 5. 6. [take idle; take earlier];
+    turn 5 9. 8. [];
+    turn 6 11. 12. [take reversed];
+    for number = 7 to Turns.turns_looked_at + 1 do
+      let from = float_of_int (2 * number) in
+      turn number from (from +. 1.) []
+    done);
+  let read ?before (item : Patchbay_passage.t) =
+    let event = Agent_core_sha256.digest_string item.envelope.event_id in
+    let selection = match before with
+      | None -> T.For_event event
+      | Some before -> T.Earlier {event; keeper = "alpha"; before}
+    in
+    let observe = T.for_lines ~selection ~config:ws.config ~reads_keeper:(String.equal "alpha")
+        ~pending:Patchbay_passage.Row_map.empty [item] in
+    Option.get (observe item).history
+  in
+  let gap = read idle in
+  Alcotest.(check bool) "delivery in an idle gap is covered even with an older page" true
+    (gap.wait_coverage = T.Reached_delivery && gap.boundary = T.Window_limit
+     && Option.is_some gap.before && List.length gap.overlaps = 1);
+  let partial = read earlier in
+  Alcotest.(check bool) "having the exact receiving turn does not cover an earlier delivery" true
+    (partial.wait_coverage = T.Earlier_needed && List.length partial.attempts = 1);
+  let first = read ~before:(Option.get partial.before) earlier in
+  Alcotest.(check bool) "a cross-page clock inversion survives reaching the start" true
+    (first.wait_coverage = T.Clock_conflict && first.boundary = T.Log_start);
+  let clock = read reversed in
+  Alcotest.(check bool) "an inverted span cannot be silently filtered into an idle gap" true
+    (clock.wait_coverage = T.Clock_conflict && clock.overlaps = [])
 ;;
 
 let turn_fields =
@@ -1949,6 +2014,7 @@ let () =
         ; case "a long delegation still joins its peer and operation" (test_turn_collaboration ~long:true)
         ; case "a cable joins only its recipient's exact event" test_cable_event_turn
         ; case "intersect only this recipient's wait" test_cable_wait_overlap
+        ; case "recognise delivery gaps and reversed clocks across pages" test_wait_coverage
         ; case "a decision can wake a later turn" test_approval_continuations
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page

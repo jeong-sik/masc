@@ -5510,6 +5510,7 @@ enum PatchbayCableTurnBoundary {
 type PatchbayCableTurnHistory {
   attempts: [PatchbayCableTurnAttempt!]!
   boundary: PatchbayCableTurnBoundary!
+  waitCoverage: PatchbayCableWaitCoverage!
   before: String
   overlaps: [PatchbayCableTurnOverlap!]!
   runningSince: Float
@@ -5519,6 +5520,13 @@ type PatchbayCableTurnHistory {
 type PatchbayCableTurnOverlap {
   turn: PatchbayCableTurnAttempt!
   activity: PatchbayCableTurnActivity!
+}
+
+enum PatchbayCableWaitCoverage {
+  REACHED_DELIVERY
+  EARLIER_NEEDED
+  CLOCK_CONFLICT
+  NOT_MEASURED
 }
 
 type PatchbayCableWaiting {

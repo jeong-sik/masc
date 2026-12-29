@@ -84,8 +84,6 @@ function Selected({ scene, row, select }: Reading) {
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>
     ${row.detail && html`<p>${row.detail}</p>`}
-    ${row.place === 'memory' && 'fact_id' in row.address && html`
-      <${ProposalSources} factId=${row.address.fact_id} revision=${row.address.revision} />`}
     ${row.place === 'memory' && peers.length > 0 && html`<div className="wl-actions">
       <small>직접 연결된 기억</small>
       ${peers.map(peer => {
@@ -305,6 +303,8 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
             : focus ? html`<${Selected} scene=${scene} row=${focus} select=${select} />`
             : html`<p className="wl-empty" role="status">${district.state !== 'ready' ? report(district, place)
               : pick.key ? '선택한 기록은 지금 이 목록에서 확인할 수 없습니다.' : '현재 표시할 기록이 없습니다.'}</p>`}
+          ${memory && !history && !pick.collection && (focus || district.state !== 'ready')
+            && html`<${ProposalSources} row=${focus} />`}
           ${pick.compareTo && focus && (later ? html`<div className="wl-selected">
             <small>같은 기억의 후속 변경 · ${later.line} ${timestamp(later)}</small>
             <h3>${later.title}</h3>

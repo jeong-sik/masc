@@ -20,6 +20,7 @@
 .wl-flex, .wl-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
 .wl-flex { justify-content: space-between; margin-block-end: var(--sp-2); }
 .wl-actions { column-gap: var(--sp-3); }
+.wl-sources { margin-block-end: var(--sp-3); }
 .wl-proposal { display: grid; gap: var(--sp-2); margin-block: var(--sp-2); overflow-wrap: anywhere; }
 .wl-proposal > div { padding: var(--sp-2) var(--sp-3); border-inline-start: 2px solid var(--line-2); background: var(--bg-1); }
 .wl-proposal p { white-space: pre-wrap; }

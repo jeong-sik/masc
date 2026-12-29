@@ -686,13 +686,14 @@ it('traces a current revision on demand, never sends original Keeper statements 
   expect(host.requests).toHaveLength(1)
 })
 
-it('clears the last source immediately during a reread and ignores a reply for the previous account', async () => {
+it('rereads only an open comparison of the same revision and ignores a previous account’s reply', async () => {
   const { host, view, click } = openWorld()
   await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
   host.world = { claims: [{ claimId: 'wf-one', revision: 1, claim: '입항', supportingKeepers: ['ivy'] }] }
   click('다시 읽기')
   fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
-  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 1건/ }))
+  const digest = within(view.getByRole('region', { name: '현재 장면' }))
+  fireEvent.click(await digest.findByRole('button', { name: /입항.*ivy/ }))
   const result = () => Response.json({ data: { workspaceMemoryLedger: {
     status: 'AVAILABLE', worldProposal: { factId: 'wf-one', revision: 1, commonClaim: '정리한 문장', proposers: [
       { keeperId: 'ivy', complete: true, members: [
@@ -706,9 +707,37 @@ it('clears the last source immediately during a reread and ignores a reply for t
   expect(view.getByText('보호된 원문')).toBeTruthy()
   let finish!: (response: Response) => void
   host.compare = () => new Promise(resolve => { finish = resolve })
-  click('출처 다시 읽기')
+  act(() => { resourceCache.invalidateTopic('world_memory') })
+  await waitFor(() => expect(view.queryByText('보호된 원문')).toBeNull())
+  click('다시 읽기')
   await waitFor(() => expect(host.comparisons).toHaveLength(2))
+  expect(host.comparisons[1]).toEqual({ factId: 'wf-one', revision: 1 })
   expect(view.queryByText('보호된 원문')).toBeNull()
+  await act(async () => finish(result()))
+  await view.findByText('보호된 원문')
+  const first = host.world
+  host.world = { state: 'MISSING' }
+  click('다시 읽기')
+  await view.findByText(/기억을 읽지 못했습니다. 다시 읽기/)
+  expect(view.queryByText('보호된 원문')).toBeNull()
+  expect(view.queryByText('정리한 문장')).toBeNull()
+  expect(host.comparisons).toHaveLength(2)
+  host.world = first
+  click('다시 읽기')
+  await waitFor(() => expect(host.comparisons).toHaveLength(3))
+  expect(host.comparisons[2]).toEqual({ factId: 'wf-one', revision: 1 })
+  expect(view.queryByText('보호된 원문')).toBeNull()
+  await act(async () => finish(result()))
+  await view.findByText('보호된 원문')
+  click('출처 닫기')
+  const button = view.getByRole('button', { name: '제안 출처 대조' })
+  expect(document.activeElement).toBe(button)
+  expect(view.queryByText('정리한 문장')).toBeNull()
+  act(() => { resourceCache.invalidateTopic('world_memory') })
+  await waitFor(() => expect(view.queryByRole('button', { name: '제안 출처 대조' })).toBeNull())
+  click('다시 읽기')
+  fireEvent.click(await view.findByRole('button', { name: '제안 출처 대조' }))
+  await waitFor(() => expect(host.comparisons).toHaveLength(4))
   act(() => {
     bumpSessionEpoch()
     authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
@@ -717,7 +746,7 @@ it('clears the last source immediately during a reread and ignores a reply for t
   await view.findByRole('button', { name: /· Board · 1건/ })
   expect(view.queryByText('보호된 원문')).toBeNull()
   expect(view.queryByText('정리한 문장')).toBeNull()
-  expect(host.comparisons).toHaveLength(2)
+  expect(host.comparisons).toHaveLength(4)
   expect(host.requests).toHaveLength(0)
 })
 

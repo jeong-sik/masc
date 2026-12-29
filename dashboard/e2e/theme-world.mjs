@@ -66,7 +66,8 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   }
   let curatorReads = 0
   const proposalReads = []
-  const source = '인도선이 있는 소형 선박만 썰물에 부두를 썼다.'
+  const proposalText = '인도선이 있는 소형 선박만 썰물에 부두를 썼다.'
+  let sourceReadable = true
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const request = parseGraphqlRequest(req.url(), { body: req.postData() })
@@ -87,9 +88,9 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
         proposalReads.push(request.vars)
         return data({ workspaceMemoryLedger: { status: 'AVAILABLE', worldProposal: {
           factId: 'west-tide', revision: 4, commonClaim: null,
-          proposers: [{ keeperId: 'mist', complete: false, members: [
-            { disposition: { kind: 'CLAIM' }, sourceState: 'PRESENT', currentClaim: source },
-          ] }],
+          proposers: [{ keeperId: 'mist', complete: false, members: sourceReadable ? [
+            { disposition: { kind: 'CLAIM' }, sourceState: 'PRESENT', currentClaim: proposalText },
+          ] : [] }],
         } } })
       case 'CuratorConflictsQuery':
         curatorReads++
@@ -440,13 +441,22 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.deepEqual(proposalReads, [])
   await hit('제안 출처 대조')
   const proposal = world.getByRole('region', { name: '제안 출처' })
-  await proposal.getByText(source).waitFor()
+  await proposal.getByText(proposalText).waitFor()
   await proposal.getByText(/확인할 수 없는 출처/).waitFor()
   assert.deepEqual(proposalReads, [{ factId: 'west-tide', revision: 4 }])
   assert.equal(questions.length, 6)
   assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
   await proposal.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-proposal')
+  sourceReadable = false
+  await notifyAndRead({ dataset: 'world_memory' }, 'WorldProposalQuery')
+  await proposal.getByText(proposalText).waitFor({ state: 'detached' })
+  await proposal.getByText(/확인할 수 없는 출처/).waitFor()
+  assert.deepEqual(proposalReads, [{ factId: 'west-tide', revision: 4 }, { factId: 'west-tide', revision: 4 }])
+  assert.equal(await proposal.getByText(proposalText).count(), 0)
+  await hit('출처 닫기')
+  assert(await world.getByRole('button', { name: '제안 출처 대조' }).evaluate(button => document.activeElement === button))
+  console.info(size, 'World reopened the same proposal after SSE without reusing a withheld source')
   await hit('기억 전체 선택')
   await proposal.waitFor({ state: 'detached' })
   assert.equal(await words.inputValue(), '썰물에도 서쪽 부두를 쓸 수 있어?')
@@ -457,7 +467,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(questions.length, 7)
   assert.equal(questions[6].focus, null)
   assert.equal(questions[6].memory_range, undefined)
-  assert.equal(JSON.stringify(questions).includes(source), false)
+  assert.equal(JSON.stringify(questions).includes(proposalText), false)
   console.info(size, 'World traced a proposal on request without sending the Keeper source to the narrator')
   assert.deepEqual(questions[6].evidence, claims.map(({ claimId, revision }) => ({
     kind: 'memory', fact_id: claimId, revision,

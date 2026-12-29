@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { graphql } from 'relay-runtime'
 import type { WorldProposalQuery } from '../../../__generated__/WorldProposalQuery.graphql'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../../core/auth'
@@ -7,6 +7,7 @@ import { html } from '../../../lib/html'
 import { isNonBlank, isRecord } from '../../../lib/type-guards'
 import { useLatestRead } from '../../../lib/use-request'
 import { isMemorySource } from '../memory-source-state'
+import type { RecordView } from './scene'
 
 const query = graphql`
   query WorldProposalQuery($factId: String!, $revision: Int!) {
@@ -80,33 +81,59 @@ function Comparison({ proposal }: { proposal: Proposal }) {
 }
 
 // Never put these Keeper statements in the scene or the guide's request.
-function ReadSources({ target }: { target: Target }) {
-  const read = useLatestRead()
+function ReadSources({ factId, revision, open, toggle }: Target & { open: boolean; toggle: (value: boolean) => void }) {
+  const { run, loading, drop } = useLatestRead()
+  const trigger = useRef<HTMLButtonElement>(null)
   const [reading, setReading] = useState<Reading | null>(null)
-  const load = () => {
+  const load = useCallback(() => {
+    const target = { factId, revision }
     setReading(null)
-    void read.run(async (signal, wanted) => {
+    void run(async (signal, wanted) => {
       const result = await fetchRelaySnapshot<WorldProposalQuery>(query, target, { signal, noStore: true })
       if (!wanted() || !canAccessMemberWorkspace(authSession.peek())) return
       setReading(result.ok ? inspect(result.value.workspaceMemoryLedger, target)
         : { message: '제안 출처를 읽지 못했습니다. 다시 시도해 주세요.' })
     })
+  }, [run, factId, revision])
+  useEffect(() => { if (open) load() }, [open, load])
+  const request = () => {
+    if (loading) return
+    if (open) load()
+    else toggle(true)
   }
-  return html`<div>
+  const close = () => {
+    drop()
+    setReading(null)
+    toggle(false)
+    trigger.current?.focus()
+  }
+  return html`<div className="wl-sources">
     <div className="wl-actions">
-      <button type="button" className="btn-ghost btn-sm" disabled=${read.loading} onClick=${load}>
-        ${read.loading ? '출처 읽는 중' : reading ? '출처 다시 읽기' : '제안 출처 대조'}
+      <button type="button" ref=${trigger} className="btn-ghost btn-sm" aria-expanded=${open}
+        aria-disabled=${loading} onClick=${request}>
+        ${loading ? '출처 읽는 중' : open ? '출처 다시 읽기' : '제안 출처 대조'}
       </button>
-      ${reading && html`<button type="button" className="btn-ghost btn-sm" onClick=${() => setReading(null)}>출처 닫기</button>`}
+      ${open && html`<button type="button" className="btn-ghost btn-sm" onClick=${close}>출처 닫기</button>`}
       <small>볼 수 있는 Keeper 원문만 읽습니다. 해설에는 보내지 않습니다.</small>
     </div>
-    ${reading && ('message' in reading ? html`<p role="status">${reading.message}</p>`
+    ${open && reading && ('message' in reading ? html`<p role="status">${reading.message}</p>`
       : html`<${Comparison} proposal=${reading.proposal} />`)}
   </div>`
 }
 
-export function ProposalSources({ factId, revision }: Target) {
+// Only the choice survives a temporary gap in the shared read. The
+// component with the actual statements unmounts, cancels the request
+// and must query the visible ledger again when this revision returns.
+export function ProposalSources({ row }: { row: RecordView | null }) {
   const epoch = sessionEpoch.value
-  if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.value)) return null
-  return html`<${ReadSources} key=${JSON.stringify([epoch, factId, revision])} target=${{ factId, revision }} />`
+  const [wanted, setWanted] = useState<string | null>(null)
+  const allowed = isEpochCurrent(epoch) && canAccessMemberWorkspace(authSession.value)
+  const target = row?.place === 'memory' && 'fact_id' in row.address ? row.address : null
+  const key = target && JSON.stringify([epoch, target.fact_id, target.revision])
+  useLayoutEffect(() => {
+    if (!allowed || (key && key !== wanted)) setWanted(null)
+  }, [allowed, key, wanted])
+  if (!target || !allowed) return null
+  return html`<${ReadSources} key=${key} factId=${target.fact_id} revision=${target.revision}
+    open=${wanted === key} toggle=${(open: boolean) => setWanted(open ? key : null)} />`
 }

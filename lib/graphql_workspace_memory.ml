@@ -196,7 +196,7 @@ let workspace_memory_ledger_entry_typ =
           ~resolve:(fun _ (e : Workspace_memory_ledger_view.entry) -> e.members)
       ]
 
-module Sources = World_memory_sources
+module Sources = World_memory_proposal_view
 
 let world_memory_proposer_typ =
   Schema.obj "WorldMemoryProposer"

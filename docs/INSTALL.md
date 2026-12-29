@@ -242,10 +242,17 @@ worker can be running while the pool is still being prepared.
 If a transfer stalls, the installer shows the saved byte count and retries.
 Run the printed recovery command to continue just this step. For a default
 install that command is `masc setup --base-path "$workspace" --workspace-pool auto`.
-It respects a saved opt-out. The pinned files in `.masc/cache/firecracker/`
+It respects a saved opt-out. The release and kernel in `.masc/cache/firecracker/`
 are checked for length and SHA-256 before use. A server that cannot resume
 a partial file triggers a fresh transfer of that file. There is no need to
 delete the worker, repeat the entire install or log into Lima.
+
+The larger Debian disk image has its own SHA-512 pin. MASC checks for a
+matching local Lima image first. On a miss it downloads into the workspace
+cache with progress and resumption, then hands Lima the verified local path.
+Only an unfinished, stopped installation with no base or data disk can have
+its image location repaired on retry. Existing disks and running workers
+keep their image settings.
 
 `--workspace-pool auto` is the install default. A missing prerequisite or
 failed guest check leaves the existing selection alone and reports the

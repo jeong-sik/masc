@@ -5,6 +5,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -102,6 +103,8 @@ class Installation(unittest.TestCase):
         def capture_provisioning(*args, **kwargs):
             if args[0] == "/usr/bin/ssh-keygen":
                 return b"ssh-ed25519 AAAA fixture"
+            if "start" in args:
+                self.row["status"] = "Running"
             if "sudo" in args:
                 self.calls.append(args)
                 return b""
@@ -236,6 +239,118 @@ class Installation(unittest.TestCase):
                 self.assertEqual(starts, [None, f"bytes={prefix}-"] + ([] if path == "range" else [None]))
                 self.assertEqual((self.root / digest).read_bytes(), data)
                 (self.root / digest).unlink()
+
+    def test_verified_debian_uses_lima_read_only_or_resumes_a_pinned_qcow2(self):
+        data = b"qcow" * 330000
+        pin = hashlib.sha512(data).hexdigest()
+        url = "https://fixture.invalid/debian.qcow2"
+        fixture = {"location": url, "digest": "sha512:" + pin, "arch": "aarch64"}
+        cached = (self.base / "Library/Caches/lima/download/by-url-sha256" /
+                  hashlib.sha256(url.encode()).hexdigest() / "data")
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(data)
+        cached.chmod(0o600)
+        disk = self.root / (pin + ".qcow2")
+        partial = self.root / (disk.name + ".partial")
+        starts = []
+
+        def resume(source, output, size, offset, _limit):
+            self.assertEqual((source, size), (url, len(data)))
+            starts.append(offset)
+            output.write(data[offset:])
+            return 0
+
+        image = self.host["debian_image"]
+        with (patch.dict(os.environ, HOME=str(self.base)),
+              patch.dict(image.__globals__, DEBIAN=fixture, DEBIAN_SIZE=len(data), transfer=resume)):
+            self.assertEqual(image(self.root), cached.resolve())
+            self.assertFalse(disk.exists())
+            # A stale sidecar in Lima cannot make changed image bytes trusted.
+            cached.with_name("sha512.digest").write_text(fixture["digest"])
+            damaged = b"x" * len(data)
+            cached.write_bytes(damaged)
+            partial.write_bytes(data[:18000])
+            partial.chmod(0o600)
+            self.assertEqual(image(self.root), disk)
+            self.assertEqual(image(self.root), disk)
+            self.assertEqual(starts, [18000])
+            self.assertEqual(cached.read_bytes(), damaged)
+            self.assertEqual(disk.read_bytes(), data)
+            self.assertFalse(partial.exists())
+            with self.assertRaisesRegex(ValueError, "invalid worker asset pin"):
+                self.host["fetch_file"](self.root, url, pin, len(data) + 1)
+
+    def test_truncated_debian_does_not_create_a_vm(self):
+        image = self.host["prepare_disk"]
+        incomplete = Mock(side_effect=ValueError("Debian download incomplete"))
+        capture = Mock()
+        with patch.dict(image.__globals__, debian_image=incomplete, capture=capture):
+            with self.assertRaisesRegex(ValueError, "Debian download incomplete"):
+                image(None, self.root, self.name, self.port)
+        capture.assert_not_called()
+
+    def test_repair_only_a_stopped_diskless_installation(self):
+        folder = self.base / self.name
+        folder.mkdir(mode=0o700)
+        self.row["dir"] = str(folder)
+        path = self.root / "one image.qcow2"
+        disk = Mock(return_value=path)
+        prepare = self.host["prepare_disk"]
+
+        def edit(*argv, **kwargs):
+            self.assertEqual(argv[:2], ("limactl", "edit"))
+            self.assertEqual(argv[-1], self.name)
+            self.assertTrue(kwargs["quiet"])
+            location = json.loads(argv[argv.index("--set") + 1].split(" = ", 1)[1])
+            self.row["config"] = {**self.config, "images": [{**self.config["images"][0], "location": location}]}
+
+        mutate = Mock(side_effect=edit)
+        with patch.dict(prepare.__globals__, debian_image=disk, capture=mutate, instance=lambda _: self.row):
+            self.row["status"] = "Running"
+            prepare(self.row, self.root, self.name, self.port)
+            self.row["status"] = "Stopped"
+            for filename in ("basedisk", "diffdisk"):
+                existing = folder / filename
+                existing.touch()
+                prepare(self.row, self.root, self.name, self.port)
+                existing.unlink()
+            disk.assert_not_called()
+            mutate.assert_not_called()
+            def disk_appears(_cache):
+                (folder / "basedisk").touch()
+                return path
+
+            disk.side_effect = disk_appears
+            with self.assertRaisesRegex(ValueError, "changed during download"):
+                prepare(self.row, self.root, self.name, self.port)
+            mutate.assert_not_called()
+            (folder / "basedisk").unlink()
+            disk.side_effect = None
+            result = prepare(self.row, self.root, self.name, self.port)
+            self.assertEqual(result["config"]["images"][0]["location"], str(path))
+            self.assertEqual(result["config"]["images"][0]["digest"], self.host["DEBIAN"]["digest"])
+            prepare(result, self.root, self.name, self.port)
+            mutate.assert_called_once()
+
+    def test_a_failed_start_that_already_stopped_is_not_stopped_again(self):
+        (self.base / ".masc").mkdir()
+        self.record.write_text(json.dumps({**self.saved, "installed": False}))
+        capture = self.prepare.__globals__["capture"]
+
+        def failed(*args, **kwargs):
+            if args[0] == "/usr/bin/ssh-keygen":
+                return b"ssh-ed25519 AAAA"
+            if "start" in args:
+                raise subprocess.CalledProcessError(1, args)
+            return capture(*args, **kwargs)
+
+        with patch.dict(self.prepare.__globals__, capture=failed, guest_shim=Mock(return_value=b"shim"),
+                        bundle=Mock(return_value=b"fixture"), ZipFile=MagicMock()):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.prepare(self.base, self.root, "new", 0, False)
+        self.assertFalse(any("stop" in args for args in self.calls))
+        self.assertFalse(json.loads(self.record.read_text())["installed"])
+        self.guest.assert_not_called()
 
     def test_download_continues_on_the_next_run_and_checks_the_cache(self):
         contents = b"kernel bytes"

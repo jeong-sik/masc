@@ -31,6 +31,7 @@ DEBIAN = {
     "arch": "aarch64",
     "digest": "sha512:d9edec26f04bb196caa6d49e351be5b2b1e34db01cfb954b4a70da605b4c64e2128b7520c8ca25e226da2c504ca56c35df186c3ee62368aa62b5a615c283135c",
 }
+DEBIAN_SIZE = 339_214_336
 FIRECRACKER = (
     "https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-aarch64.tgz",
     "73ff6d342a3a318c8c233325dbcbc422ee40713ea174d53c190bf76cd2f6d19d",
@@ -144,20 +145,47 @@ def transfer(url, stream, size, offset, seconds):
                 child.kill()
 
 
-def verified(cache, url, digest, size):
+def matches(stream, size, digest):
+    if os.fstat(stream.fileno()).st_size != size:
+        return False
+    stream.seek(0)
+    hasher = hashlib.sha512() if len(digest) == 128 else hashlib.sha256()
+    left = size
+    while left:
+        block = stream.read(min(left, 1024 * 1024))
+        if not block:
+            return False
+        hasher.update(block)
+        left -= len(block)
+    return not stream.read(1) and hasher.hexdigest() == digest
+
+
+def cached(path, size, digest):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                and not info.st_mode & 0o022, f"unsafe cache entry {path}")
+        return matches(stream, size, digest)
+
+
+def fetch_file(cache, url, digest, size):
     # The workspace's existing exclusive installer lock protects these files.
     # Names are build-pinned digests, independent of redirect URLs and secrets.
-    require(re.fullmatch("[0-9a-f]{64}", digest) and 0 < size <= 40_000_000, "invalid worker asset pin")
+    disk = (url == DEBIAN["location"] and size == DEBIAN_SIZE
+            and re.fullmatch("[0-9a-f]{128}", digest) is not None and "sha512:" + digest == DEBIAN["digest"])
+    require(disk or (re.fullmatch("[0-9a-f]{64}", digest) and 0 < size <= 40_000_000),
+            "invalid worker asset pin")
     name = url.rsplit("/", 1)[-1]
-    path = cache / digest
-    partial = cache / (digest + ".partial")
-    if path.exists() or path.is_symlink():
-        data = owned(path, expected_bytes=size)
-        if len(data) == size and hashlib.sha256(data).hexdigest() == digest:
+    path = cache / (digest + ".qcow2" if disk else digest)
+    partial = path.with_name(path.name + ".partial")
+    if path.is_symlink():
+        raise Refused(f"unsafe cache entry {path}")
+    if path.exists():
+        if cached(path, size, digest):
             progress(f"{name}  verified cache hit")
-            return data
+            return path
         progress(f"Ignoring damaged cache entry for {name}")
-    deadline = time.monotonic() + 900
+    deadline = time.monotonic() + (3600 if disk else 900)
     fd = os.open(partial, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, "a+b", buffering=0) as stream:
         initial = os.fstat(fd)
@@ -173,7 +201,7 @@ def verified(cache, url, digest, size):
                     break
                 action = f"Resuming at {offset / size:.0%}" if offset else "Downloading"
                 progress(f"{action}  {name}  {size:,} bytes  (attempt {attempt}/3)")
-                code = transfer(url, stream, size, offset, min(600, remaining))
+                code = transfer(url, stream, size, offset, remaining if disk else min(600, remaining))
                 received = os.fstat(fd).st_size
                 if received > size:
                     stream.truncate(0)
@@ -190,19 +218,40 @@ def verified(cache, url, digest, size):
                     if attempt < 3:
                         time.sleep(attempt)
                     continue
-            stream.seek(0)
-            data = stream.read(size + 1)
-            if len(data) == size and hashlib.sha256(data).hexdigest() == digest:
+            if matches(stream, size, digest):
                 require(os.path.samestat(initial, partial.lstat()), "partial asset changed during transfer")
                 os.fsync(fd)
                 os.replace(partial, path)
                 progress(f"{name}  100%  checksum verified")
-                return data
+                return path
             stream.truncate(0)
             if not offset or attempt == 3:
                 raise Refused(f"worker asset checksum mismatch for {name}")
             progress(f"Stale partial file for {name}. Restarting from byte zero.")
     raise Refused(f"{name} download incomplete. Saved progress in {cache} for the next setup.")
+
+
+def verified(cache, url, digest, size):
+    require(0 < size <= 40_000_000, "not an in-memory worker asset")
+    data = owned(fetch_file(cache, url, digest, size), expected_bytes=size)
+    require(len(data) == size and hashlib.sha256(data).hexdigest() == digest, "worker asset changed before bundling")
+    return data
+
+
+def debian_image(cache):
+    # Lima 2 on macOS may already have these bytes. Treat that layout as a
+    # read-only optimization. Check the image itself, never its sidecar.
+    url = DEBIAN["location"]
+    digest = DEBIAN["digest"].removeprefix("sha512:")
+    candidate = (Path.home().resolve() / "Library/Caches/lima/download/by-url-sha256"
+                 / hashlib.sha256(url.encode()).hexdigest() / "data")
+    try:
+        if candidate.is_file() and candidate.resolve() == candidate and cached(candidate, DEBIAN_SIZE, digest):
+            progress("Using the verified Debian image from Lima's cache")
+            return candidate
+    except (OSError, Refused):
+        pass
+    return fetch_file(cache, url, digest, DEBIAN_SIZE)
 
 
 def owned(path, private=False, expected_bytes=None):
@@ -299,9 +348,10 @@ def ensure_key(root, *, new):
     owned(key, private=True)
 
 
-def plan(port):
+def plan(port, *, image=None):
+    source = DEBIAN if image is None else {**DEBIAN, "location": str(image)}
     return dict(minimumLimaVersion="2.0.0", vmType="vz", arch="aarch64", nestedVirtualization=True,
-                cpus=2, memory="3GiB", disk="16GiB", images=[DEBIAN], mounts=[], plain=True,
+                cpus=2, memory="3GiB", disk="16GiB", images=[source], mounts=[], plain=True,
                 ssh=dict(localPort=port, forwardAgent=False, loadDotSSHPubKeys=False))
 
 
@@ -313,6 +363,42 @@ def check_instance(row, port):
             and not ssh["loadDotSSHPubKeys"] and not ssh["forwardAgent"] and ssh["localPort"] == port
             and cfg["images"][0]["digest"] == DEBIAN["digest"],
             "unexpected Lima worker configuration")
+
+
+def prepare_disk(row, cache, name, port):
+    if row is None:
+        image = debian_image(cache)
+        with phase(f"[2/4] Creating the Linux worker {name} (Lima)"):
+            capture("limactl", "create", "--tty=false", "--name=" + name, "-",
+                    data=json.dumps(plan(port, image=image)).encode(), timeout=900, quiet=True)
+        return instance(name)
+    # An older Lima create can leave only lima.yaml after a download error.
+    # Repair just the image source on a stopped, diskless, uninstalled worker.
+    if row["status"] != "Stopped" or not row.get("dir"):
+        return row
+    folder = Path(row["dir"])
+    require(folder.is_absolute() and folder.name == name, "unexpected Lima instance directory")
+    directory(folder, create=False)
+    if any(os.path.lexists(folder / f) for f in ("basedisk", "diffdisk")):
+        return row
+    images = row["config"]["images"]
+    require(len(images) == 1 and images[0].get("arch") == DEBIAN["arch"], "unexpected worker disk source")
+    image = debian_image(cache)
+    if images[0]["location"] != str(image):
+        # Re-read after the (potentially long) transfer. An operator may
+        # have started this worker or supplied a disk in the meantime.
+        current = instance(name)
+        require(current is not None and current["status"] == "Stopped"
+                and current["dir"] == row["dir"] and current["config"] == row["config"]
+                and not any(os.path.lexists(folder / f) for f in ("basedisk", "diffdisk")),
+                "the incomplete worker changed during download, left it alone")
+        progress(f"[2/4] Resuming the interrupted Debian image setup for {name}")
+        capture("limactl", "edit", "--tty=false", "--set",
+                ".images[0].location = " + json.dumps(str(image), ensure_ascii=False), name, quiet=True)
+        row = instance(name)
+        check_instance(row, port)
+        require(row["config"]["images"][0]["location"] == str(image), "worker image edit did not take effect")
+    return row
 
 
 def host_key(name, port, pin, installed):
@@ -399,14 +485,11 @@ def prepare(base, root, source, expected_port, resume):
         with ZipFile(sys.argv[0]) as resources:
             payload = bundle(resources, shim, source, public, cache)
             provision = resources.read("workspace-linux.py").decode()
+        progress("[2/4] Checking the Debian disk image for the Linux worker")
+        row = prepare_disk(row, cache, name, port)
     elif not resume:
         progress("[1/4] Reusing the installed worker and its guest image")
-    if not row:
-        require(not installed and not expected_port, "existing worker missing, preserved disks and endpoint")
-        with phase(f"[2/4] Preparing the Debian image for {name} (Lima)"):
-            capture("limactl", "create", "--tty=false", "--name=" + name, "-",
-                    data=json.dumps(plan(port)).encode(), timeout=900, quiet=True)
-        row = instance(name)
+    require(row is not None, "worker missing, preserved disks and endpoint")
     check_instance(row, port)
     was_stopped = row["status"] == "Stopped"
     require(was_stopped or row["status"] == "Running", "Lima worker is not ready to start")
@@ -432,10 +515,15 @@ def prepare(base, root, source, expected_port, resume):
         return dict(name=name, port=port)
     except BaseException:
         if was_stopped and not installed:
-            progress(f"Stopping the incomplete worker {name}. Setup will reuse it.")
             try:
-                capture("limactl", "stop", name, quiet=True, timeout=90)
-            except (OSError, subprocess.SubprocessError) as error:
+                current = instance(name)
+                if current and current["status"] == "Running":
+                    check_instance(current, port)
+                    progress(f"Stopping the incomplete worker {name}. Setup will reuse it.")
+                    capture("limactl", "stop", name, quiet=True, timeout=90)
+                elif current and current["status"] == "Stopped":
+                    progress(f"Worker {name} is already stopped. Setup will reuse it.")
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
                 # Surface cleanup trouble without hiding the failed step.
                 progress(f"Could not stop {name} ({error}). Check its state with limactl list.")
         raise

@@ -924,6 +924,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await page.mouse.move(x, y)
     await primary.locator('.db-selection-box[data-over]').waitFor()
     await capture(page, size + '-design-over')
+    const beforeSelection = await picture.boundingBox()
     await page.mouse.down()
     await primary.locator('.db-selection-box:not([data-over])').waitFor()
     await page.mouse.up()
@@ -937,6 +938,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       await waitForPiece(page, shift)
       assert.equal(await proposal.count(), 0)
       await capture(page, size + '-design-carried')
+      const carrying = await picture.boundingBox()
+      assert.equal(carrying.x, beforeSelection.x, 'Opening the properties must not shift the sheet under the pointer')
+      assert.equal(carrying.width, beforeSelection.width, 'The drawing keeps its scale while dragging')
     } finally {
       await page.mouse.up()
     }

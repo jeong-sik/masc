@@ -22,7 +22,7 @@ test('a longer note pushes what follows on its string until a rest takes it up',
 
 test('several notes that double in length keep their order, and a chord moves as one', () => {
   const notes = [note('a', 0, 60), note('b', 480, 60), note('low', 960, 48), note('c', 960, 60)]
-  assert.deepEqual(resized(notes, ['a', 'b'], ticks => ticks * 2).notes,
+  assert.deepEqual(resized(notes, ['a', 'b'], n => n.duration * 2).notes,
     [['a', 0, 960], ['b', 960, 960], ['low', 1920, 480], ['c', 1920, 480]])
 })
 

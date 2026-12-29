@@ -146,7 +146,8 @@ import { slackChannelKeeper, slackChannelNames, useSlackAppChannels } from './pa
 import { PatchbayStageView } from './patchbay-stage-view'
 import type { WizardPatchActionTarget } from './patchbay-wizard-wire'
 import { UnsavedAsk } from './patchbay-unsaved-ask'
-import { BASIC_HANDOFF_TRACK, HANDOFF_SOURCE } from './patchbay-walkthrough'
+import { PatchbayManualButton } from './patchbay-manual'
+import { practiceTrack, walkthroughSource } from './patchbay-walkthrough'
 import { WalkthroughCoach } from './patchbay-walkthrough-coach'
 import { useWalkthroughRun } from './patchbay-walkthrough-run'
 import { useWebhookInventory } from './patchbay-webhook-inventory'
@@ -210,11 +211,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   })
   const { snapshot, nowSec, loading, loadError } = store
   const patches = snapshot?.patches ?? NO_PATCHES
-  const liveGroups = snapshot?.groups ?? NO_GROUPS
+  const liveGroups = practice === 'course-2' ? NO_GROUPS : snapshot?.groups ?? NO_GROUPS
   const sandbox = useRackSandbox({
     templates: snapshot?.templates,
     initialPresetId: practice === 'it-studio' ? IT_STUDIO_TEMPLATE_ID : null,
-    initialWalkthroughId: practice === 'course-1' || practice === 'example' ? BASIC_HANDOFF_TRACK.id : null,
+    initialWalkthroughId: practiceTrack(practice)?.id ?? null,
   })
   const { preset, presetId, walkthrough, walkthroughId } = sandbox
   const inWalkthrough = walkthrough !== null
@@ -572,7 +573,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     [snapshot?.configuredKeeperNames],
   )
   const canJoinGroup = (keeperName: string) => keepersWithProfile === null || keepersWithProfile.has(keeperName)
-  // Only the empty hands-on lesson limits the palette. Worked examples use the
+  // The two hands-on lessons limit the palette. Worked examples use the
   // normal view shelf so every endpoint named by the server can be drawn.
   const shelf = useShelfModules({
     snapshot,
@@ -587,7 +588,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     category: connected ? 'all' : view.category,
     toolFilter: connected ? '' : view.toolFilter,
     walkthrough,
-    handoffOnly: practice === 'course-1',
+    lessonOnly: practice === 'course-1' || practice === 'course-2',
     writesWalks: walkVocabulary !== null,
     wiredAddonsOnly: preset !== null && armedOutJack === null,
   })
@@ -1629,7 +1630,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           isAdmin=${isAdmin}
           canWrite=${canWrite}
           missingGroupIds=${missingGroupIds}
-          onReplay=${() => previewJack(HANDOFF_SOURCE)}
+          onReplay=${() => previewJack(walkthroughSource(walkthrough))}
           onRunStep=${() => lesson.runStep(requestPreview)}
           onKeep=${() => { if (canWrite && draft !== null) moves.keepLesson(draft) }}
           onExit=${exitWalkthrough}
@@ -1647,6 +1648,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
               <span className="pb-deck-picture" aria-hidden="true"></span>
               <div className="pb-deck-actions">
+                <${PatchbayManualButton} cable=${selected} practice=${practice} />
                 ${offersConnected && viewing && html`
                   <button type="button" className="pb-btn" data-testid="pb-view-horizontal" aria-pressed=${connected}
                     onClick=${() => shown.showConnected(!connected)}>좌우 배선</button>

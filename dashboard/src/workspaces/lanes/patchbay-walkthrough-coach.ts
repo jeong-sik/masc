@@ -24,6 +24,9 @@ export interface WalkthroughCoachProps {
 }
 
 function doneCopy({ practice, isAdmin, canWrite, missingGroupIds }: WalkthroughCoachProps): string {
+  if (practice === 'course-2') {
+    return '「신호 다시 보기」로 실패를 따라가세요. 성공 선은 다음 턴에 동봉되는지 확인하세요.'
+  }
   if (practice === 'course-1') {
     return '「신호 다시 보기」로 경로를 확인하거나 「서버 템플릿」에서 더 많은 그룹을 잇는 방법을 살펴보세요.'
   }
@@ -38,7 +41,7 @@ export function WalkthroughCoach(props: WalkthroughCoachProps) {
   const { activeStepIndex, allDone } = progress
   const activeStep = activeStepIndex !== null ? track.steps[activeStepIndex] ?? null : null
   const doneCount = progress.completedSteps.filter(Boolean).length
-  const replay = practice === 'example' || (practice === 'course-1' && allDone)
+  const replay = practice === 'example' || (practice !== null && allDone)
   return html`
     <section
       className="pb-walkthrough-coach"

@@ -265,6 +265,8 @@ def decode_git_paths(raw: bytes) -> list[str]:
 
 DASHBOARD_BUILD_INPUT_PATHSPECS = (
     "dashboard",
+    # The Patchbay handbook imports the original, disabled TOML examples.
+    "docs/examples/patches",
     "lib/build_commit/probe-commit.sh",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",

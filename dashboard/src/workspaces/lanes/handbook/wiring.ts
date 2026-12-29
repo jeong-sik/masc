@@ -1,16 +1,16 @@
 import { useRef, useState, type ChangeEvent } from 'react'
-import { html } from '../../src/lib/html'
-import { inJack, moduleAddrKey, outJack } from '../../src/lib/patchbay-address'
-import { gateText } from '../../src/patchbay/patchbay-gate'
+import { html } from '../../../lib/html'
+import { inJack, moduleAddrKey, outJack } from '../../../lib/patchbay-address'
+import { gateText } from '../../../patchbay/patchbay-gate'
 import {
   APPROVAL_CLEAR_LABEL, GROUP_HAS_IDLE_LABEL, canConnectJacks, newCable, rejectReasonCode, type PatchbayGroup,
-} from '../../src/patchbay/patchbay-model'
-import { useCableActivity } from '../../src/workspaces/lanes/patchbay-cable-activity'
-import { PatchbayCablesSvg, type PatchbayCablesSvgProps } from '../../src/workspaces/lanes/patchbay-cables-svg'
-import { traceSignalFlow, type SignalWave } from '../../src/workspaces/lanes/patchbay-signal-flow'
-import '../../src/workspaces/lanes/patchbay-jacks.css'
-import '../../src/workspaces/lanes/patchbay-cables.css'
-import '../../src/workspaces/lanes/patchbay-walkthrough.css'
+} from '../../../patchbay/patchbay-model'
+import { useCableActivity } from '../patchbay-cable-activity'
+import { PatchbayCablesSvg, type PatchbayCablesSvgProps } from '../patchbay-cables-svg'
+import { traceSignalFlow, type SignalWave } from '../patchbay-signal-flow'
+import '../patchbay-jacks.css'
+import '../patchbay-cables.css'
+import '../patchbay-walkthrough.css'
 
 const source = outJack('domain:tasks', 'task_submitted')
 const teams = [

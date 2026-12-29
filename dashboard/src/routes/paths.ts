@@ -86,13 +86,14 @@ export function settingsSearchPath(words: string): string {
 }
 export const LANES_VIEW_QUERY = 'view'
 export const LANES_PATCH_QUERY = 'patch'
+export const LANES_CHAPTER_QUERY = 'chapter'
 export const LANES_PRACTICE_QUERY = 'practice'
 export const LANES_TRIGGERS_QUERY = 'triggers'
 export const LANES_TRIGGER_INSTALL_QUERY = 'install'
 const LANES_TRIGGER_CHOICE_QUERY = 'choice'
 export const LANES_TRIGGER_KEEPER_QUERY = 'keeper'
 
-export type PatchbayPractice = 'course-1' | 'example' | 'it-studio'
+export type PatchbayPractice = 'course-1' | 'course-2' | 'example' | 'it-studio'
 export type PatchbayTriggersTab = 'wizard' | 'webhooks' | 'signals' | 'logs'
 
 export interface PatchbayTriggersRequest {
@@ -156,13 +157,20 @@ export function patchbayPracticePath(practice: PatchbayPractice): string {
   return `${patchbayPath()}&${LANES_PRACTICE_QUERY}=${practice}`
 }
 
+export function patchbayManualPath(chapter?: string): string {
+  const manual = `${patchbayPath()}&${LANES_PRACTICE_QUERY}=manual`
+  return chapter === undefined ? manual : `${manual}&${LANES_CHAPTER_QUERY}=${encodeURIComponent(chapter)}`
+}
+
 /** A practice link never selects a saved patch, even when the link is malformed. */
-export function patchbayPracticeOf(query: Readonly<Record<string, string>>): PatchbayPractice | 'invalid' | null {
+export function patchbayPracticeOf(query: Readonly<Record<string, string>>): PatchbayPractice | 'manual' | 'invalid' | null {
   const practice = query[LANES_PRACTICE_QUERY]
   if (practice === undefined) return null
   if (query[LANES_PATCH_QUERY] !== undefined) return 'invalid'
   switch (practice) {
     case 'course-1':
+    case 'course-2':
+    case 'manual':
     case 'example':
     case 'it-studio':
       return practice

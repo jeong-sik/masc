@@ -98,7 +98,7 @@ DUNE_FILES = ("dune", "dune-project")
 # starts reading the file has to take it off this list.
 NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
 # A change to the shared action should exercise it on the PR checkout too.
-DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/")
+DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/", "docs/examples/patches/")
 DESIGN_ENGINE_DIRS = (
     "tools/design/",
     "addons/design-studio/",

@@ -9,6 +9,7 @@
  * pre-existing server groups/tools.
  */
 
+import type { PatchbayPractice } from '../../routes/paths'
 import type { BuiltInCoverSlug } from './lane-identity'
 import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import {
@@ -207,6 +208,20 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   ],
 }
 
+/** A practice address must select the same group slots and tools for the coach and its draft. */
+export function practiceTrack(practice: PatchbayPractice | null): WalkthroughTrack | null {
+  switch (practice) {
+    case 'course-1':
+    case 'example':
+      return BASIC_HANDOFF_TRACK
+    case 'course-2':
+      return TOOLS_TAPOUT_TRACK
+    case 'it-studio':
+    case null:
+      return null
+  }
+}
+
 export const PATCHBAY_WALKTHROUGH_TRACKS: readonly WalkthroughTrack[] = [
   BASIC_HANDOFF_TRACK,
   TOOLS_TAPOUT_TRACK,
@@ -384,6 +399,13 @@ const successToChronicle: TaughtCable = {
 
 export const HANDOFF_SOURCE = toBuilders.fromJack
 
+export function walkthroughSource(track: WalkthroughTrack): string {
+  switch (track.id) {
+    case 'track-basic-handoff': return HANDOFF_SOURCE
+    case 'track-tools-tapout': return failureToRescue.fromJack
+  }
+}
+
 export function createHandoffExample(): PatchbayPatch {
   const blank = createWalkthroughSandboxPatch(BASIC_HANDOFF_TRACK, [])
   const first = appendCable(blank, toBuilders).nextDraft
@@ -509,7 +531,7 @@ export function applyWalkthroughStepAutofill(
       }
       return {
         nextDraft: null,
-        triggerPulse: { kind: 'jack', fromJack: HANDOFF_SOURCE },
+        triggerPulse: { kind: 'jack', fromJack: walkthroughSource(track) },
       }
     }
 
@@ -536,7 +558,7 @@ export function applyWalkthroughStepAutofill(
       }
       return {
         nextDraft: null,
-        triggerPulse: { kind: 'jack', fromJack: failureToRescue.fromJack },
+        triggerPulse: { kind: 'jack', fromJack: walkthroughSource(track) },
       }
     }
   }

@@ -10,7 +10,7 @@ import {
 import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { PatchOnRack, RackDraft } from './patchbay-rack-draft'
 import { clonePatch, NO_PATCHES } from './patchbay-rack-helpers'
-import { BASIC_HANDOFF_TRACK, createHandoffExample, createWalkthroughSandboxPatch } from './patchbay-walkthrough'
+import { createHandoffExample, createWalkthroughSandboxPatch, practiceTrack } from './patchbay-walkthrough'
 
 /** The patch that was being edited when the rack was last left, read once per mount. */
 export function useRestoredPatch(practice: PatchbayPractice | null): UnsavedPatch | undefined {
@@ -47,16 +47,10 @@ export function firstOnRack(
     ? restored.patch
     : selectSavedPatch(listed, restored?.patch.id ?? null, requestedPatchId).opened
   const drawn = (): PatchbayPatch | null => {
-    switch (practice) {
-      case 'course-1':
-        return createWalkthroughSandboxPatch(BASIC_HANDOFF_TRACK, [])
-      case 'example':
-        return createHandoffExample()
-      case 'it-studio':
-        return null
-      case null:
-        return patch === null ? null : clonePatch(patch)
-    }
+    if (practice === null) return patch === null ? null : clonePatch(patch)
+    if (practice === 'example') return createHandoffExample()
+    const track = practiceTrack(practice)
+    return track === null ? null : createWalkthroughSandboxPatch(track, [])
   }
   return {
     patchId: patch?.id ?? (initialSnapshot === undefined ? requestedPatchId : null),

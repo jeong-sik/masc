@@ -1,10 +1,10 @@
-import { useState, type ChangeEvent } from 'react'
-import { html } from '../../src/lib/html'
-import { approvalRuleLabel as label } from '../../src/lib/patchbay-approval-labels'
-import { gateDecisionLabel } from '../../src/lib/gate-approval-labels'
-import type { ShellIconName } from '../../src/shell/icons'
-import { ApprovalEdge, ApprovalNode, gateTemplate } from '../../src/workspaces/lanes/patchbay-approval-nodes'
-import { savedApprovalChoices } from '../../src/workspaces/lanes/patchbay-saved-approvals'
+import { useId, useState, type ChangeEvent, type ReactNode } from 'react'
+import { html } from '../../../lib/html'
+import { approvalRuleLabel as label } from '../../../lib/patchbay-approval-labels'
+import { gateDecisionLabel } from '../../../lib/gate-approval-labels'
+import type { ShellIconName } from '../../../shell/icons'
+import { ApprovalEdge, ApprovalNode, gateTemplate } from '../patchbay-approval-nodes'
+import { savedApprovalChoices } from '../patchbay-saved-approvals'
 
 const keeper = 'review-keeper'
 const effects = ['answers_here', 'posts_elsewhere'] as const
@@ -42,7 +42,8 @@ function testRoute(signal: Signal, saved: readonly Effect[]) {
   return { node: 'tool', outcome: 'unmatched', message: '이 패치의 승인 범위 밖입니다. 다른 규칙과 도구 권한은 별도로 적용됩니다.' } as const
 }
 
-export function Rack() {
+export function Rack({ next }: { readonly next: ReactNode }) {
+  const settings = useId()
   const [picked, pick] = useState<Device>('tool')
   const [saved, save] = useState<readonly Effect[]>(effects)
   const [draft, edit] = useState<readonly Effect[]>(effects)
@@ -52,7 +53,7 @@ export function Rack() {
   function node(id: Device) {
     const { icon, title, value } = devices[id]
     return html`<${ApprovalNode} icon=${icon} title=${title} value=${value}
-      action=${{ click: () => pick(id), expanded: picked === id, controls: 'settings' }} />`
+      action=${{ click: () => pick(id), expanded: picked === id, controls: settings }} />`
   }
   function run() {
     const next = testRoute(signal, saved)
@@ -82,12 +83,12 @@ export function Rack() {
               const next = signals.find(s => s.id === event.currentTarget.value)
               if (next) { choose(next.id); report(null) }
             }}>${signals.map(s => html`<option key=${s.id} value=${s.id}>${s.name}</option>`)}</select></label>
-            <button className="run" onClick=${run}>신호 시험</button>
+            <button type="button" className="run" onClick=${run}>신호 시험</button>
           </div>
           <p role="status" data-outcome=${result?.outcome}>${result?.message ?? '연결된 사람이 쓴 글을 기준으로 저장된 규칙을 확인합니다.'}</p>
         </div>
       </section>
-      <aside id="settings" className="panel">
+      <aside id=${settings} className="panel">
         <p className="kicker">${devices[picked].value}</p>
         <h2>${devices[picked].title}</h2>
         <p>${devices[picked].description}</p>
@@ -103,11 +104,11 @@ export function Rack() {
           <p role="status">${!draft.length ? '동작을 하나 이상 선택하세요.'
             : dirty ? '초안 편집 중 · 시험은 저장본을 사용합니다.' : '저장된 예시와 같습니다.'}</p>
           <div className="row">
-            <button className="run" disabled=${!dirty || !draft.length} onClick=${() => { save(draft); report(null) }}>예시 저장</button>
-            <button disabled=${!dirty} onClick=${() => edit(saved)}>되돌리기</button>
+            <button type="button" className="run" disabled=${!dirty || !draft.length} onClick=${() => { save(draft); report(null) }}>예시 저장</button>
+            <button type="button" disabled=${!dirty} onClick=${() => edit(saved)}>되돌리기</button>
           </div>
-        ` : html`<button onClick=${() => pick('tool')}>승인 규칙 보기${dirty ? ' · 초안' : ''}</button>`}
-        <a href="#trace">승인 기록 따라가기 →</a>
+        ` : html`<button type="button" onClick=${() => pick('tool')}>승인 규칙 보기${dirty ? ' · 초안' : ''}</button>`}
+        ${next}
       </aside>
     </div>`
 }
@@ -124,7 +125,7 @@ const records = [
 type RecordRow = typeof records[number]
 const verdictName = (row: RecordRow) => row.verdict === 'waiting' ? '사람 응답 대기' : gateDecisionLabel(row.verdict)
 
-export function Trace() {
+export function Trace({ next }: { readonly next: ReactNode }) {
   const [record, select] = useState<RecordRow>(records[0])
   const [filtered, filter] = useState(false)
   const [step, inspect] = useState<'call' | 'gate' | 'source' | 'end'>('end')
@@ -172,7 +173,7 @@ export function Trace() {
           <h2>${step === 'end' ? verdict : '이 단계에서 한 일'}</h2>
           <p>${notes[step]}</p>
         </div>
-        <p>호출 당시의 예시 기록입니다. 지금 수정한 규칙은 과거 기록을 바꾸지 않습니다. <a href="#rack">현재 배선 보기 →</a></p>
+        <p>호출 당시의 예시 기록입니다. 지금 수정한 규칙은 과거 기록을 바꾸지 않습니다. ${next}</p>
       </section>
     </div>`
 }

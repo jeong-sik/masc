@@ -70,8 +70,15 @@ def split(tour,files,clips,receipt):
     save()
     print("input",doc["counts"],baseline,"pictures",[s["video"]["packets"] for s in raw],flush=True)
     print("first",raw[0]["audio"]["first"],raw[0]["audio"]["last"],"second",raw[1]["audio"]["first"],flush=True)
+    # Only the separate inspection copies are remuxed. Do this solely for
+    # the exact original stereo samples and the known constant AAC cadence.
+    assert len(hashes["audio"])==84375 and all(not item["audio"]["gaps"] for item in raw)
+    assert baseline["bytes"]==345600000 and not baseline["tail_bytes"] and not baseline["mismatch"]
+    assert all(next(z for z in e["streams"] if z["codec_type"]=="audio")["time_base"]=="1/48000" for e in raw)
+    doc["timing"]="AAC sample clock, 1024 samples per packet. The source files were left intact."
     cuts=",".join(str(i*1800) for i in range(1,30))
-    subprocess.run([*base,*raw_args,"-map","0:v:0","-map","0:a:0","-c","copy","-f","segment",
+    subprocess.run([*base,*raw_args,"-map","0:v:0","-map","0:a:0","-c","copy","-bsf:a","setts=ts=N*1024:duration=1024",
+        "-f","segment","-segment_format_options","movie_timescale=384000",
         "-reference_stream","v:0","-segment_frames",cuts,"-reset_timestamps","1",str(clips/"minute-%02d.mp4")],check=True)
     recut,observed=inspect(clips)
     doc["matches"]={}
@@ -84,7 +91,16 @@ def split(tour,files,clips,receipt):
     save()
     print("results",doc["matches"],doc["after"],[s["video"]["packets"] for s in recut],flush=True)
     print("after",recut[0]["video"]["first"],recut[1]["audio"]["first"],flush=True)
-    assert len(recut)==30 and all(s["video"]["packets"]==1800 and not s["video"]["gaps"] and s["keyframes"][0]==0 for s in recut)
+    assert len(recut)==30 and all(s["video"]["packets"]==1800 and not s["video"]["gaps"] and not s["audio"]["gaps"] and s["keyframes"][0]==0 for s in recut)
+    def phase(i,row):
+        index=sum(x["audio"]["packets"] for x in recut[:i])
+        value=float(row["audio"]["first"]["pts_time"])-float(row["video"]["first"]["pts_time"])
+        expect=index*1024/48000-i*60-float(raw[0]["video"]["first"]["pts_time"])
+        return round(1e6*(value-expect),3)
+    doc["offset_error_us"]=[phase(i,item) for i,item in enumerate(recut)]
+    save()
+    print("first audio vs video phase error in microseconds",doc["offset_error_us"],flush=True)
+    assert max(map(abs,doc["offset_error_us"]))<=100
     assert all(doc["matches"][k]["identical"] for k in ("video","audio"))
     assert doc["before"]==doc["after"] and doc["before"]["mismatch"]==0
     assert doc["after"]["sha256"]==measures["sha256"][0]==measures["sha256"][1]

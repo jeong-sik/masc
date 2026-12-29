@@ -4060,7 +4060,7 @@ type KeeperTurnClosingUnavailable {
 type KeeperTurnCollaboration {
   branches: [KeeperTurnCollaborationBranch!]!
   partial: Boolean!
-  replyText(executionTurnRef: String!, operationRef: String!, peer: String!): String
+  reply(executionTurnRef: String!, operationRef: String!, peer: String!): KeeperTurnCollaborationReply
 }
 
 type KeeperTurnCollaborationBranch {
@@ -4084,6 +4084,18 @@ type KeeperTurnCollaborationExecution {
 enum KeeperTurnCollaborationRelation {
   DISPATCHED
   RECEIVED
+}
+
+type KeeperTurnCollaborationReply {
+  status: KeeperTurnCollaborationReplyStatus!
+  text: String
+}
+
+enum KeeperTurnCollaborationReplyStatus {
+  AVAILABLE
+  MISSING
+  AMBIGUOUS
+  UNREADABLE
 }
 
 enum KeeperTurnCollaborationState {

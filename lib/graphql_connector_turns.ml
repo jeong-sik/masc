@@ -374,6 +374,25 @@ let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post
             ~resolve:(fun _ (b : Coop.branch) -> b.returns)
         ]
   in
+  let reply_status_typ =
+    Schema.enum "KeeperTurnCollaborationReplyStatus"
+      ~values:[Schema.enum_value "AVAILABLE" ~value:`Available;
+               Schema.enum_value "MISSING" ~value:`Missing;
+               Schema.enum_value "AMBIGUOUS" ~value:`Ambiguous;
+               Schema.enum_value "UNREADABLE" ~value:`Unreadable]
+  in
+  let reply_typ =
+    Schema.obj "KeeperTurnCollaborationReply"
+      ~fields:
+        [ Schema.field "status" ~typ:(Schema.non_null reply_status_typ) ~args:Arg.[]
+            ~resolve:(fun _ -> function
+              | Coop.Text _ -> `Available | Missing -> `Missing
+              | Ambiguous -> `Ambiguous | Unreadable -> `Unreadable)
+        ; Schema.field "text" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ -> function
+              | Coop.Text text -> Some text | Missing | Ambiguous | Unreadable -> None)
+        ]
+  in
   let collaboration_typ =
     Schema.obj "KeeperTurnCollaboration"
       ~fields:
@@ -382,14 +401,14 @@ let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post
             ~resolve:(fun _ (c : Coop.t) -> c.branches)
         ; Schema.field "partial" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
             ~resolve:(fun _ (c : Coop.t) -> c.partial)
-        ; Schema.io_field "replyText" ~typ:Schema.string
+        ; Schema.io_field "reply" ~typ:reply_typ
             ~args:Arg.[arg "peer" ~typ:(non_null string);
                        arg "operationRef" ~typ:(non_null string);
                        arg "executionTurnRef" ~typ:(non_null string)]
             ~resolve:(fun info (c : Coop.t) peer operation_ref execution_turn_ref ->
               let* auth = authorize info.ctx ~parent:"Query" ~field:"keeperTurnCollaboration" in
               Ok (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                Coop.reply_text ~config:auth.config ~reads_keeper:auth.reads_keeper c
+                Coop.reply ~config:auth.config ~reads_keeper:auth.reads_keeper c
                   ~peer ~operation_ref ~execution_turn_ref)))
         ]
   in

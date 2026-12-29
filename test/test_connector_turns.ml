@@ -1327,9 +1327,9 @@ let test_turn_collaboration ~long () =
     query ws ~reads_keeper
       (Printf.sprintf
          {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {
-           replyText(peer: "%s", operationRef: "%s", executionTurnRef: "%s")
+           reply(peer: "%s", operationRef: "%s", executionTurnRef: "%s") { status text }
          } }|} peer (Agent_core_sha256.hex raw) turn)
-    |> answered "selected reply" |> member "keeperTurnCollaboration" |> member "replyText"
+    |> answered "selected reply" |> member "keeperTurnCollaboration" |> member "reply"
   in
   let append id turn content =
     let module Delivery = Keeper_chat_delivery_identity in
@@ -1341,10 +1341,14 @@ let test_turn_collaboration ~long () =
   let both k = String.equal k "alpha" || String.equal k "beta" in
   append "other" 8 "unrelated reply on the same turn";
   append "next" 9 "a more recent reply";
-  Alcotest.(check bool) "no latest or same-turn substitute" true (reply both = `Null);
+  let check_reply name expected text =
+    let result = reply both in
+    Alcotest.(check bool) name true
+      (member "status" result = `String expected && member "text" result = text)
+  in
+  check_reply "no latest or same-turn substitute" "MISSING" `Null;
   append "delegated" 8 "the answer";
-  Alcotest.(check bool) "the exact terminal reply and only its text" true
-    (reply both = `String "the answer");
+  check_reply "the exact terminal reply and only its text" "AVAILABLE" (`String "the answer");
   Alcotest.(check bool) "a different selection or lost access cannot read the reply" true
     (reply ~raw:"other" both = `Null && reply ~raw:"previous" both = `Null
      && reply ~turn:"trace-beta#9" both = `Null && reply ~peer:"alpha" both = `Null
@@ -1365,8 +1369,8 @@ let test_turn_collaboration ~long () =
     let sent = Yojson.Safe.Util.to_list (member "branches" after)
       |> List.find (fun row -> member "relation" row = `String "DISPATCHED") in
     Alcotest.(check bool) "the original execution outlives the peer's display window" true
-      (member "execution" sent = member "execution" dispatch
-       && reply both = `String "the answer");
+      (member "execution" sent = member "execution" dispatch);
+    check_reply "reply outlives both timeline pages" "AVAILABLE" (`String "the answer");
     Alcotest.(check (list string)) "every matching return in log order, once per receiving turn"
       ["trace-alpha#3"; Ids.Turn_ref.to_string (turn_ref "alpha" later)]
       (member "returns" sent |> Yojson.Safe.Util.to_list
@@ -1374,6 +1378,25 @@ let test_turn_collaboration ~long () =
     let denied = read (String.equal "alpha") in
     Alcotest.(check bool) "access revoked on both previously readable branches" true
       (member "partial" denied = `Bool true && member "branches" denied = `List []))
+  else (
+    let file = Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name:"beta" in
+    let good = In_channel.with_open_bin file In_channel.input_all in
+    let broken reference =
+      Printf.sprintf {|{"id":"bad","turn_ref":"%s","content":42,"ts":1}|} reference ^ "\n"
+    in
+    write_file file (broken "trace-beta#7" ^ good);
+    check_reply "an older, unrelated broken row does not hide the reply" "AVAILABLE" (`String "the answer");
+    Alcotest.(check bool) "the full transcript reader remains strict" true
+      (Result.is_error (Keeper_chat_store.load_turn_transcript_result ~base_dir:base_path
+         ~keeper_name:"beta" ~turn_ref:(turn_ref "beta" 8)));
+    write_file file (broken "trace-beta#8" ^ good);
+    check_reply "damage in the same turn is not ignored" "UNREADABLE" `Null;
+    write_file file ("not-json\n" ^ good);
+    check_reply "damage of unknown identity is not ignored" "UNREADABLE" `Null;
+    Alcotest.(check bool) "no storage diagnostic after access is lost" true
+      (reply (String.equal "alpha") = `Null);
+    write_file file (good ^ good);
+    check_reply "duplicate terminals do not select an arbitrary reply" "AMBIGUOUS" `Null)
 ;;
 
 let cable_input ~at : Patchbay_passage.t =

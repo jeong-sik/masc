@@ -1001,6 +1001,74 @@ it('rereads only an open comparison of the same revision and ignores a previous 
   expect(host.requests).toHaveLength(0)
 })
 
+it('reads other changes without discarding or silently redirecting an unfinished question', async () => {
+  const { view, host, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  const words = '개방은 확정인가요?'
+  const question = () => view.getByRole('textbox')
+  const submit = () => view.getByRole('button', { name: '물어보기' })
+  fireEvent.change(question(), { target: { value: words } })
+  click('← 이전 기록')
+  expect(view.getByRole('heading', { name: '부두 공사' })).toBeTruthy()
+  expect(question()).toHaveProperty('value', words)
+  expect(submit()).toHaveProperty('disabled', true)
+  fireEvent.submit(question().closest('form')!)
+  expect(host.requests).toEqual([])
+  click('원래 기록으로')
+  expect(view.getByRole('heading', { name: '부두 개방' })).toBeTruthy()
+  expect(submit()).toHaveProperty('disabled', false)
+  click('← 이전 기록')
+  log.changes = log.changes.filter(row => row.seq === 1)
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 1건/ })
+  expect(view.queryByRole('button', { name: '원래 기록으로' })).toBeNull()
+  expect(view.queryByText(/부두 개방|r2에 쓰던/)).toBeNull()
+  expect(question()).toHaveProperty('value', words)
+  expect(submit()).toHaveProperty('disabled', true)
+  click(/질문 대상 변경 · 부두 공사/)
+  expect(host.requests).toEqual([])
+  click('물어보기')
+  await view.findByText('사관의 답변')
+  expect(host.requests).toHaveLength(1)
+  expect(host.requests[0]).toMatchObject({ question: words, evidence: [{ kind: 'memory', seq: 1 }] })
+})
+
+it('requires the same evidence and exact period for a collection even when the range label stays the same', async () => {
+  const { view, host, log, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  click('기억 전체 선택')
+  const question = view.getByRole('textbox')
+  fireEvent.change(question, { target: { value: '이 범위에서 어떻게 바뀌었나요?' } })
+  const submit = () => view.getByRole('button', { name: '물어보기' })
+  const refresh = async (count: number) => {
+    click('다시 읽기')
+    await view.findByRole('button', { name: new RegExp('· 월드 메모리 · ' + count + '건') })
+    expect(view.getByRole('textbox')).toBe(question)
+  }
+  await refresh(2)
+  expect(submit()).toHaveProperty('disabled', false)
+  for (const changeRange of [
+    () => { log.now = '2026-12-02T10:00:00.375Z' },
+    () => { log.missingEvidence = 1 },
+    () => { log.changes = [...log.changes, change(3, '다른 입구')]; log.observedRev = 3 },
+    () => { log.changes = [change(2, '부두 개방'), change(3, '다른 입구'), change(4, '새 부두')]; log.observedRev = 4 },
+  ]) {
+    changeRange()
+    await refresh(log.changes.length)
+    expect(submit()).toHaveProperty('disabled', true)
+    fireEvent.submit(question.closest('form')!)
+    expect(host.requests).toEqual([])
+    click(/질문 대상 변경 · 최근 .* 변경 전체/)
+    expect(submit()).toHaveProperty('disabled', false)
+  }
+  host.answer = async () => reply('검토한 범위', [1], [1], ['selector'])
+  click('물어보기')
+  await view.findByText('검토한 범위')
+  expect(host.requests).toHaveLength(1)
+  expect(host.requests[0]?.evidence.map(row => row.seq)).toEqual([4, 3, 2])
+  expect(host.requests[0]?.memory_range).toMatchObject({ to_unix: Date.parse(log.now) / 1000, missing_evidence: 1 })
+})
+
 it('offers the selected memory range alone, keeps search local and confirms a change of range', async () => {
   const { host, log, click, view } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))

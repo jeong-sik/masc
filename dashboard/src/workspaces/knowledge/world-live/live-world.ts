@@ -7,7 +7,8 @@ import { pictureChoice, reducedMotion, userPrefs } from '../../../lib/user-prefs
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
 import { CuratorConflicts } from '../curator-conflicts'
-import { Guide, memoryRange, retarget, type Citation, type Draft } from './guide'
+import { Guide, type Citation } from './guide'
+import { memoryRange, retarget, type Draft } from './question-target'
 import { Inspector } from './inspector'
 import { choose, legendFor, openPlace, VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
@@ -27,7 +28,9 @@ export function LiveWorld(props: LiveWorldProps) {
   const { scene, refresh } = useScene(props, memoryScope)
   const [pick, setPick] = useState<Selection | null>(null)
   const [draft, compose] = useState<Draft | null>(null)
-  const shown = draft?.target?.pick ?? pick
+  // Following becomes a pin when typing starts. A deliberate selection in
+  // the archive changes the paper independently from an unfinished question.
+  const shown = pick?.place === 'memory' && (pick.collection || !pick.follow) ? pick : draft?.target?.pick ?? pick
   // Start a new guide on a deliberate selection. Binding the first row
   // after a read or clearing a draft must not replace the focused input.
   const [selection, nextSelection] = useReducer((id: number) => id + 1, 0)
@@ -39,7 +42,9 @@ export function LiveWorld(props: LiveWorldProps) {
       return
     }
     const switchRange = pick?.place === 'memory' && next?.place === 'memory' && (pick.collection || next.collection)
-    compose(switchRange && draft && next ? retarget(scene, next, draft.words) : null)
+    const browsing = next?.place === 'memory' && next.key !== null && draft?.target?.pick.place === 'memory'
+    compose(switchRange && draft && next ? retarget(scene, next, draft)
+      : browsing && !draft?.answered ? draft : null)
     nextSelection()
     setPick(next)
   }
@@ -52,10 +57,10 @@ export function LiveWorld(props: LiveWorldProps) {
   // that has not answered yet. Never replace a bound draft on arrival.
   const first = scene.memory.records[0]
   useLayoutEffect(() => {
-    if (first && pick?.place === 'memory' && !pick.collection && !pick.key && !pick.follow && !draft?.target) {
+    if (first && pick?.place === 'memory' && !pick.collection && !pick.key && !pick.follow) {
       setPick(choose(first))
     }
-  }, [first, pick, draft?.target])
+  }, [first, pick])
   const requestedSearch = useRef(false)
   useLayoutEffect(() => {
     if (!reading || !requestedSearch.current) return
@@ -132,7 +137,7 @@ export function LiveWorld(props: LiveWorldProps) {
       ${reading && html`<div tabIndex=${-1} ref=${conflicts} className="wl-conflicts"><${CuratorConflicts} /></div>`}
       ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, selection, pick?.collection ? memoryRange(scene)
         : !pick || pick.place === 'memory' ? memoryScope : null])}
-          scene=${scene} pick=${pick} anchor=${guide} limits=${props.limits} lastRead=${lastRead}
+          scene=${scene} pick=${reading ? shown : pick} returnTo=${select} anchor=${guide} limits=${props.limits} lastRead=${lastRead}
           draft=${draft} compose=${compose}
           theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>

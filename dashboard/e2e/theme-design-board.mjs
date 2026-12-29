@@ -443,7 +443,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
     const request = route.request()
     const { action } = request.postDataJSON().arguments
-    if (action.kind === 'elements') {
+    // Only the two neighbourhood drafts have measured headings. Other
+    // histories reuse draft numbers and pictures in a different order.
+    // The fixture worker checks their draft, frame and picture together.
+    if (action.kind === 'elements' && action.design === design) {
       readings.push(action.picture)
       const card = cards[action.draft - 1]
       assert.equal(action.picture, card.shot.picture)

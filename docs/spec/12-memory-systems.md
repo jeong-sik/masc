@@ -85,9 +85,17 @@ label. The authenticated owner/operator is a role when no external actor
 identity exists. The librarian may retain an explicitly stated preference,
 stable responsibility, ongoing commitment, or jointly validated history, but
 must not infer a personality, sensitive trait, or motive from an isolated
-exchange. A changed relationship is two explicit operations: retract the
-superseded claim by exact identity with a durable reason, then write the
-corrected claim.
+exchange. To correct an ordinary current claim, including a relationship
+claim, pass its exact `memory_id` as `supersedes` to `keeper_memory_write`.
+The writer commits the removal and successor together. Use a retraction
+with a durable reason to withdraw a claim without replacing it.
+
+An absent target writes nothing. If the successor is current the answer
+is `already_superseded`. If neither is held the writer refuses with
+`supersedes_not_current`, including when both IDs name the same missing
+claim. Only a held ordinary claim can give `supersedes_self`. Recheck
+current Memory before retrying a correction. An earlier receipt can identify a
+claim even after that claim or its supporting evidence has changed.
 
 Speaker provenance reaches the Librarian through the rows of the
 producer-owned durable stores that a turn-log unit names

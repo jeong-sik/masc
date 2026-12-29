@@ -165,7 +165,7 @@ import { outputMonitor } from "./monitor.mjs";
       receive(data.programme, requestedAt);
       void picker.offer(data.auto_scenes === true);
       busy = data.occupied;
-      monitor.offer(data.simulcast, data.profile, data.programme);
+      monitor.offer(data.simulcast, data.profile, data.programme, data.input_revision);
       monitor.show(data.transmission);
       $("viewers").textContent = busy ? String(data.viewers) : "–";
       if (recovered) inform("");

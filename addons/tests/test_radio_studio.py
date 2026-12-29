@@ -414,9 +414,12 @@ class LocalStudio(receiver.StationCase):
                 self.assertEqual((await self.local.get(SIGNAL, headers=headers)).status, 403)
             result = await (await self.local.get(SIGNAL, headers=CHECK_INPUT)).json()
             start.assert_not_called()
+            status = await (await self.local.get(STATUS)).json()
+            self.assertTrue(status["input_revision"])
+            self.assertEqual(result.pop("input_revision"), status["input_revision"])
             self.assertEqual(result, {"channel": "main", "segment": item["id"], "at": self.at,
                                       "sound": "unapproved"})
-            self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
+            self.assertFalse(status["occupied"])
             sender = await self.connect(SEND + "main")
             await sender.receive_json()
             self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 409)
@@ -436,6 +439,7 @@ class LocalStudio(receiver.StationCase):
 
         with patch.object(Output, "permission", side_effect=output.permission), patch("studio.check_input", delayed):
             async with asyncio.timeout(5):
+                initial = await (await self.local.get(STATUS)).json()
                 for code in (403, 409):
                     entered.clear()
                     resume.clear()
@@ -445,6 +449,9 @@ class LocalStudio(receiver.StationCase):
                     self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
                     if code == 403:
                         self.grant(b"two")
+                        changed = await (await self.local.get(STATUS)).json()
+                        self.assertEqual(initial["profile"], changed["profile"])
+                        self.assertNotEqual(initial["input_revision"], changed["input_revision"])
                     else:
                         self.at += 31
                     resume.set()

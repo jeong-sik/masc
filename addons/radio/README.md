@@ -935,9 +935,12 @@ The local console requests `GET /studio/signal?ch=main` with
 contains the segment ID, station clock and input state. When measured,
 `offset` and `frames` count samples per channel, including silence the
 sender pads at the end of a file. A null peak means digital silence.
-No media, storage path, grant or script is returned. A busy studio or
-changed programme returns 409. The check discards results if permission
-changes. It never grants permission for a later transmission.
+No media, storage path, grant or script is returned. The local console
+checks an opaque `input_revision` on each station refresh and clears
+the reading when the channel's approvals change. This value expires on
+restart and conveys no permission. A denied check returns 403, a busy
+studio or changed programme returns 409 and an unavailable decoder
+returns 503. A decoder that exits with an error reports `unreadable`.
 
 The picture and sound settings are independent. Choose the picture
 the sending computer can sustain and check the actual counters.

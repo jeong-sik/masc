@@ -180,11 +180,13 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert(!before.occupied && !before.transmission);
     const reply = desk.waitForResponse(origin + "/studio/signal?ch=main");
     const sampling = performance.now();
-    await desk.click("#sample");
+    await desk.focus("#sample");
+    await desk.keyboard.press("Enter");
     const measured = await reply;
     assert.equal(measured.status(), 200);
     const input = await measured.json();
     assert.equal(input.channel, "main");
+    assert.equal(input.input_revision, before.input_revision);
     assert.equal(input.segment, before.programme.segment);
     assert.equal(input.sound, "air");
     assert.equal(input.frames, input.sample_rate);
@@ -192,10 +194,28 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert(input.offset > 0);
     assert.equal(input.peak_dbfs.length, before.profile.channels);
     await desk.waitForSelector("#sample-result[data-signal]:visible");
+    assert.equal(await desk.evaluate(() => document.activeElement.id), "sample");
     report.input = { ...input, elapsedMs: Math.round(performance.now() - sampling) };
     await capture(desk, "input");
     await desk.setViewportSize({ width: 320, height: 640 });
     await capture(desk, "input-mobile");
+    // The channel, current item and profile remain identical. A change
+    // only to the approved recordings must invalidate the earlier peak.
+    assert.equal(await command("other-grant"), "other-grant");
+    await desk.waitForSelector("#sample-result", { state: "hidden" });
+    const changed = await readStatus();
+    assert.equal(changed.programme.segment, input.segment);
+    assert.deepEqual(changed.profile, before.profile);
+    assert.notEqual(changed.input_revision, before.input_revision);
+    const retry = desk.waitForResponse(origin + "/studio/signal?ch=main");
+    await desk.keyboard.press("Enter");
+    assert.equal((await (await retry).json()).sound, "unapproved");
+    await desk.waitForSelector("#sample-result:visible");
+    await desk.waitForFunction(() => !document.getElementById("sample").hasAttribute("aria-disabled"));
+    assert.equal(await desk.getAttribute("#sample-result", "data-signal"), null);
+    await capture(desk, "input-denied");
+    assert.equal(await command("restore-grant"), "restore-grant");
+    await desk.waitForSelector("#sample-result", { state: "hidden" });
     await desk.selectOption("#channel", "cinema");
     await desk.waitForSelector("#hls-help:visible");
     assert(await desk.isHidden("#sample-result"));

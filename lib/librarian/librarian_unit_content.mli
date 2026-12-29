@@ -11,7 +11,8 @@
 
     To avoid repeating identical user/assistant/tool lines across overlapping
     stores in one unit, exact-witness chat deduplication omits:
-    - [Role.Assistant] chat mirror rows only when they do not carry chat-only
+    - [Role.Assistant] chat mirror rows only when they carry no external
+      message id and do not carry chat-only
       delivery provenance ([Approval_lifecycle], [Autonomous_turn],
       [Workspace_message]) and their non-empty text matches a conversation
       assistant message in the unit's transcript;

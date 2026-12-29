@@ -459,6 +459,47 @@ let with_empty_stores f =
        f base_dir session session_dir stores)
 ;;
 
+let test_post_receipts_survive_equal_text () =
+  with_empty_stores
+  @@ fun base_dir session session_dir stores ->
+  let content = "same update" in
+  let record thread_ts posted_message_id =
+    let surface =
+      Masc.Surface_ref.Slack
+        { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts = Some thread_ts }
+    in
+    match
+      Masc.Keeper_chat_store.append_assistant_message_result
+        ~base_dir ~keeper_name ~content ~surface ?posted_message_id ~turn_ref ()
+    with
+    | Ok _ -> ()
+    | Error detail -> fail detail
+  in
+  record "1.0" None;
+  record "1.0" (Some "1.1");
+  record "2.0" (Some "2.1");
+  History.persist_message ~keeper_name ~turn_ref ~source:Masc.Keeper_types_support.Internal_assistant
+    session (message ~role:Assistant content);
+  let internal = range 0 (size (Fragments.path ~session_dir Internal)) in
+  let chat = range 0 (size (Masc.Keeper_chat_store.chat_path ~base_dir ~keeper_name)) in
+  let part = segment ~record:(files ~internal ()) ~chat () in
+  let source = Unread.Announced_reset { cause = Recovered; segment = part } in
+  match Content.read stores (span source) ~take:Rest_of_unit with
+  | Ok { unit = { kind = Reset { items; _ }; _ }; _ } ->
+    let receipts =
+      List.filter_map
+        (fun (item : Read_unit.item) ->
+          match item.body with
+          | Chat_row { message = Some row; _ } -> Some row.external_message_id
+          | Chat_row { message = None; _ } -> fail "unreadable chat row"
+          | External_row _ | Message _ | Fragment _ -> None)
+        items
+    in
+    check (list (option string)) "both posted replies survive, the plain mirror does not"
+      [ Some "1.1"; Some "2.1" ] receipts
+  | Ok { unit = { kind = Turn _; _ }; _ } | Error _ -> fail "could not read the reset"
+;;
+
 let test_layer2_witness_dedup_chat_mirrors () =
   with_empty_stores
   @@ fun base_dir session session_dir stores ->
@@ -1078,6 +1119,8 @@ let () =
         ; test_case "each record reads what only it holds" `Quick test_each_record_reads_what_only_it_holds
         ; test_case "layer-2 witness dedup hides redundant chat mirrors cleanly" `Quick
             test_layer2_witness_dedup_chat_mirrors
+        ; test_case "two posts with one transcript witness" `Quick
+            test_post_receipts_survive_equal_text
         ; test_case "layer-2 keeps concurrent operation/failure/corrupt rows and drops external dupe" `Quick
             test_layer2_preserves_concurrent_op_and_request_failure_drops_external_dupe
         ; test_case "layer-2 dedup invariant under First_items and resume" `Quick

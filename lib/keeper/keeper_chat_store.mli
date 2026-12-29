@@ -424,9 +424,12 @@ val append_tool_calls_result :
   (unit, string) result
 
 (** [append_assistant_message_result ~base_dir ~keeper_name ~content ?surface
-    ?conversation_id ()]
+    ?conversation_id ?posted_message_id ()]
     appends one keeper-initiated assistant line with no paired user
-    turn (the kind [keeper_surface_post] writes). A write failure is counted +
+    turn (the kind [keeper_surface_post] writes). [posted_message_id] is
+    the connector's receipt for this message, persisted as [external_message_id].
+    Omit it when the connector returned no message id. A thread, an approval
+    and an uploaded file do not identify the message. A write failure is counted +
     warn-logged and returned as [Error msg]. [Ok] carries the new row's id, the [id] a later read returns for it. *)
 val append_assistant_message_result :
   base_dir:string ->
@@ -435,6 +438,7 @@ val append_assistant_message_result :
   ?tool_calls:tool_call list ->
   ?surface:Surface_ref.t ->
   ?conversation_id:string ->
+  ?posted_message_id:string ->
   ?audio:audio_clip ->
   ?blocks:chat_block list ->
   ?turn_ref:Ids.Turn_ref.t ->

@@ -527,7 +527,8 @@ let matches_tool_witness witnesses (msg : Chat_types.chat_message) =
      provenance ([Approval_lifecycle], [Autonomous_turn],
      [Workspace_message]) always stay.
    - [Role.Assistant] mirror rows drop only when their non-empty text matches a
-     [Conversation] [Assistant] message in the unit's transcript.
+     [Conversation] [Assistant] message and they carry no external message id.
+     Equal words can have been posted to different threads.
    - [Role.Tool] mirror rows drop only when [tool_call_id] matches a transcript
      [ToolUse]/[ToolResult] id (or [tool_call_name] matches an official-client
      [Tool_observation] when no [tool_call_id] witnesses exist).
@@ -542,7 +543,7 @@ let keep_chat_row ~witnesses ~external_keys (parsed : Keeper_chat_store_line_dec
     (match msg.role with
      | Chat_types.Role.System | Chat_types.Role.Request_failure -> true
      | Chat_types.Role.Assistant ->
-       if is_chat_only_provenance msg
+       if is_chat_only_provenance msg || Option.is_some msg.external_message_id
        then true
        else not (mem_non_empty msg.content witnesses.assistant_texts)
      | Chat_types.Role.Tool ->

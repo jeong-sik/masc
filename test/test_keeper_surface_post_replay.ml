@@ -434,6 +434,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          check (option string) "Slack conversation_id preserved"
            (Some "slack:channel:CSLACK1")
            slack_row.conversation_id;
+         check (option string) "acceptance without a message id never borrows the thread id"
+           None slack_row.external_message_id;
          (match slack_row.surface with
           | Some
               (Masc.Surface_ref.Slack
@@ -590,6 +592,34 @@ let check_slack_post_receipts ~base_path ~config ~meta =
   post ~ts:second picture;
   post ~ts:"1700000000.000300" ~thread_ts:first "first reply";
   post ~ts:"1700000000.000400" ~thread_ts:second "second reply";
+  let keeper_name = meta.name in
+  let posted_id text =
+    let row =
+      Store.load ~base_dir:base_path ~keeper_name
+      |> List.find (fun (r : Store.chat_message) -> String.equal r.content text)
+    in
+    row.external_message_id
+  in
+  check (option string) "a new post carries the id Slack returned"
+    (Some first) (posted_id "notification");
+  check (option string) "a reply carries its own id, distinct from its root"
+    (Some "1700000000.000300") (posted_id "first reply");
+  let channel_id = "COTHER99" and thread_ts = Some first and team_id = Some "T123" in
+  let here =
+    Keeper_continuation_channel.slack ~sender_team_id:None ~team_id ~channel_id
+      ~thread_ts ~user_id:"U123ABC" |> Result.get_ok
+  in
+  let reaction message_ts =
+    Masc.Keeper_tool_effect.slack_reaction_effect ~base_path ~keeper_name
+      ~continuation:(Some here) ~channel_id ~message_ts
+  in
+  check bool "an outbound receipt alone does not establish a local reaction target"
+    true (reaction "1700000000.000300" = Outside_text_laws.Posts_elsewhere);
+  Store.append_user_message ~base_dir:base_path ~keeper_name ~content:"an incoming reply"
+    ~surface:(Masc.Surface_ref.Slack { team_id; channel_id; channel_name = None; thread_ts })
+    ~external_message_id:"1700000000.000500" ();
+  check bool "an incoming reply in this thread still establishes a local target"
+    true (reaction "1700000000.000500" = Outside_text_laws.Answers_here);
   let open Yojson.Safe.Util in
   let readers = Option.to_list (Masc.External_activity.keeper meta.name) in
   let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with

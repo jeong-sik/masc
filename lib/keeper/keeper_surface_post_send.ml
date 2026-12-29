@@ -676,10 +676,15 @@ let replay_connector_post_with_senders
                 in
                 (* A top-level chat.postMessage opens its own thread.
                    An upload returns file IDs, never a thread root. *)
+                let posted_message_id =
+                  match files with
+                  | Keeper_surface_post.Slack_text_only -> message_id
+                  | Slack_files _ -> None
+                in
                 let thread_ts =
-                  match thread_ts, files with
-                  | None, Keeper_surface_post.Slack_text_only -> message_id
-                  | Some _, _ | None, Slack_files _ -> thread_ts
+                  match thread_ts with
+                  | Some _ -> thread_ts
+                  | None -> posted_message_id
                 in
                 let sent =
                   List.map (fun (file : Slack_rest_client.upload_file_spec) ->
@@ -709,6 +714,7 @@ let replay_connector_post_with_senders
                        ~content
                        ~surface
                        ?conversation_id
+                       ?posted_message_id
                        ?turn_ref
                        ?blocks:stored_blocks
                        ())

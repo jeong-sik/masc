@@ -598,6 +598,11 @@ let test_slack_files_args_and_replay () =
        in
        check bool "Slack file replay succeeded" true
          (res.disposition = Tool_result.Completed ());
+       (match List.rev (Store.load ~base_dir:base_path ~keeper_name:meta.name) with
+        | row :: _ ->
+          check (option string) "a thread upload's file id cannot confirm a message"
+            None row.external_message_id
+        | [] -> fail "missing Slack file reply");
        check bool "Slack file upload received channel, thread, mention comment, and file"
          true
          (!observed
@@ -637,8 +642,9 @@ let test_slack_files_args_and_replay () =
            (replay ~thread_ts:None (SP.Slack_files (png, []))) in
        check bool "top-level file posted" true (root_upload.disposition = Tool_result.Completed ());
        (match List.rev (Store.load ~base_dir:base_path ~keeper_name:meta.name) with
-        | { surface = Some (Masc.Surface_ref.Slack { thread_ts; _ }); _ } :: _ ->
-          check (option string) "an upload ID is not a message timestamp" None thread_ts
+        | { surface = Some (Masc.Surface_ref.Slack { thread_ts; _ }); external_message_id; _ } :: _ ->
+          check (option string) "an upload ID is not a thread" None thread_ts;
+          check (option string) "an upload ID is not a message timestamp" None external_message_id
         | _ -> fail "missing Slack file receipt");
        assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected:"confirmed" ~count:1 [];
        List.iter (fun (failure, expected) ->

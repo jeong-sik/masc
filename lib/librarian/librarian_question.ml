@@ -76,6 +76,7 @@ let f_surface = "surface"
 let f_workspace_id = "workspace_id"
 let f_conversation_id = "conversation_id"
 let f_external_message_id = "external_message_id"
+let f_posted_message = "posted_message"
 let f_tool_call = "tool_call"
 let f_tool_name = "tool_name"
 let f_actor = "actor"
@@ -255,6 +256,23 @@ let external_chat_coordinates (message : Chat.chat_message) =
   | Some { speaker_authority = Owner | Keeper | Agent_session; _ } | None -> []
 ;;
 
+(* Only the row the sender wrote after a confirmed post pairs the posted
+   content with its destination and message id. A tool observation alone
+   does not identify the message. *)
+let posted_message (message : Chat.chat_message) =
+  match message.surface, message.external_message_id with
+  | Some (Surface_ref.Slack ({ thread_ts = Some _; _ } as address)), Some id ->
+    let surface = Surface_ref.Slack { address with channel_name = None } in
+    [ ( f_posted_message
+      , `Assoc
+          [ f_surface, Surface_ref.to_json surface
+          ; f_external_message_id, `String id
+          ] )
+    ]
+  | Some (Surface_ref.Slack _ | Discord _ | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _), _
+  | None, _ -> []
+;;
+
 let chat_fields (line : Keeper_chat_store_line_decode.parsed_line) =
   match line.message with
   | None -> [ f_kind, `String "chat_unreadable" ]
@@ -276,6 +294,11 @@ let chat_fields (line : Keeper_chat_store_line_decode.parsed_line) =
         in
         (if operator_reply then [ f_speaker, chat_speaker message.speaker ] else [])
         @ [ f_content, `String message.content ]
+        @ (if Option.is_none line.strict_decode_error
+              && Option.is_none message.delivery_provenance
+              && Option.is_none message.speaker
+           then posted_message message
+           else [])
       | System -> [ f_content, `String message.content ]
       | Tool ->
         (* The row a tool call left. Its content is the call's arguments. *)

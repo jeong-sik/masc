@@ -1,5 +1,5 @@
 id = "review-join"
-revision = "0.1.0"
+revision = "0.1.1"
 title = "합의 대조"
 ui_category = "analysis"
 contributions = ["observe"]

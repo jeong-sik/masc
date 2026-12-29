@@ -24,9 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: walk-base }
-          - { os: ubuntu-24.04, what: walk-was }
-          - { os: ubuntu-24.04, what: walk-is }
+          - { os: ubuntu-24.04, what: walk-next }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

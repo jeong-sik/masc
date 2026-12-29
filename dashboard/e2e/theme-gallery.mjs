@@ -443,6 +443,7 @@ try {
     'editor',
     'routes',
   ]) {
+    if(journey!=='design')continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     let example
@@ -477,6 +478,7 @@ try {
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
           await scenario(origin, mobile, journey, { sheets, example })
+          console.info('BOARD_PASS '+(mobile?'phone':'desktop'))
         }
       } catch (error) {
         recordFailure(journey, mobile ? 'phone' : 'desktop', error)

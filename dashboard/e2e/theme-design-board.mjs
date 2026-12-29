@@ -147,6 +147,51 @@ async function closeAndReopen(page, panel, name, opener) {
   await panel.waitFor()
 }
 
+const settleInput=page=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+function where(page) {
+  return page.evaluate(()=>{
+    const a=document.activeElement
+    return {tag:a?.localName,id:a?.id,css:a?.className,inside:!!a?.closest('.db-room'),zoom:document.querySelector('.db-zoom-now')?.textContent}
+  })
+}
+async function closeAndHold(page,name,open,close,panel){
+  await close.focus()
+  await page.keyboard.down('Enter')
+  let first,after,repeated,returned
+  try{
+    await panel.waitFor({state:'detached',timeout:4000})
+    first=await where(page)
+    returned=await open.evaluate(el=>el===document.activeElement)
+    await page.keyboard.down('Enter')
+    await settleInput(page)
+    after=await where(page)
+    repeated=await panel.count()
+  }finally{await page.keyboard.up('Enter')}
+  if(repeated)await close.click()
+  await panel.waitFor({state:'detached',timeout:4000})
+  await open.press('Enter')
+  await panel.waitFor({timeout:4000})
+  console.info('RESTORED_BUTTON '+JSON.stringify({name,returned,first,after,repeated,fresh:await panel.count()}))
+  await close.click()
+  await panel.waitFor({state:'detached',timeout:4000})
+}
+async function activeKeys(page,name) {
+  const init=await where(page)
+  const before=await page.evaluateHandle(()=>{
+    const record=[]
+    const handle=event=>record.push({key:event.key,target:event.target.className,blocked:event.defaultPrevented})
+    window.addEventListener('keydown',handle)
+    return ()=>{window.removeEventListener('keydown',handle);return record}
+  })
+  await page.keyboard.press('=')
+  await settleInput(page)
+  const final=await where(page)
+  const keys=await before.evaluate(get=>get())
+  await before.dispose()
+  console.info('ACTIVE_ZOOM '+JSON.stringify({name,init,keys,final}))
+  return final.zoom
+}
+
 async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
   const component = 'components/Schedule.tsx'
   const sources = new Map([
@@ -198,6 +243,11 @@ export function Schedule() {
   }
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
+  if(size==='desktop'){
+    await open.press('Enter')
+    await select.waitFor()
+    await closeAndHold(page,'files',open,dialog.getByRole('button',{name:'닫기'}),dialog)
+  }
   assert.equal(reads().reduce((sum, one) => sum + one.most, 0),
     parts.reduce((sum, part) => sum + part.data.length, 0))
   const bundled = page.waitForEvent('download')
@@ -724,7 +774,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
   await press('그만두기')
   await picker.waitFor()
-  await press('요소 속성')
+  if(size==='desktop'){
+    const opener=board.getByRole('button',{name:'요소 속성',exact:true})
+    await closeAndHold(page,'picker',opener,opener,picker)
+  } else await press('요소 속성')
   await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
@@ -865,6 +918,15 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await carryToEdge({ page, picture, heading, shot, hold: () => capture(page, size + '-design-carried-on') })
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
+    await activeKeys(page,'close')
+    await press('확대 200%')
+    const other=await activeKeys(page,'zoom-button')
+    if(other!=='400%')await page.getByRole('region',{name:'시안',exact:true}).press('=')
+    const external=page.locator('button:visible').first()
+    assert(await external.evaluate(e=>!e.closest('.db-room')))
+    await external.focus()
+    await activeKeys(page,'outside')
+    await press('확대 200%')
     await dropWhileScrolling(page, picture, heading, shot)
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })

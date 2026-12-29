@@ -1002,10 +1002,11 @@ steps = [{ service = "probe", model = "judge" }]
 max-context = 4096
 tools-support = false
 [system_one]
-destinations = [{ endpoint = "http://127.0.0.1:%d/v1/systemone", model = "decision", api_key_env = %S }]
 context_review = true
 skill_applicability = true
+workspace_memory_selection_enabled = true
 [system_one.routes]
+board_attention = [{ endpoint = "http://127.0.0.1:%d/v1/systemone", model = "decision", api_key_env = %S }]
 skill_applicability = "advice"
 context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", api_key_env = "MASC_TEST_D4C_NO_REVIEW_KEY" }]
 |} port port key_variable port in
@@ -1064,6 +1065,13 @@ context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", a
                 | _ -> false)
              | _ -> false);
           let jobs = Yojson.Safe.Util.member "jobs" health in
+          let memory = Yojson.Safe.Util.member "workspace_memory_selection" jobs in
+          Alcotest.(check (triple string string int))
+            "an unrouted job has no recipients and does not ask for a key"
+            ("unconfigured", "route_unconfigured", 0)
+            Yojson.Safe.Util.(memory |> member "kind" |> to_string,
+                              memory |> member "reason" |> to_string,
+                              memory |> member "destinations" |> to_list |> List.length);
           Alcotest.(check string)
             "a working Board credential cannot make a separate review server available"
             "no_armed_destination"

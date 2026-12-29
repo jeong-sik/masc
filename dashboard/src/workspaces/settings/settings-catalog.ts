@@ -163,7 +163,7 @@ export const SETTINGS_PAGES = [
     id: 'system_one',
     group: 'keepers',
     title: { ko: '판단 맡기기 (System One)', en: 'System One decisions' },
-    about: { ko: '판단을 맡길 일반 모델 순서나 판정 전용 서버를 정합니다. 보드, 문맥, 스킬, 공유 기억에 각각 다른 경로를 쓸 수 있습니다.', en: 'Use a model order or a decision server for each job. A job’s route replaces the default.' },
+    about: { ko: '모델 순서나 판정 서버를 지정한 용도에만 내용을 보냅니다. 공통 경로 없이 용도별로 정할 수 있습니다. 보드에 경로가 없으면 바로 정밀 판정합니다.', en: 'Only configured routes receive decisions. Each job can have its own route. Without one, the Board goes straight to full review.' },
     sections: [
       { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['system_one.enabled', 'system_one.excluded_keepers'] },
       { id: 'questions', title: { ko: '맡기는 판단', en: 'What it decides' }, holds: ['system_one.board_attention', 'system_one.board_attention_confidence_floor', 'system_one'] },

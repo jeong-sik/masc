@@ -678,14 +678,13 @@ printf '%s\\n' '{"port":22565}'
         return result.stderr
 
     def test_restart_preserves_the_owner_when_the_replacement_refuses_decision_settings(self):
-        # The table in the v0.93.1 default file was present even without a
-        # decision key. The old settings must survive the refusal untouched.
+        # Unknown tables can hold exclusions. Never drop one during restart.
         with tempfile.TemporaryDirectory(prefix='masc-restart-decisions-') as tmp:
             workspace, env = self.stop_scratch(tmp)
             runtime = workspace / '.masc/config/runtime.toml'
             runtime.parent.mkdir(parents=True)
             previous = _swap_fixture(
-                (ROOT / 'config/runtime.toml').read_text(), '[system_one]', '[typesafeai]',
+                (ROOT / 'config/runtime.toml').read_text(), '[system_one]', '[decision_service]',
                 what='the default decision table')
             runtime.write_text(previous)
             with Recorder() as standin, Announcement(workspace, standin.port, 'account', env) as holder:
@@ -694,7 +693,7 @@ printf '%s\\n' '{"port":22565}'
                 self.assertEqual([(method, path) for method, path, _ in standin.requests],
                                  [('GET', '/health')])
                 self.assertEqual(runtime.read_text(), previous)
-                self.assertIn('[typesafeai]', said)
+                self.assertIn('decision_service', said)
                 self.assertIn('[system_one]', said)
 
     def test_restart_leaves_a_workspace_it_cannot_stop_alone(self):

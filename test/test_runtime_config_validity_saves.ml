@@ -334,7 +334,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     check bool "the new exclusion is in force" true
       (Decisions.for_keeper policy Board_attention ~keeper_id:order = Error Decisions.Keeper_excluded);
     check bool "the Board route follows the committed order" true
-      (Decisions.configured_route policy Board_attention = Runtime_schema.Model_order order);
+      (Decisions.configured_route policy Board_attention = Some (Runtime_schema.Model_order order));
     match Decisions.for_keeper policy Board_attention ~keeper_id:"active" with
     | Ok { Masc.System_one_client.route = Order targets; _ } -> targets
     | Ok { Masc.System_one_client.route = Servers _; _ } -> fail "the named order reverted to direct servers"

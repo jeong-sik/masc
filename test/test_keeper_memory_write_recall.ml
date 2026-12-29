@@ -98,9 +98,9 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
        routes=[Workspace_memory_selection, Decision_servers
          ({Runtime_schema.endpoint="http://127.0.0.1:1";
            model="memory-only"; api_key_env=selection_key},[])];
-       default_route=Decision_servers
+       default_route=Some (Decision_servers
          ({Runtime_schema.endpoint="http://127.0.0.1:1";
-           model="notice-only"; api_key_env=key},[])} f in
+           model="notice-only"; api_key_env=key},[]))} f in
   let offers_selection () =
     let authority =
       Masc.Keeper_turn_tool_authority.capture_with_exports

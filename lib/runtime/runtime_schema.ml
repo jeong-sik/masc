@@ -868,12 +868,12 @@ let system_one_job_key = function
   | Workspace_memory_selection -> "workspace_memory_selection"
 ;;
 
-(** [\[system_one\]] selects the default route. Each entry in
-    [\[system_one.routes\]] replaces the entire route for one job, including
-    reserves. Naming servers never enables a job or overrides an exclusion. *)
+(** Only the workspace selects recipients. A [\[system_one.routes\]] entry
+    replaces the whole common route for that job, including its reserves.
+    Without either route the job sends nothing. *)
 type system_one =
   { lane_enabled : bool
-  ; default_route : system_one_route
+  ; default_route : system_one_route option
   ; routes : (system_one_job * system_one_route) list
   ; board_attention : bool
   ; board_attention_confidence_floor : float
@@ -971,9 +971,8 @@ type config =
   ; machines : Machine_configuration.t
     (** MSX and DOS activity from the same TOML snapshot. *)
   ; system_one : system_one
-    (** [\[system_one\]] -- see {!system_one}. A key the table leaves out, or
-        the whole table, is the value of the runtime.toml the binary carries
-        (see {!Runtime_toml.parse_system_one}). *)
+    (** [\[system_one\]] -- see {!system_one}. Only switches, the confidence
+        floor and exclusions have defaults in the embedded runtime.toml. *)
   ; operator_keeper_readers : Runtime_keeper_readers.operator_keepers
     (** [\[keeper_readers\] operator_keepers] -- who reads an Operator Keeper
         besides an Admin session. Absent is the value of the runtime.toml the

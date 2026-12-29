@@ -20,8 +20,8 @@ let new_board_attention_run_full ~before =
   | None -> Alcotest.fail "board attention exact run payload was not retained"
 ;;
 
-(* Jev goes out through the pooled client, which needs a pool on this domain;
-   the exact-output lane dials its own connections and does not. *)
+(* Direct decision requests use the domain's pool. The full judgment
+   opens its own connections. *)
 let run_eio_with_http_pool f =
   Eio_main.run
   @@ fun env ->
@@ -31,27 +31,27 @@ let run_eio_with_http_pool f =
     f ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env))
 ;;
 
-(* Jev is on for [f] and asks the server at [endpoint]. *)
-let with_jev
+(* Grant the server to exactly one job. *)
+let with_first_pass
+      ?(job = Runtime_schema.Board_attention)
       ?(excluded_keepers = [])
       ~endpoint
       f
   =
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "test-system_one-key") (fun () ->
+  Masc_test_deps.with_process_env "BOARD_REVIEW_TEST_KEY" (Some "test-system_one-key") (fun () ->
     Masc_test_deps.with_system_one_policy
       { (Masc_test_deps.shipped_system_one ()) with
         excluded_keepers;
+        context_review = Runtime_schema.equal_system_one_job job Context_review;
         routes =
-          [ Board_attention, Decision_servers
-              ({ Runtime_schema.endpoint; model = "requested-model"; api_key_env = "TYPESAFEAI_API_KEY" }, []) ];
-        default_route = Decision_servers
-          ({ endpoint = "http://127.0.0.1:1"; model = "other"; api_key_env = "TYPESAFEAI_API_KEY" }, [])
+          [ job, Decision_servers
+              ({ Runtime_schema.endpoint; model = "requested-model"; api_key_env = "BOARD_REVIEW_TEST_KEY" }, []) ]
       }
       f)
 ;;
 
 (* A System One answer to the adapter's relevance question. *)
-let jev_response
+let first_pass_response
       ?(confidence = 0.6)
       ?probabilities
       ~choice
@@ -63,7 +63,7 @@ let jev_response
      else ["relevant", 0.2; "not_relevant", 0.8; "uncertain", 0.]) in
   Yojson.Safe.to_string
     (`Assoc
-        [ "model", `String "jev-latest"
+        [ "model", `String "server-choice"
         ; ( "answers"
           , `Assoc
               [ ( "relevance"
@@ -100,54 +100,55 @@ let last_log_seq () =
   | [] -> -1
 ;;
 
-(* The [jev] details of every terminal entry the flow logged for this
+(* The [system_one] details of every terminal entry the flow logged for this
    candidate after [since_seq]. *)
-let terminal_jev_entries ~since_seq ~candidate_id =
+let terminal_first_pass_entries ~since_seq ~candidate_id =
   Log.Ring.recent ~limit:1000 ~module_filter:"Keeper" ~since_seq ~order:`Oldest_first ()
   |> List.filter_map (fun (entry : Log.Ring.entry) ->
     match entry.details with
     | `Assoc fields ->
       (match List.assoc_opt "candidate_id" fields, List.assoc_opt "system_one" fields with
-       | Some (`String id), Some jev when String.equal id candidate_id -> Some jev
+       | Some (`String id), Some first_pass when String.equal id candidate_id -> Some first_pass
        | _ -> None)
     | _ -> None)
 ;;
 
-type jev_run =
+type first_pass_run =
   { result : (Candidate.judgment, string Exact_flow.execution_error) result
-  ; jev_posts : int
-  ; jev_destination : string
-  ; jev_request_bodies : string list
+  ; first_pass_posts : int
+  ; first_pass_destination : string
+  ; first_pass_request_bodies : string list
   ; llm_posts : int
-  ; terminal_jev : Yojson.Safe.t list
+  ; terminal_first_pass : Yojson.Safe.t list
   ; exact_selected_slot : string option
   ; exact_input : Yojson.Safe.t
   ; exact_output : Yojson.Safe.t
   }
 
-(* Run the exact flow with Jev in front of one independently answering slot. *)
-let execute_behind_jev
-      ?(jev_confidence = 0.6)
-      ?jev_probabilities
+(* Run the exact flow with System One in front of one independently answering slot. *)
+let execute_behind_first_pass
+      ?job
+      ?(first_pass_confidence = 0.6)
+      ?first_pass_probabilities
       ?(make_candidate = candidate)
       ?(answer = judgment_output)
       ~name
-      ~jev_choice
+      ~first_pass_choice
       ()
   =
   with_prompt_registry (fun () ->
     run_eio_with_http_pool (fun ~sw ~net ~clock ->
       let candidate = make_candidate name in
-      let jev =
+      let first_pass =
         Fixture.start_server
           ~sw
           ~net
           ~clock
           (Fixture.Reply
-             (jev_response
-                ~confidence:jev_confidence
-                ?probabilities:jev_probabilities
-                ~choice:jev_choice
+             (first_pass_response
+                ~confidence:first_pass_confidence
+                ?probabilities:first_pass_probabilities
+                ~choice:first_pass_choice
                 ()))
       in
       let llm =
@@ -163,9 +164,9 @@ let execute_behind_jev
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
         | Ok prepared -> prepared
-        | Error _ -> Alcotest.fail "the Jev fixture candidate was not admitted"
+        | Error _ -> Alcotest.fail "the System One fixture candidate was not admitted"
       in
-      with_jev ~endpoint:jev.base_url (fun () ->
+      with_first_pass ?job ~endpoint:first_pass.base_url (fun () ->
         let since_seq = last_log_seq () in
         let before = board_attention_run_ids () in
         let result =
@@ -190,32 +191,32 @@ let execute_behind_jev
           | Exact_lane_run_registry.Running
           | Exact_lane_run_registry.Completed _
           | Exact_lane_run_registry.Completion_persistence_failed _ ->
-            Alcotest.fail "Jev fixture did not close the exact run as succeeded"
+            Alcotest.fail "System One fixture did not close the exact run as succeeded"
         in
         { result
-        ; jev_posts = Fixture.post_count jev
-        ; jev_destination = jev.base_url
-        ; jev_request_bodies = Fixture.request_bodies jev
+        ; first_pass_posts = Fixture.post_count first_pass
+        ; first_pass_destination = first_pass.base_url
+        ; first_pass_request_bodies = Fixture.request_bodies first_pass
         ; llm_posts = Fixture.post_count llm
-        ; terminal_jev =
-            terminal_jev_entries ~since_seq ~candidate_id:candidate.candidate_id
+        ; terminal_first_pass =
+            terminal_first_pass_entries ~since_seq ~candidate_id:candidate.candidate_id
         ; exact_selected_slot
         ; exact_input
         ; exact_output
         })))
 ;;
 
-let check_terminal_jev label ~answer ~rejudged run =
-  match run.terminal_jev with
-  | [ jev ] ->
+let check_terminal_first_pass label ~answer ~rejudged run =
+  match run.terminal_first_pass with
+  | [ first_pass ] ->
     Alcotest.(check (option string))
-      (label ^ ": Jev's answer on the terminal entry")
+      (label ^ ": the decision server's answer on the terminal entry")
       (Some answer)
-      (json_string_field "answer" jev);
+      (json_string_field "answer" first_pass);
     Alcotest.(check (option string))
-      (label ^ ": what the LLM lane decided after Jev")
+      (label ^ ": what the LLM lane decided after System One")
       rejudged
-      (json_string_field "rejudged" jev)
+      (json_string_field "rejudged" first_pass)
   | entries ->
     Alcotest.failf
       "%s: expected one terminal entry for the candidate, found %d"
@@ -223,60 +224,60 @@ let check_terminal_jev label ~answer ~rejudged run =
       (List.length entries)
 ;;
 
-let expected_jev_provenance run : Candidate.system_one_provenance =
-  match run.jev_request_bodies with
+let expected_first_pass_provenance run : Candidate.system_one_provenance =
+  match run.first_pass_request_bodies with
   | [ body ] ->
-    { destination_uri = run.jev_destination
-    ; answering_model_id = "jev-latest"
+    { destination_uri = run.first_pass_destination
+    ; answering_model_id = "server-choice"
     ; request_body_sha256 = Agent_core_sha256.hex body
     }
   | bodies ->
     Alcotest.failf
-      "expected one exact Jev request body, saw %d"
+      "expected one exact System One request body, saw %d"
       (List.length bodies)
 ;;
 
 let check_terminal_provenance label run provenance =
-  match run.terminal_jev with
-  | [ jev ] ->
+  match run.terminal_first_pass with
+  | [ first_pass ] ->
     Alcotest.(check bool)
       (label ^ ": terminal evidence repeats the request provenance")
       true
-      (json_field "provenance" jev
+      (json_field "provenance" first_pass
        = Some (Candidate.system_one_provenance_to_yojson provenance))
   | _ -> Alcotest.failf "%s: terminal evidence is missing" label
 ;;
 
 let check_terminal_confidence label run expected =
-  match run.terminal_jev with
-  | [ jev ] ->
-    (match json_field "confidence" jev with
+  match run.terminal_first_pass with
+  | [ first_pass ] ->
+    (match json_field "confidence" first_pass with
      | Some (`Float confidence) ->
        Alcotest.(check (float 0.000001))
-         (label ^ ": the terminal entry keeps Jev's confidence")
+         (label ^ ": the terminal entry keeps the decision server's confidence")
          expected
          confidence
      | Some _ | None -> Alcotest.failf "%s: terminal entry has no numeric confidence" label)
   | _ -> Alcotest.failf "%s: terminal evidence is missing" label
 ;;
 
-let test_jev_relevant_is_kept () =
+let test_first_pass_relevant_is_kept () =
   let run =
-    execute_behind_jev
-      ~name:"board-attention-jev-relevant"
-      ~jev_choice:"relevant"
-      ~jev_confidence:0.9
-      ~jev_probabilities:[ "relevant", 0.95; "not_relevant", 0.05; "uncertain", 0. ]
+    execute_behind_first_pass
+      ~name:"board-attention-first-relevant"
+      ~first_pass_choice:"relevant"
+      ~first_pass_confidence:0.9
+      ~first_pass_probabilities:[ "relevant", 0.95; "not_relevant", 0.05; "uncertain", 0. ]
       ()
   in
-  check_terminal_jev "relevant" ~answer:"relevant" ~rejudged:None run;
+  check_terminal_first_pass "relevant" ~answer:"relevant" ~rejudged:None run;
   check_terminal_confidence "relevant" run 0.9;
   match run.result with
   | Ok judgment ->
-    Alcotest.(check int) "Jev asked once" 1 run.jev_posts;
+    Alcotest.(check int) "decision server asked once" 1 run.first_pass_posts;
     Alcotest.(check int) "the LLM lane is not asked" 0 run.llm_posts;
     Alcotest.(check (option string))
-      "Vendor System One does not fabricate a selected slot"
+      "a direct decision uses no full judgment slot"
       None
       run.exact_selected_slot;
     Alcotest.(check bool)
@@ -285,14 +286,14 @@ let test_jev_relevant_is_kept () =
       (run.exact_output = Candidate.judgment_to_yojson judgment);
     (match judgment.Candidate.source with
      | Candidate.Vendor_system_one provenance ->
-       let expected = expected_jev_provenance run in
+       let expected = expected_first_pass_provenance run in
        Alcotest.(check string)
          "the configured destination is durable"
-         run.jev_destination
+         run.first_pass_destination
          provenance.destination_uri;
        Alcotest.(check string)
-         "the model Jev's response named"
-         "jev-latest"
+         "the model named in the decision response"
+         "server-choice"
          provenance.answering_model_id;
        Alcotest.(check string)
          "the exact request bytes are durable"
@@ -300,14 +301,14 @@ let test_jev_relevant_is_kept () =
          provenance.request_body_sha256;
        check_terminal_provenance "relevant" run provenance
      | Candidate.Exact_attempt _ | Candidate.Cli_lane_slot ->
-       Alcotest.fail "a relevant Jev answer must be recorded as Jev's")
-  | Error _ -> Alcotest.fail "a relevant Jev answer did not complete the flow"
+       Alcotest.fail "a relevant decision must identify the answering server")
+  | Error _ -> Alcotest.fail "a relevant first answer did not complete the flow"
 ;;
 
-let check_judged_by_the_llm_lane label run =
+let check_judged_by_the_llm_lane ?(first_requests = 1) label run =
   match run.result with
   | Ok judgment ->
-    Alcotest.(check int) (label ^ ": Jev asked once") 1 run.jev_posts;
+    Alcotest.(check int) (label ^ ": calls to the decision server") first_requests run.first_pass_posts;
     Alcotest.(check int) (label ^ ": the LLM lane judges it") 1 run.llm_posts;
     (match judgment.Candidate.source with
      | Candidate.Exact_attempt _ -> ()
@@ -318,6 +319,15 @@ let check_judged_by_the_llm_lane label run =
      | Judgment.Not_relevant ->
        Alcotest.failf "%s: the LLM lane's relevant verdict was not the one kept" label)
   | Error _ -> Alcotest.failf "%s: the LLM lane did not complete the flow" label
+;;
+
+let test_board_without_a_route_uses_only_full_judgment () =
+  let run =
+    execute_behind_first_pass ~job:Context_review ~name:"board-without-route"
+      ~first_pass_choice:"not_relevant" ~first_pass_confidence:1. ()
+  in
+  check_judged_by_the_llm_lane ~first_requests:0 "only context review has a server" run;
+  check_terminal_first_pass "unconfigured" ~answer:"off" ~rejudged:None run
 ;;
 
 let discovery_comment_with_parent ~parent_id name =
@@ -355,7 +365,7 @@ let other_parent =
 
 let thread_reply = discovery_comment_with_parent ~parent_id:(Some other_parent)
 
-let jev_signal bodies =
+let first_pass_signal bodies =
   match bodies with
   | [body] -> Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "state" |> member "signal")
   | _ -> Alcotest.fail "missing or ambiguous Board judgment request"
@@ -384,14 +394,14 @@ let test_comment_requires_a_confirmed_positive () =
   Alcotest.(check bool) "a parent id alone cannot establish that the reply was for someone else"
     true (json_field "reply_to_other_author" (full_review_signal different_route) = None);
   let reviewed =
-    execute_behind_jev ~name:"board-comment-review" ~make_candidate:thread_reply
-      ~jev_choice:"relevant" ~jev_confidence:0.35
-      ~jev_probabilities:["relevant", 0.57; "not_relevant", 0.41; "uncertain", 0.02]
+    execute_behind_first_pass ~name:"board-comment-review" ~make_candidate:thread_reply
+      ~first_pass_choice:"relevant" ~first_pass_confidence:0.35
+      ~first_pass_probabilities:["relevant", 0.57; "not_relevant", 0.41; "uncertain", 0.02]
       ~answer:unrelated_comment_output ()
   in
-  check_terminal_jev "discovery" ~answer:"comment_review" ~rejudged:(Some "not_relevant") reviewed;
-  check_terminal_provenance "discovery" reviewed (expected_jev_provenance reviewed);
-  check_other_reply (jev_signal reviewed.jev_request_bodies);
+  check_terminal_first_pass "discovery" ~answer:"comment_review" ~rejudged:(Some "not_relevant") reviewed;
+  check_terminal_provenance "discovery" reviewed (expected_first_pass_provenance reviewed);
+  check_other_reply (first_pass_signal reviewed.first_pass_request_bodies);
   check_other_reply (Yojson.Safe.Util.member "signal" reviewed.exact_input);
   (match reviewed.result with
    | Ok ({ Candidate.verdict = { decision = Judgment.Not_relevant; _ }
@@ -400,52 +410,52 @@ let test_comment_requires_a_confirmed_positive () =
        (reviewed.exact_output = Candidate.judgment_to_yojson result)
    | Ok _ | Error _ -> Alcotest.fail "a tentative comment would have woken its reader");
   let confirmed =
-    execute_behind_jev ~name:"board-comment-confirm" ~make_candidate:thread_reply
-      ~jev_choice:"relevant" ~jev_confidence:1.
-      ~jev_probabilities:["relevant", 1.; "not_relevant", 0.; "uncertain", 0.] ()
+    execute_behind_first_pass ~name:"board-comment-confirm" ~make_candidate:thread_reply
+      ~first_pass_choice:"relevant" ~first_pass_confidence:1.
+      ~first_pass_probabilities:["relevant", 1.; "not_relevant", 0.; "uncertain", 0.] ()
   in
   check_judged_by_the_llm_lane "confirmed discovery" confirmed;
   check_other_reply (Yojson.Safe.Util.member "signal" confirmed.exact_input);
-  check_terminal_jev "confirmed discovery" ~answer:"comment_review" ~rejudged:(Some "relevant") confirmed;
+  check_terminal_first_pass "confirmed discovery" ~answer:"comment_review" ~rejudged:(Some "relevant") confirmed;
   let negative =
-    execute_behind_jev ~name:"board-comment-negative" ~make_candidate:discovery_comment
-      ~jev_choice:"not_relevant" ~jev_confidence:1.
-      ~jev_probabilities:["relevant", 0.; "not_relevant", 1.; "uncertain", 0.] ()
+    execute_behind_first_pass ~name:"board-comment-negative" ~make_candidate:discovery_comment
+      ~first_pass_choice:"not_relevant" ~first_pass_confidence:1.
+      ~first_pass_probabilities:["relevant", 0.; "not_relevant", 1.; "uncertain", 0.] ()
   in
   Alcotest.(check int) "unrelated comments take no full slot" 0 negative.llm_posts;
   Alcotest.(check bool) "a top-level comment is not a reply to another comment" true
-    (json_field "reply_to_other_author" (jev_signal negative.jev_request_bodies) = None);
-  check_terminal_jev "unrelated comment" ~answer:"not_relevant" ~rejudged:None negative
+    (json_field "reply_to_other_author" (first_pass_signal negative.first_pass_request_bodies) = None);
+  check_terminal_first_pass "unrelated comment" ~answer:"not_relevant" ~rejudged:None negative
 ;;
 
-let test_jev_confident_not_relevant_is_kept () =
+let test_first_pass_confident_not_relevant_is_kept () =
   let run =
-    execute_behind_jev
-      ~name:"board-attention-jev-not-relevant"
-      ~jev_choice:"not_relevant"
-      ~jev_confidence:0.9
-      ~jev_probabilities:[ "relevant", 0.05; "not_relevant", 0.95; "uncertain", 0. ]
+    execute_behind_first_pass
+      ~name:"board-attention-first-not-relevant"
+      ~first_pass_choice:"not_relevant"
+      ~first_pass_confidence:0.9
+      ~first_pass_probabilities:[ "relevant", 0.05; "not_relevant", 0.95; "uncertain", 0. ]
       ()
   in
-  check_terminal_jev "not_relevant" ~answer:"not_relevant" ~rejudged:None run;
+  check_terminal_first_pass "not_relevant" ~answer:"not_relevant" ~rejudged:None run;
   check_terminal_confidence "not_relevant" run 0.9;
   match run.result with
   | Ok judgment ->
-    Alcotest.(check int) "Jev asked once" 1 run.jev_posts;
+    Alcotest.(check int) "decision server asked once" 1 run.first_pass_posts;
     Alcotest.(check int) "the LLM lane is not asked" 0 run.llm_posts;
     (match judgment.Candidate.verdict.Judgment.decision with
      | Judgment.Not_relevant -> ()
-     | Judgment.Relevant -> Alcotest.fail "Jev's not-relevant decision was not the one kept");
+     | Judgment.Relevant -> Alcotest.fail "the negative first decision should settle the candidate");
     (match judgment.Candidate.source with
      | Candidate.Vendor_system_one provenance ->
        Alcotest.(check string)
          "the exact request bytes are durable"
-         (expected_jev_provenance run).request_body_sha256
+         (expected_first_pass_provenance run).request_body_sha256
          provenance.request_body_sha256;
        check_terminal_provenance "not_relevant" run provenance
      | Candidate.Exact_attempt _ | Candidate.Cli_lane_slot ->
-       Alcotest.fail "a confident not-relevant Jev answer must be recorded as Jev's")
-  | Error _ -> Alcotest.fail "a confident not-relevant Jev answer did not complete the flow"
+       Alcotest.fail "a settled negative decision must identify the answering server")
+  | Error _ -> Alcotest.fail "a confident not-relevant first answer did not complete the flow"
 ;;
 
 let settle_floor =
@@ -455,94 +465,94 @@ let settle_floor =
 let below_the_settle_floor = settle_floor /. 2.0
 
 (* Either decision below the floor goes to the LLM lane, and the terminal entry
-   keeps what Jev decided next to what the lane decided. *)
-let test_jev_low_confidence_is_judged_again () =
+   keeps what the first pass decided next to what the lane decided. *)
+let test_first_pass_low_confidence_is_judged_again () =
   List.iter
     (fun choice ->
        let run =
-         execute_behind_jev
-           ~name:("board-attention-jev-low-confidence-" ^ choice)
-           ~jev_choice:choice
-           ~jev_confidence:below_the_settle_floor
+         execute_behind_first_pass
+           ~name:("board-attention-first-low-confidence-" ^ choice)
+           ~first_pass_choice:choice
+           ~first_pass_confidence:below_the_settle_floor
            ()
        in
        let label = "low-confidence " ^ choice in
        check_judged_by_the_llm_lane label run;
-       check_terminal_jev label ~answer:"low_confidence" ~rejudged:(Some "relevant") run;
-       check_terminal_provenance label run (expected_jev_provenance run);
+       check_terminal_first_pass label ~answer:"low_confidence" ~rejudged:(Some "relevant") run;
+       check_terminal_provenance label run (expected_first_pass_provenance run);
        check_terminal_confidence label run below_the_settle_floor;
-       match run.terminal_jev with
-       | [ jev ] ->
+       match run.terminal_first_pass with
+       | [ first_pass ] ->
          Alcotest.(check (option string))
-           (label ^ ": the terminal entry keeps Jev's decision")
+           (label ^ ": the terminal entry keeps the first decision")
            (Some choice)
-           (json_string_field "decision" jev)
+           (json_string_field "decision" first_pass)
        | _ -> Alcotest.failf "%s: terminal evidence is missing" label)
     [ "relevant"; "not_relevant" ]
 ;;
 
 (* An explicit uncertain answer delegates to the full judgment lane. *)
-let test_jev_uncertain_is_judged_again () =
+let test_first_pass_uncertain_is_judged_again () =
   let run =
-    execute_behind_jev
-      ~name:"board-attention-jev-uncertain"
-      ~jev_choice:"uncertain"
-      ~jev_confidence:0.26
-      ~jev_probabilities:[ "relevant", 0.2; "not_relevant", 0.2; "uncertain", 0.6 ]
+    execute_behind_first_pass
+      ~name:"board-attention-first-uncertain"
+      ~first_pass_choice:"uncertain"
+      ~first_pass_confidence:0.26
+      ~first_pass_probabilities:[ "relevant", 0.2; "not_relevant", 0.2; "uncertain", 0.6 ]
       ()
   in
   check_judged_by_the_llm_lane "uncertain" run;
-  check_terminal_jev "uncertain" ~answer:"uncertain" ~rejudged:(Some "relevant") run;
-  check_terminal_provenance "uncertain" run (expected_jev_provenance run);
+  check_terminal_first_pass "uncertain" ~answer:"uncertain" ~rejudged:(Some "relevant") run;
+  check_terminal_provenance "uncertain" run (expected_first_pass_provenance run);
   check_terminal_confidence "uncertain" run 0.26
 ;;
 
-let test_jev_confidence_at_the_floor_settles () =
+let test_first_pass_confidence_at_the_floor_settles () =
   let run =
-    execute_behind_jev
-      ~name:"board-attention-jev-at-the-floor"
-      ~jev_choice:"not_relevant"
-      ~jev_confidence:settle_floor
+    execute_behind_first_pass
+      ~name:"board-attention-first-at-the-floor"
+      ~first_pass_choice:"not_relevant"
+      ~first_pass_confidence:settle_floor
       ()
   in
   Alcotest.(check int) "the LLM lane is not asked at the floor" 0 run.llm_posts;
-  check_terminal_jev "at the floor" ~answer:"not_relevant" ~rejudged:None run
+  check_terminal_first_pass "at the floor" ~answer:"not_relevant" ~rejudged:None run
 ;;
 
-let test_jev_invalid_confidence_is_judged_again () =
+let test_first_pass_invalid_confidence_is_judged_again () =
   List.iter (fun confidence ->
-    let run = execute_behind_jev ~name:"board-attention-jev-invalid-confidence"
-        ~jev_choice:"relevant" ~jev_confidence:confidence () in
+    let run = execute_behind_first_pass ~name:"board-attention-first-invalid-confidence"
+        ~first_pass_choice:"relevant" ~first_pass_confidence:confidence () in
     check_judged_by_the_llm_lane "invalid confidence" run;
-    check_terminal_jev "invalid confidence" ~answer:"failed" ~rejudged:None run)
+    check_terminal_first_pass "invalid confidence" ~answer:"failed" ~rejudged:None run)
     [-0.1; 1.5]
 ;;
 
-let test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry () =
+let test_first_pass_low_confidence_cli_fallback_is_in_the_terminal_entry () =
   Fixture.with_official_client_runtimes (fun () ->
   with_prompt_registry (fun () ->
     run_eio_with_http_pool (fun ~sw ~net ~clock ->
-      let candidate = candidate "board-attention-jev-cli-fallback" in
-      let jev =
+      let candidate = candidate "board-attention-first-cli-fallback" in
+      let first_pass =
         Fixture.start_server
           ~sw
           ~net
           ~clock
           (Fixture.Reply
-             (jev_response ~confidence:below_the_settle_floor ~choice:"not_relevant" ()))
+             (first_pass_response ~confidence:below_the_settle_floor ~choice:"not_relevant" ()))
       in
       publish_lane
         ~official_clients:[ Fixture.cli_primary_runtime ]
-        [ target "board-attention-jev-closed-http" "http://127.0.0.1:1" ];
+        [ target "board-attention-first-closed-http" "http://127.0.0.1:1" ];
       let prepared =
         match prepare_exact ~net:(Some net) candidate with
         | Ok prepared -> prepared
-        | Error _ -> Alcotest.fail "the Jev CLI fallback fixture did not prepare"
+        | Error _ -> Alcotest.fail "the first-pass CLI fallback fixture did not prepare"
       in
       let before = board_attention_run_ids () in
       let cli_calls = ref 0 in
-      let result, terminal_jev =
-        with_jev ~endpoint:jev.base_url (fun () ->
+      let result, terminal_first_pass =
+        with_first_pass ~endpoint:first_pass.base_url (fun () ->
           let since_seq = last_log_seq () in
           let result =
             Exact_flow.execute
@@ -554,7 +564,7 @@ let test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry () =
               prepared
           in
           ( result
-          , terminal_jev_entries
+          , terminal_first_pass_entries
               ~since_seq
               ~candidate_id:candidate.Candidate.candidate_id ))
       in
@@ -569,29 +579,29 @@ let test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry () =
           | Candidate.Exact_attempt _ | Candidate.Vendor_system_one _ ->
             Alcotest.fail "the CLI fallback judgment lost its source")
        | Error _ -> Alcotest.fail "the declared CLI fallback did not answer");
-      Alcotest.(check int) "Jev is asked once" 1 (Fixture.post_count jev);
+      Alcotest.(check int) "The decision server is asked once" 1 (Fixture.post_count first_pass);
       Alcotest.(check int) "the CLI fallback is asked once" 1 !cli_calls;
-      (match terminal_jev with
-       | [ jev ] ->
+      (match terminal_first_pass with
+       | [ first_pass ] ->
          Alcotest.(check (option string))
-           "the terminal entry keeps Jev's answer"
+           "the terminal entry keeps the decision server's answer"
            (Some "low_confidence")
-           (json_string_field "answer" jev);
+           (json_string_field "answer" first_pass);
          Alcotest.(check (option string))
            "the terminal entry includes the CLI fallback decision"
            (Some "relevant")
-           (json_string_field "rejudged" jev)
+           (json_string_field "rejudged" first_pass)
        | entries ->
          Alcotest.failf
-           "expected one terminal Jev entry after the CLI fallback, found %d"
+           "expected one terminal System One entry after the CLI fallback, found %d"
            (List.length entries));
       check_cli_run_selected ~before ~slot_id:Fixture.cli_primary_runtime)))
 ;;
 
-let test_jev_choice_outside_the_question_is_judged_again () =
-  let run = execute_behind_jev ~name:"board-attention-jev-unknown-choice" ~jev_choice:"maybe" () in
+let test_first_pass_choice_outside_the_question_is_judged_again () =
+  let run = execute_behind_first_pass ~name:"board-attention-first-unknown-choice" ~first_pass_choice:"maybe" () in
   check_judged_by_the_llm_lane "unknown choice" run;
-  check_terminal_jev "unknown choice" ~answer:"failed" ~rejudged:None run
+  check_terminal_first_pass "unknown choice" ~answer:"failed" ~rejudged:None run
 ;;
 
 (* The adapter alone, against the same stand-in: the request offers the two
@@ -664,11 +674,11 @@ let test_normal_discoverable_producer_batches_owner_cursor_catchup () =
           ["type", `String "choice"; "choice", `String "not_relevant";
            "confidence", `Float 1.; "probabilities", `Assoc
              ["relevant", `Float 0.; "not_relevant", `Float 1.; "uncertain", `Float 0.]]) questions in
-        `OK, Yojson.Safe.to_string (`Assoc ["model", `String "jev-latest"; "answers", `Assoc answers]) in
-      let jev = Fixture.start_server ~sw ~net ~clock
+        `OK, Yojson.Safe.to_string (`Assoc ["model", `String "server-choice"; "answers", `Assoc answers]) in
+      let first_pass = Fixture.start_server ~sw ~net ~clock
           ~on_request_before_reply:(fun () -> Eio.Promise.await release)
           (Fixture.Reply_with answer) in
-      with_jev ~endpoint:jev.base_url (fun () ->
+      with_first_pass ~endpoint:first_pass.base_url (fun () ->
         Eio.Switch.run (fun batch_sw ->
           Board_dispatch.set_board_signal_hook (fun addressed ->
             let signal = addressed.Board_dispatch.signal in
@@ -694,7 +704,7 @@ let test_normal_discoverable_producer_batches_owner_cursor_catchup () =
             let id = Candidate.candidate_id_of_signal ~keeper_name:first.name signal in
             Alcotest.(check bool) "reserved before asynchronous admission" true
               (Keeper_board_attention_admission.blocked ~base_path:config.base_path ~candidate_id:id);
-            Eio.Promise.await jev.first_request_arrived;
+            Eio.Promise.await first_pass.first_request_arrived;
             List.iter (fun meta ->
               (match (admission_candidate config meta signal).status with
                | Candidate.Pending _ -> ()
@@ -721,7 +731,7 @@ let test_normal_discoverable_producer_batches_owner_cursor_catchup () =
         Keeper_meta_store.replace_snapshot config resumed |> Result.get_ok;
         ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta:resumed);
         ignore (admission_candidate config resumed signal);
-        match Fixture.request_bodies jev with
+        match Fixture.request_bodies first_pass with
         | [body] ->
             let questions = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "questions" |> to_assoc) in
             Alcotest.(check int) "one normal request serves two owners" 2 (List.length questions);
@@ -875,11 +885,11 @@ let test_cancelled_normal_batch_retains_owner_recovery () =
       ignore (admission_post ~author:"baseline" ~title:"baseline");
       ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta);
       let held, resolve = Eio.Promise.create () in
-      let jev = Fixture.start_server ~sw ~net ~clock
+      let first_pass = Fixture.start_server ~sw ~net ~clock
           ~on_request_before_reply:(fun () -> Eio.Promise.await held) (Fixture.Reply "{}") in
       let signal = ref None in
       let replacement_worker = ref None in
-      with_jev ~endpoint:jev.base_url (fun () ->
+      with_first_pass ~endpoint:first_pass.base_url (fun () ->
         Fun.protect ~finally:(fun () -> ignore (Eio.Promise.try_resolve resolve ())) (fun () ->
           (try Eio.Switch.run (fun batch_sw ->
             Board_dispatch.set_board_signal_hook (fun addressed ->
@@ -887,7 +897,7 @@ let test_cancelled_normal_batch_retains_owner_recovery () =
               Keeper_keepalive_signal.wakeup_relevant_keeper_for_board_signal ~config
                 ~dispatch_discoverable_post:(Keeper_board_attention_fanout.enqueue_discoverable_post ~sw:batch_sw ~clock ~config) addressed);
             ignore (admission_post ~author:"external" ~title:"cancelled research");
-            Eio.Promise.await jev.first_request_arrived;
+            Eio.Promise.await first_pass.first_request_arrived;
             let entry = Option.get (Keeper_registry.get ~base_path:config.base_path meta.name) in
             Keeper_registry.For_testing.unsafe_put_entry ~base_path:config.base_path meta.name
               { entry with Keeper_registry.lane = Keeper_lane.create () };
@@ -959,10 +969,10 @@ let test_normal_duplicate_payloads_use_persisted_signal_groups () =
           ["type", `String "choice"; "choice", `String "not_relevant";
            "confidence", `Float 1.; "probabilities", `Assoc
              ["relevant", `Float 0.; "not_relevant", `Float 1.; "uncertain", `Float 0.]]) questions in
-        `OK, Yojson.Safe.to_string (`Assoc ["model", `String "jev-latest"; "answers", `Assoc answers]) in
-      let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply_with answer) in
+        `OK, Yojson.Safe.to_string (`Assoc ["model", `String "server-choice"; "answers", `Assoc answers]) in
+      let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply_with answer) in
       let current = ref None in
-      with_jev ~endpoint:jev.base_url (fun () ->
+      with_first_pass ~endpoint:first_pass.base_url (fun () ->
         Eio.Switch.run (fun batch_sw ->
           Board_dispatch.set_board_signal_hook (fun addressed ->
             let signal = addressed.Board_dispatch.signal in
@@ -980,7 +990,7 @@ let test_normal_duplicate_payloads_use_persisted_signal_groups () =
         Alcotest.(check string) "duplicate keeps complete old signal" "older durable source evidence" first_candidate.signal.content;
         List.iter (fun candidate -> match candidate.Candidate.status with
           | Candidate.Consumed _ -> () | _ -> Alcotest.fail "persisted-signal batch failed") [first_candidate; second_candidate];
-        let requests = Fixture.request_bodies jev in
+        let requests = Fixture.request_bodies first_pass in
         Alcotest.(check int) "different persisted signals get separate requests" 2 (List.length requests);
         List.iter (fun body ->
           let json = Yojson.Safe.from_string body in
@@ -1002,9 +1012,9 @@ let test_detached_normal_admission_revalidates_owner () =
       let metas = [active; removed; stopped; paused; replaced] in
       ignore (admission_post ~author:"baseline" ~title:"baseline");
       List.iter (fun meta -> ignore (Keeper_world_observation.collect_board_events ~base_path:config.base_path ~meta)) metas;
-      let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
+      let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
       let signal = ref None in
-      with_jev ~endpoint:jev.base_url (fun () ->
+      with_first_pass ~endpoint:first_pass.base_url (fun () ->
         Eio.Switch.run (fun batch_sw ->
           Board_dispatch.set_board_signal_hook (fun addressed ->
             signal := Some addressed.Board_dispatch.signal;
@@ -1027,7 +1037,7 @@ let test_detached_normal_admission_revalidates_owner () =
           Alcotest.(check bool) "withdrawn reservation released" false
             (Keeper_board_attention_admission.blocked ~base_path:config.base_path
                ~candidate_id:(Candidate.candidate_id_of_signal ~keeper_name:meta.name signal))) [removed; stopped; paused; replaced];
-        match Fixture.request_bodies jev with
+        match Fixture.request_bodies first_pass with
         | [body] ->
             let questions = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "questions" |> to_assoc) in
             Alcotest.(check int) "only current active owner is judged" 1 (List.length questions);
@@ -1036,7 +1046,7 @@ let test_detached_normal_admission_revalidates_owner () =
         | _ -> Alcotest.fail "withdrawn owners changed vendor request count")))
 ;;
 
-let test_jev_event_fanout_settles_and_defers () =
+let test_first_pass_event_fanout_settles_and_defers () =
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
     with_temp_base "board-event-fanout" @@ fun base_path ->
     let first = candidate "shared-event" in
@@ -1060,14 +1070,14 @@ let test_jev_event_fanout_settles_and_defers () =
              ; "confidence", `Float confidence ]
     in
     let response = Yojson.Safe.to_string (`Assoc
-      [ "model", `String "jev-latest"
+      [ "model", `String "server-choice"
       ; "answers", `Assoc
           [first.candidate_id, answer "not_relevant" 1.0
           ;second.candidate_id, answer "uncertain" 1.0
           ;third.candidate_id, answer "not_relevant" 0.0
           ;relevant.candidate_id, answer "relevant" 1.0] ]) in
-    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply response) in
-    with_jev ~excluded_keepers:["excluded"] ~endpoint:jev.base_url (fun () ->
+    let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply response) in
+    with_first_pass ~excluded_keepers:["excluded"] ~endpoint:first_pass.base_url (fun () ->
       List.iter (fun c -> match Candidate.record ~base_path c with
         | Candidate.Recorded _ -> ()
         | Candidate.Duplicate _ | Candidate.Record_error _ -> Alcotest.fail "record failed")
@@ -1118,7 +1128,7 @@ let test_jev_event_fanout_settles_and_defers () =
            ; "never asked", excluded, None
            ]
        | _ -> Alcotest.fail "the event did not leave one row of answers");
-      match Fixture.request_bodies jev with
+      match Fixture.request_bodies first_pass with
       | [body] ->
         let json = Yojson.Safe.from_string body in
         let questions = Yojson.Safe.Util.(json |> member "questions" |> to_assoc) in
@@ -1129,18 +1139,18 @@ let test_jev_event_fanout_settles_and_defers () =
       | _ -> Alcotest.fail "event did not make exactly one request"))
 ;;
 
-let test_jev_event_fanout_failure_releases_claim () =
+let test_first_pass_event_fanout_failure_releases_claim () =
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
     with_temp_base "board-event-fanout-failure" @@ fun base_path ->
     let c = thread_reply "failed-event" in
-    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
-    with_jev ~endpoint:jev.base_url (fun () ->
+    let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
+    with_first_pass ~endpoint:first_pass.base_url (fun () ->
       (match Candidate.record ~base_path c with
        | Candidate.Recorded _ -> ()
        | _ -> Alcotest.fail "record failed");
       Eio.Switch.run (fun batch_sw ->
         Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [c]);
-      check_other_reply (jev_signal (Fixture.request_bodies jev));
+      check_other_reply (first_pass_signal (Fixture.request_bodies first_pass));
       (match Candidate.load_candidates ~base_path ~keeper_name:c.keeper_name with
        | Ok [{ status = Candidate.Pending _; _ }] -> ()
        | _ -> Alcotest.fail "failed batch changed the pending candidate");
@@ -1153,20 +1163,20 @@ let test_jev_event_fanout_failure_releases_claim () =
    can be judged and consumed, and its settled receipt pruned. A root made from
    the held value would be judged a second time; the consumed candidate
    refuses that judgment and the root stays Completed in front of the owner. *)
-let test_jev_event_fanout_leaves_a_candidate_consumed_since_its_event () =
+let test_first_pass_event_fanout_leaves_a_candidate_consumed_since_its_event () =
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
     with_temp_base "board-event-fanout-consumed" @@ fun base_path ->
     let c = candidate "consumed-before-fanout" in
     let response = Yojson.Safe.to_string (`Assoc
-      [ "model", `String "jev-latest"
+      [ "model", `String "server-choice"
       ; "answers", `Assoc
           [ c.candidate_id, `Assoc
               [ "type", `String "choice"; "choice", `String "not_relevant"
               ; "probabilities", `Assoc
                   [ "relevant", `Float 0.1; "not_relevant", `Float 0.8; "uncertain", `Float 0.1 ]
               ; "confidence", `Float 1.0 ] ] ]) in
-    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply response) in
-    with_jev ~endpoint:jev.base_url (fun () ->
+    let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply response) in
+    with_first_pass ~endpoint:first_pass.base_url (fun () ->
       (match Candidate.record ~base_path c with
        | Candidate.Recorded _ -> ()
        | Candidate.Duplicate _ | Candidate.Record_error _ -> Alcotest.fail "record failed");
@@ -1186,25 +1196,25 @@ let test_jev_event_fanout_leaves_a_candidate_consumed_since_its_event () =
        | Ok [] -> ()
        | Ok _ -> Alcotest.fail "a consumed candidate got a new root"
        | Error detail -> Alcotest.fail detail);
-      Alcotest.(check int) "Jev is asked once" 1 (List.length (Fixture.request_bodies jev))))
+      Alcotest.(check int) "The decision server is asked once" 1 (List.length (Fixture.request_bodies first_pass))))
 ;;
 
-let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
+let test_first_pass_adapter_sends_the_decisions_and_reads_not_relevant () =
   with_prompt_registry (fun () ->
   (match Prompt_registry.set_override Prompt_names.judge_board_policy board_policy_marker with
    | Ok () -> () | Error detail -> Alcotest.fail detail);
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
-    let candidate = candidate "board-attention-jev-adapter" in
-    let jev =
-      Fixture.start_server ~sw ~net ~clock (Fixture.Reply (jev_response ~choice:"not_relevant" ()))
+    let candidate = candidate "board-attention-first-adapter" in
+    let first_pass =
+      Fixture.start_server ~sw ~net ~clock (Fixture.Reply (first_pass_response ~choice:"not_relevant" ()))
     in
-    with_jev ~endpoint:jev.base_url (fun () ->
+    with_first_pass ~endpoint:first_pass.base_url (fun () ->
       let judged =
         match
           System_one_board_attention.judge_candidate
             ~clock
             ~destinations:(Masc_test_deps.direct_decision_servers
-              ( { System_one_client.endpoint = jev.base_url
+              ( { System_one_client.endpoint = first_pass.base_url
                  ; model = "requested-model"
                  ; api_key = "test-system_one-key"
                  }
@@ -1218,11 +1228,11 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
       in
       Alcotest.(check string)
         "the destination used by the adapter"
-        jev.base_url
+        first_pass.base_url
         judged.provenance.destination_uri;
       Alcotest.(check string)
-        "the model Jev's response named"
-        "jev-latest"
+        "the model named in the decision response"
+        "server-choice"
         judged.provenance.answering_model_id;
       (match judged.assessment with
        | System_one_board_attention.Decided { Judgment.decision = Judgment.Not_relevant; _ } -> ()
@@ -1230,10 +1240,10 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
        | System_one_board_attention.Needs_review _ ->
          Alcotest.fail "a not_relevant answer decoded as another assessment");
       Alcotest.(check (option (float 0.0)))
-        "the adapter returns Jev's confidence"
+        "the adapter returns the decision server's confidence"
         (Some 0.6)
         judged.confidence;
-      match Fixture.request_bodies jev with
+      match Fixture.request_bodies first_pass with
       | [ body ] ->
         Alcotest.(check string)
           "the adapter hashes the exact serialized body"
@@ -1250,7 +1260,7 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
           | _ -> None, None
         in
         Alcotest.(check bool)
-          "Jev's state carries only the current signal"
+          "the decision server's state carries only the current signal"
           true
           (state = Some (`Assoc [ "signal", Candidate.signal_to_yojson candidate.signal ]));
         let interests =
@@ -1266,7 +1276,7 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
              (json_string_field "type" (`Assoc question));
            (match json_string_field "instructions" (`Assoc question) with
             | Some instructions ->
-              Alcotest.(check bool) "Jev request consumes the shared policy override" true
+              Alcotest.(check bool) "System One request consumes the shared policy override" true
                 (contains_substring ~needle:board_policy_marker instructions);
               Alcotest.(check bool)
                 "the question names the keeper"
@@ -1297,7 +1307,7 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
             | Some _ | None -> Alcotest.fail "the relevance question has no criteria map")
          | Some _ | None -> Alcotest.fail "the request carries no relevance question")
       | bodies ->
-        Alcotest.failf "expected one request to Jev, saw %d" (List.length bodies))))
+        Alcotest.failf "expected one request to System One, saw %d" (List.length bodies))))
 ;;
 
 let test_missing_board_policy_never_dispatches () =
@@ -1305,16 +1315,16 @@ let test_missing_board_policy_never_dispatches () =
   with_temp_base "missing-board-policy-" (fun dir ->
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
     let candidate = candidate "missing-board-policy" in
-    let jev = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
+    let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
     Prompt_registry.clear ();
     Prompt_registry.set_markdown_dir dir;
     let destinations =
-      Masc_test_deps.direct_decision_servers ({ endpoint = jev.base_url; model = "fixture"; api_key = "fixture" }, []) in
-    Alcotest.(check bool) "missing shared policy rejects one Jev question" true
+      Masc_test_deps.direct_decision_servers ({ endpoint = first_pass.base_url; model = "fixture"; api_key = "fixture" }, []) in
+    Alcotest.(check bool) "missing shared policy rejects one System One question" true
       (Result.is_error (System_one_board_attention.judge_candidate ~clock ~destinations ~candidate ()));
-    Alcotest.(check bool) "missing shared policy rejects a Jev batch" true
+    Alcotest.(check bool) "missing shared policy rejects a System One batch" true
       (Result.is_error (System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:[candidate] ()));
-    Alcotest.(check int) "no Jev dispatch without policy" 0 (Fixture.post_count jev);
+    Alcotest.(check int) "no System One dispatch without policy" 0 (Fixture.post_count first_pass);
     match prepare_exact ~net:(Some net) candidate with
     | Error (Exact_flow.Prompt_contract_unavailable _) -> ()
     | Error _ | Ok _ -> Alcotest.fail "full lane did not expose its unavailable prompt contract")))
@@ -1369,7 +1379,6 @@ let test_model_order_decides_without_a_decision_server () =
   let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
   Eio_context.with_test_env ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "fixture-key") @@ fun () ->
   let saved = Runtime_config_commit.For_testing.snapshot () in
   let startup = Runtime_startup_state.get () in
@@ -1453,7 +1462,7 @@ context_review = "review"
             ~before_visit:(fun _ -> Ok ()) ~on_advance:(fun ~left:_ ~next:_ -> Ok ()) prepared with
     | Ok verdict -> verdict
     | Error error ->
-      let first = terminal_jev_entries ~since_seq ~candidate_id:candidate.candidate_id in
+      let first = terminal_first_pass_entries ~since_seq ~candidate_id:candidate.candidate_id in
       Alcotest.failf "first decision %s, posts primary=%d reserve=%d full=%d, full judgment %s"
         (Yojson.Safe.to_string (`List first)) (Fixture.post_count rejected)
         (Fixture.post_count reserve) (Fixture.post_count full) (Exact_flow.error_detail error)
@@ -1471,7 +1480,7 @@ context_review = "review"
    | _ -> Alcotest.fail "the named order did not arrive at the reserve's decision");
   Alcotest.(check int) "the invalid label advanced within the order" 1 (Fixture.post_count rejected);
   Alcotest.(check int) "a complete order judgment needs no second judgment" 0 (Fixture.post_count full);
-  (match terminal_jev_entries ~since_seq ~candidate_id:item.candidate_id with
+  (match terminal_first_pass_entries ~since_seq ~candidate_id:item.candidate_id with
    | [ evidence ] when json_field "confidence" evidence = Some `Null -> ()
    | _ -> Alcotest.fail "order choice was given invented confidence");
   response := respond "uncertain";
@@ -1492,7 +1501,7 @@ context_review = "review"
    | Candidate.Exact_attempt _, Judgment.Not_relevant ->
      Alcotest.(check int) "a positive discovery comment went to full review" 2 (Fixture.post_count full)
    | _ -> Alcotest.fail "the first model alone would have woken a reader for an unrelated comment");
-  (match terminal_jev_entries ~since_seq:since_comment ~candidate_id:comment.candidate_id with
+  (match terminal_first_pass_entries ~since_seq:since_comment ~candidate_id:comment.candidate_id with
    | [ entry ] when json_string_field "answer" entry = Some "comment_review"
                     && json_field "confidence" entry = Some `Null -> ()
    | _ -> Alcotest.fail "the order's comment review lost its reason or invented confidence");
@@ -1570,46 +1579,48 @@ let suites =
       ; Alcotest.test_case "worker rechecks admission after preparation" `Quick
             test_worker_rechecks_admission_after_prepare
       ; Alcotest.test_case "event fanout settles confident answers and defers review" `Quick
-            test_jev_event_fanout_settles_and_defers
+            test_first_pass_event_fanout_settles_and_defers
       ; Alcotest.test_case "failed event fanout releases the claim" `Quick
-            test_jev_event_fanout_failure_releases_claim
+            test_first_pass_event_fanout_failure_releases_claim
       ; Alcotest.test_case "event fanout leaves a candidate consumed since its event" `Quick
-            test_jev_event_fanout_leaves_a_candidate_consumed_since_its_event
+            test_first_pass_event_fanout_leaves_a_candidate_consumed_since_its_event
       ; Alcotest.test_case
-            "a relevant Jev answer is kept"
+            "a relevant first answer is kept"
             `Quick
-            test_jev_relevant_is_kept
+            test_first_pass_relevant_is_kept
+      ; Alcotest.test_case "a review route cannot receive unrouted Board content" `Quick
+            test_board_without_a_route_uses_only_full_judgment
       ; Alcotest.test_case "discovered comment needs full confirmation before delivery" `Quick
             test_comment_requires_a_confirmed_positive
       ; Alcotest.test_case
-            "a confident not-relevant Jev answer is kept"
+            "a confident not-relevant first answer is kept"
             `Quick
-            test_jev_confident_not_relevant_is_kept
+            test_first_pass_confident_not_relevant_is_kept
       ; Alcotest.test_case
-            "a Jev decision below the settle floor is judged again by the LLM lane"
+            "a first decision below the settle floor is judged again by the LLM lane"
             `Quick
-            test_jev_low_confidence_is_judged_again
+            test_first_pass_low_confidence_is_judged_again
       ; Alcotest.test_case
-            "an explicit uncertain Jev answer is judged again by the LLM lane"
+            "an explicit uncertain first answer is judged again by the LLM lane"
             `Quick
-            test_jev_uncertain_is_judged_again
+            test_first_pass_uncertain_is_judged_again
       ; Alcotest.test_case
-            "a Jev decision at the settle floor is kept"
+            "a first decision at the settle floor is kept"
             `Quick
-            test_jev_confidence_at_the_floor_settles
+            test_first_pass_confidence_at_the_floor_settles
       ; Alcotest.test_case "invalid confidence delegates to the LLM lane" `Quick
-            test_jev_invalid_confidence_is_judged_again
+            test_first_pass_invalid_confidence_is_judged_again
       ; Alcotest.test_case
-            "a low-confidence Jev terminal entry includes the CLI fallback"
+            "a low-confidence first decision entry includes the CLI fallback"
             `Quick
-            test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry
+            test_first_pass_low_confidence_cli_fallback_is_in_the_terminal_entry
       ; Alcotest.test_case
-            "a Jev choice the question did not offer goes to the LLM lane"
+            "a first choice the question did not offer goes to the LLM lane"
             `Quick
-            test_jev_choice_outside_the_question_is_judged_again
+            test_first_pass_choice_outside_the_question_is_judged_again
       ; Alcotest.test_case
             "the adapter offers every decision and reads not_relevant"
             `Quick
-            test_jev_adapter_sends_the_decisions_and_reads_not_relevant
+            test_first_pass_adapter_sends_the_decisions_and_reads_not_relevant
       ] )
   ]

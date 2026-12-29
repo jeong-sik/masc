@@ -361,7 +361,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 저장소 `config/runtime.toml` 은 바이너리에 든다(`lib/embedded_config/dune:30`). 여기에 `"admins"` 를 적는다.
   - 설치의 runtime.toml 에 절이 없으면 바이너리에 든 값을 읽는다.
   - 코드에는 기본값이 없다.
-- runtime 설정을 실을 때 같이 싣는다. `typesafeai`, `admission_allowances`, `official_client_seats` 를 싣는 자리다(`set_loaded`, `lib/runtime/runtime.ml:1104`).
+- runtime 설정을 실을 때 같이 싣는다. `system_one`, `admission_allowances`, `official_client_seats` 를 싣는 자리다(`set_loaded`, `lib/runtime/runtime.ml:1104`).
   - 편집기로 저장하면 저장 함수가 검사한 설정을 `set_loaded` 로 다시 싣는다(`commit_config_text_locked_attempt`, `lib/runtime/runtime.ml:3129`). 다시 띄우지 않아도 판정이 바뀐다.
   - 손으로 쓴 값은 다시 띄울 때 실린다. 편집기, setup 같은 곳이 다음에 runtime.toml 을 저장할 때도 실린다. 서버는 손으로 고친 것을 알아채지 못한다(`lib/server/server_runtime_config_broadcast.mli:17`).
   - 판정은 실린 값을 읽는다. 파일을 읽지 않는다(D2).

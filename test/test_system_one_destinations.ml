@@ -1,7 +1,6 @@
 (* The destination walk of [System_one_client]: which refusals move the
    request to the next server, and what the answer and the failure record
-   about the servers asked. Two loopback fixtures stand in for TypeSafe's own
-   endpoint and OpenRouter's System One endpoint. *)
+   about the servers asked. The primary and reserve use separate loopback servers. *)
 
 module Client = Masc.System_one_client
 module T = Masc.System_one_types
@@ -17,11 +16,10 @@ let questions =
 
 let state = `Assoc [ "text", `String "fixture state" ]
 
-(* OpenRouter adds [id], [provider] and [usage.cost] to TypeSafe's response;
-   the decoder reads past them. *)
+(* A gateway can add [id], [provider] and [usage.cost] to an answer. *)
 let answer_body ~model =
   Printf.sprintf
-    {|{"id":"or-fixture","provider":"TypeSafe","model":%S,"answers":{"q":{"type":"choice","choice":"yes","probabilities":{"yes":0.9,"no":0.1},"confidence":0.9}},"usage":{"input_tokens":3,"output_tokens":0,"cost":0.0}}|}
+    {|{"id":"gateway-fixture","provider":"fixture","model":%S,"answers":{"q":{"type":"choice","choice":"yes","probabilities":{"yes":0.9,"no":0.1},"confidence":0.9}},"usage":{"input_tokens":3,"output_tokens":0,"cost":0.0}}|}
     model
 ;;
 
@@ -109,19 +107,19 @@ let outcome_of (fixture : fixture) =
 let test_each_destination_keeps_its_latest_outcome () =
   with_env
   @@ fun ~sw ~net ~clock ->
-  let typesafe = serve ~sw ~net ~respond:(refuses `Payment_required) in
-  let openrouter = serve ~sw ~net ~respond:(answers ~model:"typesafe/jev-1.13") in
-  let first = { Client.endpoint = typesafe.uri; model = "jev-latest"; api_key = "typesafe-key" } in
+  let primary = serve ~sw ~net ~respond:(refuses `Payment_required) in
+  let reserve = serve ~sw ~net ~respond:(answers ~model:"reserve-model-v3") in
+  let first = { Client.endpoint = primary.uri; model = "primary-model"; api_key = "primary-key" } in
   let second =
-    { Client.endpoint = openrouter.uri; model = "~typesafe/jev-latest"; api_key = "openrouter-key" }
+    { Client.endpoint = reserve.uri; model = "reserve-model"; api_key = "reserve-key" }
   in
   (match evaluate ~clock (first, [ second ]) with
    | Error failure -> Alcotest.fail (Client.failure_to_string failure)
    | Ok _ -> ());
-  (match outcome_of typesafe with
+  (match outcome_of primary with
    | Some (Client.Refusing { last = Client.Payment_required; last_answer_at = None; _ }) -> ()
    | Some _ | None -> Alcotest.fail "the 402 destination should be refusing for payment");
-  (match outcome_of openrouter with
+  (match outcome_of reserve with
    | Some (Client.Answered _) -> ()
    | Some (Client.Refusing _) | None -> Alcotest.fail "the answering destination should be answered");
   (* A refusal after an answer starts a new run of refusals that remembers
@@ -130,9 +128,9 @@ let test_each_destination_keeps_its_latest_outcome () =
   let flaky =
     serve ~sw ~net ~respond:(fun raw ->
       incr calls;
-      if !calls = 2 then refuses `Unauthorized raw else answers ~model:"jev-latest" raw)
+      if !calls = 2 then refuses `Unauthorized raw else answers ~model:"primary-model" raw)
   in
-  let only = { Client.endpoint = flaky.uri; model = "jev-latest"; api_key = "flaky-key" } in
+  let only = { Client.endpoint = flaky.uri; model = "primary-model"; api_key = "flaky-key" } in
   let ask () = ignore (evaluate ~clock (only, [])) in
   ask ();
   ask ();
@@ -190,7 +188,7 @@ let test_one_destination_renders_as_its_refusal () =
   with_env
   @@ fun ~sw ~net ~clock ->
   let server = serve ~sw ~net ~respond:(refuses `Unprocessable_entity) in
-  let only = { Client.endpoint = server.uri; model = "jev-latest"; api_key = "k1" } in
+  let only = { Client.endpoint = server.uri; model = "primary-model"; api_key = "k1" } in
   match evaluate ~clock (only, []) with
   | Ok _ -> Alcotest.fail "the only destination refused"
   | Error failure ->
@@ -205,9 +203,9 @@ let test_no_response_moves_to_the_next_destination () =
   with_env
   @@ fun ~sw ~net ~clock ->
   let closed_uri = "http://127.0.0.1:9/systemone" in
-  let closed = { Client.endpoint = closed_uri; model = "jev-latest"; api_key = "k1" } in
-  let server = serve ~sw ~net ~respond:(answers ~model:"jev-latest") in
-  let second = { Client.endpoint = server.uri; model = "jev-latest"; api_key = "k2" } in
+  let closed = { Client.endpoint = closed_uri; model = "primary-model"; api_key = "k1" } in
+  let server = serve ~sw ~net ~respond:(answers ~model:"primary-model") in
+  let second = { Client.endpoint = server.uri; model = "primary-model"; api_key = "k2" } in
   match evaluate ~clock (closed, [ second ]) with
   | Error failure -> Alcotest.fail (Client.failure_to_string failure)
   | Ok evaluated ->
@@ -226,8 +224,8 @@ let test_every_destination_refusing_is_recorded_in_order () =
   @@ fun ~sw ~net ~clock ->
   let a = serve ~sw ~net ~respond:(refuses `Service_unavailable) in
   let b = serve ~sw ~net ~respond:(refuses `Too_many_requests) in
-  let first = { Client.endpoint = a.uri; model = "jev-latest"; api_key = "ka" } in
-  let second = { Client.endpoint = b.uri; model = "~typesafe/jev-latest"; api_key = "kb" } in
+  let first = { Client.endpoint = a.uri; model = "primary-model"; api_key = "ka" } in
+  let second = { Client.endpoint = b.uri; model = "reserve-model"; api_key = "kb" } in
   match evaluate ~clock (first, [ second ]) with
   | Ok _ -> Alcotest.fail "both refused"
   | Error failure ->

@@ -659,8 +659,7 @@ let skill_review_policy endpoint =
 ;;
 
 let with_skill_review_key f =
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" None (fun () ->
-    Masc_test_deps.with_process_env "SKILL_REVIEW_TEST_KEY" (Some "synthetic-skill-key") f)
+  Masc_test_deps.with_process_env "SKILL_REVIEW_TEST_KEY" (Some "synthetic-skill-key") f
 ;;
 
 let test_unavailable_clock_sends_no_request_and_preserves_policy_precedence () =

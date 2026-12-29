@@ -16,9 +16,6 @@ let with_gate_http_fixture f =
   Eio_context.with_test_env ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
   @@ fun () ->
   Masc_http_client.with_scoped_pool ~sw ~env @@ fun () ->
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-jev-key") @@ fun () ->
-  Masc_test_deps.with_system_one_policy
-    (Masc_test_deps.shipped_system_one ()) @@ fun () ->
   f ~sw ~net ~clock
 ;;
 

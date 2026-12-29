@@ -9,6 +9,8 @@ type unavailable_reason =
   | Lane_disabled  (** [\[system_one\] enabled = false] *)
   | Policy_changed  (** A save replaced the selected route or its permissions. *)
   | Order_unavailable of string
+  | Route_unconfigured
+      (** The workspace selected neither a job route nor a common route. *)
   | No_armed_destination
       (** none of the variables the destinations name holds a key *)
   | Board_attention_disabled  (** [\[system_one\] board_attention = false] *)
@@ -42,9 +44,9 @@ val enabled_jobs : t -> Runtime_schema.system_one_job list
 (** The independent job switches, before applying the lane switch and keys. *)
 
 val configured_route :
-  t -> Runtime_schema.system_one_job -> Runtime_schema.system_one_route
-(** The route for this job, without credentials. A job that has no
-    route uses the common list. An explicit route never appends that list. *)
+  t -> Runtime_schema.system_one_job -> Runtime_schema.system_one_route option
+(** A job's explicit route, otherwise the workspace's common route.
+    [None] leaves the job without a recipient. *)
 
 val unarmed_destinations : unit -> Runtime_schema.system_one_destination list
 (** Servers without a key among the enabled jobs, for boot diagnostics.

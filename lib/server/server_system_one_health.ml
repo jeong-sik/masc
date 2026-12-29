@@ -145,8 +145,9 @@ let health_json () =
       (fun (job, configured) ->
          let route =
            match Config.configured_route policy job with
-           | Model_order name -> [ "kind", `String "order"; "order", `String name ]
-           | Decision_servers _ -> [ "kind", `String "servers" ]
+           | None -> [ "kind", `String "unconfigured" ]
+           | Some (Model_order name) -> [ "kind", `String "order"; "order", `String name ]
+           | Some (Decision_servers _) -> [ "kind", `String "servers" ]
          in
          Runtime_schema.system_one_job_key job,
          `Assoc (route @ section_fields ~configured ~outcomes))

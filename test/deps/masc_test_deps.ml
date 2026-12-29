@@ -498,8 +498,8 @@ let direct_decision_servers servers : Masc.System_one_client.destinations =
 
 let decision_servers (policy : Runtime_schema.system_one) =
   match policy.default_route with
-  | Decision_servers servers -> servers
-  | Model_order _ -> Alcotest.fail "expected a decision server fixture"
+  | Some (Decision_servers servers) -> servers
+  | None | Some (Model_order _) -> Alcotest.fail "expected a decision server fixture"
 ;;
 
 (* Isolated tests can supply a policy without a model catalog. Only the

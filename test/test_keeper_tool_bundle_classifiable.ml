@@ -1405,14 +1405,15 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
       let server =
         Exact_output_fixture.start_server ~sw ~net ~clock
           (Exact_output_fixture.Reply
-             {|{"model":"fixture-jev","answers":{"applicability":{"type":"choice","choice":"not_applicable","confidence":1,"probabilities":{"applicable":0,"not_applicable":1,"insufficient_context":0}}}}|})
+             {|{"model":"fixture-reviewer","answers":{"applicability":{"type":"choice","choice":"not_applicable","confidence":1,"probabilities":{"applicable":0,"not_applicable":1,"insufficient_context":0}}}}|})
       in
       let shipped = Masc_test_deps.shipped_system_one () in
-      let destination = fst (Masc_test_deps.decision_servers shipped) in
+      let destination : Runtime_schema.system_one_destination =
+        { endpoint = server.base_url; model = "skill-review"; api_key_env = "SKILL_REVIEW_TEST_KEY" }
+      in
       let policy =
         { shipped with
-          default_route = Decision_servers ({ destination with endpoint = "http://127.0.0.1:1" }, []);
-          routes = [ Skill_applicability, Decision_servers ({ destination with endpoint = server.base_url }, []) ] }
+          routes = [ Skill_applicability, Decision_servers (destination, []) ] }
       in
       let tool =
         match

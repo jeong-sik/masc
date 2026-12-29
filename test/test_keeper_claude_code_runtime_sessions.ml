@@ -1192,7 +1192,6 @@ context_review = true
   @@ fun () ->
   Eio_context.set_env env;
   Runtime_account_access.For_testing.with_published (Host_tool { base_path }) @@ fun () ->
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" None @@ fun () ->
   Prompt_defaults.init ();
   (match Runtime.init_default ~config_path with Error detail -> fail detail | Ok () -> ());
   Server_runtime_bootstrap.publish_exact_output_registry ();
@@ -1276,7 +1275,7 @@ let test_memory_capacity_reprojection_reaches_cli_input () =
       (String_util.contains_substring second_input "MEMORY_CAPACITY_GOAL");
     let receipts = read (IO.journal_path adapter) |> String.split_on_char '\n'
       |> List.filter (fun row -> row<>"") |> List.map Yojson.Safe.from_string in
-    check (list string) "one retained memory projection, no new Jev evaluation"
+    check (list string) "one retained memory projection, no new selection"
       ["delivery_projection_prepared"]
       (List.map (fun row -> Yojson.Safe.Util.(row |> member "status" |> to_string)) receipts))
 ;;

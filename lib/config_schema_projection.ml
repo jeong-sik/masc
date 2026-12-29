@@ -440,8 +440,8 @@ let system_one_problem switch =
     let variables =
       List.concat_map (fun job ->
         match Config.configured_route policy job with
-        | Model_order _ -> []
-        | Decision_servers (first, rest) ->
+        | None | Some (Model_order _) -> []
+        | Some (Decision_servers (first, rest)) ->
           List.map (fun (d : Runtime_schema.system_one_destination) -> d.api_key_env)
             (first :: rest)) jobs
       |> List.sort_uniq String.compare
@@ -452,11 +452,16 @@ let system_one_problem switch =
     match switch with
     | Question_switch _ when List.mem (Some Config.Lane_disabled) reasons ->
       Some "system_one.enabled is off, so nothing is asked"
-    | Question_switch _ ->
+    | Question_switch job ->
       List.find_map
         (function
           | Some (Config.Order_unavailable detail) -> Some detail
           | Some Config.Policy_changed -> Some "the decision settings changed, refresh to see the current route"
+          | Some Config.Route_unconfigured ->
+            (match job with
+             | Board_attention -> None
+             | Context_review | Skill_applicability | Workspace_memory_selection ->
+               Some "choose a model order or decision servers for this job in [system_one.routes]")
           | None
           | Some (Config.Lane_disabled | Config.No_armed_destination
                  | Config.Board_attention_disabled | Config.Context_review_disabled
@@ -1247,7 +1252,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                    ~writable:(kind_is_writable kind && not (String.equal table ""))
                    ~description:("Declared runtime.toml key " ^ full_key) ()))
          doc;
-       (* 4. Optional descriptors for declared providers *)
+       (* 4. Optional fields that have no value in the embedded file. *)
        let seen_providers : (string, unit) Hashtbl.t = Hashtbl.create 16 in
        let provider_order = ref [] in
        let add_provider pid =
@@ -1264,7 +1269,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             | "providers" :: pid :: _ -> add_provider pid
             | _ -> ())
          doc;
-       let push_optional_descriptor ~table ~key ~kind ~description () =
+       let push_optional_descriptor ~category ~table ~key ~kind ~description () =
          let full_key = table ^ "." ^ key in
          if not (Hashtbl.mem known_keys full_key)
          then (
@@ -1274,15 +1279,27 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                ~default_value:Val_null ~provenance:Prov_default ~reload_scope:Hot_reload
                ~secret:false ~writable:true ~description ()
            in
-           push Cat_runtime_providers { descriptor with value_state = Optional_unset })
+           push category { descriptor with value_state = Optional_unset })
        in
+       (* Keep an absent order editable. Do not offer it in place of an
+          explicit list of servers, even when none of their keys is set. *)
+       let decision_order ~table ~key =
+         push_optional_descriptor ~category:(category_of_runtime_namespace System_one)
+           ~table ~key ~kind:Config_field_kind.Line
+           ~description:"Select an existing runtime order for these decisions" ()
+       in
+       if not (Hashtbl.mem written_values "system_one.destinations")
+       then decision_order ~table:"system_one" ~key:"order";
+       List.iter (fun job ->
+         decision_order ~table:"system_one.routes" ~key:(Runtime_schema.system_one_job_key job))
+         Runtime_schema.all_of_system_one_job;
        List.iter
          (fun pid ->
             let table = "providers." ^ Toml_line_editor.render_key pid in
-            push_optional_descriptor ~table ~key:Runtime_schema.store_key
+            push_optional_descriptor ~category:Cat_runtime_providers ~table ~key:Runtime_schema.store_key
               ~kind:Config_field_kind.Boolean
               ~description:"Enable server-side response storage (OpenAI Responses API)" ();
-            push_optional_descriptor ~table
+            push_optional_descriptor ~category:Cat_runtime_providers ~table
               ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:ttl_kind
               ~description:"Provider-level explicit context cache TTL in seconds" ())
          (List.rev !provider_order);

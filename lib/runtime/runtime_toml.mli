@@ -93,14 +93,11 @@ val parse_system_one :
 (** The [\[system_one\]] table of a runtime.toml document, read strictly: an
     unknown key, unknown job, or value of the wrong type is an error. The
     optional [routes] table selects a named order or nonempty list per job.
-    The common route is exactly one of [order] or [destinations]. Order
+    The optional common route is either [order] or [destinations]. Order
     references are checked against the declaration list by {!parse_toml}.
-    Each missing common setting is read from the same
-    table of [shipped ()], the runtime.toml this masc build carries
-    ({!Shipped_runtime_toml.document} when {!parse_toml} asks). [shipped] is
-    not called when the table writes every key. A key neither file writes is
-    an error: the code holds no value of its own. *)
+    Only switches, exclusions and the confidence floor inherit defaults
+    from [shipped ()]. Destinations and orders must be explicit in the
+    workspace. A complete table does not read [shipped]. *)
 
 val shipped_system_one : unit -> (Runtime_schema.system_one, parse_error list) result
-(** What a runtime.toml without a [\[system_one\]] table means: that table of
-    the runtime.toml this masc build carries. *)
+(** Policy for a workspace with no [\[system_one\]] table. It has no route. *)

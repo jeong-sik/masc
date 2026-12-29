@@ -26,10 +26,10 @@ let test_request_encoding () =
           } )
     ]
   in
-  let req = T.request_to_yojson ~model:"jev-latest" ~state ~questions in
+  let req = T.request_to_yojson ~model:"primary-model" ~state ~questions in
   match req with
   | `Assoc fields ->
-    Alcotest.(check string) "model is jev-latest" "jev-latest"
+    Alcotest.(check string) "model is primary-model" "primary-model"
       (match List.assoc_opt "model" fields with
        | Some (`String s) -> s
        | _ -> Alcotest.fail "missing model");
@@ -41,7 +41,7 @@ let test_request_encoding () =
 let test_response_decoding () =
   let json_str =
     {|{
-      "model": "jev-latest",
+      "model": "primary-model",
       "answers": {
         "is_review": {
           "type": "noul",
@@ -70,7 +70,7 @@ let test_response_decoding () =
   match T.eval_response_of_yojson json with
   | Error err -> Alcotest.fail ("decoding failed: " ^ err)
   | Ok res ->
-    Alcotest.(check string) "model matches" "jev-latest" res.model;
+    Alcotest.(check string) "model matches" "primary-model" res.model;
     Alcotest.(check int) "3 answers" 3 (List.length res.answers);
     (match List.assoc_opt "is_review" res.answers with
      | Some (T.Noul_answer { noul }) ->
@@ -105,7 +105,7 @@ let test_score_response_rejects_invalid_probabilities () =
   let check_error (label, probability_fields) =
     let response =
       `Assoc
-        [ "model", `String "jev-latest"
+        [ "model", `String "primary-model"
         ; "answers",
           `Assoc
             [ "urgency",
@@ -137,7 +137,7 @@ let test_score_response_rejects_invalid_probabilities () =
 let test_choice_response_rejects_empty_probabilities () =
   let response =
     Yojson.Safe.from_string
-      {|{"model":"jev-latest","answers":{"team":{
+      {|{"model":"primary-model","answers":{"team":{
         "type":"choice","choice":"backend","confidence":0.9,"probabilities":{}
       }}}|}
   in
@@ -181,7 +181,7 @@ let test_response_rejects_every_nonfinite_answer_field () =
       let answer = form number in
       let response =
         Yojson.Safe.from_string
-          (Printf.sprintf {|{"model":"jev-test","answers":{"q":%s}}|} answer)
+          (Printf.sprintf {|{"model":"fixture-choice","answers":{"q":%s}}|} answer)
       in
       match T.eval_response_of_yojson response with
       | Error _ -> ()
@@ -192,7 +192,7 @@ let test_response_rejects_every_nonfinite_answer_field () =
 let test_score_above_one_is_not_confidence () =
   List.iter (fun score ->
     let response = Yojson.Safe.from_string
-        (Printf.sprintf {|{"model":"jev-test","answers":{"q":{"type":"score","score":%s,"confidence":1,"probabilities":{"2":1}}}}|} score) in
+        (Printf.sprintf {|{"model":"fixture-choice","answers":{"q":{"type":"score","score":%s,"confidence":1,"probabilities":{"2":1}}}}|} score) in
     match T.eval_response_of_yojson response with
     | Ok { T.answers = [("q", T.Score_answer { score; _ })]; _ } ->
       Alcotest.(check (float 0.0)) "score retains its own scale" 2.0 score
@@ -206,7 +206,7 @@ let test_response_rejects_out_of_range_confidence () =
     List.iter (fun number ->
       let answer = Printf.sprintf shape number in
       let response = Yojson.Safe.from_string
-          (Printf.sprintf {|{"model":"jev-test","answers":{"q":%s}}|} answer) in
+          (Printf.sprintf {|{"model":"fixture-choice","answers":{"q":%s}}|} answer) in
       match T.eval_response_of_yojson response with
       | Error _ -> ()
       | Ok _ -> Alcotest.failf "accepted out-of-range confidence: %s" answer)
@@ -240,7 +240,7 @@ let test_response_preserves_answers_with_unknown_usage () =
   List.iter (fun (label, usage, expected) ->
     let response =
       `Assoc
-        ([ "model", `String "jev-test"
+        ([ "model", `String "fixture-choice"
          ; "answers", `Assoc [ "q", `Assoc [ "type", `String "noul"; "noul", `Int 1 ] ]
          ] @ match usage with None -> [] | Some usage -> [ "usage", usage ])
     in
@@ -395,22 +395,27 @@ let test_choice_set_rejects_no_options_and_shared_labels () =
   | Ok _ -> Alcotest.fail "two options sharing a label were accepted"
 ;;
 
-(* Before any load the lane reads the [system_one] table of the runtime.toml
-   this build carries: the code holds no table of its own. *)
-let test_config_before_any_load_is_the_shipped_table () =
-  Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "unused") @@ fun () ->
-  Alcotest.(check bool) "a key alone cannot bypass an unloaded exclusion list" true
-    (C.for_keeper (C.current ()) Board_attention ~keeper_id:"test" = Error C.Lane_disabled);
-  Alcotest.(check bool) "the table of this build's runtime.toml" true
-    (Runtime_schema.equal_system_one_route
-       (C.configured_route (C.current ()) Board_attention)
-       (Masc_test_deps.shipped_system_one ()).default_route)
+let test_no_dispatch_before_load () =
+  Alcotest.(check bool) "no dispatch before loading exclusions" true
+    (C.for_keeper (C.current ()) Board_attention ~keeper_id:"test" = Error C.Lane_disabled)
 ;;
 
+let decision_key = "MASC_TEST_DECISION_KEY"
+let with_key key f = Masc_test_deps.with_process_env decision_key key f
+
+let destination
+      ?(endpoint = "https://fixture.invalid/systemone")
+      ?(model = "fixture-choice")
+      ?(api_key_env = decision_key)
+      ()
+  : Runtime_schema.system_one_destination
+  =
+  { Runtime_schema.endpoint; model; api_key_env }
+;;
 
 let policy
       ?(enabled = true)
-      ?(destinations = Masc_test_deps.decision_servers (Masc_test_deps.shipped_system_one ()))
+      ?(destinations = (destination (), []))
       ?(board_attention = true)
       ?(board_attention_confidence_floor =
         (Masc_test_deps.shipped_system_one ()).Runtime_schema.board_attention_confidence_floor)
@@ -422,7 +427,7 @@ let policy
   : Runtime_schema.system_one
   =
   { Runtime_schema.lane_enabled = enabled
-  ; default_route = Decision_servers destinations
+  ; default_route = Some (Decision_servers destinations)
   ; routes = []
   ; board_attention
   ; board_attention_confidence_floor
@@ -434,28 +439,21 @@ let policy
 ;;
 
 let with_policy p f = Masc_test_deps.with_system_one_policy p f
-let with_key key f = Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" key f
 
-let destination
-      ?(endpoint = "https://fixture.invalid/systemone")
-      ?(model = "jev-next")
-      ?(api_key_env = "TYPESAFEAI_API_KEY")
-      ()
-  : Runtime_schema.system_one_destination
-  =
-  { Runtime_schema.endpoint; model; api_key_env }
-;;
-
-(* The lane reads the published [system_one] table, and the key alone comes
-   from the environment. *)
-let test_config_reads_the_published_policy () =
-  with_policy (policy ()) (fun () ->
-    Alcotest.(check bool) "the shipped table's destinations" true
-      (C.configured_route (C.current ()) Board_attention
-       = (Masc_test_deps.shipped_system_one ()).Runtime_schema.default_route));
-  let named = destination (), [] in
-  with_policy (policy ~destinations:named ()) (fun () ->
-    Alcotest.(check bool) "the table's destinations" true (C.configured_route (C.current ()) Board_attention = Decision_servers named))
+let test_removing_the_route_withdraws_permission () =
+  with_key (Some "fixture-key") @@ fun () ->
+  with_policy (policy ()) @@ fun () ->
+  let board () = C.for_keeper (C.current ()) Board_attention ~keeper_id:"polisher" in
+  let previous = match board () with
+    | Ok destinations -> destinations
+    | Error reason -> Alcotest.fail (C.unavailable_reason_to_string reason)
+  in
+  Masc_test_deps.publish_system_one_policy (Masc_test_deps.shipped_system_one ());
+  Alcotest.(check bool) "a queued decision lost permission" false (previous.is_current ());
+  Alcotest.(check bool) "the remaining key cannot authorize the next decision" true
+    (board () = Error C.Route_unconfigured);
+  Alcotest.(check bool) "the operator has no missing server key to fix" true
+    (C.unarmed_destinations () = [])
 ;;
 
 (* What the settings page says beside a switch of the lane, for a workspace
@@ -484,12 +482,12 @@ let switches_with_a_problem () =
    armed ones keep the table's order, so a first destination without a key
    leaves the second to be asked first. *)
 let test_only_destinations_with_a_key_are_armed () =
-  let second_key = "MASC_TEST_TYPESAFEAI_SECOND_KEY" in
-  let typesafe = destination ~endpoint:"https://fixture.invalid/typesafe" ~model:"jev-latest" () in
-  let openrouter =
+  let second_key = "MASC_TEST_RESERVE_KEY" in
+  let primary = destination ~endpoint:"https://fixture.invalid/primary" ~model:"primary-model" () in
+  let reserve =
     destination
-      ~endpoint:"https://fixture.invalid/openrouter"
-      ~model:"~typesafe/jev-latest"
+      ~endpoint:"https://fixture.invalid/reserve"
+      ~model:"reserve-model"
       ~api_key_env:second_key
       ()
   in
@@ -504,17 +502,17 @@ let test_only_destinations_with_a_key_are_armed () =
         (first :: rest)
   in
   let with_second key f = Masc_test_deps.with_process_env second_key key f in
-  with_policy (policy ~destinations:(typesafe, [ openrouter ]) ()) (fun () ->
-    with_key (Some "k-typesafe") (fun () ->
-      with_second (Some "k-openrouter") (fun () ->
+  with_policy (policy ~destinations:(primary, [ reserve ]) ()) (fun () ->
+    with_key (Some "k-primary") (fun () ->
+      with_second (Some "k-reserve") (fun () ->
         Alcotest.(check (list string)) "both armed, in the table's order"
-          [ "https://fixture.invalid/typesafe|jev-latest|k-typesafe"
-          ; "https://fixture.invalid/openrouter|~typesafe/jev-latest|k-openrouter"
+          [ "https://fixture.invalid/primary|primary-model|k-primary"
+          ; "https://fixture.invalid/reserve|reserve-model|k-reserve"
           ]
           (armed ()));
       with_second None (fun () ->
         Alcotest.(check (list string)) "only the destination whose variable holds a key"
-          [ "https://fixture.invalid/typesafe|jev-latest|k-typesafe" ]
+          [ "https://fixture.invalid/primary|primary-model|k-primary" ]
           (armed ());
         Alcotest.(check (list string)) "the one left out is named for the boot report"
           [ second_key ]
@@ -522,9 +520,9 @@ let test_only_destinations_with_a_key_are_armed () =
              (fun (left_out : Runtime_schema.system_one_destination) -> left_out.api_key_env)
              (C.unarmed_destinations ()))));
     with_key None (fun () ->
-      with_second (Some "k-openrouter") (fun () ->
+      with_second (Some "k-reserve") (fun () ->
         Alcotest.(check (list string)) "the second alone is armed"
-          [ "https://fixture.invalid/openrouter|~typesafe/jev-latest|k-openrouter" ]
+          [ "https://fixture.invalid/reserve|reserve-model|k-reserve" ]
           (armed ());
         Alcotest.(check (list string)) "a lane with one key has nothing to report" []
           (switches_with_a_problem ()));
@@ -542,7 +540,7 @@ let test_a_destination_is_named_without_its_credentials () =
   let configured =
     destination
       ~endpoint:"https://user:url-secret@fixture.invalid/systemone?token=url-secret"
-      ~model:"jev-next"
+      ~model:"fixture-choice"
       ()
   in
   with_key (Some "secret-not-for-projection") (fun () ->
@@ -552,7 +550,7 @@ let test_a_destination_is_named_without_its_credentials () =
       | Ok armed ->
         let named = fst (Masc.System_one_client.identify_all armed) in
         Alcotest.(check (pair string string)) "the armed destination's name"
-          ("https://fixture.invalid/systemone", "jev-next")
+          ("https://fixture.invalid/systemone", "fixture-choice")
           (named.destination_uri, named.model)))
 ;;
 
@@ -563,10 +561,10 @@ let test_each_gate_has_its_own_switch () =
     ( Result.is_ok (C.for_keeper (C.current ()) Board_attention ~keeper_id:"polisher")
     , Result.is_ok (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher") )
   in
-  with_key (Some "synthetic-jev-key") (fun () ->
+  with_key (Some "synthetic-decision-key") (fun () ->
     with_policy (policy ()) (fun () ->
       Alcotest.(check (pair bool bool))
-        "a key with the default table turns the board gate on and leaves context review off"
+        "a configured server can answer the Board without receiving context reviews"
         (true, false) (gates ()));
     with_policy (policy ~board_attention:false ~context_review:true ()) (fun () ->
       Alcotest.(check (pair bool bool)) "each switch reaches only its own gate"
@@ -597,15 +595,15 @@ let test_an_excluded_keeper_keeps_its_content_home () =
     | Ok { Masc.System_one_client.route = Servers (first, _); _ } -> "on:" ^ first.api_key
   in
   let excluded = "workplace-chat-context-collector" in
-  with_key (Some "synthetic-jev-key") (fun () ->
+  with_key (Some "synthetic-decision-key") (fun () ->
     with_policy (policy ~context_review:true ~excluded_keepers:[ excluded ] ()) (fun () ->
       Alcotest.(check string) "context review excludes the named keeper" "keeper_excluded"
         (state (C.for_keeper (C.current ()) Context_review ~keeper_id:excluded));
       Alcotest.(check string) "the Board gate excludes the same keeper" "keeper_excluded"
         (state (C.for_keeper (C.current ()) Board_attention ~keeper_id:excluded));
-      Alcotest.(check string) "another keeper gets the key at context review" "on:synthetic-jev-key"
+      Alcotest.(check string) "another keeper gets the key at context review" "on:synthetic-decision-key"
         (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher"));
-      Alcotest.(check string) "and at the Board gate" "on:synthetic-jev-key"
+      Alcotest.(check string) "and at the Board gate" "on:synthetic-decision-key"
         (state (C.for_keeper (C.current ()) Board_attention ~keeper_id:"polisher"));
       Alcotest.(check bool) "the exclusion is one question" true (C.is_excluded (C.current ()) ~keeper_id:excluded));
     with_policy (policy ~excluded_keepers:[ "polisher" ] ()) (fun () ->
@@ -640,7 +638,7 @@ let test_context_and_skill_reviews_require_their_own_opt_in () =
       (state (C.for_keeper (C.current ()) Context_review ~keeper_id:"polisher"),
        state (C.for_keeper (C.current ()) Skill_applicability ~keeper_id:"polisher"))
   in
-  with_key (Some "synthetic-jev-key") (fun () ->
+  with_key (Some "synthetic-decision-key") (fun () ->
     with_policy (policy ()) (fun () ->
       check_reviews "a key alone does not send new Context or Skill data"
         ("context_review_disabled", "skill_applicability_disabled"));
@@ -665,7 +663,7 @@ let test_workspace_memory_selection_requires_its_own_opt_in () =
   let state () = match C.for_keeper (C.current ()) Workspace_memory_selection ~keeper_id:"reader" with
     | Ok _ -> "enabled"
     | Error reason -> C.unavailable_reason_to_string reason in
-  with_key (Some "synthetic-jev-key") (fun () ->
+  with_key (Some "synthetic-decision-key") (fun () ->
     with_policy (policy ~context_review:true ~skill_applicability:true ())
       (fun () ->
       Alcotest.(check string) "other gates cannot authorize shared-memory selection"
@@ -732,12 +730,12 @@ let () =
             test_choice_set_rejects_no_options_and_shared_labels
         ] )
     ; ( "config"
-      , [ Alcotest.test_case "before any load, the shipped table" `Quick
-            test_config_before_any_load_is_the_shipped_table
+      , [ Alcotest.test_case "no dispatch before loading policy" `Quick
+            test_no_dispatch_before_load
         ; Alcotest.test_case "a destination is named without its credentials" `Quick
             test_a_destination_is_named_without_its_credentials
-        ; Alcotest.test_case "reads the published policy" `Quick
-            test_config_reads_the_published_policy
+        ; Alcotest.test_case "removing the route withdraws queued and future calls" `Quick
+            test_removing_the_route_withdraws_permission
         ; Alcotest.test_case "only destinations with a key are armed" `Quick
             test_only_destinations_with_a_key_are_armed
         ; Alcotest.test_case "an excluded keeper keeps its content home, at both gates" `Quick

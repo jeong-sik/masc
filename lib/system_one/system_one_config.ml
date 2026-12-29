@@ -28,6 +28,7 @@ type unavailable_reason =
   | Lane_disabled
   | Policy_changed
   | Order_unavailable of string
+  | Route_unconfigured
   | No_armed_destination
   | Board_attention_disabled
   | Context_review_disabled
@@ -41,6 +42,7 @@ let unavailable_reason_to_string = function
   | Lane_disabled -> "lane_disabled"
   | Policy_changed -> "policy_changed"
   | Order_unavailable _ -> "order_unavailable"
+  | Route_unconfigured -> "route_unconfigured"
   | No_armed_destination -> "no_armed_destination"
   | Board_attention_disabled -> "board_attention_disabled"
   | Context_review_disabled -> "context_review_disabled"
@@ -65,7 +67,7 @@ let enabled_jobs policy =
 
 let configured_route (policy : t) job =
   match List.assoc_opt job policy.routes with
-  | Some route -> route
+  | Some _ as route -> route
   | None -> policy.default_route
 ;;
 
@@ -97,8 +99,8 @@ let unarmed_destinations () =
     enabled_jobs policy
     |> List.concat_map (fun job ->
       match configured_route policy job with
-      | Model_order _ -> []
-      | Decision_servers (first, rest) -> first :: rest)
+      | None | Some (Model_order _) -> []
+      | Some (Decision_servers (first, rest)) -> first :: rest)
     |> List.sort_uniq Stdlib.compare
   in
   match Runtime_account_access.host_access_for Operator_call with
@@ -119,20 +121,23 @@ let lane_destinations ~account_request (policy : t) job =
   then Error Lane_disabled
   else if not (is_current policy)
   then Error Policy_changed
-  else (
-    match Runtime_account_access.host_access_for account_request with
-    | Error Runtime_account_access.Host_unpublished -> Error Access_unpublished
-    | Error Runtime_account_access.Host_not_shared -> Error Host_account_not_shared
-    | Ok host ->
-      match configured_route policy job with
-      | Model_order name ->
-        (match System_one_order.resolve host ~name with
-         | Error detail -> Error (Order_unavailable detail)
-         | Ok order -> armed (System_one_client.Order order))
-      | Decision_servers (first, rest) ->
-        (match List.filter_map (arm host) (first :: rest) with
-         | [] -> Error No_armed_destination
-         | first :: rest -> armed (System_one_client.Servers (first, rest))))
+  else
+    match configured_route policy job with
+    | None -> Error Route_unconfigured
+    | Some route ->
+      match Runtime_account_access.host_access_for account_request with
+      | Error Runtime_account_access.Host_unpublished -> Error Access_unpublished
+      | Error Runtime_account_access.Host_not_shared -> Error Host_account_not_shared
+      | Ok host ->
+        match route with
+        | Model_order name ->
+          (match System_one_order.resolve host ~name with
+           | Error detail -> Error (Order_unavailable detail)
+           | Ok order -> armed (System_one_client.Order order))
+        | Decision_servers (first, rest) ->
+          (match List.filter_map (arm host) (first :: rest) with
+           | [] -> Error No_armed_destination
+           | first :: rest -> armed (System_one_client.Servers (first, rest)))
 ;;
 
 let is_excluded (policy : t) ~keeper_id = List.mem keeper_id policy.excluded_keepers
@@ -173,7 +178,7 @@ let refresh_unsent policy job ~keeper_id previous failure =
   if not (System_one_client.withdrawn_before_dispatch failure) then None
   else (
     let fresh = current () in
-    if not (Runtime_schema.equal_system_one_route
+    if not (Option.equal Runtime_schema.equal_system_one_route
               (configured_route policy job) (configured_route fresh job))
     then None
     else

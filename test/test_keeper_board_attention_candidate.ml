@@ -298,8 +298,8 @@ let test_a_failed_candidate_is_not_judged_again () =
 let invalid_judgment_fixtures () =
   let valid = judgment J.Not_relevant in
   let vendor_provenance : A.system_one_provenance =
-    { destination_uri = "https://api.typesafe.ai/v1/systemone"
-    ; answering_model_id = "jev-latest"
+    { destination_uri = "https://decisions.example/v1"
+    ; answering_model_id = "primary-model"
     ; request_body_sha256 = String.make 64 'a'
     }
   in
@@ -1013,11 +1013,11 @@ let test_vendor_judgment_round_trips_with_its_provenance () =
   let expected_digest = String.make 64 'a' in
   let judgment : A.judgment =
     { verdict = { J.decision = J.Not_relevant; rationale = "answered by a vendor" }
-    ; slot_id = "jev-latest"
+    ; slot_id = "primary-model"
     ; source =
         A.Vendor_system_one
-          { destination_uri = "https://api.typesafe.ai/v1/systemone"
-          ; answering_model_id = "jev-latest"
+          { destination_uri = "https://decisions.example/v1"
+          ; answering_model_id = "primary-model"
           ; request_body_sha256 = expected_digest
           }
     ; judged_at = 4.0
@@ -1030,11 +1030,11 @@ let test_vendor_judgment_round_trips_with_its_provenance () =
       | A.Vendor_system_one provenance ->
         Alcotest.(check string)
           "the destination survives the round trip"
-          "https://api.typesafe.ai/v1/systemone"
+          "https://decisions.example/v1"
           provenance.destination_uri;
         Alcotest.(check string)
           "the answering model survives the round trip"
-          "jev-latest"
+          "primary-model"
           provenance.answering_model_id;
         Alcotest.(check string)
           "the exact request digest survives the round trip"
@@ -1062,8 +1062,8 @@ let test_vendor_judgment_round_trips_with_its_provenance () =
     [ ( "a vendor source carrying a receipt key"
       , `Assoc
           [ "kind", `String "vendor_system_one"
-          ; "endpoint", `String "https://api.typesafe.ai/v1/systemone"
-          ; "model", `String "jev-latest"
+          ; "endpoint", `String "https://decisions.example/v1"
+          ; "model", `String "primary-model"
           ; "request_body_sha256", `String expected_digest
           ; "call_id", `String "call-invented"
           ] )

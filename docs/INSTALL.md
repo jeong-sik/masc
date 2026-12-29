@@ -920,9 +920,20 @@ run `validate-stores` again before starting the new server.
 refuses that header. Starting it directly with this file opens model setup
 without starting any Keepers.
 
-Rename the table to `[system_one]` and any `[[typesafeai.destinations]]`
-headers to `[[system_one.destinations]]`. Preserve the servers, key variable
-names, opt-ins and `excluded_keepers`. Remove `absorb_gate` if present.
+Rename the table to `[system_one]`. Keep the opt-ins and `excluded_keepers`.
+Remove `absorb_gate` if present. Choose who will receive the first judgment
+before starting the replacement.
+
+- To use an existing model order, remove the entire destination list and
+  set `order` to that order's name in `[system_one]`.
+- To keep your decision servers, preserve the destinations and key variable
+  names. Rename any `[[typesafeai.destinations]]` headers to
+  `[[system_one.destinations]]`.
+- To use only full Board judgments, set `board_attention = false`.
+
+The build supplies no decision server. If you already have `[system_one]`
+and omit both `order` and `destinations`, only explicit job routes can send.
+
 Run `masc doctor --base-path <base-path>` with the new build before starting
 it. Its `masc restart` leaves the current server running if the replacement
 would reject the model configuration. Workspaces awaiting their first

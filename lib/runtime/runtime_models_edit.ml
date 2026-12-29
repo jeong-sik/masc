@@ -282,7 +282,7 @@ let route_config name (config : Schema.config) : Text.route_reference -> Schema.
        let route = Schema.Model_order id in
        let system_one =
          match job with
-         | None -> { policy with default_route = route }
+         | None -> { policy with default_route = Some route }
          | Some changed ->
            let routes = List.map (fun (key, previous) ->
              key, (if Schema.equal_system_one_job changed key then route else previous)) policy.routes in

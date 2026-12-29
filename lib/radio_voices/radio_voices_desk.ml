@@ -18,7 +18,7 @@ type preview = { id : string; mutable heard : heard }
 type t = {
   env : Eio_unix.Stdenv.base;
   sw : Eio.Switch.t;
-  voices : Reading.voices;
+  studio : Reading.t;
   live : Laws.choice option;
   path : string;  (* station.toml *)
   on_air : Config.t -> (Config.t, string) result;
@@ -26,8 +26,8 @@ type t = {
   mutable preview : preview option;
 }
 
-let create env ~sw voices ~live ~station ~on_air ~most_bytes =
-  { env; sw; voices; live; path = station; on_air; most_bytes; preview = None }
+let create env ~sw studio ~live ~station ~on_air ~most_bytes =
+  { env; sw; studio; live; path = station; on_air; most_bytes; preview = None }
 
 (* -- What is asked. -- *)
 
@@ -35,6 +35,7 @@ type wanted = { route : Otoml.t; words : string; allow_paid : bool; short : bool
 
 type request =
   | Status
+  | Health
   | Save of { revision : string; speaker : string; profile : Otoml.t }
   | Preview of { revision : string; speaker : string; wanted : wanted }
   | Preview_result of string
@@ -55,6 +56,9 @@ let request asked =
   | "status" ->
     let+ () = only [] in
     Status
+  | "health" ->
+    let+ () = only [] in
+    Health
   | "save" ->
     let* () = only [ "revision"; "speaker"; "profile" ] in
     let* revision, speaker = about_a_speaker () in
@@ -72,10 +76,10 @@ let request asked =
     let* () = only [ "preview_id" ] in
     let+ id = Table.required Text.sha256 asked "preview_id" in
     Preview_result id
-  | _ -> Error "the action must be status, save, preview or preview_result"
+  | _ -> Error "the action must be status, health, save, preview or preview_result"
 
 let edit = function
-  | Status | Preview_result _ -> Radio_worker_laws.No_edit
+  | Status | Health | Preview_result _ -> Radio_worker_laws.No_edit
   | Save _ -> Radio_worker_laws.Save
   | Preview _ -> Radio_worker_laws.Preview
 
@@ -94,7 +98,7 @@ let with_text t numbers text =
 
 let now t =
   let* text = Station.read t.path in
-  let* numbers = t.voices.numbers () in
+  let* numbers = (Reading.voices t.studio).numbers () in
   with_text t numbers text
 
 (* -- Who speaks. -- *)
@@ -167,20 +171,21 @@ let model_json (route : Config.route) label ~available ?(required = false) voice
       "voices", `List (List.map (fun (id, label) -> `Assoc [ "id", text id; "label", text label ]) voices) ]
 
 let models t { station; numbers; _ } =
+  let voices = Reading.voices t.studio in
   let same names = List.map (fun name -> name, name) names in
-  let presets = Option.fold ~none:[] ~some:presets t.voices.preset in
+  let presets = Option.fold ~none:[] ~some:presets voices.preset in
   let named = List.filter (fun name -> Result.is_ok (Text.handle name)) (List.map fst numbers) in
   let named = same (List.sort String.compare named) in
-  let eleven = named <> [] && Eleven.has_key t.voices.eleven in
+  let eleven = named <> [] && Eleven.has_key voices.eleven in
   let own (model, (engine : Config.voice_engine)) =
     (* Radio_voices_reading asks no such model yet. *)
     let { version; timeout_seconds; _ } : Config.voice_engine = engine in
     let route = Config.Local { model; voice = ""; version; timeout_seconds } in
     model_json route engine.label ~available:false ~required:true engine.voices in
-  let ffmpeg = Option.is_some t.voices.ffmpeg in
+  let ffmpeg = Option.is_some voices.ffmpeg in
   List.map own station.local_voices
   @ [ model_json (Supertonic None) "Supertonic" ~available:(ffmpeg && presets <> []) (same presets);
-      model_json Runtime "MASC Runtime" ~available:(Option.is_some t.voices.masc) [];
+      model_json Runtime "MASC Runtime" ~available:(Option.is_some voices.masc) [];
       model_json (Eleven_flash None) "ElevenLabs Flash" ~available:eleven named;
       model_json (Eleven_turbo None) "ElevenLabs Turbo" ~available:eleven named ]
 
@@ -228,7 +233,7 @@ let save t writes ~fits ~revision ~speaker profile =
   let* after = Station.internal (with_text t now.numbers text) in
   (* An answer that is too large is refused before anything is written. *)
   let* answer = status t ~fits after in
-  let* numbers = Station.internal (t.voices.numbers ()) in
+  let* numbers = Station.internal ((Reading.voices t.studio).numbers ()) in
   if numbers <> now.numbers then Error (Station.Invalid Station.stale)
   else
     let+ () = Station.internal (Radio_station.Edit.save (Some writes) t.path ~was:now.text text) in
@@ -246,7 +251,7 @@ let largest_heard t = min largest_recording (t.most_bytes / 4 * 3)
 (* The numbers are those that the operator saw, whatever the file says by now. *)
 let read_aloud t now route (line : Reading.line) =
   Master.in_a_folder (fun folder ->
-    let reading = Reading.create t.env { t.voices with folder; numbers = (fun () -> Ok now.numbers) } in
+    let reading = Reading.create t.env { (Reading.voices t.studio) with folder; numbers = (fun () -> Ok now.numbers) } in
     match Reading.read reading (Reading.limits now.station) (Own [ route ]) line ~wanted:(Fun.const true) with
     | (Withdrawn | Unvoiced), failures ->
       Error (String.concat "; " (List.map (fun (failure : Reading.failure) -> failure.why) failures))
@@ -299,6 +304,7 @@ let preview_result t id = match t.preview with
   | Some _ | None -> Error "there is no such preview, or not any more"
 
 let perform ~fits t writes = function
+  | Health -> bounded t ~fits (Reading.health t.studio)
   | Status ->
     let* before = Station.internal (now t) in
     status t ~fits before

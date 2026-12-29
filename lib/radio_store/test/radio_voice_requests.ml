@@ -95,7 +95,7 @@ let written log = if Sys.file_exists log then List.length (String.split_on_char 
 
 (* The conversation of one line. A [null] is where the service says nothing more
    and does not hang up. *)
-let connection log frames : Radio_voices.Dialogue.connect = fun ~url talk ->
+let connection log frames : Radio_voices.Dialogue.connect = fun ~url ~closed:_ talk ->
   match !frames with
   | `List said ->
     let left = ref said in
@@ -152,21 +152,22 @@ let voices settings frames : (Reading.voices, string) result =
     masc = Option.map (fun program : Radio_voices.Machine.masc -> { program; workspace; port = 8935 }) masc;
     preset = Option.map (fun python : Radio_voices.Machine.preset -> { python; script; model }) python }
 
+let read_line ~log ~frames reading value =
+  let* line = line value in
+  let* plan = plan line value in
+  let* limits = limits value in
+  let* most = number "until" value in
+  let* said = field "frames" value in
+  frames := said;
+  let wanted () = Float.of_int (written log) < most in
+  let read, failures = Reading.read reading limits plan line ~wanted in
+  Ok (`List [ outcome read; `List (List.map failure failures) ])
+
 let read_aloud env settings lines =
   let frames = ref `Null in
   let* log = text "log" settings in
   let* reading = Result.map (Reading.create env) (voices settings frames) in
-  let read value =
-    let* line = line value in
-    let* plan = plan line value in
-    let* limits = limits value in
-    let* most = number "until" value in
-    let* said = field "frames" value in
-    frames := said;
-    let wanted () = Float.of_int (written log) < most in
-    let read, failures = Reading.read reading limits plan line ~wanted in
-    Ok (`List [ outcome read; `List (List.map failure failures) ]) in
-  Result.map (fun all -> `List all) (Masc_result_list.map read lines)
+  Result.map (fun all -> `List all) (Masc_result_list.map (read_line ~log ~frames reading) lines)
 
 (* Whoever asked for a recording goes away while ffmpeg works on it. The folders
    of recordings are made in [folder], and deleted as in the server. *)

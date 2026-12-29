@@ -1,4 +1,5 @@
 module Dialogue = Radio_voices_dialogue
+module Health = Radio_voices_health
 module Http = Masc_http_client
 module Laws = Radio_voices_laws
 
@@ -36,6 +37,35 @@ let key t =
 
 let has_key t = Result.is_ok (key t)
 
+type service = {
+  config : t;
+  health : Health.t;
+  credentials : (string * Health.key, refusal) result;
+}
+
+let service health config =
+  let credentials = Result.map (fun secret -> secret, Health.key secret) (key config) in
+  { config; health; credentials }
+
+let key_id service = Result.to_option service.credentials |> Option.map snd
+
+let perform service reader make =
+  let health = service.health in
+  match service.credentials with
+  | Error refusal ->
+    Health.failed health reader Unavailable;
+    Error refusal
+  | Ok (secret, key) ->
+    if not (Health.admit health key) then Error (Laws.N_line, "the service rejected this key")
+    else
+      match make service.config secret with
+      | Ok sound ->
+        Health.accepted health key;
+        Ok sound
+      | Error (trouble, reason, issue) ->
+        Health.failed ~key health reader issue;
+        Error (trouble, reason)
+
 let settings : Yojson.Safe.t =
   `Assoc
     [ "stability", `Float 0.48; "similarity_boost", `Float 0.78; "style", `Float 0.2; "use_speaker_boost", `Bool true ]
@@ -68,62 +98,69 @@ let whole_number text =
 let closing = [ 401; 402; 403; 429 ]
 let first_failure_of_a_server = 500
 
-let answered status headers =
+let answered status headers body =
   let said = Printf.sprintf "ElevenLabs answered %d" status in
-  if status < first_failure_of_a_server && not (List.mem status closing) then Error (Laws.N_line, said)
-  else match Http_retry_after.of_headers headers with
-    | Some (After seconds) -> Error (Laws.N_told seconds, said)
-    | Some (At _) | None -> Error (Laws.N_closed, said)
+  let trouble =
+    if status < first_failure_of_a_server && not (List.mem status closing) then Laws.N_line
+    else match Http_retry_after.of_headers headers with
+      | Some (After seconds) -> Laws.N_told seconds
+      | Some (At _) | None -> Laws.N_closed in
+  Error (trouble, said, Health.http status body)
 
-let recorded t clock patience ~voice ~language words =
-  let* key = key t in
-  match
-    Http.request ~clock ~timeout_sec:patience.whole ~max_body_bytes:most ~method_:`POST ~url:(url t ~voice "")
-      ~headers:(headers key) ~body:(body ~model:t.model ~language ~settings:[ "voice_settings", settings ] words) ()
-  with
-  | Ok { status = 200; body = ""; _ } -> Error (Laws.N_line, "ElevenLabs sent an empty recording")
-  | Ok { status = 200; body; _ } -> Ok body
-  | Ok { status; headers; _ } -> answered status headers
-  | Error failure -> Error (Laws.N_slow, Http.failure_to_string failure)
+let recorded service clock patience ~voice ~language words =
+  perform service Laws.R_paid (fun t key ->
+    match
+      Http.request ~clock ~timeout_sec:patience.whole ~max_body_bytes:most ~method_:`POST ~url:(url t ~voice "")
+        ~headers:(headers key) ~body:(body ~model:t.model ~language ~settings:[ "voice_settings", settings ] words) ()
+    with
+    | Ok { status = 200; body = ""; _ } ->
+        Error (Laws.N_line, "ElevenLabs sent an empty recording", Health.Invalid_audio)
+    | Ok { status = 200; body; _ } -> Ok body
+    | Ok { status; headers; body } -> answered status headers body
+    | Error failure -> Error (Laws.N_slow, Http.failure_to_string failure, Health.Connection))
 
 (* A listener waits, so half a line is no line. *)
 let live clock patience act =
-  let silent reason = Error (Laws.N_silent, reason) in
   let* sound =
     match Eio.Time.with_timeout clock patience.whole (fun () -> Ok (act ())) with
     | Ok sound -> sound
-    | Error `Timeout -> silent "ElevenLabs took too long" in
+    | Error `Timeout -> Error (Laws.N_silent, "ElevenLabs took too long", Health.Timeout) in
   match Radio_sounds.Mp3.seconds ~live:true sound with
   | Ok (_ : float) -> Ok sound
-  | Error reason -> silent reason
+  | Error reason -> Error (Laws.N_silent, reason, Health.Invalid_audio)
 
-let flash t clock patience ~voice ~language words =
-  let* key = key t in
-  live clock patience (fun () ->
-    let kept = Buffer.create 65_536 in
-    (* What follows a too long recording is not kept. *)
-    let on_chunk chunk = if Buffer.length kept <= most then Buffer.add_string kept chunk in
-    match
-      Http.request_stream ~retention:Masc_http_client.Pool.Discard_body ~clock ~idle_timeout_sec:patience.first
-        ~header_timeout_seconds:patience.first ~method_:`POST ~url:(url t ~voice "/stream") ~headers:(headers key)
-        ~body:(body ~model:flash_model ~language ~settings:[] words) ~on_chunk ()
-    with
-    | Ok (Streamed _) when Buffer.length kept > most -> Error (Laws.N_silent, "the recording is too long")
-    | Ok (Streamed { status = 200; headers; _ }) ->
-      (match Option.bind (header "content-length" headers) whole_number with
-       | Some length when length <> Buffer.length kept -> Error (Laws.N_silent, "a part of the recording is missing")
-       | Some _ | None -> Ok (Buffer.contents kept))
-    | Ok (Streamed { status; headers; _ }) | Ok (Buffered { status; headers; _ }) -> answered status headers
-    | Error failure -> Error (Laws.N_silent, Http.failure_to_string failure))
+let flash service clock patience ~voice ~language words =
+  perform service Laws.R_flash (fun t key ->
+    live clock patience (fun () ->
+      let kept = Buffer.create 65_536 in
+      let on_chunk chunk = if Buffer.length kept <= most then Buffer.add_string kept chunk in
+      match
+        Http.request_stream ~retention:Masc_http_client.Pool.Discard_body ~clock ~idle_timeout_sec:patience.first
+          ~header_timeout_seconds:patience.first ~method_:`POST ~url:(url t ~voice "/stream") ~headers:(headers key)
+          ~body:(body ~model:flash_model ~language ~settings:[] words) ~on_chunk ()
+      with
+      | Ok (Streamed _) when Buffer.length kept > most ->
+        Error (Laws.N_silent, "the recording is too long", Health.Invalid_audio)
+      | Ok (Streamed { status = 200; headers; _ }) ->
+        (match Option.bind (header "content-length" headers) whole_number with
+         | Some length when length <> Buffer.length kept ->
+           Error (Laws.N_silent, "a part of the recording is missing", Health.Invalid_audio)
+         | Some _ | None -> Ok (Buffer.contents kept))
+      | Ok (Streamed { status; headers; _ }) -> answered status headers ""
+      | Ok (Buffered { status; headers; body }) -> answered status headers body
+      | Error failure -> Error (Laws.N_silent, Http.failure_to_string failure, Health.Connection)))
 
-let turbo t clock patience ~voice words =
-  let* key = key t in
-  live clock patience (fun () ->
-    let there, hear = Eio.Promise.create () in
-    let ask () =
-      Dialogue.ask t.connect ~address:t.dialogue_address ~key ~voice words ~heard:(Eio.Promise.resolve hear) in
-    let watch () =
-      match Eio.Time.with_timeout clock patience.first (fun () -> Ok (Eio.Promise.await there)) with
-      | Ok () -> Eio.Fiber.await_cancel ()
-      | Error `Timeout -> Error "ElevenLabs said nothing" in
-    Result.map_error (fun reason -> Laws.N_silent, reason) (Eio.Fiber.first ask watch))
+let turbo service clock patience ~voice words =
+  perform service Laws.R_turbo (fun t key ->
+    live clock patience (fun () ->
+      let there, hear = Eio.Promise.create () in
+      let close_code = ref None in
+      let ask () =
+        Dialogue.ask t.connect ~address:t.dialogue_address ~key ~voice words ~heard:(Eio.Promise.resolve hear)
+          ~closed:(fun code -> close_code := Some code)
+        |> Result.map_error (fun reason -> Laws.N_silent, reason, Health.Websocket !close_code) in
+      let watch () =
+        match Eio.Time.with_timeout clock patience.first (fun () -> Ok (Eio.Promise.await there)) with
+        | Ok () -> Eio.Fiber.await_cancel ()
+        | Error `Timeout -> Error (Laws.N_silent, "ElevenLabs said nothing", Health.Timeout) in
+      Eio.Fiber.first ask watch))

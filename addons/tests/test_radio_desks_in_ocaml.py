@@ -338,6 +338,58 @@ class DesksInOcaml(unittest.TestCase):
         answers = self.visit(self.stations("small", text, story), None, 30_000, heard)
         self.assertEqual(answers[-1]["ok"]["state"], "failed")
 
+    def test_health_follows_the_on_air_reader_across_speakers_and_key_rotation(self) -> None:
+        text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'
+        story = voices.Story(names={"sangsu": "A" * 20, "other": "B" * 20})
+        station = self.stations("live-health", text, story)[1]
+        health = ["radio_voices", {"action": "health"}]
+
+        def line(who, answer, about):
+            return ["broadcast", {"speaker": who, "words": f"안녕 eleven={answer} masc=good 끝.",
+                     "about": about, "language": "ko", "timing": "NORMAL", "live": "eleven_flash_v2_5",
+                     "speech": None, "first": 10, "whole": 30, "frames": None, "until": 1000}]
+
+        retry = line("sangsu", "good", "new-key")
+        steps = [health, line("sangsu", "invalid_key", "first"), health,
+                 line("other", "good", "second"), health, ["write", str(station.key), "replacement"],
+                 health, retry, health, retry, health]
+        with station.service() as address:
+            answers = ocaml_visit(self.driver, station, address, None, 500_000, steps)
+        snapshots = []
+        for index in range(0, len(steps), 2):
+            answer = answers[index]
+            self.assertEqual((answer["changed"], answer["reads only"]), ("nothing", True))
+            snapshots.append(answer["ok"])
+        initial, refused, skipped, rotated, restored, cached = snapshots
+        self.assertEqual(initial, {"elevenlabs_key": "untested", "latest_render": None, "engines": []})
+        self.assertEqual(refused["elevenlabs_key"], "rejected")
+        engines = {item["engine"]: item for item in refused["engines"]}
+        self.assertEqual(engines["flash"]["failure"]["http_status"], 401)
+        self.assertEqual(engines["flash"]["failure"]["reason"], "invalid_api_key")
+        for item in (refused, skipped):
+            latest = item["latest_render"]
+            self.assertEqual((latest["requested"], latest["used"], latest["fallback"]), ("flash", "runtime", True))
+        self.assertEqual(rotated["elevenlabs_key"], "untested")
+        self.assertEqual(restored["elevenlabs_key"], "accepted")
+        self.assertEqual((restored["latest_render"]["used"], restored["latest_render"]["fallback"]), ("flash", False))
+        self.assertEqual(cached, restored)
+        for private in ("a secret", "replacement", "private message", "A" * 20, "sangsu", "안녕"):
+            self.assertNotIn(private, json.dumps(snapshots, ensure_ascii=False))
+        self.assertEqual(len([request for request in station.asked() if request.startswith("eleven ")]), 2)
+
+    def test_preview_does_not_validate_the_on_air_credential(self) -> None:
+        text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'
+        station = self.stations("preview-health", text, voices.Story(names={"sangsu": "A" * 20}))[1]
+        health = ["radio_voices", {"action": "health"}]
+        preview = ["radio_voices", {"action": "preview", "revision": LAST, "speaker": "sangsu",
+                   "route": "eleven_flash_v2_5", "text": "안녕 eleven=good 끝.", "allow_paid": True}]
+        with station.service() as address:
+            answers = ocaml_visit(self.driver, station, address, None, 500_000,
+                                  [health, ["radio_voices", STATUS], preview, "hear", health])
+        self.assertEqual(answers[3]["ok"]["state"], "ready")
+        self.assertEqual(answers[0], answers[4])
+        self.assertEqual(answers[4]["ok"]["engines"], [])
+
     def test_one_line_is_read_at_a_time_and_only_its_page_hears_it(self) -> None:
         text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'
         story = voices.Story(names={"sangsu": "A" * 20})

@@ -18,6 +18,8 @@ type t
 
 val create : Eio_unix.Stdenv.base -> voices -> t
 val voices : t -> voices
+val health : t -> Yojson.Safe.t
+(** Station observations for the operator. No audition or upstream request. *)
 
 val numbers : string -> ((string * string) list, string) result
 (** From the station's [voices.json]. A file that is not there names nobody. *)

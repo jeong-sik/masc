@@ -1,14 +1,14 @@
-let hear connection () = match Wss_connection.read connection with
+let hear ~closed connection () = match Wss_connection.read connection with
   | Message text -> Some text
-  | Closed { code = _; reason = _ } -> None
+  | Closed { code; reason = _ } -> closed code; None
   | exception End_of_file -> None
 
-let connect env : Radio_voices_dialogue.connect = fun ~url talk ->
+let connect env : Radio_voices_dialogue.connect = fun ~url ~closed talk ->
   match
     Eio.Switch.run (fun sw ->
       let connection = Wss_connection.connect ~liveness:Protocol_heartbeat ~sw ~env ~url in
       Fun.protect ~finally:(fun () -> Wss_connection.close connection) (fun () ->
-        talk { send = Wss_connection.send_text connection; hear = hear connection }))
+        talk { send = Wss_connection.send_text connection; hear = hear ~closed connection }))
   with
   | said -> said
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled

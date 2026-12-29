@@ -51,8 +51,10 @@ let visit env sw settings steps =
   let* live = Result.bind (Requests.maybe "live" settings) Requests.live in
   let frames = ref `Null and page = { revision = ""; preview = "" } in
   let* voices = Requests.voices settings frames in
+  let* log = Requests.text "log" settings in
+  let reading = Radio_voices.Reading.create env voices in
   let desk =
-    Desk.create env ~sw voices ~live ~station ~on_air:Result.ok ~most_bytes:(Float.to_int most_bytes) in
+    Desk.create env ~sw reading ~live ~station ~on_air:Result.ok ~most_bytes:(Float.to_int most_bytes) in
   let ask = answered page Desk.request ~reads_only:Desk.reads_only ~answer:(Desk.answer desk) in
   let rec heard () =
     match ask (`Assoc [ "action", `String "preview_result"; "preview_id", `String "the last" ]) with
@@ -61,6 +63,7 @@ let visit env sw settings steps =
       heard ()
     | answer -> answer in
   let step : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
+    | `List [ `String "broadcast"; line ] -> Requests.read_line ~log ~frames reading line
     | `List [ `String "radio_voices"; asked ] -> Ok (ask asked)
     | `List [ `String "radio_settings"; asked ] ->
       Ok (answered page Settings.request ~reads_only:Settings.reads_only

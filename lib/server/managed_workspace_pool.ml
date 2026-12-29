@@ -11,7 +11,8 @@ let receipt text =
   | exception Yojson.Json_error _ -> Error "the worker installer returned no receipt"
 ;;
 
-type helper = Prepare | Resume | Inspect | Web_setup
+type web_task = Check_guest | Replace_shim
+type helper = Prepare | Resume | Inspect | Console of web_task
 
 let with_command ~base_path ~expected_port purpose run =
   let* python =
@@ -36,7 +37,8 @@ let with_command ~base_path ~expected_port purpose run =
              | Prepare -> []
              | Resume -> [ "--resume" ]
              | Inspect -> [ "--inspect" ]
-             | Web_setup -> [ "--events" ])))
+             | Console Check_guest -> [ "--events" ]
+             | Console Replace_shim -> [ "--update-shim" ])))
 ;;
 
 let with_selection_lock disabled run =

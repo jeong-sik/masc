@@ -33,7 +33,8 @@ val disable_current :
 (** An explicit CLI opt-out applies to the current managed endpoint under the
     lock, including a first installation completed while the CLI was waiting. *)
 
-type helper = Prepare | Resume | Inspect | Web_setup
+type web_task = Check_guest | Replace_shim
+type helper = Prepare | Resume | Inspect | Console of web_task
 
 val with_command :
   base_path:string -> expected_port:int -> helper ->

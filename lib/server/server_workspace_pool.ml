@@ -4,7 +4,7 @@ module Pool = Managed_workspace_pool
 module Worker = Server_workspace_pool_worker
 module Config = Runtime_config_text
 
-type action = Enable | Disable | Verify
+type action = Enable | Disable | Verify | Update_shim
 type rejection = Invalid | Busy | Changed | Protected | Unavailable
 type phase = Running | Succeeded of float | Failed of float
 
@@ -26,7 +26,7 @@ type t =
   { sw : Eio.Switch.t
   ; base_path : string
   ; inspect : base_path:string -> expected_port:int -> (Yojson.Safe.t, string) result
-  ; prepare : base_path:string -> expected_port:int ->
+  ; prepare : task:Pool.web_task -> base_path:string -> expected_port:int ->
       update:(Worker.progress -> unit) -> (int, string) result
   ; lock : Stdlib.Mutex.t
   ; mutable nonce : string
@@ -46,6 +46,7 @@ let action_name = function
   | Enable -> "enable"
   | Disable -> "disable"
   | Verify -> "verify"
+  | Update_shim -> "update_shim"
 ;;
 
 let decode = function
@@ -54,6 +55,7 @@ let decode = function
      | Some (`String "enable"), Some (`String rev) -> Ok (Enable, rev)
      | Some (`String "disable"), Some (`String rev) -> Ok (Disable, rev)
      | Some (`String "verify"), Some (`String rev) -> Ok (Verify, rev)
+     | Some (`String "update_shim"), Some (`String rev) -> Ok (Update_shim, rev)
      | _ -> Error Invalid)
   | _ -> Error Invalid
 ;;
@@ -201,19 +203,24 @@ let perform t (expected : Pool.selection) action update =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Pool.change ~base_path ~expected ~publish:(publish ~base_path) change)
   in
+  let check task =
+    let expected_port = Pool.expected_port expected in
+    let* port = t.prepare ~task ~base_path ~expected_port ~update in
+    if expected_port <> 0 && expected_port <> port then Error "worker port changed"
+    else Ok port
+  in
   match action with
   | Disable -> save Disable
-  | Enable | Verify ->
-    let expected_port = Pool.expected_port expected in
-    let* port = t.prepare ~base_path ~expected_port ~update in
-    if expected_port <> 0 && expected_port <> port then Error "worker port changed"
-    else if action = Verify then Ok ()
-    else save (Enable_verified port)
+  | Enable ->
+    let* port = check Pool.Check_guest in
+    save (Enable_verified port)
+  | Verify -> Result.map ignore (check Pool.Check_guest)
+  | Update_shim -> Result.map ignore (check Pool.Replace_shim)
 ;;
 
 let allowed (choice : Pool.selection) action =
   match choice.pool, action with
-  | Operator_pool _, _ | No_pool, Verify -> false
+  | Operator_pool _, _ | No_pool, (Verify | Update_shim) -> false
   | Managed_pool _, _ | No_pool, (Enable | Disable) -> true
 ;;
 

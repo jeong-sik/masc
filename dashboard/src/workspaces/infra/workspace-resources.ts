@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
@@ -21,7 +22,9 @@ function Gauge({ label, value, total, caption, detail }: {
   `
 }
 
-export function WorkerResources({ worker, source }: { worker: RunningWorker; source: string | null }) {
+export function WorkerResources({ worker, source, canManage, upgrade }: {
+  worker: RunningWorker; source: string | null; canManage: boolean; upgrade: ReactNode
+}) {
   const u = worker.usage
   const running = u.guests?.filter(g => g.state === 'running').length ?? null
   const slots = Math.min(Math.floor(u.max_cpus / u.guest_cpus), Math.floor(u.max_memory_mib / u.guest_memory_mib))
@@ -59,6 +62,11 @@ export function WorkerResources({ worker, source }: { worker: RunningWorker; sou
         <strong>${current ? '워커 설정과 서버 빌드 일치' : source ? '워커 설정과 서버 빌드가 다릅니다' : '서버 빌드 미확인'}</strong>
         <span>워커 <code title=${u.shim_source}>${short(u.shim_source)}</code></span>
         ${source && html`<span>서버 <code title=${source}>${short(source)}</code></span>`}
+        ${!current && source && canManage && (!worker.local_shim
+          ? html`<span>서버와 같은 버전의 ARM64 게스트 실행 파일을 MASC에 설치한 뒤 상태를 확인하세요.</span>`
+          : u.guests === null || u.guests.length > 0
+            ? html`<span>모든 VM이 꺼지고 자원 정리가 끝나면 업데이트할 수 있습니다.</span>`
+            : upgrade)}
       </div>
       <details>
         <summary>워커 사양과 측정 기준</summary>

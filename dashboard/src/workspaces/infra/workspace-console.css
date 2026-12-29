@@ -65,6 +65,7 @@
 }
 .fc-build[data-tone="warn"] { padding: var(--sp-2); border-radius: var(--radius-md); }
 .fc-build { margin-block-start: var(--sp-2); }
+.fc-build button { margin-inline-start: auto; }
 .sbx-fc .fc-problem { color: var(--err-fg); }
 .fc-review h4 { margin: 0; font-size: var(--fs-14); }
 .fc-review ol { padding-inline-start: var(--sp-4); margin-block: var(--sp-2); }

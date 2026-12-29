@@ -1,0 +1,221 @@
+"""Exercise managed shim replacement with temporary files, never a real service."""
+
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import tempfile
+import tomllib
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "firecracker"
+OLD = "1" * 40 + "/clean"
+NEW = "2" * 40 + "/clean"
+PUBLIC = b"ssh-ed25519 AAAA"
+
+
+def binary(source):
+    return b"\x7fELF\x02\x01" + b"\0" * 12 + b"\xb7\0MASC_SOURCE_IDENTITY=" + source.encode() + b";"
+
+
+def answer(source):
+    return b"ready\n" + json.dumps({"source_identity": source}).encode() + b"\n"
+
+
+class Mac(unittest.TestCase):
+    def test_host_requires_fresh_idle_evidence_and_a_new_service_receipt(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "worker"
+        root.mkdir()
+        key = root / "id_ed25519"
+        key.write_bytes(b"fixture")
+        key.chmod(0o600)
+        program = base / "host.pyz"
+        with ZipFile(program, "w") as archive:
+            archive.writestr("workspace-linux.py", "fixture")
+        shim = base / ".masc/microvm/shim/masc-exec-shim"
+        shim.parent.mkdir(parents=True)
+        shim.write_bytes(binary(NEW))
+        update = runpy.run_path(str(SCRIPTS / "workspace-host.py"))["update_shim"]
+        name, port = "masc-fc-012345678abc", 23451
+        before = dict(name=name, state="running", local_shim=True, usage=dict(shim_source=OLD, guests=[]))
+        after = {**before, "usage": dict(shim_source=NEW, guests=[])}
+        busy = {**before, "usage": dict(shim_source=OLD, guests=[{"keeper": "alice"}])}
+        unknown = {**before, "usage": dict(shim_source=OLD, guests=None)}
+        inspect = Mock(side_effect=[busy, unknown, before, before, before, after])
+        guest, send = Mock(), Mock()
+        with patch.dict(update.__globals__, inspect_worker=inspect, check_guest=guest, capture=send,
+                        public_key=Mock(return_value=PUBLIC), sys=SimpleNamespace(argv=[program])):
+            with self.assertRaises(ValueError):
+                update(base, root, NEW, 0)
+            with self.assertRaises(ValueError):
+                update(base, root, NEW, port)
+            with self.assertRaises(ValueError):
+                update(base, root, NEW, port)
+            send.assert_not_called()
+            with self.assertRaises(ValueError):
+                update(base, root, NEW, port)
+            guest.assert_not_called()
+            self.assertEqual(update(base, root, NEW, port), dict(name=name, port=port))
+        guest.assert_called_once_with(root, port)
+        self.assertEqual(send.call_count, 2)
+        with ZipFile(io.BytesIO(send.call_args.kwargs["data"])) as payload:
+            self.assertEqual(set(payload.namelist()), {"key", "previous", "source", "shim"})
+            self.assertEqual(payload.read("shim"), binary(NEW))
+            self.assertEqual(payload.read("previous"), OLD.encode())
+            self.assertEqual(payload.read("key"), PUBLIC)
+
+
+class Linux(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.original = self.home / "masc-exec-shim"
+        self.original.write_bytes(binary(OLD))
+        self.state = self.home / "state"
+        self.unit = self.root / "masc-pool.service"
+        self.config = self.root / "compute.toml"
+        self.owner = self.root / "owner"
+        self.owner.write_bytes(PUBLIC)
+        self.before = f"""worker_id = "masc-workspace"
+keepers = []
+state_dir = "{self.state}"
+shim_path = "{self.original}"
+shim_source = "{OLD}"
+max_cpus = 2
+[profiles.offline]
+image = "offline:imported"
+[workspace_pool]
+profile = "offline"
+idle_sec = 30
+""".encode()
+        self.config.write_bytes(self.before)
+        self.contents = dict(source=NEW.encode(), previous=OLD.encode(), key=PUBLIC, shim=binary(NEW))
+        self.bundle = Mock()
+        self.bundle.read.side_effect = self.contents.__getitem__
+        linux = runpy.run_path(str(SCRIPTS / "workspace-linux.py"))
+        self.update = linux["update_shim"]
+        account = SimpleNamespace(pw_uid=os.getuid() or 65534, pw_gid=os.getgid() or 65534, pw_dir=str(self.home))
+        self.drain = Mock()
+        self.started = []
+        self.inventory = Mock(return_value=b"[]")
+        self.ready = Mock()
+        self.probe = Mock(return_value=answer(NEW))
+        self.service_state = Mock(return_value=("failed", 0))
+
+        def worker(args, **kwargs):
+            if "workspace-pool-request" in args:
+                return self.probe(args, **kwargs)
+            return self.inventory(args, **kwargs)
+
+        def service_control(_tool, operation, _unit):
+            if operation == "start":
+                self.started.append(self.config.read_bytes())
+
+        self.enterContext(patch.dict(
+            self.update.__globals__, ROOT=self.root, HOME=self.home, STATE=self.state, SERVICE=self.unit,
+            pwd=Mock(getpwnam=Mock(return_value=account)), drain=self.drain, run=service_control,
+            subprocess=Mock(check_output=worker), wait_ready=self.ready, service_state=self.service_state,
+        ))
+        self.unit.write_bytes(linux["service_definition"]())
+
+    def test_updates_only_the_two_fields_and_retains_the_previous_slot(self):
+        before = tomllib.loads(self.before.decode())
+        self.update(self.bundle)
+        updated = tomllib.loads(self.config.read_text())
+        next_path = Path(updated["shim_path"])
+        self.assertNotEqual(next_path, self.original)
+        self.assertEqual(updated, {**before, "shim_path": str(next_path), "shim_source": NEW})
+        self.assertEqual(next_path.read_bytes(), binary(NEW))
+        self.assertEqual(self.original.read_bytes(), binary(OLD))
+        self.assertEqual((self.root / "compute.previous.toml").read_bytes(), self.before)
+        self.contents.update(source=OLD.encode(), shim=binary(OLD), previous=NEW.encode())
+        self.probe.return_value = answer(OLD)
+        self.update(self.bundle)
+        self.assertEqual(next_path.read_bytes(), binary(NEW))
+        self.assertEqual(Path(tomllib.loads(self.config.read_text())["shim_path"]).read_bytes(), binary(OLD))
+        self.assertEqual(len(self.started), 2)
+
+    def test_owner_unit_source_and_late_guest_must_all_agree_before_drain(self):
+        self.owner.write_bytes(b"ssh-ed25519 OTHER")
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.owner.write_bytes(PUBLIC)
+        self.contents["previous"] = ("3" * 40 + "/clean").encode()
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.contents["previous"] = OLD.encode()
+        self.contents["shim"] = binary(OLD)
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.contents["shim"] = binary(NEW)
+        self.inventory.return_value = json.dumps([{"id": "work-in-progress"}]).encode()
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.inventory.assert_called_once()
+        self.inventory.return_value = b"[]"
+        self.unit.write_bytes(b"custom service")
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.drain.assert_not_called()
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.assertEqual(self.started, [])
+
+    def test_failed_start_restores_the_prior_configuration_and_reports_failure(self):
+        self.ready.side_effect = [TimeoutError("no service socket"), None]
+        with self.assertRaises(TimeoutError):
+            self.update(self.bundle)
+        self.assertEqual(self.started[-1], self.before)
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.assertEqual(self.original.read_bytes(), binary(OLD))
+        self.assertEqual(len(self.started), 2)
+
+    def test_an_operator_edit_during_drain_is_preserved(self):
+        operator = self.before.replace(b"idle_sec = 30", b"idle_sec = 60")
+        self.drain.side_effect = lambda: self.config.write_bytes(operator)
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.assertEqual(self.started, [operator])
+        self.assertEqual(self.config.read_bytes(), operator)
+
+    def test_an_incompatible_guest_rolls_back_even_when_the_service_socket_is_ready(self):
+        self.probe.return_value = answer(OLD)
+        self.service_state.return_value = "active", 17
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.probe.assert_called_once()
+        self.assertEqual(self.drain.call_count, 2)
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.assertEqual(self.started[-1], self.before)
+        self.assertEqual(len(self.started), 2)
+
+    def test_recovery_still_attempts_to_start_after_an_io_failure(self):
+        def lose_backup():
+            if self.ready.call_count > 1:
+                return
+            (self.root / "compute.previous.toml").unlink()
+            raise TimeoutError("service start failed")
+
+        self.ready.side_effect = lose_backup
+        with self.assertRaises(OSError):
+            self.update(self.bundle)
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual(self.original.read_bytes(), binary(OLD))
+
+    def test_refuses_to_follow_a_config_symlink(self):
+        other = self.root / "other"
+        self.config.replace(other)
+        self.config.symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.assertEqual(other.read_bytes(), self.before)
+        self.drain.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

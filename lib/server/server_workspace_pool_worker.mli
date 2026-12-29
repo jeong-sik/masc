@@ -3,7 +3,7 @@
 
 type stage =
   | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
-  | Worker | Image | Identity | Guest | Saving
+  | Worker | Image | Identity | Idle | Updating | Guest | Saving
 
 type progress = { stage : stage; transfer : (int * int) option }
 
@@ -15,6 +15,7 @@ val inspect :
 (** The helper projects the host and Linux measurements. No guest channel. *)
 
 val prepare :
+  task:Managed_workspace_pool.web_task ->
   base_path:string -> expected_port:int -> update:(progress -> unit) ->
   (int, string) result
 (** A port is accepted only after a clean exit and a complete guest receipt. *)

@@ -3,7 +3,7 @@ open Result.Syntax
 
 type stage =
   | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
-  | Worker | Image | Identity | Guest | Saving
+  | Worker | Image | Identity | Idle | Updating | Guest | Saving
 
 type progress = { stage : stage; transfer : (int * int) option }
 
@@ -20,6 +20,8 @@ let wire = function
   | Worker -> "worker"
   | Image -> "image"
   | Identity -> "identity"
+  | Idle -> "idle"
+  | Updating -> "updating"
   | Guest -> "guest"
   | Saving -> "saving"
 ;;
@@ -54,6 +56,8 @@ let parse_progress line =
      | Some (`String "worker") -> simple Worker
      | Some (`String "image") -> simple Image
      | Some (`String "identity") -> simple Identity
+     | Some (`String "idle") -> simple Idle
+     | Some (`String "updating") -> simple Updating
      | Some (`String "guest") -> simple Guest
      | Some _ | None -> None)
   | _ | exception Yojson.Json_error _ -> None
@@ -121,14 +125,14 @@ let inspect ~base_path ~expected_port =
      | _ | exception Yojson.Json_error _ -> Error "worker inspection returned invalid data")
 ;;
 
-let prepare ~base_path ~expected_port ~update =
+let prepare ~task ~base_path ~expected_port ~update =
   let final = ref None in
   let line text =
     match parse_progress text with
     | Some next -> final := None; update next
     | None -> final := Some text
   in
-  let* () = invoke ~base_path ~expected_port Web_setup ~line () in
+  let* () = invoke ~base_path ~expected_port (Console task) ~line () in
   match !final with
   | Some text -> Pool.receipt text
   | None -> Error "missing guest receipt"

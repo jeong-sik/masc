@@ -2,14 +2,14 @@
     disconnects. No mutations take place when observing a workspace. *)
 
 type t
-type action = Enable | Disable | Verify
+type action = Enable | Disable | Verify | Update_shim
 type rejection = Invalid | Busy | Changed | Protected | Unavailable
 
 val create :
   sw:Eio.Switch.t ->
   base_path:string ->
   inspect:(base_path:string -> expected_port:int -> (Yojson.Safe.t, string) result) ->
-  prepare:(base_path:string -> expected_port:int ->
+  prepare:(task:Managed_workspace_pool.web_task -> base_path:string -> expected_port:int ->
            update:(Server_workspace_pool_worker.progress -> unit) -> (int, string) result) ->
   t
 

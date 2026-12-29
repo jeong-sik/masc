@@ -48,9 +48,11 @@ describe('Firecracker setup in the workspace', () => {
     view = preflight
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
       if (init?.method === 'POST') {
-        writes.push(JSON.parse(String(init.body)))
-        view = { ...preflight, revision: 'pending', operation: accepted }
-        return envelope(accepted)
+        const intent = JSON.parse(String(init.body))
+        writes.push(intent)
+        const operation = { ...accepted, action: intent.action, id: intent.revision }
+        view = { ...view, revision: 'pending', operation, worker: null }
+        return envelope(operation)
       }
       return envelope(view)
     }))
@@ -128,16 +130,59 @@ describe('Firecracker setup in the workspace', () => {
 
   it('keeps independent resource meters while the VM inventory is locked', async () => {
     if (installed.worker?.state !== 'running') throw new Error('fixture')
-    view = { ...installed, worker: { ...installed.worker, usage: { ...installed.worker.usage, guests: null } } }
+    view = { ...installed, worker: { ...installed.worker,
+      usage: { ...installed.worker.usage, shim_source: 'older/clean', guests: null } } }
     const ui = render(surface(0))
     await screen.findByRole('meter', { name: '디스크' })
     expect(screen.queryByRole('meter', { name: '실행 중인 VM' })).toBeNull()
     expect(screen.getAllByRole('meter')).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: '게스트 실행 파일 업데이트' })).toBeNull()
     view = installed
     ui.rerender(surface(1))
     const meter = await screen.findByRole('meter', { name: '실행 중인 VM' })
     expect((meter as HTMLMeterElement).value).toBe(1)
     expect(writes).toEqual([])
+  })
+
+  it('only offers an explicit shim update when the managed worker is idle and the matching binary is present', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    const w = installed.worker
+    const old = { ...w, usage: { ...w.usage, shim_source: 'older/clean' } }
+    const idle = { ...old, usage: { ...old.usage, guests: [] } }
+    const update = '게스트 실행 파일 업데이트'
+    const confirm = '업데이트 후 점검'
+    const absent = () => expect(screen.queryByRole('button', { name: update })).toBeNull()
+    view = { ...installed, worker: old }
+    const ui = render(surface(0))
+    const gauge = await screen.findByRole('meter', { name: '실행 중인 VM' })
+    absent()
+    view = { ...installed, worker: { ...idle, local_shim: false } }
+    ui.rerender(surface(1))
+    await waitFor(() => expect((gauge as HTMLMeterElement).value).toBe(0))
+    absent()
+    view = { ...installed, worker: idle }
+    ui.rerender(surface(2))
+    await click(update)
+    await button(confirm)
+    view = { ...installed, worker: old }
+    ui.rerender(surface(3))
+    await waitFor(() => expect(screen.queryByRole('button', { name: confirm })).toBeNull())
+    absent()
+    expect(writes).toEqual([])
+    view = { ...installed, worker: idle }
+    ui.rerender(surface(4))
+    await click(update)
+    await click(confirm)
+    await waitFor(() => expect(writes).toEqual([{ action: 'update_shim', revision: 'installed' }]))
+    await screen.findByRole('progressbar')
+    view = { ...installed, worker: { ...idle, usage: { ...idle.usage, shim_source: 'abc/clean' } },
+      revision: 'pending', operation: { ...accepted, action: 'update_shim', id: 'installed',
+        phase: 'succeeded', finished_at: 1788504101, progress: { step: 'guest' } } }
+    ui.rerender(surface(5))
+    await button('실행 점검')
+    absent()
+    expect(settled).toHaveBeenCalledOnce()
+    expect(writes).toHaveLength(1)
   })
 
   it('invalidates the review when a different endpoint takes over', async () => {

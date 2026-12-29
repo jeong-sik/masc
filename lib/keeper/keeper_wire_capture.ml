@@ -132,11 +132,9 @@ let rec redact_json_strings
    of 45 KB, 18 KB of context and 127 KB of tool schemas on average. On the
    caller's domain, the main one, the turn fibers ran 842-959 ms of each 30 s
    before those appends, 218 ms at the longest (2026-11-10, runtime-events
-   trace, three windows). The worker redacts with its own copy of the
-   snapshot, as [Keeper_execute_output_files.publish] does. *)
+   trace, three windows). *)
 let redact_on_cpu_pool ~name redaction redact_with =
-  Domain_pool_ref.submit_cpu_or_inline ~name (fun () ->
-    redact_with (Keeper_secret_redaction.copy_for_current_domain redaction))
+  Domain_pool_ref.submit_cpu_or_inline ~name (fun () -> redact_with redaction)
 
 type request_text =
   { tool_schema_bytes : int

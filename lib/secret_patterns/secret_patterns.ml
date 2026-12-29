@@ -580,23 +580,21 @@ let with_ascii_words text =
   if String.for_all is_ascii text then text
   else String.map (fun c -> if is_ascii c then c else non_word_byte) text
 
-let replace_groups ?(replacement = "[REDACTED]") ?prefix_group matches pieces =
-  match matches with
+(* [spans] are half-open byte ranges of the rendered [pieces], in order and
+   apart from each other. *)
+let replace_spans ?(replacement = "[REDACTED]") spans pieces =
+  match spans with
   | [] -> pieces
   | _ :: _ ->
   let reversed, remaining, _ =
     List.fold_left
-      (fun (reversed, remaining, position) group ->
-         let first, past = Re.Group.offset group 0 in
-         let first = match prefix_group with
-           | None -> first
-           | Some index -> Re.Group.stop group index in
+      (fun (reversed, remaining, position) (first, past) ->
          if first = past then reversed, remaining, position
          else
            let copied, remaining = take_output (first - position) remaining in
            let matched, remaining = take_output (past - first) remaining in
            match matched with
-           | [] -> invalid_arg "Secret_patterns.replace_groups: empty match range"
+           | [] -> invalid_arg "Secret_patterns.replace_spans: empty match range"
            | first_piece :: rest ->
                let source = List.fold_left (fun source piece ->
                  let next = source_of_piece piece in
@@ -605,19 +603,37 @@ let replace_groups ?(replacement = "[REDACTED]") ?prefix_group matches pieces =
                    (source_of_piece first_piece) rest in
                let masked = Masked { source; replacement } in
                masked :: List.rev_append copied reversed, remaining, past)
-      ([], { taken = 0; pieces }, 0) matches
+      ([], { taken = 0; pieces }, 0) spans
   in
   normalize_pieces (List.rev_append reversed (remaining_pieces remaining))
+
+let replace_groups ?replacement ?prefix_group matches pieces =
+  let span group =
+    let first, past = Re.Group.offset group 0 in
+    match prefix_group with
+    | None -> first, past
+    | Some index -> Re.Group.stop group index, past
+  in
+  replace_spans ?replacement (List.map span matches) pieces
 
 let replace_matches ?replacement pattern pieces =
   replace_groups ?replacement
     (Re.all pattern (with_ascii_words (render_pieces pieces)))
     pieces
 
-(* An exact value may hold bytes outside ASCII, so it is matched on the text
-   as it came. *)
 let mask_matches pattern pieces =
   replace_groups (Re.all pattern (render_pieces pieces)) pieces
+
+(* A value may hold bytes outside ASCII, so it is looked for in the text as it
+   came. *)
+let mask_value value pieces =
+  let past_value first = first + String.length value in
+  let spans =
+    String.find_all ~sub:value
+      (fun first spans -> (first, past_value first) :: spans)
+      (render_pieces pieces) []
+  in
+  replace_spans (List.rev spans) pieces
 
 (** Common secret-bearing value patterns. Specific prefixes are listed before
     any generic matcher so short, well-known tokens are not missed when they

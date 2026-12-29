@@ -67,7 +67,7 @@ let test_ordered_composition_and_literal_marker () =
   check_coverage ~input:literal ~first:0 ~past:(String.length literal) pieces;
   let input = "ghp_abcdefgh" in
   let pieces = S.redact_text_mapped input
-    |> S.mask_matches (Re.compile (Re.str "DACT")) in
+    |> S.mask_value "DACT" in
   check string "a later match inside generated text keeps exact replacement semantics"
     "[RE[REDACTED]ED]" (S.render_pieces pieces);
   check mask_testable "partial replacement matches do not duplicate source ownership"
@@ -109,6 +109,67 @@ let test_exact_longest_first_and_structural_composition () =
       [String.length prefix,String.length input,"[REDACTED]"] (masks pieces);
     check_coverage ~input ~first:0 ~past:(String.length input) pieces;
     check string "old Keeper API has identical policy" (S.render_pieces pieces) (R.redact_text redaction input))
+
+(* What the values must come out as: each one replaced everywhere, the longest
+   first, whether or not the text holds it. *)
+let masked_one_value_at_a_time values text =
+  List.sort_uniq (fun a b ->
+    match Int.compare (String.length b) (String.length a) with
+    | 0 -> String.compare b a
+    | by_length -> by_length) values
+  |> List.fold_left (fun text value ->
+       Re.replace_string (Re.compile (Re.str value)) ~by:"[REDACTED]" text) text
+
+let test_overlapping_values_leave_no_part_of_the_longer_one () =
+  with_secrets ["abcdefgh"; "efghijklmnop"; "비밀번호-1234"] (fun redaction ->
+    check string "the longer of two overlapping values is masked whole"
+      "abcd[REDACTED]" (R.redact_values redaction "abcdefghijklmnop");
+    check string "a value outside ASCII is found next to other characters"
+      "값은 [REDACTED]입니다" (R.redact_values redaction "값은 비밀번호-1234입니다");
+    check string "a value cut short at the end of the text is not one"
+      "abcdefg" (R.redact_values redaction "abcdefg"));
+  let marker = "[REDACTED]" in
+  let check_exact redaction ~label ~input ~expected ~expected_masks =
+    let pieces = R.redact_text_mapped redaction input in
+    check string label expected (R.redact_values redaction input);
+    check string "mapped output agrees" expected (S.render_pieces pieces);
+    check mask_testable "original byte ranges" expected_masks (masks pieces);
+    check_coverage ~input ~first:0 ~past:(String.length input) pieces
+  in
+  let longer = "long-synthetic-value" in
+  let input = "zz" ^ longer in
+  with_secrets [longer; "zz" ^ marker] (fun redaction ->
+    check_exact redaction ~label:"a later value can match across a replacement boundary"
+      ~input ~expected:marker ~expected_masks:[0,String.length input,marker]);
+  with_secrets ["abcdefgh"; "bcdefghi"] (fun redaction ->
+    check_exact redaction ~label:"descending byte order breaks ties before matching"
+      ~input:"abcdefghi" ~expected:("a" ^ marker) ~expected_masks:[1,9,marker]);
+  with_secrets ["prefix-a"; "prefix-b"] (fun redaction ->
+    check_exact redaction ~label:"shared prefix and adjacent matches at both ends"
+      ~input:"prefix-aprefix-aprefix-bprefix-bprefix-b"
+      ~expected:(String.concat "" (List.init 5 (fun _ -> marker)))
+      ~expected_masks:[0,8,marker; 8,16,marker; 16,24,marker; 24,32,marker; 32,40,marker]);
+  (* A value is found wherever it starts, up to both ends of the text. *)
+  let value = "Qm7-xT2_kR9w" in
+  with_secrets [value] (fun redaction ->
+    for before = 0 to 12 do
+      for after = 0 to 12 do
+        let around mark = String.make before '.' ^ mark ^ String.make after '.' in
+        check string "found at any place" (around "[REDACTED]")
+          (R.redact_values redaction (around value))
+      done
+    done);
+  (* Two letters make values that overlap themselves and each other all over. *)
+  let random = Random.State.make [| 20261229 |] in
+  let word length = String.init length (fun _ -> if Random.State.bool random then 'a' else 'b') in
+  let values = List.init 12 (fun _ -> word (8 + Random.State.int random 6)) in
+  with_secrets values (fun redaction ->
+    for _ = 1 to 300 do
+      let text = word (Random.State.int random 120) in
+      let pieces = R.redact_text_mapped redaction text in
+      check string text (masked_one_value_at_a_time values text) (R.redact_values redaction text);
+      check_coverage ~input:text ~first:0 ~past:(String.length text) pieces
+    done)
 
 let test_stream_watermark_across_secret_chunks () =
   let secret = "span-secret-alpha-private" in
@@ -291,6 +352,7 @@ let () = run "redaction source spans" ["source authority",[
   test_case "ordered replacements and literal markers" `Quick test_ordered_composition_and_literal_marker;
   test_case "PEM range and ordinary text policy" `Quick test_pem_and_ordinary_text;
   test_case "longest exact match and structural composition" `Quick test_exact_longest_first_and_structural_composition;
+  test_case "overlapping exact values" `Quick test_overlapping_values_leave_no_part_of_the_longer_one;
   test_case "stream watermark and split secret" `Quick test_stream_watermark_across_secret_chunks;
   test_case "bounded exact matches advance the actual cursor" `Quick test_bounded_release_consumes_the_entire_crossing_secret;
   test_case "UTF-8 chunk ownership and bounded release" `Quick test_utf8_chunk_and_bounded_release;

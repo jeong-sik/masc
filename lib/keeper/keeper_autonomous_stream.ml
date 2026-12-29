@@ -38,7 +38,7 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
       Log.Keeper.error ~keeper_name "autonomous stream journal unavailable: %s" detail;
       None
     | Ok first_seq ->
-      let public redaction (published : Events.published) =
+      let public (published : Events.published) =
         { published with event =
             Events.mask_approval_values redaction published.event
             |> Events.public_content
@@ -47,10 +47,9 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
          an event can hold a whole tool result. *)
       let record batch =
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
           (* No observer is told of the append (RFC
              an-idle-tui-receives-only-changes-it-draws T3). *)
-          Journal.append_batch journal (List.map (public redaction) batch)) in
+          Journal.append_batch journal (List.map public batch)) in
       Some (Events.create ~first_seq ~recorder:{ sw; record } ()) in
   (* This producer has no channel adapter: what reads the turn reads its
      journal. Disable queue backpressure while retaining the recorder. *)

@@ -159,11 +159,11 @@ val pem_private_key_re : Re.re
 (** A private key block, from the line that starts it to the first one that ends it,
     or to the end of the text where none does. *)
 
-val mask_matches : Re.re -> source_piece list -> source_piece list
-(** Replace nonempty matches with [[REDACTED]], preserving mapped provenance.
-    This shares the replacement engine with structural masking; Keeper exact
-    values supply their existing compiled patterns in the existing order. The
-    pattern is matched on the text's own bytes, so a value may hold any. *)
+val mask_value : string -> source_piece list -> source_piece list
+(** [mask_value value pieces] replaces each occurrence of [value] with
+    [[REDACTED]], preserving mapped provenance. This shares the replacement
+    engine with structural masking. The value is looked for in the text's own
+    bytes, so it may hold any. *)
 
 val is_key_header_name : string -> bool
 (** A header whose field value is itself the key, without a scheme or cookie names. *)

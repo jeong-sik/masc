@@ -2107,6 +2107,15 @@ describe('workspaces/runtime', () => {
     await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
     const move = () => facts().querySelector<HTMLButtonElement>('[data-move-subscription="ronin"]')
     await vi.waitFor(() => expect(move()?.parentElement?.textContent).toContain('읽은 위치와 참조만 설정 유지'))
+    // A conflicting save leaves both readers in place. Retrying against the
+    // fresh revision retains the destination and its wake preference.
+    server.revision += 1
+    await act(() => move()!.click())
+    await vi.waitFor(() => expect(container.textContent).toContain('subscription configuration revision conflict'))
+    expect(server.subscriptions.filter(row => row.keeper_name === 'ronin')).toEqual([
+      wire('ronin', 'changes'), { ...wire('ronin', 'changes'), run_id: 'old-run', wake: true },
+    ])
+    await vi.waitFor(() => expect(move()?.disabled).toBe(false))
     await act(() => move()!.click())
     await vi.waitFor(() => expect(move()).toBeNull())
     expect(server.subscriptions.filter(row => row.keeper_name === 'ronin')).toEqual([wire('ronin', 'changes')])

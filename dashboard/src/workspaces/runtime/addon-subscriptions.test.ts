@@ -268,7 +268,7 @@ describe('AddonsTab subscription reads and saves', () => {
     coverage: [],
   })
 
-  it('holds back a previous worker’s reading until one inspect of the replacement answers', async () => {
+  it.each([false, true])('holds back a previous worker’s reading across replacement (stale reply %s)', async (stale) => {
     const name = subscription('sensei', 'study', 'documents')
     let worker = 'first'
     let inspections = 0
@@ -285,7 +285,7 @@ describe('AddonsTab subscription reads and saves', () => {
         return json(inspectAnswer({
           subscriptions: [name],
           reader_states: [{ subscription: name, ...reading({
-            instance_id: worker, after_sequence: initial ? 1 : 0, latest_sequence: 1,
+            instance_id: stale ? 'first' : worker, after_sequence: initial ? 1 : 0, latest_sequence: 1,
             new_observations: !initial, replaced: !initial,
           }) }],
         }))
@@ -308,9 +308,40 @@ describe('AddonsTab subscription reads and saves', () => {
     expect(container.querySelector('[data-effect="keeper_reads"]')).toBeNull()
     await readRack()
     await act(async () => { answer() })
-    await waitFor(() => expect(state()).toBe('unread'))
-    expect(row()?.textContent).toContain('0/1')
+    await waitFor(() => expect(resourceCache.isFetching('runtime:lane-subscriptions')).toBe(false))
     await readRack()
+    expect(state()).toBe(stale ? 'unknown' : 'unread')
+    if (!stale) expect(row()?.textContent).toContain('0/1')
+    expect(inspections).toBe(2)
+  })
+
+  it('inspects once when a live attachment follows an unavailable reading between workers', async () => {
+    const name = subscription('sensei', 'study', 'documents')
+    let live = false
+    let inspections = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(live ? rackPayload() : {
+        configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] },
+        instances: [], rows: [], coverage: [],
+      }))
+      if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) {
+        inspections++
+        const state = live ? reading() : { unavailable: 'between workers' }
+        return json(inspectAnswer({ subscriptions: [name], reader_states: [{ subscription: name, ...state }] }))
+      }
+      return json({})
+    }) as typeof fetch
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await screen.findByTestId('addon-rack-dangling-subscription')
+    expect(inspections).toBe(1)
+    live = true
+    await act(async () => { await readLaneAddons('manual') })
+    await waitFor(() => expect(inspections).toBe(2))
+    fireEvent.click(container.querySelector('button[data-module-id="documents"]')!)
+    await waitFor(() => expect(container.querySelector('[data-subscriber="sensei"][data-subscription="unread"]')).not.toBeNull())
+    await act(async () => { await readLaneAddons('manual') })
     expect(inspections).toBe(2)
   })
 

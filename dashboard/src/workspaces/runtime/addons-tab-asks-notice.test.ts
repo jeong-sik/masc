@@ -62,7 +62,14 @@ describe('the Add-on questions read', () => {
         if (revision > 0) await new Promise(resolve => setTimeout(resolve, 700))
         active--
         return jsonRes(laneAddonsRelayData({
-          configuration: { directory: `/cfg/${revision}`, complete: true, issues: [], declarations: [] },
+          configuration: {
+            directory: `/cfg/${revision}`, complete: true, issues: [],
+            declarations: [{
+              id: 'documents', source_path: '/cfg/documents.toml', enabled: false, instance_id: null,
+              source_revision: 'src', desired_revision: 'rev', application: { kind: 'inactive' },
+              title: 'Documents', ui_category: null,
+            }],
+          },
           instances: [], rows: [], coverage: [],
         }))
       }
@@ -73,8 +80,11 @@ describe('the Add-on questions read', () => {
       if (url.startsWith('/api/v1/lane-addons/asks')) return jsonRes({ asks: [] })
       return jsonRes({})
     }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await vi.waitFor(() => expect(visible()).toBe('/cfg/0'))
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const filter = await view.findByTestId('addon-filter-input') as HTMLInputElement
+    filter.focus()
+    fireEvent.input(filter, { target: { value: 'documents' } })
+    expect(visible()).toBe('/cfg/0')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const data = { type: 'workspace_dataset_changed', dataset: 'lane_addons', instance_id: 'busy' }
     const frame = { id: null, event: 'message', data, raw: JSON.stringify(data) }
@@ -91,6 +101,9 @@ describe('the Add-on questions read', () => {
     expect(visible()).not.toBe('/cfg/60')
     await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
     expect(visible()).toBe('/cfg/60')
+    expect(view.getByTestId('addon-filter-input')).toBe(filter)
+    expect(document.activeElement).toBe(filter)
+    expect(filter.value).toBe('documents')
     expect(reads.filter(revision => revision === 60)).toHaveLength(1)
     expect(peak).toBe(1)
     expect(active).toBe(0)

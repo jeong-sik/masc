@@ -264,7 +264,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   const subscriptionsSavingRef = useRef<symbol | null>(null)
-  const inspectedReplacements = useRef(new Set<string>())
+  const subscribedWorkers = useRef<ReadonlySet<string> | null>(null)
   const [impactRead, refreshImpact] = useReducer((request: number) => request + 1, 0)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
@@ -438,7 +438,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     observingRef.current.clear()
     setObservingIds(new Set())
     subscriptionsSavingRef.current = null
-    inspectedReplacements.current.clear()
+    subscribedWorkers.current = null
     setSubscriptionsSaving(false)
     setBanner(null)
     if (!canUseAddons) {
@@ -585,11 +585,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
     [rack, subscriptionConfig])
   useEffect(() => {
     if (!subscriptions || subscriptionsSaving || subscriptionsObs.kind !== 'value' || subscriptionsObs.stale) return
-    const changed = new Set(subscriptions.flatMap(link => link.replacementId === null ? [] : [link.replacementId]))
-    const needsRead = [...changed].some(id => !inspectedReplacements.current.has(id))
-    // Remember the attempt even if the next inspect still reports the predecessor.
-    // Another observation of this worker must not cause a disk sync per event.
-    inspectedReplacements.current = changed
+    const previous = subscribedWorkers.current
+    const current = new Set<string>()
+    let needsRead = false
+    for (const link of subscriptions) {
+      const id = link.liveInstanceId
+      if (id === null) continue
+      current.add(id)
+      // On mount, only a mismatched reading proves a cached answer is old.
+      // A later attachment can also follow an unavailable reading in the gap.
+      if (!previous?.has(id) && (link.workerChanged || (previous !== null && link.reading?.kind === 'unavailable'))) needsRead = true
+    }
+    // An inspect that still reports the predecessor must not trigger another one.
+    subscribedWorkers.current = current
     if (needsRead && isEpochCurrent(epoch) && hasAdminAddonAccess()) {
       resourceCache.invalidateKey(SUBSCRIPTIONS_CACHE_KEY)
       void readSubscriptions('sse')

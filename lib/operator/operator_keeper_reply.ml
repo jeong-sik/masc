@@ -55,7 +55,7 @@ let read ~base_dir ~keeper_name =
          | Some (Delivery key) when Key.is_operator_reply key ->
            rows outcomes seen cursor rest
          | None -> rows outcomes true cursor rest
-         | Some key ->
+         | Some ((Turn _ | Delivery _) as key) ->
            let outcome =
              if Keeper_chat_types.Role.equal role Request_failure
              then Failed

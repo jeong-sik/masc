@@ -5,12 +5,15 @@ import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types
 import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import { undeliveredText } from '../../../lib/patchbay-delivery'
 import { silentText } from './look-card-words'
+import { ALL_VISIBLE } from './look-filters'
+import { arrivals } from '../../../flow-views/kit/arrivals'
+import type { TaskItem } from '../../work/types'
 import { readScene, type SceneInput } from './read-scene'
 import { reachOf } from '../../../flow-views/btop/reach'
 import { reachesOf } from '../../../flow-views/cult/people'
 import { broughtBy } from '../../../flow-views/machine/board'
 import { reachedBy } from '../../../flow-views/machine/display'
-import { DAY_SLOTS, HALF_HOUR_SEC, turnSeconds, type FlowScene, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
+import { DAY_SLOTS, HALF_HOUR_SEC, isGone, turnSeconds, type FlowScene, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
 
 const THIS_HALF_HOUR = 1_800_000_000
 const NOW_SEC = THIS_HALF_HOUR + 600
@@ -339,9 +342,183 @@ describe('a flow', () => {
   })
 })
 
+describe('filtered pictures', () => {
+  it('removes just the Goal-specific cables before counting a shared line and never replays old deliveries', () => {
+    const shared = busy(6)
+    const direct = busy(2, { whenFilter: 'goal:launch', waiting: { rowCount: 1, oldestAt: 30 } })
+    const input = { keepers: [keeper('ember')], patches: patches([patch('mixed', [direct, shared])]) }
+    const full = read(input)
+    const hidden = read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'hide', ids: ['launch'] } } }, full)
+    expect(hidden.flows?.[0]).toMatchObject({
+      delivered: 6, waiting: { count: 0 }, lines: [{ delivered: 6 }], receivers: [{ delivered: 6 }],
+    })
+    const focused = read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'only', ids: ['launch'] } } }, hidden)
+    expect(focused.flows?.[0]).toMatchObject({ delivered: 2, waiting: { count: 1 }, tint: full.flows?.[0]?.tint })
+    expect(arrivals(focused, hidden)).toEqual([])
+    const restored = read(input, focused)
+    expect(restored.flows?.[0]?.delivered).toBe(8)
+    expect(arrivals(focused, restored)).toEqual([])
+    const fresh = read({ ...input, patches: patches([patch('mixed', [direct, busy(7, { id: shared.id })])]) }, restored)
+    expect(arrivals(restored, fresh)).toEqual([{ flow: 'mixed', end: 'keeper:ember', count: 1 }])
+  })
+
+  it('keeps a shared group and a compound gate until their last Goal is hidden, without widening via a common Keeper', () => {
+    const keepers = [keeper('ember', { group: 'team' }), keeper('ash')]
+    const snapshot = patches([
+      patch('joint', [busy(5)]),
+      patch('gate', [busy(4, { toJack: 'keeper:ash.in.inbox', gate: 'all(goal_phase:a=executing,not(goal_phase:b=paused))' })]),
+      patch('just-a', [busy(3, { fromJack: 'goal:a.out.executing' })]),
+      patch('other', [busy(1, { whenFilter: 'goal:c' })]),
+    ], { groups: [{ ...group('team', 'Team'), goals: ['a', 'b'] }] })
+    const hide = (...ids: string[]) => read({ keepers, patches: snapshot, filters: { ...ALL_VISIBLE, goals: { mode: 'hide', ids } } })
+    expect(flowIds(hide('a'))).toEqual(['joint', 'gate', 'other'])
+    expect(flowIds(hide('a', 'b'))).toEqual(['other'])
+  })
+
+  it('includes only the matching switch output and keeps the common input and other branches on hide', () => {
+    const via = (port: string, count: number) => busy(count, { fromJack: `utility:split.out.branch:${port}` })
+    const snapshot = patches([patch('studio', [
+      busy(8, { toJack: 'utility:split.in.trigger' }), via('draft', 3), via('other', 5),
+    ], { utilities: [{ id: 'split', kind: 'SWITCH', gate: null, branches: ['draft=goal:book', 'other=any'] }] })])
+    const show = (mode: 'only' | 'hide') => onlyFlow({ patches: snapshot, filters: { ...ALL_VISIBLE, goals: { mode, ids: ['book'] } } })
+    expect(show('only').receivers).toMatchObject([{ delivered: 3, end: { key: 'keeper:ember' } }])
+    expect(show('hide').receivers).toMatchObject([
+      { delivered: 8, end: { key: 'utility:split' } }, { delivered: 5, end: { key: 'keeper:ember' } },
+    ])
+  })
+
+  it('follows a Goal through an approval gate to the actual recipient and its delivery history', () => {
+    const input = {
+      keepers: [keeper('ash'), keeper('ember')],
+      patches: patches([patch('review', [
+        busy(0, { fromJack: 'goal:a.out.executing', toJack: 'utility:check.in.trigger' }),
+        busy(4, { fromJack: 'utility:check.out.fire', waiting: { rowCount: 2, oldestAt: 30 },
+          undelivered: [{ reason: 'keeper_absent', lastAt: 10 }] }),
+      ], { utilities: [{ id: 'check', kind: 'GATE', gate: 'approval_clear', branches: [] }] })]),
+    }
+    const shown = read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'only', ids: ['a'] } } })
+    expect(shown.keepers.map(k => k.name)).toEqual(['ember'])
+    expect(shown.flows?.[0]).toMatchObject({ delivered: 4, waiting: { count: 2 }, lost: { at: 10 } })
+    expect(shown.flows?.[0]?.receivers.at(-1)?.end.key).toBe('keeper:ember')
+    expect(read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'hide', ids: ['a'] } } }, shown).flows).toEqual([])
+  })
+
+  it('follows group signals across gates and switches in either file order, without crossing a patch or a specific branch', () => {
+    const utilities = [
+      { id: 'pass', kind: 'GATE', gate: 'approval_clear', branches: [] },
+      { id: 'split', kind: 'SWITCH', gate: null, branches: ['book=goal:b', 'other=any'] },
+    ] as const
+    const leads = busy(5, { fromJack: 'utility:split.out.branch:other', toJack: 'group:leads.in.broadcast' })
+    const receiver = busy(3, { fromJack: 'utility:split.out.branch:book' })
+    const toSwitch = busy(0, { fromJack: 'utility:pass.out.fire', toJack: 'utility:split.in.trigger' })
+    const back = busy(0, { fromJack: 'utility:split.out.branch:other', toJack: 'utility:pass.in.trigger' })
+    const source = busy(0, { fromJack: 'group:squad.out.verdict_approved', toJack: 'utility:pass.in.trigger' })
+    const input = {
+      keepers: [keeper('ash', { group: 'leads' }), keeper('ember')],
+      patches: patches([
+        patch('campaign', [leads, receiver, toSwitch, back, source], { utilities }),
+        patch('unrelated', [busy(7, { fromJack: 'utility:pass.out.fire' })], { utilities }),
+      ], { groups: [{ ...group('squad', 'Squad'), goals: ['a'] }, group('leads', 'Leads')] }),
+    }
+    const only = read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'only', ids: ['a'] } } })
+    expect(only.keepers.map(k => k.name)).toEqual(['ash'])
+    expect(only.flows).toMatchObject([{ id: 'campaign', delivered: 5 }])
+    const hidden = read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'hide', ids: ['a'] } } })
+    expect(hidden.flows).toMatchObject([{ id: 'unrelated', delivered: 7 }, { id: 'campaign', delivered: 3 }])
+    expect(hidden.flows?.[1]?.receivers).toMatchObject([{ end: { key: 'keeper:ember' } }])
+  })
+
+  it('keeps a common output when a different Goal or an input without a Goal can still use it', () => {
+    const input = (whenFilter: string) => busy(0, { whenFilter, toJack: 'utility:join.in.trigger' })
+    const shared = busy(6, { fromJack: 'utility:join.out.fire' })
+    const show = (withOpenInput: boolean, mode: 'only' | 'hide', ...ids: string[]) => read({
+      patches: patches([patch('joint', [
+        input('goal:a'), input('goal:b'), ...(withOpenInput ? [input('any')] : []), shared,
+      ], { utilities: [{ id: 'join', kind: 'GATE', gate: 'approval_clear', branches: [] }] })]),
+      filters: { ...ALL_VISIBLE, goals: { mode, ids } },
+    })
+    expect(show(false, 'only', 'a').flows?.[0]?.delivered).toBe(6)
+    expect(show(false, 'hide', 'a').flows?.[0]?.delivered).toBe(6)
+    expect(show(false, 'hide', 'a', 'b').flows).toEqual([])
+    expect(show(true, 'hide', 'a', 'b').flows?.[0]?.delivered).toBe(6)
+  })
+
+  it('keeps questions, limits group membership and never reports a filtered peer as absent', () => {
+    const keepers = [keeper('ash', { group: 'team', active_turn: runningTurn(null) }), keeper('ember', { group: 'team' }), keeper('other')]
+    const filters = { ...ALL_VISIBLE, groups: ['team'], working: true }
+    const input: Partial<SceneInput> = {
+      keepers, filters, patches: patches([
+        patch('team', [busy(2, { toJack: 'group:team.in.broadcast' })]),
+        patch('direct', [busy(4, { fromJack: 'keeper:ash.out.turn_closed' })]),
+        patch('idle', [busy(5)]),
+      ]),
+      asks: [{ askId: 'q', keeper: 'other', askedAt: 1, context: null, promptSummary: 'ok?', questionCount: 1,
+        questions: [], revision: '', returnsTo: 'KEEPER', viewerCanAnswer: true, pushedToOperator: null }],
+    }
+    const focused = read(input)
+    expect(focused.keepers.map(k => k.name)).toEqual(['ash'])
+    expect(focused.groups[0]?.members).toEqual(['ash'])
+    expect(flowIds(focused)).toEqual(['direct', 'team'])
+    expect(isGone(focused.flows![0]!.receivers[0]!.end)).toBe(false)
+    expect(focused.flows?.[1]?.receivers[0]?.end.keepers).toEqual(['ash'])
+    expect(focused.asks?.[0]?.id).toBe('q')
+    const noTurn = read({ ...input, turns: 'unseen' }, focused)
+    expect(noTurn.keepers).toEqual([])
+    expect(noTurn.flows).toEqual([])
+    expect(noTurn.asks).toBe(focused.asks)
+    expect(read({ ...input, patches: null }).flows).toBeNull()
+  })
+
+  it('keeps deliveries to a selected empty group in view until the reader asks for running members', () => {
+    const input = {
+      keepers: [keeper('ash')],
+      patches: patches([patch('unclaimed', [busy(2, { toJack: 'group:team.in.broadcast' })])], { groups: [group('team', 'Team')] }),
+    }
+    const filters = { ...ALL_VISIBLE, groups: ['team'] }
+    const empty = read({ ...input, filters })
+    expect(empty.keepers).toEqual([])
+    expect(empty.flows?.[0]?.receivers[0]).toMatchObject({ delivered: 2, end: { key: 'group:team', keepers: [] } })
+    expect(read({ ...input, filters: { ...filters, working: true } }, empty).flows).toEqual([])
+  })
+
+  it('can focus an assigned Goal without wiring and leaves unrelated work on the same Keeper when hiding it', () => {
+    const task = (id: string, goalId: string | null): TaskItem => ({
+      id, title: id, status: 'InProgress', goalId, assignee: 'ash', priority: 1, description: null, verificationId: null,
+      createdAt: null, updatedAt: null, cancelledBy: null, cancelReason: null, unansweredRejection: null, criteria: null,
+      flawRejections: { kind: 'read', rows: [] }, handoff: { kind: 'absent' },
+    })
+    const input = {
+      keepers: [keeper('ash'), keeper('ember')], patches: patches([patch('other', [busy(3)])]),
+      tasks: [task('one', 'g'), task('two', null)],
+    }
+    const only = read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'only', ids: ['g'] } } })
+    expect(only.keepers.map(k => k.name)).toEqual(['ash'])
+    expect(only.keepers[0]?.task).toContain('one')
+    expect(only.flows).toEqual([])
+    const hidden = read({ ...input, filters: { ...ALL_VISIBLE, goals: { mode: 'hide', ids: ['g'] } } }, only)
+    expect(hidden.keepers[0]?.task).toContain('two')
+    expect(flowIds(hidden)).toEqual(['other'])
+  })
+
+  it('hides known quiet flows without hiding delivery or wiring trouble, unread counts, rules or switched-off flows', () => {
+    const snapshot = patches([
+      patch('quiet', [busy(0)]), patch('unread', [busy(0, { recentDeliveries: null })]),
+      patch('waiting', [busy(0, { waiting: { rowCount: 1, oldestAt: 1 } })]),
+      patch('failed', [busy(0, { undelivered: [{ reason: 'keeper_absent', lastAt: 10 }] })]),
+      patch('off', [busy(0)], { enabled: false }),
+      patch('missing', [busy(0, { toJack: 'keeper:gone.in.inbox' })]),
+      patch('silent', [busy(0, { fromJackProduced: false })]),
+      patch('unknown', [busy(0, { undelivered: null })]),
+      patch('rules', [], { outsideText: [{ keeper: 'ember', writers: ['guest'], ask: ['writes_outside'] }] }),
+    ])
+    const scene = read({ keepers: [keeper('ember')], patches: snapshot, filters: { ...ALL_VISIBLE, hideQuiet: true } })
+    expect(new Set(flowIds(scene))).toEqual(new Set(['unread', 'waiting', 'failed', 'off', 'missing', 'silent', 'unknown', 'rules']))
+  })
+})
+
 describe('the scene over time', () => {
   const listed = (counts: Readonly<Record<string, number>>) =>
-    patches(Object.entries(counts).map(([id, count]) => patch(id, [busy(count)])))
+    patches(Object.entries(counts).map(([id, count]) => patch(id, [busy(count, { id })])))
 
   it('moves the busier flow immediately and preserves the previous order on a tie', () => {
     const first = read({ patches: listed({ a: 50, b: 100, c: 10 }) })

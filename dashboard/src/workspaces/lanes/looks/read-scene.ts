@@ -13,6 +13,7 @@ import type { TaskItem } from '../../work/types'
 import { indexTasks, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
 import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
+  cableRecordOf,
   humanModuleTitle,
   type PatchbayCable,
   type PatchbayPatch,
@@ -22,10 +23,14 @@ import { jackRingsFor } from '../patchbay-rack-status'
 import { eventLabel } from './event-name'
 import { tintFlows } from './flow-tints'
 import { receiverOf, senderOf } from './jack-ends'
+import { filterCount, type LookFilters } from './look-filters'
+import { pictureScope, selectionOf } from './look-scope'
 import { dayCounts, passageOver, type PassageDay } from './read-passage'
 import {
   DAY_SLOTS,
   HALF_HOUR_SEC,
+  isGone,
+  isSilentEvent,
   type FlowScene,
   type SceneAsk,
   type SceneEnd,
@@ -35,6 +40,7 @@ import {
 } from '../../../flow-views/scene'
 
 export interface SceneInput {
+  readonly filters?: LookFilters
   /** The roster, each Keeper joined with its running turn and its queue. */
   readonly keepers: readonly KeeperRosterItem[]
   readonly turns: TurnView
@@ -75,8 +81,13 @@ function keepSame<T>(before: readonly T[], next: readonly T[], idOf: (one: T) =>
 
 function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
   const tasks = indexTasks(input.tasks)
+  const goals = input.filters?.goals
+  const selected = goals?.ids.length ? selectionOf(goals) : null
+  const shown = (task: TaskItem) => selected === null || selected(task.goalId === null ? [] : [task.goalId])
   return input.keepers.map((listed): SceneKeeper => {
-    const facts = readKeeper(listed, tasks.byAssignee.get(listed.name) ?? [], input.turns)
+    const assigned = tasks.byAssignee.get(listed.name) ?? []
+    const facts = readKeeper(listed, selected === null ? assigned : assigned.filter(shown), input.turns)
+    const current = facts.turnTaskId === null ? undefined : tasks.byId.get(facts.turnTaskId)
     const row = facts.roster
     const turn = row.active_turn
     const brief = turn === null ? null : turnDoingBrief(turn.preview ?? null)
@@ -91,7 +102,7 @@ function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
       turnUntil: facts.activeTurnStartedAtMs === null ? null : input.turnsUntil,
       doing: facts.activeTurnDoing?.phrase ?? null,
       tool: brief?.kind === 'tool' ? brief.name : null,
-      task: keeperTaskText(facts, tasks.byId),
+      task: current !== undefined && !shown(current) ? null : keeperTaskText(facts, tasks.byId),
       tail: facts.turnTextTail,
       backlog: queue?.pending ?? null,
       queued: queue?.workHeads.map(head => head.what) ?? [],
@@ -167,7 +178,9 @@ function readFlow(
       events: [...events].map(key => ({ key, title: eventLabel(key), produced: producedByJack.get(key) ?? null })),
       ...passageOver(cables, day),
     })),
-    receivers: [...receivers.values()].map(({ end, cables }) => ({ end, ...passageOver(cables, day) })),
+    receivers: [...receivers.values()].map(({ end, cables }) => ({
+      end, cableIds: cables.map(c => c.id).sort(), ...passageOver(cables, day),
+    })),
     ...passageOver(patch.cables, day),
   }
 }
@@ -188,14 +201,24 @@ function orderFlows(before: readonly SceneFlow[], now: readonly SceneFlow[]): re
   return slots.map(flow => flow.delivered === null ? flow : observed[index++] ?? flow)
 }
 
+/** Approval rules, unread records and broken wiring need attention even on a day with no deliveries. */
+function quiet(flow: SceneFlow, cables: readonly PatchbayCable[]): boolean {
+  return flow.on && flow.delivered === 0 && flow.waiting?.count === 0 && flow.lost === null
+    && !flow.holdsRules && flow.lines.length > 0
+    && !flow.lines.some(line => isGone(line.from) || isGone(line.to) || line.events.some(isSilentEvent))
+    && !cables.some(cable => cableRecordOf(cable).kind === 'unread')
+}
+
 function readFlows(
   patches: PatchbaySnapshot,
   input: SceneInput,
   dayStartsAt: number,
   keepers: readonly SceneKeeper[],
   groups: readonly SceneGroup[],
+  scope: ReturnType<typeof pictureScope> | null,
 ): SceneFlow[] {
-  const listed = new Set(keepers.map((keeper) => keeper.name))
+  const listed = new Set(input.keepers.map(keeper => keeper.name))
+  const visible = scope === null ? listed : new Set(keepers.map(keeper => keeper.name))
   const groupById = new Map(groups.map((group) => [group.id, group]))
   const groupNameById = new Map(groups.map((group) => [group.id, group.name]))
   const addonTitle = new Map(patches.availableAddons.map((addon) =>
@@ -206,9 +229,11 @@ function readFlows(
       const key = moduleAddrKey(addr)
       return {
         key,
-        kind: addr.kind === 'keeper' || addr.kind === 'group' ? addr.kind : 'other',
+        // A real Keeper outside this selection is still a named endpoint, never a missing Keeper.
+        kind: addr.kind === 'keeper' && listed.has(addr.name) && !visible.has(addr.name) ? 'other'
+          : addr.kind === 'keeper' || addr.kind === 'group' ? addr.kind : 'other',
         title: addonTitle.get(key) || humanModuleTitle(addr, groupNameById, utilities),
-        keepers: addr.kind === 'keeper' ? [addr.name].filter((name) => listed.has(name))
+        keepers: addr.kind === 'keeper' ? [addr.name].filter((name) => visible.has(name))
           : addr.kind === 'group' ? groupById.get(addr.id)?.members ?? []
             : [],
       }
@@ -222,7 +247,14 @@ function readFlows(
       return to?.kind === 'keeper' && listed.has(to.name)
     },
   }
-  return patches.patches.map((patch) => readFlow(patch, tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch), jackRingsFor(patches.outJacks, patch.cables)))
+  return patches.patches.flatMap(patch => {
+    const cables = scope === null ? patch.cables : scope.cablesFor(patch)
+    if (cables === null) return []
+    const flow = readFlow(cables === patch.cables ? patch : { ...patch, cables },
+      tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch), jackRingsFor(patches.outJacks, patch.cables))
+    if (input.filters?.hideQuiet && quiet(flow, cables)) return []
+    return [flow]
+  })
 }
 
 function readAsks(asks: readonly OpenKeeperAsk[], agesHold: boolean): SceneAsk[] {
@@ -240,12 +272,17 @@ function readAsks(asks: readonly OpenKeeperAsk[], agesHold: boolean): SceneAsk[]
 /** `before` is the scene drawn now: it gives the flows their order, and what did not change its identity. */
 export function readScene(input: SceneInput, before: FlowScene | null): FlowScene {
   const dayStartsAt = dayStart(input.nowSec)
-  const keepers = keepSame(before?.keepers ?? [], readKeepers(input, dayStartsAt), (keeper) => keeper.name)
-  const groups = keepSame(before?.groups ?? [], readGroups(keepers, input.patches), (group) => group.id)
+  const people = readKeepers(input, dayStartsAt)
+  const scope = input.filters && filterCount(input.filters) > 0
+    ? pictureScope(input.filters, input.patches, people, input.tasks) : null
+  const roster = scope?.keepers ?? people
+  const teams = readGroups(roster, input.patches)
   const flowsBefore = before?.flows ?? []
   const flows = input.patches === null
     ? null
-    : keepSame(flowsBefore, orderFlows(flowsBefore, readFlows(input.patches, input, dayStartsAt, keepers, groups)), (flow) => flow.id)
+    : keepSame(flowsBefore, orderFlows(flowsBefore, readFlows(input.patches, input, dayStartsAt, roster, teams, scope)), (flow) => flow.id)
+  const keepers = keepSame(before?.keepers ?? [], scope?.participants(flows) ?? roster, keeper => keeper.name)
+  const groups = keepSame(before?.groups ?? [], keepers.length === roster.length ? teams : readGroups(keepers, input.patches), group => group.id)
   const asks = input.asks === null ? null : keepSame(before?.asks ?? [], readAsks(input.asks, input.askAgesHold), (ask) => ask.id)
-  return { dayStartsAt, keepers, groups, flows, asks, diskPct: input.diskPct, laying: input.laying }
+  return { dayStartsAt, keepers, groups, flows, asks, diskPct: input.diskPct, laying: scope === null ? input.laying : [] }
 }

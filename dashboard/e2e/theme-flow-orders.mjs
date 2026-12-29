@@ -8,6 +8,7 @@ import { resizeDashboard } from './theme-inspection.mjs'
 // One read-only flow. Its configured, latest, waiting and failed destinations
 // are four different Keepers. Only the selected picture changes between views.
 export async function withFlowReadings(page, origin) {
+  let gated = false
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const request = route.request()
     if (graphqlOperation(request.url(), { body: request.postData() }) !== 'PatchbayRelayQuery') return route.fallback()
@@ -26,16 +27,26 @@ export async function withFlowReadings(page, origin) {
           turns: taken ? [{ keeperName: name, startedAt: now - 5 }] : [] },
       },
     })
+    const approval = { id: 'approval', kind: 'GATE', gate: 'approval_clear', branches: [],
+      fusionPreset: null, fusionMember: null, modelSeat: null }
+    const jack = moduleAddrKey({ kind: 'utility', id: approval.id })
+    const moon = cable('moon', 60, 2, 1)
+    const whenFilter = 'goal:album-review'
+    const review = gated ? [
+      { ...cable('approval-input', 60, 0), whenFilter, toJack: inJack(jack, 'trigger'), lastFiredAt: null },
+      { ...moon, fromJack: outJack(jack, 'fire') },
+    ] : [{ ...moon, whenFilter }]
     payload.data.patchbay.patches = [{
       id: 'preview', name: 'album', description: '', enabled: true, revision: 'preview-1', toml: '',
       archetype: null, cover: null, bays: [], layout: null, judges: [], selfRunningLoop: null,
-      mounted: [], outsideText: [], utilities: [], walks: [],
+      mounted: [], outsideText: [], utilities: gated ? [approval] : [], walks: [],
       authority: { __typename: 'PatchbaySharedPatch', editable: false, deletable: false },
-      cables: [cable('moon', 60, 2, 1), cable('rain', 10, 1),
+      cables: [...review, cable('rain', 10, 1),
         cable('mist', 30, 4, 3, { taken: true }), cable('tide', 90, 2, 0, { failed: true })],
     }]
     await route.fulfill({ response, json: payload })
   })
+  return () => { gated = true }
 }
 
 async function measurePicker(page, picker) {
@@ -91,7 +102,7 @@ async function checkTemporaryList(page, picker, capture, picture) {
   console.info('Restored picture after narrow and phone lists', picture)
 }
 
-export async function checkFlowOrders(page, capture) {
+export async function checkFlowOrders(page, capture, addApprovalGate) {
   page.on('console', message => {
     if (message.type() === 'error' || message.type() === 'warning') console.warn('Flow drawing', message.text())
   })
@@ -138,4 +149,74 @@ export async function checkFlowOrders(page, capture) {
     await page.getByTestId('lanes-view-flows').click()
     await frame.waitFor({ state: 'detached' })
   }
+  // Disable the glass crossfade so a capture shows the new plan as soon as its labels change.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await open.click()
+  await picker.getByTestId('lanes-look-glass').click()
+  await checkPictureFilters(page, capture, addApprovalGate)
+}
+
+async function checkPictureFilters(page, capture, addApprovalGate) {
+  const frame = page.getByTestId('lanes-look')
+  const canvas = frame.locator('.lk-stage canvas').first()
+  const trigger = page.getByTestId('lanes-look-filter')
+  const card = frame.getByRole('dialog', { name: 'album' })
+  const list = frame.getByRole('listbox')
+  const album = list.getByRole('group', { name: '흐름' }).getByRole('option')
+  // The keyboard list updates before the glass has finished drawing. Only moon has unclaimed work.
+  const waiting = frame.locator('.lk-stage .left:not(.lost):not(.taken)')
+  const taken = frame.locator('.lk-stage .left.taken')
+  await canvas.waitFor()
+  await waiting.waitFor()
+  await album.filter({ hasText: '9건' }).waitFor({ state: 'attached' })
+  const first = await canvas.elementHandle()
+  await trigger.click()
+  const menu = page.locator('.lk-filter-menu')
+  await menu.getByRole('button', { name: 'Goal' }).click()
+  await menu.getByRole('checkbox', { name: 'album-review' }).check()
+  await album.filter({ hasText: '7건' }).waitFor({ state: 'attached' })
+  await waiting.waitFor({ state: 'detached' })
+  await taken.waitFor()
+  await frame.locator('.lk-stage .left.lost').waitFor()
+  assert(await menu.evaluate(el => {
+    const box = el.getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && el.scrollWidth <= el.clientWidth
+  }), 'Filter menu is within reach')
+  await capture(page, 'desktop-glass-goal-filter')
+  await page.keyboard.press('Escape')
+  assert(await trigger.evaluate(button => button === document.activeElement))
+  assert(await canvas.evaluate((node, original) => node === original, first), 'Changing filters preserves the drawing')
+
+  // The saved Goal selection must still reach moon when a gate is inserted before it.
+  addApprovalGate()
+  await page.reload()
+  await canvas.waitFor()
+  await album.filter({ hasText: '7건' }).waitFor({ state: 'attached' })
+  await taken.waitFor()
+  assert.equal(await waiting.count(), 0)
+  await list.focus()
+  await page.keyboard.type('album')
+  const ring = frame.getByTestId('lanes-look-ring')
+  await ring.waitFor()
+  const pane = await ring.boundingBox()
+  assert(pane)
+  await page.mouse.click(pane.x + pane.width / 2, pane.y + pane.height / 2)
+  await card.waitFor()
+  const receivers = await card.locator('.lk-line-words > strong').allTextContents()
+  assert.deepEqual(new Set(receivers), new Set(['rain', 'mist', 'tide']))
+  await capture(page, 'desktop-glass-filtered-flow')
+  await card.getByRole('button', { name: '숨기기' }).click()
+  await album.waitFor({ state: 'detached' })
+  await taken.waitFor({ state: 'detached' })
+  await frame.getByRole('button', { name: '전체 보기' }).click()
+  await album.filter({ hasText: '9건' }).waitFor({ state: 'attached' })
+  await waiting.waitFor()
+  await list.focus()
+  await page.keyboard.press('Home')
+  if (await list.getAttribute('aria-activedescendant') !== await album.getAttribute('id')) await page.keyboard.press('PageDown')
+  await page.keyboard.press('Enter')
+  await card.waitFor()
+  const gate = await card.locator('.lk-lines section').filter({ has: page.getByText('moon', { exact: true }) }).locator('h3').innerText()
+  assert.deepEqual(new Set(await card.locator('.lk-line-words > strong').allTextContents()), new Set([gate, 'moon', 'rain', 'mist', 'tide']))
+  console.info('Glass filters restored the approval gate and all four receivers after hiding a Goal, reloading, hiding the flow and resetting')
 }

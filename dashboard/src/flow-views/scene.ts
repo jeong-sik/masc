@@ -120,6 +120,8 @@ export interface SceneLine extends ScenePassage {
 /** Every line of a flow that ends at one module. Its waiting rows are the receiver's, whoever sent them. */
 export interface SceneReceiver extends ScenePassage {
   readonly end: SceneEnd
+  /** The cables counted at this address, in id order. Changing the selection is not a delivery. */
+  readonly cableIds?: readonly string[]
 }
 
 export interface SceneFlow extends ScenePassage {
@@ -157,7 +159,7 @@ export interface SceneAsk {
 export interface FlowScene {
   /** Start of the first half hour of every `DayCounts` here. */
   readonly dayStartsAt: number
-  /** Every Keeper of the workspace, by name. */
+  /** Every Keeper in the current view, by name. */
   readonly keepers: readonly SceneKeeper[]
   readonly groups: readonly SceneGroup[]
   /** Busiest first. The same array as before while no flow changed. */

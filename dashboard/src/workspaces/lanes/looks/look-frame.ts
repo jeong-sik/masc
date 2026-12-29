@@ -17,6 +17,7 @@ import { createFaces } from './faces'
 import type { LaneMoves } from './lane-moves'
 import type { Box, LookEdits, LookHand, Thing } from '../../../flow-views/look'
 import { FlowCard } from './look-card-flow'
+import { ALL_VISIBLE, filterCount, type FlowChoice, type PictureFilters } from './look-filters'
 import { KeeperCard } from './look-card-keeper'
 import { useHang, type Corner, type Point } from './look-hang'
 import { createPointerLight, sameThing } from './look-light'
@@ -32,6 +33,8 @@ import './look-card.css'
 
 export interface LookFrameProps {
   readonly look: LaneLook
+  readonly filters?: PictureFilters
+  readonly workingUnknown?: boolean
   readonly scene: ReadonlySignal<FlowScene>
   /** Unix seconds, each second. It stands still when the facts stop following the server. */
   readonly clock: ReadonlySignal<number>
@@ -51,7 +54,7 @@ function useFaces() {
   return made.faces
 }
 
-export function LookFrame({ look, scene, clock, candles, moves, canWrite, until, onFail }: LookFrameProps) {
+export function LookFrame({ look, scene, clock, candles, moves, canWrite, until, onFail, filters, workingUnknown }: LookFrameProps) {
   const frame = useRef<HTMLElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLElement>(null)
@@ -138,6 +141,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   const question = moves.question.value
   const [firstWords, ...moreWords] = moves.words.value
   const now = scene.value
+  const filtered = filters !== undefined && filterCount(filters.state.value.filters) > 0
   // A question takes the place of the card it came from.
   useSignalEffect(() => {
     if (moves.question.value === null) return
@@ -167,7 +171,13 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   } else if (opened?.kind === 'flow') {
     const flow = now.flows?.find(({ id }) => id === opened.id)
     if (flow !== undefined) {
-      content = html`<${FlowCard} key=${flow.id} order=${display.order} flow=${flow} scene=${now} clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
+      const choose = filters && ((mode: FlowChoice) => {
+        close()
+        filters.chooseFlow(flow.id, mode)
+      })
+      content = html`<${FlowCard} key=${flow.id} order=${display.order} flow=${flow} scene=${now}
+        clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite}
+        onFilter=${choose} filtered=${filtered} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
       label = flow.name
     }
   } else if (askOpen !== null && AskCard !== null) {
@@ -228,6 +238,17 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
         </p>
       `}
       <${LookWalk} scene=${now} now=${builtAt} until=${until} onReach=${reach} onOpen=${show} />
+      ${filtered && (now.flows?.length === 0 || now.keepers.length === 0) && html`
+        <p className="lk-newer lk-filter-empty" role="status">
+          ${now.flows === null ? '흐름을 아직 확인할 수 없습니다.'
+            : workingUnknown && now.keepers.length === 0 ? '작업 중인 Keeper를 확인할 수 없습니다.'
+            : now.flows.length === 0 ? '필터에 맞는 흐름이 없습니다.' : '필터에 맞는 Keeper가 없습니다.'}
+          <button type="button" className="lk-quiet" onClick=${() => {
+            filters.change(ALL_VISIBLE)
+            frame.current?.focus({ preventScroll: true })
+          }}>전체 보기</button>
+        </p>
+      `}
       ${reached.value !== null && !hangs && html`<${ReachedRing} stage=${stage} boxOf=${() => boxOf(reached.peek())} />`}
       <div ref=${over} className="lk-over">
         ${hangs && html`

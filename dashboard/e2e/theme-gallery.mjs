@@ -222,7 +222,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     }
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
-    if (journey === 'flows') await withFlowReadings(page, origin)
+    const addApprovalGate = journey === 'flows' ? await withFlowReadings(page, origin) : null
     const listening = journey === 'study' ? Promise.all(
       ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
         page.waitForResponse(response => new URL(response.url()).pathname === path && response.ok())),
@@ -237,7 +237,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose })
     if (journey === 'rack-names') return await checkRackNames({ page, origin, size, capture, choose })
-    if (journey === 'flows') return await checkFlowOrders(page, capture)
+    if (journey === 'flows') return await checkFlowOrders(page, capture, addApprovalGate)
     if (journey === 'palettes') {
       // Start without toast notifications or saved files from the route tour.
       const folder = join(directory, 'routes', size)

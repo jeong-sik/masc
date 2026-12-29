@@ -1,0 +1,152 @@
+/** Personal controls next to the picture picker. The menu always lists the unfiltered sources. */
+import { ListFilter, X } from 'lucide-react'
+import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { PopoverMenu, type PopoverMenuControls } from '../../../components/primitives/popover-menu'
+import { html } from '../../../lib/html'
+import { keeperGroupName } from '../../../lib/keeper-group'
+import { matchesSearchQuery } from '../../../lib/shortcut-search'
+import type { PatchbaySnapshot } from '../../../patchbay/patchbay-model'
+import type { KeeperRosterItem } from '../../keepers/types'
+import type { TaskItem } from '../../work/types'
+import type { LanesGoal } from '../lanes-model'
+import { ALL_VISIBLE, filterCount, type LookFilters, type PictureFilters } from './look-filters'
+import { cableGoals, heldGoal } from './look-scope'
+import './look-filter-menu.css'
+
+export function LookFilterMenu({ control, children }: { readonly control: PictureFilters; readonly children: ReactNode }) {
+  const bar = useRef<HTMLDivElement>(null)
+  const { filters, warning } = control.state.value
+  const count = filterCount(filters)
+  const label = count === 0 ? '필터' : `필터 ${count}`
+  return html`
+    <div className="lk-filter-bar" ref=${bar}>
+      <${PopoverMenu}
+        role="dialog" fitViewport=${true} ariaLabel=${label}
+        triggerClassName="ln-view-btn" triggerPressed=${count > 0} triggerTestId="lanes-look-filter"
+        triggerLabel=${html`<${ListFilter} size=${16} aria-hidden="true" />${label}`}
+        popoverClassName="lk-filter-menu"
+      >
+        ${({ close }: PopoverMenuControls) => html`
+          <header>
+            <strong>그림 필터</strong>
+            <button type="button" className="ln-view-btn" onClick=${() => { control.change(ALL_VISIBLE); close() }}>전체 초기화</button>
+            <button type="button" className="ln-view-btn" aria-label="필터 닫기" onClick=${close}><${X} size=${16} /></button>
+          </header>
+          <div className="lk-filter-flags">
+            <label><input type="checkbox" checked=${filters.working}
+              onChange=${() => control.change({ ...filters, working: !filters.working })} />작업 중인 Keeper만</label>
+            <label><input type="checkbox" checked=${filters.hideQuiet}
+              onChange=${() => control.change({ ...filters, hideQuiet: !filters.hideQuiet })} />조용한 흐름 숨기기</label>
+          </div>
+          ${children}
+          <p>${warning ?? '이 브라우저의 내 계정에 저장됩니다.'}<br />
+            필터는 흐름의 실행에 영향을 주지 않으며 질문은 계속 표시됩니다.</p>
+        `}
+      <//>
+      ${count > 0 && html`
+        <button type="button" aria-label="그림 필터 초기화" title="그림 필터 초기화" className="ln-view-btn"
+          onClick=${() => {
+            control.change(ALL_VISIBLE)
+            bar.current?.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')?.focus()
+          }}><${X} size=${14} /></button>
+      `}
+      ${warning !== null && html`<span role="status">${warning}</span>`}
+    </div>
+  `
+}
+
+const facets = ['flows', 'goals', 'keepers', 'groups'] as const
+type Facet = typeof facets[number]
+const labels = { flows: '흐름', goals: 'Goal', keepers: 'Keeper', groups: '그룹' }
+const idsOf = (f: LookFilters, field: Facet) => field === 'keepers' || field === 'groups' ? f[field] : f[field].ids
+
+interface Sources {
+  readonly snapshot: PatchbaySnapshot | null
+  readonly keepers: readonly KeeperRosterItem[]
+  readonly tasks: readonly TaskItem[]
+  readonly goals: readonly LanesGoal[]
+}
+
+/** Offer Goals with something to show even if the planning read did not supply their titles. */
+function options({ snapshot, keepers, tasks, goals }: Sources) {
+  const groups = new Map(snapshot?.groups.map(g => [g.id, g.name]))
+  for (const k of keepers) {
+    const group = keeperGroupName(k.group)
+    if (group !== null && !groups.has(group)) groups.set(group, group)
+  }
+  const linked = new Set<string>()
+  if (snapshot !== null) {
+    for (const ids of cableGoals(snapshot, keepers).values()) for (const id of ids) if (id !== null) linked.add(id)
+  }
+  for (const task of tasks) {
+    const held = heldGoal(task)
+    if (held !== null) linked.add(held.id)
+  }
+  const titles = new Map(goals.map(g => [g.id, g.title]))
+  return {
+    flows: new Map(snapshot?.patches.map(p => [p.id, p.name.trim() || p.id])),
+    goals: new Map([...linked].map(id => [id, titles.get(id) ?? id])),
+    keepers: new Map(keepers.map(k => [k.name, k.name])),
+    groups,
+  }
+}
+
+export function LookFilterChoices(props: Sources & { readonly control: PictureFilters; readonly goalNotice: string | null }) {
+  const { control, snapshot, keepers, tasks, goals } = props
+  const { filters } = control.state.value
+  const [facet, setFacet] = useState<Facet>(() => facets.find(field => idsOf(filters, field).length > 0) ?? 'flows')
+  const [query, setQuery] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const items = useMemo(() => options({ snapshot, keepers, tasks, goals }), [snapshot, keepers, tasks, goals])[facet]
+  const ids = idsOf(filters, facet)
+  const choice = facet === 'keepers' || facet === 'groups' ? null : filters[facet]
+  const selected = new Set(ids)
+  // Keep an absent selection removable during refresh and after a rename or deletion.
+  const rows = [...new Set([...items.keys(), ...ids])].filter(id => matchesSearchQuery(query, [id, items.get(id)]))
+  const toggle = (id: string) => {
+    const next = selected.has(id) ? ids.filter(value => value !== id) : [...ids, id]
+    // Clearing a selection that disappeared from the source also removes its checkbox.
+    if (!items.has(id)) search.current?.focus({ preventScroll: true })
+    control.change({ ...filters, [facet]: choice === null ? next : { ...choice, ids: next } })
+  }
+  return html`
+    <div className="lk-filter-facets" role="group" aria-label="필터 대상">
+      ${facets.map(field => {
+        const count = idsOf(filters, field).length
+        return html`<button type="button" key=${field} className="ln-view-btn" aria-pressed=${field === facet}
+          onClick=${() => { setFacet(field); setQuery('') }}>${labels[field]}${count > 0 && html`<b>${count}</b>`}</button>`
+      })}
+    </div>
+    ${choice === null ? html`<p>선택한 Keeper와 그룹 구성원이 주고받는 연결을 표시합니다.</p>` : html`
+      <div role="group" aria-label="표시 방법" className="lk-filter-modes">
+        ${(['hide', 'only'] as const).map(mode => html`
+          <button type="button" key=${mode} className="ln-view-btn" aria-pressed=${choice.mode === mode}
+            onClick=${() => control.change({ ...filters, [facet]: { ...choice, mode } })}>
+            ${mode === 'hide' ? '선택 숨기기' : '선택만 보기'}
+          </button>
+        `)}
+      </div>
+    `}
+    ${facet === 'goals' && html`
+      <p>연결이나 담당자가 있는 작업에서 선택합니다. 여러 Goal이 쓰는 연결은 모두 숨길 때 사라집니다. Goal 없는 신호도 받으면 남습니다.</p>
+      ${props.goalNotice !== null && html`<p role="status">${props.goalNotice}</p>`}
+    `}
+    <input ref=${search} className="ap-input" type="search" placeholder=${labels[facet] + ' 이름 또는 ID 검색'}
+      aria-label=${labels[facet] + ' 검색'} value=${query} autoComplete="off"
+      onChange=${(e: ChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
+    <div className="lk-filter-rows" key=${facet} role="group" aria-label=${labels[facet] + ' 선택'}>
+      ${rows.length === 0 && html`<p role="status">${query ? '검색 결과가 없습니다.' : '선택할 항목이 없습니다.'}</p>`}
+      ${rows.map(id => {
+        const title = items.get(id)
+        return html`
+          <label key=${id}>
+            <input type="checkbox" checked=${selected.has(id)} value=${id} onChange=${() => toggle(id)} />
+            <span>${title ?? id}
+              ${title !== id && html`<small>${title === undefined ? '현재 목록에 없음' : id}</small>`}
+            </span>
+          </label>
+        `
+      })}
+    </div>
+  `
+}

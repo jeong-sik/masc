@@ -275,6 +275,17 @@ In **Lanes → Workflows**, the list is the starting view. On a wide screen,
 **그림 선택** lets you see the same activity as a picture. A narrow window
 shows the list and keeps your saved choice for when you widen it.
 
+Use **필터** beside the picture picker to hide flows or Goals, show only your
+selection, or focus on Keepers, groups and activity. A flow card also offers
+**이것만 보기** (show only this flow) and **숨기기** (hide). Your browser remembers
+the selection per account and workspace. Filters leave execution unchanged.
+
+The Goal filter follows signals through gates and switches to the recipient.
+A shared connection stays visible until you hide all its Goals. If it also carries
+signals without a Goal, it stays visible. Delivery totals cover visible connections.
+Clear filters with **×** beside **필터** to edit connections in the picture.
+You can still undo an edit you saved just before filtering.
+
 <p align="center">
   <img src="docs/assets/workflows-quiet.png" width="49%" alt="Still landscape shows the album workflow’s destinations in their configured order, starting with moon.">
   <img src="docs/assets/workflows-lodge.png" width="49%" alt="Midnight Lodge shows the same deliveries with tide first because it refused one.">

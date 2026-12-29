@@ -63,10 +63,10 @@ let sample_evidence ?(answer_text = "adopt RFC 2.4") ()
   =
   let synth = sample_synthesis answer_text in
   let panel_usage : Fusion_types.usage =
-    Fusion_types.{ input_tokens = 120; output_tokens = 45 }
+    Fusion_types.reported_usage ~input:120 ~output:45
   in
   let judge_usage : Fusion_types.usage =
-    Fusion_types.{ input_tokens = 200; output_tokens = 60 }
+    Fusion_types.reported_usage ~input:200 ~output:60
   in
   Fusion_types.
     { question = "Should patchbay gate fusion with a 3-phase receipt?"
@@ -78,6 +78,7 @@ let sample_evidence ?(answer_text = "adopt RFC 2.4") ()
     ; judges =
         [ Synthesized { role = Single; synthesis = synth; usage = judge_usage }
         ]
+    ; panel_usage = Fusion_types.add_usage panel_usage panel_usage
     ; judge_usage
     ; tool_trace = empty_tool_trace
     ; seat_routes =

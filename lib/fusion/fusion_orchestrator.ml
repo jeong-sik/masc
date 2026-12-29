@@ -94,7 +94,7 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
     let spec = step.spec in
     let identity = step.identity in
     let outcome,attempted = match unavailable with
-      | Some reason -> Error (reason,T.zero_usage),false
+      | Some reason -> Error (reason,T.not_invoked),false
       | None ->
           let execute = match successful with
             | [] -> Judge.run
@@ -116,15 +116,14 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
         Some (T.Synthesized {role; synthesis=checked.Fusion_attribution.synthesis; usage})
       | Error (failure,usage) -> Some (T.Judge_failed {failed_role=role;failure;usage})) finished in
   List.iter Fusion_metrics.record_judge_execution judges;
-  let judge_usage = List.fold_left (fun total node ->
-      T.add_usage total (match node with T.Synthesized row -> row.usage | T.Judge_failed row -> row.usage)) T.zero_usage judges in
+  let panel_usage = T.panel_total panel and judge_usage = T.judge_total judges in
   let _,terminal,_ = List.assoc plan.terminal finished in
   let judge = match terminal with
     | Ok (checked, _) -> Ok checked.Fusion_attribution.synthesis
     | Error (failure, _) -> Error failure in
   let seat_routes = !panel_routes @ List.filter_map (fun (role,_) ->
       List.find_opt (fun (route:T.seat_route) -> T.equal_seat route.seat (T.Judge_seat role)) !judge_routes) finished in
-  Ok {T.question;panel;judges;judge;judge_usage;tool_trace=T.merge_tool_traces (List.rev !traces);seat_routes}
+  Ok {T.question;panel;judges;judge;panel_usage;judge_usage;tool_trace=T.merge_tool_traces (List.rev !traces);seat_routes}
 
 end
 

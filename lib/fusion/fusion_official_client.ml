@@ -133,24 +133,26 @@ let framed_prompt ~system_prompt ~prompt =
            (Antigravity_input_frame.current_goal_label ()))
 ;;
 
-let claude_usage (usage : Runtime_claude_turn.turn_usage) : Fusion_types.usage =
-  { input_tokens = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens;
-    output_tokens = usage.output_tokens }
+let claude_usage (usage : Runtime_claude_turn.turn_usage) =
+  let input = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens in
+  Fusion_types.reported_usage ~input ~output:usage.output_tokens
 
 let codex_usage = function
   | Runtime_codex_turn.Thread_count {thread_total; _} ->
-    { Fusion_types.input_tokens = thread_total.input_tokens; output_tokens = thread_total.output_tokens }
-  | Thread_count_replaced -> Fusion_types.zero_usage
+    Fusion_types.reported_usage ~input:thread_total.input_tokens ~output:thread_total.output_tokens
+  | Thread_count_replaced -> Fusion_types.unreported_usage
 
-let acp_usage ~driver (usage : Runtime_acp_usage.usage) : Fusion_types.usage =
+let acp_usage ~driver (usage : Runtime_acp_usage.usage) =
   let normalized = Runtime_acp_usage.normalize_usage driver usage in
-  { input_tokens = normalized.input_tokens
-  ; output_tokens = normalized.output_tokens
-  }
+  let input = normalized.input_tokens and output = normalized.output_tokens in
+  if usage.input_reported && usage.output_reported then Fusion_types.reported_usage ~input ~output
+  else Fusion_types.partial_usage
+      ~input:(if usage.input_reported then Some input else None)
+      ~output:(if usage.output_reported then Some output else None)
 
 let optional_usage convert = function
   | Some usage -> convert usage
-  | None -> Fusion_types.zero_usage
+  | None -> Fusion_types.unreported_usage
 
 type image_input = Runtime_official_client_tool.image_input =
   { media_type : string
@@ -497,7 +499,7 @@ let acp_standing_of_error ~now :
   | Runtime_acp_error.Message_over_client_limit _ -> None
 ;;
 
-let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
+let run_observed ~submitted ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
     ?(codex_tools = `Default)
     ~caller ~images ~base_dir ~(runtime : Runtime_instance.t) ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
@@ -738,6 +740,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
        (match
           Runtime_claude_code.run_turn
             ~on_protocol_result:claude_result
+            ~on_prompt_sent:submitted ~on_prompt_delivery_unknown:submitted
             ?reasoning_effort:runtime.model.reasoning_effort
             ~on_stream_event:(function
               | Runtime_claude_stream_event.Usage_reported {usage; _} ->
@@ -779,13 +782,13 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
     in
     (* Fresh-thread totals are snapshots. A window fill replaces the vendor
        counter, so retain the last observed spend and ignore later reset totals. *)
-    let observed_usage = ref Fusion_types.zero_usage in
+    let observed_usage = ref Fusion_types.unreported_usage in
     let counter_replaced = ref false in
     let final_usage (turn : Runtime_codex_turn.turn_result) =
       match turn.usage with
-      | Some Runtime_codex_turn.Thread_count_replaced -> !observed_usage
-      | (Some (Runtime_codex_turn.Thread_count _) | None) as usage ->
-        optional_usage codex_usage usage
+      | Some Runtime_codex_turn.Thread_count_replaced | None ->
+        Fusion_types.partial_usage ~input:(!observed_usage).input_tokens ~output:(!observed_usage).output_tokens
+      | Some (Runtime_codex_turn.Thread_count _ as usage) -> codex_usage usage
     in
     let codex_result = function
       | Ok turn ->
@@ -807,7 +810,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
        ~on_protocol_result:codex_result
        ~thread:Runtime_codex_config.Ephemeral
        ~on_context_submission:(function
-         | Runtime_codex_wire.Turn_start -> turn_written := true
+         | Runtime_codex_wire.Turn_start -> turn_written := true; submitted ()
          | Runtime_codex_wire.Thread_start | Runtime_codex_wire.Thread_resume
          | Runtime_codex_wire.Thread_inject_items
          | Runtime_codex_wire.Dynamic_tool_response -> ())
@@ -815,9 +818,10 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
        ~on_stream_event:(function
          | Runtime_codex_turn.Usage_reported {frame=Counted {thread_total; _}; _}
            when not !counter_replaced ->
-           observed_usage := { Fusion_types.input_tokens=thread_total.input_tokens;
-                               output_tokens=thread_total.output_tokens };
-           on_usage !observed_usage
+           observed_usage := Fusion_types.reported_usage
+               ~input:thread_total.input_tokens ~output:thread_total.output_tokens;
+           on_usage (Fusion_types.partial_usage ~input:(!observed_usage).input_tokens
+                       ~output:(!observed_usage).output_tokens)
          | Usage_reported {frame=Context_window_filled _; _} -> counter_replaced := true
          | Runtime_codex_turn.Compaction_observed | Runtime_codex_turn.Turn_started _
          | Runtime_codex_turn.Text_delta _ | Runtime_codex_turn.Thinking_delta _
@@ -969,14 +973,17 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
                         ~session_id:session.session_id
                         ~blocks
                         ~permission_policy:host.permission_policy
-                        ()
+                        ~on_prompt_sent:submitted ()
                     with
                     | Error err -> acp_failed err
                     | Ok res ->
                       (* Closing the session may wait for another RPC. The
                          account answered before that wait and final usage. *)
                       answered ();
-                      let usage = acp_usage ~driver:execution.driver res.usage in
+                      let usage = match res.usage_source with
+                        | Runtime_acp_client.Usage_unreadable _ -> Fusion_types.unreported_usage
+                        | Usage_from_acp | Usage_from_muse_journal _ ->
+                          acp_usage ~driver:execution.driver res.usage in
                       on_usage usage;
                       if caps.close_session && Runtime_acp_connection.is_alive client
                       then
@@ -1002,13 +1009,16 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
                       Ok { text = res.final_message; model = observed_model; usage; media_outputs }))))
 ;;
 
+let run_with_images = run_observed ~submitted:(fun () -> ())
+
 let run_panelist ~base_dir ~runtime_id ~system_prompt ?timeout_s ?output_schema ~prompt () =
   let open Result.Syntax in
   let* runtime = match Runtime.get_runtime_by_id runtime_id with
     | Some runtime -> Ok runtime
-    | None -> Error (provider_error ~runtime_id "runtime is not configured", Fusion_types.zero_usage) in
-  let usage = ref Fusion_types.zero_usage in
-  run_with_images ~on_usage:(fun observed -> usage := observed) ~caller:Unnamed ~images:[] ~base_dir ~runtime ~system_prompt ?timeout_s
+    | None -> Error (provider_error ~runtime_id "runtime is not configured", Fusion_types.not_invoked) in
+  let usage = ref Fusion_types.not_invoked in
+  let submitted () = usage := Fusion_types.unreported_usage in
+  run_observed ~submitted ~on_usage:(fun observed -> usage := observed) ~caller:Unnamed ~images:[] ~base_dir ~runtime ~system_prompt ?timeout_s
     ?output_schema ~prompt ()
   |> Result.map (fun (response : response) -> response.text, response.usage)
   |> Result.map_error (fun failure -> panel_failure ~runtime_id failure, !usage)
@@ -1021,6 +1031,7 @@ module For_testing = struct
   let missing_handle_detail = missing_handle_detail
   let claude_usage = claude_usage
   let codex_usage = codex_usage
+  let acp_usage = acp_usage
   let claude_quota_standing = claude_quota_standing
   let acp_standing_of_error = acp_standing_of_error
 

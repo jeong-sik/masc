@@ -5,6 +5,9 @@ val nonneg : int -> int
 type usage =
   { input_tokens : int
   ; output_tokens : int
+  ; input_reported : bool
+  ; output_reported : bool
+      (** Primary count presence is independent of its numeric value. *)
   ; cached_read_tokens : int option
   ; cached_write_tokens : int option
       (** [None]: the client's frame did not carry the count, which is not a

@@ -2,7 +2,7 @@ module Fields = Json_record_fields
 
 open Result.Syntax
 
-let schema_version = 1
+let schema_version = 2
 
 let is_run_id_char c =
   (c >= 'a' && c <= 'z')

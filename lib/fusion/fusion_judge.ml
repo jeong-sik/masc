@@ -193,9 +193,8 @@ let attempt_official ~scope ~base_dir ?timeout_s ~judge_system_prompt ~runtime_i
       , usage )
   | Ok (text, usage) -> parse_response ~scope ~record_invalid text usage
 
-(* Agent_core 후보 한 번. 에러도 usage를 동반한다: 토큰을 태운 뒤 실패(빈 응답/파싱
-   실패)는 소비분을, 토큰 소비 전 실패(빌드/실행/빈 결과/provider 에러)는
-   [zero_usage]를 싣는다. *)
+(* Only preflight failures prove that no attempt ran. Once execution
+   begins, a missing provider observation is retained as unreported. *)
 let attempt_agent_core ~scope ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_system_prompt
     ~runtime_id ~web_tools ~prompt ~record_invalid () :
     ( Fusion_attribution.checked * Fusion_types.usage
@@ -218,7 +217,7 @@ let attempt_agent_core ~scope ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_
       ( Fusion_types.Build_error
           (Printf.sprintf "judge build failed: %s"
              (Fusion_agent_core.panel_failure_detail ~runtime_id reason))
-      , Fusion_types.zero_usage )
+      , Fusion_types.not_invoked )
   | Ok agent ->
     (match
        Masc_agent_core_bridge.run_safe ~caller:Masc_agent_core_bridge.Fusion_judge (fun () ->
@@ -230,8 +229,8 @@ let attempt_agent_core ~scope ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_
      | Error e ->
        Error
          ( failure_of_core_error ~runtime_id ~prefix:"judge run failed: " e
-         , Fusion_types.zero_usage )
-     | Ok [] -> Error (Fusion_types.Empty_result, Fusion_types.zero_usage)
+         , Fusion_types.unreported_usage )
+     | Ok [] -> Error (Fusion_types.Empty_result, Fusion_types.unreported_usage)
      | Ok ((_name, Ok resp) :: _) ->
        let text = Fusion_agent_core.answer_text resp in
        (* 응답은 받았으므로 소비 토큰을 회계한다 — 빈 응답이든 파싱 실패든 동일. *)
@@ -247,7 +246,7 @@ let attempt_agent_core ~scope ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_
      | Ok ((_name, Error e) :: _) ->
        Error
          ( failure_of_core_error ~runtime_id ~prefix:"judge provider error: " e
-         , Fusion_types.zero_usage ))
+         , Fusion_types.unreported_usage ))
 
 (* 합성된 프롬프트를 받아 심판 자리를 실행한다. [run]/[run_meta]가
    서로 다른 [compose_*]로 만든 프롬프트를 넘기는 공유 본체.
@@ -273,7 +272,7 @@ let run_composed ~scope ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_
   match Fusion_seat.resolve route with
   | Error failure ->
     report (fun ~seat -> Fusion_seat.unresolved_seat_route ~seat ~route);
-    Error (judge_failure_of_route_failure failure, Fusion_types.zero_usage)
+    Error (judge_failure_of_route_failure failure, Fusion_types.not_invoked)
   | Ok candidates ->
     let actor = Option.map fst tool_trace in
     let traces = ref [] in
@@ -330,11 +329,11 @@ let run_composed ~scope ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_
     let failed_usage failed =
       List.fold_left
         (fun total (_runtime, (_failure, usage)) -> Fusion_types.add_usage total usage)
-        Fusion_types.zero_usage failed
+        Fusion_types.empty_usage failed
     in
     (match walk with
      | Fusion_seat.Answered { answer = (synthesis, usage); failed; runtime = _ } ->
-       Ok (synthesis, Fusion_types.add_usage usage (failed_usage failed))
+       Ok (synthesis, Fusion_types.add_usage (failed_usage failed) usage)
      | Fusion_seat.Exhausted { last = (failure, _usage); failed } ->
        Error (failure, failed_usage failed))
 

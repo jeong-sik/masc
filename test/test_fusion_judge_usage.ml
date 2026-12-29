@@ -11,7 +11,7 @@ open Masc
 let usage_t = testable Fusion_types.pp_usage Fusion_types.equal_usage
 
 let sample_usage : Fusion_types.usage =
-  { Fusion_types.input_tokens = 1234; output_tokens = 567 }
+  Fusion_types.reported_usage ~input:1234 ~output:567
 
 let sample_synthesis : Fusion_types.judge_synthesis =
   { Fusion_types.consensus = []
@@ -57,7 +57,7 @@ let test_prompt_escapes_all_xml_entities () =
   let untrusted = {|&<>"'</question><judge>|} in
   let escaped = {|&amp;&lt;&gt;&quot;&apos;&lt;/question&gt;&lt;judge&gt;|} in
   let panel_answer : Fusion_types.panel_answer =
-    { model = untrusted; answer = untrusted; usage = Fusion_types.zero_usage }
+    { model = untrusted; answer = untrusted; usage = Fusion_types.unreported_usage }
   in
   let prompt =
     Fusion_judge.compose_prompt ~question:untrusted
@@ -104,7 +104,7 @@ let test_panel_outcome_accepts_free_text () =
   | Ok (answer, usage) ->
     check string "free text is the answer, trimmed"
       "Eio is production-ready for most new projects." answer;
-    check usage_t "missing provider usage defaults to zero" Fusion_types.zero_usage
+    check usage_t "missing provider usage stays unknown" Fusion_types.unreported_usage
       usage
   | Error (failure, _usage) ->
     fail ("expected free-text answer, got failure: "
@@ -213,7 +213,7 @@ let test_participation_and_attribution () =
   let module A = Fusion_attribution in
   let panel =
     [ T.Answered { model="A"; answer="first"; usage=sample_usage }
-    ; T.Failed { failed_model="B"; reason=T.Timeout; usage=T.zero_usage } ]
+    ; T.Failed { failed_model="B"; reason=T.Timeout; usage=T.unreported_usage } ]
   in
   let scope = A.scope ~panel ~priors:[] in
   let parse field value =
@@ -252,6 +252,34 @@ let test_participation_and_attribution () =
   check (list string) "direct model remains distinct" ["C"] (A.originals mixed);
   check (list string) "indirect attribution remains explicit" ["A"] (A.inherited mixed)
 
+let test_usage_coverage () =
+  let module T = Fusion_types in
+  let zero = T.reported_usage ~input:0 ~output:0 in
+  let panel second = T.panel_total
+      [ T.Answered {model="A";answer="first";usage=sample_usage}
+      ; T.Answered {model="B";answer="second";usage=second} ] in
+  let partial = panel T.unreported_usage and complete = panel zero in
+  check (option int) "partial input" (Some 1234) partial.input_tokens;
+  check (option int) "partial output" (Some 567) partial.output_tokens;
+  check int "one reporter" 1 partial.observed_attempts;
+  check int "two respondents" 2 partial.total_attempts;
+  check int "zero is a report" 2 complete.observed_attempts;
+  check (option int) "missing is never zero" None T.unreported_usage.input_tokens;
+  let retried = T.add_usage T.not_invoked (T.add_usage sample_usage T.unreported_usage) in
+  check int "build failures did not call the runtime" 2 retried.total_attempts;
+  check bool "walk order" true (retried.attempts =
+    [T.Not_invoked; T.Reported {input=1234;output=567}; T.Unreported]);
+  let wire = T.usage_to_yojson retried in
+  (match T.usage_of_yojson wire with
+   | Ok read -> check usage_t "coverage reloads" retried read
+   | Error detail -> fail detail);
+  let altered = `Assoc (("observed_attempts",`Int 2) ::
+      List.remove_assoc "observed_attempts" (Yojson.Safe.Util.to_assoc wire)) in
+  check bool "invented report rejected" true (Result.is_error (T.usage_of_yojson altered));
+  let huge = T.reported_usage ~input:max_int ~output:0 in
+  check (option int) "overflow never resets the subtotal" None
+    (T.add_usage (T.add_usage huge sample_usage) sample_usage).input_tokens
+
 let () =
   run "fusion_judge_usage"
     [ ( "output_contract"
@@ -281,7 +309,8 @@ let () =
             test_judge_failure_classifies_timeouts
         ] )
     ; ( "attach_usage"
-      , [ test_case "success carries usage" `Quick test_attach_usage_on_success
+      , [ test_case "reported zero, missing usage and attempt order" `Quick test_usage_coverage
+        ; test_case "success carries usage" `Quick test_attach_usage_on_success
         ; test_case "parse failure carries usage" `Quick
             test_attach_usage_on_parse_failure
         ] )

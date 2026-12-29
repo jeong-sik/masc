@@ -658,6 +658,8 @@ let usage_of_muse_turn (acp_usage : Runtime_acp_usage.usage) (turn : Runtime_mus
   let output_tokens = total.Runtime_muse_session_log.output_tokens in
   { input_tokens
   ; output_tokens
+  ; input_reported = true
+  ; output_reported = true
   ; cached_read_tokens = Some total.Runtime_muse_session_log.cache_read_tokens
   ; cached_write_tokens = Some (Runtime_muse_session_log.total_cache_write_tokens turn)
   ; thought_tokens = total.Runtime_muse_session_log.reasoning_tokens
@@ -1031,6 +1033,8 @@ let prompt
          streamed_usage :=
            { input_tokens = Option.value prompt_tokens ~default:prev.input_tokens
            ; output_tokens = Option.value completion_tokens ~default:prev.output_tokens
+           ; input_reported = Option.is_some prompt_tokens || prev.input_reported
+           ; output_reported = Option.is_some completion_tokens || prev.output_reported
            ; cached_read_tokens =
                (match cached_tokens with
                 | Some _ -> cached_tokens
@@ -1084,9 +1088,7 @@ let prompt
            in
            let raw_usage = Runtime_acp_session_update.parse_prompt_usage_of_profile profile json in
            let merged_usage =
-             if raw_usage.total_tokens > 0
-                || raw_usage.input_tokens > 0
-                || raw_usage.output_tokens > 0
+             if raw_usage.input_reported || raw_usage.output_reported || raw_usage.total_tokens > 0
              then
                { raw_usage with
                  context_used = !last_context_used

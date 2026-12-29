@@ -567,8 +567,13 @@ let test_withdraw_waiting_requests () =
   with_readers base_path @@ fun _ person set ->
   let module Scheduler = Llm_provider.Slot_scheduler in
   let runtime_id = F.cli_primary_runtime in
+  let runtime = Option.get (Runtime.get_runtime_by_id runtime_id) in
+  let client = Exact_lane_slots.Cli_slot { runtime_id; runtime = Some runtime } in
+  check (option int) "the registered client handles its own output reservation"
+    (Some (Runtime_instance.max_context_of_runtime runtime))
+    (Option.map Llm_provider.Input_budget.to_int (Exact_lane_slots.input_budget client));
   let seats =
-    match Option.bind (Runtime.get_runtime_by_id runtime_id) Exact_lane_slots.account_scheduler with
+    match Exact_lane_slots.account_scheduler runtime with
     | Some seats -> seats
     | None -> fail "missing client account"
   in
@@ -1039,17 +1044,22 @@ let test_fact_waits_for_the_slot_that_did_not_refuse () =
     let busy = Atomic.make true in
     let refusing, refused = scene_server ~sw ~net ~clock (fun claims body ->
       if claims = [peer] then answered body else bad_request) in
-    let references body =
+    (* On the next tick the remaining slot sees both search and
+       classification. Only the latter carries neighbors. *)
+    let classifications = Atomic.make [] in
+    let evidence () = List.rev_map snd (Atomic.get classifications) in
+    let classify _ body =
       let open Yojson.Safe.Util in
-      let row = classification_input (user_content body) |> member "new_facts" |> to_list |> List.hd in
-      List.length (to_list (member "neighbors" row)), to_int (member "omitted_neighbors" row)
+      let input = classification_input (user_content body) in
+      let row = input |> member "new_facts" |> to_list |> List.hd in
+      let neighbors = List.length (to_list (member "neighbors" row)) in
+      let receipt = neighbors, to_int (member "omitted_neighbors" row) in
+      Atomic.set classifications ((input, receipt) :: Atomic.get classifications);
+      if Atomic.get busy then overloaded
+      else if neighbors > 0 then too_large
+      else answered body
     in
-    let waiting, waited =
-      scene_server ~sw ~net ~clock (fun _ body ->
-        if Atomic.get busy then overloaded
-        else if fst (references body) > 0 then too_large
-        else answered body)
-    in
+    let waiting, waited = scene_server ~sw ~net ~clock classify in
     publish_lane base_path [ refusing.base_url; waiting.base_url ];
     commit_facts ~base_path ~keeper_id:"reviewer" [peer];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
@@ -1058,8 +1068,13 @@ let test_fact_waits_for_the_slot_that_did_not_refuse () =
       (* Calibrate the fixture from the real rendered request. Without
          reserving output, even the narrow slot would keep the neighbor.
          Both targets are catalog-only, with no runtime observation. *)
-      let full = match F.request_bodies waiting with
-        | [body] when references body = (1, 0) -> String.length (user_content body)
+      let full = match Atomic.get classifications with
+        | [input, (1, 0)] ->
+          (* Measure before a provider can append its schema instructions. *)
+          let key = Prompt_names.workspace_memory_curator and variable = "workspace_memory_changes" in
+          Prompt_registry.render_resolved_prompt_template ~required_variables:[variable]
+            key (Prompt_registry.resolve_prompt key) [variable, Yojson.Safe.to_string input]
+          |> Result.get_ok |> String.length
         | _ -> fail "expected one classification with the peer as evidence"
       in
       let wide = "wide" and narrow = "narrow" in
@@ -1070,13 +1085,14 @@ let test_fact_waits_for_the_slot_that_did_not_refuse () =
       after_pass ~clock base_path (fun () ->
         ignore (F.publish_registry ~max_output_tokens:(Some (full / 2)) ~lane_id:curator_lane_id
           ~slot_ids:[wide; narrow] catalog));
-      let evidence () = List.map references (F.request_bodies waiting) in
       check (list (pair int int)) "the wide slot still admits the neighbor before its veto"
         [1, 0; 1, 0] (evidence ());
       check int "not set aside" 0 (set_aside base_path);
       tick ~clock base_path;
       check (list (list string)) "one refusal in each generation" [[peer]; [fact]; [fact]] (refused ());
       check (list (list string)) "the other slot is asked again" [[fact]; [fact]; [fact]] (waited ());
+      check (list (pair int int)) "the busy retry is packed for the remaining slot"
+        [1, 0; 1, 0; 0, 1] (evidence ());
       Atomic.set busy false;
       tick ~clock base_path;
       check (list (list string)) "the veto still holds" [[peer]; [fact]; [fact]] (refused ());

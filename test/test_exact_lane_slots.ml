@@ -18,13 +18,13 @@ let requirement =
 let unknown_runtime runtime_id = Slots.Cli_slot { runtime_id; runtime = None }
 
 (* An admitted HTTP target, so a slot can carry a real target. *)
-let admitted_target () =
+let admitted_target ?max_context () =
   let target : Exact.declared_target =
     { target_ref = "openrouter.probe"
     ; binding =
         Llm_provider.Provider_config.make
           ~kind:Llm_provider.Provider_config.OpenAI_compat
-          ~provider_id:"openrouter" ~model_id:"z-ai/glm-5.3-flash"
+          ~provider_id:"openrouter" ~model_id:"z-ai/glm-5.3-flash" ?max_context
           ~base_url:"https://openrouter.ai/api/v1" ~request_path:"/chat/completions" ()
     ; credential = Exact.Credential_not_declared
     ; body_timeout_s = None
@@ -45,7 +45,7 @@ let rests_on failure = Slots.rests (Slots.Cli_failed { runtime_id = "cli.a"; fai
 let test_slot_input_budget () =
   let module Budget = Llm_provider.Input_budget in
   let slot_id = "openrouter.probe" in
-  let target = admitted_target () in
+  let target = admitted_target ~max_context:3 () in
   let context = Result.get_ok (Budget.resolve_context_limit (Exact.projection_target target).config) in
   let observation : Runtime_exact_output_registry.runtime_observation =
     { candidate = Runtime_candidate_backpressure.create_candidate ~binding:(Http_binding_unavailable slot_id)
@@ -54,12 +54,13 @@ let test_slot_input_budget () =
   in
   let limit output =
     let admitted_target = Exact.admitted_target_with_max_tokens target output in
-    match Slots.input_budget (Http_slot { slot_id; admitted_target; runtime_observation = Some observation }) with
-    | Some budget -> Budget.to_int budget
-    | None -> fail "expected an input budget for the admitted target"
+    Slots.input_budget (Http_slot { slot_id; admitted_target; runtime_observation = Some observation })
+    |> Option.map Budget.to_int
   in
-  check int "one token left for generation" (context - 1) (limit 1);
-  check int "the same published runtime on a second lane" (context - 2) (limit 2);
+  check (option int) "one token left for generation" (Some (context - 1)) (limit 1);
+  check (option int) "the same published runtime on a second lane" (Some (context - 2)) (limit 2);
+  check (option int) "reserving the whole window leaves no input budget" None (limit context);
+  check (option int) "the reservation exceeds the window" None (limit (context + 1));
   check bool "an absent client contributes no capacity" true
     (Option.is_none (Slots.input_budget (unknown_runtime "ghost.a")))
 ;;

@@ -142,6 +142,19 @@ let exact_snapshot_of_head_bytes ~session_dir ~expected_session_id head_bytes =
       ~expected_session_id ~content:(Objects.head_content_digest head) ~proof:None checkpoint
 ;;
 
+(* The head's content digest covers the chain over every message it names, so
+   the reference is the whole history's though the messages before the tail
+   are not read. *)
+let tail_of_head_bytes ~session_dir ~expected_session_id ~from head_bytes =
+  match decode_head_tail_off_scheduler ~session_dir ~from head_bytes with
+  | Error error -> Error (Ref_read_failed (classify_objects_error error))
+  | Ok (head, checkpoint, proof) ->
+    exact_snapshot_of_checkpoint
+      ~expected_session_id ~content:(Objects.head_content_digest head) ~proof:(Some proof) checkpoint
+    |> Result.map (fun snapshot ->
+      Keeper_checkpoint_store_load.tail_of_read checkpoint proof, snapshot.reference)
+;;
+
 let load_ref_and_head_locked ~session_dir ~expected_session_id =
   let canonical_path =
     agent_core_checkpoint_path

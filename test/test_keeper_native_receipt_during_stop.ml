@@ -207,7 +207,7 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~ended_by ~settled_
     let binding : Native.binding =
       {base_path=root; keeper_name; operation_id;
        execution_digest=operation.execution_digest; session_dir; session_id} in
-    (match Native.load ~binding |> require "load native admission" with
+    (match Native.load ~binding ~from:(fun () -> 0) |> require "load native admission" with
      | Native.No_pending -> ()
      | Native.Resume _ | Native.Effect_unknown -> fail "a fresh operation has a native call");
     let tools = if not settled_tools then [] else

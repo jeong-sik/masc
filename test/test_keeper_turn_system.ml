@@ -890,7 +890,11 @@ let prepare_context ?(instructions = "keeper fixture instructions") ?checkpoint 
   in
   let admitted =
     Option.map
-      (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system })
+      (fun checkpoint ->
+         match recorded_system with
+         | None -> Keeper_turn_start.Saved_checkpoint checkpoint
+         | Some system ->
+           Keeper_turn_start.Cut_call { history = Keeper_turn_history.Full checkpoint; system })
       checkpoint
   in
   match

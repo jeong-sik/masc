@@ -14,6 +14,7 @@ type tail =
   ; proof : Objects.proof
   }
 
+let tail_of_read checkpoint proof = { checkpoint; base = Objects.proof_base proof; proof }
 let tail_with_checkpoint (tail : tail) checkpoint = { tail with checkpoint }
 
 (* A tail save plans after or onto the tail's base, so its written proof has
@@ -110,7 +111,7 @@ let load_agent_core_as : type a.
             in
             published ~objects head;
             let proof = kept ~keeper_name proof in
-            Ok { checkpoint = ckpt; base = Objects.proof_base proof; proof })
+            Ok (tail_of_read ckpt proof))
        | Read_proven ->
          (match decode_head_proven_off_scheduler ~session_dir bytes with
           | Error e -> Error (classify_objects_error e)

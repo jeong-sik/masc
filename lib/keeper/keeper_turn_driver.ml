@@ -142,11 +142,12 @@ let observe_native_attempt
 (* The runtime that ran the native execution this turn goes on with. The walk
    asks before it orders its candidates. Each attempt asks again, because a
    candidate before it can have ended that execution. *)
-let native_runtime_of = function
+let native_runtime_of ~history_front = function
   | None -> Ok None
   | Some binding ->
     let* admission =
       Keeper_direct_native_continuation.load ~binding
+        ~from:(fun () -> Keeper_turn_history.front_first_message history_front)
       |> Result.map_error (fun detail -> Agent_core.Error.Internal detail)
     in
     (match admission with
@@ -352,7 +353,7 @@ let run_named
          checkpoint.runtime_id)
       official_client_continuation
   in
-  let* native_runtime = native_runtime_of native_binding in
+  let* native_runtime = native_runtime_of ~history_front native_binding in
   let* (candidates : Keeper_walk_candidates.t) =
     Keeper_walk_candidates.choose
       ~keeper_name
@@ -582,7 +583,7 @@ let run_named
           Option.map (Keeper_official_client_attempt.Effect_cell.watch_text effect_cell) on_event
         else on_event
       in
-      match native_runtime_of native_binding with
+      match native_runtime_of ~history_front native_binding with
       | Error error ->
         { (refused_before_dispatch error) with
           effect_disposition = Keeper_provider_attempt_effect.Observation_unavailable }

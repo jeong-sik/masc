@@ -358,8 +358,9 @@ let run_turn
   | Ok ctx ->
   let ctx = match admitted with
     | None -> ctx
-    | Some { Keeper_turn_start.checkpoint; recorded_system = _ } ->
-      let history = Keeper_turn_history.Full checkpoint in
+    | Some admitted ->
+      let history = Keeper_turn_start.admitted_history admitted in
+      let checkpoint = Keeper_turn_history.checkpoint history in
       { ctx with Keeper_run_context.ctx_work =
           Keeper_context_runtime.context_of_turn_history history
       ; history

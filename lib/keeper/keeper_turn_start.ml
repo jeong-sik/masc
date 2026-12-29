@@ -10,9 +10,16 @@ type recorded_system =
   }
 
 type admitted =
-  { checkpoint : Agent_core.Checkpoint.t
-  ; recorded_system : recorded_system option
-  }
+  | Cut_call of
+      { history : Keeper_turn_history.t
+      ; system : recorded_system
+      }
+  | Saved_checkpoint of Agent_core.Checkpoint.t
+
+let admitted_history = function
+  | Cut_call { history; system = _ } -> history
+  | Saved_checkpoint checkpoint -> Keeper_turn_history.Full checkpoint
+;;
 
 type system_source =
   | Recorded of recorded_system
@@ -106,6 +113,12 @@ let unsaved_after_tail ~(config : Workspace.config) ~keeper_name ~trace_id ~sess
   client_turns @ stored_turns
 ;;
 
+let composes_from_the_history runtime_id =
+  match Keeper_carried_front.composer_of_runtime (Runtime.get_runtime_by_id runtime_id) with
+  | Keeper_carried_front.Composes_from_the_history -> Some runtime_id
+  | Keeper_carried_front.Hands_over_its_own_list | Keeper_carried_front.Not_materialized -> None
+;;
+
 (* The Agent Core runtime that composes the turn's first request from the
    history: the head of the walk a fresh turn takes, as the turn driver orders
    it. [None] when an official client hands over its own list or the catalog
@@ -127,9 +140,7 @@ let first_composer ~keeper_name ~runtime_id ~model_choice =
   in
   let open Option.Syntax in
   let* head = Keeper_walk_order.first_request_head ~now ~walk ~spill ~model_choice runtime_id in
-  match Keeper_carried_front.composer_of_runtime (Runtime.get_runtime_by_id head) with
-  | Keeper_carried_front.Composes_from_the_history -> Some head
-  | Keeper_carried_front.Hands_over_its_own_list | Keeper_carried_front.Not_materialized -> None
+  composes_from_the_history head
 ;;
 
 (* Where the first request's range opens against the last request on
@@ -239,17 +250,55 @@ let read ~config ~(meta : keeper_meta) ~base_dir ~runtime_id ~model_choice =
   read_from (Keeper_history_reach.from reach)
 ;;
 
-let of_admitted ~config ~(meta : keeper_meta) ~base_dir ~runtime_id ~model_choice
-      { checkpoint; recorded_system } =
+type cut_call_tail =
+  | Stands
+  | Starts_too_late of { from : int }
+  | Needs_whole_history of string
+
+(* The canonical holds the messages before a tail for every save of it, so
+   the tail's base has to be a closed turn's end there too. The canonical can
+   have moved on since the call was cut. *)
+let canonical_holds_base ~keeper_name ~trace_id ~session_dir (tail : Store.tail) =
+  match
+    Store.load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id:trace_id
+      ~from:tail.base.base_messages
+  with
+  | Error error ->
+    Error ("the canonical was not read: " ^ Store.checkpoint_load_error_to_string error)
+  | Ok canonical
+    when canonical.base.base_messages = tail.base.base_messages
+         && String.equal
+              (canonical.base.base_chain :> string)
+              (tail.base.base_chain :> string) -> Ok ()
+  | Ok _ -> Error "the canonical has no closed turn that ends where the cut call's history starts"
+;;
+
+let judge_cut_call_tail ~config ~keeper_name ~trace_id ~session_dir ~reach ~runtime_id
+      (tail : Store.tail) =
+  let first_message = tail.base.base_messages in
+  let messages = tail.checkpoint.messages in
+  match Keeper_history_reach.further_back reach ~first_message messages with
+  | Some from -> Starts_too_late { from }
+  | None ->
+    let composer = composes_from_the_history runtime_id in
+    (match lane_on_tail ~config ~keeper_name ~trace_id ~composer ~first_message messages with
+     | Error reason -> Needs_whole_history (whole_history_required_to_string reason)
+     | Ok (_ : Keeper_turn_system.lane) ->
+       (match canonical_holds_base ~keeper_name ~trace_id ~session_dir tail with
+        | Ok () -> Stands
+        | Error reason -> Needs_whole_history reason))
+;;
+
+let of_admitted ~config ~(meta : keeper_meta) ~base_dir ~runtime_id ~model_choice admitted =
   let keeper_name = meta.name in
   let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   { session = Keeper_context_runtime.create_session ~session_id:trace_id ~base_dir
-  ; saved = Loaded (Keeper_turn_history.Full checkpoint)
+  ; saved = Loaded (admitted_history admitted)
   ; unsaved = []
   ; system_source =
-      (match recorded_system with
-       | Some recorded -> Recorded recorded
-       | None ->
+      (match admitted with
+       | Cut_call { history = _; system } -> Recorded system
+       | Saved_checkpoint checkpoint ->
          let composer = first_composer ~keeper_name ~runtime_id ~model_choice in
          Rendered_on (lane_on_whole ~config ~keeper_name ~trace_id ~composer checkpoint.messages))
   }

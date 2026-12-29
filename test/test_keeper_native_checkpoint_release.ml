@@ -183,7 +183,7 @@ let run_call ~scenario root =
       check_exact "resuming releases the checkpoint the suspension named";
       Keeper_operation_runner.Operation_succeeded {outcome_ref="resumed"}
     | (Replace_then_settle | Suspend_then_resume | Removal_fails), _ ->
-      (match Native.load ~binding |> require "load native admission" with
+      (match Native.load ~binding ~from:(fun () -> 0) |> require "load native admission" with
        | Native.No_pending -> ()
        | Native.Resume _ | Native.Effect_unknown -> fail "a fresh operation has a native call");
       let first = native_call ~turn_sw ~binding ~checkpoint:None

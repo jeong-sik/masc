@@ -39,7 +39,16 @@ let tool_reply =
 let final_reply =
   {|{"id":"context-final","model":"native-context-model","choices":[{"index":0,"message":{"role":"assistant","content":"context saved"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|}
 
-let run_phase ~child root =
+(* Where the restarted call's history is read back to, and the first message it
+   then holds. *)
+type reads =
+  { from : int
+  ; first_message : int
+  }
+
+let reads_whole = { from = 0; first_message = 0 }
+
+let run_phase ?(reads = reads_whole) ~child root =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -82,7 +91,8 @@ let run_phase ~child root =
     let binding : Native.binding =
       {base_path=root; keeper_name; operation_id;
        execution_digest=operation.execution_digest; session_dir; session_id} in
-    let admission = Native.load ~binding |> require "load native admission" in
+    let admission = Native.load ~binding ~from:(fun () -> reads.from)
+      |> require "load native admission" in
     let context, history, input = match child, admission with
       | true, Native.No_pending ->
         let context = Agent_core.Context.create () in
@@ -95,14 +105,16 @@ let run_phase ~child root =
         Native.New_input {blocks=[Agent_core.Types.Text goal]; metadata=[]}
       | false, Native.Resume resumed ->
         (* The production restore point precedes all closures below. *)
-        check (list string) "the restarted call holds the whole history its turn read the end of"
-          (texts closed_history @ [goal])
+        let history = Native.history resumed in
+        check int "the restarted call reads its history back to a closed turn" reads.first_message
+          (Keeper_turn_history.first_message history);
+        check (list string) "it holds what its turn held from there on, and its input"
+          (texts (List.drop reads.first_message closed_history) @ [goal])
           (texts (Native.initial_messages resumed)
            @ (match Native.input resumed with
               | Native.New_input {blocks; metadata=_} -> [Llm_provider.Types.text_of_content blocks]
               | Native.Continue_from_checkpoint -> fail "the call began with an input"));
-        Native.restored_context resumed, Keeper_turn_history.Full (Native.checkpoint resumed),
-        Native.input resumed
+        Native.restored_context resumed, history, Native.input resumed
       | true, (Native.Resume _ | Native.Effect_unknown)
       | false, (Native.No_pending | Native.Effect_unknown) ->
         fail "expected a fresh child scope and an Active parent continuation" in
@@ -166,6 +178,9 @@ let run_phase ~child root =
     let retained = Keeper_checkpoint_store.load_retained_exact_snapshot
         ~session_dir ~reference:call.checkpoint |> require "retained final checkpoint"
       |> Keeper_checkpoint_store.exact_snapshot_checkpoint in
+    check (list string) "the retained checkpoint is the whole history, whatever the call read"
+      (texts closed_history @ [goal])
+      (texts (List.take (List.length closed_history + 1) retained.messages));
     List.iter (fun (key, value) ->
       check bool (key ^ " persists in the retained native checkpoint") true
         (Agent_core.Context.get retained.context key = Some (`String value)))
@@ -215,7 +230,7 @@ let run_phase ~child root =
      |> require "read Owner acceptance"
      |> Keeper_native_call.equal_state Keeper_native_call.No_native_call)
 
-let test_active_context_restart () =
+let test_active_context_restart reads () =
   let root = Filename.temp_dir "keeper-native-context-" "" in
   Fun.protect ~finally:(fun () ->
     Eio_main.run (fun env -> Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root)))
@@ -227,7 +242,7 @@ let test_active_context_restart () =
             (fun () -> Eio.Process.await process) with
         | `Exited code -> check int "interrupted with Active receipt before tool execution" crash_exit code
         | `Signaled signal -> failf "child died from signal %d" signal));
-      run_phase ~child:false root)
+      run_phase ~reads ~child:false root)
 
 let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain_consume () =
   let root = Filename.temp_dir "keeper-native-input-" "" in
@@ -508,7 +523,7 @@ let test_retired_input_history_cut turn_start () =
   check (list string) "the call's checkpoint is retained whole" (texts before @ [goal; "context saved"])
     (texts original.messages);
   let whole_cut={original with messages=List.take (List.length original.messages-1) original.messages} in
-  let cut={whole_cut with messages=Keeper_turn_history.from_front front whole_cut.messages |> Option.get} in
+  let cut={whole_cut with messages=Keeper_turn_history.from_front front ~first_message:0 whole_cut.messages |> Option.get} in
   let config={config with context=Some cut.context} in
   let prepare ?retired_history_cut candidate=Native.prepare ~binding ~front ~runtime_id ~config
       ~agent_core_checkpoint:(Some candidate) ~input:Native.Continue_from_checkpoint
@@ -677,7 +692,12 @@ let () = match Array.to_list Sys.argv with
          test_a_second_call_keeps_the_first_ones_tool_result;
        test_case "a decoded seed keeps the cut" `Quick test_a_decoded_seed_keeps_the_cut;
        test_case "resumed tool and hook changes reach durable checkpoint"
-        `Quick test_active_context_restart;
+        `Quick (test_active_context_restart reads_whole);
+       test_case "a restarted call goes on from the end of its history" `Quick
+         (test_active_context_restart {from=tail_first_message; first_message=tail_first_message});
+       test_case "a restarted call read back from past its end holds its last closed turn" `Quick
+         (test_active_context_restart
+            {from=2 * List.length closed_history; first_message=tail_first_message});
        test_case "first input checkpoint precedes native terminal settlement"
          `Quick (test_native_input_checkpoint_order ~uncertain_consume:false);
        test_case "uncertain input consumption never rolls retained state back"

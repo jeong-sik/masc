@@ -254,7 +254,7 @@ let check_resume_authority ~env ~root binding =
     | Node_opened _ | Node_closed _ | Node_updated _ -> None) in
   check int "Core has one committed target ToolResult before checkpoint" 1 (List.length results);
   let before = native_state binding in
-  (match Native.load ~binding:{binding with execution_digest=String.make 64 '0'} with
+  (match Native.load ~binding:{binding with execution_digest=String.make 64 '0'} ~from:(fun () -> 0) with
    | Error _ -> () | Ok _ -> fail "foreign operation digest reused the Active receipt");
   check bool "refused digest does not alter receipt" true
     (Keeper_native_call.equal_state before (native_state binding));
@@ -263,6 +263,25 @@ let check_resume_authority ~env ~root binding =
     Agent_core.History.of_wire_block (Agent_core.History.Memory_store.create ()) (List.hd results)
     |> Result.get_ok in
   {original_call=call; canonical_result}
+
+(* The restarted turn holds the cut call's history from where an ordinary turn
+   reads its own, not whole. *)
+let check_reads_history_end ~config ~meta binding =
+  let whole = match native_state binding with
+    | Keeper_native_call.Active call -> retained ~session_dir:binding.Native.session_dir call.checkpoint
+    | No_native_call | Terminal_unacknowledged _ -> fail "restart lost its Active native receipt" in
+  match Keeper_turn_resume.load ~config ~meta ~binding with
+  | Ok (Keeper_turn_resume.Native_call resumed, _) ->
+    let history = Native.history resumed in
+    check int "the cut call reads the end of its history" turn_reads_from
+      (Keeper_turn_history.first_message history);
+    check bool "and holds every message from there on" true
+      (List.equal ( = ) (List.drop turn_reads_from whole.Agent_core.Checkpoint.messages)
+         (Keeper_turn_history.checkpoint history).messages)
+  | Ok ((Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), _) ->
+    fail "the restarted turn does not go on with the cut call"
+  | Error (Keeper_turn_resume.Unloadable why) -> fail why
+  | Error (Keeper_turn_resume.Handed_to_next_turn _) -> fail "the cut call was handed to the next turn"
 
 (* The call that needs a person. The host makes no such call itself, so the
    model that gets the approval makes it. *)
@@ -495,7 +514,9 @@ streaming = false
     if runs_again then
       check bool "the call of the run that ended is not the next run's" true
         (Keeper_native_call.equal_state Keeper_native_call.No_native_call (native_state binding))
-    else if not fresh then resumed_proof := Some (check_resume_authority ~env ~root binding);
+    else if not fresh then (
+      check_reads_history_end ~config ~meta binding;
+      resumed_proof := Some (check_resume_authority ~env ~root binding));
     (* The stream route asks the same questions before it dispatches the
        claimed run. This fixture writes no event journal, and the process that
        died would have left events in it. *)

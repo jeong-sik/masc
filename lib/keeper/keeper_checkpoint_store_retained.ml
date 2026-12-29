@@ -194,6 +194,22 @@ let load_retained_snapshot ~session_dir ~reference =
   | Ok result -> result
   | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))
 
+let load_retained_tail ~session_dir ~(reference : Keeper_checkpoint_ref.t) ~from =
+  match
+    with_session_lock ~session_dir (fun session_dir ->
+      match read_retained_bytes_locked ~session_dir ~reference with
+      | Error _ as error -> error
+      | Ok bytes ->
+        (match
+           tail_of_head_bytes ~session_dir ~expected_session_id:reference.trace_id ~from bytes
+         with
+         | Error error -> Error (Source_unavailable error)
+         | Ok (tail, actual) when Keeper_checkpoint_ref.equal reference actual -> Ok tail
+         | Ok (_, actual) -> Error (Source_changed actual)))
+  with
+  | Ok result -> result
+  | Error detail -> Error (Source_unavailable (Ref_lock_failed detail))
+
 let context_of_fields fields =
   match String_assoc.find "context" fields with
   | One value ->

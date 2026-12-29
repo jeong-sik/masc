@@ -74,9 +74,7 @@ let with_run_checkpoint f =
   let config = Workspace.default_config base_dir in
   let prepare ?checkpoint () =
     let admitted =
-      Option.map
-        (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system = None })
-        checkpoint
+      Option.map (fun checkpoint -> Keeper_turn_start.Saved_checkpoint checkpoint) checkpoint
     in
     Keeper_run_context.prepare_run_context ~config ~meta
       ~profile_defaults:Keeper_types_profile_defaults.empty_keeper_profile_defaults

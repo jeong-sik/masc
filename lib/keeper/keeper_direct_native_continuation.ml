@@ -22,7 +22,7 @@ type input =
 
 type resumed =
   { call : Native.t
-  ; checkpoint : Agent_core.Checkpoint.t
+  ; history : Keeper_turn_history.t
   ; initial_messages : Agent_core.Types.message list
   ; system_prompt : string
   ; input : input
@@ -52,9 +52,10 @@ let state binding =
 
 let runtime_id resumed = resumed.call.runtime_id
 let system_prompt (resumed : resumed) = resumed.system_prompt
-let checkpoint (resumed : resumed) = resumed.checkpoint
+let history (resumed : resumed) = resumed.history
+let checkpoint (resumed : resumed) = Keeper_turn_history.checkpoint resumed.history
 let restored_context (resumed : resumed) =
-  Agent_core.Context.copy ~eio:true resumed.checkpoint.context
+  Agent_core.Context.copy ~eio:true (checkpoint resumed).context
 let initial_messages (resumed : resumed) = resumed.initial_messages
 let input (resumed : resumed) = resumed.input
 let accepted_receipt_waits (resumed : resumed) = resumed.accepted_receipt_waits
@@ -73,10 +74,12 @@ let validate_scope binding (checkpoint : Agent_core.Checkpoint.t) =
       (Keeper_execution_scope_id.direct_operation binding.operation_id) -> Ok ()
   | Some _ | None -> Error "native checkpoint does not own the direct operation"
 
+let validate_session binding reference =
+  if Keeper_id.Trace_id.to_string reference.Keeper_checkpoint_ref.trace_id = binding.session_id
+  then Ok () else Error "native checkpoint belongs to another session"
+
 let load_checkpoint_snapshot binding reference =
-  let* () =
-    if Keeper_id.Trace_id.to_string reference.Keeper_checkpoint_ref.trace_id = binding.session_id
-    then Ok () else Error "native checkpoint belongs to another session" in
+  let* () = validate_session binding reference in
   let* snapshot = Checkpoint.load_retained_exact_snapshot
       ~session_dir:binding.session_dir ~reference
     |> Result.map_error (fun _ -> "exact native checkpoint is unavailable") in
@@ -84,14 +87,39 @@ let load_checkpoint_snapshot binding reference =
   let* () = validate_scope binding checkpoint in
   Ok snapshot
 
-let load_checkpoint binding reference =
-  load_checkpoint_snapshot binding reference |> Result.map Checkpoint.exact_snapshot_checkpoint
+(* A retained checkpoint read back to message [from] of its history. *)
+let load_history binding ~from reference =
+  let* () = validate_session binding reference in
+  let* history = Keeper_turn_history.load_retained ~session_dir:binding.session_dir ~reference ~from
+    |> Result.map_error (fun _ -> "exact native checkpoint is unavailable") in
+  let* () = validate_scope binding (Keeper_turn_history.checkpoint history) in
+  Ok history
 
-let restore_checkpoints binding (call : Native.t) =
+(* Two histories that start at the same message with the same stored chain
+   before it, so what they hold in memory tells whether one begins the
+   other. *)
+let start_alike left right =
+  match left, right with
+  | Keeper_turn_history.Full _, Keeper_turn_history.Full _ -> true
+  | Tail left, Tail right ->
+    left.base.base_messages = right.base.base_messages
+    && String.equal (left.base.base_chain :> string) (right.base.base_chain :> string)
+  | Full _, Tail _ | Tail _, Full _ -> false
+
+let load_seed_and_checkpoint binding (call : Native.t) ~from =
+  let load ~from =
+    let* seed = load_history binding ~from call.seed_checkpoint in
+    let* checkpoint = load_history binding ~from call.checkpoint in
+    Ok (seed, checkpoint) in
+  let* seed, checkpoint = load ~from in
+  if start_alike seed checkpoint then Ok (seed, checkpoint) else load ~from:0
+
+let restore_checkpoints binding (call : Native.t) ~from =
   let* () = if call.operation_digest = binding.execution_digest then Ok ()
     else Error "native call operation input changed" in
-  let* seed = load_checkpoint binding call.seed_checkpoint in
-  let* checkpoint = load_checkpoint binding call.checkpoint in
+  let* seed_history, history = load_seed_and_checkpoint binding call ~from in
+  let seed = Keeper_turn_history.checkpoint seed_history in
+  let checkpoint = Keeper_turn_history.checkpoint history in
   let* () = if seed.agent_name = checkpoint.agent_name && seed.model = checkpoint.model
       && List_util.is_prefix ~equal:( = ) seed.messages checkpoint.messages then Ok ()
     else Error "native checkpoint no longer contains its exact admitted seed" in
@@ -101,14 +129,15 @@ let restore_checkpoints binding (call : Native.t) =
   let* initial_messages, input = match call.api with
     | Native.Continue_from_checkpoint -> Ok (seed.messages, Continue_from_checkpoint)
     | Native.New_input {seed_message_count} ->
-      (match List.nth_opt seed.messages seed_message_count with
-       | Some {Agent_core.Types.role = User; content; metadata; _}
-         when List.length seed.messages = seed_message_count + 1 ->
-         Ok (List.take seed_message_count seed.messages,
-             New_input {blocks=content; metadata})
-       | Some {Agent_core.Types.role = (User | Assistant | System | Tool); _}
-       | None -> Error "native seed does not contain its exact original input") in
-  Ok (seed, checkpoint, initial_messages, system_prompt, input)
+      (* The count is the whole seed's: the messages before a tail are in it. *)
+      let first_message = Keeper_turn_history.first_message seed_history in
+      (match List.rev seed.messages with
+       | {Agent_core.Types.role = User; content; metadata; _} :: before
+         when first_message + List.length before = seed_message_count ->
+         Ok (List.rev before, New_input {blocks=content; metadata})
+       | {Agent_core.Types.role = (User | Assistant | System | Tool); _} :: _
+       | [] -> Error "native seed does not contain its exact original input") in
+  Ok (seed, history, initial_messages, system_prompt, input)
 
 let execution_dir binding call_id =
   match Fs_compat.get_fs_opt () with
@@ -129,9 +158,10 @@ let open_projection binding call =
     | None -> Error "native execution runtime has not been initialized" in
   open_projection_using runtime binding call
 
-let restore binding call =
-  let* seed, retained, initial_messages, system_prompt, input =
-    restore_checkpoints binding call in
+let restore binding call ~from =
+  let* seed, history, initial_messages, system_prompt, input =
+    restore_checkpoints binding call ~from in
+  let retained = Keeper_turn_history.checkpoint history in
   let* projection = open_projection binding call in
   let* settled = Agent.Execution_projection.settled_tool_invocations projection
     |> Result.map_error Agent.Execution_projection.error_to_string in
@@ -151,8 +181,8 @@ let restore binding call =
      must carry it, otherwise strict repetition restore would conflict. *)
   let context = Agent_core.Context.copy ~eio:true retained.context in
   Keeper_repetition_context.save context recovered;
-  Ok {call; checkpoint={retained with context}; initial_messages; system_prompt; input;
-      accepted_receipt_waits}
+  Ok {call; history=Keeper_turn_history.with_checkpoint history {retained with context};
+      initial_messages; system_prompt; input; accepted_receipt_waits}
 
 let inspect_terminal binding call =
   let* projection = open_projection binding call in
@@ -230,18 +260,26 @@ let retired_evidence binding call disposition =
   | None -> Error "native terminal receipt has no matching terminal journal"
 
 (* The turn's list is from [front] on, and a call's checkpoints are retained
-   whole ([retain]). A whole list meets the turn's here. *)
-let as_the_turn_holds_it front messages =
-  Keeper_turn_history.from_front front messages
+   whole ([retain]). A list read from one, from message [first_message] on,
+   meets the turn's here. *)
+let as_the_turn_holds_it front ~first_message messages =
+  Keeper_turn_history.from_front front ~first_message messages
   |> Option.to_result ~none:"native call is not of the history this turn read"
+
+(* A retained checkpoint's messages from [front] on, with none before the
+   closed turn [front] is in read. *)
+let retained_from_front binding ~front reference =
+  let* history = load_history binding reference
+      ~from:(Keeper_turn_history.front_first_message front) in
+  as_the_turn_holds_it front ~first_message:(Keeper_turn_history.first_message history)
+    (Keeper_turn_history.checkpoint history).messages
 
 (* [messages] is a list from [front] on. A call that settled no tool has
    nothing to compare, so its history is not read. *)
 let retains_settled_results binding ~front (call : Native.t) ~messages = function
   | [] -> Ok true
   | results ->
-    let* seed = load_checkpoint binding call.seed_checkpoint in
-    let* seed = as_the_turn_holds_it front seed.messages in
+    let* seed = retained_from_front binding ~front call.seed_checkpoint in
     let* messages = messages () in
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       Keeper_native_result_retention.retains ~seed ~messages ~results)
@@ -249,7 +287,7 @@ let retains_settled_results binding ~front (call : Native.t) ~messages = functio
       "a settled native ToolResult holds media that does not decode: "
       ^ Agent_core.Error.to_string (Agent_core.Error.Media error))
 
-let load ~binding =
+let load ~binding ~from =
   let* observed = state binding in
   let ended = function
     | {Agent.recovery=Retire; _} -> No_pending
@@ -260,7 +298,7 @@ let load ~binding =
     let* terminal = reconcile_terminal binding call in
     (match terminal with
      | Some terminal -> Ok (ended terminal.disposition)
-     | None -> restore binding call |> Result.map (fun resumed -> Resume resumed))
+     | None -> restore binding call ~from:(from ()) |> Result.map (fun resumed -> Resume resumed))
   | Native.Terminal_unacknowledged (call, disposition) ->
     let* () = if call.operation_digest = binding.execution_digest then Ok ()
       else Error "terminal native call operation input changed" in
@@ -293,9 +331,9 @@ let binding_effect_observation ~binding =
     | {Agent.recovery=Operator_repair_required Effect_outcome_unknown; _} -> Ok false
     | {Agent.recovery=Retire; _} ->
       let* terminal = retired_evidence binding call disposition in
-      retains_settled_results binding ~front:Keeper_turn_history.starts_whole call
-        ~messages:(fun () -> load_checkpoint binding call.checkpoint
-          |> Result.map (fun (checkpoint : Agent_core.Checkpoint.t) -> checkpoint.messages))
+      let front = Keeper_turn_history.starts_whole in
+      retains_settled_results binding ~front call
+        ~messages:(fun () -> retained_from_front binding ~front call.checkpoint)
         terminal.settled_tool_results in
   let settled =
     let* observed = state binding in
@@ -387,7 +425,7 @@ let continue_active ~runtime binding (resumed : resumed) =
     Ok (Same_call (Agent.Resume_writer_exit_unproven call.locator))
   | Keeper_owner.Writer_exited ->
     let* retired = retire_uncollected ~runtime binding call
-        ~agent_name:resumed.checkpoint.agent_name in
+        ~agent_name:(checkpoint resumed).agent_name in
     (match retired with
      | None -> Ok (Same_call (Agent.Resume_after_writer_exit call.locator))
      | Some disposition ->
@@ -418,7 +456,9 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
     | Some cut when Native.equal_state cut.observed observed -> Ok ()
     | Some _ -> Error "retired native call changed after response-cut authorization" in
   let* resumed = match observed with
-    | Native.Active call -> restore binding call |> Result.map Option.some
+    | Native.Active call ->
+      restore binding call ~from:(Keeper_turn_history.front_first_message front)
+      |> Result.map Option.some
     | Native.No_native_call
     | Native.Terminal_unacknowledged (_, {Agent.recovery=Retire; _}) -> Ok None
     | Native.Terminal_unacknowledged
@@ -427,10 +467,11 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
   let* config, agent_core_checkpoint, input = match resumed with
     | None -> Ok (config, agent_core_checkpoint, input)
     | Some resumed ->
+      let retained = checkpoint resumed in
       let* () = if runtime_id = resumed.call.runtime_id
-          && config.name = resumed.checkpoint.agent_name
-          && config.model_id = resumed.checkpoint.model
-          && config.provider_cfg.model_id = resumed.checkpoint.model then Ok ()
+          && config.name = retained.agent_name
+          && config.model_id = retained.model
+          && config.provider_cfg.model_id = retained.model then Ok ()
         else Error "saved native runtime or model identity changed" in
       (* Keeper restored this context before building tools and hooks. They
          close over that object, so replacing it here would lose their new
@@ -438,13 +479,14 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
       let context = match config.context with
         | Some context -> context
         | None -> restored_context resumed in
-      let* initial_messages = as_the_turn_holds_it front resumed.initial_messages in
-      let* messages = as_the_turn_holds_it front resumed.checkpoint.messages in
+      let first_message = Keeper_turn_history.first_message resumed.history in
+      let* initial_messages = as_the_turn_holds_it front ~first_message resumed.initial_messages in
+      let* messages = as_the_turn_holds_it front ~first_message retained.messages in
       Ok ({config with system_prompt=resumed.system_prompt;
                        initial_messages;
                        context=Some context;
-                       checkpoint_sidecar=resumed.checkpoint.working_context},
-          Some {resumed.checkpoint with messages}, resumed.input) in
+                       checkpoint_sidecar=retained.working_context},
+          Some {retained with messages}, resumed.input) in
   let* input_trace = Keeper_id.Trace_id.of_string binding.session_id in
   let* input_source=match retired_history_cut with
     | None -> Ok (Option.map (Keeper_turn_history.on_front front) agent_core_checkpoint)
@@ -521,9 +563,11 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
             if not terminal.has_tool_attempts then Ok ()
             else
               let* expected = match retired_history_cut with
-                | None -> load_checkpoint binding previous.checkpoint
-                | Some cut -> Keeper_input_history_cut.cut_checkpoint cut.proof in
-              let* expected = as_the_turn_holds_it front expected.Agent_core.Checkpoint.messages in
+                | None -> retained_from_front binding ~front previous.checkpoint
+                | Some cut ->
+                  let* expected = Keeper_input_history_cut.cut_checkpoint cut.proof in
+                  as_the_turn_holds_it front ~first_message:0
+                    expected.Agent_core.Checkpoint.messages in
               if List_util.is_prefix ~equal:( = ) expected seed.messages
               then Ok ()
               else Error "next native call does not retain the settled call's exact history"

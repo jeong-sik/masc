@@ -22,6 +22,16 @@ val load_retained_exact_snapshot :
    checkpoint_cas_error)
   result
 
+(** {!load_retained_exact_snapshot} for the end of the retained history: the
+    messages from the latest closed-turn boundary at or before [from] on. The
+    reference is checked as for the whole, since the head names the chain over
+    every message. The messages before the boundary are not read, so nothing
+    is said about whether they are stored. The turn's kept proof is not
+    touched. *)
+val load_retained_tail :
+  session_dir:string -> reference:Keeper_checkpoint_ref.t -> from:int ->
+  (Keeper_checkpoint_store_load.tail, checkpoint_cas_error) result
+
 type 'current retained =
   | Retained_current of 'current
   | Retained_superseded of

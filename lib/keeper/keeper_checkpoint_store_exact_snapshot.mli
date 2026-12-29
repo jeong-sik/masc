@@ -91,6 +91,16 @@ val exact_snapshot_of_head_bytes :
    checkpoint_ref_load_error)
   result
 
+(** The tail of the history the head bytes name, read from the latest
+    closed-turn boundary at or before [from], and the reference of that whole
+    history. *)
+val tail_of_head_bytes :
+  session_dir:string ->
+  expected_session_id:Keeper_id.Trace_id.t ->
+  from:int ->
+  string ->
+  (Keeper_checkpoint_store_load.tail * Keeper_checkpoint_ref.t, checkpoint_ref_load_error) result
+
 val with_agent_core_exact_snapshot :
   session_dir:string ->
   session_id:string ->

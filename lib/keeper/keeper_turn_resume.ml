@@ -20,6 +20,34 @@ let of_gate_refusal = function
   | Gate.Decision_unusable why -> Unloadable (why ^ ". Send the request again.")
 ;;
 
+(* The end of a cut call's history, read back as an ordinary turn reads its
+   own ({!Keeper_turn_start.read}). [Starts_too_late] names an earlier message
+   each time, and message 0 gives no tail, so the reading ends. *)
+let load_native ~config ~(binding : Native.binding) =
+  let open Result.Syntax in
+  let { Native.keeper_name; session_dir; session_id = trace_id; _ } = binding in
+  let reach = lazy (Keeper_history_reach.read ~config ~keeper_name ~trace_id) in
+  let rec read_from from =
+    let* native = Native.load ~binding ~from in
+    match native with
+    | Native.No_pending | Native.Effect_unknown -> Ok native
+    | Native.Resume resumed ->
+      (match Native.history resumed with
+       | Keeper_turn_history.Full _ -> Ok native
+       | Keeper_turn_history.Tail tail ->
+         (match
+            Keeper_turn_start.judge_cut_call_tail ~config ~keeper_name ~trace_id ~session_dir
+              ~reach:(Lazy.force reach) ~runtime_id:(Native.runtime_id resumed) tail
+          with
+          | Keeper_turn_start.Stands -> Ok native
+          | Keeper_turn_start.Starts_too_late { from } -> read_from (fun () -> from)
+          | Keeper_turn_start.Needs_whole_history reason ->
+            Log.Keeper.info ~keeper_name "the cut call goes on from its whole history: %s" reason;
+            read_from (fun () -> 0)))
+  in
+  read_from (fun () -> Keeper_history_reach.from (Lazy.force reach))
+;;
+
 let load ~config ~meta ~(binding : Native.binding) =
   let open Result.Syntax in
   let unloadable result = Result.map_error (fun why -> Unloadable why) result in
@@ -30,7 +58,7 @@ let load ~config ~meta ~(binding : Native.binding) =
     let+ approval = Gate.reload ~config ~keeper_name ~operation_id |> unloadable in
     resume, approval
   in
-  let* native = Native.load ~binding |> unloadable in
+  let* native = load_native ~config ~binding |> unloadable in
   match native with
   | Native.Resume resumed -> with_owed_approval (Native_call resumed)
   | Native.Effect_unknown ->
@@ -63,29 +91,22 @@ let goes_on = function
   | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> true
 ;;
 
-let checkpoint = function
+let admitted =
+  let saved = Option.map (fun checkpoint -> Keeper_turn_start.Saved_checkpoint checkpoint) in
+  function
   | Admitted_input -> None
-  | Native_call resumed -> Some (Native.checkpoint resumed)
-  | Checkpoint admission -> Saved.checkpoint admission
-  | Runtime_retry admission -> Some (Retry.checkpoint admission)
-  | Gate_decision admission -> Gate.checkpoint admission
-;;
-
-let recorded_system = function
   | Native_call resumed ->
     Some
-      { Keeper_turn_start.runtime_id = Native.runtime_id resumed
-      ; text = Native.system_prompt resumed
-      }
-  | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> None
+      (Keeper_turn_start.Cut_call
+         { history = Native.history resumed
+         ; system = { runtime_id = Native.runtime_id resumed; text = Native.system_prompt resumed }
+         })
+  | Checkpoint admission -> saved (Saved.checkpoint admission)
+  | Runtime_retry admission -> saved (Some (Retry.checkpoint admission))
+  | Gate_decision admission -> saved (Gate.checkpoint admission)
 ;;
 
-let admitted resume =
-  Option.map
-    (fun checkpoint ->
-       { Keeper_turn_start.checkpoint; recorded_system = recorded_system resume })
-    (checkpoint resume)
-;;
+let history resume = Option.map Keeper_turn_start.admitted_history (admitted resume)
 
 let official_client = function
   | Checkpoint admission -> Saved.official_client admission

@@ -52,7 +52,8 @@ export function useRackSignals(input: {
   const { epoch, practice, store, draft, sandbox, visibleCables, gateContext, drawn } = input
   const { savedPatchId, savedPatch, savedCables, cables } = input.wiring
   const { lastRead, nowSec } = store
-  const outJacks = store.snapshot?.outJacks ?? NO_OUT_JACKS
+  // The two result producers in the standalone tools exercise are simulated, even if disabled here.
+  const outJacks = practice === 'course-2' ? NO_OUT_JACKS : store.snapshot?.outJacks ?? NO_OUT_JACKS
   const patchId = draft?.id ?? null
   // The saved patch on the rack answers for its own cables' jacks; a jack it does not name falls back on the snapshot.
   const producedByJack = useMemo(() => jackRingsFor(outJacks, savedCables), [outJacks, savedCables])

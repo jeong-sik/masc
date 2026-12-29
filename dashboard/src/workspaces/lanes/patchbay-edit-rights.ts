@@ -93,7 +93,7 @@ export function editRights(input: {
       return loading ? '패치 원본을 확인하고 있습니다.' : '목록을 읽지 못했습니다. 초안을 복사하거나 다시 읽어 주세요.'
     }
     if (bindingPreview) return '출력 예시입니다. 이 프리셋 적용에서 실제 출력을 고른 뒤 저장한 패치를 편집하세요.'
-    if (input.practice !== null) return '케이블을 선택해 신호 경로를 확인하세요. 코스 1에서 직접 연결할 수 있습니다.'
+    if (input.practice !== null) return '케이블을 선택해 신호 경로를 확인하세요. 코스 1과 2에서 직접 연결할 수 있습니다.'
     if (permitsEdit) return VIEW_MODE_EDIT_NOTE
     if (!canWrite && !inWalkthrough) return '읽기 전용입니다. 연결을 바꾸려면 쓰기 권한이 필요합니다.'
     if (operatorOnly) return '운영자 전용 패치입니다. 관리자만 연결을 바꿀 수 있습니다.'

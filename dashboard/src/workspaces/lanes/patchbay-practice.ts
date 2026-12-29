@@ -6,6 +6,7 @@ export const IT_STUDIO_TEMPLATE_ID = 'preset-it-studio'
 
 const lessons: ReadonlyArray<{ id: PatchbayPractice; label: string }> = [
   { id: 'course-1', label: '코스 1' },
+  { id: 'course-2', label: '코스 2' },
   { id: 'example', label: '완성 예시' },
   { id: 'it-studio', label: '서버 템플릿' },
 ]

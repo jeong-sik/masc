@@ -425,7 +425,28 @@ function cableColorTone(
 }
 
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
-  const layout = useMeasuredSockets(props.chassisEl, props.layoutSignature)
+  const { chassisEl, selectedCableId } = props
+  const layout = useMeasuredSockets(chassisEl, props.layoutSignature)
+  // Picking a wire can collapse the run guide above the shelf. Keep its
+  // caption in view while focus stays on the wire, even without scroll anchoring.
+  useLayoutEffect(() => {
+    const active = chassisEl?.ownerDocument.activeElement
+    if (!active?.hasAttribute('data-pb-wire') || !chassisEl?.contains(active)) return
+    if (selectedCableId !== null && active.getAttribute('data-pb-wire') !== selectedCableId) return
+    const nearest: ScrollIntoViewOptions = { block: 'nearest', inline: 'nearest', behavior: 'instant' }
+    const corridor = chassisEl.querySelector('[data-pb-corridor]')
+    if (corridor) {
+      corridor.scrollIntoView?.(nearest)
+      return
+    }
+    // Connected columns can put the name in a separate button above both
+    // banks. Reveal it first, then give the focused wire priority on tall racks.
+    if (selectedCableId !== null) {
+      const caption = chassisEl.querySelector('.pb-connected-caption [data-caption-for]')
+      caption?.closest('button')?.scrollIntoView?.(nearest)
+    }
+    active.scrollIntoView?.(nearest)
+  }, [chassisEl, selectedCableId])
   const prefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const gap = props.horizontal ? columnGap(layout.sockets) : null
   const clips = useMemo(() => cableClips(layout, props.horizontal ? [] : props.cables, prefix),

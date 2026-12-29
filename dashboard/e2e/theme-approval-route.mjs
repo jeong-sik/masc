@@ -9,7 +9,8 @@ import { patchbayPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
-import { checkRackThemes, wireContrast } from './theme-rack.mjs'
+import { checkJudgeNames } from './theme-legibility.mjs'
+import { checkConnectedWireFocus, checkRackThemes, wireContrast } from './theme-rack.mjs'
 
 const keeper = 'dawn'
 const channel = { mappingId: 'C0123456789', name: 'sandbox' }
@@ -36,10 +37,20 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   const passageReads = []
   const gateReads = []
   let stage = 'membership'
-  const changed = topic => notify({
-    dataset: 'dashboard_observation', topic, scope: ['keeper', keeper], ts_unix: Date.now() / 1000,
-  })
   const eventRef = 'a'.repeat(64)
+  // A visible reader follows the selected event without an explicit reload.
+  // Distinguish a missing notification read from a missing rendered result.
+  const changed = async topic => {
+    assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
+    const reread = page.waitForRequest(req => {
+      if (new URL(req.url()).pathname !== '/graphql') return false
+      const query = parseGraphqlRequest(req.url(), { body: req.postData() })
+      return query?.op === 'PatchbayCablePassagesQuery' && query.vars.historyForEvent === eventRef
+    })
+    notify({ dataset: 'dashboard_observation', topic, scope: ['keeper', keeper], ts_unix: Date.now() / 1000 })
+    await reread
+    console.info('Patchbay followed', size, topic, stage)
+  }
   const approvalRef = 'c'.repeat(64)
   const turnRef = 'sample#7'
   const other = { event: 'b'.repeat(64), ref: 'sample#12', delivered: 1782522140, opened: 1782522145, closed: 1782522154 }
@@ -292,6 +303,21 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   }
   await reveal(surface)
   await capture(page, size + '-approval-route-open')
+  const splitHelp = surface.getByRole('link', { name: /작업별 심판 분리 실습/ })
+  assert.equal(await splitHelp.getAttribute('target'), '_blank')
+  const original = page.url()
+  const [lesson] = await Promise.all([page.context().waitForEvent('page'), splitHelp.click()])
+  try {
+    const example = lesson.locator('[data-reading="judges"]')
+    await example.getByRole('button', { name: '초안에서 분리' }).click()
+    await example.locator('[data-outcome="moved"]').waitFor()
+    assert.equal(await lesson.getByTestId('patchbay-rack-root').count(), 0)
+  } finally {
+    await lesson.close()
+  }
+  await page.bringToFront()
+  assert.equal(page.url(), original)
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'true')
   assert.equal(readCatalog, false, 'Reading a decision does not fetch the whole prompt catalog')
   const peek = surface.getByRole('button', { name: '본문 보기' })
   if (phone) await peek.tap()
@@ -389,7 +415,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await reveal(phone ? progress : trace)
   await capture(page, size + '-run-queued')
   stage = 'active'
-  changed('keeper_runtime_trace')
+  await changed('keeper_runtime_trace')
   await events.getByRole('link').waitFor()
   assert.ok(decodeURIComponent(await events.getByRole('link').getAttribute('href')).includes('checked'))
   assert.equal(await occupant.count(), 0)
@@ -399,7 +425,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await reveal(phone ? trace.locator('[data-stage="request"]') : trace)
   await capture(page, size + '-run-active')
   stage = 'closed'
-  changed('keeper_queue')
+  await changed('keeper_queue')
   await events.getByText('keeper_surface_read', { exact: true }).waitFor()
   assert.equal(await progress.locator('time').count(), 0, 'Closing the event retires the queue sample')
   await events.getByRole('listitem').filter({ hasText: '후속 도구 결과' }).getByText('keeper_surface_post', { exact: true }).waitFor()
@@ -511,16 +537,44 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await capture(page, size + '-rack-jacks')
   if (phone) {
     const deepWire = page.getByTestId('patchbay-cable-check-post').getByRole('button')
-    await deepWire.press('Enter')
-    const label = page.locator('[data-caption-for="check-post"]')
-    const visible = await label.evaluate(tag => {
-      const frame = tag.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
-      const box = tag.getBoundingClientRect()
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-      return box.top >= frame.top && box.bottom <= frame.bottom && hit?.dataset.pbWire === 'check-post'
-    })
-    assert(visible, 'The last jack row hid the cable name or moved it off the wire')
-    await deepWire.press('Enter')
+    const pickLastWire = async () => {
+      await deepWire.press('Enter')
+      const label = page.locator('[data-caption-for="check-post"]')
+      const visible = await label.evaluate(tag => {
+        const frame = tag.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
+        const box = tag.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        return box.top >= frame.top && box.bottom <= frame.bottom && hit?.dataset.pbWire === 'check-post'
+          && hit === document.activeElement
+      })
+      assert(visible, 'The last jack row hid the cable name or moved it off the focused wire')
+      await deepWire.press('Enter')
+    }
+    // A browser may keep the wire in place on its own when the guide
+    // collapses. Exercise both layouts with and without that assistance.
+    const deck = page.locator('.pb-deck')
+    const horizontal = page.getByTestId('pb-view-horizontal')
+    const chassis = page.getByTestId('patchbay-chassis')
+    const previous = await deck.evaluate(el => el.style.overflowAnchor)
+    try {
+      for (const disableAnchoring of [false, true]) {
+        if (disableAnchoring) {
+          await deck.evaluate(el => { el.style.overflowAnchor = 'none' })
+          await reveal(chassis)
+        }
+        await pickLastWire()
+        await horizontal.click()
+        await page.getByTestId('pb-connected').waitFor()
+        await deepWire.waitFor({ state: 'attached' })
+        await reveal(chassis)
+        await checkConnectedWireFocus(deepWire,
+          disableAnchoring ? () => capture(page, size + '-rack-connected-keyboard') : null)
+        await horizontal.click()
+        await page.getByTestId('pb-connected').waitFor({ state: 'detached' })
+      }
+    } finally {
+      await deck.evaluate((el, value) => { el.style.overflowAnchor = value }, previous)
+    }
   }
   await page.getByTestId('pb-view-stage').click()
   const stageWire = page.getByTestId('pb-stage-wire-called')
@@ -714,10 +768,28 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await instructions.fill(replyInstructions)
   const preview = wiring.getByRole('group', { name: '분리 미리보기' })
   await reveal(preview)
-  assert.ok(await preview.evaluate(region => [...region.querySelectorAll('strong')].every(el => {
-    const box = el.getBoundingClientRect()
-    return box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
-  })), 'The original judge and both branches must fit the rack')
+  // A wrapped inline strong has no client box. Measure the text and icon
+  // on each rendered line inside their node, without counting its wire.
+  const branches = await preview.evaluate(region => {
+    const panel = region.getBoundingClientRect()
+    const clipped = [...region.querySelectorAll('strong')].flatMap(label => {
+      const card = label.closest('.pb-split-source, .pb-split-path > div, .pb-split-path > strong')
+      const box = card.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      const parts = [...range.getClientRects()].filter(part => part.width > 0)
+      const inside = box.left >= 0 && box.right <= innerWidth + 1 &&
+        box.left >= panel.left - 1 && box.right <= panel.right + 1
+      if (inside && parts.length && parts.every(part => part.left >= box.left - 1 && part.right <= box.right + 1)) return []
+      return [{ label: label.textContent, box: [box.left, box.right], parts: parts.map(part => [part.left, part.right]) }]
+    })
+    const judge = path => region.querySelector(path)?.textContent.trim()
+    return { clipped, source: judge('.pb-split-source > strong'),
+      moved: judge('[data-branch="move"] > strong'), kept: judge('[data-branch="keep"] > strong') }
+  })
+  assert.deepEqual(branches, { source: own.id, moved: 'reply-check', kept: own.id, clipped: [] },
+    'The original judge and both branches must fit the rack')
+  await checkJudgeNames(preview)
   await capture(page, size + '-approval-tool-split')
   await activate(wiring.getByTestId('pb-judge-add'))
   await inspector.and(page.locator(':focus')).waitFor()

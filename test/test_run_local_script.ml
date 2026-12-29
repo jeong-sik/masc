@@ -416,9 +416,9 @@ let test_dashboard_build_precedes_launch_binding () =
 
 (* The helper script on a checkout whose built output holds [output_files]
    (each under its name in assets/dashboard) and a stamp newer than every
-   source, with a pnpm that records its calls: those calls and what the helper
-   said on stderr. [changed_after_build] are files of the dashboard workspace
-   (each under its name in dashboard) written after that stamp. *)
+   source. Observe whether pnpm ran, whether it wrote the bundle and what
+   the helper said on stderr. [changed_after_build] names files relative to the checkout
+   that were written after that stamp, including inputs outside dashboard/. *)
 let run_dashboard_build_helper ?(changed_after_build = []) ~output_files () =
   with_temp_dir "run-local-script" (fun dir ->
       let repo_root = Filename.concat dir "repo" in
@@ -454,12 +454,11 @@ let run_dashboard_build_helper ?(changed_after_build = []) ~output_files () =
       let after_build = Unix.time () +. 60.0 in
       List.iter
         (fun name ->
-          let file = Filename.concat dashboard_dir name in
+          let file = Filename.concat repo_root name in
           mkdir_p (Filename.dirname file);
           write_file file "changed\n";
           Unix.utimes file after_build after_build)
         changed_after_build;
-      write_file pnpm_capture "";
       write_executable (Filename.concat fake_bin "pnpm")
         (Printf.sprintf
            {|
@@ -470,6 +469,7 @@ case "$*" in
   "run build")
     mkdir -p ../assets/dashboard
     printf 'fresh generated dashboard\n' > ../assets/dashboard/index.html
+    : > ../assets/dashboard/app.js
     ;;
 esac
 |}
@@ -486,7 +486,9 @@ esac
       if code <> 0 then
         failf "dashboard build helper failed (%d)\nstdout:\n%s\nstderr:\n%s"
           code stdout stderr;
-      read_file pnpm_capture, stderr)
+      Sys.file_exists pnpm_capture,
+      Sys.file_exists (Filename.concat output_dir "app.js"),
+      stderr)
 
 let built_index = {|<!doctype html><html><head></head><body></body></html>|}
 
@@ -494,46 +496,43 @@ let remote_font_index =
   {|<!doctype html><html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR"></head><body></body></html>|}
 
 let test_dashboard_build_helper_rebuilds_remote_startup_resource_output () =
-  let pnpm_calls, stderr =
+  let _, rebuilt, stderr =
     run_dashboard_build_helper ~output_files:[ "index.html", remote_font_index ] ()
   in
-  check bool "stale generated index forced rebuild" true
-    (String_util.contains_substring pnpm_calls "run build");
+  check bool "stale generated index forced rebuild" true rebuilt;
   check bool "stale reason was explicit" true
     (String_util.contains_substring stderr "remote startup resources")
 
 let complete_output = [ "index.html", built_index ]
 
 let test_dashboard_build_helper_keeps_complete_fresh_output () =
-  let pnpm_calls, stderr = run_dashboard_build_helper ~output_files:complete_output () in
-  check string "a complete output newer than its sources is not built again" "" pnpm_calls;
+  let invoked, _, stderr = run_dashboard_build_helper ~output_files:complete_output () in
+  check bool "a complete output newer than its sources is not built again" false invoked;
   check bool "the helper says it is up to date" true
     (String_util.contains_substring stderr "Up to date")
 
-(* `pnpm build` reads the Vite config, so an output older than that config
-   was built from another one. *)
-let test_dashboard_build_helper_rebuilds_after_vite_config_change () =
-  let pnpm_calls, stderr =
+let test_dashboard_build_helper_rebuilds_after_input_change input () =
+  let _, rebuilt, stderr =
     run_dashboard_build_helper
-      ~changed_after_build:[ "vite.config.ts" ]
+      ~changed_after_build:[ input ]
       ~output_files:complete_output
       ()
   in
-  check bool "a newer Vite config forced a rebuild" true
-    (String_util.contains_substring pnpm_calls "run build");
+  check bool "a newer build input forced a rebuild" true rebuilt;
   check bool "the newer file was named" true
-    (String_util.contains_substring stderr "dashboard/vite.config.ts")
+    (String_util.contains_substring stderr input)
 
 (* What the build installs or what a tool leaves behind is not its input. *)
 let test_dashboard_build_helper_ignores_installed_packages_and_tool_scratch () =
-  let pnpm_calls, stderr =
+  let invoked, _, stderr =
     run_dashboard_build_helper
       ~changed_after_build:
-        [ "node_modules/.vite/deps/_metadata.json"; ".tmp/ide-acceptance/run.log" ]
+        [ "dashboard/node_modules/.vite/deps/_metadata.json";
+          "dashboard/.tmp/ide-acceptance/run.log"; "docs/guide.md" ]
       ~output_files:complete_output
       ()
   in
-  check string "installed packages and tool scratch do not force a rebuild" "" pnpm_calls;
+  check bool "packages, scratch and unrelated docs leave the output alone" false invoked;
   check bool "the helper says it is up to date" true
     (String_util.contains_substring stderr "Up to date")
 
@@ -997,7 +996,10 @@ let () =
           test_case "dashboard helper keeps a complete fresh output" `Quick
             test_dashboard_build_helper_keeps_complete_fresh_output;
           test_case "dashboard build helper rebuilds after the Vite config changes" `Quick
-            test_dashboard_build_helper_rebuilds_after_vite_config_change;
+            (test_dashboard_build_helper_rebuilds_after_input_change "dashboard/vite.config.ts");
+          test_case "dashboard build helper rebuilds after a handbook example changes" `Quick
+            (test_dashboard_build_helper_rebuilds_after_input_change
+               "docs/examples/patches/01-starter-group-handoff.toml");
           test_case "dashboard build helper ignores installed packages and tool scratch" `Quick
             test_dashboard_build_helper_ignores_installed_packages_and_tool_scratch;
           test_case "existing target config is not overwritten" `Quick

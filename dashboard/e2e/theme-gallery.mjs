@@ -34,6 +34,7 @@ import { checkWorld } from './theme-world.mjs'
 import { checkConstitution } from './theme-constitution.mjs'
 import { checkMemoryJobs } from './theme-memory-jobs.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
+import { checkRackHandbook } from './theme-rack-handbook.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkRecipientRecovery } from './theme-recipient-recovery.mjs'
 import { checkRackNames, withRackGoals } from './theme-rack.mjs'
@@ -251,6 +252,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       assert.equal(await page.locator(marked).getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'recipient-recovery') return await checkRecipientRecovery({ page, origin, size, capture })
+    if (journey === 'rack-handbook') return await checkRackHandbook({ page, size, capture, choose, visit })
     if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'rack-names') return await checkRackNames({ page, origin, size, capture, choose })
     if (journey === 'patchbay-course') return await checkCourse({ page, size, capture })
@@ -431,6 +433,7 @@ try {
     'memory-jobs',
     'approval-notice',
     'approval-route',
+    'rack-handbook',
     'recipient-recovery',
     'rack-names',
     'connector-records',

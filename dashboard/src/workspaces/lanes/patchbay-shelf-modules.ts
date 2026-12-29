@@ -222,8 +222,8 @@ export interface ShelfModulesInput {
   readonly category: PatchbayCategoryFilter
   readonly toolFilter: string
   readonly walkthrough: WalkthroughTrack | null
-  /** The hands-on lesson keeps to the workspace's events and the groups. */
-  readonly handoffOnly: boolean
+  /** Standalone exercises need only their own sources and the two groups. */
+  readonly lessonOnly: boolean
   /** The reader may write walks, so each one has a card with its form. */
   readonly writesWalks: boolean
   /** A preset preview with no cable in hand shows only the Add-ons its cables name. */
@@ -231,7 +231,8 @@ export interface ShelfModulesInput {
 }
 
 export function useShelfModules(input: ShelfModulesInput): ShelfModules {
-  const { snapshot, draft, cables, wiredModuleKeys, hiddenModules, groups, keeperNames, rackMode, category, handoffOnly } = input
+  const { snapshot, draft, cables, wiredModuleKeys, hiddenModules, groups, keeperNames, rackMode, category, lessonOnly } = input
+  const lessonTools = lessonOnly ? input.walkthrough?.sandboxTools : undefined
   const viewing = rackMode === 'view'
   const mounted = draft?.mounted
   // 보기 draws the cables' ends less the hidden ones; 편집 still marks every module the cables do not name.
@@ -240,8 +241,8 @@ export function useShelfModules(input: ShelfModulesInput): ShelfModules {
     [viewing, wiredModuleKeys, hiddenModules],
   )
   const allTools = useMemo(
-    () => mergeWiredTools(mergeWalkthroughTools(snapshot?.availableTools ?? [], input.walkthrough), cables),
-    [snapshot?.availableTools, input.walkthrough, cables],
+    () => lessonTools ?? mergeWiredTools(mergeWalkthroughTools(snapshot?.availableTools ?? [], input.walkthrough), cables),
+    [lessonTools, snapshot?.availableTools, input.walkthrough, cables],
   )
   // The tool search narrows the 편집 shelf. 보기 shows every wired tool whatever the search holds,
   // however the rack came to 보기, so a search never hides a cable there.
@@ -271,11 +272,11 @@ export function useShelfModules(input: ShelfModulesInput): ShelfModules {
   const drawn = <T>(shown: boolean, items: readonly T[], keyOf: (item: T) => string): readonly T[] =>
     (shown ? onShelf(rackMode, scope, items, keyOf) : [])
   const all = category === 'all'
-  const showDomain = all || category === 'goals'
-  const showTools = !handoffOnly && (all || category === 'tools')
-  const showPlugins = !handoffOnly && (all || category === 'plugins')
+  const showDomain = !lessonTools?.length && (all || category === 'goals')
+  const showTools = lessonTools?.length !== 0 && (all || category === 'tools')
+  const showPlugins = !lessonOnly && (all || category === 'plugins')
   const showGroups = all || category === 'groups' || category === 'goals'
-  const showKeepers = !handoffOnly && (all || category === 'groups')
+  const showKeepers = !lessonOnly && (all || category === 'groups')
   const tools = drawn(showTools, filteredTools, toolKey)
   const walks = draft?.walks ?? []
   return {

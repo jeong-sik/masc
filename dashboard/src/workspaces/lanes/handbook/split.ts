@@ -1,11 +1,11 @@
 import { useState, type ChangeEvent } from 'react'
-import { html } from '../../src/lib/html'
-import { approvalRuleLabel as label } from '../../src/lib/patchbay-approval-labels'
-import { inJack, outJack } from '../../src/lib/patchbay-address'
-import { parseEffectFilter } from '../../src/patchbay/patchbay-effect-filter'
-import { newCable, type PatchbayCable } from '../../src/patchbay/patchbay-model'
-import { splitToolScope, toolBranch } from '../../src/patchbay/patchbay-tool-branch'
-import { ToolSplitPreview } from '../../src/workspaces/lanes/patchbay-tool-split'
+import { html } from '../../../lib/html'
+import { approvalRuleLabel as label } from '../../../lib/patchbay-approval-labels'
+import { inJack, outJack } from '../../../lib/patchbay-address'
+import { parseEffectFilter } from '../../../patchbay/patchbay-effect-filter'
+import { newCable, type PatchbayCable } from '../../../patchbay/patchbay-model'
+import { splitToolScope, toolBranch } from '../../../patchbay/patchbay-tool-branch'
+import { ToolSplitPreview } from '../patchbay-tool-split'
 
 const effects = ['answers_here', 'posts_elsewhere', 'runs_code']
 const judges = ['code-check', 'channel-check']

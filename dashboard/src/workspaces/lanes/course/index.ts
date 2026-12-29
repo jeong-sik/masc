@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { authSession } from '../../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
-import { patchbayCoursePath, patchbayPath, patchbayPracticePath, patchbayRecipePath } from '../../../routes/paths'
+import { patchbayCoursePath, patchbayManualPath, patchbayPath, patchbayPracticePath, patchbayRecipePath } from '../../../routes/paths'
 import type { WorkspaceViewProps } from '../../types'
 import { modules, recipes, type Part, type Recipe } from '../recipes/catalog'
 import { empty } from '../recipes/filters'
@@ -160,8 +160,10 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
             <p>실습용 랙을 새 탭에서 엽니다. 여기에서 푼 문제와 실습용 랙의 배선은 따로 관리합니다.</p>
             <div className="pc-actions">
               <a className="pb-btn" href=${'#' + patchbayPracticePath('course-1')} target="_blank" rel="noopener">첫 배선 실습 ↗</a>
+              <a className="pb-btn" href=${'#' + patchbayPracticePath('course-2')} target="_blank" rel="noopener">도구 성공·실패 실습 ↗</a>
               <a className="pb-btn" href=${'#' + patchbayPracticePath('example')} target="_blank" rel="noopener">완성 예시 ↗</a>
               <a className="pb-btn" href=${'#' + patchbayPracticePath('it-studio')} target="_blank" rel="noopener">서버 템플릿 ↗</a>
+              <a className="pb-btn" href=${'#' + patchbayManualPath('resources')} target="_blank" rel="noopener">사용 매뉴얼 ↗</a>
             </div>
           </aside>
           <p>업무 조합은 설계 예시입니다. 공개 자료가 있는 경우 관찰한 절차와 시험할 조건을 강의에 따로 표시합니다. 실제 기업의 MASC 사용 기록은 포함하지 않습니다.</p>

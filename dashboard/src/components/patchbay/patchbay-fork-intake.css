@@ -1,19 +1,24 @@
 .pb-fork-intake, .pb-fork-intakes, .pb-fork-stages, .pb-fork-intakes > li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   list-style: none;
   padding: 0;
   margin: 0;
   min-width: 0;
+}
+/* Keep grid sizing local to the five stages. Nesting one-column grids
+   through every parent stalls WebKit when both fork records open. */
+.pb-fork-intake, .pb-fork-intakes, .pb-fork-intakes > li {
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-2);
 }
 .pb-fork-stages {
+  display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--sp-1);
 }
 .pb-fork-stages li {
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2);
   border-top: 2px solid var(--pb-blue);

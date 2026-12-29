@@ -31,7 +31,7 @@
   }
 }
 
-:root[data-dashboard-look] :is(.pb-deck-head h2, .pb-path-title > strong, .pb-inspector-title > strong) {
+:root[data-dashboard-look] :is(.pb-deck-legend h2, .pb-path-title > strong, .pb-inspector-title > strong) {
   color: var(--pb-ink);
   font-family: var(--look-heading);
   font-size: var(--fs-16);

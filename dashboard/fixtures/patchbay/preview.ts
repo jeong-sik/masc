@@ -8,11 +8,12 @@ import '../../src/styles/tokens.generated.css'
 import '../../src/styles/user-prefs.css'
 import '../../src/workspaces/lanes/patchbay-theme.css'
 import '../../src/workspaces/lanes/patchbay-looks.css'
-import { Rack, Trace } from './approval'
-import { SplitExample } from './split'
-import { Wiring } from './wiring'
+import { Rack, Trace } from '../../src/workspaces/lanes/handbook/approval'
+import { SplitExample } from '../../src/workspaces/lanes/handbook/split'
+import { Wiring } from '../../src/workspaces/lanes/handbook/wiring'
 import { RecipeExample } from './recipes'
 import { Comparison } from './comparison'
+import '../../src/workspaces/lanes/handbook/examples.css'
 import './preview.css'
 
 // The live picker loads pictures on demand. In this file the user can
@@ -115,11 +116,11 @@ function Example() {
         <span>예시 데이터 · 새로고침하면 초기화됩니다.</span>
         <button type="button" onClick=${() => reset(n => n + 1)}>예시 초기화</button>
       </div>
-      <div key=${revision}>
-        <div hidden=${view?.id !== 'rack'}><${Rack} /></div>
+      <div key=${revision} className="pb-lessons">
+        <div hidden=${view?.id !== 'rack'}><${Rack} next=${html`<a href="#trace">승인 기록 따라가기 →</a>`} /></div>
         <div hidden=${view?.id !== 'setup'}><${Wiring} /></div>
         <div hidden=${view?.id !== 'split'}><${SplitExample} /></div>
-        <div hidden=${view?.id !== 'trace'}><${Trace} /></div>
+        <div hidden=${view?.id !== 'trace'}><${Trace} next=${html`<a href="#rack">현재 배선 보기 →</a>`} /></div>
         <div hidden=${view?.id !== 'recipes'}><${RecipeExample} /></div>
       </div>
       ${captures && html`<${Comparison} source=${captures} active=${view?.id === 'compare'} />`}

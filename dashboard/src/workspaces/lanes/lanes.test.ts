@@ -19,7 +19,7 @@ import { resetUserPrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
-import { keeperPath, patchbayCoursePath, patchbayPath, patchbayPracticePath, patchbayRecipePath, ROUTE } from '../../routes/paths'
+import { keeperPath, patchbayCoursePath, patchbayManualPath, patchbayPath, patchbayPracticePath, patchbayRecipePath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
 import type { KeeperRosterItem, KeeperTurnPreparation, TurnActivity } from '../keepers/types'
@@ -2113,6 +2113,20 @@ describe('WorkflowsTab DOM integration', () => {
     expect(done()).toBe('true')
     expect(q('pb-walkthrough-keep')).toBeNull()
     expect(q('patchbay-save-btn')).toBeNull()
+    await go(patchbayPracticePath('course-2'))
+    await waitFor(() => expect(q('pb-walkthrough-coach')?.getAttribute('data-track-id')).toBe('track-tools-tapout'))
+    await click('pb-expand-tools')
+    await click('pb-walkthrough-autofill')
+    await click('pb-walkthrough-autofill')
+    expect(q('pb-wake-CARRY')?.getAttribute('aria-pressed')).toBe('true')
+    await click('pb-walkthrough-autofill')
+    expect(done()).toBe('true')
+    await click('pb-practice-pulse')
+    expect(q('pb-jack-group:incident-group.in.dispatch_one')?.getAttribute('data-flashing')).toBe('true')
+    expect(q('pb-jack-group:ops-chronicle.in.broadcast')?.getAttribute('data-flashing')).toBe('false')
+    expect(q('pb-walkthrough-keep')).toBeNull()
+    expect(q('patchbay-save-btn')).toBeNull()
+    expect(unsavedPatch()?.patch).toEqual(prior)
     await go(patchbayPracticePath('example'))
     await waitFor(() => expect(done()).toBe('true'))
     expect(q('pb-jack-domain:tasks.out.task_created')).not.toBeNull()
@@ -2123,6 +2137,34 @@ describe('WorkflowsTab DOM integration', () => {
     await go(patchbayPath())
     await waitFor(() => expect((q('patchbay-patch-select') as HTMLSelectElement)?.value).toBe('mine'))
     expect(unsavedPatch()?.patch.cables).toEqual(prior.cables)
+    forgetUnsavedPatch()
+  })
+
+  it('opens the addressed chapter without a rack and follows the book history without editing the stored draft', async () => {
+    const prior = patchOf('mine', { enabled: false })
+    keepUnsavedPatch(prior, true)
+    stubServer({ patchbay: () => patchbayResponse([relayPatch('stored')]) })
+    navigate(patchbayManualPath('tools'))
+    await mount()
+    const reading = () => q('pb-handbook')?.querySelector('article')?.dataset.reading
+    await waitFor(() => expect(reading()).toBe('tools'))
+    expect(q('patchbay-rack-root')).toBeNull()
+    const course = q('pb-handbook')?.querySelector<HTMLAnchorElement>('.pb-book-launch a')
+    expect(course?.hash).toBe('#' + patchbayPracticePath('course-2'))
+    expect(course?.target).toBe('_blank')
+    // The browser journey follows the Markdown link. In happy-dom the sanitizer
+    // falls back to plain text, so exercise the same route through the contents.
+    await act(async () => { fireEvent.click(q('pb-handbook')!.querySelector('[data-chapter="toml"]')!) })
+    await waitFor(() => expect(reading()).toBe('toml'))
+    expect(currentRoute.peek().query.chapter).toBe('toml')
+    await act(async () => { navigate(patchbayManualPath('missing')) })
+    expect(q('pb-handbook')?.querySelector('[role="alert"]')).toBeTruthy()
+    await act(async () => { fireEvent.click(q('pb-handbook')!.querySelector('article button')!) })
+    expect(reading()).toBe('start')
+    await act(async () => { navigate(patchbayManualPath('tools') + '&patch=stored') })
+    expect(q('pb-handbook')).toBeNull()
+    expect(q('patchbay-rack-root')).toBeNull()
+    expect(unsavedPatch()?.patch).toEqual(prior)
     forgetUnsavedPatch()
   })
 

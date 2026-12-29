@@ -79,6 +79,9 @@
   font-size: var(--fs-12);
   color: var(--pb-muted);
 }
+/* Prefer the hyphen in a judge ID over breaking a short word in two.
+   The preview still allows a long unbroken ID to wrap inside its node. */
+.pb-split-source > strong, .pb-split-path > strong { word-break: normal; }
 .pb-split-path svg { vertical-align: middle; margin-inline-end: var(--sp-1); }
 .pb-split-source { position: relative; margin-inline-end: var(--sp-4); }
 .pb-split-source::after, .pb-split-path::before, .pb-split-link::after {

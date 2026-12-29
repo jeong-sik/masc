@@ -7,6 +7,7 @@ import * as observer from '../../core/observer'
 import type { ScopedDecision } from '../../api/dashboard-gate-read'
 import * as runtimeSettings from '../settings/runtime-settings'
 import * as clipboard from '../../components/common/copyable-code'
+import { patchbayManualPath } from '../../routes/paths'
 import { shellToasts } from '../../shell/shell-state'
 import { newCable, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { keepUnsavedPatch } from '../../patchbay/patchbay-drafts'
@@ -146,6 +147,7 @@ describe('outside_text removal on the rack', () => {
     expect(patchSelect().value).toBe(receiver.id)
     const panel = await openRoute(/도구 호출/)
     const targets = panel.getAllByRole('link').map(el => el.getAttribute('href'))
+    expect(targets).toContain('#' + patchbayManualPath('approval'))
     expect(targets).toContain(`#/lanes?view=patchbay&patch=${guard.id}`)
     expect(targets).not.toContain(`#/lanes?view=patchbay&patch=${off.id}`)
     expect(route()?.textContent).not.toContain('another-keeper')
@@ -213,12 +215,16 @@ describe('outside_text removal on the rack', () => {
     await click(panel.getByRole('button', { name: '승인 방식 다시 읽기' }))
     expect(panel.getByRole('button', { name: /공용 Judge/ }).textContent).toContain(lane.lane_id)
     expect(panel.getAllByRole('link').map(el => el.getAttribute('href')).sort())
-      .toEqual(['#/settings/prompts?prompt=judge.effect', '#/work/inbox'])
+      .toEqual(['#' + patchbayManualPath('approval'), '#/settings/prompts?prompt=judge.effect', '#/work/inbox'])
     expect(route()?.textContent).not.toContain(lane.slots[0])
     await openRoute(/공용 Judge/)
+    const split = panel.getByRole<HTMLAnchorElement>('link', { name: /작업별 심판 분리 실습/ })
+    expect(split.hash).toBe('#' + patchbayManualPath('judges'))
+    expect(split.target).toBe('_blank')
     expect(approvalRoute.mock.calls[1]![1]).toBe(false)
     expect(settings).not.toHaveBeenCalled()
     await openRoute(/최근 승인 기록/)
+    expect(panel.getByRole<HTMLAnchorElement>('link', { name: /판정 기록 읽기 실습/ }).hash).toBe('#' + patchbayManualPath('trace'))
     expect(panel.getByText('member-post')).toBeDefined()
     expect(panel.queryByText('private-slot')).toBeNull()
     expect(panel.queryByText('operator-only reason')).toBeNull()

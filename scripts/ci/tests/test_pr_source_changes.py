@@ -541,6 +541,11 @@ class PullRequestChecks(unittest.TestCase):
         self.assertEqual(self.selected_suites(), [])
         self.assertIs(plan["binary_free"], False)
 
+    def test_an_example_imported_by_the_patchbay_handbook_checks_the_dashboard(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        change = self.commit("docs/examples/patches/01-starter-group-handoff.toml", "[patch]\nenabled = false\n")
+        self.assertEqual(self.decision(change)["dashboard_since"], base)
+
     def test_the_dashboard_action_runs_its_checks_without_selecting_proofs(self) -> None:
         base = self.run_git("rev-parse", "HEAD")
         change = self.commit(".github/actions/check-dashboard/action.yml", "name: Check dashboard\n")

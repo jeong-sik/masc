@@ -72,10 +72,10 @@
   padding: var(--sp-1) var(--sp-2);
 }
 
-.pb-deck-head h2,
+.pb-deck-legend h2,
 .pb-deck-legend,
 .pb-trace-picker p { margin: 0; }
-.pb-deck-head h2 { font-size: var(--fs-14); }
+.pb-deck-legend h2 { font-size: var(--fs-14); }
 .pb-deck-legend { color: var(--pb-ink-soft); font-size: var(--fs-12); }
 .pb-deck-legend span::before {
   display: inline-block;
@@ -108,6 +108,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
+}
+.pb-cable-heading .pb-icon-x {
+  min-width: 1.5em;
+  min-height: 1.5em;
 }
 .pb-cable-heading h3 {
   margin: 0 auto 0 0;

@@ -271,12 +271,18 @@ async function answer(request, response, missing, observers, held) {
     case '/api/v1/tool-metrics/series/stream':
     case '/api/v1/dashboard/logs/stream':
     case '/api/v1/auth/events': {
-      response.writeHead(200, observerHeaders)
+      // The authenticated observer flushes its private stream immediately.
+      // Keep the proxy from serving a buffered or cached answer to a new tab.
+      const observing = path === '/api/v1/auth/events'
+      response.writeHead(200, observing ? {
+        ...observerHeaders, 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no', Connection: 'close',
+      } : observerHeaders)
+      if (observing) response.flushHeaders()
       response.write(': connected\n\n')
       // The complete route tour outlives the observer's first idle period.
       const heartbeatMs = Number(observerHeaders['x-masc-sse-idle-timeout-ms']) / 2
       const timer = setInterval(() => response.write(': keep-alive\n\n'), heartbeatMs)
-      if (path === '/api/v1/auth/events') observers.add(response)
+      if (observing) observers.add(response)
       response.once('close', () => {
         clearInterval(timer)
         observers.delete(response)

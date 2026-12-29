@@ -39,6 +39,7 @@ import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import {
   keeperPath,
+  LANES_CHAPTER_QUERY,
   LANES_PATCH_QUERY,
   LANES_VIEW_QUERY,
   patchbayPath,
@@ -86,6 +87,7 @@ import { useTooSmall } from './looks/look-size'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
 import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { PatchbayManualPage } from './patchbay-manual'
 import { PatchbayRack, type PatchbayRackProps } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import {
@@ -1028,7 +1030,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         ${practice === 'invalid' && html`
           <p><span role="alert">올바르지 않은 실습 주소입니다.</span> <a href=${`#${patchbayPracticePath('course-1')}`}>코스 1 열기</a></p>
         `}
-        ${isPatchbayView && practice !== 'invalid' && html`
+        ${practice === 'manual' && html`<${PatchbayManualPage} chapter=${routeQuery[LANES_CHAPTER_QUERY]} onNavigate=${onNavigate} />`}
+        ${isPatchbayView && practice !== 'invalid' && practice !== 'manual' && html`
           <${WorkflowsTabPatchbayHost}
             key=${practice ?? rackMount}
             practice=${practice}

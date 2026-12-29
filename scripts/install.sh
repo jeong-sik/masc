@@ -29,7 +29,8 @@
 #                      host that boots no microvm keeper needs neither
 #   --workspace-pool MODE  auto (default) prepares an offline Firecracker worker
 #                      on a supported Apple Silicon Mac with Lima 2 installed.
-#                      firecracker requires success. off opts out and preserves disks.
+#                      firecracker requires success. off preserves disks; if no
+#                      pool exists, pass off each time to skip provisioning.
 #   --provider SERVICE Connect this model service without a screen, with the
 #                      login or key this computer has, also in an existing
 #                      workspace (e.g. claude-code, deepseek; incompatible
@@ -1450,9 +1451,9 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ]; then
   "$DEST" carried-addon-setup --declared --base-path "$BASE_PATH" ||
     warn "a carried Add-on package of $BASE_PATH is not installed; the lines above say which, and masc carried-addon-setup --declared --base-path $BASE_PATH tries again"
 fi
-# Setup can start a runtime and write workspace state. Run it only after the
-# installed bundle is committed, so cancelling setup cannot roll the binary back.
-finish_model_step
+# Prepare the workspace pool before model setup, which can start the server
+# and offer the default sandbox on its first screen.
+pool_setup_failed=0
 if [ "$SEED_CONFIG" -eq 1 ]; then
   case "${WORKSPACE_POOL:-auto}" in
     auto)
@@ -1465,8 +1466,12 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
         fi
       fi ;;
     firecracker|off)
-      "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL" ||
-        die "binary installed, workspace pool setup failed. Check the messages above before retrying." ;;
+      if ! "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL"; then
+        pool_setup_failed=1
+        warn "workspace pool setup failed. See the messages above before retrying."
+      fi ;;
   esac
 fi
+finish_model_step
+[ "$pool_setup_failed" -eq 0 ] || die "MASC is installed, but the requested workspace pool setup failed."
 print_install_summary

@@ -182,15 +182,19 @@ it.each([
   { code: 'missing', status: 200, retainsCards: false },
   { code: 'forbidden', status: 403, retainsCards: false },
   { code: 'unavailable', status: 200, retainsCards: true },
+  { code: 'network', status: 0, retainsCards: true },
 ])('refreshes retained history after a $code reading', async ({ code, status, retainsCards }) => {
-  await openStory()
+  bread.pins = [{ id: 1, draft: 2, frame: '390', x: 10, y: 20, say: '가격이 먼저 보입니다', at: START + 80 }]
+  const list = await openStory()
   const card = screen.getByRole('link', { name: '시안 2 보기' })
+  const note = within(list).getByRole('link', { name: /가격이 먼저 보입니다/ })
   act(() => { navigate(designDraftLink(board, bread.design, 2)) })
   await screen.findByRole('link', { name: '내력으로 돌아가기' })
   between = (path, body) => {
     if (path !== '/api/v1/lane-addons/operator') return undefined
     const { action } = body.arguments as { action?: { kind?: string } }
     if (action?.kind !== 'design') return undefined
+    if (code === 'network') return Promise.reject(new TypeError('Failed to fetch'))
     return Promise.resolve(new Response(JSON.stringify({
       status: 'failed_before_effect', result: { code, message: '내력을 읽을 수 없습니다.' },
     }), { status, headers: { 'Content-Type': 'application/json' } }))
@@ -198,6 +202,15 @@ it.each([
   act(() => { navigate(designStoryLink(board, bread.design)) })
   await screen.findByRole('alert')
   expect(card.isConnected).toBe(retainsCards)
+  expect(note.isConnected).toBe(retainsCards)
+  if (!retainsCards) expect(within(list).queryAllByRole('link')).toHaveLength(0)
+  if (status === 403) return
+
+  between = () => undefined
+  await press('다시 읽기')
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  const latest = await within(list).findByRole('link', { name: '시안 2 보기' })
+  expect(latest === card).toBe(retainsCards)
 })
 
 it('says of a question that the answer was handed in, until the studio has it', async () => {

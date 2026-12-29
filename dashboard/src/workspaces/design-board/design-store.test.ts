@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ok } from '../../lib/result'
+import type { ApiError } from '../../core/transport'
+import { err, ok } from '../../lib/result'
 import { aDraft } from '../../test-support/design-worker'
 import type { DesignPage, Draft } from './design-answers'
 import { openLine } from './design-line'
@@ -7,6 +8,38 @@ import { LOOKS_AGAIN_MS, openStore } from './design-store'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
+
+it('drops earlier pages when the account loses access in the middle of a refresh', async () => {
+  let allowed = true
+  const page: DesignPage = {
+    design: 'bakery', brief: '', lang: 'ko', frames: ['390'], owner: 'oven', readers: [],
+    drafts: [aDraft(1, [])], rounds: [], pins: [], releases: [],
+  }
+  const store = openStore(openLine(async ({ offset }) => {
+    if (allowed) return ok({ status: 'confirmed', result: page })
+    if (!offset) return ok({ status: 'confirmed', result: { ...page, next_offset: 1 } })
+    return err<ApiError>({ kind: 'forbidden', status: 403, code: null, message: 'Access denied', retryable: false })
+  }))
+  const reading = store.design(page.design)
+  await store.readDesign(page.design)
+  expect(reading.value.kind).toBe('known')
+  allowed = false
+  await store.readDesign(page.design)
+  expect(reading.value.kind).toBe('failed')
+  store.amend(page.design, () => { throw new Error('A late edit cannot revive a forbidden design') })
+  expect(reading.value.kind).toBe('failed')
+  allowed = true
+  await store.readDesign(page.design)
+  expect(reading.value.kind).toBe('known')
+})
+
+it('discards a stale reading without claiming that a pending act was refused', async () => {
+  const line = openLine(async () => err<ApiError>({
+    kind: 'epoch_stale', status: null, code: null, message: 'Session changed', retryable: false,
+  }))
+  expect((await line.read('design', { design: 'bakery' })).discardPrevious).toBe(true)
+  expect((await line.act('unpin', { design: 'bakery', id: 1 })).kind).toBe('lost')
+})
 
 it('looks again while a draft that somebody has before them is being drawn', async () => {
   let state: Draft['state'] = 'drawing'

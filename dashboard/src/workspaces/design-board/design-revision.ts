@@ -67,7 +67,8 @@ export function messageOf(design: string, draft: number, pins: readonly Pin[], w
     ...pins.map(pin => {
       const context = pinContext(pin)
       const detail = context === '' ? '' : ` (${context})`
-      return `• ${pin.frame} 화면 (${pin.x}, ${pin.y})에 남긴 ${pin.who === undefined ? '' : `${pin.who}의 `}메모${detail} — ${pin.say}`
+      const say = pin.who === undefined ? pin.say : pin.say.replace(/[\r\n\u2028\u2029]+/gu, ' ')
+      return `• ${pin.frame} 화면 (${pin.x}, ${pin.y})에 남긴 ${pin.who === undefined ? '' : `${pin.who}의 `}메모${detail} — ${say}`
     }),
     words.trim(),
     include?.link ? `참고할 원본 — ${include.link.href}` : '',

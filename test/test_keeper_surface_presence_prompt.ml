@@ -444,12 +444,15 @@ let test_delegate_receipts_survive_success_grouping () =
        | _ -> None
        | exception Yojson.Json_error _ -> None)
   in
-  let absent = None, None, None in
   check (list (triple (option string) (option string) (option string)))
     "two independent lookup keys and no invented target for ambiguous admissions"
-    [Some "new", Some "beta", Some "op-first"; Some "existing", Some "gamma", Some "op-second";
-     absent; absent; absent]
+    [Some "new", Some "beta", Some "op-first"; Some "existing", Some "gamma", Some "op-second"]
     (List.filter_map read (String.split_on_char '\n' rendered));
+  let ambiguous = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5
+      [row ~peer:"gamma" "mismatch" false] in
+  let brief = user_message { base_observation with own_recent_actions = Ok ambiguous } in
+  check bool "an unconfirmed admission offers no status lookup" false
+    (contains ~needle:"masc_keeper_delegate_status" brief);
   List.iter (fun needle -> check bool "assignment stays out of the briefing" false
       (contains ~needle rendered)) ["private assignment"; "private preview"; "invalid/id"]
 ;;

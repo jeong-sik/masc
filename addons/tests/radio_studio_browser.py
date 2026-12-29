@@ -19,7 +19,7 @@ from models import SegmentKind
 from test_radio_web import MultiChannelWebReceiverTests
 
 
-async def exercise(screens: Path | None, browser: str, speech: Path | None) -> None:
+async def exercise(screens: Path | None, browser: str, speech: Path | None, profile: str) -> None:
     station = MultiChannelWebReceiverTests()
     await station.asyncSetUp()
     try:
@@ -39,7 +39,7 @@ async def exercise(screens: Path | None, browser: str, speech: Path | None) -> N
         if speech:
             from radio_output_browser import OutputExercise
             assert screens
-            output = OutputExercise(station, screens, speech)
+            output = OutputExercise(station, screens, speech, profile)
         player = await asyncio.create_subprocess_exec(
             "node", Path(__file__).with_suffix(".cjs"), station.origin, browser, *([screens] if screens else []),
             *(["aircheck"] if output else []),
@@ -120,7 +120,8 @@ if __name__ == "__main__":
     cli.add_argument("--screens", type=Path)
     cli.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
     cli.add_argument("--aircheck", type=Path, help="Approved test announcement (MP3)")
+    cli.add_argument("--profile", choices=("studio", "hd"), default="hd", help="HLS rehearsal format")
     args = cli.parse_args()
     if args.aircheck and not args.screens:
         cli.error("--aircheck needs --screens for the received files")
-    asyncio.run(exercise(args.screens, args.browser, args.aircheck))
+    asyncio.run(exercise(args.screens, args.browser, args.aircheck, args.profile))

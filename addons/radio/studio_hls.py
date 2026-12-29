@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from enum import StrEnum
 import logging
-from pathlib import Path
 import re
 import socket
 import tempfile
-import time
+from collections.abc import Awaitable, Callable
+from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from studio_sound import RATE, Output, Permit, Soundtrack, reap
+from studio_output import Output, Permit, Picture
+from studio_sound import RATE, Soundtrack, reap
 
 if TYPE_CHECKING:
     from studio_stream import Frame
@@ -24,7 +24,8 @@ LOG = logging.getLogger("radio.studio")
 SEGMENT_SECONDS = 2
 WINDOW = 6
 PLAYLISTS = ("tv.m3u8", "radio.m3u8")
-SEGMENT = re.compile(r"(tv|radio)-[0-9]+\.ts")
+SEGMENT = re.compile(r"(tv|radio)-[0-9]+\.m4s")
+INIT = re.compile(r"init_(tv|radio)\.mp4")
 
 
 class State(StrEnum):
@@ -35,11 +36,11 @@ class State(StrEnum):
     CLOSED = "closed"
 
 
-async def _slate(encoder: str) -> bytes:
+async def _slate(encoder: str, picture: Picture) -> bytes:
     # No previous caption may survive a cut while its replacement is being
     # drawn. Colour bars have no dependency on fonts or external media.
     process = await asyncio.create_subprocess_exec(
-        encoder, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "smptebars=size=960x540",
+        encoder, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", f"smptebars=size={picture.dimensions}",
         "-frames:v", "1", "-threads", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "mjpeg", "pipe:1",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
@@ -52,23 +53,24 @@ async def _slate(encoder: str) -> bytes:
         await reap(process)
 
 
-async def _start(encoder: str, folder: Path, audio: socket.socket, fps: int) -> asyncio.subprocess.Process:
+async def _start(encoder: str, folder: Path, audio: socket.socket, picture: Picture) -> asyncio.subprocess.Process:
     # Both inputs have a sample-count clock. There is exactly one PCM block
     # per picture, even when a source is muted or a console misses a frame.
     return await asyncio.create_subprocess_exec(
         encoder, "-nostdin", "-loglevel", "error", "-xerror", "-filter_threads", "1",
-        "-f", "image2pipe", "-c:v", "mjpeg", "-threads", "1", "-max_pixels", str(960 * 540),
-        "-probesize", "32", "-analyzeduration", "0", "-framerate", str(fps), "-i", "pipe:0",
+        "-f", "image2pipe", "-c:v", "mjpeg", "-threads", "1", "-max_pixels", str(picture.width * picture.height),
+        "-probesize", "32", "-analyzeduration", "0", "-framerate", str(picture.fps), "-i", "pipe:0",
         "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-probesize", "32", "-analyzeduration", "0",
         "-i", f"pipe:{audio.fileno()}", "-map", "0:v:0", "-map", "1:a:0", "-map", "1:a:0",
-        "-vf", "scale=960:540,setsar=1,format=yuv420p",
+        "-vf", f"scale={picture.width}:{picture.height},setsar=1,format=yuv420p",
         "-c:v", "libx264", "-threads:v", "1", "-preset", "veryfast", "-tune", "zerolatency",
-        "-crf", "20", "-maxrate", "2200k", "-bufsize", "4400k",
-        "-flags:v", "+cgop", "-g", str(SEGMENT_SECONDS * fps), "-sc_threshold", "0",
+        "-crf", "20", "-maxrate", f"{picture.peak_kbps}k", "-bufsize", f"{picture.peak_kbps * 2}k",
+        "-flags:v", "+cgop", "-g", str(SEGMENT_SECONDS * picture.fps), "-sc_threshold", "0",
         "-c:a", "aac", "-b:a", "96k", "-f", "hls", "-hls_time", str(SEGMENT_SECONDS),
         "-hls_list_size", str(WINDOW), "-hls_delete_threshold", str(WINDOW + 1),
         "-hls_flags", "independent_segments+temp_file+delete_segments+program_date_time",
-        "-var_stream_map", "v:0,a:0,name:tv a:1,name:radio", "-hls_segment_filename", "%v-%09d.ts",
+        "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init_%v.mp4",
+        "-var_stream_map", "v:0,a:0,name:tv a:1,name:radio", "-hls_segment_filename", "%v-%09d.m4s",
         "%v.m3u8", cwd=folder, pass_fds=(audio.fileno(),), stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
     )
@@ -79,7 +81,8 @@ class Simulcast:
 
     def __init__(
         self, output: Output, permit: Permit, channel: str, identity: str,
-        latest: Callable[[], Frame | None], clock: Callable[[], float], fps: int, timeout: float,
+        latest: Callable[[], Frame | None], next_frame: Callable[[], Awaitable[None]],
+        clock: Callable[[], float], timeout: float,
     ):
         self.output = output
         self.permit = permit
@@ -87,13 +90,15 @@ class Simulcast:
         self.base = f"/studio/output/{channel}/{identity}/"
         self.latest = latest
         self.clock = clock
-        self.fps = fps
+        self.next_frame = next_frame
+        self.picture = permit.channel.picture
         self.timeout = timeout
-        self.sound = Soundtrack(permit, RATE // fps)
+        self.sound = Soundtrack(permit, RATE // self.picture.fps)
         self.state = State.STARTING
         self.folder: Path | None = None
         self.frames = 0
         self.slate_frames = 0
+        self.held_frames = 0
         self.silent_blocks = 0
         self.task: asyncio.Task[None] | None = None
 
@@ -104,6 +109,8 @@ class Simulcast:
     def report(self) -> dict[str, object]:
         return {
             "state": self.state, "sound": self.sound.state, "frames": self.frames,
+            "width": self.picture.width, "height": self.picture.height, "fps": self.picture.fps,
+            "held_frames": self.held_frames,
             "slate_frames": self.slate_frames, "silent_blocks": self.silent_blocks,
             "playlists": {name.split(".")[0]: self.base + name for name in PLAYLISTS}
             if self.state == State.LIVE else None,
@@ -121,8 +128,8 @@ class Simulcast:
             return None
         if name in PLAYLISTS:
             mime = "application/vnd.apple.mpegurl"
-        elif SEGMENT.fullmatch(name):
-            mime = "video/mp2t"
+        elif match := SEGMENT.fullmatch(name) or INIT.fullmatch(name):
+            mime = "video/mp4" if match[1] == "tv" else "audio/mp4"
         else:
             return None
         try:
@@ -142,8 +149,8 @@ class Simulcast:
                 with sender, reader:
                     sender.setblocking(False)
                     async with asyncio.timeout(self.timeout):
-                        bars = await _slate(self.permit.encoder)
-                        process = await _start(self.permit.encoder, folder, reader, self.fps)
+                        bars = await _slate(self.permit.encoder, self.picture)
+                        process = await _start(self.permit.encoder, folder, reader, self.picture)
                     reader.close()
                     try:
                         self.folder = folder
@@ -160,14 +167,28 @@ class Simulcast:
     async def _encode(self, process: asyncio.subprocess.Process, sender: socket.socket, bars: bytes, folder: Path) -> None:
         assert process.stdin is not None
         loop = asyncio.get_running_loop()
-        started = time.monotonic()
+        started = loop.time()
+        previous = None
         while self.state in (State.STARTING, State.LIVE):
-            due = started + self.frames / self.fps
-            await asyncio.sleep(max(0, due - time.monotonic()))
-            async with asyncio.timeout_at(loop.time() + self.timeout - (time.monotonic() - due)):
+            due = started + self.frames / self.picture.fps
+            await asyncio.sleep(max(0, due - loop.time()))
+            async with asyncio.timeout_at(due + self.timeout):
                 frame = self.latest()
+                if not frame:
+                    # A cut invalidates the outgoing frame before the next
+                    # one is drawn. Allow one frame interval for the new
+                    # picture, never flash a stale caption during the gap.
+                    try:
+                        async with asyncio.timeout_at(due + 1 / self.picture.fps):
+                            await self.next_frame()
+                    except TimeoutError:
+                        pass
+                    frame = self.latest()
                 cue = frame.programme.cue if frame else None
-                block = await self.sound.block(cue, self.clock())
+                # A slow decoder can finish after a frame boundary. Use the
+                # intended playout instant rather than duplicating wall time
+                # as we drain the two pipes and regain the station clock.
+                block = await self.sound.block(cue, self.clock() - (loop.time() - due))
                 if await asyncio.to_thread(self.output.permission, self.channel) != self.permit:
                     self.state = State.REVOKED
                     return
@@ -178,6 +199,9 @@ class Simulcast:
                     block = self.sound.silence
                 if current is None:
                     self.slate_frames += 1
+                elif current.number == previous:
+                    self.held_frames += 1
+                previous = current.number if current else None
                 if block == self.sound.silence:
                     self.silent_blocks += 1
                 process.stdin.write(current.jpeg if current else bars)

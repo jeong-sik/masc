@@ -146,7 +146,7 @@ import { outputMonitor } from "./monitor.mjs";
       receive(data.programme, requestedAt);
       void picker.offer(data.auto_scenes === true);
       busy = data.occupied;
-      monitor.offer(data.simulcast);
+      monitor.offer(data.simulcast, data.profile);
       monitor.show(data.transmission);
       $("viewers").textContent = busy ? String(data.viewers) : "–";
       if (recovered) inform("");
@@ -220,6 +220,13 @@ import { outputMonitor } from "./monitor.mjs";
       if (signal !== session) return;
       try {
         const frame = JSON.parse(event.data);
+        if (!session.sized) {
+          // Paint at the encoder's native size. The independent preview
+          // and ordinary JPEG feed keep their own dimensions.
+          output.canvas.width = frame.output?.width ?? preview.canvas.width;
+          output.canvas.height = frame.output?.height ?? preview.canvas.height;
+          session.sized = true;
+        }
         if (frame.programme) receive(frame.programme, requestedAt);
         const now = performance.now();
         if (frame.accepted && !session.live) {

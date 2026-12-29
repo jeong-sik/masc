@@ -14,6 +14,7 @@ from collections import OrderedDict, deque
 from dataclasses import replace
 import hashlib
 import json
+from itertools import chain
 import logging
 import math
 from pathlib import Path
@@ -57,7 +58,8 @@ import replay
 import request_inbox
 import song_notes
 import studio
-from studio_sound import Output
+from studio_output import Output
+from studio_sound import master as output_master
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
 from song_rotation import expand
@@ -614,7 +616,19 @@ def build_app(
     def studio_programme(cid: str) -> studio.Programme:
         resolve_channel_id(cid, require_enabled=True)
         snapshot = air.public_on_air(cid, observe=True)
-        return studio.programme(config.station.name, cid, snapshot, _public_stage_cue(cid))
+        room = studios.active.get(cid) if studios else None
+        playing = snapshot.get("playing")
+        recording = None
+        if room and room.output and playing and (track := playing.get("track")):
+            access = config.recording_access
+            primary = store.get_track(track["id"])
+            if primary and not config.last_error:
+                candidates = chain(
+                    [(primary, access.local_pins.get(primary["id"]))],
+                    store.other_recordings(primary, access, segment_id=playing["id"]),
+                )
+                recording = output_master(candidates, room.output.permit, search.music_dir, hub.vault if hub else None)
+        return studio.programme(config.station.name, cid, snapshot, _public_stage_cue(cid), recording)
 
     if local_live and studio_enabled:
         studios = studio.install(

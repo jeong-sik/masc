@@ -14,15 +14,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from aiohttp import WSMsgType, web
-
 from studio_hls import Simulcast
-from studio_sound import Cue, Output, Permit
+from studio_output import STUDIO, Output, Permit
+from studio_sound import Cue
 
 LOG = logging.getLogger("radio.studio")
-# One 960 x 540 JPEG. No file upload, soundtrack or queue of pictures.
+# One JPEG, including a native HD frame. Never queue old pictures.
 MAX_PICTURE_BYTES = 512 * 1024
-FRAMES_PER_SECOND = 12
-FRAME_PERIOD = 1 / FRAMES_PER_SECOND
 PICTURE_TIMEOUT = 6.0
 CLOSE_TIMEOUT = 1.0
 REFRESH_SECONDS = 1.0
@@ -77,6 +75,8 @@ class Transmission:
         frame = self.picture
         if self.ended or frame is None or self.programme is None:
             return None
+        if frame.programme.cue != self.programme.cue:
+            return None
         if frame.programme.until is not None and self.clock() >= frame.programme.until:
             return None
         if self.programme is not frame.programme and any(
@@ -85,6 +85,10 @@ class Transmission:
         ):
             return None
         return frame
+
+    async def next_frame(self) -> None:
+        if self.latest() is None and not self.ended:
+            await self.advanced.wait()
 
     def readings(self) -> dict[str, object]:
         now = time.monotonic()
@@ -114,6 +118,7 @@ class Transmission:
 
     async def publish(self, socket: web.WebSocketResponse) -> None:
         next_read = 0.0
+        period = 1 / (self.output.picture if self.output else STUDIO).fps
         while not self.ended and not socket.closed:
             started = time.monotonic()
             programme = self.programme
@@ -146,7 +151,7 @@ class Transmission:
                     self.output.start()
                 ready, self.advanced = self.advanced, asyncio.Event()
                 ready.set()
-            await asyncio.sleep(max(0, started + FRAME_PERIOD - time.monotonic()))
+            await asyncio.sleep(max(0, started + period - time.monotonic()))
 
     async def watch(self, socket: web.WebSocketResponse) -> None:
         previous: Frame | None = None
@@ -229,8 +234,8 @@ class Studios:
                 else:
                     room = Transmission(lambda: self.read(channel), self.clock)
                     if output:
-                        room.output = Simulcast(*output, channel, room.identity, room.latest, self.clock,
-                                                FRAMES_PER_SECOND, PICTURE_TIMEOUT)
+                        room.output = Simulcast(*output, channel, room.identity, room.latest, room.next_frame,
+                                                self.clock, PICTURE_TIMEOUT)
                     self.active[channel] = room
                     try:
                         await room.publish(socket)

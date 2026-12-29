@@ -30,7 +30,16 @@
   text-underline-offset: 4px;
 }
 #studio-message { margin: 8px 0 0; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; }
-#studio-tools [hidden] { display: none; }
+#studio-tools [hidden], #wide-screen[hidden], #studio-screen[hidden] { display: none; }
+#wide-screen {
+  margin: 0 calc(-1 * clamp(14px, 3.4vw, 46px)) 18px;
+  background: #09091b;
+  border-radius: 14px;
+  box-shadow: 0 1px 0 #fff3 inset, 0 16px 54px #02020860;
+  overflow: hidden;
+}
+#wide-screen #studio-screen { margin: 0; border-radius: 0; }
+#wide-screen:not([hidden]) + .cabinet { max-width: 540px; margin-inline: auto; }
 #studio-screen:fullscreen { width: 100%; height: 100%; object-fit: contain; border-radius: 0; background: #070812; margin: 0; }
 #air-screen, #picture-fullscreen { min-height: 44px; }
 #air-screen { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); }

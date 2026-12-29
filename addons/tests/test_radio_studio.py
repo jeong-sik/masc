@@ -271,6 +271,8 @@ class LocalStudio(receiver.StationCase):
             self.assertEqual((await old.receive()).data, NOT_LIVE)
             other = await self.connect(WATCH + "main&follow=current")
             self.assertNotEqual((await other.receive_json())["transmission"], session)
+            await replacement.close()
+            self.assertEqual((await other.receive()).type, WSMsgType.CLOSE)
 
     async def test_output_permission_is_private_channel_specific_and_separate_from_video(self) -> None:
         directory = self.config.data_dir
@@ -298,6 +300,10 @@ class LocalStudio(receiver.StationCase):
         profile.chmod(0o600)
         profile.write_text('[channels.main]\napproved_sha256 = ["*"]\n')
         await refused(SEND + "main&output=hls", 403)
+        for invalid in ('profile = "4K"', "profile = false", 'forward_to = "public"'):
+            profile.write_text(allowed.replace("cinema", "main") + invalid + "\n")
+            await refused(SEND + "main&output=hls", 403)
+            self.assertEqual((await (await self.local.get(STATUS)).json())["simulcast"], "invalid")
         profile.write_text(allowed.replace("cinema", "main"))
         # A normal studio session never starts an encoder by virtue of a
         # permission being present. This remains true without installed FFmpeg.

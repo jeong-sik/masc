@@ -853,7 +853,7 @@ while its HTTP server is listening. The public receiver does not relay it.
 
 The Python worker serves `/studio` and `/studio/status` locally.
 `/studio/publish` and `/studio/watch` require same-origin WebSockets.
-The browser draws and encodes a silent 960 × 540 JPEG sequence. The worker
+By default the browser encodes a silent 960 × 540 JPEG sequence. The worker
 asks for one picture at a time, up to 12 per second, and retains only the
 current frame in memory. Slow screens skip old frames. A playout change
 invalidates a pending picture. This path does not capture the microphone,
@@ -879,6 +879,7 @@ runs only during an explicitly selected transmission.
 
    ```toml
    [channels.main]
+   profile = "hd"
    approved_sha256 = ["<64 lowercase hexadecimal digits>"]
    ```
 
@@ -892,14 +893,21 @@ runs only during an explicitly selected transmission.
    The JPEG feed and ordinary radio player remain independent of encoder
    failures and permission changes. Restart video explicitly to re-enable HLS.
 
-Each active channel has one rolling output, with six two-second segments
-per playlist, H.264 at 960 × 540 and 12 frames per second, and mono 48 kHz
-AAC. Late frames are replaced by the current picture. A cut without a
-replacement shows colour bars. The soundtrack follows the current offset
-in an approved voice or station spot. The encoder never captures provider
-players, guest microphones, requests, the screen or camera. Panel segments,
-tracks, stage media and unapproved or missing recordings are silent. A
-muted block lasts one video frame. Prepared media may still be in a
+For a smaller stream, omit the profile or set it to `"studio"` (960 × 540
+at 12 fps). The `"hd"` profile asks the browser for native 1280 × 720 at
+24 fps. Each playlist holds six roughly two-second fragmented MP4 segments.
+The video uses H.264. Both outputs use 48 kHz mono AAC. A late frame holds
+the last current picture. A cut without a replacement shows colour bars.
+The console counts both and displays the actual rate of accepted pictures.
+
+Approved voice, station spots and MP3 tracks start at the current offset.
+A track needs a local or vault master, either the track itself or the same
+recording declared by the station. The exact bytes also need an output
+grant. The maximum file size is 16 MiB. The encoder never captures provider
+players, guest microphones, the screen or camera. Panel segments, stage
+media and ineligible recordings are silent. An approved local file that
+changes mid-track goes silent. A mute block lasts one video frame.
+Prepared media may still be in a
 player's buffer when a permission changes. Already downloaded files remain
 with their recipient.
 
@@ -917,7 +925,8 @@ integrated loudness and true peak to `measurement.json`. Null loudness
 denotes a non-finite meter reading. Start and end differences are
 container timestamps. To measure the actual picture and sound transition,
 run the disposable station with a cleared test speech MP3 of at least
-15 seconds. Its two calibration tones exercise approval, mute and recovery.
+15 seconds. Two calibration tones exercise approval, mute, recovery and
+replacement of a local track. Set `--profile studio` for the smaller format.
 
 ```sh
 python3 -B addons/tests/radio_studio_browser.py --screens artifacts/studio --aircheck announcement.mp3

@@ -20,6 +20,18 @@
   let packet = null;
   let view = null;
 
+  // On two-column receivers keep the controls and player in place when
+  // switching pictures. Only move the silent canvas, never a media element.
+  const wide = matchMedia("(min-width: 950px)");
+  const stage = $("wide-screen");
+  function dock() {
+    const target = wide.matches ? stage : tools;
+    if (screen.parentElement !== target) target.prepend(screen);
+    stage.hidden = !wide.matches || screen.hidden;
+  }
+  wide.addEventListener("change", dock);
+  dock();
+
   function label() {
     const feed = view?.kind === "feed";
     const auto = view?.kind === "auto";
@@ -38,12 +50,14 @@
   }
 
   function visible(show) {
+    if (show && !screen.hidden) return;
     if (!show) {
       if (document.fullscreenElement === screen) document.exitFullscreen().catch(() => {});
       screen.getContext("2d")?.clearRect(0, 0, screen.width, screen.height);
       screen.removeAttribute("aria-label");
     }
     screen.hidden = !show;
+    dock();
     expand.hidden = !show || !document.fullscreenEnabled || !screen.requestFullscreen;
   }
 

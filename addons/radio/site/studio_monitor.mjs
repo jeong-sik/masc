@@ -4,7 +4,10 @@ export function outputMonitor(t) {
   const $ = id => document.getElementById(id);
   const enable = $("hls-enable");
 
-  function offer(mode) {
+  const size = p => p.width + " × " + p.height + " · " + p.fps + " fps";
+
+  function offer(mode, picture) {
+    $("hls-profile").textContent = picture ? size(picture) : "";
     const available = mode === "available";
     $("hls-choice").hidden = !available;
     $("hls-help").hidden = available;
@@ -27,7 +30,7 @@ export function outputMonitor(t) {
 
   function sound(state) {
     switch (state) {
-      case "none": return t("Silent · no eligible station voice", "무음 · 대상 녹음 없음");
+      case "none": return t("Silent · no eligible station recording", "무음 · 대상 녹음 없음");
       case "air": return t("Approved recording in encoder", "승인 녹음 인코딩 중");
       case "ended": return t("Silent · recording ended", "무음 · 녹음 끝");
       case "unapproved": return t("Silent · recording not approved", "무음 · 미승인 녹음");
@@ -66,8 +69,12 @@ export function outputMonitor(t) {
     }
     if (state.textContent !== status) state.textContent = status;
     state.dataset.state = output.state;
-    $("hls-sound").textContent = links ? sound(output.sound) : "";
-    $("hls-stats").textContent = output.frames + t(" frames · colour bars ", "프레임 · 컬러바 ") + output.slate_frames
+    const audio = $("hls-sound");
+    audio.textContent = links ? sound(output.sound) : "";
+    if (links) audio.dataset.sound = output.sound;
+    else delete audio.dataset.sound;
+    $("hls-stats").textContent = size(output) + " · " + output.frames + t(" frames", "프레임")
+      + t(" · repeated ", " · 반복 ") + output.held_frames + t(" · colour bars ", " · 컬러바 ") + output.slate_frames
       + t(" · silent blocks ", " · 무음 블록 ") + output.silent_blocks;
   }
 

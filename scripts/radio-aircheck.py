@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
-from fractions import Fraction
 import hashlib
-from http.client import HTTPConnection
 import json
 import math
 import os
-from pathlib import Path
 import re
 import subprocess
 import time
+from datetime import UTC, datetime
+from fractions import Fraction
+from http.client import HTTPConnection
+from pathlib import Path
 
 
 def current(port: int, channel: str) -> tuple[str, dict]:
@@ -46,7 +46,7 @@ async def record(base: str, name: str, file: Path, seconds: int) -> float:
         "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-n",
         "-protocol_whitelist", "http,tcp", "-f", "hls", "-live_start_index", "0",
         "-i", base + name + ".m3u8", "-t", str(seconds), "-map", "0", "-c", "copy",
-        "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart", str(file),
+        "-movflags", "+faststart", str(file),
     )
     try:
         # A missing segment must not leave a recorder blocked indefinitely.
@@ -108,7 +108,7 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
     base, before = current(port, channel)
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     paths = {"tv": directory / "tv.mp4", "radio": directory / "radio.m4a"}
-    start = datetime.now(timezone.utc)
+    start = datetime.now(UTC)
     async with asyncio.TaskGroup() as group:
         jobs = {k: group.create_task(record(base, k, path, seconds)) for k, path in paths.items()}
     session, after = current(port, channel)

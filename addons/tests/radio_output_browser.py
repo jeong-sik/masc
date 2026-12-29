@@ -6,15 +6,15 @@ import asyncio
 import hashlib
 import json
 import math
-from pathlib import Path
 import subprocess
 import sys
 import time
 from array import array
+from itertools import pairwise
+from pathlib import Path
 
 from aiohttp.test_utils import TestServer, unused_port
-
-from models import SegmentKind, SegmentStatus
+from models import SegmentKind, SegmentStatus, TrackSource
 from public_receiver import SCHEDULE_CHECKED, build_receiver
 from test_radio_web import MultiChannelWebReceiverTests
 from web import build_app
@@ -39,14 +39,19 @@ def pcm(file: Path) -> array:
     return samples
 
 
-def inspect_capture(folder: Path) -> dict:
+def inspect_capture(folder: Path, profile: str) -> dict:
     """Measure actual content cuts independently of stream timestamps and the studio counter."""
     tv = folder / "tv.mp4"
     audio = pcm(tv)
     radio = pcm(folder / "radio.m4a")
     report = json.loads((folder / "measurement.json").read_text())
     picture = next(row for row in report["tv"]["streams"] if row["codec_type"] == "video")
-    assert (picture["width"], picture["height"]) == (960, 540)
+    size, fps = ((1280, 720), 24) if profile == "hd" else ((960, 540), 12)
+    assert (picture["width"], picture["height"]) == size
+    assert picture["avg_frame_rate"] == f"{fps}/1"
+    for output in ("tv", "radio"):
+        sound = next(row for row in report[output]["streams"] if row["codec_type"] == "audio")
+        assert (int(sound["sample_rate"]), sound["channels"]) == (48000, 1)
     # Compare both decoders sample by sample up to the last complete AAC
     # block in common. This also catches a silent audio-only output.
     common = min(len(audio), len(radio))
@@ -55,7 +60,7 @@ def inspect_capture(folder: Path) -> dict:
     # text so a caption-only update cannot masquerade as a scene transition.
     raw = subprocess.check_output([
         "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-threads", "1", "-i", str(tv),
-        "-an", "-vf", "crop=960:160:0:86,scale=16:5,format=rgb24",
+        "-an", "-vf", "crop=iw:ih*0.3:0:ih*0.16,scale=16:5,format=rgb24",
         "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1",
     ])
     width = 16 * 5 * 3
@@ -69,14 +74,14 @@ def inspect_capture(folder: Path) -> dict:
     ]))["frames"]
     times = [float(row["best_effort_timestamp_time"]) for row in stamps]
     assert len(times) == len(frames)
-    gaps = [b - a for a, b in zip(times, times[1:])]
-    assert min(gaps) > 0 and max(gaps) < 2 / 12, "Missing or reordered pictures"
+    gaps = [b - a for a, b in pairwise(times)]
+    assert min(gaps) > 0 and max(gaps) < 2 / fps, "Missing or reordered pictures"
 
     # A received -23 dBFS calibration signal is bracketed by a deliberately
     # denied 2 kHz recording and another approved 1 kHz signal. Search for
     # digital silence in 10 ms blocks, allowing for AAC overlap at each cut.
     levels = [max(map(abs, audio[i:i + 480])) for i in range(0, len(audio), 480)]
-    quiet = [i for i, peak in enumerate(levels[:1300]) if peak == 0]
+    quiet = [i for i, peak in enumerate(levels) if peak == 0]
     assert quiet, "The unapproved recording was audible"
     # Isolated slate frames during other cuts need not be silent for a full block.
     runs: list[list[int]] = []
@@ -84,32 +89,39 @@ def inspect_capture(folder: Path) -> dict:
         if not runs or runs[-1][-1] + 1 != index:
             runs.append([])
         runs[-1].append(index)
-    longest = max(runs, key=len)
-    start, end = longest[0] / 100, (longest[-1] + 1) / 100
+    denied, replaced = [run for run in runs if len(run) >= 150][:2]
+    start, end = denied[0] / 100, (denied[-1] + 1) / 100
+    changed = [replaced[0] / 100, (replaced[-1] + 1) / 100]
     assert 3.5 < end - start < 5 and start > 1
+    assert 2.5 < changed[0] - end < 3.5 and changed[1] - changed[0] >= 1.5
     for at in (start - 1, end + 1):
         chunk = audio[round(at * 48000):round(at * 48000) + 4800]
-        cycles = sum(a <= 0 < b for a, b in zip(chunk, chunk[1:]))
+        cycles = sum(a <= 0 < b for a, b in pairwise(chunk))
         assert abs(cycles - 100) <= 1, "Approved tone lost or replaced"
-    assert max(levels[1550:]) > 0, "The station announcement never arrived"
-    on = frames[12]
-    muted = frames[round((start + end) * 6)]
-    assert on != muted
+    assert max(levels[replaced[-1] + 1:]) > 0, "The station announcement never arrived"
+    def closest(at: float) -> int:
+        return min(range(len(times)), key=lambda i: abs(times[i] - at))
+
+    middle = closest((start + end) / 2)
+    on = frames[closest(start - 1)]
+    muted = frames[middle]
+    returned = frames[closest(end + 1)]
+    assert len({on, muted, returned}) == 3
 
     def distance(a: bytes, b: bytes) -> int:
         return sum(abs(x - y) for x, y in zip(a, b))
 
-    is_spot = [distance(frame, muted) < distance(frame, on) for frame in frames]
-    middle = round((start + end) * 6)
+    is_spot = [distance(frame, muted) < min(distance(frame, on), distance(frame, returned)) for frame in frames]
     first = max(i for i in range(middle) if not is_spot[i]) + 1
     last = next(i for i in range(middle, len(frames)) if not is_spot[i])
     deltas = [round((times[i] - sec) * 1000, 2) for i, sec in ((first, start), (last, end))]
     # The camera is quantised to frames and AAC to 1024-sample packets.
-    assert max(map(abs, deltas)) <= 1000 * (2 / 12 + 1024 / 48000 + .01), deltas
+    assert max(map(abs, deltas)) <= 1000 * (2 / fps + 1024 / 48000 + .01), deltas
     measurement = {
-        "identical_pcm_samples": common, "frames": len(frames), "unique_frame_crops": len(set(frames)),
+        "profile": profile, "identical_pcm_samples": common, "frames": len(frames), "unique_frame_crops": len(set(frames)),
         "max_frame_interval_ms": round(max(gaps) * 1000, 2),
-        "silence_window_s": [start, end], "decoded_picture_edges_s": [times[first], times[last]],
+        "denied_silence_s": [start, end], "replaced_master_silence_s": changed,
+        "decoded_picture_edges_s": [times[first], times[last]],
         "video_minus_silence_ms": deltas,
         "peak_dbfs": round(20 * math.log10(max(levels) / 32768), 2),
     }
@@ -118,10 +130,11 @@ def inspect_capture(folder: Path) -> dict:
 
 
 class OutputExercise:
-    def __init__(self, station: MultiChannelWebReceiverTests, folder: Path, speech: Path):
+    def __init__(self, station: MultiChannelWebReceiverTests, folder: Path, speech: Path, profile: str):
         self.station = station
         self.folder = folder
         self.speech = speech
+        self.format = profile
         self.profile = station.data_dir / "studio-output.toml"
         self.home = station.store.audio_dir
         self.upstream = self.relay = None
@@ -136,8 +149,26 @@ class OutputExercise:
         (self.home / "test_announcer.mp3").write_bytes(self.speech.read_bytes())
         pins = [hashlib.sha256((self.home / name).read_bytes()).hexdigest()
                 for name in ("test_approved.mp3", "test_announcer.mp3")]
-        self.profile.write_text("[channels.main]\napproved_sha256 = " + json.dumps(pins) + "\n")
+        self.profile.write_text(f'[channels.main]\nprofile = "{self.format}"\napproved_sha256 = {json.dumps(pins)}\n')
         self.profile.chmod(0o600)
+        # A provider reference has no audio of its own here. Only the declared
+        # station master may supply the calibration signal after the break.
+        library = station.root / "masters"
+        library.mkdir(mode=0o700)
+        station.search.music_dir = library
+        self.master = library / "reference.mp3"
+        self.master.write_bytes((self.home / "test_approved.mp3").read_bytes())
+        local = "local:" + hashlib.sha256(b"studio test path").hexdigest()
+        self.track = "calibrate01"
+        for tid, provider, path in ((local, TrackSource.LOCAL, str(self.master)),
+                                    (self.track, TrackSource.YOUTUBE, None)):
+            station.store.upsert_track(track_id=tid, source=provider, local_path=path, artist="기술팀",
+                                       title="송출 기준음 · 1 kHz", seconds=60)
+        cfg = station.data_dir / "station.toml"
+        cfg.write_text(cfg.read_text().replace("[station]", f'[station]\nunavailable_youtube_embeds = ["{self.track}"]')
+                       + f'\n[[recordings]]\ntracks = ["{self.track}", "{local}"]\n'
+                       + f'local_sha256 = {{ "{local}" = "{pins[0]}" }}\n')
+        station.config.reload_strict()
         self.base = time.monotonic()
         station.air.clock = lambda: station.now + time.monotonic() - self.base
         self.cut("approved")
@@ -146,6 +177,7 @@ class OutputExercise:
         self.upstream = TestServer(build_app(station.store, station.config, station.search, station.air,
                                              allowed_origin=origin, local_only=False))
         await self.upstream.start_server()
+        assert isinstance(self.upstream.port, int)
         self.relay = TestServer(build_receiver(origin=origin, port=self.upstream.port, data=station.data_dir,
                                                serve_site=True, clock=station.air.clock), port=port)
         await self.relay.start_server()
@@ -158,13 +190,18 @@ class OutputExercise:
         current = station.store.current_segment("main")
         assert current and not station.store.queued_segments("main")
         station.store.finish_segment(current["id"], status=SegmentStatus.SKIPPED, now=at)
-        title = {"approved": "송출 기준음 · 1 kHz", "refused": "개별 청취 전용 · 동시 송출 무음",
-                 "announcer": "지금은 보이는 라디오"}[name]
-        row = station.store.enqueue_segment(
-            kind=SegmentKind.SPOT if name == "refused" else SegmentKind.VOICE,
-            duration=60, audio_file=f"test_{name}.mp3", speaker="host-a", speaker_name="기술팀",
-            title=title, text="Fixture speech only", now=at,
-        )
+        if name == "master":
+            row = station.store.enqueue_segment(
+                kind=SegmentKind.TRACK, track_id=self.track, speaker="host-a", duration=60, now=at,
+            )
+        else:
+            title = {"approved": "송출 기준음 · 1 kHz", "refused": "개별 청취 전용 · 동시 송출 무음",
+                     "announcer": "지금은 보이는 라디오"}[name]
+            row = station.store.enqueue_segment(
+                kind=SegmentKind.SPOT if name == "refused" else SegmentKind.VOICE,
+                duration=60, audio_file=f"test_{name}.mp3", speaker="host-a", speaker_name="기술팀",
+                title=title, text="방송국의 영상과 음성 동시 송출을 확인하고 있습니다.", now=at,
+            )
         assert station.store.start_segment(row["id"], at)
         self.changes.append({"source": name, "at": at})
         self.current = row["id"]
@@ -179,14 +216,18 @@ class OutputExercise:
             "--seconds", "24", "--out", recording, stdout=asyncio.subprocess.PIPE,
         )
         # Durations of the calibration programme, independent of browser timers.
-        for duration, name in ((3, "refused"), (4, "approved"), (3, "announcer")):
+        for duration, name in ((3, "refused"), (4, "master"), (3, "replace"), (2, "announcer")):
             await asyncio.sleep(duration)
-            self.cut(name)
+            if name == "replace":
+                self.master.write_bytes((self.home / "test_refused.mp3").read_bytes())
+                self.changes.append({"source": name, "at": station.air.clock()})
+            else:
+                self.cut(name)
+        (self.folder / "cuts.json").write_text(json.dumps(self.changes, indent=2))
         stdout, _ = await self.recorder.communicate()
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
-        (self.folder / "cuts.json").write_text(json.dumps(self.changes, indent=2))
-        return await asyncio.to_thread(inspect_capture, recording)
+        return await asyncio.to_thread(inspect_capture, recording, self.format)
 
     async def close(self) -> None:
         if self.recorder is not None and self.recorder.returncode is None:

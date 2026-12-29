@@ -80,8 +80,13 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.waitForSelector("#air-screen:visible");
     assert(!await publicPage.isVisible("#studio-link"));
     assert(!await publicPage.isVisible("#studio-watch"));
+    const tuneAt = performance.now();
     await publicPage.click("#tune");
+    await publicPage.waitForFunction(() => window.signal()?.rms > 0 || !document.getElementById("hear").hidden);
+    report.unmute = await publicPage.isVisible("#hear");
+    if (report.unmute) await publicPage.click("#hear");
     await expectTone(publicPage, 1000);
+    report.firstToneMs = Math.round(performance.now() - tuneAt);
     report.before = await signal(publicPage);
     const first = performance.now();
     await publicPage.click("#air-screen");
@@ -108,6 +113,8 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await desk.check("#hls-enable");
     const started = performance.now();
     await desk.click("#toggle");
+    const readyTime = desk.waitForSelector("#hls-tv[href]")
+      .then(() => Math.round(performance.now() - started), () => null);
     await desk.waitForSelector("body[data-sending]");
     report.firstAcceptedMs = Math.round(performance.now() - started);
     // Break only the viewer's first WebSocket. Its replacement must use the
@@ -133,30 +140,44 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.recoveryMs = Math.round(performance.now() - rejoinAt);
     assert.equal(joins[0], "current");
     assert.match(joins[1], /^[a-f0-9]{32}$/);
-    await desk.waitForSelector("#hls-tv[href]");
-    report.bothPlaylistsMs = Math.round(performance.now() - started);
+    report.bothPlaylistsMs = await readyTime;
+    assert(report.bothPlaylistsMs, "No media playlists");
     const ready = (await readStatus()).transmission;
+    report.publishedCanvas = await desk.locator("#output").evaluate(el => [el.width, el.height]);
+    assert.deepEqual(report.publishedCanvas, [ready.output.width, ready.output.height]);
     assert(ready.painted > previous.painted);
     const links = ready.output.playlists;
-    for (const link of Object.values(links)) {
+    report.media = {};
+    for (const [name, link] of Object.entries(links)) {
       const result = await desk.request.get(origin + link);
       assert.equal(result.status(), 200);
       assert.equal((await publicPage.request.get(publicOrigin + link)).status(), 404);
       assert.equal((await desk.request.get(origin + link, { headers: { Forwarded: "for=127.0.0.1" } })).status(), 404);
       assert.equal((await desk.request.get(origin + link.replace("/main/", "/cinema/"))).status(), 404);
-      const segment = (await result.text()).split("\n").find(row => row && !row.startsWith("#"));
-      const asset = new URL(segment, origin + link);
-      assert.equal((await desk.request.get(asset.href)).status(), 200);
-      assert.equal((await desk.request.get(asset.href + ".tmp")).status(), 404);
+      const manifest = await result.text();
+      const init = manifest.match(/#EXT-X-MAP:URI="([^"]+)"/)[1];
+      const segment = manifest.split("\n").find(row => row && !row.startsWith("#"));
+      report.media[name] = {};
+      for (const file of [init, segment]) {
+        const asset = new URL(file, origin + link);
+        const received = await desk.request.get(asset.href);
+        assert.equal(received.status(), 200);
+        assert.equal(received.headers()["content-type"], name === "tv" ? "video/mp4" : "audio/mp4");
+        report.media[name][file] = (await received.body()).length;
+        assert(report.media[name][file] > 0);
+        assert.equal((await desk.request.get(asset.href + ".tmp")).status(), 404);
+        assert.equal((await publicPage.request.get(publicOrigin + asset.pathname)).status(), 404);
+      }
     }
     const recording = command("record");
     await capture(desk, "simulcast");
     await expectTone(publicPage, 2000);
     report.independent = await signal(publicPage);
-    const muted = (await readStatus()).transmission;
-    assert.equal(muted.output.sound, "unapproved");
+    await desk.waitForSelector("#hls-sound[data-sound=unapproved]");
     await capture(desk, "simulcast-muted");
     await expectTone(publicPage, 1000);
+    await desk.waitForSelector("#hls-sound[data-sound=air]");
+    await desk.waitForSelector("#hls-sound[data-sound=unreadable]");
     await publicPage.setViewportSize({ width: 1440, height: 960 });
     await publicPage.waitForFunction(() => document.getElementById("studio-screen")
       .getAttribute("aria-label")?.includes("지금은 보이는 라디오"));
@@ -189,7 +210,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.deepEqual(report.privateRequests, []);
     console.log(JSON.stringify(report));
   } catch (error) {
-    console.error("Aircheck failed", report, await readStatus());
+    console.error("Aircheck failed", report, await readStatus(), await publicPage.evaluate(() => ({
+      signal: window.signal?.(), state: window.bus?.context?.state, starts: window.starts,
+    })));
     for (const [tab, id] of [[desk, "desk"], [monitor, "monitor"], [publicPage, "public"]]) {
       await tab.screenshot({ path: path.join(screens, "error-" + id + ".png"), fullPage: true });
     }

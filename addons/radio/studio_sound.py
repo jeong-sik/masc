@@ -3,25 +3,26 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
-from enum import StrEnum
 import hashlib
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
-import tomllib
 
-from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
-from media_vault import HEX64_RE
-from models import read_private_file, slug
+from audio_files import (
+    LOCAL_TRACK_ID_RE,
+    MAX_VOICE_BYTES,
+    read_local_track_slice_safe,
+    read_voice_safe,
+    stat_voice_safe,
+)
+from listening import LocalMaster
+from media_vault import MediaVault
+from models import TrackSource
+from studio_output import Permit
 
 RATE = 48_000
 SAMPLE_BYTES = 2  # mono signed 16-bit little endian
-PROFILE = "studio-output.toml"
-
-
-class Disabled(StrEnum):
-    OFF = "off"
-    INVALID = "invalid"
-    NO_ENCODER = "no_encoder"
 
 
 class Sound(StrEnum):
@@ -33,64 +34,99 @@ class Sound(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Permit:
-    encoder: str
-    audio_dir: Path
-    approved: frozenset[str]
+class Speech:
+    name: str
 
 
 @dataclass(frozen=True, slots=True)
-class Output:
-    directory: Path | None
-    audio_dir: Path
-    encoder: str | None
+class Local:
+    root: Path
+    path: str
+    pin: str | None
 
-    def permission(self, channel: str) -> Permit | Disabled:
-        if self.directory is None:
-            return Disabled.OFF
-        try:
-            raw = read_private_file(self.directory / PROFILE, secret=True)
-            spec = tomllib.loads(raw.decode("utf-8"))
-            if spec.keys() != {"channels"} or not isinstance(spec["channels"], dict):
-                return Disabled.INVALID
-            approved = None
-            for name, row in spec["channels"].items():
-                slug(name, "channel")
-                if not isinstance(row, dict) or row.keys() != {"approved_sha256"}:
-                    return Disabled.INVALID
-                pins = row["approved_sha256"]
-                if not isinstance(pins, list) or not pins or not all(
-                    isinstance(pin, str) and HEX64_RE.fullmatch(pin) for pin in pins
-                ) or len(set(pins)) != len(pins):
-                    return Disabled.INVALID
-                if name == channel:
-                    approved = frozenset(pins)
-        except FileNotFoundError:
-            return Disabled.OFF
-        except (OSError, ValueError, RecursionError):
-            return Disabled.INVALID
-        if approved is None:
-            return Disabled.OFF
-        if not self.encoder:
-            return Disabled.NO_ENCODER
-        return Permit(self.encoder, self.audio_dir, approved)
+
+@dataclass(frozen=True, slots=True)
+class Vault:
+    vault: MediaVault
+    filename: str
+    size: int
+    digest: str
 
 
 @dataclass(frozen=True, slots=True)
 class Cue:
     segment: str
-    name: str
+    source: Speech | Local | Vault
     start: float
     end: float
 
 
-def _approved(permit: Permit, cue: Cue) -> tuple[AudioStamp, bytes] | Sound:
-    loaded = read_voice_safe(permit.audio_dir, cue.name)
-    if loaded is None:
+def master(
+    candidates: Iterable[tuple[dict, str | None]], permit: Permit,
+    music: Path | None, vault: MediaVault | None,
+) -> Local | Vault | None:
+    """The caller supplies the current track and the station's same-recording declarations."""
+    for row, pin in candidates:
+        tid = row["id"]
+        match row["source"]:
+            case TrackSource.LOCAL if music and LOCAL_TRACK_ID_RE.fullmatch(tid):
+                path = row.get("local_path")
+                if (isinstance(path, str) and Path(path).suffix.lower() == ".mp3"
+                        and (pin is None or pin in permit.channel.approved)):
+                    return Local(music, path, pin)
+            case TrackSource.VAULT if vault:
+                digest = tid.removeprefix("vault:")
+                if digest in permit.channel.approved and (meta := vault.lookup_file_meta(digest)):
+                    filename, mime, size = meta
+                    if mime == "audio/mpeg" and 0 < size <= MAX_VOICE_BYTES:
+                        return Vault(vault, filename, size, digest)
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Recording:
+    audio: bytes = field(repr=False)
+    current: Callable[[], bool]
+
+
+def _approved(permit: Permit, cue: Cue) -> Recording | Sound:
+    source = cue.source
+    if isinstance(source, Speech):
+        loaded = read_voice_safe(permit.audio_dir, source.name)
+        if not loaded:
+            return Sound.UNREADABLE
+        stamp, audio = loaded
+        if hashlib.sha256(audio).hexdigest() not in permit.channel.approved:
+            return Sound.UNAPPROVED
+        return Recording(audio, lambda: stat_voice_safe(permit.audio_dir, source.name) == stamp)
+    if isinstance(source, Vault):
+        def read(end: int) -> bytes | None:
+            return source.vault.verify_and_read_slice(source.filename, source.size, source.digest, 0, end)
+
+        data = read(source.size - 1)
+        if data is None or len(data) != source.size:
+            return Sound.UNREADABLE
+        return Recording(data, lambda: read(0) is not None)
+
+    # A local ID names a path, not its bytes. Verify the station pin (if any)
+    # and the additional output grant, then watch the file identity on every
+    # block. A changed file may never inherit its predecessor's permission.
+    observed = read_local_track_slice_safe(source.root, source.path)
+    if not observed or observed[1] != "audio/mpeg" or observed[0] > MAX_VOICE_BYTES:
         return Sound.UNREADABLE
-    if hashlib.sha256(loaded[1]).hexdigest() not in permit.approved:
+    size = observed[0]
+    part = read_local_track_slice_safe(source.root, source.path, 0, size - 1, expected_total=size)
+    if not part or part[2] is None:
+        return Sound.UNREADABLE
+    digest = hashlib.sha256(part[2]).hexdigest()
+    if digest not in permit.channel.approved or (source.pin is not None and digest != source.pin):
         return Sound.UNAPPROVED
-    return loaded
+    pinned = LocalMaster(digest)
+
+    def current() -> bool:
+        return read_local_track_slice_safe(source.root, source.path, expected_total=size, master=pinned) is not None
+
+    return Recording(part[2], current) if current() else Sound.UNREADABLE
 
 
 async def reap(process: asyncio.subprocess.Process) -> None:
@@ -113,7 +149,7 @@ class Soundtrack:
         self.silence = bytes(samples * SAMPLE_BYTES)
         self.cue: Cue | None = None
         self.decoder: asyncio.subprocess.Process | None = None
-        self.stamp: AudioStamp | None = None
+        self.current: Callable[[], bool] | None = None
         self.position = 0
         self.state = Sound.NONE
 
@@ -121,6 +157,7 @@ class Soundtrack:
         if self.decoder is not None:
             await reap(self.decoder)
             self.decoder = None
+        self.current = None
 
     async def _open(self, cue: Cue | None, at: float) -> None:
         await self.close()
@@ -132,7 +169,7 @@ class Soundtrack:
         if isinstance(source, Sound):
             self.state = source
             return
-        self.stamp, audio = source
+        self.current = source.current
         self.position = max(0, round((at - cue.start) * RATE))
         # Seek after the pipe input. Only the exact bytes checked above reach
         # the decoder. No filenames, URLs, device inputs or playlists.
@@ -144,7 +181,7 @@ class Soundtrack:
             stderr=asyncio.subprocess.DEVNULL,
         )
         assert self.decoder.stdin is not None
-        self.decoder.stdin.write(audio)
+        self.decoder.stdin.write(source.audio)
         self.decoder.stdin.close()
 
     async def block(self, cue: Cue | None, at: float) -> bytes:
@@ -163,6 +200,8 @@ class Soundtrack:
             return self.silence
         assert decoder.stdout is not None
         size = min(len(self.silence), max(0, round((cue.end - cue.start) * RATE) - self.position) * SAMPLE_BYTES)
+        assert self.current is not None
+        current = self.current
         try:
             raw = await decoder.stdout.readexactly(size)
             self.state = Sound.AIR
@@ -174,7 +213,7 @@ class Soundtrack:
             else:
                 self.state = Sound.ENDED
             await self.close()
-        if await asyncio.to_thread(stat_voice_safe, self.permit.audio_dir, cue.name) != self.stamp:
+        if not await asyncio.to_thread(current):
             self.state = Sound.UNREADABLE
             await self.close()
             return self.silence

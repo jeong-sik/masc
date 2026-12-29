@@ -149,3 +149,14 @@ type snapshot =
     {!reconfigure}, [active] can exceed [max_slots] until holders return
     slots; [available] is then 0. *)
 val snapshot : t -> snapshot
+
+type wait_snapshot =
+  { usage : snapshot
+  ; queue_class : Admission_class.t
+  ; same_class : int
+  ; priority_run_limit : int option
+  }
+
+val wait_snapshot : queue_class:Admission_class.t -> t -> wait_snapshot
+(** Capacity, the number already queued in this class and the grant
+    policy, from one scheduler state. No waiter identity is retained. *)

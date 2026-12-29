@@ -100,11 +100,33 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await capture(page, size + '-memory-jobs-active')
 
   // A stage notice asks the status again, without a map or writer read.
+  const ids = ['candidate-a', slot]
+  const atStart = {
+    queues: [{ slot_ids: ids, active: 3, max_slots: 3, already_waiting: 12,
+      queue_class: 'background', same_class: 5, priority_run_limit: null }],
+    held: 2, postponed: 1,
+  }
+  owner = {
+    pending: false, set_aside: 0, last_pass: null,
+    activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
+      visit: { kind: 'search' }, stage: { kind: 'waiting_for_slot', at_start: atStart } },
+  }
+  notify({ dataset: 'dashboard_observation', topic: 'memory_curator', scope: 'workspace' })
+  const queues = region.getByRole('list', { name: '대기 직전의 실행 대기열' })
+  await queues.waitFor()
+  assert.equal(await queues.getByRole('listitem').count(), 1)
+  assert.deepEqual(await queues.locator('code').allTextContents(), ids)
+  assert.deepEqual(await values(), [2, 3, 3, 12, 5, 2, 1])
+  assert(await fits())
+  assert(await onTarget(point))
+  await capture(page, size + '-memory-jobs-waiting')
+
   owner = { phase: 'reading' }
   notify({ dataset: 'dashboard_observation', topic: 'memory_curator', scope: 'workspace' })
   await region.getByRole('status').waitFor()
   assert.equal(await region.locator('code, time, data').count(), 0)
-  assert.deepEqual(requests, ['GET', 'GET', 'GET'])
+  assert.equal(await queues.count(), 0)
+  assert.deepEqual(requests, ['GET', 'GET', 'GET', 'GET'])
   assert.deepEqual(reads, ['current', 'writers'])
   assert(await onTarget(point))
 
@@ -121,7 +143,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await writers.locator('tbody button').count(), 0)
   assert.equal(await model(writers, 'librarian_memory').count(), 0)
   assert.deepEqual(writes, [])
-  assert.deepEqual(requests, ['GET', 'GET', 'GET', 'GET'])
+  assert.deepEqual(requests, ['GET', 'GET', 'GET', 'GET', 'GET'])
   assert.deepEqual(reads, ['current', 'writers', 'writers'])
   await capture(page, size + '-memory-jobs-member')
   console.info(size, 'Memory jobs', { requests, reads, writes, focusRetained: true, memberControls: false })

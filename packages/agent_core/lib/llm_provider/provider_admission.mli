@@ -226,9 +226,17 @@ val take_first_seat
 (** A later source may decline before it can ask for a seat. When reached,
     [Error reason] ends the search immediately, with no seat held or request
     queued. End of sequence instead waits on all the full sources, exactly
-    as {!take_first_seat} does. *)
+    as {!take_first_seat} does.
+
+    [on_wait] runs once only when none was free, before joining the queues.
+    Each pair names the owners sharing one scheduler and class, in offer
+    order, with a snapshot of the scheduler that blocked them. The counts
+    cover all users of that scheduler and exclude this new submission.
+    They are neither a queue position nor a reservation. The callback
+    must not block. If it raises, no permit or waiter is left behind. *)
 val take_first_seat_until
-  :  'owner * seat_source
+  :  ?on_wait:(('owner list * Slot_scheduler.wait_snapshot) list -> unit)
+  -> 'owner * seat_source
   -> ('owner * seat_source, 'reason) result Seq.t
   -> ('owner * seat, 'reason) result
 

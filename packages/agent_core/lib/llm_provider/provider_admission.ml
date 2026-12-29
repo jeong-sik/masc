@@ -421,20 +421,34 @@ let blocked_scheduler_of full =
    release the shared account and move those candidates to their physical
    endpoints. Once a waiter holds a physical endpoint, keep it and acquire
    the shared account in strict [endpoint < primary] order. *)
-let wait_for_first_seat first_full rest_full =
+let wait_for_first_seat ?on_wait first_full rest_full =
   let observer = Atomic.get wait_observer in
   let won = Atomic.make None in
-  let rec wait_sources first rest =
+  let rec wait_sources ?on_wait first rest =
     let rec queues ((_, head) as initial) rest =
       let head_scheduler = blocked_scheduler_of head in
       let shares_queue (_, full) =
         blocked_scheduler_of full == head_scheduler && full.queue_class = head.queue_class
       in
       let sharing, other = List.partition shares_queue rest in
-      let wait () = wait_group initial sharing in
-      wait :: (match other with [] -> [] | next :: remaining -> queues next remaining)
+      (initial, sharing) :: (match other with [] -> [] | next :: remaining -> queues next remaining)
     in
-    Eio.Fiber.any (queues first rest)
+    let groups = queues first rest in
+    (* Use the actual blocked scheduler, which may be the physical
+       endpoint even while the shared account has room. No permit is
+       held or queued yet. Internal retries continue this same wait. *)
+    Option.iter
+      (fun report ->
+         report
+           (List.map
+              (fun ((owner, full), sharing) ->
+                 let snapshot = Slot_scheduler.wait_snapshot ~queue_class:full.queue_class
+                     (blocked_scheduler_of full) in
+                 owner :: List.map fst sharing, snapshot)
+              groups))
+      on_wait;
+    let wait (initial, sharing) () = wait_group initial sharing in
+    Eio.Fiber.any (List.map wait groups)
   and wait_group ((_, first) as initial) sharing =
     let blocked_sched = blocked_scheduler_of first in
     let started = Atomic.make first.waited_since in
@@ -576,7 +590,7 @@ let wait_for_first_seat first_full rest_full =
       wait_sources first_retry more_retries
   in
   let owner, seat, reported_endpoint, waited_since =
-    match wait_sources first_full rest_full with
+    match wait_sources ?on_wait first_full rest_full with
     | taken -> taken
     | exception exn ->
       Option.iter release_seat (Atomic.get won);
@@ -653,13 +667,13 @@ let ask_now (owner, source) =
 (* Resolve and try one endpoint at a time. Only the all-full case needs
    a wait set. A refusal is an explicit stopping point, distinct from the
    end of the sources. No resolver runs while a seat is held. *)
-let take_first_seat_until first rest =
+let take_first_seat_until ?on_wait first rest =
   match ask_now first with
   | Ok taken -> Ok taken
   | Error first_full ->
     let rec ask more sources =
       match sources () with
-      | Seq.Nil -> Ok (wait_for_first_seat first_full (List.rev more))
+      | Seq.Nil -> Ok (wait_for_first_seat ?on_wait first_full (List.rev more))
       | Seq.Cons (Error reason, _) -> Error reason
       | Seq.Cons (Ok source, tail) ->
         match ask_now source with

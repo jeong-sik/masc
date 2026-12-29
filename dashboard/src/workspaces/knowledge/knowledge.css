@@ -558,6 +558,17 @@
 
 .kn-curator-status dt { font-weight: 600; }
 .kn-curator-status dd { margin: 0; min-width: 0; }
+.kn-curator-queues {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-1);
+  padding: 0;
+  list-style: none;
+}
+.kn-curator-queues li > strong { display: block; color: var(--fg-1); }
+.kn-curator-queues li > span { display: block; }
+.kn-curator-queues code { display: block; white-space: normal; }
 .kn-curator-limits { display: grid; }
 .kn-curator-gaps {
   display: flex;

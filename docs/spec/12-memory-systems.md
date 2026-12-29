@@ -490,7 +490,17 @@ such as a silent model can also require a retry. The operator's
 `observation_retry` and the tick use the same finished pass.
 
 During search planning or classification, the owner reports the current
-step and its start time. A wait for provider capacity names no model.
+step and its start time. When every offered seat is busy, the provider
+reports the candidates sharing each initial queue. Each row records the
+active count, capacity and number already waiting on that scheduler,
+just before the Curator joins. The same scheduler state supplies the
+request's class, how many waiters are in that class and the active
+priority run limit (`null` for strict ordering). Counts include other work.
+They cannot predict position, ETA or which model will answer. The walk also
+reports how many candidates it has passed on stated deadlines and how
+many it left for later in the current offer. A free seat or a refusal
+before joining reports no wait. These details are operator-only, and
+last only for this step. No new polling or admission rule is involved.
 Input measurement and HTTP dispatch name the candidate from the flow
 receipt. A client visit names the admitted runtime. These are observations
 of a step starting, and say nothing about whether a model answered.

@@ -276,6 +276,19 @@ it('puts a typed fret in as the musician moves on, however that is, and drops it
   expect(actions.command).not.toHaveBeenCalled()
 })
 
+it('keeps the picked note when Backspace drops a fret that is not on the neck, also while the key is held', () => {
+  const { host, actions, hit, click, press } = editor()
+  click(hit(0, 'tab'))
+  press('9')
+  press('9')
+  expect(actions.message).toHaveBeenCalledOnce()
+  press('Backspace')
+  host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', repeat: true, bubbles: true, cancelable: true }))
+  expect(actions.command).not.toHaveBeenCalled()
+  press('Backspace')
+  expect(actions.command.mock.calls).toEqual([['delete']])
+})
+
 it('picks the edited attack of a selected note and the original attack after undo', () => {
   const { initial, hit, click, actions, draw } = editor([note(0), note(1)])
   click(hit(0))

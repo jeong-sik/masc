@@ -523,7 +523,9 @@ export function scoreSurface(host, actions) {
     } else if (key === 'Enter') {
       e.preventDefault()
       enter()
-    } else if (typed && !typed.invalid && command === 'delete') {
+    } else if (command === 'delete' && (typed || e.repeat)) {
+      // A number that is not on the neck is dropped too. Holding the key down
+      // must not go on from the number to the note.
       e.preventDefault()
       cancel()
     } else if (direction || command) {

@@ -1790,9 +1790,9 @@ export function mountStudio(host, bridge) {
     const next = selectionSpan(timing, start, end, horizon())
     rangeAnchor = next ? start : undefined
     rangeFocus = next ? end : undefined
+    if (next && !loop) writeBounds(next)
     if (range?.startTick === next?.startTick && range?.endTick === next?.endTick) return
     range = next
-    if (range && !loop) writeBounds(range)
     updateProposalPanel()
     arrangement.selectRange(range)
     return true

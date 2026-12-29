@@ -200,6 +200,9 @@ it('repeats the bars that are selected, and opens the meter of the selected note
   expect([field('loopA').value, field('loopB').value]).toEqual(['4', '8'])
   field('loop').click()
   expect(change.mock.lastCall[1].repeat).toBeNull()
+  // The bar was selected while another one repeated. Selecting it again takes it over.
+  bar(1)
+  expect([field('loopA').value, field('loopB').value]).toEqual(['0', '4'])
   press(host, 'b')
   field('meter').click()
   expect([edit('meterMenu').open, edit('notes').hidden]).toEqual([true, true])

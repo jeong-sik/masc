@@ -632,25 +632,22 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
       in
       loop [] values
     in
-    let input_failure detail = operation_payload_failure (Operation_input_invalid detail) in
     let source_of (operation : Keeper_chat_operation.t) =
       let* input = match operation.input with
         | Some input -> Ok input
-        | None -> Error (input_failure "active batch member has no original input")
+        | None -> Error (Operation_input_invalid "active batch member has no original input")
       in
-      let+ source = Keeper_chat_operation_payload.source_of_json operation.source
-        |> Result.map_error input_failure in
+      let+ source = invalid (Keeper_chat_operation_payload.source_of_json operation.source) in
       (operation, source, input), slack_origin source
     in
     let* addressed = map_members source_of members in
     let* originals = Originals.with_recorded_contexts ~base_path:base_dir ~keeper_name addressed
-      |> Result.map_error (fun error -> operation_payload_failure (context_failure error)) in
+      |> Result.map_error context_failure in
     let media_store = Tool_blob_media_store.of_base_path ~base_path:base_dir in
     let prepare (((operation : Keeper_chat_operation.t), source, input), recorded) =
       let+ decoded = assemble_payload ~resolved_base_path:(Some base_dir) ~recorded ~media_store
         ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
-        ~received_at:operation.created_at ~after_cut_run:None ~source ~input ()
-        |> Result.map_error operation_payload_failure in
+        ~received_at:operation.created_at ~after_cut_run:None ~source ~input () in
       operation.operation_id, decoded
     in
     let* prepared = map_members prepare originals in
@@ -668,9 +665,8 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
       match source.user_row_origin with
       | Keeper_chat_store.Already_persisted_upstream -> Ok included
       | Needs_append ->
-        let* request_id = Keeper_chat_delivery_identity.Request_id.of_string
-          (Keeper_chat_operation.Operation_id.to_string operation_id)
-          |> Result.map_error input_failure in
+        let* request_id = invalid (Keeper_chat_delivery_identity.Request_id.of_string
+          (Keeper_chat_operation.Operation_id.to_string operation_id)) in
         Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
           ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
           ~content:decoded.payload.Server_keeper_chat_request.message ~attachments:decoded.payload.Server_keeper_chat_request.attachments
@@ -685,7 +681,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
           ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
           ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)
           ~extra_mentions:source.extra_mentions ()
-        |> Result.map_error (fun detail -> Keeper_chat_operation.Delivery_failed, detail)
+        |> Result.map_error (fun detail -> Operation_source_unavailable detail)
         |> Result.map (fun _ -> included)
     in
     let+ members = map_members persist prepared in

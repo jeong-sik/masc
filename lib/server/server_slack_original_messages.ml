@@ -281,11 +281,11 @@ let with_recorded_contexts ~base_path ~keeper_name entries =
   let* items =
     match event_ids with
     | [] -> Ok []
-    | _ :: _ ->
+    | first_id :: _ ->
       Keeper_external_attention.recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids
       |> Result.map_error (fun error ->
-        Log.Server.warn "slack: message contexts could not be read (keeper=%s): %s" keeper_name
-          (Keeper_external_attention.read_error_to_string error);
+        Log.Server.warn "slack: could not read originals (keeper=%s first_event_id=%s): %s"
+          keeper_name first_id (Keeper_external_attention.read_error_to_string error);
         Attention_unavailable error)
   in
   (* [recorded_items_by_event_ids] already indexed the originals. It

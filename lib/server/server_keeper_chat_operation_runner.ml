@@ -322,6 +322,10 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
   let failed ?outcome_ref kind detail =
     Keeper_operation_runner.Operation_failed { kind; detail; issue = None; outcome_ref }
   in
+  let failed_input error =
+    let kind, detail = Server_keeper_chat_operation_input.operation_payload_failure error in
+    failed kind detail
+  in
   let execute_admitted admission_token =
     match claim () with
     | Error error ->
@@ -345,9 +349,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
       (* Who wrote the message is read once for this turn, from the head:
          it opens the turn and builds every member's speaker. *)
       (match Server_keeper_chat_operation_input.operation_chat_writer ~clock ~keeper_name operation.source with
-       | Error error ->
-         let kind, detail = Server_keeper_chat_operation_input.operation_payload_failure error in
-         failed kind detail
+       | Error error -> failed_input error
        | Ok (route, chat_writer) ->
       let pending_continuation () =
         Keeper_direct_gate_continuation.pending
@@ -371,7 +373,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
          failed Keeper_chat_operation.Store_unavailable detail
        | Ok () ->
       (match Server_keeper_chat_operation_input.persist_batch_user_rows ~base_dir:base_path ~keeper_name ~input_marker ~chat_writer batch_members with
-       | Error (kind, detail) -> failed kind detail
+       | Error error -> failed_input error
        | Ok batch_inputs ->
       let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
       (match operation.input with
@@ -399,9 +401,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
               ~source:operation.source
               ~input ()
           with
-          | Error error ->
-            let kind, detail = Server_keeper_chat_operation_input.operation_payload_failure error in
-            failed kind detail
+          | Error error -> failed_input error
           | Ok operation_payload ->
             let payload = operation_payload.Server_keeper_chat_operation_input.payload in
             let operation_id =

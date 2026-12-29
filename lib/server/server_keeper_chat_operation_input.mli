@@ -92,7 +92,8 @@ val input_marker_of_operation : base_path:string -> Keeper_chat_operation.Operat
 val persist_batch_user_rows :
   base_dir:string -> keeper_name:string -> input_marker:Masc.Keeper_input_marker.t ->
   chat_writer:Masc.Keeper_chat_writer.t -> Keeper_chat_operation.t list ->
-  (batch option, Keeper_chat_operation.failure_kind * string) result
+  (batch option, operation_payload_error) result
 (** Single operations return [Ok None]. For a batch, check all sources and
     read the Slack originals before appending a line. Preserve the same input
-    and storage failure kinds as a single operation. *)
+    and storage failure kinds as a single operation. A failure to append
+    an input is a storage failure before the turn has produced a reply. *)

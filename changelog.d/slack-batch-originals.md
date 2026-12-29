@@ -2,7 +2,8 @@
 
 - When a turn combines Slack messages, MASC checks the whole batch against
   one read of the originals before writing the conversation. An inconsistent
-  sender is an input error. An unreadable log is a storage error.
+  sender is an input error. An unreadable log or a batch input that could
+  not be written to the conversation is a storage error.
 
 ### Upgrade notes
 

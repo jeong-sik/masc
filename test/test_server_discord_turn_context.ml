@@ -1278,6 +1278,7 @@ let test_each_slack_message_says_whom_it_mentions () =
     let persist members =
       Input.persist_batch_user_rows ~base_dir:base_path ~keeper_name ~chat_writer
         ~input_marker:(marker head.operation_id) members
+      |> Result.map_error Input.operation_payload_failure
     in
     let captures () =
       Store.load_captured_result ~base_dir:base_path ~keeper_name ~select:(fun _ -> true)
@@ -1299,6 +1300,12 @@ let test_each_slack_message_says_whom_it_mentions () =
       | Some plan -> plan
       | None -> fail "the compatible inputs were not batched"
     in
+    let transcript = Store.chat_path ~base_dir:base_path ~keeper_name in
+    Fs_compat.mkdir_p transcript;
+    Fun.protect ~finally:(fun () -> Unix.rmdir transcript) (fun () ->
+      match persist members with
+      | Error (Op.Store_unavailable, _) -> ()
+      | Ok _ | Error _ -> fail "an unwritable input is a storage failure before any reply");
     let batch = match persist members with
       | Ok (Some batch) -> batch
       | Ok None -> fail "expected saved batch members"
@@ -1320,6 +1327,9 @@ let test_each_slack_message_says_whom_it_mentions () =
     (match load ~batch next plan.input with
      | Error (Input.Operation_input_invalid _) -> ()
      | Ok _ | Error _ -> fail "another operation cannot borrow this head's context");
+    (match load ~batch { head with source = next.source } plan.input with
+     | Error (Input.Operation_input_invalid _) -> ()
+     | Ok _ | Error _ -> fail "the right operation ID cannot stand for another message");
     let turn = load ~batch head plan.input
       |> Result.map_error Input.operation_payload_error_to_string |> ok
     in

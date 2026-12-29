@@ -935,7 +935,7 @@ let validate_stores ~jobs base_path =
              refusal.path
              (L.decoder_name refusal.decoder)
              refusal.detail;
-           Printf.printf "  fresh state: %s\n%!" (L.fresh_state_step refusal))
+           Printf.printf "  %s\n%!" (L.recovery_step refusal))
         report.refusals;
       if report.refusals <> [] then Printf.printf "  on refusal: %s\n%!" on_refusal
   in

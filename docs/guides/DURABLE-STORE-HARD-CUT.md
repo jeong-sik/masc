@@ -130,8 +130,11 @@ no longer read and what to delete in its **Fresh state required** entry in
    `masc stop --base-path /path/to/workspace` asks the workspace's server to
    stop and returns 0 once no process holds the workspace lease
    ([stopping the running server](server-startup-ownership.md#stopping-the-running-server)).
-2. Delete what the entry names. Lane Add-on stores also print a `fresh state`
-   line with the paths to delete.
+2. Resolve any [Lane Add-on binding refusals](#lane-add-on-bindings) first.
+   A `recovery` line asks you to preserve and check the original. For a
+   confirmed reset, remove only the paths the entry names from the active
+   store. A Lane Add-on `fresh state` line groups paths in the required
+   order. Keep a copy outside the store before making changes.
 3. Run the candidate's `validate-stores` again. Every store passes.
 4. Install and start the server.
 
@@ -422,6 +425,29 @@ the Keeper's ask store holds.
 Keep the original files. After restoring a consistent backup, run the full
 audit again to check for additional refusals. A separate fresh base path
 keeps the old workspace and its ledgers intact.
+
+### Lane Add-on bindings
+
+The name of each file under `.masc/lane-addons/bindings/` must match the
+digest of its one `instance_id`. A declared worker also needs one `run_id`
+and one `configuration.id`. These identify its subscription history even
+after detach. A detached record with a known owner can still be kept
+without the old execution authority fields.
+
+On a binding refusal, stop all writers and preserve the original and
+related state outside the active store. The binding may be the last
+record of a worker or the owner of persistent state. See the
+[consequences of losing a binding](#lane-add-on-action-receipts).
+Verify ownership and restore the correct record from a known good copy.
+Move a confirmed extra copy outside the bindings directory. If you cannot
+establish ownership, keep the preserved files and leave the upgrade on hold.
+Renaming a file to match an unverified ID could assign it to another worker.
+For an older format, check the release's **Fresh state required** entry
+before deciding to reset that instance.
+
+Run `validate-stores` again before acting on another refusal that references
+the same file. A repair can change which files belong together. The scan
+itself never moves or deletes a file.
 
 ### Lane Add-on tool request owners
 

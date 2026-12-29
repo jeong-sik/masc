@@ -6,7 +6,7 @@
     long after the deploy: a native claim whose cleanup descriptor no longer
     decodes kept its installation [failed] and refused every new start
     (#45106), and old-shape bindings failed a declaration (#44651). Reports
-    name every refused file and what fresh state deletes for it.
+    name each refused file and distinguish binding recovery from a reset.
 
     The scan only lists directories and reads files. It takes no slot gate or
     store lock, syncs nothing, and creates, moves or writes nothing, so it can
@@ -26,6 +26,7 @@ end
 
 (** The runtime reader that refused a record. *)
 type decoder =
+  | Record_read  (** {!Lane_addon_store.read_retained_record_bytes} *)
   | Json  (** The file is not JSON. *)
   | Retained_binding  (** {!Lane_addon_retained_binding.check_retained_binding} *)
   | Inventory_record  (** {!Lane_addon_inventory.check_inventory_record} *)
@@ -53,15 +54,23 @@ type decoder =
 
 val decoder_name : decoder -> string
 
+type recovery =
+  | Preserve_binding
+      (** Preserve the original and verify ownership before touching any
+          state of that instance. A binding can be the only copy. *)
+  | Fresh_state of string list
+      (** Paths belonging to one reset, in order, if the operator accepts
+          losing this state after resolving any binding refusals. *)
+
 type refusal =
   { path : string
         (** The refused file; the slot directory when the lease refused a
             native claim. *)
   ; decoder : decoder
   ; detail : string  (** The decoder's own message. *)
-  ; delete : string list
-        (** What fresh state deletes with the server stopped. For a record it
-            is that file. For an action receipt it is the binding of the
+  ; recovery : recovery
+        (** For a binding, preserve the file at [path]. For an action receipt
+            the fresh-state group starts with the binding of the
             instance whose folder holds it, when that binding exists, then
             that file: a receipt missing under a binding reads as a request
             the instance never took.
@@ -91,9 +100,11 @@ val on_refusal : Store.t -> string
 (** What the running server does with a record of this store it cannot
     decode. *)
 
-val fresh_state_step : refusal -> string
-(** The fresh-state line the preflight prints: stop the server, delete
-    [delete], start the new build. *)
+val fresh_state_paths : refusal -> string list
+(** The paths in a fresh-state group, empty for a binding refusal. *)
+
+val recovery_step : refusal -> string
+(** The preflight's recovery advice, including its label. *)
 
 val scan :
   ?validate_tool_request:(Lane_addon_tool_request_owner.retained -> (unit, string) result) ->
@@ -106,7 +117,8 @@ val scan :
     resolves its workspace with {!Workspace_root.resolve_current}, so a caller
     resolves it the same way. The scan runs beside a live server and takes
     none of its locks: a record removed before it is read, or while it is
-    checked, is absent.
+    checked, is absent. A dangling entry is refused. The scan does not wait
+    for a writer when a pipe occupies a record path.
 
     Every tool request original is read with the body it names.
     [validate_tool_request] then decodes that original as its consumer does. *)
@@ -121,6 +133,6 @@ module For_testing : sig
       at the point a running server could. The Exact scan calls it for every
       file it reads: a record, its proof link and the record again, in that
       order before the next record, each slot observation, and, after the
-      declaration's proof links are listed, each record no fresh-state line
-      deletes, once more. *)
+      declaration's proof links are listed, each record outside the reset
+      groups, once more. *)
 end

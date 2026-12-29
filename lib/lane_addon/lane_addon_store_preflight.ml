@@ -11,6 +11,7 @@ module Store = struct
 end
 
 type decoder =
+  | Record_read
   | Json
   | Retained_binding
   | Inventory_record
@@ -26,6 +27,7 @@ type decoder =
   | Tool_request_payload
 
 let decoder_name = function
+  | Record_read -> "Lane_addon_store.read_retained_record_bytes"
   | Json -> "Yojson.Safe.from_string"
   | Retained_binding -> "Lane_addon_retained_binding.check_retained_binding"
   | Inventory_record -> "Lane_addon_inventory.check_inventory_record"
@@ -40,11 +42,15 @@ let decoder_name = function
   | Tool_request_owner -> "Lane_addon_tool_request_owner.Published_reader.read"
   | Tool_request_payload -> "consumer original request payload"
 
+type recovery =
+  | Preserve_binding
+  | Fresh_state of string list
+
 type refusal =
   { path : string
   ; decoder : decoder
   ; detail : string
-  ; delete : string list
+  ; recovery : recovery
   }
 
 type report =
@@ -61,11 +67,9 @@ let name = function
 
 let on_refusal = function
   | Store.Bindings ->
-    "the Lane Add-on inventory lists the record as an issue, a declaration the \
-     record names (every declaration, when its owner cannot be read) fails to \
-     apply while the record is there, and every read of that instance fails; a \
-     detached record that names its declaration is not refused here, because \
-     declaration application passes it and keeps its fields as evidence"
+    "a binding with uncertain identity can block subscriptions, declaration \
+     application and cleanup. Detached history still needs a matching file \
+     and an unambiguous identity. Preserve the original before any repair"
   | Native_claims ->
     "the host cannot confirm the cleanup of the instance the slot holds, so that \
      installation stays failed and refuses every new start (#45106)"
@@ -82,9 +86,24 @@ let on_refusal = function
      refuses an original whose payload its consumer cannot decode, and one \
      that no consumer reads"
 
-let fresh_state_step refusal =
-  Printf.sprintf "stop the server, delete %s, start the new build"
-    (String.concat " and " refusal.delete)
+let fresh_state_paths refusal =
+  match refusal.recovery with
+  | Preserve_binding -> []
+  | Fresh_state paths -> paths
+
+let recovery_step refusal =
+  match refusal.recovery with
+  | Preserve_binding ->
+    Printf.sprintf
+      "recovery: stop all writers and preserve %s with its related state. Verify ownership, \
+       restore the correct binding or move a confirmed duplicate outside the bindings directory, \
+       then rerun validate-stores (docs/guides/DURABLE-STORE-HARD-CUT.md#lane-add-on-bindings)"
+      refusal.path
+  | Fresh_state paths ->
+    Printf.sprintf
+      "fresh state: resolve binding refusals first. If accepting the loss, stop all writers, \
+       move %s outside the store in order, then rerun validate-stores"
+      (String.concat " and " paths)
 
 (* A missing directory is an empty store. Once it exists, a listing failure
    means the preflight has not read records the server uses. *)
@@ -139,23 +158,23 @@ type 'a read =
 (* One store file: read and parse it as the store's readers do, then hand it
    to [decode]. A file removed between the listing and the read is gone, and
    so is one removed while it was checked. *)
-let read_file ~after_read ~delete ~path decode =
-  match Fs_compat.load_file_opt path with
-  | exception Sys_error detail -> Unreadable { path; decoder = Json; detail; delete = delete path }
-  | None -> Gone
-  | Some bytes ->
+let read_file ~after_read ~recovery ~path decode =
+  match Lane_addon_store.read_retained_record_bytes path with
+  | Error detail -> Unreadable { path; decoder = Record_read; detail; recovery = recovery path }
+  | Ok None -> Gone
+  | Ok (Some bytes) ->
     after_read path;
     (match Yojson.Safe.from_string bytes with
      | exception Yojson.Json_error detail ->
-       Unreadable { path; decoder = Json; detail; delete = delete path }
+       Unreadable { path; decoder = Json; detail; recovery = recovery path }
      | json ->
        (match decode json with
         | Ok value -> Read value
         | Error (decoder, detail) ->
-          if removed path then Gone else Unreadable { path; decoder; detail; delete = delete path }))
+          if removed path then Gone else Unreadable { path; decoder; detail; recovery = recovery path }))
 
-let read_record ~after_read ~delete report ~path decode =
-  match read_file ~after_read ~delete ~path decode with
+let read_record ~after_read ~recovery report ~path decode =
+  match read_file ~after_read ~recovery ~path decode with
   | Gone -> report
   | Unreadable refusal -> refused report refusal
   | Read () -> counted report
@@ -181,28 +200,28 @@ let tool_request_owner_entry name =
 
 (* What fresh state deletes for a refused record when nothing else reads it
    with that record. *)
-let record_alone path = [ path ]
+let record_alone path = Fresh_state [ path ]
 
-let fold_entries ~delete report ~dir ~entry ~record names =
+let fold_entries ~recovery report ~dir ~entry ~record names =
   List.fold_left
     (fun state name ->
        let* report = state in
        let path = Filename.concat dir name in
        match entry name with
        | Skipped -> Ok report
-       | Refused (decoder, detail) -> Ok (refused report { path; decoder; detail; delete = delete path })
+       | Refused (decoder, detail) -> Ok (refused report { path; decoder; detail; recovery = recovery path })
        | Record -> record report ~name ~path)
     (Ok report)
     names
 
-let read_entries ~after_read ~delete report ~dir ~entry decode names =
-  fold_entries ~delete report ~dir ~entry names ~record:(fun report ~name ~path ->
-    Ok (read_record ~after_read ~delete report ~path (decode ~name ~path)))
+let read_entries ~after_read ~recovery report ~dir ~entry decode names =
+  fold_entries ~recovery report ~dir ~entry names ~record:(fun report ~name ~path ->
+    Ok (read_record ~after_read ~recovery report ~path (decode ~name ~path)))
 
 let scan_bindings ~after_read root =
   let dir = Filename.concat root Lane_addon_store.bindings_directory in
   let* names = entries dir in
-  read_entries ~after_read ~delete:record_alone empty ~dir ~entry:json_entry
+  read_entries ~after_read ~recovery:(fun _ -> Preserve_binding) empty ~dir ~entry:json_entry
     (fun ~name:_ ~path json ->
        let* () = decoded Retained_binding (Lane_addon_retained_binding.check_retained_binding json) in
        decoded Inventory_record (Lane_addon_inventory.check_inventory_record ~path json))
@@ -220,10 +239,10 @@ let scan_groups root directory scan_group =
     (Ok empty)
     groups
 
-let scan_grouped ~after_read ~delete root directory ~entry decode =
+let scan_grouped ~after_read ~recovery root directory ~entry decode =
   scan_groups root directory (fun report ~group ~group_dir ->
     let* names = entries group_dir in
-    read_entries ~after_read ~delete:(delete ~group ~group_dir) report ~dir:group_dir ~entry
+    read_entries ~after_read ~recovery:(recovery ~group ~group_dir) report ~dir:group_dir ~entry
       (decode ~group) names)
 
 (* The runtime loads a receipt by its key and refuses one that names another
@@ -264,8 +283,9 @@ let check_action ~group ~name json =
    persistent state ([Lane_addon_runtime]'s [preserve_state_owner]) until
    that installation attaches again and saves a new one. *)
 let receipt_with_binding root ~group path =
-  List.filter exists [ Filename.concat root (Lane_addon_store.binding_path_of_key group) ]
-  @ [ path ]
+  Fresh_state
+    (List.filter exists [ Filename.concat root (Lane_addon_store.binding_path_of_key group) ]
+     @ [ path ])
 
 (* The binding and observations of the instance a native claim holds are
    deleted with the slot: a binding left behind keeps retrying the cleanup of a
@@ -287,8 +307,8 @@ let scan_native_claims root =
     (List.fold_left
        (fun report name ->
           let slot_dir = Filename.concat dir name in
-          let delete instance =
-            slot_dir :: Option.fold ~none:[] ~some:(instance_records root) instance
+          let recovery instance =
+            Fresh_state (slot_dir :: Option.fold ~none:[] ~some:(instance_records root) instance)
           in
           match Lane_addon_native_claim.is_installation_slot name with
           | false -> report
@@ -300,7 +320,7 @@ let scan_native_claims root =
                  { path = slot_dir
                  ; decoder = Native_lease
                  ; detail = lease.refusal
-                 ; delete = delete lease.refused_instance
+                 ; recovery = recovery lease.refused_instance
                  }
              | Ok None -> counted report
              | Ok (Some recorded) ->
@@ -317,7 +337,7 @@ let scan_native_claims root =
                     { path = Filename.concat slot_dir recorded.history
                     ; decoder = Cleanup_descriptor
                     ; detail
-                    ; delete = delete (Some recorded.instance)
+                    ; recovery = recovery (Some recorded.instance)
                     })))
        empty
        names)
@@ -350,7 +370,7 @@ let entry_refusal = function
    sweep stops at, which fresh state deletes alone. A path that is not a
    directory is such an entry. *)
 let exact_listing ~dir =
-  let refusal path detail = { path; decoder = Exact_directory_entry; detail; delete = [ path ] } in
+  let refusal path detail = { path; decoder = Exact_directory_entry; detail; recovery = record_alone path } in
   match Lane_addon_store.exact_directory dir with
   | Error code -> lstat_failed dir code
   | Ok Lane_addon_store.Exact_directory_absent -> Ok ([], [])
@@ -403,7 +423,7 @@ type keyed_record =
    proof link and observations its ids name belong to the record at that
    path. *)
 let read_first ~after_read ~group ~name path =
-  read_file ~after_read ~delete:record_alone ~path (fun first ->
+  read_file ~after_read ~recovery:record_alone ~path (fun first ->
     let* ({ Exact.Retained_key.declaration_id; request_id; _ } as key) =
       decoded Exact_record (Exact.Retained_key.of_record first)
     in
@@ -426,7 +446,7 @@ let read_slot_observations ~after_read store ~root report ~declaration_id =
       (fun state name ->
          let* owned, report = state in
          let path = Filename.concat dir name in
-         match read_file ~after_read ~delete:record_alone ~path Result.ok with
+         match read_file ~after_read ~recovery:record_alone ~path Result.ok with
          | Gone -> Ok (owned, report)
          | Unreadable refusal -> Ok (owned, refused report refusal)
          | Read json ->
@@ -439,7 +459,7 @@ let read_slot_observations ~after_read store ~root report ~declaration_id =
                 ( owned
                 , refused
                     report
-                    { path; decoder = Exact_slot_observation; detail; delete = record_alone path } )))
+                    { path; decoder = Exact_slot_observation; detail; recovery = record_alone path } )))
       (Ok ([], report))
       names
   in
@@ -454,26 +474,26 @@ let read_slot_observations ~after_read store ~root report ~declaration_id =
 let check_record ~after_read store ~root ~observations report { record_path; first; key } =
   let link = Filename.concat root (Exact.Retained_key.proof_path key) in
   let { Exact.Retained_key.request_id; _ } = key in
-  let delete _ =
+  let recovery _ =
     let observed =
       List.filter_map
         (fun (owner, file) -> if String.equal owner request_id then Some file else None)
         observations
     in
-    record_path :: List.filter exists (link :: observed)
+    Fresh_state (record_path :: List.filter exists (link :: observed))
   in
   let read_second proof =
     Ok
-      (read_record ~after_read ~delete report ~path:record_path (fun second ->
+      (read_record ~after_read ~recovery report ~path:record_path (fun second ->
          decoded Exact_record (Exact.check_retained_record ~store ~first ~proof ~second)))
   in
   let* left = left_at link in
   match left with
   | Nothing_left -> read_second None
   | Entry_refused detail ->
-    Ok (refused report { path = link; decoder = Exact_directory_entry; detail; delete = delete link })
+    Ok (refused report { path = link; decoder = Exact_directory_entry; detail; recovery = recovery link })
   | File_left ->
-    (match read_file ~after_read ~delete ~path:link Result.ok with
+    (match read_file ~after_read ~recovery ~path:link Result.ok with
      | Gone -> read_second None
      | Unreadable refusal -> Ok (refused report refusal)
      | Read proof ->
@@ -495,7 +515,7 @@ let unnamed_proof_links ~after_read ~root report ~group ~group_dir ~declaration_
   let dir = Filename.concat root (Exact.proof_directory ~declaration_id) in
   let* links, stray = exact_listing ~dir in
   let* again, stray_again = exact_listing ~dir:group_dir in
-  let deleted = List.concat_map (fun { delete; _ } -> delete) report.refusals in
+  let deleted = List.concat_map fresh_state_paths report.refusals in
   let later =
     List.filter_map
       (fun name ->
@@ -529,7 +549,7 @@ let unnamed_proof_links ~after_read ~root report ~group ~group_dir ~declaration_
               { path
               ; decoder = Exact_proof_link
               ; detail = "no retained record names this original execution link"
-              ; delete = [ path ]
+              ; recovery = record_alone path
               })
        report
        links)
@@ -610,7 +630,7 @@ let scan_with ?(validate_tool_request=(fun (_ : Lane_addon_tool_request_owner.re
     | Native_claims -> scan_native_claims root
     | Actions ->
       scan_grouped ~after_read
-        ~delete:(fun ~group ~group_dir:_ -> receipt_with_binding root ~group) root
+        ~recovery:(fun ~group ~group_dir:_ -> receipt_with_binding root ~group) root
         Lane_addon_store.actions_directory ~entry:json_entry
         (fun ~group ~name ~path:_ json -> check_action ~group ~name json |> decoded Action_receipt)
     | Exact_requests ->
@@ -622,22 +642,20 @@ let scan_with ?(validate_tool_request=(fun (_ : Lane_addon_tool_request_owner.re
          owner, mode and link checks stay with the runtime reader. *)
       let read_body ~scope ~request_digest =
         let path = Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) in
-        try Ok (Fs_compat.load_file_opt path) with
-        | Sys_error detail -> Error (path ^ ": " ^ detail)
-        | Unix.Unix_error (error, operation, _) ->
-          Error (path ^ ": " ^ operation ^ ": " ^ Unix.error_message error) in
+        Lane_addon_store.read_retained_record_bytes path
+        |> Result.map_error (fun detail -> path ^ ": " ^ detail) in
       scan_groups root Lane_addon_store.tool_request_owners_directory
         (fun report ~group ~group_dir ->
           let* names = entries group_dir in
           (* Discovery reads a scope as a whole and fails it on one record it
              cannot read, so fresh state deletes the scope: its owner records
              and its request bodies. *)
-          let delete _ = List.filter exists (scope_directories ~root ~group) in
+          let recovery _ = Fresh_state (List.filter exists (scope_directories ~root ~group)) in
           (* Share verified body decoding while checking this physical scope.
              Every body read still observes the current bytes. Discard these
              retained bytes and JSON before the next group. *)
           let reader = Owner.Published_reader.create ~read_body in
-          read_entries ~after_read ~delete report ~dir:group_dir ~entry:tool_request_owner_entry
+          read_entries ~after_read ~recovery report ~dir:group_dir ~entry:tool_request_owner_entry
             (fun ~name ~path:_ json ->
               let* record =
                 Owner.decode_published ~directory_name:group ~file_name:name json

@@ -74,7 +74,8 @@ export function Wiring() {
     selectedCableId: cables[0]?.id ?? null, hoveredCableId: hover, focusedCableIds: null,
     unsavedCableIds: new Set(), ghostWire: null, activity, workByCable: new Map(),
     previewStops: new Map(wave?.hops.flatMap(hop => hop.stop ? [[hop.cableId, hop.stop] as const] : [])),
-    layoutSignature: team?.id ?? '', onHoverCable: setHover, onSelectCable: focusCondition,
+    layoutSignature: team?.id ?? '', onHoverCable: setHover,
+    onSelectCable: focusCondition, onInspectCable: focusCondition,
   }
 
   function focusCondition() {

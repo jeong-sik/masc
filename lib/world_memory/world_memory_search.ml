@@ -77,10 +77,15 @@ let invalid_row stmt problem =
   Error (World_memory_db.Invalid_state detail)
 ;;
 
+let row_key_opt stmt =
+  Option.map (fun kind -> kind, Sqlite3.column_text stmt 1)
+    (fts_entry_kind_of_string (Sqlite3.column_text stmt 0))
+;;
+
 let row_key stmt =
-  match fts_entry_kind_of_string (Sqlite3.column_text stmt 0) with
+  match row_key_opt stmt with
   | None -> invalid_row stmt Unknown_kind
-  | Some kind -> Ok (kind, Sqlite3.column_text stmt 1)
+  | Some key -> Ok key
 ;;
 
 let matches (row : document) stmt =
@@ -146,20 +151,21 @@ let distinct_words query =
   List.rev words
 ;;
 
-(* Each lookup adds a score to the same document columns. A SQL LIMIT
-   here would let rows the reader cannot use take places on the page. *)
+(* A miss still contributes to the number and average length of the
+   documents in FTS5. Include it when establishing the reader's corpus,
+   even when every word produced trigrams. *)
 let statement (words : Fts5_query.words) =
-  match words.matching, words.short with
-  | None, _ ->
+  match words.matching with
+  | None ->
     select_document ^ ", NULL FROM world_memory_fts", []
-  | Some expression, [] ->
-    ( select_document
-      ^ ", bm25(world_memory_fts) FROM world_memory_fts WHERE world_memory_fts MATCH ?1"
-    , [ Sqlite3.Data.TEXT expression ] )
-  | Some expression, _ :: _ ->
+  | Some expression ->
+    let needs_rows =
+      if words.short = [] then " WHERE EXISTS (SELECT 1 FROM f)" else ""
+    in
     ( Fts5_query.matched_once ~table:"world_memory_fts" ~match_param:1
       ^ select_document
       ^ ", f.score FROM world_memory_fts LEFT JOIN f ON world_memory_fts.rowid = f.rowid"
+      ^ needs_rows
     , [ Sqlite3.Data.TEXT expression ] )
 ;;
 
@@ -195,18 +201,83 @@ let visible_subject ~reads_keeper db =
     | Fts_indexed _ -> Map.find_opt id entries |> Option.map (fun entry -> Resource entry)
 ;;
 
-let observe_row ~visible ~terms ~seen scan stmt =
-  let* entry_type, target_id = row_key stmt in
-  match visible entry_type target_id with
-  | None -> Ok ()
-  | Some subject ->
-    let ({kind = expected; id = _; title; body; facets} as row) = document subject in
-    if expected <> entry_type || not (matches row stmt) then
-      invalid_row stmt Stale_projection
-    else if Hashtbl.mem seen (entry_type, target_id) then Ok ()
-    else
-      let+ full_text = Fts5_query.full_text_score stmt score_column |> World_memory_db.invalid in
-      Hashtbl.add seen (entry_type, target_id) ();
+let score_of_row stmt =
+  Fts5_query.full_text_score stmt score_column |> World_memory_db.invalid
+;;
+
+(* Preserve the validation boundary of MATCH. A stale or unrecognised
+   row outside a trigram-only query cannot invalidate an unrelated read.
+   Short terms need to consider every row. Never include a bad copy in
+   the corpus, even if another copy was valid. *)
+let collect ~reads_keeper words db =
+  let* visible = visible_subject ~reads_keeper db in
+  let sql, bindings = statement words in
+  let documents = Hashtbl.create default_limit in
+  let scores = Hashtbl.create default_limit in
+  let* physical =
+    Sql.fold db ~operation:"search" sql bindings ~init:0 (fun count stmt ->
+      let* score = score_of_row stmt in
+      let skip = Ok (count + 1) in
+      let problem cause =
+        if Option.is_some score || words.short <> [] then invalid_row stmt cause else skip
+      in
+      match row_key_opt stmt with
+      | None -> problem Unknown_kind
+      | Some ((kind, id) as key) ->
+        match visible kind id with
+        | None -> skip
+        | Some subject ->
+          let row = document subject in
+          if kind <> row.kind || not (matches row stmt) then problem Stale_projection
+          else (
+            Hashtbl.replace documents key (row, subject);
+            Option.iter (Hashtbl.replace scores key) score;
+            Ok (count + 1)))
+  in
+  (* Only one exact visible copy per key has survived. When this leaves
+     out any row, discard all scores that used that row's statistics. *)
+  let ranking =
+    match words.matching with
+    | Some expression when physical <> Hashtbl.length documents && Hashtbl.length scores > 0 ->
+      `Reindex expression
+    | Some _ | None -> `Scored scores
+  in
+  Ok (documents, ranking)
+;;
+
+(* SQL visibility predicates cannot change the corpus of bm25(). Only
+   re-index when a long term actually matched and the two corpora differ.
+   Use the same fields, tokenizer, expression and SQLite implementation.
+   The source read is over before constructing this request-local table. *)
+let reader_scores documents expression =
+  World_memory_db.with_search_table (fun db ->
+    let* () =
+      Sql.transaction db Sqlite_statement.Write (fun () ->
+        Sql.run_each db ~operation:"index visible World documents" insert_sql
+          (Hashtbl.to_seq_values documents |> Seq.map (fun (row, _) -> values row)))
+    in
+    let scores = Hashtbl.create default_limit in
+    let+ () =
+      Sql.fold db ~operation:"rank visible World documents"
+        (select_document ^ ", bm25(world_memory_fts) FROM world_memory_fts WHERE world_memory_fts MATCH ?1")
+        [Sqlite3.Data.TEXT expression] ~init:() (fun () stmt ->
+          let* key = row_key stmt in
+          let+ score = score_of_row stmt in
+          Option.iter (Hashtbl.replace scores key) score)
+    in
+    scores)
+;;
+
+let rank words terms (documents, ranking) =
+  let+ scores =
+    match ranking with
+    | `Reindex expression -> reader_scores documents expression
+    | `Scored scores -> Ok scores
+  in
+  let scan = Fts5_query.scan words in
+  Hashtbl.iter (fun key ({kind = entry_type; id = target_id; title; body; facets}, subject) ->
+    let full_text = Hashtbl.find_opt scores key in
+    if Option.is_some full_text || words.short <> [] then (
       let searchable = title ^ " " ^ body ^ " " ^ facets in
       Fts5_query.observe scan ~full_text ~text:searchable (fun () ->
         let covers = List.for_all (String_util.contains_query_term_ci searchable) terms in
@@ -214,7 +285,9 @@ let observe_row ~visible ~terms ~seen scan stmt =
           let hit = { entry_type; target_id; title; body; score } in
           match subject with
           | Shared_fact fact -> covers, Fact_hit (hit, fact)
-          | Resource _ -> covers, Resource_hit hit)
+          | Resource _ -> covers, Resource_hit hit)))
+    documents;
+  Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score)
 ;;
 
 type page =
@@ -231,23 +304,13 @@ let find ~reads_keeper ~base_path ~query ~limit =
   match Fts5_query.words terms with
   | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
   | Some words ->
-    let sql, values = statement words in
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let* documents = World_memory_db.read ~base_path (collect ~reads_keeper words) in
       let+ hits =
-        World_memory_db.read ~base_path (fun db ->
-          let* visible = visible_subject ~reads_keeper db in
-          (* Check every visible copy, then contribute one document per key
-             to both short-term frequency and pagination, including misses
-             in the frequency denominator. *)
-          let seen = Hashtbl.create default_limit in
-          let scan = Fts5_query.scan words in
-          let+ () =
-            Sql.fold db ~operation:"search" sql values ~init:()
-              (fun () stmt -> observe_row ~visible ~terms ~seen scan stmt)
-          in
-          Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score))
+        match documents with
+        | None -> Ok []
+        | Some corpus -> rank words terms corpus
       in
-      let hits = Option.value hits ~default:[] in
       let complete, partial = List.partition fst hits in
       let ranked rows = List.map snd rows |> List.sort (fun a b -> compare_hits (row a) (row b)) in
       { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)

@@ -61,6 +61,11 @@ let int number = Sqlite3.Data.INT (Int64.of_int number)
 (* The writer creates this file with this journal and readers open it with it. *)
 let journal = Sqlite_file.Wal
 
+let search_schema =
+  {|CREATE VIRTUAL TABLE IF NOT EXISTS world_memory_fts USING
+      fts5(entry_type UNINDEXED, target_id UNINDEXED, title, body, facets, tokenize='trigram');|}
+;;
+
 let schema =
   {|CREATE TABLE IF NOT EXISTS world_meta (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -148,9 +153,8 @@ let schema =
       PRIMARY KEY(fact_id, seq),
       FOREIGN KEY(fact_id, seq) REFERENCES world_fact_history(fact_id, seq)
         ON DELETE CASCADE
-    ) WITHOUT ROWID;
-    CREATE VIRTUAL TABLE IF NOT EXISTS world_memory_fts USING
-      fts5(entry_type UNINDEXED, target_id UNINDEXED, title, body, facets, tokenize='trigram');|}
+    ) WITHOUT ROWID;|}
+  ^ search_schema
 ;;
 
 (* One transaction makes every table, so the last one stands for all. *)
@@ -179,6 +183,15 @@ let with_connection db body =
       try ignore (Sqlite3.db_close db : bool) with
       | Sqlite3.Error _ -> ())
     (fun () -> body db)
+;;
+
+let with_search_table body =
+  match Sqlite3.db_open ":memory:" with
+  | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (Db_unavailable detail)
+  | db ->
+    with_connection db (fun db ->
+      let* () = Sql.exec db ~operation:"create reader search table" search_schema in
+      body db)
 ;;
 
 let read ~base_path body =

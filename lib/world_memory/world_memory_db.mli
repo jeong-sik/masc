@@ -40,6 +40,10 @@ module Sql : Sqlite_statement.S with type error := error
 val int : int -> Sqlite3.Data.t
 (** An integer to bind. *)
 
+val with_search_table : (Sqlite3.db -> ('a, error) result) -> ('a, error) result
+(** One private, in-memory copy of the empty World search schema. The
+    connection closes at the end of the call, including on failure. *)
+
 val read
   :  base_path:string
   -> (Sqlite3.db -> ('a, error) result)

@@ -189,22 +189,23 @@ let test_same_id_new_kind_and_stale_index () =
         [Sqlite.Data.TEXT guide.entry_id] (fun stmt -> Ok (Sqlite.column_int stmt 0)))
     |> world |> Option.get |> List.length
   in
-  let short_hit () =
+  let guide_hit query =
     let module Search = Masc.World_memory_search in
-    let page = world (Search.find ~base_path ~reads_keeper:(Fun.const true) ~query:"ZX" ~limit:1) in
+    let page = world (Search.find ~base_path ~reads_keeper:(Fun.const true) ~query ~limit:1) in
     match page.hits with
     | [ Search.Resource_hit hit ] when hit.target_id = guide.entry_id -> hit.score, page.total_matches
-    | _ -> fail "only the guide contains the short word"
+    | _ -> failf "only the guide contains %s" query
   in
-  let ranked = short_hit () in
+  let guide_scores () = List.map guide_hit ["ZX"; "Tugboat"; "Tugboat ZX"] in
+  let ranked = guide_scores () in
   alter_index
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
          SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'artifact'";
-  check bool "a second copy of a miss cannot inflate the corpus" true (short_hit () = ranked);
+  check bool "a second copy of a miss cannot inflate the corpus" true (guide_scores () = ranked);
   alter_index
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
          SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'wiki_page'";
-  check bool "a second copy of a match cannot change its frequency" true (short_hit () = ranked);
+  check bool "a second copy of a match cannot change its frequency" true (guide_scores () = ranked);
   alter_index
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
          SELECT entry_type,target_id,title,'Misdirected beacon',facets \

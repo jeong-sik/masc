@@ -241,9 +241,9 @@ val list_recent_resolved_for_keepers :
   limit:int ->
   window_minutes:int ->
   (resolved_history, read_error) result
-(** Merge the selected Keepers' newest audit windows before paginating.
-    Counts and scan exhaustion refer only to the selected Keepers. An empty
-    selection returns an empty page without opening the workspace store. *)
+(** Merge the selected Keepers' decision windows before paginating.
+    Only omitted decisions in the requested period make the scan partial.
+    An empty selection returns an empty page without opening the store. *)
 
 val list_recent_resolved_where :
   base_path:string ->
@@ -255,8 +255,8 @@ val list_recent_resolved_where :
   (resolved_history, read_error) result
 (** As {!list_recent_resolved_for_keepers}, selecting every Keeper present in
     the audit store that [reads_keeper] admits (including Keepers whose meta
-    snapshot is no longer persisted). With [turn_ref], use the decision
-    window and match the recorded origin before counting or paginating.
+    snapshot is no longer persisted). With [turn_ref], match the recorded
+    origin before counting or paginating.
     The caller restricts [reads_keeper] to that one authorized Keeper.
     When no Keeper matches, any unreadable
     listing, malformed JSON line, or unowned row still reports [Error]. *)

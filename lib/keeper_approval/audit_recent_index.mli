@@ -44,17 +44,14 @@ val select :
 (** The [n] newest rows of [keeper_name], or of the whole store, newest first.
     [n] is at most {!max_rows}. *)
 
-type keeper_window = All_events | Resolutions
-
-val select_with_omission :
+val recent_resolutions :
   t ->
   refused:refusal option ->
   keeper_name:string ->
-  window:keeper_window ->
-  n:int ->
   (Yojson.Safe.t list * float option, string) result
-(** Select a Keeper's events or just their decisions, with the newest
-    timestamp displaced from that window by the index capacity. *)
+(** Select a Keeper's whole decision window, with the newest timestamp
+    displaced from it by the index capacity. Non-decision events occupy
+    no space in this window and cannot make its coverage partial. *)
 
 val keeper_names : t -> string list
 (** Every Keeper name present in the indexed store (including any trailing

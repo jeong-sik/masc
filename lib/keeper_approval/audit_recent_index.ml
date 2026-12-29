@@ -259,8 +259,8 @@ let add_entry index at = function
     let index = { index with all_rows = insert index.all_rows (at, row) } in
     (match keeper_of_row row with
      | Some keeper ->
-       (* Keep the same bounded row references for a turn lookup without
-          letting pending and summary writes evict its decision. *)
+       (* The dashboard and turn lookups share this second window. Pending
+          and summary writes must never evict an actual decision. *)
        let add windows =
          SMap.update keeper (fun prior ->
            Some (insert (Option.value ~default:empty_window prior) (at, row))) windows
@@ -583,8 +583,8 @@ let select index ~refused ~keeper_name ~n =
   select_page index ~refused ~keeper_name ~window:All_events ~n |> Result.map fst
 ;;
 
-let select_with_omission index ~refused ~keeper_name ~window ~n =
-  select_page index ~refused ~keeper_name:(Some keeper_name) ~window ~n
+let recent_resolutions index ~refused ~keeper_name =
+  select_page index ~refused ~keeper_name:(Some keeper_name) ~window:Resolutions ~n:max_rows
   |> Result.map (fun (rows, omitted) ->
     let newest =
       By_file.fold

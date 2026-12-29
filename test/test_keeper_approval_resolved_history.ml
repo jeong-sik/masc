@@ -59,7 +59,7 @@ let append_row ~base_path ~ts (row : Yojson.Safe.t) =
     (fun () -> output_string oc (Yojson.Safe.to_string row ^ "\n"))
 ;;
 
-let seed_resolved ~base_path ~ts ~id ?(keeper = "beta") ?(tool = "tool_execute")
+let seed_resolved ~base_path ~ts ?(file_ts = ts) ~id ?(keeper = "beta") ?(tool = "tool_execute")
       ?(decision = "approve") ?(source = "auto_judge") ?(extra = []) ()
   =
   let decision_kind, decision_reason =
@@ -90,7 +90,7 @@ let seed_resolved ~base_path ~ts ~id ?(keeper = "beta") ?(tool = "tool_execute")
     ]
     @ extra
   in
-  append_row ~base_path ~ts (`Assoc fields)
+  append_row ~base_path ~ts:file_ts (`Assoc fields)
 ;;
 
 (* Bulk [summary_updated] rows, written through one handle so a test can afford
@@ -144,12 +144,18 @@ let minutes n = float_of_int n *. 60.0
    than relative to whenever the suite happens to run. *)
 let now = 1785207600.0
 
+let fill_decision_window base_path ~ts =
+  for n = 1 to Audit.read_recent_max_rows do
+    seed_resolved ~base_path ~ts ~id:("later-" ^ string_of_int n) ()
+  done
+;;
+
 let test_scoped_window_accounts_for_out_of_order_appends base_path =
   let start = now -. minutes 60 in
-  (* A writer stamps the summary first but appends it after the decision. *)
+  (* A writer stamps another decision first but appends it after the edge. *)
   seed_resolved ~base_path ~ts:(start +. 0.01) ~id:"edge" ();
-  seed_noise ~base_path ~ts:(start -. 0.01) ~count:1;
-  seed_noise ~base_path ~ts:(now -. 1.) ~count:(Audit.read_recent_max_rows - 1);
+  seed_resolved ~base_path ~ts:(start -. 0.01) ~id:"outside" ();
+  fill_decision_window base_path ~ts:(now -. 1.);
   let page minutes =
     match Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
             ~keepers:[ "beta" ] ~limit:20 ~window_minutes:minutes with
@@ -180,9 +186,7 @@ let test_turn_decisions_survive_queue_noise base_path =
   let first = selected () in
   check (list string) "summary traffic cannot displace the original decision" ["original"] (ids first);
   check bool "only omitted resolutions count" false first.resolved_scan_exhausted;
-  for n = 1 to Audit.read_recent_max_rows do
-    seed_resolved ~base_path ~ts:now ~id:("later-" ^ string_of_int n) ()
-  done;
+  fill_decision_window base_path ~ts:now;
   let later = selected () in
   check (list string) "no unrelated decision stands in for an older turn" [] (ids later);
   check bool "the decision window itself was exhausted" true later.resolved_scan_exhausted
@@ -191,10 +195,9 @@ let test_turn_decisions_survive_queue_noise base_path =
 let test_scoped_window_follows_retention base_path =
   let previous_day = now -. minutes 1440 in
   (* The newest displaced timestamp belongs to the file removed first. *)
-  append_row ~base_path ~ts:previous_day
-    (`Assoc [ "event", `String "summary_updated"; "keeper", `String "beta"; "ts", `Float now ]);
+  seed_resolved ~base_path ~file_ts:previous_day ~ts:now ~id:"retired" ();
   seed_resolved ~base_path ~ts:(now -. minutes 60) ~id:"edge" ();
-  seed_noise ~base_path ~ts:now ~count:Audit.read_recent_max_rows;
+  fill_decision_window base_path ~ts:now;
   let exhausted window_minutes =
     match Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
             ~keepers:[ "beta" ] ~limit:20 ~window_minutes with
@@ -215,6 +218,8 @@ let test_scoped_history_precedes_pagination base_path =
   seed "alice" 4 "oldest";
   seed "bob" 2 "newest";
   seed "alice" 3 "middle";
+  seed_resolved ~base_path ~ts:(now -. minutes 5) ~id:"refusal"
+    ~decision:"reject" ~source:"human_operator" ();
   seed_noise ~base_path ~ts:(now -. minutes 1) ~count:2100;
   seed "beta" 0 "other-account";
   let page keepers =
@@ -230,11 +235,44 @@ let test_scoped_history_precedes_pagination base_path =
   check int "count each authorized match once" 3 history.resolved_matched;
   check bool "another account's traffic cannot exhaust this scan" false history.resolved_scan_exhausted;
   let neighbor = page [ "beta" ] in
-  check (list string) "only the selected keeper" [ "other-account" ] (ids neighbor);
-  check bool "the selected keeper's own scan can exhaust" true neighbor.resolved_scan_exhausted;
+  check (list string) "intervening summaries cannot hide a refusal"
+    [ "other-account"; "refusal" ] (ids neighbor);
+  check bool "summaries do not exhaust the decision window" false neighbor.resolved_scan_exhausted;
   let empty = page [] in
   check int "no names never means the whole workspace" 0 empty.resolved_matched;
   check (list string) "no decisions without ownership" [] (ids empty)
+;;
+
+let test_scoped_replay base_path =
+  (* Two writers with 126 and 41 decisions in one day. The busier writer
+     fills its general event window after the last decision. *)
+  let limit = Audit.recent_resolved_history_limit in
+  let seed keeper count ~first =
+    List.init count (fun i ->
+      let age = 2 * (count - i - 1) + first in
+      let id = Printf.sprintf "%s-%d" keeper i in
+      seed_resolved ~base_path ~ts:(now -. minutes age) ~keeper ~id ();
+      age, id)
+  in
+  let decisions = seed "beta" 126 ~first:1 @ seed "alpha" 41 ~first:2 in
+  seed_noise ~base_path ~ts:now ~count:Audit.read_recent_max_rows;
+  let expected =
+    List.sort (fun (a, _) (b, _) -> Int.compare a b) decisions |> List.take limit |> List.map snd
+  in
+  let window_minutes = Audit.recent_resolved_default_window_minutes in
+  let keepers = [ "alpha"; "beta" ] in
+  let check_page = function
+    | Error error -> fail (Audit.read_error_to_string error)
+    | Ok history ->
+      check (list string) "latest decisions of both writers" expected (ids history);
+      check int "all decisions in scope" (List.length decisions) history.resolved_matched;
+      check bool "no decision omitted from the scan" false history.resolved_scan_exhausted
+  in
+  check_page (Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
+                ~keepers ~limit ~window_minutes);
+  check_page (Audit.list_recent_resolved_where ~base_path ~now_ts:now
+                ~reads_keeper:(fun keeper -> List.mem keeper keepers)
+                ~turn_ref:None ~limit ~window_minutes)
 ;;
 
 (* The day key follows the audit file layout, which is UTC. 2026-07-27T23:30Z
@@ -614,6 +652,8 @@ let () =
             (with_store test_scoped_window_follows_retention)
         ; test_case "scope before pagination and counts" `Quick
             (with_store test_scoped_history_precedes_pagination)
+        ; test_case "scoped and fleet history retain the same recent decisions" `Quick
+            (with_store test_scoped_replay)
         ; test_case "limit caps rows and matched reports the rest" `Quick
             (with_store test_limit_caps_rows_and_matched_reports_the_rest)
         ; test_case "limit zero yields an empty page" `Quick

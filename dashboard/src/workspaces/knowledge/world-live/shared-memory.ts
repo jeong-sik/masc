@@ -3,6 +3,7 @@ import { PeriodSwitch } from '../../../components/common/period-switch'
 import { authSession, canManageWorkspaceContent } from '../../../core/auth'
 import { observerStreamLost } from '../../../core/observer'
 import { TIME_WINDOWS } from '../../../core/time-window'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import {
   MEMORY_ANALYSIS_PATH, MEMORY_CONFLICTS_PATH, MEMORY_HISTORY_PATH, MEMORY_JOB_PATH,
@@ -15,7 +16,7 @@ import { Guide } from './guide'
 import { RecordQueue, Replacements, Selected, timestamp, useReadingPosition } from './inspector'
 import { choose } from './map'
 import { findFocus, laterChange, type Selection } from './narration'
-import { memoryRange, retarget, type Draft } from './question-target'
+import { draftAfterSelection, memoryRange, type Draft } from './question-target'
 import { useReadingResults } from './reading-results'
 import { unread, type District, type Scene } from './scene'
 import type { LiveWorldProps } from './use-scene'
@@ -46,8 +47,9 @@ function Status({ lastRead, state }: Pick<LiveWorldProps, 'lastRead'> & Pick<Dis
   const time = lastRead && new Date(lastRead.at).toLocaleTimeString('ko-KR', { hour12: false })
   const label = lost ? '연결 끊김' : lastRead ? `마지막 조회 ${time} · ${lastRead.failed ? '갱신 실패' : '갱신 중'}`
     : state === 'ready' ? '조회 완료' : state === 'loading' ? '읽는 중' : state === 'stale' ? '다시 확인 중' : '조회 실패'
-  return html`<span className="wl-live" role="status"
-    data-connected=${!lost && !lastRead && state === 'ready'}>${label}</span>`
+  return html`<span className="wl-live" data-connected=${!lost && !lastRead && state === 'ready'}>${label}</span>
+    <span className="sr-only" role="status">${lost ? '관측 연결이 끊겼습니다.'
+      : state === 'unavailable' || lastRead?.failed ? '기억을 다시 읽지 못했습니다.' : ''}</span>`
 }
 
 type Reader = LiveWorldProps & { section: ReaderSection }
@@ -70,14 +72,13 @@ export function SharedMemory(props: Reader) {
     if (!pin && first) remember(all => ({ ...all, [section]: choose(first) }))
   }, [section, first, pin])
   function change(next: Selection) {
-    if (next.collection || pick.collection) compose(draft ? retarget(scene, next, draft) : null)
-    else if (draft?.answered) compose(null)
+    compose(draftAfterSelection(scene, next, draft))
     remember(all => ({ ...all, [section]: next }))
   }
   return html`<section className="wl-world wr-root" aria-label="공유 기억">
     <header className="wr-head wl-flex">
       <div className="wl-actions">
-        <h1>공유 기억</h1>
+        <h1>${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
         <${Status} lastRead=${lastRead} state=${memory.state} />
       </div>
       <nav className="wl-actions" aria-label="기억 도구">
@@ -163,6 +164,7 @@ function Pages({ section, district, scene, pick, change, limits, lastRead, draft
     <section className="wl-archive" aria-label="기억 읽기">
       <div className="wl-browser" data-open=${reading}>
         <${RecordQueue} district=${district} focus=${focus} memory=${true} history=${history}
+          recovery=${history && html`<a className="wr-recovery" href=${'#' + ROUTE.knowledgeMemory}>현재 기억 보기 →</a>`}
           searchRef=${searchRef} results=${results} empty=${section === 'conflicts' ? '원장에 연결된 충돌이 없습니다.' : undefined} />
         <div className="wl-detail">
           <div className="wl-flex wl-options">

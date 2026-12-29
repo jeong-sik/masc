@@ -196,19 +196,50 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   } else assert(await searchNow.isVisible())
   await capture(page, size + '-memory-statement')
   const titleNode = await headline.elementHandle()
-  const top = await titleNode.evaluate(el => el.getBoundingClientRect().top)
+  // Track every painted frame, including the time between the notice and
+  // the request. An identical-looking replacement is still a lost document.
+  const watch = await titleNode.evaluateHandle(el => {
+    const start = el.getBoundingClientRect()
+    const status = { frames: 0, detached: false, hidden: false, horizontal: 0, vertical: 0 }
+    let frame
+    function sample() {
+      const rect = el.getBoundingClientRect()
+      status.detached ||= !el.isConnected
+      status.hidden ||= !el.getClientRects().length
+      status.vertical = Math.max(status.vertical, Math.abs(start.top - rect.top))
+      status.horizontal = Math.max(status.horizontal, Math.abs(start.left - rect.left))
+    }
+    function tick() {
+      status.frames++
+      sample()
+      frame = requestAnimationFrame(tick)
+    }
+    tick()
+    return done => {
+      if (done) cancelAnimationFrame(frame)
+      sample()
+      return status
+    }
+  })
+  async function sameHeading(done) {
+    const result = await watch.evaluate((read, end) => read(end), done)
+    console.info(size, 'Shared memory heading', done ? 'refreshed' : 'refreshing', result)
+    assert(!result.detached && !result.hidden, 'The original heading must remain visible')
+    assert(result.horizontal <= 1 && result.vertical <= 1, 'The heading moved during a shared memory read')
+  }
   heldMap = Promise.withResolvers()
   try {
     await notifyAndRead({ dataset: 'world_memory', impact: 'added_only' }, 'MemoryTabWorldMemoryQuery')
     await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
-    assert(await titleNode.evaluate((el, y) => el.isConnected && el.getClientRects().length > 0
-      && Math.abs(el.getBoundingClientRect().top - y) <= 1, top))
+    await capture(page, size + '-memory-refresh')
+    await sameHeading(false)
   } finally {
     heldMap.resolve()
     heldMap = undefined
   }
   await desk.getByText('조회 완료', { exact: true }).waitFor()
-  assert(await titleNode.evaluate((el, y) => el.isConnected && Math.abs(el.getBoundingClientRect().top - y) <= 1, top))
+  await sameHeading(true)
+  await watch.dispose()
   if (size === 'phone') {
     await desk.getByRole('button', { name: '← 목록으로' }).click()
     assert(await headline.isHidden())

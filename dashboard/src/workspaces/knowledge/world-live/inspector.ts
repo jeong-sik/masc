@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
@@ -188,8 +188,9 @@ type Search = { searchRef: RefObject<HTMLInputElement | null> }
 
 // Filtering only changes this list. It never changes the records an open
 // question is about, and the search text never travels to the guide.
-export function RecordQueue({ district, focus, memory, history, searchRef, results, empty }: Search & {
+export function RecordQueue({ district, focus, memory, history, searchRef, results, empty, recovery }: Search & {
   empty?: string
+  recovery?: ReactNode
   district: District; focus: RecordView | null; memory: boolean; history: boolean; results: ReadingResults
 }) {
   const { records: rows, state } = district
@@ -228,6 +229,7 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
     <div className="wl-results" ...${scroll} aria-busy=${busy}>
       ${memory && state !== 'ready' && html`<p className="wl-empty">${busy
         ? '공유 기억과 원장을 대조하고 있습니다.' : '기억을 읽지 못했습니다. 다시 읽기를 눌러 주세요.'}</p>`}
+      ${state === 'unavailable' && recovery}
       ${memory && state === 'ready' && !found.length && (results.additions
         ? html`<p className="wl-empty">위 버튼을 눌러 새로 도착한 기록을 확인하세요.</p>`
         : term ? html`<div className="wl-empty">

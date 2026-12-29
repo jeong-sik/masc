@@ -279,6 +279,34 @@ it('opens current memory alone, keeps the chosen sentence across sections and se
   expect(view.queryByRole('button', { name: /근거 .* 지도에서 보기/ })).toBeNull()
 })
 
+it('keeps the range draft on the desk and opens a replacement at the same time as confirming it', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const original = { claimId: 'west', revision: 3, updatedSeq: 4, claim: '서쪽 부두' }
+  const other = { claimId: 'east', revision: 1, updatedSeq: 1, claim: '동쪽 부두' }
+  const { host, view, click } = openWorld({ revision: 4, initial: { claims: [original, other] } })
+  await view.findByRole('heading', { name: original.claim })
+  click('AI에 질문')
+  click('기억 전체 선택')
+  const words = '두 부두가 지금도 열려 있어요?'
+  fireEvent.change(view.getByRole('textbox'), { target: { value: words } })
+  click(/서쪽 부두.*3판/)
+  expect(view.getByRole('textbox')).toHaveProperty('value', words)
+  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  click(/질문 대상 변경 · 서쪽 부두/)
+  host.world = { claims: [other] }
+  click('다시 읽기')
+  await view.findByText(/선택한 기록은 지금/)
+  expect(view.queryByText(/서쪽 부두/)).toBeNull()
+  click(/질문 대상 변경 · 동쪽 부두/)
+  expect(view.getByRole('heading', { name: other.claim })).toBeTruthy()
+  expect(view.queryByRole('button', { name: '원래 기록으로' })).toBeNull()
+  expect(host.requests).toHaveLength(0)
+  click('물어보기')
+  await view.findByText('사관의 답변')
+  expect(host.requests).toHaveLength(1)
+  expect(host.requests[0]).toMatchObject({ question: words, evidence: [{ kind: 'memory', fact_id: 'east', revision: 1 }] })
+})
+
 it('never presents a missing ledger as zero changes and can open the independent current list', async () => {
   resetRouterForTests(MEMORY_HISTORY_PATH)
   const { view, host, log, click } = openWorld()

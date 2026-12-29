@@ -12,7 +12,6 @@
 .wr-head nav { gap: var(--sp-4); }
 .wr-head a, .wr-bar a { font-size: var(--fs-14); color: var(--fg-2); text-decoration: none; }
 .wr-head a:hover { color: var(--fg-1); text-decoration: underline; }
-.wr-head .wl-live { min-inline-size: min(100%, 16em); }
 .wr-bar { border-bottom: var(--wl-rule); margin-block-end: var(--sp-3); }
 .wr-bar nav { display: flex; gap: var(--sp-5); }
 .wr-bar a {
@@ -93,7 +92,7 @@
 .wr-ask > div { margin-block-start: var(--sp-3); }
 .wr-ask .wl-guide { margin-block-start: var(--sp-3); }
 .wr-root .wl-conflicts { flex: none; margin-block-start: var(--sp-4); }
-.wr-pages .wr-back { display: none; }
+.wr-pages .wr-back, .wr-pages .wr-recovery { display: none; }
 
 @container (max-width: 47rem) {
   .wr-root > .wr-head { padding-block: 0; }
@@ -109,6 +108,7 @@
   .wr-pages .wl-browser[data-open="true"] .wl-index,
   .wr-pages .wl-browser[data-open="false"] .wl-detail { display: none; }
   .wr-pages .wr-back { display: inline-flex; }
+  .wr-pages .wr-recovery { display: block; padding: var(--sp-3); }
   .wr-root .wl-archive .wl-queue button { padding-inline: var(--sp-3); }
   .wr-root .wl-result-count { flex-basis: auto; max-width: 51%; }
 }

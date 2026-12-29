@@ -226,9 +226,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
-  const ruleKey = JSON.stringify([epoch, presetId, walkthroughId, desk.documentNumber])
+  const documentKey = JSON.stringify([epoch, presetId, walkthroughId, desk.documentNumber])
   const ruleEntry = useApprovalEntry(
-    ruleKey, restored?.patch.id === draftId ? restored?.pending?.rule : undefined,
+    documentKey, restored?.patch.id === draftId ? restored?.pending?.rule : undefined,
   )
   const utilities = draft?.utilities ?? NO_UTILITIES
   // Edits that a step to another patch would drop. A preset preview and a
@@ -294,7 +294,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const target = savedPatchId === null ? null : storedTarget(wiring.savedPatch)
   const viewOnly = target?.block != null
   const shown = useRackMode({
-    shownKey: JSON.stringify([epoch, presetId, walkthroughId, draftId]),
+    shownKey: documentKey,
     patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
     viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
   })
@@ -1662,7 +1662,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             `}
             ${rackView === 'shelf' && html`
               <${RackShelf}
-                key=${deckScene} connected=${connected}
+                documentKey=${documentKey} connected=${connected}
                 cables=${drawnConnections} groups=${groupNameById} utilities=${utilById}
                 jacks=${jacks} canvas=${shelfCanvas} onPick=${toggleRackCable} picker=${picker}
                 showHidden=${visibleCables.length > 0 && drawnConnections.length === 0 ? hiddenShelf.showAll : null}
@@ -1714,7 +1714,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
             ${!inWalkthrough && draft && snapshot?.outsideTextPolicy && html`
               <${ApprovalRules}
-                key=${ruleKey}
+                key=${documentKey}
                 entry=${ruleEntry}
                 pendingField=${forms.pendingRuleField}
                 detailsRef=${approvalRulesRef}

@@ -76,8 +76,9 @@ describe('보기 and 편집', () => {
   }
   const mode = () => onRack('pb-mode-toggle')?.dataset.mode
   // What a reader hid lives in this browser across tests; each test starts with every module shown.
-  afterEach(() => {
-    hiddenModulesByPatch.value = new Map()
+  afterEach(async () => {
+    if (hiddenModulesByPatch.peek().size === 0) return
+    await act(async () => { hiddenModulesByPatch.value = new Map() })
   })
 
   // 「새 패치」 lived only in the 추가 menu, which 보기 does not draw, so a reader on a saved

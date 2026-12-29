@@ -24,6 +24,7 @@ export interface WiringOverlay {
 }
 
 interface RackShelfProps {
+  readonly documentKey: string
   readonly connected: boolean
   readonly cables: readonly PatchbayCable[]
   readonly groups: ReadonlyMap<string, string>
@@ -82,9 +83,8 @@ function Grip({ name, at, move }: {
   `
 }
 
-/** The rack keys this component by patch. Keep the layout while visiting the full
- * shelf without mounting a second chassis or two sockets with the same address. */
-export function RackShelf({ connected, cables, jacks, groups, utilities, canvas, picker, onPick, onClearFilters, showHidden }: RackShelfProps) {
+/** Keep just one chassis and one socket per address when changing edit scope. */
+export function RackShelf({ documentKey, connected, cables, jacks, groups, utilities, canvas, picker, onPick, onClearFilters, showHidden }: RackShelfProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -111,6 +111,17 @@ export function RackShelf({ connected, cables, jacks, groups, utilities, canvas,
   const [spacing, setSpacing] = useState(false)
   const [positions, setPositions] = useState<ReadonlyMap<string, Point2D>>(new Map())
   const columns = useMemo(() => connected ? wiringColumns(cables) : null, [connected, cables])
+  // Reset only the layout. Remounting the full shelf would lose its scroll
+  // position when the first cable creates a draft on an empty rack.
+  const [layoutFor, setLayoutFor] = useState(documentKey)
+  if (layoutFor !== documentKey) {
+    setLayoutFor(documentKey)
+    setAcross(null)
+    setBetween(null)
+    setShape('step')
+    setSpacing(false)
+    setPositions(new Map())
+  }
   if (!columns) return canvas()
   const { senders, receivers, unavailable } = columns
 

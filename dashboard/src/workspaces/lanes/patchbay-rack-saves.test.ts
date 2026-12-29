@@ -107,8 +107,15 @@ describe('saving and naming a patch on the rack', () => {
       { ...base, patches: [] },
       { transport: makeRecordingTransport(saves, { refusals: 1, listedAfterRefusal }) },
     )
+    const shelf = () => container.querySelector<HTMLElement>('[data-pb-shelf-scroll="bot"]')!
+    shelf().scrollLeft = 180
     await connectByDrag()
     expect(patchSelect().value).toBe('patch-1')
+    expect(shelf().scrollLeft).toBe(180)
+    const rack = within(container)
+    await act(async () => { fireEvent.click(q('pb-connected-only')!) })
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: '간격' })) })
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: '곡선' })) })
 
     await act(async () => {
       fireEvent.click(saveButton())
@@ -117,6 +124,7 @@ describe('saving and naming a patch on the rack', () => {
       expect(patchSelect().value).toBe('patch-3')
     })
     // Nothing of the draft is lost, and the stored patch-1 is now listed beside it.
+    expect(rack.getByRole('button', { name: '곡선', pressed: true })).toBeTruthy()
     expect(cableCount()).toBe(1)
     expect(saveButton().disabled).toBe(false)
     expect([...patchSelect().options].map((o) => o.value)).toEqual(['patch-3', 'patch-1'])

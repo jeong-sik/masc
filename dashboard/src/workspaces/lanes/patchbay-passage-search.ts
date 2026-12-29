@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import type { PatchbayPassagePageInput } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
 import { html } from '../../lib/html'
 
@@ -20,6 +20,7 @@ export function PassageSearch({ page, open }: {
   readonly open: (next: PassagePage) => void
 }) {
   const { filters } = page
+  const [revision, reset] = useState(0)
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = event.currentTarget
@@ -41,7 +42,7 @@ export function PassageSearch({ page, open }: {
       ? { filters: { since, until, outcome, search }, cursors: [] } : newestPage)
   }
   return html`
-    <form className="pb-history-search" aria-label="실행 이력 검색" onSubmit=${submit}
+    <form key=${revision} className="pb-history-search" aria-label="실행 이력 검색" onSubmit=${submit}
       onInput=${(e: FormEvent<HTMLFormElement>) => e.currentTarget.querySelector<HTMLInputElement>('[name="until"]')?.setCustomValidity('')}>
       <label>기록 검색
         <input name="search" type="search" autoComplete="off" defaultValue=${filters.search ?? ''}
@@ -58,8 +59,8 @@ export function PassageSearch({ page, open }: {
       <label>시작부터<input name="since" type="datetime-local" defaultValue=${dateInput(filters.since)} /></label>
       <label>끝 직전까지<input name="until" type="datetime-local" defaultValue=${dateInput(filters.until)} /></label>
       <button type="submit" className="pb-btn">검색</button>
-      <button type="button" className="pb-btn" onClick=${(e: FormEvent<HTMLButtonElement>) => {
-        e.currentTarget.form?.reset()
+      <button type="button" className="pb-btn" onClick=${() => {
+        reset(value => value + 1)
         open(newestPage)
       }}>초기화</button>
     </form>

@@ -19,7 +19,8 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type {
   CablePassageLine, CablePassageOutcome, CablePassagesOutcome, ReadCablePassages,
 } from '../../patchbay/cable-passages'
-import type { ApiError } from '../../core/transport'
+import { accessLost, type ApiError } from '../../core/transport'
+import { withEarlier } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { useFollowedReads } from '../../core/followed-reads'
 import { PassagePages, PassageSearch, newestPage, type PassagePage } from './patchbay-passage-search'
@@ -132,7 +133,7 @@ function queuedNotes(outcome: CablePassageLines): readonly string[] {
 type LogState =
   | { readonly kind: 'closed' }
   | { readonly kind: 'reading' }
-  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome }
+  | { readonly kind: 'read'; readonly outcome: CablePassagesOutcome; readonly stale?: string }
   | { readonly kind: 'failed'; readonly error: ApiError }
 
 export interface CablePassageLogProps {
@@ -165,25 +166,6 @@ type Load =
   | { readonly kind: 'older'; readonly lines: CablePassageLines; readonly line: CablePassageLine }
 
 const turnReads = ['connector_turns', 'patchbay'] as const
-
-function withEarlier(load: Extract<Load, { kind: 'older' }>, outcome: CablePassagesOutcome): CablePassagesOutcome {
-  if (outcome.kind !== 'lines') return outcome
-  const { lines, line } = load
-  const recent = line.event?.history
-  const previous = outcome.newest.find(item => item.event?.ref === line.event?.ref && item.keeperName === line.keeperName
-    && item.at === line.at && item.outcome.kind === line.outcome.kind)?.event?.history
-  const lost = { kind: 'unreadable', detail: '이전 턴의 기준 기록을 확인할 수 없습니다. 최신 기록부터 다시 열어 주세요.' } as const
-  if (!recent || !previous || !line.event || previous.keeper !== recent.keeper || previous.before === recent.before
-    || !lines.currentCursor || lines.currentCursor !== outcome.currentCursor) return lost
-  const attempts = [...previous.attempts, ...recent.attempts]
-  const overlaps = [...(previous.overlaps ?? []), ...(recent.overlaps ?? [])]
-  const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]
-  if (recent.running) refs.push(recent.running.ref)
-  if (new Set(refs).size !== refs.length) return lost
-  const history = { ...previous, attempts, overlaps, running: recent.running }
-  const updated = { ...line, event: { ...line.event, history } }
-  return { ...lines, newest: lines.newest.map(item => item === line ? updated : item) }
-}
 
 /** The strip's 통과 기록 button and, while open, the list under the strip's controls.
  *  Mount it with the log key from savedPassageRoute so a different session,
@@ -219,7 +201,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
       ? { page: { ...target.filters, cursor }, earlier } : undefined
     if (load.kind !== 'follow') {
       choose(selection)
-      setPage(target)
+      // Keep the first page's anchor across both selection and follow-up
+      // failures. Only an explicit return to newest should let it move.
+      setPage(selection && cursor && !target.cursors.length ? { ...target, cursors: [cursor] } : target)
       setLive(load.kind !== 'older')
       setState({ kind: 'reading' })
     }
@@ -234,22 +218,31 @@ export function CablePassageLog(props: CablePassageLogProps) {
       if (controller.signal.aborted) return
       pending.current = null
       if (!res.ok) {
-        setState({ kind: 'failed', error: res.error })
+        const error = res.error
+        const temporary = !accessLost(error) && (error.kind === 'network' || error.kind === 'timeout'
+          || (error.kind === 'server' && error.retryable))
+        setState(old => {
+          if (temporary && load.kind === 'follow' && old.kind === 'read') return { ...old, stale: error.message }
+          if (temporary && load.kind === 'older') return { kind: 'read', outcome: load.lines, stale: error.message }
+          return { kind: 'failed', error }
+        })
         return
       }
-      setState({ kind: 'read', outcome: load.kind === 'older' ? withEarlier(load, res.value) : res.value })
+      setState({ kind: 'read', outcome: load.kind === 'older' ? withEarlier(load.lines, load.line, res.value) : res.value })
     })
   }, [read, patchId, cableId, fromJack, toJack])
   useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])
   const current = state.kind === 'read' && state.outcome.kind === 'lines' ? state.outcome : null
-  const anchor = current?.currentCursor
+  const anchor = page.cursors.at(-1) ?? current?.currentCursor
   const waiting = choice && current?.newest.some(line => line.event?.ref === choice.event
     && line.keeperName === choice.keeper && line.at === choice.at && line.inQueue === true)
   // Keep the page pinned across appends. A burst during an in-flight read
   // needs one trailing read, not a stream of aborts or a lost close.
   const follow = useCallback(() => {
-    if (!live || !choice || !anchor || !waiting) return
-    if (pending.current || document.visibilityState === 'hidden') dirty.current = true
+    if (!live || !choice || !anchor) return
+    if (pending.current) { dirty.current = true; return }
+    if (!waiting) { dirty.current = false; return }
+    if (document.visibilityState === 'hidden') dirty.current = true
     else readNow(choice, page, { kind: 'follow', cursor: anchor })
   }, [live, choice, anchor, waiting, readNow, page])
   useFollowedReads(turnReads, follow)
@@ -293,6 +286,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
         const visible = event === null ? outcome.newest : outcome.newest.filter(line => line.event?.ref === event)
         return html`
           ${recordNoteLines}
+          ${state.stale && html`<p role="alert">갱신 실패 · 직전 조회 결과를 표시 중입니다. ${state.stale}</p>`}
           ${event === null && html`
             <${PassagePages} page=${page} cursor=${outcome.currentCursor} next=${outcome.nextCursor} open=${openPage} />
           `}
@@ -407,7 +401,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
     </button>
     ${open && html`
       <div className="pb-cable-passages" data-testid="pb-cable-passages" role="region" aria-label=${CABLE_PASSAGES_TEXT.region}>
-        ${event === null && html`<${PassageSearch} key=${JSON.stringify(page.filters)} page=${page} open=${openPage} />`}
+        ${event === null && html`<${PassageSearch} page=${page} open=${openPage} />`}
         ${body}
         ${event !== null && (state.kind === 'failed' || (state.kind === 'read' && state.outcome.kind === 'unreadable')) && html`
           <button type="button" className="pb-btn" onClick=${() => readNow()}>전체 기록 보기</button>

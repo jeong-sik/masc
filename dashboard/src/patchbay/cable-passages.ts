@@ -206,3 +206,23 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
       return err(`Unknown PatchbayCablePassageLinesResult: ${payload.__typename}`)
   }
 }
+
+export function withEarlier(
+  lines: Extract<CablePassagesOutcome, { kind: 'lines' }>, line: CablePassageLine, outcome: CablePassagesOutcome,
+): CablePassagesOutcome {
+  if (outcome.kind !== 'lines') return outcome
+  const recent = line.event?.history
+  const previous = outcome.newest.find(item => item.event?.ref === line.event?.ref && item.keeperName === line.keeperName
+    && item.at === line.at && item.outcome.kind === line.outcome.kind)?.event?.history
+  const lost = { kind: 'unreadable', detail: '이전 턴의 기준 기록을 확인할 수 없습니다. 최신 기록부터 다시 열어 주세요.' } as const
+  if (!recent || !previous || !line.event || previous.keeper !== recent.keeper || previous.before === recent.before
+    || !lines.currentCursor || lines.currentCursor !== outcome.currentCursor) return lost
+  const attempts = [...previous.attempts, ...recent.attempts]
+  const overlaps = [...(previous.overlaps ?? []), ...(recent.overlaps ?? [])]
+  const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]
+  if (recent.running) refs.push(recent.running.ref)
+  if (new Set(refs).size !== refs.length) return lost
+  const history = { ...previous, attempts, overlaps, running: recent.running }
+  const updated = { ...line, event: { ...line.event, history } }
+  return { ...lines, newest: lines.newest.map(item => item === line ? updated : item) }
+}

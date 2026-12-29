@@ -88,15 +88,16 @@ let last_start attempts active =
 (* Only an event lookup needs other work in the same interval. No task,
    message, stimulus id or argument from that work is projected. *)
 let overlapping ~event ~received ~until turns =
-  match received, until with
-  | Some since, Some stop when stop > since ->
+  match received with
+  | Some since ->
       List.filter_map (fun (turn : Log_turn.t) ->
-        if turn.opened_at < stop && turn.closed_at > since
+        if Option.fold ~none:true ~some:(fun stop -> turn.opened_at < stop && stop > since) until
+           && turn.closed_at > since
            && turn.closed_at > turn.opened_at
            && not (List.exists (fun s -> id_of Cable s = Some event) turn.stimuli)
         then Some { turn = attempt_of turn; activity = activity turn.stimuli }
         else None) turns
-  | _ -> []
+  | None -> []
 
 type window =
   | Recent
@@ -171,9 +172,16 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
     let overlaps =
       match window with
       | Recent -> []
-      | Selected { arrivals; before = _; digest = _ } ->
-          overlapping ~event ~received:(Rows.find_opt key arrivals)
-            ~until:(last_start attempts active) turns
+      | Selected { arrivals; before = resume; digest = _ } ->
+          let received = Rows.find_opt key arrivals in
+          (* On an earlier page, a later attempt may be on the next
+             page. Keep every intersecting turn through the page end,
+             even after a prior attempt and on pages with none. The
+             selected attempt clips this interval after pages are joined. *)
+          (match resume, last_start attempts active with
+           | Some _, _ -> overlapping ~event ~received ~until:None turns
+           | None, Some stop -> overlapping ~event ~received ~until:(Some stop) turns
+           | None, None -> [])
     in
     let history =
       if include_history then Some { attempts; boundary; active; before; overlaps } else None

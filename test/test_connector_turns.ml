@@ -1377,11 +1377,13 @@ let test_cable_wait_overlap () =
     let opened = open_turn ws "alpha" ~at:(ws.now +. from) ~stimuli number in
     close_turn_at ws "alpha" ~opened (ws.now +. until)
   in
-  write 1 (-10.) 0. [];
+  let retry_event = "retained-retry" in
+  let retry = Turn_log.Patchbay_event { event = retry_event } in
+  write 1 (-10.) 0. [retry];
   write 2 (-1.) 4. [Turn_log.Tool_result {receipt = "private"}];
   write 3 4. 12. [by_schedule "private"];
   write 4 13. 14. [];
-  write 5 15. 21. [Turn_log.Connector { attention = envelope.event_id }];
+  write 5 15. 21. [Turn_log.Connector { attention = envelope.event_id }; retry];
   write 6 21. 24. [];
   let find reads_keeper =
     let selection = T.For_event (Agent_core_sha256.digest_string envelope.event_id) in
@@ -1392,7 +1394,31 @@ let test_cable_wait_overlap () =
   Alcotest.(check bool) "only other turns intersecting this wait, in log order" true
     (List.map (fun (o : T.overlap) -> Ids.Turn_ref.absolute_turn o.turn.turn_ref, o.activity)
        history.overlaps = [2, T.Tool_result; 3, T.Scheduled; 4, T.No_stimulus]);
-  Alcotest.(check int) "one exact attempt" 1 (List.length history.attempts)
+  Alcotest.(check int) "one exact attempt" 1 (List.length history.attempts);
+  (* Put turn 5 at the beginning of the recent page. Turns 2..4
+     overlap both the first receipt and a retry of a different event. *)
+  append_page ws "alpha" (fun write ->
+    for number = 7 to Turns.turns_looked_at + 4 do
+      let opened = open_turn ws "alpha" ~write ~at:(ws.now +. 25.) number in
+      close_turn_at ws "alpha" ~write ~opened (ws.now +. 26.)
+    done);
+  let across item count =
+    let read selection =
+      let observe = T.for_lines ~selection ~config:ws.config ~reads_keeper:(String.equal "alpha")
+          ~pending:Patchbay_passage.Row_map.empty [item] in
+      Option.get (observe item).history
+    in
+    let event = Agent_core_sha256.digest_string item.Patchbay_passage.envelope.event_id in
+    let latest = read (T.For_event event) in
+    let previous = read (T.Earlier {event; keeper = "alpha"; before = Option.get latest.before}) in
+    Alcotest.(check int) "the earlier window has zero or one previous attempt"
+      count (List.length previous.attempts);
+    Alcotest.(check (list int)) "the overlapping work after any prior attempt survives paging"
+      [2; 3; 4] (List.map (fun (o : T.overlap) -> Ids.Turn_ref.absolute_turn o.turn.turn_ref)
+                    (previous.overlaps @ latest.overlaps))
+  in
+  across line 0;
+  across { line with at = ws.now -. 11.; envelope = {envelope with event_id = retry_event} } 1
 ;;
 
 let turn_fields =

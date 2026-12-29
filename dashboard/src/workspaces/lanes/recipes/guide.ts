@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from 'react'
 import { copyToClipboard } from '../../../components/common/copyable-code'
 import { html } from '../../../lib/html'
-import { events, modules, steps, type Recipe } from './catalog'
+import { events, modules, referenceKinds, steps, type Recipe } from './catalog'
 import type { Ports } from './ports'
 
 export function CopyText({ label, text }: { readonly label: string; readonly text: string }) {
@@ -23,7 +23,8 @@ export function instructions(recipe: Recipe) {
     ...recipe.parts.map(key => `${key} · ${modules[key][1]}`),
     '가능한 알림 연결만 제안하고, 필요한 모듈이나 실제 수신자를 찾지 못하면 물어보세요.',
     ...recipe.wires.map(([key, role]) => `${events[key]} → ${role}`),
-    ...(recipe.reference ? [`[참고] ${recipe.reference.source} ${recipe.reference.url}`,
+    ...(recipe.reference ? [`[${referenceKinds[recipe.reference.kind]}] ${recipe.reference.source} ${recipe.reference.url}`,
+      `[원문 요지] ${recipe.reference.observed}`,
       `[확인할 조건] ${recipe.reference.experiment}`] : []),
   ].join('\n')
 }
@@ -55,7 +56,7 @@ export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly por
       </div>
       ${ref && html`
         <div className="pb-recipe-section">
-          <h4>${ref.kind === 'company' ? '기업 공개 자료와 비교' : '관련 연구'}</h4>
+          <h4>${referenceKinds[ref.kind]}</h4>
           <a href=${ref.url} target="_blank" rel="noreferrer noopener">${ref.source} ↗</a>
           <p>${ref.observed}</p>
           <p><b>확인할 조건</b> · ${ref.experiment}</p>

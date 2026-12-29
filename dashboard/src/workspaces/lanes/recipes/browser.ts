@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { html } from '../../../lib/html'
 import { keyboardNavigationIndex } from '../../../lib/keyboard'
-import { events, modules, recipes, steps, type Recipe } from './catalog'
+import { events, modules, recipes, referenceKinds, steps, type Recipe } from './catalog'
 import { Composer, type DraftOptions, type Selections } from './composer'
 import { CopyText, Guide, instructions } from './guide'
 import { indexPorts, type Inventory } from './ports'
@@ -20,12 +20,6 @@ const methods = [
   { label: '모델 검토 포함', accepts: (r: Recipe) => r.steps.some(([kind]) => kind === 'M') },
   { label: '사람 결정 포함', accepts: (r: Recipe) => r.steps.some(([kind]) => kind === 'H') },
 ]
-const references = [
-  { label: '전체 조합', accepts: (_r: Recipe) => true },
-  { label: '기업 공개 자료', accepts: (r: Recipe) => r.reference?.kind === 'company' },
-  { label: '관련 연구', accepts: (r: Recipe) => r.reference?.kind === 'research' },
-  { label: '확장 제안 없음', accepts: (r: Recipe) => r.parts.every(key => modules[key][1] !== '확장 제안') },
-]
 const index = recipes.map(recipe => ({
   recipe, text: [
     recipe.id, recipe.area, recipe.title, recipe.when, recipe.stop, recipe.proof,
@@ -39,7 +33,7 @@ const index = recipes.map(recipe => ({
   ].join(' ').normalize().toLowerCase(),
 }))
 
-const empty = { query: '', area: '', part: '', method: 0, reference: 0, offered: false }
+const empty = { query: '', area: '', part: '', method: 0, reference: '', offered: false, noExtension: false }
 type Input = ChangeEvent<HTMLInputElement>
 type Select = ChangeEvent<HTMLSelectElement>
 
@@ -71,7 +65,8 @@ export function RecipeBrowser(props: BrowserProps) {
       (!filter.area || recipe.area === filter.area)
       && (!filter.part || recipe.parts.some(key => filter.part === `axis/${modules[key][0]}` || filter.part === key))
       && methods[filter.method]?.accepts(recipe)
-      && references[filter.reference]?.accepts(recipe)
+      && (!filter.reference || (recipe.reference?.kind ?? 'none') === filter.reference)
+      && (!filter.noExtension || recipe.parts.every(key => modules[key][1] !== '확장 제안'))
       && (!filter.offered || matches.get(recipe) === recipe.wires.length)
       && terms.every(word => text.includes(word))).map(item => item.recipe)
   }, [filter, matches])
@@ -141,14 +136,22 @@ export function RecipeBrowser(props: BrowserProps) {
               <select aria-label="판단 방식" value=${filter.method} onChange=${(e: Select) => change({ method: e.currentTarget.selectedIndex })}>
                 ${methods.map(({ label }, i) => html`<option key=${label} value=${i}>${label}</option>`)}
               </select>
-              <select aria-label="참고 자료와 준비 범위" value=${filter.reference} onChange=${(e: Select) => change({ reference: e.currentTarget.selectedIndex })}>
-                ${references.map(({ label }, i) => html`<option key=${label} value=${i}>${label}</option>`)}
+              <select aria-label="참고 자료" value=${filter.reference} onChange=${(e: Select) => change({ reference: e.currentTarget.value })}>
+                <option value="">전체 조합</option>
+                ${Object.entries(referenceKinds).map(([kind, label]) => html`<option key=${kind} value=${kind}>${label}</option>`)}
+                <option value="none">참고 링크 없음</option>
               </select>
             </div>
-            <label className="pb-recipe-check">
-              <input type="checkbox" checked=${filter.offered} onChange=${(e: Input) => change({ offered: e.currentTarget.checked })} />
-              추천 출력이 모두 있는 조합
-            </label>
+            <div className="pb-recipe-availability">
+              <label className="pb-recipe-check">
+                <input type="checkbox" checked=${filter.offered} onChange=${(e: Input) => change({ offered: e.currentTarget.checked })} />
+                추천 출력 모두 있음
+              </label>
+              <label className="pb-recipe-check">
+                <input type="checkbox" checked=${filter.noExtension} onChange=${(e: Input) => change({ noExtension: e.currentTarget.checked })} />
+                확장 제안 없음
+              </label>
+            </div>
             <div className="pb-recipe-counter">
               <span role="status">${visible.length}개 조합</span>
               <button type="button" className="pb-btn pb-btn--quiet" onClick=${() => change(empty)}>초기화</button>
@@ -163,7 +166,7 @@ export function RecipeBrowser(props: BrowserProps) {
                 <span><b>${item.title}</b><small>${item.area} ·
                   <span className=${matches.get(item) !== item.wires.length ? 'pb-recipe-warn' : ''}>
                     ${`출력 있음 ${matches.get(item)}/${item.wires.length}`}
-                  </span>${selections.has(item.id) && ' · 편집 중'}</small></span>
+                  </span>${item.reference && ' · ' + referenceKinds[item.reference.kind]}${selections.has(item.id) && ' · 편집 중'}</small></span>
               </button>
             `)}
             ${!visible.length && html`<p>맞는 조합이 없습니다. 검색어나 필터를 줄여 보세요.</p>`}

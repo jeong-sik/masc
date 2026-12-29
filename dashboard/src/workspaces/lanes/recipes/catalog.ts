@@ -89,12 +89,14 @@ export const steps = {
 export type Signal = keyof typeof events
 export type Part = keyof typeof modules
 export type Decision = keyof typeof steps
+export const referenceKinds = { company: '기업 공개 자료', research: '관련 연구', product: '제품 예제' } as const
+
 export interface Recipe {
   readonly id: string
   readonly area: string
   readonly title: string
   readonly reference?: {
-    readonly kind: 'company' | 'research'
+    readonly kind: keyof typeof referenceKinds
     readonly source: string
     readonly url: string
     readonly observed: string
@@ -298,6 +300,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '13', area: '조직·인사', title: '퇴사자 계정과 미결 건',
+    reference: {
+      kind: 'company', source: 'GitLab · 퇴사 처리 기준',
+      url: 'https://handbook.gitlab.com/handbook/people-group/offboarding/offboarding_standards/',
+      observed: 'GitLab은 퇴사 기록을 바탕으로 시스템 담당자마다 권한 회수 건을 만들고 코드 소유자 변경도 점검합니다.',
+      experiment: '퇴사 알림과 회수 오류가 각각 계정 관리와 접근권 대조로 가는지 봅니다. 회수 완료는 서비스별 계정 상태로 확인합니다.',
+    },
     when: '퇴사 처리가 인사 원장에 확정',
     parts: ['외부 원장', '조직도', '결과 대조', '보존 정책'],
     steps: [
@@ -393,6 +401,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '20', area: '권한·감사', title: '운영 데이터 열람 신청',
+    reference: {
+      kind: 'company', source: 'Google Cloud · 고객 자료 접근 통제',
+      url: 'https://docs.cloud.google.com/docs/security/privileged-access-management',
+      observed: 'Google Cloud는 직원의 고객 자료 접근에 사유를 요구하고 역할과 복수 승인을 바탕으로 임시 권한을 제한합니다.',
+      experiment: '열람 신청 제출과 반려의 수신자를 확인합니다. 실제 조회 범위와 권한 만료 여부는 접근 기록에서 대조합니다.',
+    },
     when: '지원팀이 고객 기록 열람을 신청',
     parts: ['결재선', '정보 경계', '판정 기록'],
     steps: [
@@ -612,6 +626,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '36', area: '영업·고객', title: '상담에서 제품 결함으로',
+    reference: {
+      kind: 'company', source: 'GitLab · 고객 문의와 제품 이슈 연결',
+      url: 'https://handbook.gitlab.com/handbook/support/workflows/working-with-issues/',
+      observed: 'GitLab 지원팀은 제품 이슈에 관련 상담 기록을 연결하고 고객에게 미친 영향을 근거로 심각도를 설명합니다.',
+      experiment: '작업 생성과 완료가 각각 결함 분류와 상담 회신으로 가는지 봅니다. 원래 문의가 해결됐는지는 상담 기록에서 확인합니다.',
+    },
     when: '여러 상담에서 같은 현상이 재현',
     parts: ['작업 기억', 'Task', '출처 추적', '웹훅'],
     steps: [
@@ -626,6 +646,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '37', area: '구매·공급망', title: '발주·입고·청구 삼자 대조',
+    reference: {
+      kind: 'product', source: 'Microsoft Learn · 삼자 대조 예제',
+      url: 'https://learn.microsoft.com/en-us/dynamics365/finance/accounts-payable/three-way-matching-policies',
+      observed: 'Dynamics 365 문서는 가상 회사의 청구 단가를 발주 내역과, 청구 수량을 입고 전표와 비교하는 예제를 제공합니다.',
+      experiment: '청구 자료 도착과 검사 실패의 수신자를 확인합니다. 단가·수량의 실제 일치 여부는 거래 시스템에서 검증합니다.',
+    },
     when: '공급사가 청구서를 제출',
     parts: ['외부 원장', '결정표', '지출 약정'],
     steps: [
@@ -640,6 +666,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '38', area: '구매·공급망', title: '공급사 신규 등록',
+    reference: {
+      kind: 'company', source: 'GitLab · 공급사 등록 절차',
+      url: 'https://handbook.gitlab.com/handbook/finance/procurement/',
+      observed: 'GitLab은 신규 공급사 등록이 끝나야 계약 검토와 승인을 진행할 수 있다고 안내합니다.',
+      experiment: '신청 하나가 품질과 구매 두 곳으로 나뉘는지 확인합니다. 두 알림과 공급사 번호가 실제로 발급된 시점을 따로 대조합니다.',
+    },
     when: '새 협력사의 거래 신청 접수',
     parts: ['역할 분리', '합의 대조', '외부 원장'],
     steps: [
@@ -1065,6 +1097,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '66', area: '모델·도구', title: '신규 모델 무영향 비교',
+    reference: {
+      kind: 'company', source: 'Uber · 후보 모델의 병행 평가',
+      url: 'https://www.uber.com/us/en/blog/raising-the-bar-on-ml-model-deployment-safety/',
+      observed: 'Uber는 운영 입력을 후보 모델에도 보내 예측 차이를 관찰하면서 사용자가 받는 결과는 유지합니다.',
+      experiment: '검사 통과와 실패를 서로 다른 담당자에게 보냅니다. 후보의 도구 변경을 막고 같은 입력에서 원래 모델과의 품질·지연 차이를 측정합니다.',
+    },
     when: '후보 모델을 평가할 입력 묶음 도착',
     parts: ['평가 세트', '격리 실행', '성과 원가', 'Add-on'],
     steps: [
@@ -1245,6 +1283,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '79', area: '런타임·장비', title: '지역 장애 중 서비스 전환',
+    reference: {
+      kind: 'company', source: 'Netflix · 서비스 지역 전환',
+      url: 'https://netflixtechblog.com/evolving-regional-evacuation-69e6cc1d24c6',
+      observed: 'Netflix는 장애 지역의 트래픽을 옮기기 전에 정상 지역의 서비스 용량을 늘리는 방식을 설명했습니다.',
+      experiment: '지역 상태와 도구 실패가 다른 담당자에게 가는지 봅니다. 실제 전환은 수용 용량과 쓰기 주체를 확인한 뒤 판단합니다.',
+    },
     when: '주 실행 지역이 불가 상태를 보고',
     parts: ['실행 계약', '정보 경계', '결과 대조'],
     steps: [
@@ -1340,6 +1384,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '86', area: '데이터·기억', title: '보고서 숫자 변경 전파',
+    reference: {
+      kind: 'company', source: 'Uber · 데이터 품질과 의존 관계',
+      url: 'https://www.uber.com/us/en/blog/operational-excellence-data-quality/',
+      observed: 'Uber는 데이터가 어디서 왔고 어디에 쓰이는지 추적해 관련 테이블의 품질 검사를 만들고 낡은 연결을 정리합니다.',
+      experiment: '수정본 도착·검사 실패·정정 승인의 수신자를 확인합니다. 보고서별 원본 판본과 재계산 결과는 별도 대조합니다.',
+    },
     when: '기준 데이터의 수정본 도착',
     parts: ['출처 추적', '그룹 검사', '보상 처리'],
     steps: [
@@ -1507,6 +1557,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '98', area: '그룹사·위기', title: '재난 복구 리허설',
+    reference: {
+      kind: 'company', source: 'Google SRE · 재난 복구 훈련',
+      url: 'https://sre.google/sre-book/being-on-call/',
+      observed: 'Google의 SRE 서적은 인프라와 개별 서비스를 대상으로 토론과 실습을 결합한 전사 복구 훈련 DiRT를 소개합니다.',
+      experiment: '복원 검사 통과·실패·판정 불가가 업무 검수·복구 담당·시험 통제로 나뉘는지 봅니다. 실제 복구는 격리한 환경에서 재개 시험으로 확인합니다.',
+    },
     when: '격리 환경의 복원 시험 시작',
     parts: ['격리 실행', '그룹 검사', '결과 대조'],
     steps: [

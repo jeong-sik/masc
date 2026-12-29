@@ -33,6 +33,12 @@ async function run(){
      const stamp=()=>performance.timeOrigin+performance.now()
      const ctx=window.audio=new AudioContext({sampleRate:48000})
      const request=window.request={steps:[],frames:[],samples:[],sessions:[],events:[],errors:[]}
+     document.addEventListener("error",e=>{
+       const media=e.target
+       if(media instanceof HTMLMediaElement)request.events.push({kind:"failure",tag:media.tagName,at:stamp(),
+           pos:media.currentTime,code:media.error?.code,reason:media.error?.message?.slice(0,170),
+           backend:media.src.startsWith("blob:")?"mse":"native"})
+     },{capture:true})
      await ctx.audioWorklet.addModule("/studio/meter-test.js")
      document.addEventListener("click",e=>{
        if(["return-radio","return-tv","return-stop"].includes(e.target.id)){
@@ -52,7 +58,7 @@ async function run(){
          src.connect(node);node.connect(ctx.destination)
          node.port.onmessage=e=>request.samples.push({id,...e.data,at:stamp(),playhead:media.currentTime})
          for(const kind of ["playing","waiting","stalled","pause","seeking","seeked","error","emptied"])media.addEventListener(kind,()=>{
-           request.events.push({id,kind,at:stamp(),pos:media.currentTime,reason:media.error?.message})
+           request.events.push({id,kind,at:stamp(),pos:media.currentTime,backend:media.src.startsWith("blob:")?"mse":"native",reason:media.error?.message})
            if(kind==="emptied"&&!media.isConnected){node.disconnect();src.disconnect()}
          })
          if(media.tagName==="VIDEO"){
@@ -80,7 +86,7 @@ async function run(){
      session:request.sessions.length,screen:document.documentElement.scrollWidth,
      phase:audio.state,last:request.samples.slice(-2),errors:request.errors,events:request.events.slice(-5),
      active:[...document.querySelectorAll("#return-playback audio,#return-playback video")].map(m=>({tag:m.tagName,paused:m.paused,
-       at:m.currentTime,ready:m.readyState,buffered:Array.from({length:m.buffered.length},(_,i)=>[m.buffered.start(i),m.buffered.end(i)]),
+       at:m.currentTime,ready:m.readyState,backend:m.src.startsWith("blob:")?"mse":"native",buffered:Array.from({length:m.buffered.length},(_,i)=>[m.buffered.start(i),m.buffered.end(i)]),
        width:m.videoWidth,height:m.videoHeight,volume:m.volume,quality:m.getVideoPlaybackQuality?.().totalVideoFrames,dropped:m.getVideoPlaybackQuality?.().droppedVideoFrames}))
    }))
  }

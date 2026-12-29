@@ -403,10 +403,11 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     const { writes } = serveCatalogPackages({
       id: 'vst-phrase', title: 'VST Phrase', revision: '1', carried: 'vst-phrase',
       manifest_path: '/pkg/vst-phrase/lane.toml',
-    })
+    }, { id: 'camera', carried: 'camera', title: 'Camera', revision: '1', manifest_path: '/camera/lane.toml' })
     const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
-    fireEvent.click(await view.findByRole('button', { name: '미리보기' }))
+    const vst = (await view.findByText('VST Phrase')).closest<HTMLElement>('.la-package')!
+    fireEvent.click(within(vst).getByRole('button', { name: '미리보기' }))
     fireEvent.click(await view.findByTestId('addon-preview-create-declaration'))
     const path = view.getByLabelText('VST 스냅샷 파일 경로')
     const submit = view.getByTestId('addon-create-declaration-submit') as HTMLButtonElement
@@ -418,6 +419,13 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(submit.disabled).toBe(false)
     const file = '/data/my "vst"/snapshot.json'
     fireEvent.input(path, { target: { value: file } })
+    const packages = view.getByLabelText('내장 패키지')
+    fireEvent.change(packages, { target: { value: 'camera' } })
+    expect(view.queryByLabelText('VST 스냅샷 파일 경로')).toBeNull()
+    expect(parseToml((view.getByTestId('addon-create-declaration-toml') as HTMLTextAreaElement).value))
+      .toMatchObject({ package: 'camera', binding: { sources: [] } })
+    fireEvent.change(packages, { target: { value: 'vst-phrase' } })
+    expect((view.getByLabelText('VST 스냅샷 파일 경로') as HTMLInputElement).value).toBe(file)
     expect(submit.disabled).toBe(false)
     fireEvent.click(submit)
     await view.findByTestId('addon-create-declaration-error')

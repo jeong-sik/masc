@@ -153,6 +153,7 @@ export interface InitialDeclarationInput {
 
 export interface DeclarationChoices {
   readonly study: StudyInstall
+  readonly vstSnapshotPath: string
   readonly id: string
   readonly source: DeclarationPackageRef
   readonly runId: string | null
@@ -163,7 +164,11 @@ export interface DeclarationChoices {
 // A second worker must not inherit the first worker's song folder. Bind
 // suggested arguments to the same address the consumer checks.
 export function declarationInput(choices: DeclarationChoices): InitialDeclarationInput & { readonly otherAddress?: PackageRegistration } {
-  const { id, source, study, runId, inheritedRunId, packages } = choices
+  const { id, study, runId, inheritedRunId, packages } = choices
+  // Keep the path with this draft while switching packages. No other
+  // package or file-based installation inherits the VST source.
+  const source = choices.source.kind === 'package' && choices.source.packageName === VST_PHRASE_PACKAGE
+    ? { ...choices.source, snapshotPath: choices.vstSnapshotPath } : choices.source
   const registration = source.kind === 'package'
     ? packages.find(entry => entry.carried === source.packageName)?.registration : undefined
   if (source.kind === 'package' && registration) {

@@ -1125,7 +1125,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       : { kind: 'package', packageName: choice.carried }
     const id = suggestedInstallationId(choice?.carried ?? choice?.id ?? '', takenDeclarationIds)
     const choices: DeclarationChoices = {
-      study: newStudyInstall(),
+      study: newStudyInstall(), vstSnapshotPath: '',
       id, source, packages, runId: group.trim() || null,
       inheritedRunId: selectedModule?.runId || DEFAULT_RUN_ID,
     }
@@ -1173,8 +1173,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const creatingQuiz = createDraft?.source.kind === 'package' && createDraft.source.packageName === QUIZ_PACKAGE
-  const vstSource = createDraft?.source.kind === 'package' && createDraft.source.packageName === VST_PHRASE_PACKAGE
-    ? createDraft.source : null
+  const creatingVst = createDraft?.source.kind === 'package' && createDraft.source.packageName === VST_PHRASE_PACKAGE
   const createBlockedReason = (() => {
     if (createDraft === null) return null
     if (createBusy) return '선언을 생성하는 중입니다.'
@@ -1189,7 +1188,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ) {
       return 'Add-on 설명 파일(lane.toml)의 경로를 입력하세요.'
     }
-    if (vstSource && !createDraft.tomlEditedByHand && !vstSource.snapshotPath?.trim()) {
+    if (creatingVst && !createDraft.tomlEditedByHand && !createDraft.vstSnapshotPath.trim()) {
       return 'VST 스냅샷 파일(snapshot.json) 경로를 입력하세요.'
     }
     if (creatingQuiz && !createDraft.tomlEditedByHand) return installationProblem(createDraft.study)
@@ -1959,14 +1958,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </label>
           </div>
           ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
-          ${vstSource && !createDraft.tomlEditedByHand && html`
+          ${creatingVst && !createDraft.tomlEditedByHand && html`
             <label>
               VST 스냅샷 파일 경로
               <input className="mono" type="text" placeholder="/…/snapshot.json" required
-                value=${vstSource.snapshotPath ?? ''} disabled=${createBusy}
+                value=${createDraft.vstSnapshotPath} disabled=${createBusy}
                 onInput=${(e: SyntheticEvent) => {
-                  const snapshotPath = (e.currentTarget as HTMLInputElement).value
-                  updateCreateDraft(prev => ({ ...prev, source: { ...vstSource, snapshotPath } }))
+                  const vstSnapshotPath = (e.currentTarget as HTMLInputElement).value
+                  updateCreateDraft(prev => ({ ...prev, vstSnapshotPath }))
                 }}
               />
             </label>

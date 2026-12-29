@@ -7,7 +7,8 @@
  * - Artifact Check (`✓ 확인됨` / `확인`) badge & toggle wired to `published-artifact-checks.ts`.
  * - Collaborative block-based Markdown editing (`ArtifactDraftEditor`) for Markdown artifacts.
  * - Safe sandboxed HTML iframe preview (`sandbox=""`) with authenticated `/api/v1/media/<sha256>`
- *   data-URI hydration for read-only HTML artifacts.
+ *   data-URI hydration for read-only HTML artifacts. One that carries scripts opens the same way and
+ *   runs them only in `ScriptedArtifactPage`.
  */
 
 import { html } from '../../lib/html'
@@ -27,6 +28,7 @@ import {
 import './wiki-editor.css'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { artifactFormatLabel, isHtmlFormat, type ArtifactFormat } from '../../api/artifact-format'
 import {
   importDocumentToArtifactDraft,
   type DraftFullView,
@@ -66,6 +68,7 @@ import {
   prepareArtifactHtmlPreviewWithMeta,
   readArtifactFoundationTheme,
   readDashboardStyleNonce,
+  withoutScripts,
 } from '../../lib/artifact-html-foundation'
 import { isAbortError } from '../../lib/async-state'
 import { formatRelativeTime } from '../../lib/format-time'
@@ -90,6 +93,7 @@ import { VirtualList, type VirtualListHandle } from '../../components/primitives
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { ReadState } from '../../components/common/read-state'
 import { ArtifactExportMenu } from './artifact-export-menu'
+import { ScriptedArtifactPage } from './artifact-scripted-page'
 import { ArtifactShareControl } from './artifact-share'
 import { documentShare, latestShare } from './artifact-share-state'
 import { followShareRequests, reportShare, rereadShare } from './artifact-share-requests'
@@ -348,7 +352,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       setDocError('산출물 메타데이터를 해석하지 못했습니다.')
       return
     }
-    let format: 'markdown' | 'html'
+    let format: ArtifactFormat
     try {
       format = mapPublishedArtifactFormat(docRevision.format)
     } catch (error) {
@@ -451,15 +455,15 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }
   useFollowedReads(ARTIFACT_TAB_READS, () => { void reread('sse') })
 
-  const htmlDocKey = doc && doc.artifact.format === 'html'
+  const htmlDocKey = doc && isHtmlFormat(doc.artifact.format)
     ? `${epoch}:${doc.artifact.id}:${doc.artifact.revision}:${doc.artifact.sha256}:${doc.content.length}`
     : null
   const needsHtmlMediaHydration = doc !== null
-    && doc.artifact.format === 'html'
+    && isHtmlFormat(doc.artifact.format)
     && containsWorkspaceMediaRef(doc.content)
   // The effect below reads the body, not the document: a new `doc` that holds the same body, as when
   // the share state changes, must not hydrate it again.
-  const htmlContent = doc !== null && doc.artifact.format === 'html' ? doc.content : null
+  const htmlContent = doc !== null && isHtmlFormat(doc.artifact.format) ? doc.content : null
 
   useEffect(() => {
     if (htmlContent === null || !htmlDocKey || !needsHtmlMediaHydration) {
@@ -527,7 +531,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return artifacts.filter((a) => {
-      if (formatFilter !== 'all' && a.format !== formatFilter) return false
+      if (formatFilter !== 'all' && isHtmlFormat(a.format) !== (formatFilter === 'html')) return false
       if (q && !a.title.toLowerCase().includes(q) && !a.summary.toLowerCase().includes(q) && !a.id.toLowerCase().includes(q)) {
         return false
       }
@@ -581,7 +585,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         kind: 'artifact' as const,
         title: found?.title ?? id.slice(0, 16),
         dirty: unsavedEdits.has(id),
-        badge: found ? found.format.toUpperCase() : undefined,
+        badge: found ? artifactFormatLabel(found.format) : undefined,
       }
     })
   }, [openTabIds, artifacts, doc, importedById, unsavedEdits])
@@ -616,7 +620,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const activeHtmlHydration = htmlDocKey && htmlHydration?.key === htmlDocKey ? htmlHydration : null
   const rawHtmlPreviewSource = doc !== null
-    && doc.artifact.format === 'html'
+    && isHtmlFormat(doc.artifact.format)
     && !(needsHtmlMediaHydration && activeHtmlHydration === null)
     ? (activeHtmlHydration?.kind === 'ready' ? activeHtmlHydration.result.html : doc.content)
     : null
@@ -632,15 +636,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   // An HTML download is the page the preview shows: foundation styles, synthesized
   // charts and inlined images, so it reads the same when opened from disk. It carries
   // no style nonce: that value belongs to one answer of the dashboard page. Copy keeps
-  // the stored bytes for reuse.
+  // the stored bytes for reuse. A page that carries scripts is saved with them turned off.
   const downloadArtifact = (current: ArtifactDocumentData) => {
     if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return
-    const isHtml = current.artifact.format === 'html'
+    const isHtml = isHtmlFormat(current.artifact.format)
     const ext = isHtml ? 'html' : 'md'
     const mime = isHtml ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
-    const body = isHtml
+    const page = isHtml
       ? prepareArtifactHtmlPreview(rawHtmlPreviewSource ?? current.content, foundationTheme)
       : current.content
+    const body = current.artifact.format === 'html_with_scripts' ? withoutScripts(page) : page
     const blob = new Blob([body], { type: mime })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -670,19 +675,31 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     } else if (activeHtmlHydration?.kind === 'error') {
       warningParts.push(activeHtmlHydration.message)
     }
+    const title = `Sandboxed HTML Artifact: ${current.artifact.title}`
+    const frameClass = preview.colorPreserving ? 'kn-artifact-frame kn-artifact-frame--author-colors' : 'kn-artifact-frame'
+    const still = html`
+      <iframe
+        className=${frameClass}
+        sandbox=""
+        srcDoc=${preview.html}
+        title=${title}
+      />
+    `
     return html`
       ${warningParts.length > 0 && html`
         <div className="kn-notice kn-notice--warn" role="status" data-testid="artifact-media-warning">
           ${warningParts.join(' ')}
         </div>
       `}
-      <iframe
-        className="kn-artifact-frame"
-        data-color-preserving=${preview.colorPreserving ? 'true' : undefined}
-        sandbox=""
-        srcDoc=${preview.html}
-        title=${`Sandboxed HTML Artifact: ${current.artifact.title}`}
-      />
+      ${current.artifact.format === 'html_with_scripts' ? html`
+        <${ScriptedArtifactPage}
+          key=${`${current.artifact.id}-r${current.artifact.revision}`}
+          title=${title}
+          className=${frameClass}
+          epoch=${epoch}
+          page=${() => prepareArtifactHtmlPreview(rawHtmlPreviewSource ?? current.content, foundationTheme)}
+        >${still}<//>
+      ` : still}
     `
   }
 
@@ -1041,8 +1058,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                   ${isChecked && html`
                     <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
                   `}
-                  <span className=${`kn-badge ${a.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
-                    ${a.format.toUpperCase()}
+                  <span className=${`kn-badge ${isHtmlFormat(a.format) ? 'kn-badge--info' : 'kn-badge--ok'}`}>
+                    ${artifactFormatLabel(a.format)}
                   </span>
                 </div>
               </div>
@@ -1142,8 +1159,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               <div className="kn-min-w-0">
                 <div className="kn-row-meta">
                   <span className="mono">${doc.artifact.id}</span>
-                  <span className=${`kn-badge ${doc.artifact.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
-                    ${doc.artifact.format.toUpperCase()}
+                  <span className=${`kn-badge ${isHtmlFormat(doc.artifact.format) ? 'kn-badge--info' : 'kn-badge--ok'}`}>
+                    ${artifactFormatLabel(doc.artifact.format)}
                   </span>
                   <span className="mono tnum">rev ${doc.artifact.revision}</span>
                   <span className="tnum">${formatBytes(doc.artifact.bytes)}</span>
@@ -1259,7 +1276,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               `}
             </div>
 
-            ${doc.artifact.format === 'html'
+            ${isHtmlFormat(doc.artifact.format)
               ? renderHtmlPreview(doc)
               : html`
                   <article className="kn-md-panel">

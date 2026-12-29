@@ -90,6 +90,16 @@ export function withStyleNonce(rawHtml: string, styleNonce: string | undefined):
   return serializeDocument(parsed, parsed.documentElement)
 }
 
+/** The page as a file that runs no script: outside the dashboard's frame nothing would hold one back. */
+export function withoutScripts(rawHtml: string): string {
+  const parsed = new DOMParser().parseFromString(rawHtml, 'text/html')
+  const policy = parsed.createElement('meta')
+  policy.httpEquiv = 'Content-Security-Policy'
+  policy.content = "script-src 'none'"
+  parsed.head.prepend(policy)
+  return serializeDocument(parsed, parsed.documentElement)
+}
+
 export interface PreparedArtifactHtmlPreview {
   readonly html: string
   readonly colorPreserving: boolean

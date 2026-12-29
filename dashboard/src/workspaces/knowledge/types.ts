@@ -6,6 +6,7 @@
  * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`) and all 5 Librarian Recovery Acts.
  */
 
+import type { ArtifactFormat } from '../../api/artifact-format'
 import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
 
 export type { WorkspaceViewProps } from '../types'
@@ -34,7 +35,7 @@ export interface PublishedArtifactItem {
   readonly revision: number
   readonly title: string
   readonly summary: string
-  readonly format: 'markdown' | 'html'
+  readonly format: ArtifactFormat
   readonly author: string
   readonly createdAt: string
   readonly sha256: string

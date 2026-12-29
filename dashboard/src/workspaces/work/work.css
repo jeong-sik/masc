@@ -500,12 +500,6 @@
   white-space: nowrap;
 }
 
-.wk-status-pill--warn {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
-  color: var(--warn-fg);
-}
-
 .wk-status-pill--info {
   border-color: var(--info-border);
   background: var(--info-soft);
@@ -516,12 +510,6 @@
   border-color: var(--ok-border);
   background: var(--ok-soft);
   color: var(--ok-fg);
-}
-
-.wk-status-pill--err {
-  border-color: var(--err-border);
-  background: var(--err-soft);
-  color: var(--err-fg);
 }
 
 .wk-detail-pad {

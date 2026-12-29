@@ -30,17 +30,8 @@ import {
   type ArtifactFoundationTheme,
 } from './artifact-theme-tokens'
 
-export {
-  readArtifactFoundationTheme,
-  type ArtifactColorScheme,
-  type ArtifactFoundationTheme,
-} from './artifact-theme-tokens'
-export {
-  parseMascChartTable,
-  type MascChartData,
-  type MascChartKind,
-  type MascChartSeries,
-} from './artifact-masc-charts'
+export { readArtifactFoundationTheme } from './artifact-theme-tokens'
+export { parseMascChartTable } from './artifact-masc-charts'
 
 function serializeDoctype(doctype: DocumentType | null): string {
   if (!doctype) return '<!DOCTYPE html>\n'
@@ -102,19 +93,6 @@ export function withStyleNonce(rawHtml: string, styleNonce: string | undefined):
 export interface PreparedArtifactHtmlPreview {
   readonly html: string
   readonly colorPreserving: boolean
-}
-
-/**
- * Returns true when a prepared HTML preview was emitted in color-preserving mode
- * (no `color-scheme:` declaration inside the injected foundation `<style>` block).
- */
-export function isColorPreservingArtifactPreview(preparedHtml: string): boolean {
-  if (!preparedHtml || typeof DOMParser === 'undefined') return false
-  const parsed = new DOMParser().parseFromString(preparedHtml, 'text/html')
-  const foundation = parsed.head?.querySelector(`style[${FOUNDATION_STYLE_ATTR}]`)
-    ?? parsed.querySelector(`style[${FOUNDATION_STYLE_ATTR}]`)
-  if (!foundation) return false
-  return !/color-scheme\s*:/i.test(foundation.textContent ?? '')
 }
 
 /**

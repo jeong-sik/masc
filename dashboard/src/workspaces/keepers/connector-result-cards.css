@@ -615,18 +615,6 @@
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
 }
-.connector-avatar {
-  width: 2.7rem;
-  height: 2.7rem;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-md);
-  color: var(--source-color);
-  background: var(--source-soft);
-  font-size: var(--fs-16);
-  font-weight: 650;
-}
-.connector-avatar { border-radius: 35%; }
 .connector-row[data-kind="message"] .connector-entry {
   flex-direction: row;
   column-gap: var(--sp-3);
@@ -676,7 +664,6 @@
   .connector-row[data-kind="message"] > p { grid-column: 1 / -1; }
   .connector-row > .connector-local, .connector-entry .connector-source { min-height: 2.35rem; }
   .connector-entry > a { align-items: flex-start; }
-  .connector-avatar { width: 2.3rem; height: 2.3rem; }
 }
 
 .connector-results .cp-quote {

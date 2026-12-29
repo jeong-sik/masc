@@ -21,7 +21,7 @@ import { KeeperSlackBotForm } from '../keepers/keeper-slack-bot-form'
 import { keeperSlackBotPath, ROUTE } from '../../routes/paths'
 import { type ConnectorSectionProps } from './connectors-shared'
 
-export { isSlackDisabled, slackConfigInvalidReason }
+export { isSlackDisabled }
 
 /** When a bot answers while nobody has chosen a rule. */
 const DEFAULT_POLICY = 'mention_or_thread'

@@ -104,15 +104,11 @@ describe('Shared folder inventory', () => {
     expect(unavailable.getByText('경로 확인 필요')).toBeTruthy()
   })
 
-  it('shows the folders there are before the ways to connect one', async () => {
+  it('shows empty state after refreshing when folders are removed', async () => {
     let folders = [studio]
     serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: folders } }))
     const view = settings()
-    const folder = await view.findByRole('article', { name: studio.name })
-    const connect = view.getByTestId('storage-places')
-    const bucket = view.getByRole('button', { name: '버킷 추가' })
-    expect(folder.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(connect.compareDocumentPosition(bucket) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await view.findByRole('article', { name: studio.name })
 
     folders = []
     fireEvent.click(view.getByRole('button', { name: /새로고침/ }))

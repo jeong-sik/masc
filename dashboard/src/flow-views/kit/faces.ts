@@ -46,33 +46,3 @@ export function facesWith(portrait: Portrait): Faces {
     },
   }
 }
-
-export interface RedrawnFaces<T> {
-  /** Null until it is drawn. Asking for it puts it in the line. */
-  readonly of: (keeper: string) => T | null
-  /** Draws the next one that can be drawn. True when it did: the look then shows it and asks for one more frame. */
-  readonly next: () => boolean
-}
-
-/** Each face is drawn once, and one in a frame: a stroke of ink, a relief or a halftone takes a while. */
-export function redrawnFaces<T>(portrait: Portrait, draw: (picture: HTMLImageElement, keeper: string) => T): RedrawnFaces<T> {
-  const drawn = new Map<string, T>(), wanted = new Set<string>()
-  return {
-    of(keeper) {
-      const made = drawn.get(keeper)
-      if (made !== undefined) return made
-      wanted.add(keeper)
-      return null
-    },
-    next() {
-      for (const keeper of wanted) {
-        const picture = portrait(keeper)
-        if (picture === null) continue
-        wanted.delete(keeper)
-        drawn.set(keeper, draw(picture, keeper))
-        return true
-      }
-      return false
-    },
-  }
-}

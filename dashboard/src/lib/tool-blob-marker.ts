@@ -51,11 +51,6 @@ export function parseToolBlobMarker(text: string): ToolBlobMarker | null {
   }
 }
 
-/** Cheap precheck — useful in hot loops before allocating regex captures. */
-export function isToolBlobMarker(text: string): boolean {
-  return text.startsWith(MARKER_PREFIX) && text.endsWith(']')
-}
-
 /**
  * Reverse of the marker's quoting. Text that stands as it is passes through.
  * The writer now escapes a quote, a backslash and a control or stray byte as

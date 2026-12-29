@@ -1,7 +1,7 @@
 // Zero-dependency strict wire-boundary schema decoder.
 // Replaces `effect/Schema` with strict excess-property checking and structured path issues.
 
-import { Either, Option, ok, err, type Result } from './result'
+import { ok, err, type Result } from './result'
 import { isRecord } from './type-guards'
 
 export interface SchemaIssue {
@@ -52,7 +52,7 @@ export interface StructWireSchema<Fields extends Record<string, FieldSpec>> exte
 interface OptionalField<A> {
   readonly _tag: 'OptionalField'
   readonly schema: WireSchema<A>
-  readonly mode: 'undefined' | 'option' | 'default'
+  readonly mode: 'undefined' | 'default'
   readonly defaultFn?: () => A
   /** Only a missing key is omitted; a key holding undefined goes to [schema]. */
   readonly exact: boolean
@@ -91,9 +91,7 @@ function makeSchema<A>(
   return schema
 }
 
-// Preserve optionality cleanly for Option-returning optionalWith fields
 type ResolveFieldType<F> =
-  F extends { readonly _mode: 'option'; readonly _valueType: infer A } ? Option<A> :
   F extends { readonly _mode: 'default'; readonly _valueType: infer A } ? A :
   F extends OptionalField<infer A> ? A | undefined :
   F extends WireSchema<infer A> ? A :
@@ -101,7 +99,7 @@ type ResolveFieldType<F> =
 
 type AlwaysPresentKeys<Fields extends Record<string, FieldSpec>> = {
   [K in keyof Fields]:
-    Fields[K] extends { readonly _mode: 'option' | 'default' } ? K :
+    Fields[K] extends { readonly _mode: 'default' } ? K :
     Fields[K] extends OptionalField<unknown> ? never : K
 }[keyof Fields]
 
@@ -116,10 +114,6 @@ type DecodedStruct<Fields extends Record<string, FieldSpec>> = Simplify<{
 }>
 
 type FilterReturn = boolean | string | ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey>; readonly message: string }>
-
-export namespace WireSchemaTypes {
-  export type Type<S> = S extends WireSchema<infer A> ? A : never
-}
 
 const StringSchema: WireSchema<string> = makeSchema((input, path) =>
   typeof input === 'string' ? iOk(input) : iErr(path, 'Expected a string'),
@@ -157,27 +151,18 @@ const BooleanSchema: WireSchema<boolean> = makeSchema((input, path) =>
   typeof input === 'boolean' ? iOk(input) : iErr(path, 'Expected a boolean'),
 )
 
-const NullSchema: WireSchema<null> = makeSchema((input, path) =>
-  input === null ? iOk(null) : iErr(path, 'Expected null'),
-)
-
 const UnknownSchema: WireSchema<unknown> = makeSchema(input => iOk(input))
-
-const NeverSchema: WireSchema<never> = makeSchema((_input, path) => iErr(path, 'Expected never'))
 
 export const Schema = {
   String: StringSchema,
   NonEmptyString: NonEmptyStringSchema,
   Number: NumberSchema,
   Finite: FiniteSchema,
-  JsonNumber: FiniteSchema,
   Int: IntSchema,
   NonNegativeInt: NonNegativeIntSchema,
   Positive: PositiveSchema,
   Boolean: BooleanSchema,
-  Null: NullSchema,
   Unknown: UnknownSchema,
-  Never: NeverSchema,
 
   Literal<const T extends ReadonlyArray<string | number | boolean | null>>(...literals: T): LiteralWireSchema<T> {
     const allowed = new Set<unknown>(literals)
@@ -192,14 +177,6 @@ export const Schema = {
     return makeSchema((input, path, opts) =>
       input === null ? iOk(null) : inner._decode(input, path, opts),
     )
-  },
-
-  OptionFromNullOr<A>(inner: WireSchema<A>): WireSchema<Option<A>> {
-    return makeSchema((input, path, opts) => {
-      if (input === null) return iOk(Option.none<A>())
-      const decoded = inner._decode(input, path, opts)
-      return decoded.ok ? iOk(Option.some(decoded.value)) : decoded
-    })
   },
 
   Array<A>(item: WireSchema<A>): WireSchema<readonly A[]> {
@@ -258,24 +235,12 @@ export const Schema = {
     return { _tag: 'OptionalField', schema, mode: 'undefined', exact: false, _mode: 'undefined', _valueType: undefined as unknown as A }
   },
 
-  optionalWith<A, O extends { readonly as?: 'Option'; readonly exact?: boolean; readonly default?: () => A }>(
+  optionalWith<A, O extends { readonly exact?: boolean; readonly default?: () => A }>(
     schema: WireSchema<A>,
     options: O,
-  ): O extends { readonly as: 'Option' }
-    ? OptionalField<Option<A>> & { readonly _mode: 'option'; readonly _valueType: A }
-    : O extends { readonly default: () => A }
-      ? OptionalField<A> & { readonly _mode: 'default'; readonly _valueType: A }
-      : OptionalField<A> & { readonly _mode: 'undefined'; readonly _valueType: A } {
-    if (options.as === 'Option') {
-      return {
-        _tag: 'OptionalField',
-        schema: schema as WireSchema<unknown>,
-        mode: 'option',
-        exact: options.exact === true,
-        _mode: 'option',
-        _valueType: undefined as unknown as A,
-      } as never
-    }
+  ): O extends { readonly default: () => A }
+    ? OptionalField<A> & { readonly _mode: 'default'; readonly _valueType: A }
+    : OptionalField<A> & { readonly _mode: 'undefined'; readonly _valueType: A } {
     if (options.default) {
       return {
         _tag: 'OptionalField',
@@ -320,13 +285,12 @@ export const Schema = {
           && (input[key] !== undefined || (spec._tag === 'OptionalField' && spec.exact))
         if (spec._tag === 'OptionalField') {
           if (!present) {
-            if (spec.mode === 'option') out[key] = Option.none()
-            else if (spec.mode === 'default' && spec.defaultFn) out[key] = spec.defaultFn()
+            if (spec.mode === 'default' && spec.defaultFn) out[key] = spec.defaultFn()
             continue
           }
           const r = spec.schema._decode(input[key], [...path, key], opts)
           if (r.ok) {
-            out[key] = spec.mode === 'option' ? Option.some(r.value) : r.value
+            out[key] = r.value
           } else {
             issues.push(...r.issues)
             if (opts.errors !== 'all') break
@@ -364,19 +328,6 @@ export const Schema = {
 
       return iOk(out as DecodedStruct<Fields>)
     }, fields) as StructWireSchema<Fields>
-  },
-
-  extend<A, B>(left: WireSchema<A>, right: WireSchema<B>): WireSchema<Simplify<A & B>> {
-    if (left._structFields && right._structFields) {
-      return Schema.Struct({ ...left._structFields, ...right._structFields }) as unknown as WireSchema<Simplify<A & B>>
-    }
-    return makeSchema((input, path, opts) => {
-      const l = left._decode(input, path, opts)
-      if (!l.ok) return l
-      const r = right._decode(input, path, opts)
-      if (!r.ok) return r
-      return iOk({ ...(l.value as object), ...(r.value as object) } as Simplify<A & B>)
-    })
   },
 
   Union<Members extends ReadonlyArray<WireSchema<unknown>>>(
@@ -431,16 +382,8 @@ export const Schema = {
       }, schema._structFields)
   },
 
-  nonEmptyString(): (schema: WireSchema<string>) => WireSchema<string> {
-    return Schema.filter<string>(v => v.length > 0, { description: 'Expected a non-empty string' })
-  },
-
   pattern(re: RegExp): (schema: WireSchema<string>) => WireSchema<string> {
     return Schema.filter<string>(v => re.test(v), { description: `Expected a string matching ${re}` })
-  },
-
-  finite(): (schema: WireSchema<number>) => WireSchema<number> {
-    return Schema.filter<number>(Number.isFinite, { description: 'Expected a finite number' })
   },
 
   positive(): (schema: WireSchema<number>) => WireSchema<number> {
@@ -473,32 +416,10 @@ export const Schema = {
     }
   },
 
-  decodeUnknownEither<A>(schema: WireSchema<A>, opts: DecodeOptions = {}): (input: unknown) => Either<A, WireParseError> {
-    return input => {
-      const r = schema._decode(input, [], opts)
-      return r.ok ? Either.right(r.value) : Either.left(new WireParseError(r.issues))
-    }
-  },
-
   decodeUnknownResult<A>(schema: WireSchema<A>, opts: DecodeOptions = {}): (input: unknown) => Result<A, WireParseError> {
     return input => {
       const r = schema._decode(input, [], opts)
       return r.ok ? ok(r.value) : err(new WireParseError(r.issues))
-    }
-  },
-
-  decodeUnknownOption<A>(schema: WireSchema<A>, opts: DecodeOptions = {}): (input: unknown) => Option<A> {
-    return input => {
-      const r = schema._decode(input, [], opts)
-      return r.ok ? Option.some(r.value) : Option.none()
-    }
-  },
-
-  decodeUnknownPromise<A>(schema: WireSchema<A>, opts: DecodeOptions = {}): (input: unknown) => Promise<A> {
-    return async input => {
-      const r = schema._decode(input, [], opts)
-      if (r.ok) return r.value
-      throw new WireParseError(r.issues)
     }
   },
 }

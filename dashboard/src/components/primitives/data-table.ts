@@ -36,8 +36,6 @@ import { EmptyState } from '../common/feedback-state'
 import { useVirtualList } from './virtual-list'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 
-export { formatObserved, type Observed }
-
 const TABLE_FEATURES = tableFeatures({
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),

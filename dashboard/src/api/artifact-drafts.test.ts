@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   applyDraftDelta,
-  buildAuthorBodyPayload,
   decodeDraftBlock,
   decodeDraftBlockBody,
   decodeDraftExportReceipt,
@@ -216,14 +215,6 @@ describe('artifact-drafts API helpers & decoders', () => {
   it('strips :::toggle fence during conflict roundtrip and matches anchor source', () => {
     const toggleBody = { kind: 'toggle' as const, summary: [{ kind: 'text' as const, text: 'Architecture' }] }
     expect(renderDraftBlockAnchorSource(toggleBody)).toBe(':::toggle Architecture\n:::')
-    expect(buildAuthorBodyPayload(toggleBody, ':::toggle Revised summary\n:::')).toEqual({
-      kind: 'toggle',
-      summary: 'Revised summary',
-    })
-    expect(buildAuthorBodyPayload(toggleBody, 'Line one\nLine two')).toEqual({
-      kind: 'toggle',
-      summary: 'Line one Line two',
-    })
   })
 
   it('fails closed on invalid non-null optional block fields and malformed merged entries', () => {

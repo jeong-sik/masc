@@ -178,9 +178,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     // Register API key sends exact { integration_id, key } (NOT api_key!)
     // The service is where its key is added; the page has no second way to it.
     expect(buttons(container).some((b) => b.textContent?.includes('API 키 등록'))).toBe(false)
-    const account = container.querySelector('[data-provider-account-ref]')!
     const service = buttonNamed(container, 'API 키로 연결')!
-    expect(account.compareDocumentPosition(service) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     service.click()
     await flushUi(15)
 

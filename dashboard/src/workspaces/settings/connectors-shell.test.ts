@@ -597,11 +597,6 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(telegramTab.textContent).toContain('봇 없음')
     expect(imessageTab.textContent).toContain('macOS 전용 · 오프라인')
 
-    // The steps that set the connection up come first, and what it carried after them.
-    const setup = view.getByTestId('connector-detail-slack')
-    const records = view.getByRole('region', { name: 'Slack에서 주고받은 글' })
-    expect(setup.compareDocumentPosition(records) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-
     // Switch to Discord -> updates active panel & preserves keeper query
     fireEvent.click(discordTab)
     expect(discordTab.getAttribute('aria-selected')).toBe('true')

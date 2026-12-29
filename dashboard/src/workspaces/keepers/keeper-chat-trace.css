@@ -133,7 +133,6 @@
 
 .kp-turn-progress-active strong { color: var(--brass-1); }
 .kp-turn-progress-active[data-tone="bad"] strong { color: var(--err-fg); }
-.kp-turn-worked { color: var(--ok-fg); }
 .kp-turn-elapsed { font-variant-numeric: tabular-nums; }
 
 .kp-turn-progress-active[data-live="false"] strong {

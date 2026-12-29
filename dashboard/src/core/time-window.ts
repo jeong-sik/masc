@@ -55,20 +55,6 @@ export function timeWindowSeconds(win: TimeWindow): number {
 
 // ── Shared Crosshair Bus ────────────────────────────────────────────────
 
-export interface CrosshairCursor {
-  readonly timestamp: number | null
-  readonly sourceId: string | null
-}
-
-const crosshairSignal = signal<CrosshairCursor>({ timestamp: null, sourceId: null })
-export const crosshairCursor: ReadonlySignal<CrosshairCursor> = crosshairSignal
-
-export function publishCrosshair(timestamp: number | null, sourceId: string | null): void {
-  const cur = crosshairSignal.peek()
-  if (cur.timestamp === timestamp && cur.sourceId === sourceId) return
-  crosshairSignal.value = { timestamp, sourceId }
-}
-
 interface UPlotSyncFactory {
   sync(key: string): unknown
 }
@@ -84,6 +70,5 @@ export function getUPlotSync(uPlotLib: UPlotSyncFactory): unknown {
 
 export function resetTimeWindowForTests(initial: TimeWindow = '24h'): void {
   timeWindowSignal.value = initial
-  crosshairSignal.value = { timestamp: null, sourceId: null }
   cachedSyncPubSub = null
 }

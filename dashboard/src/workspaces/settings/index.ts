@@ -1006,5 +1006,3 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     </div>
   `
 }
-
-export default SettingsWorkspace

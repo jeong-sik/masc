@@ -22,7 +22,6 @@ import { isRecord } from './type-guards'
 
 export const USER_PREFS_STORAGE_KEY = 'masc:user-prefs:v1'
 
-export type { ThemePreset }
 type ConcreteThemePreset = Exclude<ThemePreset, 'system'>
 type ThemeId = 'dark' | 'light'
 type ContrastId = 'normal' | 'high'

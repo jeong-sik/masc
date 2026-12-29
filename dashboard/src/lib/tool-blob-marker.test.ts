@@ -1,25 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseToolBlobMarker, isToolBlobMarker } from './tool-blob-marker'
-
-describe('isToolBlobMarker', () => {
-  it('detects marker prefix + closing bracket', () => {
-    const m = '[masc:blob sha256=' + 'a'.repeat(64) + ' bytes=12 mime=text/plain preview="hi"]'
-    expect(isToolBlobMarker(m)).toBe(true)
-  })
-
-  it('rejects plain text', () => {
-    expect(isToolBlobMarker('hello world')).toBe(false)
-  })
-
-  it('rejects partial prefix', () => {
-    expect(isToolBlobMarker('[masc:blob')).toBe(false)
-    expect(isToolBlobMarker('[masc:other ...]')).toBe(false)
-  })
-
-  it('rejects missing close bracket', () => {
-    expect(isToolBlobMarker('[masc:blob sha256=...')).toBe(false)
-  })
-})
+import { parseToolBlobMarker } from './tool-blob-marker'
 
 describe('parseToolBlobMarker', () => {
   const sha = 'a'.repeat(64)

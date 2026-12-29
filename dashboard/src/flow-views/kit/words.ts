@@ -34,7 +34,7 @@ export function sumOf(parts: readonly (number | null)[]): KnownSum | null {
 export const sumText = (sum: KnownSum | null): string =>
   sum === null ? '모름' : `${amount(sum.n)}${sum.least ? '+' : ''}`
 
-export { spanOf, type Span } from '../duration'
+export { spanOf } from '../duration'
 
 /** Where the last part of a Keeper name begins: what tells it from the others of its family. */
 export function tailStart(name: string): number {

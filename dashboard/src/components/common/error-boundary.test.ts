@@ -3,8 +3,6 @@ import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ErrorBoundary } from './error-boundary'
 
-void vi
-
 function Boom() {
   throw new Error('boom')
 }
@@ -34,20 +32,6 @@ describe('ErrorBoundary', () => {
     render(null, { container })
     container.remove()
     vi.restoreAllMocks()
-  })
-
-  it('renders the retry action with the shared card border token after a render error', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    expect(() => {
-      render(html`<${ErrorBoundary} label="overview"><${Boom} /><//>`, { container })
-    }).not.toThrow()
-    await flushUi()
-
-    const button = container.querySelector('button')
-    expect(button).not.toBeNull()
-    expect(button?.className).toContain('border-[var(--color-border-default)]')
-    expect(button?.className).not.toContain('card rounded-border')
   })
 
   it('renders fallback text when the error message is blank', async () => {

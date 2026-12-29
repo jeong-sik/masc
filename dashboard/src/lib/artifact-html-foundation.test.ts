@@ -2,7 +2,6 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  isColorPreservingArtifactPreview,
   parseMascChartTable,
   prepareArtifactHtmlPreview,
   prepareArtifactHtmlPreviewWithMeta,
@@ -327,10 +326,11 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
   it('keeps inline SVG with hardcoded fill/stroke attributes without CSS or opt-in in color-preserving mode', () => {
     const darkTheme = readArtifactFoundationTheme(document.documentElement)
     const raw = '<svg viewBox="0 0 10 10"><rect fill="#333" width="10" height="10"/></svg>'
-    const once = prepareArtifactHtmlPreview(raw, darkTheme)
+    const onceMeta = prepareArtifactHtmlPreviewWithMeta(raw, darkTheme)
+    const once = onceMeta.html
     const twice = prepareArtifactHtmlPreview(once, darkTheme)
     expect(twice).toBe(once)
-    expect(isColorPreservingArtifactPreview(once)).toBe(true)
+    expect(onceMeta.colorPreserving).toBe(true)
 
     const parsed = new DOMParser().parseFromString(once, 'text/html')
     const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
@@ -346,8 +346,9 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
       body { color: inherit; background: inherit; }
       .box { border: 1px solid currentColor; background-color: transparent; }
     </style></head><body><div class="box"><p>Neutral</p></div></body></html>`
-    const out = prepareArtifactHtmlPreview(neutralRaw, darkTheme)
-    expect(isColorPreservingArtifactPreview(out)).toBe(false)
+    const outMeta = prepareArtifactHtmlPreviewWithMeta(neutralRaw, darkTheme)
+    const out = outMeta.html
+    expect(outMeta.colorPreserving).toBe(false)
     expect(out).toContain('color-scheme: dark;')
     expect(prepareArtifactHtmlPreview(out, darkTheme)).toBe(out)
 
@@ -358,8 +359,8 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
       '<style>body { color: inherit; background: #fff }</style><p>Mixed</p>',
     ]
     for (const raw of concreteCases) {
-      const preserved = prepareArtifactHtmlPreview(raw, darkTheme)
-      expect(isColorPreservingArtifactPreview(preserved), raw).toBe(true)
+      const preserved = prepareArtifactHtmlPreviewWithMeta(raw, darkTheme)
+      expect(preserved.colorPreserving, raw).toBe(true)
     }
   })
 
@@ -382,11 +383,12 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
     </body></html>`
 
     for (const theme of [darkTheme, lightTheme]) {
-      const out = prepareArtifactHtmlPreview(rocqRaw, theme)
+      const outMeta = prepareArtifactHtmlPreviewWithMeta(rocqRaw, theme)
+      const out = outMeta.html
       const parsed = new DOMParser().parseFromString(out, 'text/html')
       const foundationCss = parsed.head.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? ''
 
-      expect(isColorPreservingArtifactPreview(out)).toBe(false)
+      expect(outMeta.colorPreserving).toBe(false)
       expect(foundationCss).not.toMatch(/:where\(svg\s+text\)\s*\{/)
       expect(foundationCss).toContain(':where(svg:not([fill]))')
       expect(foundationCss).toContain('fill: currentColor;')
@@ -406,14 +408,14 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
         <g fill="var(--brass-1)"><text x="10" y="54">Accent</text></g>
       </svg>
     </body></html>`
-    const fillNoneOut = prepareArtifactHtmlPreview(fillNoneRaw, darkTheme)
-    const fillNoneDoc = new DOMParser().parseFromString(fillNoneOut, 'text/html')
+    const fillNoneMeta = prepareArtifactHtmlPreviewWithMeta(fillNoneRaw, darkTheme)
+    const fillNoneDoc = new DOMParser().parseFromString(fillNoneMeta.html, 'text/html')
     const plainText = fillNoneDoc.querySelector('svg > text')!
     const accentText = fillNoneDoc.querySelector('svg > g > text')!
     expect(plainText.getAttribute('fill')).toBeNull()
     expect(accentText.getAttribute('fill')).toBeNull()
     expect(accentText.parentElement?.getAttribute('fill')).toBe('var(--brass-1)')
-    expect(isColorPreservingArtifactPreview(fillNoneOut)).toBe(false)
+    expect(fillNoneMeta.colorPreserving).toBe(false)
   })
 
   it('rescues hardcoded near-black SVG text in dark theme, preserves light backdrops, and stays idempotent', () => {
@@ -556,7 +558,6 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
       darkTheme,
     )
     expect(inlineSvgRes.colorPreserving).toBe(true)
-    expect(isColorPreservingArtifactPreview(inlineSvgRes.html)).toBe(true)
 
     const concreteRes = prepareArtifactHtmlPreviewWithMeta(
       '<style>body { background: #fff; color: #111; }</style><p>Custom</p>',
@@ -573,7 +574,6 @@ describe('prepareArtifactHtmlPreview foundation injection', () => {
       darkTheme,
     )
     expect(themeEligibleRes.colorPreserving).toBe(false)
-    expect(isColorPreservingArtifactPreview(themeEligibleRes.html)).toBe(false)
 
     const optOutRaw = '<!DOCTYPE html><html data-masc-foundation="off"><body><p>Off</p></body></html>'
     const optOutRes = prepareArtifactHtmlPreviewWithMeta(optOutRaw, darkTheme)

@@ -166,12 +166,6 @@
   color: var(--color-fg-primary);
 }
 
-.hem-banner--warn {
-  border: 1px solid var(--warn-border);
-  background: var(--warn-soft);
-  color: var(--color-fg-primary);
-}
-
 .hem-banner--err {
   border: 1px solid var(--err-border);
   background: var(--err-soft);

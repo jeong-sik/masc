@@ -36,25 +36,6 @@ export type SlotObservationState =
   | { state: 'unobserved' }
   | { state: 'unavailable'; detail: string }
   | { state: 'available'; observations: ExactSlotObservation[] }
-export interface RetainedSlotObservation {
-  runId: string
-  observation: ExactSlotObservation
-}
-export interface ExactSlotState {
-  slotId: string
-  laneKey: string
-  transport: 'http' | 'official_client'
-  declared: boolean
-  currentBinding: SlotHttpBinding | null
-  lastObservation: RetainedSlotObservation | null
-  lastAttempt: RetainedSlotObservation | null
-  lastSuccess: RetainedSlotObservation | null
-  lastFailure: RetainedSlotObservation | null
-}
-export type SlotMatrixState =
-  | { state: 'unobserved' }
-  | { state: 'unavailable'; detail: string }
-  | { state: 'available'; slots: ExactSlotState[]; unavailableRuns: number }
 
 function invalid(): never { throw new Error('작업의 호출 기록 형식을 읽지 못했습니다.') }
 function object(value: unknown): Record<string, unknown> {
@@ -220,39 +201,5 @@ export function parseSlotObservations(value: unknown): SlotObservationState {
       case 'available': return { state: 'available', observations: array(raw.observations).map(observation) }
       default: return invalid()
     }
-  } catch { return { state: 'unavailable', detail: '작업의 호출 기록 형식을 읽지 못했습니다.' } }
-}
-function slotState(value: unknown, laneKey: string): ExactSlotState {
-  const raw = object(value), slotId = text(raw.slot_id)
-  if (raw.lane_key !== laneKey) invalid()
-  if (raw.transport !== 'http' && raw.transport !== 'official_client') invalid()
-  const transport = raw.transport
-  if (raw.ordering_scope !== 'dated_only') invalid()
-  const retained = (value: unknown): RetainedSlotObservation => {
-    const item = object(value), observed = observation(item.observation)
-    const kind = observed.binding.kind === 'official_client' ? 'official_client' : 'http'
-    if (observed.slotId !== slotId || observed.laneKey !== laneKey || kind !== transport) invalid()
-    return { runId: text(item.run_id), observation: observed }
-  }
-  const nullable = (value: unknown) => value === null ? null : retained(value)
-  const lastObservation = nullable(raw.last_observation), lastAttempt = nullable(raw.last_attempt)
-  const lastSuccess = nullable(raw.last_success), lastFailure = nullable(raw.last_failure)
-  if (lastObservation && lastObservation.observation.startedAt === null) invalid()
-  if (lastAttempt && lastAttempt.observation.startedAt === null) invalid()
-  if (lastSuccess && (lastSuccess.observation.finishedAt === null || lastSuccess.observation.outcome.kind !== 'accepted')) invalid()
-  if (lastFailure && (lastFailure.observation.finishedAt === null ||
-    ['accepted', 'unresolved'].includes(lastFailure.observation.outcome.kind))) invalid()
-  const currentBinding = raw.current_binding === null ? null : binding(raw.current_binding)
-  if (transport === 'official_client' && currentBinding !== null) invalid()
-  return { slotId, laneKey, transport, declared: bool(raw.declared), currentBinding, lastObservation, lastAttempt,
-    lastSuccess, lastFailure }
-}
-export function parseSlotMatrix(value: unknown, unavailableRuns: unknown, owner: unknown): SlotMatrixState {
-  if (value === undefined) return { state: 'unobserved' }
-  try {
-    const laneKey = text(owner)
-    const slots = array(value).map(value => slotState(value, laneKey))
-    if (new Set(slots.map(slot => `${slot.transport}/${slot.slotId}`)).size !== slots.length) invalid()
-    return { state: 'available', slots, unavailableRuns: count(unavailableRuns) }
   } catch { return { state: 'unavailable', detail: '작업의 호출 기록 형식을 읽지 못했습니다.' } }
 }

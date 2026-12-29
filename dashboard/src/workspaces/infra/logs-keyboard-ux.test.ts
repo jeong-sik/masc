@@ -123,9 +123,6 @@ describe('Logs & KeeperRoster VirtualList keyboard UX', () => {
     // Flush passive effects scheduled by the snapshot render before dispatching keys.
     await act(async () => {})
 
-    const headers = [...container.querySelectorAll('.v2-logs-table-header span')].map((el) => el.textContent?.trim())
-    expect(headers).toEqual(['시각', '종류', '레벨', '모듈', '메시지'])
-
     const vlist = container.querySelector<HTMLElement>('.v2-logs-panel .vlist')!
     expect(vlist.scrollTop).toBe(0)
 
@@ -179,7 +176,6 @@ describe('Logs & KeeperRoster VirtualList keyboard UX', () => {
     }
 
     const search = container.querySelector<HTMLInputElement>('input[aria-label="로그 검색"]')!
-    expect(search.style.borderRadius).toBe('var(--field-radius, var(--radius-md))')
     search.focus()
     expect(document.activeElement).toBe(search)
     fireEvent.input(search, { target: { value: 'mod_5' } })

@@ -1286,7 +1286,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .btn-ghost,
   .btn-danger,
   .btn-subtle,
-  .btn-ok,
   .btn-warn,
   .btn-compact,
   .ap-input,
@@ -2007,7 +2006,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 
 /* ── Workspaces, Placeholders, Gates & Unified /account Surface ── */
 .ap-workspace,
-.ap-placeholder,
 .ap-gate {
   display: flex;
   flex-direction: column;
@@ -2033,20 +2031,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
-}
-
-.ap-separation-callout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--info-border);
-  background: var(--info-soft);
-  color: var(--fg-1);
-  font-size: var(--fs-13);
 }
 
 .ap-acct-stack {

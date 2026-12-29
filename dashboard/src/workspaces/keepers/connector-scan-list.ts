@@ -16,7 +16,7 @@ import { ConnectorProse } from './connector-prose'
 import { statusVisual } from './connector-scan-status'
 import './connector-scan-list.css'
 
-export { statusVisual, type ScanStatusCategory } from './connector-scan-status'
+export { statusVisual } from './connector-scan-status'
 
 export const SCAN_PREVIEW_ROWS = 8
 

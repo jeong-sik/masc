@@ -118,8 +118,6 @@ export const KEEPER_GROUP_COPY = Object.freeze({
   settings: { ko: '설정', en: 'Settings' },
 } as const satisfies Record<string, BilingualCopy>)
 
-export type KeeperGroupCopyKey = keyof typeof KEEPER_GROUP_COPY
-
 /** Keeper Detail L2 `<SegmentedControl>` labels under `작업 공간` and `설정`. */
 export const KEEPER_SEGMENT_COPY = Object.freeze({
   'work-sandbox': { ko: '하는 일 · 실행 상태', en: 'Work & Status' },
@@ -252,8 +250,6 @@ export const GOAL_PHASE_COPY = Object.freeze({
   Completed: { ko: '완료', en: 'Completed' },
   Dropped: { ko: '중단', en: 'Dropped' },
 } as const satisfies Record<CanonicalGoalPhase, BilingualCopy>)
-
-export type GoalPhaseCopyKey = keyof typeof GOAL_PHASE_COPY
 
 export const RELOAD_SCOPE_COPY = Object.freeze({
   hot_reload: {

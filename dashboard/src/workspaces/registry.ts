@@ -13,16 +13,12 @@ import type {
   SubroutePreloadCause,
   WorkspaceComponent,
   WorkspaceId,
-  WorkspaceInspectPayload,
   WorkspaceLoaderEntry,
   WorkspaceViewProps,
 } from './types'
 
 export type {
   WorkspaceComponent,
-  WorkspaceId,
-  WorkspaceInspectPayload,
-  WorkspaceLoaderEntry,
   WorkspaceViewProps,
 }
 

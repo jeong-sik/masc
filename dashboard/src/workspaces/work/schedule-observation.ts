@@ -7,7 +7,7 @@ import { type ScheduleFailureItem } from './types'
 import { resolveCopy } from '../../lib/copy'
 import { dispatchReading, runReading, scheduleReading, turnReading, type ScheduleReading } from './schedule-run-reading'
 import { isRecord } from '../../lib/type-guards'
-import { asNonBlankStrings, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
+import { asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
 
 const schedulePath = '/api/v1/dashboard/scheduled-automation'
 export const scheduleFailuresPath = schedulePath + '/failures'
@@ -330,30 +330,6 @@ function readSchedule(r: unknown): ScheduleRow | null {
   }
 }
 
-export function decodeSchedulesResponse(raw: unknown): ScheduleProjection {
-  if (!isRecord(raw)) return { state: 'unavailable', reason: '예약 목록 응답 형식이 잘못되었습니다.' }
-  const error = asNonEmptyString(raw.schedule_store_read_error) ?? asNonEmptyString(raw.cursor_error)
-  if (error) return { state: 'unavailable', reason: error }
-  if (raw.schedule_store_known === false || raw.status !== 'ok' || !Array.isArray(raw.requests)) {
-    return { state: 'unavailable', reason: '예약 원장을 읽지 못했습니다.' }
-  }
-  const rows = raw.requests.map(readSchedule).filter((r): r is ScheduleRow => r !== null)
-  const fsm = isRecord(raw.fsm) ? raw.fsm : null
-  const counts = isRecord(raw.counts) ? raw.counts : null
-  const wakes = isRecord(raw.wake_counts) ? raw.wake_counts : null
-  return {
-    state: 'available', rows, totalCount: asSafeInt(raw.request_count) ?? rows.length,
-    truncated: raw.truncated === true, nextCursor: asNonEmptyString(raw.next_cursor),
-    keeperTargets: Array.isArray(raw.keeper_targets)
-      ? asNonBlankStrings(raw.keeper_targets)
-      : rows.flatMap((row) => row.keeperName === null ? [] : [row.keeperName]),
-    counts: {
-      active: asSafeInt(fsm?.active_count), due: asSafeInt(counts?.due),
-      delivered: asSafeInt(wakes?.succeeded), terminalWithoutSuccess: asSafeInt(wakes?.failed),
-    },
-  }
-}
-
 export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
   if (!isRecord(raw)) throw new Error('예약 실패 목록 응답 형식이 잘못되었습니다.')
   const error = asNonEmptyString(raw.schedule_store_read_error)
@@ -387,34 +363,6 @@ export function decodeScheduleFailures(raw: unknown): ScheduleFailureItem[] {
       failureLabel: failure.label,
     }
   })
-}
-
-export function decodeScheduleDetail(raw: unknown, scheduleId: string, instanceId: string): ScheduleDetail {
-  if (!isRecord(raw)) throw new Error('회차 원장 응답 형식이 잘못되었습니다.')
-  if (raw.status === 'not_found') throw new Error('이 예약은 현재 원장에 없습니다. 목록을 다시 읽어 주세요.')
-  if (raw.status !== 'found') throw new Error(asNonEmptyString(raw.reason) ?? '회차 원장을 읽지 못했습니다.')
-  const request = readSchedule(raw.request)
-  if (raw.schedule_id !== scheduleId || request?.scheduleId !== scheduleId || request.scheduleInstanceId !== instanceId) {
-    throw new Error('예약이 바뀌었습니다. 목록을 다시 읽어 주세요.')
-  }
-  if (!Array.isArray(raw.wakes)) throw new Error('응답에 회차 원장이 없습니다.')
-  const wakes = raw.wakes.map((wake, index) => {
-    if (!isRecord(wake) || wake.schedule_id !== scheduleId || wake.schedule_instance_id !== instanceId) {
-      throw new Error('회차의 예약 식별자가 일치하지 않습니다.')
-    }
-    // The request's latest observation still supplies the reaction on servers
-    // that publish only raw history rows.
-    const run = readRun(wake, wake.keeper_reaction_evidence, wake.dispatch_receipt)
-    return index === 0 && wake.keeper_reaction_evidence === undefined && request.lastWake
-      ? { ...run, reaction: request.lastWake.reaction, receipt: request.lastWake.receipt }
-      : run
-  })
-  const priorWakes = Array.isArray(raw.prior_wakes) ? raw.prior_wakes.map(wake => {
-    if (!isRecord(wake) || wake.schedule_id !== scheduleId || !asNonEmptyString(wake.schedule_instance_id)
-        || wake.schedule_instance_id === instanceId) throw new Error('이전 회차의 예약 식별자가 일치하지 않습니다.')
-    return readRun(wake, wake.keeper_reaction_evidence, wake.dispatch_receipt)
-  }) : []
-  return { request, wakes, priorWakes, retention: asSafeInt(raw.wake_retention_per_schedule) }
 }
 
 export type ScheduleLabel = readonly [text: string, tone: ScheduleReading[1]]

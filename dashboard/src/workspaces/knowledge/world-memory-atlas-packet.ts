@@ -154,11 +154,3 @@ export function* hydrateWorldAtlasLayout(
     width: packet.width, height: packet.height, clusters, nodes, edges,
   }
 }
-
-export function unpackWorldAtlasLayout(snapshot: WorldRelationSnapshot, caption: AtlasLayoutCaption, packet: WorldAtlasPacket): MemoryGraphLayout {
-  const hydration = hydrateWorldAtlasLayout(snapshot, caption, packet)
-  for (;;) {
-    const step = hydration.next()
-    if (step.done) return step.value
-  }
-}

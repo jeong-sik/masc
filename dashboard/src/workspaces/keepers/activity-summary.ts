@@ -23,7 +23,6 @@ const presets = { '1h': '최근 1시간', '6h': '최근 6시간', '24h': '최근
 type Preset = keyof typeof presets
 const presetHours: Record<Exclude<Preset, 'custom'>, number> = { '1h': 1, '6h': 6, '24h': 24 }
 
-export { outcomeLabels }
 export interface SummaryRange {
   readonly from: number
   readonly until: number

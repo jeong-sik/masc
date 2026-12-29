@@ -1520,10 +1520,6 @@ export function wakeModeToToml(mode: PatchbayWakeMode): Lowercase<PatchbayWakeMo
   return wakeOption(mode).toml
 }
 
-export function wakeModeFromToml(raw: string): PatchbayWakeMode | null {
-  return WAKE_OPTIONS.find(option => option.toml === raw || option.mode === raw)?.mode ?? null
-}
-
 export function quoteTomlString(value: string): string {
   let out = '"'
   for (let i = 0; i < value.length; i += 1) {

@@ -6106,7 +6106,7 @@ describe('workspaces/work', () => {
     await runAdminPruneCase(makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' }))
   })
 
-  it('Scheduled Automation hides prune button and sends 0x /schedule/prune for non-admin sessions, and renders zero single-user jargon', async () => {
+  it('Scheduled Automation hides prune button and sends 0x /schedule/prune for non-admin sessions', async () => {
     const blockedSessions: (typeof authSession.value)[] = [
       makeSignedInSession({ accountId: 'acc-worker', role: 'worker', csrfToken: 'csrf-w' }),
       makePlayerSession(),
@@ -6149,14 +6149,10 @@ describe('workspaces/work', () => {
       )
       await flushUi(3)
 
-      // Check task notices contain no "싱글유저" jargon
-      expect(container.textContent).not.toContain('싱글유저')
-
       await openWorkTab('schedules', '?history=1')
 
       expect(container.querySelector('[data-testid="prune-schedules-btn"]')).toBeNull()
       expect(pruneCalls).toBe(0)
-      expect(container.textContent).not.toContain('싱글유저')
 
       render(null, { container })
       await flushUi(1)

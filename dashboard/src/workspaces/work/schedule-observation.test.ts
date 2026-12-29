@@ -1,13 +1,11 @@
-import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
 import {
-  decodeScheduleDetail, decodeScheduleFailures, decodeSchedulesResponse, runStatus, schedulePagePath,
-  scheduleRepeatLabel, scheduleRunFailure, type ScheduleLabel, type ScheduleRepeat,
+  decodeScheduleFailures, runStatus, schedulePagePath,
+  scheduleRepeatLabel, type ScheduleLabel, type ScheduleRepeat, type ScheduleRun,
 } from './schedule-observation'
-import { ScheduleRunHistory, ScheduleScopeSummary } from './schedule-view'
+import { parseQueueStatus, parseReactionStatus } from './schedule-status'
 
 describe('scheduleRepeatLabel', () => {
   const label = (repeat: ScheduleRepeat | null, recurrence: string | null = 'server words') =>
@@ -28,106 +26,6 @@ describe('scheduleRepeatLabel', () => {
 })
 
 describe('schedule observations', () => {
-  const scheduleId = lookup.schedule_id
-  const instanceId = lookup.request.schedule_instance_id
-
-  it('keeps earlier definitions separate and excludes cancelled deliveries from failures', () => {
-    const wake = lookup.wakes[0]!
-    const earlier = {
-      ...wake, schedule_instance_id: 'previous-instance', status: 'failed',
-      settlement_kind: 'cancelled_schedule', keeper_reaction_evidence: null,
-    }
-    const detail = decodeScheduleDetail({ ...lookup, prior_wakes: [earlier] }, scheduleId, instanceId)
-    expect(detail.request.createdAt).toBe('1970-01-01T00:01:41.000Z')
-    expect(detail.wakes).toHaveLength(1)
-    expect(detail.priorWakes).toHaveLength(1)
-    expect(scheduleRunFailure(detail.priorWakes[0]!)).toBeNull()
-    expect(() => decodeScheduleDetail({ ...lookup, prior_wakes: [{ ...earlier, schedule_id: 'other' }] },
-      scheduleId, instanceId)).toThrow('이전 회차의 예약 식별자가 일치하지 않습니다.')
-  })
-
-  it('keeps each attempt attached to its own turn record', () => {
-    const wake = lookup.wakes[0]!
-    const detail = decodeScheduleDetail({
-      ...lookup,
-      wakes: [
-        {
-          ...wake, attempt_id: 'recent', keeper_reaction_evidence: {
-            projection_status: 'matched_turn_started',
-            turn_started_recorded_at_iso: '1970-01-01T00:03:24Z',
-          },
-        },
-        {
-          ...wake, attempt_id: 'older', keeper_reaction_evidence: {
-            projection_status: 'matched_consumed_ack',
-            turn_finished_disposition: 'completed',
-            event_queue_ack_recorded_at_iso: '1970-01-01T00:03:20Z',
-          },
-        },
-      ],
-    }, scheduleId, instanceId)
-    expect(detail.wakes.map(run => [run.attemptId, run.reaction?.status, run.reaction?.ackAt])).toEqual([
-      ['recent', 'matched_turn_started', null],
-      ['older', 'matched_consumed_ack', '1970-01-01T00:03:20.000Z'],
-    ])
-  })
-
-  it('distinguishes retained terminal dispositions and explains quarantined reactions', () => {
-    const wake = lookup.wakes[0]!
-    const detail = decodeScheduleDetail({
-      ...lookup,
-      wakes: [
-        {
-          ...wake, attempt_id: 'cancelled', status: 'failed', settlement_kind: 'cancelled_schedule',
-          error: 'cancelled schedule settles its in-flight wake',
-        },
-        {
-          ...wake, attempt_id: 'orphaned', status: 'failed', settlement_kind: 'orphaned_attempt',
-          error: 'schedule left running; wake disposed at store sweep',
-        },
-        {
-          ...wake, attempt_id: 'interrupted', status: 'failed', settlement_kind: 'process_interrupted',
-          error: 'process interrupted',
-        },
-        {
-          ...wake, attempt_id: 'quarantined', keeper_reaction_evidence: {
-            projection_status: 'quarantined', reason: 'reaction ledger row quarantined',
-            turn_finished_disposition: 'completed', turn_finished_recorded_at: 206,
-          },
-        },
-      ],
-    }, scheduleId, instanceId)
-    const page = decodeSchedulesResponse({
-      status: 'ok', requests: [lookup.request], wake_counts: { succeeded: 1, failed: 3 },
-    })
-    if (page.state !== 'available') throw new Error(page.reason)
-    const container = document.createElement('div')
-    try {
-      render(html`<div>
-        <${ScheduleScopeSummary} page=${page} />
-        <${ScheduleRunHistory} row=${detail.request} detail=${detail} />
-      </div>`, { container })
-      const mixed = [...container.querySelectorAll('dt')].find(label => label.textContent === '보존된 실패·취소·정리')
-      expect.soft(mixed?.parentElement?.querySelector('dd')?.textContent).toBe('3')
-      const [cancelled, orphaned, interrupted, quarantined] = container.querySelectorAll('.wk-schedule-run')
-      expect.soft(cancelled?.querySelector('p.wk-notice--err')).toBeNull()
-      expect.soft(orphaned?.querySelector('p.wk-notice--err')).toBeNull()
-      expect.soft(interrupted?.querySelector('p.wk-notice--err')?.textContent).toBe('process interrupted')
-      expect.soft(quarantined?.querySelector('p.wk-notice--warn')?.textContent).toBe('reaction ledger row quarantined')
-      expect(quarantined?.querySelector('.wk-schedule-timeline')?.textContent).not.toContain('턴 완료')
-    } finally {
-      render(null, { container })
-    }
-  })
-
-  it('refuses a schedule ID reused by another instance or a foreign attempt', () => {
-    expect(() => decodeScheduleDetail(lookup, scheduleId, 'old-instance')).toThrow()
-    expect(() => decodeScheduleDetail({
-      ...lookup,
-      wakes: [{ ...lookup.wakes[0], schedule_instance_id: 'foreign-instance' }],
-    }, scheduleId, instanceId)).toThrow()
-  })
-
   it('projects the newest failed dispatch with its schedule id and error sentence', () => {
     const failed = {
       schedule_id: 'operator-quiz-0830',
@@ -203,29 +101,42 @@ describe('schedule observations', () => {
     expect(Object.fromEntries(path.searchParams)).toEqual({
       active_only: 'false', payload_target: 'keeper:release-reporter', cursor: 'next+/=',
     })
-    expect(decodeSchedulesResponse({ status: 'invalid_cursor', cursor_error: 'cursor mismatch', requests: [] }))
-      .toEqual({ state: 'unavailable', reason: 'cursor mismatch' })
   })
 })
 
 describe('schedule run status labels', () => {
   const SUCCESS_LABEL = '전달 성공 · 턴 확인 전'
+  const baseRun: ScheduleRun = {
+    attemptId: lookup.request.last_wake.attempt_id,
+    status: 'succeeded',
+    settlement: null,
+    dueAt: '1970-01-01T00:03:20.000Z',
+    dispatchStartedAt: '1970-01-01T00:03:22.000Z',
+    dispatchFinishedAt: '1970-01-01T00:03:23.000Z',
+    receipt: null,
+    reaction: null,
+    error: null,
+  }
+
+  function reactionWith(rawStatus: unknown): NonNullable<ScheduleRun['reaction']> {
+    return {
+      status: parseReactionStatus(rawStatus),
+      turnStartedAt: null,
+      turnFinishedAt: null,
+      ackAt: null,
+      cancelledAt: null,
+      outcome: null,
+      reason: null,
+    }
+  }
 
   // A succeeded wake whose evidence carries the given projection statuses.
   function labelFor(reaction: string | null, queue: string | null): ScheduleLabel {
-    const page = decodeSchedulesResponse({
-      status: 'ok',
-      requests: [{
-        ...lookup.request,
-        dispatch_receipt: null,
-        last_wake: { ...lookup.request.last_wake, status: 'succeeded', settlement_kind: null, error: null },
-        keeper_reaction_evidence: reaction === null ? null : { projection_status: reaction },
-        keeper_queue_evidence: queue === null ? null : { projection_status: queue },
-      }],
-    })
-    if (page.state !== 'available') throw new Error(page.reason)
-    const row = page.rows[0]!
-    return runStatus(row.lastWake, row.queueStatus)
+    const run: ScheduleRun = {
+      ...baseRun,
+      reaction: reaction === null ? null : reactionWith(reaction),
+    }
+    return runStatus(run, queue === null ? null : parseQueueStatus(queue))
   }
 
   it('keeps the same evidence, tone and unknown values when the language changes', () => {
@@ -328,42 +239,22 @@ describe('schedule run status labels', () => {
   })
 
   it('says the status text is missing when the evidence object has none', () => {
-    function rowWith(reaction: unknown, queue: unknown) {
-      const page = decodeSchedulesResponse({
-        status: 'ok',
-        requests: [{
-          ...lookup.request,
-          dispatch_receipt: null,
-          last_wake: { ...lookup.request.last_wake, status: 'succeeded', settlement_kind: null, error: null },
-          keeper_reaction_evidence: reaction,
-          keeper_queue_evidence: queue,
-        }],
-      })
-      if (page.state !== 'available') throw new Error(page.reason)
-      return page.rows[0]!
-    }
-    const noReactionText = rowWith({}, null)
-    expect(noReactionText.lastWake?.reaction?.status).toEqual({ kind: 'unknown', raw: null })
-    expect(runStatus(noReactionText.lastWake, noReactionText.queueStatus))
+    const noReactionText: ScheduleRun = { ...baseRun, reaction: reactionWith(undefined) }
+    expect(noReactionText.reaction?.status).toEqual({ kind: 'unknown', raw: null })
+    expect(runStatus(noReactionText, null))
       .toEqual(['알 수 없는 반응 상태 · 값 없음', 'warn'])
-    const emptyQueueText = rowWith(null, { projection_status: '' })
-    expect(emptyQueueText.queueStatus).toEqual({ kind: 'unknown', raw: null })
-    expect(runStatus(emptyQueueText.lastWake, emptyQueueText.queueStatus))
+    const emptyQueueStatus = parseQueueStatus('')
+    expect(emptyQueueStatus).toEqual({ kind: 'unknown', raw: null })
+    expect(runStatus(baseRun, emptyQueueStatus))
       .toEqual(['알 수 없는 대기열 상태 · 값 없음', 'warn'])
   })
 
   it('puts a failed dispatch before the evidence axes', () => {
-    const page = decodeSchedulesResponse({
-      status: 'ok',
-      requests: [{
-        ...lookup.request,
-        last_wake: { ...lookup.request.last_wake, status: 'failed', settlement_kind: null },
-        keeper_reaction_evidence: { projection_status: 'quarantined' },
-        keeper_queue_evidence: { projection_status: 'read_error' },
-      }],
-    })
-    if (page.state !== 'available') throw new Error(page.reason)
-    const row = page.rows[0]!
-    expect(runStatus(row.lastWake, row.queueStatus)).toEqual(['전달 실패', 'err'])
+    const run: ScheduleRun = {
+      ...baseRun,
+      status: 'failed',
+      reaction: reactionWith('quarantined'),
+    }
+    expect(runStatus(run, parseQueueStatus('read_error'))).toEqual(['전달 실패', 'err'])
   })
 })

@@ -7,10 +7,8 @@ import { OBSERVABILITY_SUBROUTES, WORKSPACE_NAV_BY_ID, isRouteLockedForSession, 
 import { ShellIcon } from '../../shell/icons'
 import '../../shell/shell-ux.css'
 import { WorkspaceLoading } from '../workspace-loading'
-import type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
+import type { WorkspaceViewProps } from '../types'
 import { normalizeObservabilitySubroute, observabilityViewOf, observabilityViews } from './subroutes'
-
-export type { WorkspaceInspectPayload, WorkspaceViewProps }
 
 function ObservabilityL2Bar({
   active,
@@ -78,5 +76,3 @@ export function ObservabilityWorkspace(props: WorkspaceViewProps) {
     <//>
   `
 }
-
-export default ObservabilityWorkspace

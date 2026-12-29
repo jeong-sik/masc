@@ -188,7 +188,3 @@ export function installShellNotifications(): () => void {
     setPushOpener(() => {})
   }
 }
-
-export function resetShellNotificationsForTests(): void {
-  setPushOpener(() => {})
-}

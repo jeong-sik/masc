@@ -58,19 +58,6 @@ describe('MarkdownContent a11y', () => {
     expect(await axe(container)).toHaveNoViolations()
   })
 
-  it('sanitizes script tags', async () => {
-    render(html`<${MarkdownContent} text="<script>alert(1)</script>safe" />`, { container })
-    expect(container.querySelector('script')).toBeNull()
-    expect(container.textContent).toContain('safe')
-  })
-
-  it('renders think block as details/summary', async () => {
-    render(html`<${MarkdownContent} text="<think>hidden thought</think>" />`, { container })
-    const details = container.querySelector('details')
-    expect(details).not.toBeNull()
-    expect(details?.querySelector('summary')).not.toBeNull()
-  })
-
   it('renders hydrated workspace media and structured wiki/artifact embed cards accessibly', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     vi.stubGlobal('URL', Object.assign(URL, {

@@ -66,7 +66,12 @@ val scheduled_act :
     When the action's turn comes, its worker holds the schedule ledger's lock
     from the look at the schedule to the record of the start
     ({!Lane_addon_instance.register_owed_scheduled_acts}). While the lock cannot be had the action
-    keeps waiting. *)
+    keeps waiting. If the primary cannot be read, the worker keeps the queued
+    receipt but serves other requests until the next successful tick. *)
+
+val resume_scheduled_acts : config:Workspace.config -> unit
+(** After a successful tick, let workers recheck actions parked on a failed
+    ledger read. Include withdrawn occurrences so they can settle unasked. *)
 
 val scheduled_act_may_have_started :
   config:Workspace.config -> request_id:string -> (bool, string) result

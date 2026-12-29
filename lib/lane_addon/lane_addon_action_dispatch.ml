@@ -112,6 +112,7 @@ let finalize_actions m e =
            receipt) in
        e.Lane_addon_instance.current_action <- None;
        Option.iter (fun (receipt, written) -> finish receipt written) settled);
+  Queue.transfer e.Lane_addon_instance.schedule_waiters e.Lane_addon_instance.action_queue;
   Queue.iter (fun queued ->
     match ended ~saved:queued.Lane_addon_instance.receipt.state queued.Lane_addon_instance.receipt "worker lifetime ended while request was queued" with
     | Some receipt -> finish receipt (save_action m receipt)
@@ -144,6 +145,9 @@ let perform_action m e (c : Lane_addon_instance.connection) ({Lane_addon_instanc
     hold ~saved:running.state running;
     Ok () in
   match take_turn record_start with
+  | Lane_addon_instance.Ledger_unread ->
+      e.Lane_addon_instance.current_action <- None;
+      Queue.add request e.Lane_addon_instance.schedule_waiters
   | Lane_addon_instance.Ledger_busy ->
       (* It waits behind the others, and the loop comes back to it. *)
       e.Lane_addon_instance.current_action <- None;
@@ -243,8 +247,10 @@ let retained_action_unlocked m ~instance_id ~request_id =
       let active = match Hashtbl.find_opt m.Lane_addon_instance.entries instance_id with
         | Some e when e.Lane_addon_instance.running ->
             let owns (queued : Lane_addon_action.receipt) = queued.request_id = request_id in
+            let queued_in = Queue.fold (fun owned queued -> owned || owns queued.Lane_addon_instance.receipt) false in
             Option.fold ~none:false ~some:(fun action -> owns (current_receipt action)) e.Lane_addon_instance.current_action
-              || Queue.fold (fun owned queued -> owned || owns queued.Lane_addon_instance.receipt) false e.Lane_addon_instance.action_queue
+              || queued_in e.Lane_addon_instance.action_queue
+              || queued_in e.Lane_addon_instance.schedule_waiters
         | _ -> false in
       (* The table is asked with the state read from the file, and it leaves a
          settled receipt as it is. The value a worker holds for its own
@@ -497,16 +503,16 @@ let scheduled_installation m ~declaration_id =
 (* The schedule ledger is held from the look at it to the record of the start.
    A cancel, a change and an expiry hold it from their own look to their write,
    so an act does not start after one of them, and a change or an expiry does
-   not miss a start. A ledger that cannot be read is no sign that the act was
-   taken back, so the act starts. *)
+   not miss a start. No primary reading means neither start nor withdrawal. *)
 let take_scheduled_turn ~config ~request_id record =
-  let owed () = match !Lane_addon_instance.owed_scheduled_acts ~config with
-    | Ok owed -> List.exists (String.equal request_id) owed
-    | Error detail ->
-        Log.Misc.warn "Lane act %s starts without a reading of its schedule: %s" request_id detail;
-        true in
   match Schedule_store.with_ledger_lock_r config (fun () ->
-    if owed () then Lane_addon_instance.Start_recorded (record ()) else Lane_addon_instance.Taken_back) with
+    match !Lane_addon_instance.owed_scheduled_acts ~config with
+    | Ok owed when List.exists (String.equal request_id) owed ->
+        Lane_addon_instance.Start_recorded (record ())
+    | Ok _ -> Lane_addon_instance.Taken_back
+    | Error detail ->
+        Log.Misc.warn "Lane act %s waits for a reading of its schedule: %s" request_id detail;
+        Lane_addon_instance.Ledger_unread) with
   | Ok turn -> turn
   | Error error ->
       match error with
@@ -520,6 +526,16 @@ let take_scheduled_turn ~config ~request_id record =
           | Masc_domain.System_error.StorageUnavailable _ )
       | Masc_domain.Task _ | Masc_domain.Agent _ | Masc_domain.Auth _ ->
           Lane_addon_instance.Start_recorded (Error (Masc_domain.masc_error_to_string error))
+let resume_scheduled_acts ~config =
+  Eio_context.run_on_owner_domain (fun () ->
+    match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
+    | None -> ()
+    | Some m ->
+        Lane_addon_instance.entries m |> List.iter (fun e ->
+          if e.Lane_addon_instance.running && not e.Lane_addon_instance.stopping
+             && not (Queue.is_empty e.Lane_addon_instance.schedule_waiters) then (
+            Queue.transfer e.Lane_addon_instance.schedule_waiters e.Lane_addon_instance.action_queue;
+            Lane_addon_instance.wake ~request:Lane_addon_instance.Run_actions e)))
 let act_state (receipt : Lane_addon_action.receipt) = receipt.state
 let act_asked (receipt : Lane_addon_action.receipt) = Option.is_some receipt.executor
 (* RFC operator-quiz §4.7. An occurrence keeps one request id with every worker

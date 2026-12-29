@@ -160,6 +160,7 @@ let run_tick ~clock (config : Workspace.config) ~state =
     | Ok result ->
       next_state := Active
         { held = result.held; pending_settlements = result.pending_settlements };
+      Lane_addon_action_dispatch.resume_scheduled_acts ~config;
       Schedule_runner_status.record_settlement_progress
         ~pending_settlements:result.pending_settlements
         ~settlement_errors:result.settlement_errors;

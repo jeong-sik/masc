@@ -10,10 +10,18 @@
 
 // Swift cannot call the function-like macros of the sequencer API, and the
 // SysEx payload is a packed member of a union. These read and fill an event.
-static inline void masc_seq_address(snd_seq_event_t *event, int port, int client, int destination) {
+static inline void masc_seq_to_subscribers(snd_seq_event_t *event, int port) {
     snd_seq_ev_set_source(event, port);
-    snd_seq_ev_set_dest(event, client, destination);
+    snd_seq_ev_set_subs(event);
     snd_seq_ev_set_direct(event);
+}
+// Whether the event says that a port left, or a client with all of its ports
+// (`port` is then -1).
+static inline int masc_seq_departed(const snd_seq_event_t *event, int *client, int *port) {
+    if (event->type != SND_SEQ_EVENT_CLIENT_EXIT && event->type != SND_SEQ_EVENT_PORT_EXIT) return 0;
+    *client = event->data.addr.client;
+    *port = event->type == SND_SEQ_EVENT_CLIENT_EXIT ? -1 : event->data.addr.port;
+    return 1;
 }
 static inline void masc_seq_set_sysex(snd_seq_event_t *event, void *bytes, unsigned int length) {
     snd_seq_ev_set_sysex(event, length, bytes);

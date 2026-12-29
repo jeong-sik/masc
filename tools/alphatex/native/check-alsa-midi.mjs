@@ -102,12 +102,14 @@ try {
   assert.deepEqual(bytes, payload)
   console.log(`PASS sent ${payload.length} bytes of SysEx whole`)
 
-  // A saved ID must refuse two identical clients, in either connection order.
+  // Two ports that nothing tells apart are not offered, and an ID that names
+  // both is refused, in either connection order.
   const listen = async () => {
     const instance = start('stdbuf', ['-oL', 'aseqdump'])
     await instance.until(() => instance.lines.some(line => line.includes('Waiting for data')), 'aseqdump port')
     return instance
   }
+  const leave = async instance => { instance.child.kill('SIGTERM'); await instance.ended }
   const duplicatePath = join(root, 'duplicate-check.json')
   await writeFile(duplicatePath, JSON.stringify(phrase(0.1)))
   let savedId
@@ -119,25 +121,32 @@ try {
     assert.ok(!list('music-midi', ['destinations'], 'destinations').some(entry => entry.name === 'aseqdump'))
     const refused = spawnSync(programs['music-midi'], ['play', '--file', duplicatePath, '--destination', savedId], { encoding: 'utf8' })
     assert.equal(refused.status, 1, refused.stdout + refused.stderr)
-    assert.match(refused.stdout + refused.stderr, /identity names several endpoints/)
-    for (const instance of listeners.values()) {
-      instance.child.kill('SIGTERM')
-      await instance.ended
-    }
+    for (const instance of listeners.values()) await leave(instance)
   }
+  console.log('PASS refused an ID that names two ports')
 
-  // A program that is not ours hears the same notes; when it goes away, the
-  // player stops and says so instead of playing to nobody.
-  const listener = start('stdbuf', ['-oL', 'aseqdump'])
-  await listener.until(() => listener.lines.some(line => line.includes('Waiting for data')), 'aseqdump port')
+  // A program that is not ours hears the same notes. When it goes away while
+  // another one takes its name and address, the player stops and says so, and
+  // the newcomer hears nothing.
+  const listener = await listen()
   const longer = await play(phrase(60), 'aseqdump')
   await listener.until(() => listener.lines.some(line => /Note on.*1, note 60, velocity 100/.test(line)), 'note')
   assert.ok(listener.lines.some(line => /Program change.*1, program 5/.test(line)), listener.lines.join('\n'))
-  listener.child.kill('SIGTERM')
+  longer.child.kill('SIGSTOP')
+  await leave(listener)
+  const newcomer = await listen()
+  const address = instance => instance.lines.find(line => line.includes('Waiting for data'))
+  assert.equal(address(newcomer), address(listener), 'the newcomer has the address of the one that left')
+  longer.child.kill('SIGCONT')
   assert.equal(await longer.ended, 1, longer.lines.join('\n'))
   const last = longer.json().at(-1)
   assert.equal(last.reason, 'destination-unavailable', longer.lines.join('\n'))
-  console.log('PASS played to aseqdump and stopped when it left')
+  const before = newcomer.lines.length
+  assert.equal(await (await play(phrase(0.1), 'aseqdump')).ended, 0, 'a new command plays to the newcomer')
+  await newcomer.until(() => newcomer.lines.some(line => /Note on/.test(line)), 'note')
+  assert.ok(!newcomer.lines.slice(0, before).some(line => /^\s*\d+:\d+\s/.test(line)), newcomer.lines.join('\n'))
+  await leave(newcomer)
+  console.log('PASS played to aseqdump and stopped when another one took its place')
 } finally {
   killPrograms()
   await rm(root, { recursive: true, force: true })

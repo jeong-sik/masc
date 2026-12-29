@@ -12,8 +12,9 @@ cwd=repo. The response evidence_capture names this saved request. Its text_files
 list gives file sizes and full hashes. Use the returned task_id and \
 verification_id together for masc_task_history. Inline text uses \
 content_sha256 only for comparing versions. Stored text uses sha256, \
-which also opens the blob with keeper_artifact_read. Check \
-diagnostics for unreadable artifacts and check runs that saw different files. \
+which also opens the blob with keeper_artifact_read. Compare text_files with \
+the text artifacts you intended to submit. Check diagnostics for unreadable \
+artifacts and check runs that saw different files. \
 Files and collaboration sources are captured at submission; \
 Board/Task reads during review use those frozen bytes, including comments \
 and primary Task completion state. Task state \
@@ -47,7 +48,11 @@ Trusted references substantiating completion: artifact:<producer-root-relative-p
 for files, board:<post-id> for a full thread, task:<task-id> for exact committed Task state, \
 check:<run-id> for a group check run that has ended, or note:<text> for narrative. Collaboration and check capture must \
 succeed before submission commits; later edits, author changes and expiry do not \
-change the reviewer snapshot. A commit or URL in a note must still be inspected."""
+change the reviewer snapshot. A file link in a report does not submit its target. \
+List each supporting file needed for review as a separate artifact: reference. \
+Submit only evidence you may share. If the original is restricted, identify any \
+permitted summary as such and state what remains unverified. A commit or URL in \
+a note must still be inspected."""
 
 [[params]]
 name = "notes"

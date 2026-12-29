@@ -753,17 +753,43 @@ let test_withheld_artifact_is_read_from_the_record () = with_fixture (fun config
   invalid_input surface name (`Assoc []);
   invalid_input surface name (named ["sha256", `String digest]))
 
-(* The reader is offered with every surface, because a web fetch can store a
-   long page at any time. A carried artifact is read from the record too: the
-   record holds its captured content whatever the transport carried. *)
-let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixture (fun config ->
+(* A linked file can be present on the live producer tree without belonging to
+   the submitted record. Only a separate reference freezes its bytes. *)
+let test_linked_files_require_their_own_reference () = with_fixture (fun config ->
+  let open Yojson.Safe.Util in
+  let task = new_task config ~title:"Review a report" ~description:"" in
+  let root = Filename.concat (Store.project_root_of_base_path config.base_path)
+      (Playground_paths.bundle_root "producer") in
+  Fs_compat.mkdir_p root;
+  let write file text = Out_channel.with_open_text (Filename.concat root file)
+      (fun channel -> output_string channel text) in
+  write "report.md" "[Counts](counts.md) and [Notes](notes.md)";
+  write "counts.md" "Count at submission: 3";
+  write "notes.md" "Linked only";
+  let refs = ["artifact:report.md"; "artifact:counts.md"] in
+  let request_id = "report-request" in
+  submit_request config task ~verification_id:request_id refs |> require "submit report";
+  write "counts.md" "Count now: 4";
+  let receipt = Store.submission_receipt ~base_path:config.base_path ~request_id
+      ~task_id:task.id ~worker:"producer" |> require "read receipt" in
+  check (list string) "receipt lists only submitted text files" (List.sort String.compare refs)
+    (member "text_files" receipt |> to_list |> List.map (fun item ->
+       member "reference" item |> to_string) |> List.sort String.compare);
+  let items = match Store.inspect_submitted_evidence_for_authority
+      ~base_path:config.base_path ~request_id ~task_id:task.id ~task_worker:"producer"
+      ~authority:(Masc_domain.Human_operator {operator_id="judge"}) with
+    | Store.Evidence_available {items; _} -> items
+    | Store.Evidence_unavailable {reason; _} ->
+      fail (Store.evidence_access_failure_to_string ~request_id reason) in
   let surface = VAT.create ~config ~producer:"producer"
-    ~submitted_evidence:(restored [ artifact "artifact:small.txt" "SMALL_BODY_9a0f" ])
+    ~submitted_evidence:items
     |> require "request-bound surface" in
-  check bool "the review offers the record reader" true (offers surface "keeper_artifact_read");
-  let carried = read surface "keeper_artifact_read" (artifact_args "artifact:small.txt") in
-  check string "a carried artifact is served from the record" "SMALL_BODY_9a0f"
-    (Yojson.Safe.Util.member "content" carried |> Yojson.Safe.Util.to_string))
+  let name = "keeper_artifact_read" in
+  check bool "the review offers the record reader" true (offers surface name);
+  let carried = read surface name (artifact_args "artifact:counts.md") in
+  check string "the record retains the submitted count" "Count at submission: 3"
+    (member "content" carried |> to_string);
+  denied surface name (artifact_args "artifact:notes.md") "verification_source_access_denied")
 
 let test_goal_request_captures_only_selected_image () = with_fixture (fun config ->
   let png = Rgb_png.encode ~width:1 ~height:1 ~rgb:"ggg" |> require "valid PNG" in
@@ -927,4 +953,5 @@ let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "a source with a broken character is read back" `Quick test_a_source_with_a_broken_character_is_read_back;
   test_case "full Board and Task bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;
   test_case "withheld artifact is read from the record, not the file" `Quick test_withheld_artifact_is_read_from_the_record;
-  test_case "record reader is offered and serves a carried artifact" `Quick test_record_reader_is_offered_and_serves_a_carried_artifact]]
+  test_case "links do not submit files and explicit references freeze them" `Quick
+    test_linked_files_require_their_own_reference]]

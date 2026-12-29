@@ -1,0 +1,85 @@
+{
+  "base": "7b2cd29f83b66272f1bd842a3581af99d9ae028d",
+  "head": "37cf0cce7cc1b1773ad9d76873093dbc9183705f",
+  "files": {
+    "piano-roll.mjs": {
+      "base": "1bea3080d0974465093242fe1a80a20673be1573",
+      "change": "69cad74bfb5dfca8421349c18b050ac5d654a7db",
+      "table": [
+        [
+          799,
+          1
+        ],
+        [
+          789,
+          4
+        ],
+        [
+          725,
+          1,
+          "      else if (!start.more) actions.add(Math.floor(start.time / state.step) * state.step, start.pitch)"
+        ],
+        [
+          709,
+          4,
+          "    if (restore && ended?.change) redraw()"
+        ],
+        [
+          700,
+          1
+        ],
+        [
+          674,
+          2
+        ],
+        [
+          670,
+          3,
+          "      const note = state.writable && p.x >= grid.gutter && noteAt(p)",
+          "      const cursor = note && atEnd(note, p, grid) ? 'ew-resize' : ''"
+        ],
+        [
+          663,
+          1
+        ],
+        [
+          599,
+          7
+        ],
+        [
+          421,
+          1
+        ],
+        [
+          5,
+          1
+        ]
+      ]
+    },
+    "studio.css": {
+      "base": "7359878d3550277d7708478f3db277530f5d21a9",
+      "change": "da584e656438af8f7daf2aa114d3d4bb23427700",
+      "table": [
+        [
+          3,
+          1
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "692d55ffe3a20f3ed30d6d29b236e76ddf4cff23",
+      "change": "a9c158ed08ce7465f70edaf9209d61bc9785e193",
+      "table": [
+        [
+          1244,
+          1
+        ],
+        [
+          656,
+          1,
+          "    add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),"
+        ]
+      ]
+    }
+  }
+}

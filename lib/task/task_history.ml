@@ -6,27 +6,76 @@ type t =
 type position = { day : string; ordinal : int }
 type positioned_change = { position : position; row : Yojson.Safe.t }
 
-(* A transition row names its Task under ["task"], a verdict row under
-   ["task_id"]. *)
-let is_about ~task_id row =
-  let names key = Safe_ops.json_string_opt key row = Some task_id in
-  names "task" || names "task_id"
+module Tasks = Set.Make (Int)
+module Files = Map.Make (String)
+
+type file_index =
+  { cursor : Dated_jsonl.append_cursor
+  ; tasks : Tasks.t
+  ; malformed : int
+  }
+
+(* Keep only membership hashes and damage counts for the last inventory,
+   keyed by the store's full paths. Hash collisions cost a read. Only exact
+   names from fresh rows can include a change in the response. A concurrent
+   reader may replace the index without changing any answer. *)
+let last_scan : file_index Files.t Atomic.t = Atomic.make Files.empty
+
+let index_file path ~task_id ~visit =
+  let add tasks = function
+    | None -> tasks
+    | Some id -> Tasks.add (Hashtbl.hash id) tasks
+  in
+  let observe (tasks, malformed) = function
+    | Dated_jsonl.Malformed_json _ -> tasks, malformed + 1
+    | Dated_jsonl.Parsed row ->
+        (* Transitions and verdicts use different keys. Include both even
+           if another producer puts the two names in a single row. *)
+        let task = Safe_ops.json_string_opt "task" row in
+        let subject = Safe_ops.json_string_opt "task_id" row in
+        if task = Some task_id || subject = Some task_id then visit row;
+        add (add tasks task) subject, malformed
+  in
+  let open Result.Syntax in
+  let* read = Dated_jsonl.fold_private_file_appended_entries_result path
+      ~cursor:None ~init:(Tasks.empty, 0) ~f:observe in
+  match read with
+  | Appended ((complete, tail), cursor) ->
+      (* A final row without its newline still contributes to this read.
+         The cursor stops before it, so it cannot justify a later skip. *)
+      let tasks, malformed = Option.fold ~none:complete ~some:(observe complete) tail in
+      Ok { cursor; tasks; malformed }
+  | Cursor_invalidated ->
+      Error (Dated_jsonl.Io_error
+        { operation = Check_selection; path; detail = "Task ledger file changed during read" })
 ;;
 
 let scan ?verification_id (config : Workspace_core.config) ~task_id ~on_file ~project =
+  let open Result.Syntax in
   let ledger = Dated_jsonl.open_store (Workspace_core.task_ledger config) in
+  let previous = Atomic.get last_scan in
+  let key = Hashtbl.hash task_id in
   let changes = ref [] in
-  let unreadable_rows = ref 0 in
-  let matches row =
-    is_about ~task_id row
-    && (match verification_id with
-        | None -> true
-        | Some id -> Safe_ops.json_string_opt "verification_id" row = Some id)
+  let visit row =
+    match verification_id with
+    | Some id when Safe_ops.json_string_opt "verification_id" row <> Some id -> ()
+    | Some _ | None -> changes := project row :: !changes
   in
-  Dated_jsonl.iter_all_entries_result ~on_file ledger (function
-    | Dated_jsonl.Parsed row -> if matches row then changes := project row :: !changes
-    | Dated_jsonl.Malformed_json _ -> incr unreadable_rows)
-  |> Result.map (fun () -> !changes, !unreadable_rows)
+  let file (next, unreadable) path =
+    on_file path;
+    let* index =
+      match Files.find_opt path previous with
+      | Some index when not (Tasks.mem key index.tasks)
+                        && Dated_jsonl.append_cursor_unchanged index.cursor -> Ok index
+      | Some _ | None -> index_file path ~task_id ~visit
+    in
+    Ok (Files.add path index next, unreadable + index.malformed)
+  in
+  let* next, unreadable_rows =
+    Dated_jsonl.fold_all_day_file_paths_result ledger ~init:(Files.empty, 0) ~f:file
+  in
+  Atomic.set last_scan next;
+  Ok (!changes, unreadable_rows)
 ;;
 
 let read ?verification_id config ~task_id =

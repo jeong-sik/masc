@@ -632,6 +632,14 @@ val iter_all : t -> (Yojson.Safe.t -> unit) -> unit
     order without loading a whole day-file into memory. Malformed rows are
     skipped, matching {!read_recent} and {!read_range}. *)
 
+val fold_all_day_file_paths_result :
+  t -> init:'a -> f:('a -> string -> ('a, read_error) result) ->
+  ('a, read_error) result
+(** Visit each retained day file, including rotated segments, in the
+    same chronological order as [iter_all_entries_result]. Enumerates
+    the layout without opening the files. The callback must validate
+    the selected file or an existing cursor before using its contents. *)
+
 val iter_all_entries_result :
   ?on_file:(string -> unit) -> t -> (recent_entry -> unit) -> (unit, read_error) result
 (** Stream every physical, non-empty JSONL row in chronological order. JSON

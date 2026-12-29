@@ -218,15 +218,18 @@ it('keeps a dated answer mounted during work refresh and hides it on loss of acc
   click('지금 해설')
   const report = await view.findByText('당시 관측')
   click('근거 2 지도에서 보기')
-  const mapButton = view.getByRole('button', { name: '근거 2 지도에서 보기' }) as HTMLButtonElement
+  const mapButton = view.getByRole('button', { name: '근거 2 지도에서 보기' })
+  mapButton.focus()
   act(() => {
     for (const key of [keeperRosterSources.turns, executionKey, planningKey]) resourceCache.invalidateKey(key)
   })
-  await waitFor(() => expect(mapButton.disabled).toBe(true))
+  await waitFor(() => expect(mapButton.getAttribute('aria-disabled')).toBe('true'))
+  expect(document.activeElement).toBe(mapButton)
+  click('근거 1 지도에서 보기')
   expect(view.getByText('당시 관측')).toBe(report)
   expect((view.getByRole('button', { name: '지금 해설' }) as HTMLButtonElement).disabled).toBe(true)
   click('다시 읽기')
-  await waitFor(() => expect(mapButton.disabled).toBe(false))
+  await waitFor(() => expect(mapButton.getAttribute('aria-disabled')).toBe('false'))
   expect(view.getByText('당시 관측')).toBe(report)
   expect(view.getByRole('button', { name: /· Goal · 2건/ }).getAttribute('aria-description')).toContain('운항 재개')
   act(() => resourceCache.rejectFrame(executionKey, currentSessionEpoch(), {

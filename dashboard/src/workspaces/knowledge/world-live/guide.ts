@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useState, type ChangeEvent, type Ref, type SubmitEvent, type SyntheticEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type Ref, type SubmitEvent, type SyntheticEvent } from 'react'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
@@ -75,12 +75,27 @@ interface Pointer {
 
 function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; ended: ReadonlySet<string>; scene: Scene }) {
   const { story, mode, question, started } = edition
-  const firstLive = story.sources.findIndex(row => !ended.has(row.key))
+  const pin = useRef<Citation | null>(null)
+  // Keep the reader's choice until that particular turn ends or a new
+  // report replaces this one. Other citations may end independently.
+  useLayoutEffect(() => () => {
+    pin.current = null
+    point(null)
+  }, [edition, point])
   useLayoutEffect(() => {
+    if (pin.current && !ended.has(pin.current.source.key)) return
+    const firstLive = edition.story.sources.findIndex(row => !ended.has(row.key))
     const first = edition.story.sources[firstLive]
-    point(first ? { source: first, number: firstLive + 1 } : null)
-    return () => point(null)
-  }, [edition, firstLive, point])
+    if (!first && !pin.current) return
+    pin.current = first ? { source: first, number: firstLive + 1 } : null
+    point(pin.current)
+  }, [edition, ended, point])
+
+  function reveal(source: RecordView, number: number) {
+    if (scene[source.place].state !== 'ready') return
+    pin.current = { source, number }
+    point(pin.current, true)
+  }
   return html`<article className="wl-report" data-imagined=${mode === 'imagine'}>
     <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면</small>
     ${question && html`<b>${question}</b>`}
@@ -92,8 +107,8 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
         <a href=${row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
         ${ended.has(row.key) ? html`<small> · 턴 종료</small>`
           : html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
-            disabled=${scene[row.place].state !== 'ready'}
-            onClick=${() => point({ source: row, number: i + 1 }, true)}>지도에서 보기</button>`}
+            aria-disabled=${scene[row.place].state !== 'ready'}
+            onClick=${() => reveal(row, i + 1)}>지도에서 보기</button>`}
       </li>`)}
     </ol>
     <details>
@@ -233,7 +248,8 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
             setProblem(null)
           }} /> 가정해 보기</label>
       </div>
-      ${moved ? html`<small className="wl-warning" id="wl-subject" role="status">
+      ${target && scene[target.pick.place].reportRead ? html`<small id="wl-subject">질문할 기록을 다시 읽고 있습니다.</small>`
+        : moved ? html`<small className="wl-warning" id="wl-subject" role="status">
         작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.
       </small>` : pick && rows[0] && html`<small className="wl-subject" id="wl-subject">
         ${target && '질문 대상 고정 · '}${rows[0].title} · ${rows[0].line}${pick.compareTo && rows[1] && ` → ${rows[1].title} · ${rows[1].line}`}

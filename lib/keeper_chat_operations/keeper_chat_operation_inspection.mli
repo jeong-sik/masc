@@ -54,6 +54,12 @@ val inspect_request_approvals :
     creates, upgrades or recovers a store, and runs no whole-database integrity
     audit. *)
 
+val inspect_batch_leader : path:string -> operation_id:Operation.Operation_id.t ->
+  (Operation.Operation_id.t option, Keeper_chat_operation_store.error) result
+(** Resolve an accepted member to its execution in a read-only transaction.
+    An absent journal, operation or membership provides no alternate identity.
+    A broken membership or unreadable journal is an error. *)
+
 type native_history =
   { execution_operation_id : Operation.Operation_id.t
       (** The execution leader, including when a batch member was requested. *)

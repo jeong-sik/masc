@@ -4,6 +4,10 @@
     in between leaves an answered operation Running. The answer row is the
     record that the request was answered. *)
 
+val visible_text : Keeper_chat_store.chat_message -> string option
+(** Text of a stored assistant answer. Status rows and empty replies provide
+    no answer, even if they occupy the terminal transcript slot. *)
+
 val place :
   base_path:string ->
   keeper_name:string ->

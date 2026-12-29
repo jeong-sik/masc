@@ -356,7 +356,7 @@ let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
   let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
   let lifecycle = Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry in
   let diagnostic =
-    Keeper_status_runtime.keeper_diagnostic_json ~meta ~lifecycle ~history_items:[] ~now_ts:now
+    Keeper_status_runtime.keeper_diagnostic_json ~meta ~lifecycle ~reply:Reply_not_read ~now_ts:now
   in
   (* One keeper is described by four separate readings, and each row
      carries its own field for one of them rather than a single word that

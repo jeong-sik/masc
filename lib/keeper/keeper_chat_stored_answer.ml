@@ -41,9 +41,9 @@ let find ~base_path ~keeper_name (ran : Operation.t) =
 
 (* {!Keeper_chat_run_signal.visible_text} read off the row: a turn that stopped
    at a checkpoint starts its row with that status, and its words are no answer. *)
-let delegate_terminal (row : Keeper_chat_store.chat_message) =
+let visible_text (row : Keeper_chat_store.chat_message) =
   match row.blocks with
-  | Some (Keeper_chat_blocks.Status _ :: _) -> Keeper_event_queue.Delegate_no_reply
+  | Some (Keeper_chat_blocks.Status _ :: _) -> None
   | None
   | Some []
   | Some
@@ -64,8 +64,14 @@ let delegate_terminal (row : Keeper_chat_store.chat_message) =
        | Keeper_chat_blocks.Thinking _ )
        :: _) ->
     if String.equal (String.trim row.content) ""
-    then Keeper_event_queue.Delegate_no_reply
-    else Keeper_event_queue.Delegate_replied row.content
+    then None
+    else Some row.content
+;;
+
+let delegate_terminal row =
+  match visible_text row with
+  | None -> Keeper_event_queue.Delegate_no_reply
+  | Some text -> Keeper_event_queue.Delegate_replied text
 ;;
 
 let tell_the_asker ~base_path ~keeper_name ~asked_by ~batch row () =

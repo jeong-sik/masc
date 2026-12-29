@@ -6,15 +6,19 @@ include Operator_control_action
 let json_of_dispatch_output body =
   try Yojson.Safe.from_string body with Yojson.Json_error _ -> `String body
 
-let dispatch_keeper_json (ctx : 'a context) ~tool_name ~args =
+let dispatch_keeper (ctx : 'a context) ~tool_name ~args =
   match ctx.delegated_dispatch with
   | None -> Error (Printf.sprintf "%s dispatch unavailable in this context" tool_name)
   | Some dispatch ->
-    (match dispatch ~name:tool_name ~args with
-     | Some result when Tool_result.is_success result ->
-       Ok (json_of_dispatch_output (Tool_result.message result))
-     | Some result -> Error (Tool_result.message result)
-     | None -> Error (Printf.sprintf "%s dispatch unavailable" tool_name))
+    match dispatch ~name:tool_name ~args with
+    | Some result -> Ok result
+    | None -> Error (Printf.sprintf "%s dispatch unavailable" tool_name)
+
+let dispatch_keeper_json ctx ~tool_name ~args =
+  let* result = dispatch_keeper ctx ~tool_name ~args in
+  match result with
+  | Tool_result.Completed _ -> Ok (json_of_dispatch_output (Tool_result.message result))
+  | Tool_result.Deferred _ | Tool_result.Failed _ -> Error (Tool_result.message result)
 
 let resolve_keeper_meta_for_name (ctx : 'a context) ~(name : string) =
   match Keeper_meta_store.read_effective_meta_resolved ctx.config name with
@@ -22,19 +26,12 @@ let resolve_keeper_meta_for_name (ctx : 'a context) ~(name : string) =
   | Ok None -> Error (Printf.sprintf "keeper not found: %s" name)
   | Ok (Some (resolved_name, meta)) -> Ok (resolved_name, meta)
 
-let keeper_diagnostic_for_name (ctx : 'a context) ~(name : string) =
-  match resolve_keeper_meta_for_name ctx ~name with
-  | Error err -> Error err
-  | Ok (_resolved_name, meta) ->
-      let lifecycle = Keeper_status_bridge.runtime_lifecycle_reading ctx.config meta in
-      let now_ts = Time_compat.now () in
-      Ok
-        ( Keeper_status_runtime.keeper_health_state ~meta ~lifecycle,
-          Keeper_status_runtime.keeper_diagnostic_json
-            ~meta
-            ~lifecycle
-            ~history_items:[]
-            ~now_ts )
+let diagnostic (ctx : 'a context) ~reply (meta : Keeper_meta_contract.keeper_meta) =
+  let lifecycle = Keeper_status_bridge.runtime_lifecycle_reading ctx.config meta in
+  let now_ts = Time_compat.now () in
+  ( Keeper_status_runtime.keeper_health_state ~meta ~lifecycle
+  , Option.map (fun (r : Keeper_registry.Lifecycle_reading.t) -> r.phase) lifecycle
+  , Keeper_status_runtime.keeper_diagnostic_json ~meta ~lifecycle ~reply ~now_ts )
 
 (** {1 Domain-specific action handlers} *)
 
@@ -69,7 +66,7 @@ let execute_task_inject (ctx : 'a context) ~title ~priority ~description =
   |> Result.map (fun (created : Workspace.add_task_success) -> `String created.summary)
   |> Result.map_error Workspace.add_task_error_to_string
 
-let execute_keeper_probe (ctx : 'a context) keeper =
+let execute_keeper_probe (ctx : 'a context) ~keeper_caller keeper =
   let name = Keeper_id.Keeper_name.to_string keeper in
   let status_args =
     `Assoc
@@ -84,55 +81,128 @@ let execute_keeper_probe (ctx : 'a context) keeper =
   let* status_json =
     dispatch_keeper_json ctx ~tool_name:"masc_keeper_status" ~args:status_args
   in
-  let* _health, diagnostic = keeper_diagnostic_for_name ctx ~name in
+  let* resolved_name, meta = resolve_keeper_meta_for_name ctx ~name in
+  let reply =
+    if Keeper_access.check_in_process ~caller:keeper_caller ~keeper:resolved_name
+         ~scope:Keeper_access_scope.Private_read
+    then Operator_keeper_reply.read ~scope:Probe ~base_dir:ctx.config.base_path ~keeper_name:resolved_name
+    else Keeper_status_runtime.Reply_not_read
+  in
+  let _, _, diagnostic = diagnostic ctx ~reply meta in
   Ok (`Assoc [ ("status", status_json); ("diagnostic", diagnostic) ])
 
+type recovery =
+  | Not_required
+  | Stopping
+  | Stop_failed
+  | Starting
+  | Start_failed
+  | Unverified
+  | Not_recovered
+  | Recovered
+
+let recovery_fields = function
+  | Not_required -> ActionOk, "not_required", false
+  | Stopping -> ActionDeferred, "stopping", false
+  | Stop_failed -> ActionError, "stop_failed", false
+  | Starting -> ActionDeferred, "starting", false
+  | Start_failed -> ActionError, "start_failed", false
+  | Unverified -> ActionError, "unverified", false
+  | Not_recovered -> ActionError, "not_recovered", false
+  | Recovered -> ActionOk, "recovered", true
+
 let execute_keeper_recover (ctx : 'a context) keeper =
-  let* (resolved_name, _meta) =
+  let* resolved_name, meta =
     resolve_keeper_meta_for_name ctx ~name:(Keeper_id.Keeper_name.to_string keeper)
   in
-  let* before_health, before_diagnostic =
-    keeper_diagnostic_for_name ctx ~name:resolved_name
+  let before_health, before_phase, before = diagnostic ctx ~reply:Reply_not_read meta in
+  let answer outcome details =
+    let status, state, recovered = recovery_fields outcome in
+    Ok ( `Assoc ([ "recovery", `String state; "recovered", `Bool recovered; "before", before ]
+                 @ details)
+       , status )
   in
-  if not (Keeper_status_runtime.keeper_recoverable before_health) then
-    Ok
-      (`Assoc
-        [
-          ("recovered", `Bool false);
-          ("skipped_reason", `String "keeper is already healthy enough; recovery not required");
-          ("before", before_diagnostic);
-        ])
-  else
-    let* down_result =
-      dispatch_keeper_json ctx ~tool_name:"masc_keeper_down"
-        ~args:(`Assoc [ ("name", `String resolved_name) ])
-    in
-    let* up_result =
-      dispatch_keeper_json ctx ~tool_name:"masc_keeper_up"
-        ~args:(`Assoc [ ("name", `String resolved_name) ])
-    in
-    let* after_health, after_diagnostic =
-      keeper_diagnostic_for_name ctx ~name:resolved_name
-    in
-    let recovered = not (Keeper_status_runtime.keeper_recoverable after_health) in
-    let skipped_reason =
-      if recovered then None
-      else
-        Some
-          (Printf.sprintf
-             "keeper remained %s after recovery attempt"
-             (Keeper_status_runtime.keeper_health_to_string after_health))
-    in
-    Ok
-      (`Assoc
-        [
-          ("recovered", `Bool recovered);
-          ( "skipped_reason", Json_encode.string_opt skipped_reason );
-          ("before", before_diagnostic);
-          ("after", after_diagnostic);
-          ("down", down_result);
-          ("up", up_result);
-        ])
+  let invoke tool_name =
+    dispatch_keeper ctx ~tool_name ~args:(`Assoc [ "name", `String resolved_name ])
+  in
+  let start details =
+    let* up = invoke "masc_keeper_up" in
+    let details = ("up", Tool_result.data up) :: details in
+    match up with
+    | Tool_result.Failed err -> answer Start_failed (("message", `String err.message) :: details)
+    | Tool_result.Deferred _ -> answer Starting details
+    | Tool_result.Completed _ ->
+      match resolve_keeper_meta_for_name ctx ~name:resolved_name with
+      | Error detail -> answer Unverified (("message", `String detail) :: details)
+      | Ok (_, after_meta) ->
+        let health, phase, after = diagnostic ctx ~reply:Reply_not_read after_meta in
+        let details = ("after", after) :: details in
+        match health with
+        | Keeper_types.KH_healthy | KH_idle -> answer Recovered details
+        | KH_offline when phase = Some Keeper_state_machine.Restarting ->
+          answer Starting details
+        | KH_offline | KH_failing ->
+          let message =
+            Printf.sprintf "keeper remained %s after recovery attempt"
+              (Keeper_status_runtime.keeper_health_to_string health)
+          in
+          answer Not_recovered (("message", `String message) :: details)
+  in
+  let stopping details =
+    answer Stopping (("next_action", `String "confirm_recovery_after_shutdown") :: details)
+  in
+  let with_shutdown details when_clear =
+    match Keeper_turn_lifecycle.active_operation ~config:ctx.config resolved_name with
+    | Error detail -> answer Unverified (("message", `String detail) :: details)
+    | Ok None -> when_clear ()
+    | Ok (Some operation) ->
+      let open Keeper_shutdown_types in
+      let details =
+        ("shutdown_operation_id", `String (Operation_id.to_string operation.operation_id)) ::
+        ("shutdown_phase", `String (phase_to_string operation.phase)) :: details
+      in
+      match operation.phase with
+      | Prepared | Joining_lanes | Joined_idle | Finalizing_tasks _ | Cleanup_ready _
+      | Finalized { completion = Completion_pending _; _ } -> stopping details
+      | Blocked _ | Reconciliation_required _
+      | Finalized { completion = Completion_delivery_failed _; _ } ->
+        answer Stop_failed (("next_action", `String "inspect_shutdown") :: details)
+      | Finalized { completion = (Completion_not_requested | Completion_delivered _); _ }
+      | Owner_absent _ | Operator_absence_acknowledged _ | Superseded _ ->
+        answer Unverified details
+  in
+  let registered () =
+    Keeper_registry.get ~base_path:ctx.config.base_path resolved_name
+  in
+  with_shutdown [] (fun () ->
+    if not (Keeper_status_runtime.keeper_recoverable before_health) then
+      answer Not_required
+        [ "skipped_reason", `String "keeper is already healthy enough; recovery not required" ]
+    else
+      match before_phase with
+      | Some Keeper_state_machine.Restarting -> answer Starting []
+      | Some Offline when Option.exists
+          (fun (entry : Keeper_registry.registry_entry) -> entry.conditions.launch_pending)
+          (registered ()) -> answer Starting []
+      | Some Draining -> stopping []
+      | None ->
+        (match registered () with
+         | None -> start []
+         | Some _ -> answer Unverified [])
+      | Some (Stopped | Crashed | Offline) -> start []
+      | Some (Paused | Running) ->
+        let* down = invoke "masc_keeper_down" in
+        let details = [ "down", Tool_result.data down ] in
+        match down with
+        | Tool_result.Failed err -> answer Stop_failed (("message", `String err.message) :: details)
+        | Tool_result.Deferred _ -> stopping details
+        | Tool_result.Completed _ ->
+          (* Submission can complete while the shutdown still owns admission.
+             Neither its acceptance nor a missing lane releases that fence. *)
+          with_shutdown details (fun () ->
+            match registered () with
+            | Some _ -> answer Unverified details
+            | None -> start details))
 
 let execute_keeper_message (ctx : 'a context) ~keeper ~message =
   let args =
@@ -144,7 +214,7 @@ let execute_keeper_message (ctx : 'a context) ~keeper ~message =
   in
   dispatch_keeper_json ctx ~tool_name:Keeper_tool_name.(to_string Keeper_delegate) ~args
 
-let execute_action (ctx : 'a context) ~sender_origin (request : action_request) :
+let execute_action (ctx : 'a context) ~keeper_caller ~sender_origin (request : action_request) :
     (Yojson.Safe.t * action_result_status, string) result =
   let completed result = Ok (result, ActionOk) in
   let* result, result_status =
@@ -155,8 +225,8 @@ let execute_action (ctx : 'a context) ~sender_origin (request : action_request) 
       Result.bind (execute_task_inject ctx ~title ~priority ~description) completed
     | Keeper_message { keeper; message } ->
       Result.bind (execute_keeper_message ctx ~keeper ~message) completed
-    | Keeper_probe keeper -> Result.bind (execute_keeper_probe ctx keeper) completed
-    | Keeper_recover keeper -> Result.bind (execute_keeper_recover ctx keeper) completed
+    | Keeper_probe keeper -> Result.bind (execute_keeper_probe ctx ~keeper_caller keeper) completed
+    | Keeper_recover keeper -> execute_keeper_recover ctx keeper
   in
   Ok
     ( `Assoc
@@ -408,7 +478,7 @@ let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
               | Workspace_hooks.Browser_admin, Workspace_hooks.Other_actor ->
                 Masc_domain.External_request
             in
-            let outcome = execute_action ctx ~sender_origin request in
+            let outcome = execute_action ctx ~keeper_caller ~sender_origin request in
             let result_status =
               match outcome with
               | Ok (_, result_status) -> result_status

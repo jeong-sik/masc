@@ -10,6 +10,14 @@ val already_absent_field : string
 (** Field of a [handle_keeper_down] answer for a name with no lane and no
     metadata. *)
 
+val operation_json : accepted:bool -> Keeper_shutdown_types.t -> Yojson.Safe.t
+(** The acknowledgement of a submitted or already fenced shutdown. *)
+
+val active_operation :
+  config:Workspace.config -> string -> (Keeper_shutdown_types.t option, string) result
+(** The durable shutdown currently fencing a launch, including a shutdown
+    whose worker has outlived the registry entry. *)
+
 val handle_keeper_down :
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   _ Keeper_types_profile.context ->

@@ -39,7 +39,7 @@ let diagnostic ?failure ~phase ~last_turn_ts () =
   Keeper_status_runtime.keeper_diagnostic_json
     ~meta:(meta_with_persisted_reason ~last_turn_ts)
     ~lifecycle:(reading ?failure phase)
-    ~history_items:[]
+    ~reply:Reply_not_read
     ~now_ts
 ;;
 
@@ -99,7 +99,7 @@ let test_startup_ends_after_the_staleness_threshold () =
       "total_turns", `Int 0; "proactive_count_total", `Int 0]) with
     | Ok meta -> meta | Error detail -> Alcotest.fail detail in
   let read now_ts = Keeper_status_runtime.keeper_diagnostic_json
-      ~meta ~lifecycle:(reading Keeper_state_machine.Running) ~history_items:[] ~now_ts in
+      ~meta ~lifecycle:(reading Keeper_state_machine.Running) ~reply:Reply_not_read ~now_ts in
   let last = read 220.0 and after = read (Float.next_after 220.0 infinity) in
   Alcotest.(check bool) "the threshold itself is still startup" true
     (member "quiet_reason" last = Some (`String "startup"));

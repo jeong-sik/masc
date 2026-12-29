@@ -448,7 +448,7 @@ let test_global_proactive_off_suppresses () =
            { Masc.Keeper_registry.Lifecycle_reading.phase = Keeper_state_machine.Running
            ; failure = Masc.Keeper_registry.No_failure_observed
            })
-      ~history_items:[] ~now_ts:(Time_compat.now ())
+      ~reply:Reply_not_read ~now_ts:(Time_compat.now ())
   in
   let open Yojson.Safe.Util in
   check string "the status gives the same reason" "disabled"

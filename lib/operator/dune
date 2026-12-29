@@ -8,6 +8,10 @@
  (libraries
   masc
   masc.keeper_contract
+  masc.keeper_types
+  masc.keeper_chat_delivery_identity
+  masc.keeper_chat_operations
+  masc.keeper_operation_identity
   masc.keeper_tool_name
   masc.json_field
   masc.dashboard

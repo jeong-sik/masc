@@ -499,7 +499,7 @@ let health_projection_diagnostic ~total_turns ~phase ~failure =
       (Option.map
          (fun phase -> { Keeper_registry.Lifecycle_reading.phase; failure })
          phase)
-    ~history_items:[]
+    ~reply:Reply_not_read
     ~now_ts:(Unix.gettimeofday ())
 
 (* Health is a projection of the phase, the failure observation and the turn
@@ -1100,6 +1100,229 @@ let current_keepers config =
   |> Yojson.Safe.Util.member "keepers"
 ;;
 
+let test_keeper_probe_and_recovery_evidence () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let dir = temp_dir () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () ->
+    Keeper_registry.For_testing.clear ();
+    Keeper_shutdown_intake_fence.For_testing.reset ();
+    Runtime_config_commit.For_testing.restore previous_runtime;
+    cleanup_dir dir) @@ fun () ->
+  init_runtime_default_for_snapshot dir;
+  let config = Workspace.default_config dir in
+  ignore (Workspace.init config ~agent_name:(Some "operator"));
+  let base_dir = config.base_path in
+  let meta = health_projection_meta ~total_turns:1 in
+  let keeper_name = meta.name in
+  Masc_test_rbac_fixture.with_fixture ~base_path:base_dir ~operator_keepers:[keeper_name]
+  @@ fun _accounts ->
+  let require = function Ok v -> v | Error e -> Alcotest.fail e in
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base_dir
+    [ "base", Masc_test_deps.live_sandbox_image_tag ];
+  Masc_test_deps.declare_fixture_keeper ~base_path:base_dir
+    ~sandbox_profile:(Some Keeper_types_profile.Docker) ~sandbox_image:"base" keeper_name;
+  require (Keeper_meta_store.replace_snapshot config meta);
+  let (_ : unit) = Operator_tool.force_link in
+  ignore (Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config
+          |> Result.map_error Keeper_owner_registry.install_error_to_string |> require);
+  let dispatches = ref [] in
+  let command = ref (fun ~name ->
+    Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ()) in
+  let dispatch ~name ~args:_ =
+    dispatches := name :: !dispatches;
+    Some (!command ~name)
+  in
+  let ctx = { (operator_ctx env sw config "operator") with delegated_dispatch = Some dispatch } in
+  let open Yojson.Safe.Util in
+  let confirm action =
+    dispatches := [];
+    let staged = require (Operator_control.action_json ctx
+        (`Assoc [ "action_type", `String action; "target_type", `String "keeper";
+                  "target_id", `String keeper_name; "payload", `Assoc [] ])) in
+    let result =
+      Operator_control.confirm_json ctx ~keeper_caller:operator_turn
+        (`Assoc [ "confirm_token", member "confirm_token" staged; "decision", `String "confirm" ])
+      |> Result.map_error Operator_control.confirm_error_to_string |> require
+    in
+    let logged =
+      Operator_control_snapshot.recent_actions_json config |> to_list |> List.rev
+      |> List.find (fun log -> member "trace_id" log = member "trace_id" staged)
+    in
+    let status = result |> member "status" |> to_string in
+    Alcotest.(check string) "audit and result agree" status
+      (logged |> member "result_status" |> to_string);
+    status, result |> member "result" |> member "result"
+  in
+  let module Chat = Keeper_chat_store in
+  let module Key = Keeper_chat_delivery_identity in
+  let request name = Key.Operation (require (Key.Request_id.of_string name)) in
+  let saved = function
+    | Chat.Appended { row_id } | Chat.Already_present { row_id } -> row_id
+  in
+  let ask delivery_key =
+    Chat.append_user_message_once ~base_dir ~keeper_name ~delivery_key ~content:"question"
+      ~speaker:{ speaker_id = None; speaker_name = None; speaker_authority = Chat.Owner } ()
+    |> require |> saved
+  in
+  let answer delivery_key =
+    Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key ~content:"answer" ()
+    |> require |> saved
+  in
+  let read expected =
+    let _, probe = confirm "keeper_probe" in
+    let snapshot =
+      current_keepers config |> member "items" |> to_list
+      |> List.find (fun row -> member "name" row = `String keeper_name)
+    in
+    let sample source =
+      let diagnostic = member "diagnostic" source in
+      Alcotest.(check string) "latest request" expected
+        (diagnostic |> member "last_reply_status" |> to_string);
+      List.map (fun key -> member key diagnostic)
+        ["last_reply_at"; "last_request_row_id"; "last_reply_row_id"]
+    in
+    let fields = sample probe in
+    Alcotest.(check bool) "snapshot and probe read the same evidence" true
+      (fields = sample snapshot);
+    fields
+  in
+  ignore (read "never");
+  let a = request "first" and b = request "second" in
+  ignore (ask a);
+  let asked = ask b in
+  ignore (answer a);
+  ignore (read "awaiting_reply");
+  let replied = answer b in
+  (match read "recorded" with
+   | [ `Float _; `String user; `String reply ] ->
+     Alcotest.(check (pair string string)) "evidence names both rows" (asked, replied) (user, reply)
+   | _ -> Alcotest.fail "missing reply evidence");
+  ignore (ask (Key.Workspace_message (require (Key.Request_id.of_string "context"))));
+  ignore (ask (Key.Connector_message (require (Key.Request_id.of_string "conversation"))));
+  ignore (read "recorded");
+  let checkpoint = request "checkpoint" in
+  ignore (ask checkpoint);
+  ignore (require (Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:checkpoint
+    ~content:"interrupted" ~blocks:[Keeper_chat_blocks.Status { kind = Continuation_checkpoint }] ()));
+  ignore (read "no_visible_answer");
+  (* A blank text is decodable, a completely absent payload is not a row. *)
+  let blank = request "blank" in
+  ignore (ask blank);
+  ignore (require (Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:blank
+    ~content:"   " ()));
+  ignore (read "no_visible_answer");
+  let hidden =
+    Operator_control.snapshot_json ~caller:Keeper_access.Unresolved_turn ~view:"keepers" config
+    |> member "keepers" |> member "items" |> to_list
+    |> List.find (fun row -> member "name" row = `String keeper_name)
+    |> member "diagnostic" |> to_assoc
+  in
+  Alcotest.(check bool) "a public row carries no private reply evidence" false
+    (List.exists (fun name -> List.mem_assoc name hidden)
+       ["last_reply_status"; "last_reply_at"; "last_request_row_id"; "last_reply_row_id"]);
+  let failed = request "third" in
+  ignore (ask failed);
+  ignore (require (Chat.append_request_failure_once ~base_dir ~keeper_name ~delivery_key:failed
+                     ~content:"provider unavailable" ()));
+  ignore (read "failed");
+  let path = Chat.chat_path ~base_dir ~keeper_name in
+  require (Fs_compat.save_file_atomic path "{broken\n");
+  ignore (read "unavailable");
+  let recover expected recovered =
+    let status, result = confirm "keeper_recover" in
+    Alcotest.(check string) "recovery outcome" expected status;
+    Alcotest.(check bool) "recovered only after observation" recovered
+      (result |> member "recovered" |> to_bool)
+  in
+  recover "error" false;
+  Alcotest.(check (list string)) "no live lane to stop" ["masc_keeper_up"] !dispatches;
+  command := (fun ~name ->
+    Tool_result.make_deferred ~tool_name:name ~start_time:(Tool_timing.start ()) ());
+  recover "deferred" false;
+  Alcotest.(check (list string)) "start accepted and pending"
+    [ "masc_keeper_up" ] !dispatches;
+  command := (fun ~name ->
+    if String.equal name "masc_keeper_up" then (
+      match Keeper_registry.register_restarting ~base_path:base_dir keeper_name meta with
+      | Ok _ -> ()
+      | Error _ -> Alcotest.fail "restart registration failed");
+    Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ());
+  recover "deferred" false;
+  recover "deferred" false;
+  Alcotest.(check (list string)) "an existing restart is not stopped" [] !dispatches;
+  Keeper_registry.For_testing.unregister ~base_path:base_dir keeper_name;
+  command := (fun ~name ->
+    if String.equal name "masc_keeper_up" then
+      ignore (Keeper_registry.For_testing.register ~base_path:base_dir keeper_name meta);
+    Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ());
+  recover "ok" true;
+  recover "ok" false;
+  Alcotest.(check (list string)) "no restart for a running keeper" [] !dispatches;
+  let entry = Option.get (Keeper_registry.get ~base_path:base_dir keeper_name) in
+  Alcotest.(check bool) "running lane has a failure" true
+    (Keeper_registry.record_heartbeat_failure_exact entry ~consecutive:1);
+  command := (fun ~name ->
+    Alcotest.(check string) "accepted stop cannot start a new lane" "masc_keeper_down" name;
+    let operation =
+      Keeper_shutdown_prepare_join.prepare ~config ~entry
+        ~request:{ actor = "operator"; cleanup_intent =
+          { reason = Operator_stop_retain_meta; remove_session = false } }
+      |> Result.map_error Keeper_shutdown_prepare_join.error_to_string |> require
+    in
+    Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ())
+      ~data:(Keeper_turn_lifecycle.operation_json ~accepted:true operation) ());
+  recover "deferred" false;
+  Alcotest.(check (list string)) "one stop durably prepared, no start" ["masc_keeper_down"] !dispatches
+;;
+
+let test_reply_for_batched_member () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let base_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_dir) @@ fun () ->
+  let module Store = Keeper_chat_operation_store in
+  let module Queue = Keeper_chat_operation_queue in
+  let module Id = Keeper_chat_operation.Operation_id in
+  let module Key = Keeper_chat_delivery_identity in
+  let module Chat = Keeper_chat_store in
+  let require = function Ok value -> value | Error e -> Alcotest.fail e in
+  let checked result = require (Result.map_error Store.error_to_string result) in
+  let keeper_name = "batch-member" in
+  let path = Store.path_for_keeper
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:base_dir) ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let leader = require (Id.of_string "batch-leader") and member = require (Id.of_string "batch-member") in
+  let key id = Key.Operation (require (Key.Request_id.of_string (Id.to_string id))) in
+  let store = checked (Store.open_or_create ~path) in
+  let input text = `Assoc ["text", `String text] in
+  Fun.protect ~finally:(fun () -> checked (Store.close store)) (fun () ->
+    List.iter (fun operation_id ->
+      ignore (checked (Queue.submit store ~now:1. ~operation_id
+        ~source:(`Assoc ["kind", `String "dashboard"; "identity", `String "operator"])
+        ~input:(input (Id.to_string operation_id)))))
+      [leader; member];
+    let batch _ _ = Ok (Some {Queue.members = [leader; member]; input = input "combined"}) in
+    ignore (checked (Queue.claim_next ~batch store ~now:2.) |> Option.get));
+  let id = function Chat.Appended {row_id} | Chat.Already_present {row_id} -> row_id in
+  let ask operation =
+    require (Chat.append_user_message_once ~base_dir ~keeper_name ~delivery_key:(key operation)
+      ~content:(Id.to_string operation)
+      ~speaker:{ speaker_id=None; speaker_name=None; speaker_authority=Chat.Owner } ()) |> id
+  in
+  ignore (ask leader);
+  let expected_request = ask member in
+  let expected_reply = require (Chat.append_assistant_message_once ~base_dir ~keeper_name
+      ~delivery_key:(key leader) ~content:"one answer for the batch" ()) |> id in
+  match Operator_keeper_reply.read ~scope:Probe ~base_dir ~keeper_name with
+  | Keeper_status_runtime.Reply_recorded { request_row; reply_row; _ } ->
+    Alcotest.(check (pair string string)) "member links to its execution's reply"
+      (expected_request, expected_reply) (request_row, reply_row)
+  | _ -> Alcotest.fail "the accepted member did not find its batch reply"
+;;
+
 let unread_keepers keepers =
   let open Yojson.Safe.Util in
   keepers
@@ -1579,6 +1802,9 @@ let () =
             "diagnostic health is a projection of phase and turns"
             `Quick
             test_diagnostic_health_is_a_projection_of_phase_and_turns;
+          Alcotest.test_case "probe and recovery use recorded evidence" `Quick
+            test_keeper_probe_and_recovery_evidence;
+          Alcotest.test_case "a batched request shares the leader reply" `Quick test_reply_for_batched_member;
           Alcotest.test_case
             "a failing keeper is probed and stays recoverable"
             `Quick

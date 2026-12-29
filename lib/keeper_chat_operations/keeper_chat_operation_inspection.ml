@@ -168,6 +168,23 @@ let inspect_request_approvals ~path ~operation_id =
       }) operation))
 ;;
 
+let inspect_batch_leader ~path ~operation_id =
+  inspect_file ~path (fun db ->
+    let* () = exec db ~operation:"begin batch inspection" "BEGIN" in
+    let* () = Schema.validate_schema db in
+    let* leader =
+      match Keeper_chat_operation_store.get_with_db db operation_id with
+      | Error _ as error -> error
+      | Ok None -> Ok None
+      | Ok (Some operation) ->
+        let+ member = Keeper_chat_operation_store.project_batch_with_db db operation in
+        Option.map (fun (binding : Operation.batch_membership) -> binding.execution_id)
+          member.batch_membership
+    in
+    let* () = exec db ~operation:"end batch inspection" "COMMIT" in
+    Ok leader)
+;;
+
 let inspect_native_history ~path ~operation_id =
   inspect_file ~path (fun db ->
     let* () = exec db ~operation:"begin native history inspection" "BEGIN" in

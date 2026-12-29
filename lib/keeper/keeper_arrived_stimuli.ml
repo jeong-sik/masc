@@ -166,8 +166,27 @@ let with_comment_reference (stimulus : Keeper_event_queue.stimulus) line =
                 ; "comment_id", `String (Board.Comment_id.to_string comment_id) ]
        in
        Printf.sprintf "masc_board_post_get %s — %s" (Yojson.Safe.to_string args) line
-     | _ -> line)
-  | _ -> line
+     | (Error _, _ | _, Error _
+       | Ok _, Ok {kind = (Observed_post_created | Observed_post_updated _
+                          | Observed_reaction_changed _ | Observed_vote_cast _); _}) ->
+       line)
+  | Board_signal {kind = (Post_created | Post_updated _ | Reaction_changed _ | Vote_cast _); _}
+  | Board_attention
+      {signal = {kind = (Post_created | Post_updated _ | Reaction_changed _ | Vote_cast _); _}; _}
+  | Tool_result_ready _
+  | Board_routing_pending _
+  | Bootstrap
+  | Schedule_due _
+  | Connector_attention _
+  | Hitl_resolved _
+  | Ask_answered _
+  | Completion_authority_rejected _
+  | Task_cancelled _
+  | Workspace_message _
+  | Delegate_completed _
+  | Check_run_finished _ | Fork_completed _
+  | Task_outcome _
+  | Patchbay_event _ -> line
 ;;
 
 let preview (stimulus : Keeper_event_queue.stimulus) =

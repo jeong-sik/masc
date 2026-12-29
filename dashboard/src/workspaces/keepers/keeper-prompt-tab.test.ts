@@ -407,6 +407,34 @@ describe('Keeper → Prompt Time-Machine', () => {
     })
   })
 
+  it('keeps the start reason on its fresh session even when the first request has a cache read', async () => {
+    const turns = measuredTurns()
+    const delta = {
+      state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a',
+      codex_start: 'binding_changed', input_tokens: 600_000, cache_read_input_tokens: 250_000,
+      first_request: { input_tokens: 100_000, cache_read_input_tokens: 20_000 },
+    }
+    const page = indexTwoTurns()
+    serve({
+      turnRecords: () => jsonResponse(turns),
+      index: () => jsonResponse({ ...page, entries: page.entries.map(entry => ({
+        ...entry, client_cache: { ...delta, position: entry.absolute_turn === 7 ? 'fresh' : 'resumed' },
+      })) }),
+    })
+    mount()
+    const reason = () => container.querySelector<HTMLElement>('[data-codex-start]')?.dataset.codexStart
+    const meter = () => container.querySelector<SVGSVGElement>('[role="meter"]')
+    await waitFor(() => expect(reason()).toBe('binding_changed'))
+    expect(Number(meter()?.getAttribute('aria-valuenow'))).toBe(250_000)
+    expect(Number(container.querySelector<HTMLDataElement>('[data-request="first"] data')?.value)).toBe(20)
+    click('[data-turn-ref="trace-one#6"]')
+    await waitFor(() => expect(container.querySelector<HTMLElement>(
+      '[data-testid="keeper-cache-panel"]',
+    )?.dataset.turnRef).toBe('trace-one#6'))
+    expect(reason()).toBeUndefined()
+    expect(Number(meter()?.getAttribute('aria-valuemax'))).toBe(600_000)
+  })
+
   it('uses complete request sums while the body loads and keeps held context out of an ACP client total', async () => {
     const index = indexTwoTurns()
     const series = {

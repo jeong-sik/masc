@@ -3,7 +3,8 @@ module Window = Keeper_prompt_cache_window
 
 type basis =
   | Client_turn
-  | Conversation_delta of Resolution.cumulative_position
+  | Fresh_conversation of Runtime_observation.codex_start option
+  | Resumed_conversation
   | Request_series of int
 
 type t =
@@ -23,7 +24,7 @@ type t =
 (* A single resolved request is not a total over tool rounds. Only the
    writer, which saw every reading and the winning attempt, can give that
    total. The last request must fit in it even when a row is damaged. *)
-let paired ~basis ~runtime_id ~window (sample : Resolution.sample) =
+let paired ~basis ~runtime_id ~codex_start ~window (sample : Resolution.sample) =
   let measured basis counts first =
     Measured { basis; runtime_id; counts; first; window }
   in
@@ -47,17 +48,19 @@ let paired ~basis ~runtime_id ~window (sample : Resolution.sample) =
       (match basis with
        | Turn_total -> measured Client_turn total first
        | Conversation_counter counter when String.equal runtime_id counter.runtime_id ->
-         measured (Conversation_delta counter.position) total first
+         let scope = match counter.position with
+           | Fresh -> Fresh_conversation codex_start
+           | Resumed -> Resumed_conversation
+         in
+         measured scope total first
        | Conversation_counter _ | Per_request | Unavailable -> Unreadable)
   | Per_request, Some (Client _), _
   | (Turn_total | Conversation_counter _), Some (Requests _ | Incomplete), _ -> Unreadable
 ;;
 
 let of_turn row =
-  let runtime_id =
-    Option.bind (Json_util.assoc_object_opt "runtime" row)
-      (Json_util.assoc_string_opt "runtime_id")
-  in
+  let runtime = Json_util.assoc_object_opt "runtime" row in
+  let runtime_id = Option.bind runtime (Json_util.assoc_string_opt "runtime_id") in
   match Json_util.assoc_member_opt "usage_resolution" row with
   | None | Some `Null -> Unreported
   | Some json ->
@@ -73,11 +76,16 @@ let of_turn row =
        match runtime_id, Json_util.assoc_string_opt "usage_trust" row with
        | Some runtime_id, Some trust
          when String.equal trust (Keeper_usage_trust.to_string Usage_trusted) ->
+         let codex_start =
+           Option.bind (Option.bind runtime (Json_util.assoc_string_opt "codex_start"))
+             Runtime_observation.codex_start_of_string
+         in
+         let paired = paired ~basis ~runtime_id ~codex_start in
          (match Json_util.assoc_member_opt "cache_window" row with
-          | None | Some `Null -> paired ~basis ~runtime_id ~window:None sample
+          | None | Some `Null -> paired ~window:None sample
           | Some value ->
             match Window.of_json value with
-            | Ok window -> paired ~basis ~runtime_id ~window:(Some window) sample
+            | Ok window -> paired ~window:(Some window) sample
             | Error _ -> Unreadable)
        | None, _ | Some _, None -> Unreported
        | Some _, Some trust ->
@@ -186,11 +194,16 @@ let to_json = function
   | Incomplete_series ->
     `Assoc [ "state", `String "unresolved"; "reason", `String "incomplete_requests" ]
   | Measured { basis; runtime_id; counts; first; window } ->
+    let session position extra =
+      "conversation_delta", ("position", `String (Resolution.position_to_string position)) :: extra
+    in
     let scope, fields =
       match basis with
       | Client_turn -> "client_turn", []
-      | Conversation_delta position ->
-        "conversation_delta", [ "position", `String (Resolution.position_to_string position) ]
+      | Fresh_conversation None -> session Fresh []
+      | Fresh_conversation (Some reason) ->
+        session Fresh [ "codex_start", `String (Runtime_observation.codex_start_to_string reason) ]
+      | Resumed_conversation -> session Resumed []
       | Request_series count -> "request_series", [ "request_count", `Int count ]
     in
     let exclusions =
@@ -215,7 +228,7 @@ let response_field value =
   let key =
     match value with
     | Measured { basis = Request_series _; _ } | Incomplete_series -> "request_cache"
-    | Measured { basis = (Client_turn | Conversation_delta _); _ }
+    | Measured { basis = (Client_turn | Fresh_conversation _ | Resumed_conversation); _ }
     | Unreported | Unreadable | Retry_read | Unresolved _ -> "client_cache"
   in
   key, to_json value

@@ -27,6 +27,26 @@ type opening_request =
       ; at_read : int
       }
 
+type codex_start =
+  | Ephemeral_thread
+  | No_saved_thread
+  | No_settled_thread
+  | Recovery_restart
+  | Binding_changed
+[@@deriving enumerate]
+
+let codex_start_to_string = function
+  | Ephemeral_thread -> "ephemeral_thread"
+  | No_saved_thread -> "no_saved_thread"
+  | No_settled_thread -> "no_settled_thread"
+  | Recovery_restart -> "recovery_restart"
+  | Binding_changed -> "binding_changed"
+;;
+
+let codex_start_of_string name =
+  List.find_opt (fun v -> String.equal name (codex_start_to_string v)) all_of_codex_start
+;;
+
 type host_acceptance = Accepted | Rejected of string
 type execution_evidence = Captured_execution | Uncaptured_failure of string
 
@@ -46,6 +66,7 @@ type runtime_observation = {
   usage_scope : Runtime_usage_scope.t;
   request_context : request_context option;
   opening_request : opening_request option;
+  codex_start : codex_start option;
   reported_context_window : int option;
 }
 
@@ -74,6 +95,7 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
     ?opening_request
+    ?codex_start
     ?reported_context_window
     () : runtime_observation =
   (* Without [selected_model], success rows lose model attribution at
@@ -98,6 +120,7 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     usage_scope;
     request_context;
     opening_request;
+    codex_start;
     reported_context_window;
   }
 
@@ -332,6 +355,7 @@ let runtime_observation_of_capture
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
     ?opening_request
+    ?codex_start
     ?reported_context_window
     () =
   runtime_observation_of_candidates ~observation_id:capture.observation_id
@@ -343,5 +367,6 @@ let runtime_observation_of_capture
     ~usage_scope
     ?request_context
     ?opening_request
+    ?codex_start
     ?reported_context_window
     ()

@@ -9,7 +9,7 @@
  */
 
 import { PROMPT_BLOCK_IDS, type PromptBlockId } from '../../api/dashboard-turn-records'
-import { isCount } from '../../lib/type-guards'
+import { isCount, isRecord } from '../../lib/type-guards'
 import { Schema } from '../../lib/wire-schema'
 
 export const PROMPT_CAPTURE_SCHEMA = 'masc.prompt-capture.v1' as const
@@ -64,6 +64,11 @@ const settled = {
   first_request: Schema.optional(Schema.NullOr(Schema.Struct(cacheInput))),
   ...cacheInput,
 }
+const CodexStartSchema = Schema.Literal(
+  'ephemeral_thread', 'no_saved_thread', 'no_settled_thread', 'recovery_restart', 'binding_changed',
+)
+export type CodexStart = Schema.Schema.Type<typeof CodexStartSchema>
+
 // A client's resolved delta or a single attempt's complete request sum.
 // No raw conversation counter is used as a denominator.
 const ClientCacheSchema = Schema.Union(
@@ -73,10 +78,17 @@ const ClientCacheSchema = Schema.Union(
     reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
   }),
   Schema.Struct({ ...settled, scope: Schema.Literal('client_turn') }),
+  // A resume and an older record with no position carry no start decision.
   Schema.Struct({
     ...settled,
     scope: Schema.Literal('conversation_delta'),
-    position: Schema.optional(Schema.Literal('fresh', 'resumed')),
+    position: Schema.Literal('fresh'),
+    codex_start: Schema.optional(CodexStartSchema),
+  }),
+  Schema.Struct({
+    ...settled,
+    scope: Schema.Literal('conversation_delta'),
+    position: Schema.optional(Schema.Literal('resumed')),
   }),
 )
 const RequestCacheSchema = Schema.Union(
@@ -109,6 +121,12 @@ function decodedCache(client: unknown, requests: unknown): CacheFields {
   if (requests === undefined) {
     const result = decodeClientCache(client)
     if (result.ok) return { client_cache: result.value }
+    // A future reason must not hide the independently measured counts.
+    // Drop just that field and validate the entire remaining reading.
+    if (isRecord(client) && client.position === 'fresh' && 'codex_start' in client) {
+      const counts = decodeClientCache({ ...client, codex_start: undefined })
+      if (counts.ok) return { client_cache: counts.value }
+    }
   } else if (client === undefined) {
     const result = decodeRequestCache(requests)
     if (result.ok) return { request_cache: result.value }

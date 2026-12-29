@@ -426,19 +426,20 @@ let test_timeline_cache_windows () =
       S.observe_agent_core_response t ~response_id:(Int.to_string ordinal)
         ~ordinal ~model:"probe" value |> Result.get_ok
     in
-    let save ?opening_request ?(cursor = R.empty_cursors) n observations =
+    let save ?opening_request ?codex_start ?(cursor = R.empty_cursors) n observations =
       let attempts = S.attempts observations in
       let resolved = S.resolve_turn ~cursor ~observed_at:now attempts in
       let winner = Option.get resolved.turn_reading in
       let runtime = O.runtime_observation_of_capture
           ~selected_model:(Some "probe") ~capture:(O.create_attempt_capture ~runtime_id ())
-          ~attempt_details_source:"fixture" ?opening_request () in
+          ~attempt_details_source:"fixture" ?opening_request ?codex_start () in
       let window = Window.capture ~attempt_count:(List.length attempts) ~resolved
           ~runtime:(Some runtime) |> Option.get in
       Dated_jsonl.append_at store ~ts:now
         (`Assoc (Keeper_metrics_record.fields Turn @
           [ "name", `String keeper; "trace_id", `String trace_id; "keeper_turn_id", `Int n
-          ; "ts_unix", `Float now; "runtime", `Assoc [ "runtime_id", `String runtime_id ]
+          ; "ts_unix", `Float now
+          ; "runtime", Keeper_unified_metrics_json_support.redacted_runtime_observation_to_json runtime
           ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json winner.resolution
           ; "cache_window", Window.to_json window ]))
     in
@@ -455,10 +456,10 @@ let test_timeline_cache_windows () =
     save 3 (finish (Some (sample ~write:9 200 (Some 195))));
     let cursor = R.set_cursor R.empty_cursors
         { runtime_id; conversation_id = "session"; cumulative = sample 1000 (Some 600) } in
-    let client observation t =
+    let client ?(position = R.Resumed) observation t =
       S.observe_client_report t
         { Keeper_client_usage_report.official_turn = 1; response_id = "response"
-        ; model = "probe"; conversation_id = "session"; position = Resumed
+        ; model = "probe"; conversation_id = "session"; position
         ; usage_scope = Runtime_usage_scope.Conversation_cumulative
         ; count = Running_count observation; vendor_total_tokens = None }
       |> Result.get_ok
@@ -475,11 +476,14 @@ let test_timeline_cache_windows () =
       in
       O.Counter_request { request; at_input; at_read = 600 }
     in
-    save ~cursor ~opening_request:(opening 1120) 4 conversation;
+    save ~cursor ~codex_start:O.Binding_changed ~opening_request:(opening 1120) 4 conversation;
     save ~cursor ~opening_request:(opening 1000) 5 conversation;
     save ~cursor ~opening_request:(opening 1320) 6 conversation;
+    let fresh = start "new" S.empty |> client ~position:Fresh (sample 900 (Some 800)) in
+    save ~codex_start:O.Binding_changed 8 fresh;
+    save 9 fresh;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 7 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 9 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -501,6 +505,13 @@ let test_timeline_cache_windows () =
         "incomplete_requests" (read n |> member "reason" |> to_string)) [ 2; 3 ];
     check "first measured request survives repeated reports" 120
       (read 4 |> member "first_request") "input_tokens";
+    Alcotest.(check string) "a fresh session reports the host's reason without inferring a miss"
+      "binding_changed" (read 8 |> member "codex_start" |> to_string);
+    List.iter (fun n -> check "the start decision leaves counts intact" 800 (read n)
+        "cache_read_input_tokens") [8; 9];
+    List.iter (fun n ->
+      Alcotest.(check bool) "a resumed, direct or older turn cannot acquire a start reason"
+        true (read n |> member "codex_start" = `Null)) [1; 4; 9];
     List.iter (fun n ->
       check "only the final counter minus the baseline" 620 (read n) "input_tokens";
       check "paired reads" 500 (read n) "cache_read_input_tokens") [ 4; 5; 6 ];

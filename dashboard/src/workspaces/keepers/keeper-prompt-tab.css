@@ -222,7 +222,8 @@
 .kpt-badge[data-tone='unchanged'] { color: var(--fg-3); }
 .kpt-badge[data-tone='info'] { background: var(--info-soft); color: var(--info-fg); }
 
-.kpt-turn-meta data.kpt-badge {
+.kpt-turn-meta data.kpt-badge,
+.kpt-diff-card-head .kpt-badge {
   height: auto;
   white-space: normal;
   overflow-wrap: anywhere;

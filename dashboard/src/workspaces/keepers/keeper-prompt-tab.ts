@@ -280,8 +280,16 @@ function formatBytes(n: number): string {
 }
 
 function formatSignedBytes(delta: number): string {
-  if (delta === 0) return '0 B'
   return `${delta > 0 ? '+' : ''}${delta.toLocaleString('en-US')} B`
+}
+
+function sizeChange(delta: number): string {
+  return delta === 0 ? '크기 동일' : `크기 ${formatSignedBytes(delta)}`
+}
+
+function blockChange(status: Exclude<BlockChangeBadge, 'unchanged'>, delta: number): string {
+  const size = status === 'changed' ? `· ${sizeChange(delta)}` : formatSignedBytes(delta)
+  return `${CHANGE_STATUS_LABELS[status]} ${size}`
 }
 
 function providerSummary(obs: Observed<ProviderInputSnapshot>): string {
@@ -692,7 +700,7 @@ function Blocks({
                         </span>
                         ${change && change.status !== 'unchanged' && html`
                           <span className="kpt-badge" data-tone=${change.status}>
-                            ${CHANGE_STATUS_LABELS[change.status]} ${formatSignedBytes(change.deltaBytes)}
+                            ${blockChange(change.status, change.deltaBytes)}
                           </span>
                         `}
                         <span className="kpt-note-muted">${BLOCK_NAMES[b.id].what}</span>
@@ -821,9 +829,7 @@ function TurnRecordBlocks({
                       <span className="mono kpt-note-muted" title=${b.digest}>${b.digest.slice(0, 12)}</span>
                       ${change !== undefined && html`
                         <span className="kpt-badge" data-tone=${change.status}>
-                          ${change.status === 'added'
-                            ? `추가됨 +${change.deltaBytes.toLocaleString('en-US')} B`
-                            : `변경됨 ${formatSignedBytes(change.deltaBytes)}`}
+                          ${blockChange(change.status, change.deltaBytes)}
                         </span>
                       `}
                       <span className="kpt-note-muted">${BLOCK_NAMES[b.block].what}</span>
@@ -885,7 +891,7 @@ function CarrierDiffCard({ carrier, diff }: {
       ? `추가됨 +${diff.to_bytes.toLocaleString('en-US')} B (+${diff.added_lines}줄)`
       : diff.status === 'removed'
         ? `제거됨 -${diff.from_bytes.toLocaleString('en-US')} B (-${diff.removed_lines}줄)`
-        : `변경됨 ${formatSignedBytes(diff.delta_bytes)} (+${diff.added_lines}/-${diff.removed_lines}줄)`
+        : `${blockChange(diff.status, diff.delta_bytes)} (+${diff.added_lines}/-${diff.removed_lines}줄)`
   return html`
     <details className="kpt-diff-card" data-carrier=${carrier}>
       <summary className="kpt-diff-card-head">
@@ -924,7 +930,7 @@ function BlockDiffCard({ item, defaultOpen }: { readonly item: BlockDiff; readon
       ? `추가됨 +${item.to_bytes.toLocaleString('en-US')} B (+${item.added_lines}줄)`
       : item.status === 'removed'
         ? `제거됨 -${item.from_bytes.toLocaleString('en-US')} B (-${item.removed_lines}줄)`
-        : `변경됨 ${formatSignedBytes(item.delta_bytes)} (+${item.added_lines}/-${item.removed_lines}줄)`
+        : `${blockChange(item.status, item.delta_bytes)} (+${item.added_lines}/-${item.removed_lines}줄)`
 
   const destNote =
     item.status === 'changed' && item.from_destination !== item.to_destination
@@ -1016,7 +1022,7 @@ function PromptDiffView({
                           <strong>${BLOCK_NAMES[c.next.block].label}</strong>
                           <span className="mono kpt-block-id">${c.next.block}</span>
                           <span className="kpt-badge" data-tone="changed">
-                            변경됨 ${c.prev.bytes.toLocaleString('en-US')} B → ${c.next.bytes.toLocaleString('en-US')} B (${formatSignedBytes(c.next.bytes - c.prev.bytes)})
+                            ${blockChange('changed', c.next.bytes - c.prev.bytes)} (${c.prev.bytes.toLocaleString('en-US')} B → ${c.next.bytes.toLocaleString('en-US')} B)
                           </span>
                           <span className="mono kpt-note-muted" title=${`${c.prev.digest} → ${c.next.digest}`}>
                             ${c.prev.digest.slice(0, 8)} → ${c.next.digest.slice(0, 8)}
@@ -1052,7 +1058,7 @@ function PromptDiffView({
         <div className="kpt-diff-stats">
           <span className="mono">${diff.from_turn_ref} → ${diff.to_turn_ref}</span>
           <span className="kpt-badge" data-tone=${diff.summary.delta_bytes > 0 ? 'added' : diff.summary.delta_bytes < 0 ? 'removed' : 'unchanged'}>
-            ${formatSignedBytes(diff.summary.delta_bytes)}
+            블록 합계 · ${sizeChange(diff.summary.delta_bytes)}
           </span>
           <span className="kpt-badge" data-tone="added">추가됨 ${diff.summary.blocks_added}</span>
           <span className="kpt-badge" data-tone="removed">제거됨 ${diff.summary.blocks_removed}</span>
@@ -1069,7 +1075,7 @@ function PromptDiffView({
           </button>
         `}
       </div>
-      <div className="kpt-note">공통 앞부분은 각 조립본의 시작부터 연속으로 같은 UTF-8 바이트입니다. 구분자와 변경된 블록 안의 일부도 포함합니다. 캐시 읽기량은 입력 토큰으로 따로 집계합니다.</div>
+      <div className="kpt-note">블록 합계는 본문 크기만 더합니다. 공통 앞부분은 각 조립본의 시작부터 연속으로 같은 UTF-8 바이트로, 구분자와 변경된 블록 안의 일부도 포함합니다. 캐시 읽기량은 입력 토큰으로 따로 집계합니다.</div>
       <${CarrierDiffCard} carrier="system_prompt" diff=${diff.system_prompt} />
       <${CarrierDiffCard} carrier="assembled" diff=${diff.assembled} />
       ${visibleBlocks.length === 0

@@ -988,6 +988,8 @@ let test_keeper_resumes_persisted_codex_thread () =
             | Ok result ->
               check string "resumed response" "MASC_RESUMED_OK" (keeper_response_text result);
               check string "official thread" "thread-1" result.session_id;
+              check bool "a resume does not inherit the previous start reason" true
+                (Option.is_none (Option.get result.runtime_observation).codex_start);
               check int "cumulative turns" 2 result.turns;
               check int "before-turn ordinal" 2 !before_turn_ordinal;
               check int "after-turn ordinal" 2 !after_turn_ordinal);
@@ -1179,6 +1181,9 @@ let test_keeper_resume_rpc_refusal_keeps_fresh_recovery () =
         | Ok result ->
           check string "resume refusal still recovers into a replacement thread"
             "replacement-thread" result.session_id;
+          check bool "a refused resume is recorded as recovery" true
+            ((Option.get result.runtime_observation).codex_start
+             = Some Runtime_observation.Recovery_restart);
           check int "replacement thread starts at its own first turn" 1 result.turns);
     let fresh_requests = captured_requests fresh_capture in
     check (list string) "next wire starts fresh after a rejected resume"

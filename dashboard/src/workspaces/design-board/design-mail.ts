@@ -5,6 +5,7 @@ import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { useEffect } from 'react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
+import { err, ok, type Result } from '../../lib/result'
 import { pushShellToast } from '../../shell/shell-state'
 import { notifySubmission } from '../keepers/chat-pending-submissions'
 import { cancelQueuedChatOperation } from '../keepers/chat-queue-api'
@@ -36,6 +37,8 @@ export interface Mail {
   send(keeper: string, design: string, pin: Pin): Promise<Delivery>
   /** Sends a word as soon as it is left, unless it goes along with an answer, and tells the person what came of it. */
   readonly tell: Tell
+  /** Words for which the conversation has no message. */
+  forAnswer(design: Design, name: string, pins: readonly Pin[]): Promise<Result<readonly Pin[], string>>
   /** The word is gone from the picture. So is the message, unless the Keeper began to read it. */
   takeBack(design: string, pin: Pin): Promise<void>
 }
@@ -134,9 +137,25 @@ export function openMail(store: DesignStore, counter: Counter, available: () => 
       }
       return became.kind !== 'unsure'
     },
+    async forAnswer(design, name, pins) {
+      const left: Pin[] = []
+      for (const pin of pins) {
+        if (!available()) return err('이 보드에 더 이상 답할 수 없습니다.')
+        const keeper = recipientOf(design, pin.draft)
+        const pending = underWay.get(deliveryOf(keeper, name, pin))
+        if ((await pending)?.kind === 'sent') continue
+        const found = await readChatOperation(keeper, messageId(name, pin))
+        if (found.ok) continue
+        if (found.error.kind !== 'not_found') {
+          return err(`${keeper}에게 보낸 말을 확인하지 못했습니다. 다시 맡겨 주세요.`)
+        }
+        left.push(pin)
+      }
+      return ok(left)
+    },
     async takeBack(name, pin) {
       const known = store.design(name).peek()
-      if (known.kind !== 'known' || joins(known.value, pin.draft, pin.at) !== undefined) return
+      if (known.kind !== 'known') return
       const keeper = recipientOf(known.value, pin.draft)
       const delivery = deliveryOf(keeper, name, pin)
       const { kind } = await (underWay.get(delivery) ?? delivery.peek())
@@ -171,12 +190,15 @@ export function useStanding({ store, mail }: Board, name: string, pin: Pin | nul
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : null
   const round = design !== null && pin !== null ? mail.joins(design, pin.draft, pin.at) : undefined
-  const keeper = design !== null && pin !== null && round === undefined ? recipientOf(design, pin.draft) : null
+  const keeper = design !== null && pin !== null ? recipientOf(design, pin.draft) : null
   useEffect(() => { if (keeper !== null && pin !== null) void mail.look(keeper, name, pin) }, [mail, keeper, name, pin])
-  if (round !== undefined) return { say: `물음 ${round.round}의 답을 맡기면 함께 갑니다.` }
   if (design === null || pin === null || keeper === null) return { say: null }
   const delivery = mail.of(keeper, name, pin).value
   const say = saysOf(keeper, delivery)
+  if (round !== undefined && delivery.kind === 'unsent') {
+    return { say: `물음 ${round.round}의 답을 맡기면 함께 갑니다.` }
+  }
+  if (round !== undefined && delivery.kind === 'unsure') return { say }
   switch (delivery.kind) {
     case 'unread':
     case 'sending': return { say }

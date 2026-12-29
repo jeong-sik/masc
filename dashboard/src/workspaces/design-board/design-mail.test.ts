@@ -114,6 +114,23 @@ it('goes along with the answer while a question on that draft waits for one', as
   expect(sent()).toEqual([])
 })
 
+it('leaves an already queued word out of an answer when the board learns of the question later', async () => {
+  openDraft()
+  await leave('더 크게')
+  await waitFor(() => expect(sent()).toHaveLength(1))
+  const round = aRound('slow-bread', 3, { 4: shots }, [4], { at: bread.pins![0]!.at })
+  bread.rounds = [round]
+
+  cleanup()
+  openAt(designQuestionLink(board, round))
+  await press('이대로 좋습니다')
+  await press('맡기기')
+
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+  expect(JSON.stringify(studio.answers[0])).not.toContain('더 크게')
+  expect(sent()).toHaveLength(1)
+})
+
 it('sends a word that was left before the board did so, when the person asks for it', async () => {
   bread.pins = [{
     id: 1, draft: 4, frame: '390', picture: shots[0]!.picture, x: 195, y: 40, say: '다시 쓸 수 있는 부품으로',

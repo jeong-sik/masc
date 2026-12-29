@@ -249,7 +249,8 @@ let terminal_reply_and_failed_lookup () =
   let owner = lookup "another-id" commands in
   let reported = accept checking_other in
   Alcotest.(check bool) "the newer manual read retains its notification" true
-    (reported.runtime.addon_action_visit = Some (owner, Check_action) &&
+    (reported.runtime.addon_action_visit =
+       Some (owner, Check_action { worker = instance_id; request = "another-id" }) &&
      reported.toast == checking_other.toast &&
      Option.is_none (Observed.to_option reported.runtime.addon_last_action_receipt));
   let stopped, _ = slash closed ("/addon forget " ^ instance_id ^ " " ^ id ^ " --allow-duplicate") in
@@ -325,6 +326,51 @@ let refresh_after_failed_lookup () =
     let _, commands = slash unknown run in
     ignore (lookup id commands))
     [missed (ack sending); ack (missed sending)]
+
+let concurrent_status () =
+  let sending, commands = slash (initial ()) run in
+  let id, first = post commands in
+  let queued = reply sending id first `Post (read id Queued None) in
+  let polling, commands = refresh queued [worker] in
+  let automatic = lookup id commands in
+  let checking, commands = slash polling ("/addon status " ^ instance_id ^ " " ^ id) in
+  let manual = lookup id commands in
+  let lost = Error (Msg.Transport (Health.Other_io "status unavailable")) in
+  let confirmed = read id Confirmed (Some (`Assoc ["exported", `Bool true])) in
+  let receive model number answer =
+    let next, commands = step model id number `Lookup answer in
+    Alcotest.(check bool) "neither read starts an action" true (commands = []);
+    next in
+  let progress = receive checking automatic (read id Running None) in
+  let mismatched = receive progress automatic (read id ~input:(`Assoc []) Confirmed (Some (`Assoc []))) in
+  Alcotest.(check bool) "progress and unrelated input cannot answer the manual request" true
+    (mismatched.runtime.addon_action_visit = checking.runtime.addon_action_visit &&
+     List.length mismatched.runtime.addon_pending_actions = 1);
+  let settled = receive checking automatic confirmed in
+  let late_error = receive settled manual lost in
+  Alcotest.(check bool) "a manual read error cannot hide the completed request" true
+    (late_error.toast == settled.toast && Option.is_some settled.toast);
+  List.iter (fun (model : Model.t) ->
+    let receipt = Option.get (Observed.to_option model.runtime.addon_last_action_receipt) in
+    Alcotest.(check bool) "the matching completion wins in either order" true
+      (receipt.request_id = id && receipt.state = Confirmed &&
+       model.runtime.addon_pending_actions = [] && model.runtime.addon_action_visit = None &&
+       Option.exists (fun (t : Model.toast) -> t.level = Model.Toast_success) model.toast))
+    [late_error; receive (receive checking manual lost) automatic confirmed;
+     receive mismatched manual confirmed];
+  let forgotten, _ = slash checking ("/addon forget " ^ instance_id ^ " " ^ id ^ " --allow-duplicate") in
+  let stale = receive forgotten manual confirmed in
+  Alcotest.(check bool) "forget releases a manual read already in flight" true
+    (stale.runtime.addon_action_visit = None && stale.toast == forgotten.toast);
+  let expired = Error (Msg.Http_error {status=401;body="";api_error=None}) in
+  let signed_out, _ = step settled id manual `Lookup expired in
+  Alcotest.(check bool) "an obsolete lookup still reports a revoked session" false
+    (Rbac.is_authenticated signed_out.auth_session);
+  let mismatch = Error (Msg.Workspace_mismatch { expected_instance=Some "before";
+    observed_instance=Some "after"; observed_workspace_sha256=None; message="changed" }) in
+  let _, commands = step settled id automatic `Lookup mismatch in
+  Alcotest.(check bool) "an obsolete refresh can still require a workspace handshake" true
+    (List.exists (function Cmd.Http_get { req=Cmd.Get_health; _ } -> true | _ -> false) commands)
 
 let retired_worker () =
   let sending, commands = slash (initial ()) run in
@@ -425,6 +471,7 @@ let receipt_recovery () =
     (fst (post commands) <> id)
 
 let () = Alcotest.run "Lane action forms" ["submit", [
+  Alcotest.test_case "Manual status and rack refresh share the confirmed result" `Quick concurrent_status;
   Alcotest.test_case "A refresh reports the result of a missed check" `Quick refresh_after_failed_lookup;
   Alcotest.test_case "Final result and failed check in either order" `Quick terminal_reply_and_failed_lookup;
   Alcotest.test_case "First refusal settles an in-flight repeat" `Quick refusal_during_repeat;

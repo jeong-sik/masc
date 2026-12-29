@@ -79,7 +79,7 @@ type pending_action = {
 
 type action_intent =
   | Submit_action
-  | Check_action
+  | Check_action of { worker : string; request : string }
   | Report_checked_action of { worker : string; request : string }
   | Repeat_action of {
       previous : pending_action;

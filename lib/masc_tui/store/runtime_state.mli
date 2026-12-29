@@ -87,7 +87,9 @@ type pending_action = {
 
 type action_intent =
   | Submit_action
-  | Check_action
+  | Check_action of { worker : string; request : string }
+      (** A manual status read has no continuation. A definitive receipt
+          for this tracked address may answer it before its own GET. *)
   | Report_checked_action of { worker : string; request : string }
       (** After a failed foreground read, the POST or a later receipt may
           still report the result. Waiting for this address alone cannot

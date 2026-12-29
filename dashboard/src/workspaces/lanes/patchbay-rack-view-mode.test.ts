@@ -417,6 +417,7 @@ describe('보기 and 편집', () => {
     await press('pb-flow-chip-1')
     await press('pb-cable-unplug')
     expect(onRack('pb-connected')).toBeNull()
+    await press('pb-expand-domain')
     await press(`pb-jack-${cable.fromJack}`)
     await press('pb-jack-keeper:music-keeper.in.inbox')
     expect(onRack('pb-jack-keeper:music-keeper.in.inbox')?.dataset.wired).toBe('true')

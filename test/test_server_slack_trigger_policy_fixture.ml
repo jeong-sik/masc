@@ -101,7 +101,9 @@ let record_external_attention ~content =
     ~admission:
       { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
       ; viewing_context = None }
-    ~content ~authored_text:content ~text:content ~files:[]
+    ~reading:
+      { Server_slack_names.authored_text = content; written_text = content; content; named_mentions = [] }
+    ~files:[]
 
 (* The names of the conversations these tests write in. The gateway asks
    Slack for a channel's name only when none is written down, so with these

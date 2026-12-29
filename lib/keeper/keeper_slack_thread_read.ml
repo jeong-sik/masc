@@ -144,16 +144,8 @@ let subteam_ids text =
     (Slack_wire_text.pieces text)
 ;;
 
-(* The message's text with every mention that only its blocks hold, as Slack
-   writes them. *)
 let mentions_wire (message : Rest.history_message) =
-  let held = ref [] in
-  let render wire =
-    held := wire :: !held;
-    wire
-  in
-  let (_ : string list) = Slack_block_text.shown ~render ~text:"" message.Rest.blocks in
-  String.concat " " (message.Rest.text :: List.rev !held)
+  Keeper_chat_slack_blocks.mentions_wire ~text:message.Rest.text message.Rest.blocks
 ;;
 
 let observed_user_ids (page : Rest.conversations_replies_ok) =

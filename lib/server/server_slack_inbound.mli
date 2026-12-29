@@ -21,7 +21,10 @@ val mark_receipt :
 
 val record_event :
   app:Server_slack_gateway_app.gateway_app -> writer:Server_slack_keeper_queue_entry.writer ->
-  registration:string option -> render:(string -> string) ->
+  registration:string option ->
+  read:
+    (blocks:Slack_block_text.t -> files:Slack_gateway_state.inbound_file list -> string ->
+     Server_slack_names.reading) ->
   context_cache:Slack_context_cache.t -> clock:_ Eio.Time.clock -> base_dir:string ->
   Slack_gateway_state.slack_event ->
   (Masc.Keeper_external_attention.item, string) result option

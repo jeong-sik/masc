@@ -12,10 +12,21 @@ val resolve_event_identity :
     where the bot's own mention is named as the app's Keeper (issue
     #28401). *)
 
-val render_text :
+type reading =
+  { authored_text : string  (** What the writer typed, without blocks or files. *)
+  ; written_text : string  (** What the message shows in Slack. *)
+  ; content : string  (** [written_text] with a line per file: what the Keeper reads. *)
+  ; named_mentions : Masc.Keeper_external_attention.named_mention list
+      (** Whom the message mentions by a name in [content], apart from the
+          app's own bot. A mention nobody could name keeps its id there. *)
+  }
+
+val read_message :
   app:Server_slack_gateway_app.gateway_app -> base_dir:string ->
   writer:Server_slack_keeper_queue_entry.writer -> ?user_directory:Slack_user_directory.t ->
-  ?bot_user_id:string -> string -> string
+  ?bot_user_id:string -> blocks:Slack_block_text.t ->
+  files:Slack_gateway_state.inbound_file list -> string -> reading
+(** A message's wire text, blocks and files as both lanes record them. *)
 
 val remember_resolved_names :
   base_dir:string -> Slack_gateway_state.slack_event -> Slack_gateway_state.slack_event

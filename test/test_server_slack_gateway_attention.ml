@@ -34,7 +34,10 @@ let record ~base_path ?(thread_ts = None)
       { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
       ; viewing_context = None }
     ~base_dir:base_path ~channel_id:"C1" ~channel_name ~thread_ts ~ts
-    ~user_id:"U1" ~user_name ~content ~authored_text:content ~text:content ~files:[]
+    ~user_id:"U1" ~user_name
+    ~reading:
+      { Server_slack_names.authored_text = content; written_text = content; content; named_mentions = [] }
+    ~files:[]
     ~mentions_bot:(urgency = A.Mention) ~route ~urgency
   |> Result.map (fun item -> item.A.event_id)
 

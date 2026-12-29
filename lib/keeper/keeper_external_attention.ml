@@ -627,6 +627,40 @@ let add_valid_slack_user acc id =
   let trimmed = String.trim id in
   if Keeper_surface_post.valid_slack_user_id trimmed then String_set.add trimmed acc else acc
 
+type named_mention =
+  { user_id : string
+  ; name : string
+  }
+
+let named_mentions_key = "named_mentions"
+
+let named_mentions_metadata = function
+  | [] -> []
+  | _ :: _ as mentions ->
+    let encoded =
+      `List
+        (List.map
+           (fun { user_id; name } -> `Assoc [ "user_id", `String user_id; "name", `String name ])
+           mentions)
+    in
+    [ named_mentions_key, Yojson.Safe.to_string encoded ]
+
+let named_mentions (item : item) =
+  let decode json =
+    match Json_util.assoc_string_opt "user_id" json, Json_util.assoc_string_opt "name" json with
+    | Some user_id, Some name -> Some { user_id; name }
+    | None, (Some _ | None) | Some _, None -> None
+  in
+  match List.filter (fun (key, _) -> String.equal key named_mentions_key) item.metadata with
+  | [] | _ :: _ :: _ -> []
+  | [ _, encoded ] ->
+    (match Yojson.Safe.from_string encoded with
+     | `List rows ->
+       let decoded = List.filter_map decode rows in
+       if List.compare_lengths decoded rows = 0 then decoded else []
+     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> []
+     | exception Yojson.Json_error _ -> [])
+
 let slack_attention_user_ids ~channel_id events =
   List.fold_left
     (fun acc (Recorded item) ->
@@ -641,8 +675,11 @@ let slack_attention_user_ids ~channel_id events =
            | (Keeper_chat_store.Keeper | Keeper_chat_store.Agent_session), (Some _ | None) ->
              acc
          in
+         (* The body holds the ids of the people it could not name; the
+            others are saved beside it. *)
          List.fold_left add_valid_slack_user acc
-           (Slack_wire_text.user_ids item.content_preview)
+           (Slack_wire_text.user_ids item.content_preview
+            @ List.map (fun mention -> mention.user_id) (named_mentions item))
        | Surface_ref.Slack _
        | Surface_ref.Dashboard _
        | Surface_ref.Discord _

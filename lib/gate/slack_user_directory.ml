@@ -235,6 +235,22 @@ type self = Connector_self_mention.t =
   | Bot_user_id_unknown
   | Bound_keeper of { bot_user_id : string; keeper_name : string }
 
+let mention_name ~self ~known_keeper_of_bot ~remembered directory ~user_id ~label =
+  let keeper_label =
+    match Connector_self_mention.label self ~user_id with
+    | Some _ as keeper_name -> keeper_name
+    | None -> known_keeper_of_bot user_id
+  in
+  match keeper_label, label with
+  | (Some _ as keeper_name), (Some _ | None) -> keeper_name
+  | None, (Some _ as written) ->
+    (* <@U…|label>: Slack already supplied the label; no fetch needed. *)
+    written
+  | None, None ->
+    let profile = Option.bind directory (fun t -> display_profile t ~user_id) in
+    let display = display_of_profile ~team_id:None ~user_id profile in
+    remembered ~team_id:display.workspace ~user_id display.label
+
 (* Slack wire text as a person reads it, before a message reaches keeper
    prompts and durable transcripts ({!Slack_wire_text.render}). This module
    adds only the user names. An unresolvable mention keeps its exact wire
@@ -242,18 +258,5 @@ type self = Connector_self_mention.t =
 let render_text directory ~self ?(known_keeper_of_bot = fun _ -> None)
     ?(remembered = fun ~team_id:_ ~user_id:_ looked_up -> looked_up)
     ?(usergroup = fun ~usergroup_id:_ -> None) ~channel text =
-  let keeper_label ~user_id =
-    match Connector_self_mention.label self ~user_id with
-    | Some _ as keeper_name -> keeper_name
-    | None -> known_keeper_of_bot user_id
-  in
-  Slack_wire_text.render text ~channel ~usergroup ~user:(fun ~user_id ~label ->
-    match keeper_label ~user_id, label with
-    | (Some _ as keeper_name), (Some _ | None) -> keeper_name
-    | None, (Some _ as written) ->
-      (* <@U…|label>: Slack already supplied the label; no fetch needed. *)
-      written
-    | None, None ->
-      let profile = Option.bind directory (fun t -> display_profile t ~user_id) in
-      let display = display_of_profile ~team_id:None ~user_id profile in
-      remembered ~team_id:display.workspace ~user_id display.label)
+  Slack_wire_text.render text ~channel ~usergroup
+    ~user:(mention_name ~self ~known_keeper_of_bot ~remembered directory)

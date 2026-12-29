@@ -41,7 +41,7 @@ let slack_file_refs (original : Keeper_external_attention.item) =
 
 let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~writer ~registration ~context_cache ~clock
     ~base_dir ~channel_id
-    ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~authored_text ~written_text ~files ~ts ~mentions_bot
+    ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
   let keeper_name = app.Server_slack_gateway_app.keeper_name in
   let effective_context_entities =
@@ -83,7 +83,7 @@ let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~writer ~regist
     Server_slack_original_messages.resolve_channel_name ~writer ~conversation ~clock ~base_dir ~app ~channel_id
   in
   Server_slack_original_messages.record_external_attention ~app ~admission ~base_dir ~channel_id
-    ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~authored_text ~text:written_text ~files
+    ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files
     ~mentions_bot:(mentions_bot || is_app_mention)
     ~route:(Slack_message_admission.route_name Server_slack_original_messages.Triggered_route) ~urgency
 
@@ -163,7 +163,7 @@ let mark_receipt ~(app : Server_slack_gateway_app.gateway_app) ~clock ~base_dir 
       "slack receipt reaction failed (channel=%s message=%s keeper=%s operation=%s): %s"
       channel_id message_ts keeper_name operation_id detail
 
-let record_event ~app ~writer ~registration ~render ~context_cache ~clock
+let record_event ~app ~writer ~registration ~read ~context_cache ~clock
     ~base_dir (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
@@ -172,9 +172,7 @@ let record_event ~app ~writer ~registration ~render ~context_cache ~clock
       ; mentioned_user_ids = _; context_entities; sender_team_id } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
-    let authored_text = render text in
-    let written_text = Keeper_chat_slack_blocks.shown_text ~render ~text blocks in
-    let text = Gw.text_with_files ~text:written_text ~files in
+    let reading = read ~blocks ~files text in
     match bot_id with
     | Some _ ->
       (* Bot/app author — skip to avoid connector loops (a bot replying to a
@@ -189,7 +187,7 @@ let record_event ~app ~writer ~registration ~render ~context_cache ~clock
       Some
         (record_inbound ~app ~writer ~registration ~context_cache ~clock
            ~base_dir ~channel_id
-           ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~authored_text ~written_text ~files ~ts
+           ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
            ~mentions_bot ~is_app_mention:false ~conversation ~context_entities))
   | Gw.App_mention { bot_id = Some _; _ } ->
     (* The same loop guard: an app's answer may mention whoever asked, so two
@@ -200,15 +198,13 @@ let record_event ~app ~writer ~registration ~render ~context_cache ~clock
   | Gw.App_mention
       { channel_id; thread_ts; user_id; user_name; text; blocks; ts; bot_id = None; files; team_id = _
       ; sender_team_id } ->
-    let authored_text = render text in
-    let written_text = Keeper_chat_slack_blocks.shown_text ~render ~text blocks in
-    let text = Gw.text_with_files ~text:written_text ~files in
+    let reading = read ~blocks ~files text in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
     Some
       (record_inbound ~app ~writer ~registration ~context_cache ~clock
          ~base_dir ~channel_id
-         ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~authored_text ~written_text ~files ~ts
+         ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
          ~mentions_bot:true
          ~is_app_mention:true
          ~conversation:None ~context_entities:[])

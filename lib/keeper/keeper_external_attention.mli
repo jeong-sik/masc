@@ -209,10 +209,25 @@ val load_recent_events : base_path:string -> keeper_name:string -> event list
     incomplete final fragment remain visible; malformed rows and store failures
     log a warning and return [[]]. *)
 
+type named_mention =
+  { user_id : string
+  ; name : string
+  }
+(** Someone a Slack message mentions whose name stands in the item's body in
+    place of their id. *)
+
+val named_mentions_metadata : named_mention list -> (string * string) list
+(** The item metadata {!named_mentions} reads back. *)
+
+val named_mentions : item -> named_mention list
+(** In the order the message mentions them. Empty when the record is absent
+    or does not decode whole. *)
+
 val slack_attention_user_ids : channel_id:string -> event list -> string list
 (** Valid Slack user ids ([U...]/[W...]) observed as human speakers
-    ([External] or [Owner]) or inline [<@U...>] / [<@W...>] mentions in
-    recorded attention events for [channel_id], sorted and deduplicated. *)
+    ([External] or [Owner]) or mentioned, by id in the body or among
+    {!named_mentions}, in recorded attention events for [channel_id], sorted
+    and deduplicated. *)
 
 type malformed_line_error =
   | Json_syntax_error of string

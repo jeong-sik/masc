@@ -19,6 +19,10 @@ val shown_text :
     as one text. A part with an account link, owner or invitation code stays
     out of conversation. *)
 
+val mentions_wire : text:string -> Slack_block_text.t -> string
+(** A message's [text], then every mention its blocks hold, as Slack writes
+    them ({!Slack_wire_text.pieces} reads the result). *)
+
 val posted_document : Yojson.Safe.t list -> string
 (** The visible document for the chat receipt. Markdown images already
     render in chat, so omit the corresponding Slack image blocks. *)

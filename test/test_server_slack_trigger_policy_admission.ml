@@ -422,6 +422,72 @@ let test_ambient_mentions_read_by_names_seen_before () =
      |> List.map (fun (Keeper_external_attention.Recorded item) ->
           item.Keeper_external_attention.content_preview))
 
+(* The body reads by names, so the people it names are saved with their ids:
+   the turn shows them, and an answer in the channel may mention them. The
+   app's own bot is the Keeper itself, and an unknown id is still in the
+   body. *)
+let test_people_named_in_a_message_keep_their_ids () =
+  with_luna_app @@ fun env sw base ->
+  let directory =
+    Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
+      ~fetch:(fun ~user_id ->
+        let named name =
+          Ok { Slack_rest_client.user_id; team_id = Some "T123"; is_bot = Some false
+             ; display_name = Some name; name = None; real_name = None }
+        in
+        match user_id with
+        | "U777" -> named "Ada"
+        | "U888" -> named "Bomi"
+        | _ -> Error (Slack_rest_client.refusal_of_code "user_not_found"))
+      ~now:(fun () -> 0.) ()
+  in
+  let blocks =
+    Slack_block_text.of_message
+      (Yojson.Safe.from_string
+         {|{"blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+              {"type":"user","user_id":"U777"},{"type":"text","text":" "},
+              {"type":"user","user_id":"U888"},{"type":"text","text":" 봐 주세요"}]}]}]}|})
+  in
+  let message ~ts ?blocks text = slack_message ~ts ~text ?blocks () in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let clock = Eio.Stdenv.clock env in
+  let dispatch, _ = recording_dispatch () in
+  let trigger event =
+    Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+      ~deliver:ignore ~user_directory:directory ~bot_user_id:"UBOT" ingress
+      ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event
+    |> expect_ingress
+  in
+  let ambient event =
+    Server_slack_event_intake.submit_ambient_event ~app:luna_app ~user_directory:directory
+      ~bot_user_id:"UBOT" ingress
+      ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch") ~clock ~base_dir:base event
+    |> expect_ingress
+  in
+  let written = "<@UBOT> <@U777> <@U999> <@U777>" in
+  trigger (message ~ts:"1710000030.000001" written);
+  trigger (message ~ts:"1710000030.000002" ~blocks "<@U777|에이다> 알림");
+  ambient (message ~ts:"1710000030.000003" written);
+  trigger (message ~ts:"1710000030.000004" "아무도 안 불러요");
+  let people ts =
+    Server_slack_original_messages.recorded_named_mentions ~base_path:base ~keeper_name:"luna"
+      ~channel_id:"C123" ~ts
+    |> List.map (fun (mention : Keeper_external_attention.named_mention) -> mention.user_id, mention.name)
+  in
+  let who = list (pair string string) in
+  check who "named once, without the Keeper itself" [ "U777", "Ada" ] (people "1710000030.000001");
+  check who "Slack's own label, and a mention only a block holds" [ "U777", "에이다"; "U888", "Bomi" ]
+    (people "1710000030.000002");
+  check who "a message nobody addressed to the Keeper" [ "U777", "Ada" ] (people "1710000030.000003");
+  check who "nobody named" [] (people "1710000030.000004");
+  check who "a message with no record" [] (people "1710000030.000099");
+  let events = Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna" in
+  check (list string) "the writer, the people named and the id nobody could name"
+    [ "U123"; "U777"; "U888"; "U999" ]
+    (Keeper_external_attention.slack_attention_user_ids ~channel_id:"C123" events);
+  check (list string) "another channel's people stay there" []
+    (Keeper_external_attention.slack_attention_user_ids ~channel_id:"C222" events)
+
 (* The Keeper reads a "[file]" line per file. The timeline shows the files
    themselves, so both lanes also record what was written without those lines. *)
 let test_both_lanes_record_the_files_of_a_message () =
@@ -764,6 +830,8 @@ let suites =
             test_personal_keeper_records_ambient_without_waking
       ; test_case "ambient original survives lost ACK and consumption" `Quick test_ambient_original_survives_lost_ack_and_consumption
       ; test_case "ambient mentions read by names seen before" `Quick test_ambient_mentions_read_by_names_seen_before
+      ; test_case "people named in a message keep their ids" `Quick
+            test_people_named_in_a_message_keep_their_ids
       ; test_case "partial ambient failure keeps original without ACK" `Quick test_partial_ambient_failure_retains_original_without_ack
       ; test_case "triggered unproven reply withholds ACK" `Quick test_triggered_unproven_dispatch_withholds_ack
       ; test_case "an app's message retains exact Slack ts" `Quick

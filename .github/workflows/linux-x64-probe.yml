@@ -1637,13 +1637,12 @@ jobs:
             if [[ -f "$link" ]]; then echo "$link"; tail -n 12 "$link"; fi
           done
           exit "$result"
-      - name: Capture the original receiver and silent export on the base revision
+      - name: Compare identical, silent, reversed, inverted and misrouted audio on both revisions
         if: ${{ !cancelled() && env.PY != '' && inputs.radio_compare }}
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/before"
-          mkdir -p "$OUT/before"
-          timeout 180 "$PY" -B addons/tests/radio_studio_browser.py --browser chromium --screens "$OUT/before" 2>&1 | tee "$OUT/before/log.txt"
+          python3 scripts/changelog-fragments.py check-files changelog.d/radio-aircheck-pcm.md
+          "$PY" -B driver/scripts/ci/radio_endurance/audio_compare.py "$RUNNER_TEMP/before/scripts/radio-aircheck.py" "$PWD/scripts/radio-aircheck.py" "$OUT/pairs" 2>&1 | tee "$OUT/pairs.log"
       - name: Compare Python diagnostics in the changed paths
         if: ${{ !cancelled() && env.PY != '' }}
         run: |

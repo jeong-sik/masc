@@ -2,10 +2,11 @@ name = "keeper_identity_link"
 domain = "keepers"
 description = """
 List the outside services (MCP servers) this Keeper can attach, and which are \
-attached. Pass provider to get the dashboard link where a person signed in to \
-the dashboard attaches it, and what that takes: a browser login, a token the \
-operator files, the Keeper's gh login, or nothing. This tool attaches nothing \
-itself; the tools of a service appear from the turn after it is attached."""
+attached. Pass provider (e.g. slack) for the signed-in dashboard connection \
+page and the saved catalog status. catalog.read_tools gives the exact model \
+names of declared reads the profile keeps. Check the current turn's tools \
+and load deferred names with keeper_tool_search. The catalog cannot confirm \
+a live login. A person connects on the dashboard and tools appear next turn."""
 # 「Slack 붙여 줘」 같은 말에만 부르는 도구라 정의를 늘 싣지 않는다.
 # 지연돼도 keeper_tool_search 목록에 이름이 남고, 부르면 그 턴에 스키마가 붙는다.
 defer_loading = true

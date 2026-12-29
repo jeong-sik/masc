@@ -104,6 +104,10 @@ let test_one_service_says_what_attaching_takes () =
   let service id = data (call config (`Assoc [ ("provider", `String id) ])) in
   let slack = service "slack" in
   Alcotest.(check string) "oauth" "browser_login" (string_field "sign_in" slack);
+  Alcotest.(check bool) "confidential app before Slack consent" true
+    (field "app_required" slack = `Bool true && field "client_secret_required" slack = `Bool true);
+  Alcotest.(check bool) "Figma can register dynamically" false
+    (List.mem_assoc "app_required" (service "figma"));
   Alcotest.(check string) "the full link"
     "https://masc.test/dashboard#/keepers/vin/config?section=oauth&provider=slack"
     (string_field "dashboard_url" slack);
@@ -113,6 +117,74 @@ let test_one_service_says_what_attaching_takes () =
   let github = service "github" in
   Alcotest.(check string) "gh login" "gh_login" (string_field "sign_in" github);
   Alcotest.(check string) "gh host" "github.com" (string_field "gh_hostname" github)
+
+let test_slack_read_discovery () =
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace.base_path in
+  let inspect () =
+    let model = data (call config (`Assoc [ "provider", `String "slack" ])) in
+    match field "catalog" model with
+    | `Assoc fields -> fields
+    | _ -> Alcotest.fail "missing catalog state"
+  in
+  let status expected =
+    let fields = inspect () in
+    Alcotest.(check string) "diagnosis" expected (string_field "status" fields);
+    Alcotest.(check bool) "unavailable tools are withheld" false (List.mem_assoc "read_tools" fields)
+  in
+  let write path text =
+    mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch text)
+  in
+  let profile = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper in
+  let catalog account =
+    Keeper_identity_tools.catalog_path ~base_path ~keeper_name:keeper ~provider_id:"slack" ~account
+  in
+  let work =
+    match Keeper_oauth_account.of_string "work" with
+    | Ok account -> account
+    | Error problem -> Alcotest.fail problem
+  in
+  let select names =
+    write profile
+      (Printf.sprintf {|[keeper]
+activation_mode = "manual"
+sandbox_profile = "docker"
+sandbox_image = "base"
+instructions = "Look up a Slack file."
+[keeper.tools]
+attached_allow = [%s]
+|} (String.concat ", " (List.map (Printf.sprintf "%S") names)))
+  in
+  status "not_attached";
+  write (catalog work) {|{"provider_id":"other","provider_label":"Other","tools":[]}|};
+  status "catalog_unavailable";
+  write (catalog work) {|{"provider_id":"slack","provider_label":"Slack","tools":[]}|};
+  status "empty";
+  write (catalog work) {|{"provider_id":"slack","provider_label":"Slack","tools":[
+    {"name":"slack_read_file","description":"Read","input_schema":{"type":"object"}},
+    {"name":"slack_search_public","description":"Find","input_schema":{"type":"object"}},
+    {"name":"slack_send_message","description":"Post","input_schema":{"type":"object"},"read_only":true}
+  ]}|};
+  write profile "broken = [";
+  status "profile_unavailable";
+  select [];
+  status "filtered";
+  select ["slack_slack_read_file"; "slack_slack_send_message"];
+  let reads () =
+    let fields = inspect () in
+    Alcotest.(check bool) "only permitted, declared reads have loadable names" true
+      (field "read_tools" fields = `List [`String "slack_slack_read_file"]);
+    field "partial" fields
+  in
+  Alcotest.(check bool) "one working login" true (reads () = `Bool false);
+  write (catalog Keeper_oauth_account.default) "{";
+  Alcotest.(check bool) "lost account is reported without losing the other" true
+    (reads () = `Bool true);
+  (match Keeper_identity_switch.set config ~actor:"test" ~keeper_name:keeper
+           ~provider_id:"slack" ~enabled:false with
+   | Ok () -> status "disabled"
+   | Error problem -> Alcotest.fail problem)
 
 let test_an_operator_token_names_its_env () =
   let root = Filename.temp_dir "masc-identity-link-overrides-" "" in
@@ -175,6 +247,8 @@ let () =
             test_attached_and_turned_off_move_groups
         ; Alcotest.test_case "one service says what attaching it takes" `Quick
             test_one_service_says_what_attaching_takes
+        ; Alcotest.test_case "Slack reads follow catalog, account, profile and switch" `Quick
+            test_slack_read_discovery
         ; Alcotest.test_case "an operator token names the env to file it under" `Quick
             test_an_operator_token_names_its_env
         ; Alcotest.test_case "with no public base, the path and a note" `Quick

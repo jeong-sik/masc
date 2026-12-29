@@ -56,7 +56,10 @@ type token_endpoint_auth_method =
   | Client_secret_post
   | Client_secret_basic
 
+type app_requirement = Optional_app | App_id | App_id_and_secret
+
 type oauth = {
+  app_requirement : app_requirement;
   client_name : string option;
   alternative_client_names : string list;
   token_endpoint_auth_method : token_endpoint_auth_method;
@@ -256,6 +259,7 @@ let optional_bool_field pairs key =
    the operator, so a login cannot supply arbitrary registration metadata. *)
 let registration_keys =
   [ "client_name"
+  ; "pre_registered"
   ; "alternative_client_names"
   ; "token_endpoint_auth_method"
   ; "scope"
@@ -277,6 +281,7 @@ let registration_fields pairs =
   in
   let in_oauth result = Result.map_error (within "oauth") result in
   let* () = in_oauth (only_fields ~known:registration_keys fields) in
+  let* pre_registered = in_oauth (optional_bool_field fields "pre_registered") in
   let* nested = in_oauth (optional_string_field fields "client_name") in
   let* alternatives = in_oauth (string_list_field fields "alternative_client_names") in
   let* method_ = in_oauth (optional_string_field fields "token_endpoint_auth_method") in
@@ -307,13 +312,24 @@ let registration_fields pairs =
   in
   let alternatives = List.map String.trim alternatives in
   let names = Option.to_list name @ alternatives in
-  if List.exists (String.exists Char.Ascii.is_control) names
+  if pre_registered && names <> []
+  then Error (Wrong_type { field = "oauth.client_name"; expected = "absent for a pre-registered app" })
+  else if pre_registered && scopes <> []
+  then Error (Wrong_type { field = "oauth.scope"; expected = "scopes saved with the pre-registered app" })
+  else if List.exists (String.exists Char.Ascii.is_control) names
   then Error (Wrong_type { field = "oauth.client_name"; expected = "free of control characters" })
   else if List.length names <> List.length (List.sort_uniq String.compare names)
   then Error (Wrong_type { field = "oauth.alternative_client_names"; expected = "distinct names" })
   else
+    let app_requirement =
+      if not pre_registered then Optional_app
+      else match token_endpoint_auth_method with
+        | Public_client -> App_id
+        | Client_secret_post | Client_secret_basic -> App_id_and_secret
+    in
     Ok
-      { client_name = name
+      { app_requirement
+      ; client_name = name
       ; alternative_client_names = alternatives
       ; token_endpoint_auth_method
       ; scopes

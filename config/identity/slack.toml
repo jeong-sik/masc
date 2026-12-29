@@ -39,7 +39,7 @@
 
 id = "slack"
 label = "Slack"
-keywords = ["슬랙", "메시지", "채널", "messages"]
+keywords = ["슬랙", "메시지", "채널", "스레드", "파일", "messages", "threads", "files"]
 mcp_url = "https://mcp.slack.com/mcp"
 
 # Keep configured HTTPS redirects. Local MCP harnesses can also register
@@ -54,11 +54,55 @@ refresh_token_file = "/home/keeper/.slack/refresh_token"
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
 
+# Remote tool names, before MASC qualifies them with the provider id.
+# Search and retrieval send a query to Slack. Everything else, including
+# allocating an upload URL, stays a write even if it has a readOnlyHint.
+# https://docs.slack.dev/ai/slack-mcp-server/
+read_tools = [
+  "slack_get_reactions",
+  "slack_list_channel_members",
+  "slack_list_user_channels",
+  "slack_read_canvas",
+  "slack_read_channel",
+  "slack_read_file",
+  "slack_read_list",
+  "slack_read_list_comments",
+  "slack_read_thread",
+  "slack_read_user_profile",
+  "slack_search_channels",
+  "slack_search_emojis",
+  "slack_search_public",
+  "slack_search_public_and_private",
+  "slack_search_users",
+]
+
+# Give collaborators the source coordinates without copying a query, a
+# private file address or the contents of the message into the activity.
+[[works_on]]
+label = "Slack 메시지"
+id = "{channel_id}/{message_ts}"
+opaque = true
+
+[[works_on]]
+label = "Slack 파일"
+id = "{file_id}"
+opaque = true
+
+[[works_on]]
+label = "Slack 캔버스"
+id = "{canvas_id}"
+opaque = true
+
+[oauth]
+pre_registered = true
+token_endpoint_auth_method = "client_secret_post"
+
 # https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/
 [client_setup]
 url = "https://api.slack.com/apps"
 limits = [
-  "Slack 워크스페이스의 앱 설치 정책이 적용됩니다. 관리자 승인이 필요할 수 있습니다.",
+  "내부 앱 또는 Marketplace 앱이 필요합니다. 워크스페이스 정책에 따라 관리자 승인이 필요할 수 있습니다.",
+  "이 연결은 동의한 사용자 계정으로 작동합니다. Keeper의 Slack 봇과 권한이 별개입니다.",
   "토큰 회전은 필수가 아닙니다. MCP 설정을 켰는지 먼저 확인하세요.",
 ]
 
@@ -75,7 +119,7 @@ say = "Agents에서 MCP 서버를 켜세요. 이 설정이 꺼져 있으면 로�
 [[client_setup.steps]]
 look = "press"
 field = "User Token Scopes"
-say = "OAuth & Permissions에서 사용할 도구에 필요한 사용자 권한만 추가하세요."
+say = "OAuth & Permissions에서 공개 채널 검색·스레드 읽기는 search:read.public channels:history, 파일 검색·읽기는 search:read.files files:read를 추가하세요. 필요한 범위만 선택하세요."
 
 [[client_setup.steps]]
 look = "type_in"
@@ -87,4 +131,4 @@ say = "같은 페이지에 이 주소를 그대로 추가하고 저장하세요.
 [[client_setup.steps]]
 look = "copy_back"
 fields = ["Client ID", "Client Secret"]
-say = "Basic Information에서 두 값을 복사하세요. OAuth Scopes를 지정할 때는 앱에 허용한 권한만 공백으로 구분해 입력하세요."
+say = "Basic Information에서 두 값을 복사하세요. OAuth Scopes에 선택한 사용자 권한을 공백으로 구분해 입력하세요. 비우면 서버가 공개한 전체 권한을 요청할 수 있습니다."

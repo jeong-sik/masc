@@ -225,7 +225,10 @@ let load ~base_path ~keeper_name ~provider_id ~account =
   match In_channel.with_open_bin path In_channel.input_all with
   | contents ->
     (match Yojson.Safe.from_string contents with
-     | json -> Result.map Option.some (catalog_of_json json)
+     | json ->
+       let* catalog = catalog_of_json json in
+       if String.equal catalog.provider_id provider_id then Ok (Some catalog)
+       else Error "the written catalog belongs to a different service"
      | exception Yojson.Json_error detail -> Error detail)
   | exception Sys_error message ->
     (match Keeper_oauth_account.presence path with
@@ -2302,44 +2305,29 @@ let agent_tools ~(provider : Provider.t) ~account catalog =
    unusable instead would leave it gone until an operator refreshed every
    account by hand, since no call would reach the stale ones. *)
 let agent_tools_of_accounts ~(provider : Provider.t) catalogs =
-  let account_of (account, _, _) = account in
-  let groups =
+  (* Preserve first appearance and account order independently of the
+     hash table's iteration order. Each loaded catalog has unique tool
+     names. Equal timestamps keep the first schema. *)
+  let groups = Hashtbl.create 16 in
+  let add_account order (account, catalog) =
     List.fold_left
-      (fun groups (account, catalog) ->
-        List.fold_left
-          (fun groups (tool : Mcp_client.tool) ->
-            let name = tool.Mcp_client.name in
-            let holder = account, catalog.discovered_at, tool in
-            match List.assoc_opt name groups with
-            | None -> groups @ [ name, (holder, []) ]
-            | Some (first, rest) ->
-              (* A catalog that lists a name twice: its first entry counts,
-                 as a lookup by name would find. *)
-              if List.exists
-                   (fun held -> Keeper_oauth_account.equal (account_of held) account)
-                   (first :: rest)
-              then groups
-              else
-                List.map
-                  (fun ((other, _) as group) ->
-                    if String.equal other name then name, (first, rest @ [ holder ])
-                    else group)
-                  groups)
-          groups catalog.tools)
-      [] catalogs
+      (fun order (tool : Mcp_client.tool) ->
+        let name = tool.name in
+        let current = catalog.discovered_at, tool in
+        match Hashtbl.find_opt groups name with
+        | None ->
+          Hashtbl.add groups name (account, [], current);
+          name :: order
+        | Some (first, rest, ((at, _) as newest)) ->
+          let latest = if Float.compare catalog.discovered_at at > 0 then current else newest in
+          Hashtbl.replace groups name (first, account :: rest, latest);
+          order)
+      order catalog.tools
   in
-  List.map
-    (fun (_, (first, rest)) ->
-      let _, _, tool =
-        List.fold_left
-          (fun ((_, newest_at, _) as newest) ((_, at, _) as holder) ->
-            if Float.compare at newest_at > 0 then holder else newest)
-          first rest
-      in
-      offer ~provider
-        ~account_choice:(Named_by_call (account_of first, List.map account_of rest))
-        ~tool)
-    groups
+  List.fold_left add_account [] catalogs
+  |> List.rev_map (fun name ->
+    let first, rest, (_, tool) = Hashtbl.find groups name in
+    offer ~provider ~account_choice:(Named_by_call (first, List.rev rest)) ~tool)
   |> offering_of
 ;;
 
@@ -2379,6 +2367,21 @@ type service_state =
   | Attached of attached_service
 ;;
 
+let load_attached ~base_path ~keeper_name ~provider ~first ~rest =
+  let choice = match rest with [] -> Only first | _ :: _ -> Named_by_call (first, rest) in
+  let catalogs, unreadable =
+    List.fold_left
+      (fun (catalogs, unreadable) account ->
+         match load ~base_path ~keeper_name ~provider_id:provider.Provider.id ~account with
+         | Ok (Some catalog) -> (account, catalog) :: catalogs, unreadable
+         (* Detached between the listing and this read. *)
+         | Ok None -> catalogs, unreadable
+         | Error problem -> catalogs, (account, problem) :: unreadable)
+      ([], []) (first :: rest)
+  in
+  { provider; choice; catalogs = List.rev catalogs; unreadable = List.rev unreadable }
+;;
+
 (* Every declared service as this Keeper's turn finds it, in declaration
    order. A disk read of what was written down when each account attached,
    not a call to a provider. Read once for the turn, not once per
@@ -2386,24 +2389,6 @@ type service_state =
 let service_states ~base_path ~keeper_name =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let switched_off = Keeper_identity_switch.disabled_providers_for_keeper ~base_path ~keeper_name in
-  let attached ~provider ~choice accounts =
-    (* Each account's catalog, read once. One that does not read is
-       remembered with why and left out. *)
-    let catalogs, unreadable =
-      List.fold_left
-        (fun (catalogs, unreadable) account ->
-           match load ~base_path ~keeper_name ~provider_id:provider.Provider.id ~account with
-           | Ok (Some catalog) -> ((account, catalog) :: catalogs, unreadable)
-           (* Detached between the listing and this read. *)
-           | Ok None -> (catalogs, unreadable)
-           | Error problem -> (catalogs, (account, problem) :: unreadable))
-        ([], []) accounts
-    in
-    Attached
-      { provider; choice
-      ; catalogs = List.rev catalogs
-      ; unreadable = List.rev unreadable }
-  in
   List.map
     (fun declaration ->
        match declaration with
@@ -2417,9 +2402,8 @@ let service_states ~base_path ~keeper_name =
             (match attached_accounts ~base_path ~keeper_name ~provider_id:provider.Provider.id with
              | Error problem -> Unusable { provider; problem }
              | Ok [] -> Not_attached provider
-             | Ok [ account ] -> attached ~provider ~choice:(Only account) [ account ]
              | Ok (first :: rest) ->
-               attached ~provider ~choice:(Named_by_call (first, rest)) (first :: rest))))
+               Attached (load_attached ~base_path ~keeper_name ~provider ~first ~rest))))
     (Keeper_oauth_declarations.all ())
 ;;
 
@@ -2465,9 +2449,9 @@ let for_turn ~base_path ~keeper_name =
           solve, but a turn that silently offered fewer tools because of it
           would leave nobody able to tell. *)
        | Unreadable_declaration { id; problem } ->
-         { acc with unusable = acc.unusable @ [ (id, problem) ] }
+         { acc with unusable = (id, problem) :: acc.unusable }
        | Unusable { provider; problem } ->
-         { acc with unusable = acc.unusable @ [ (provider.Provider.id, problem) ] }
+         { acc with unusable = (provider.Provider.id, problem) :: acc.unusable }
        (* Switched off by an operator. Not [unusable]: nothing is broken,
           and the identity screen says off while the audit log says who
           and when. Reporting it every turn would be noise about a
@@ -2476,10 +2460,11 @@ let for_turn ~base_path ~keeper_name =
        | Switched_off _ | Not_attached _ -> acc
        | Attached service ->
          let offering = offering_of_service service in
-         { offered = acc.offered @ offering.offered
-         ; unusable = acc.unusable @ offering.unusable })
+         { offered = List.rev_append offering.offered acc.offered
+         ; unusable = List.rev_append offering.unusable acc.unusable })
     { offered = []; unusable = [] }
     states
+  |> fun rev -> { offered = List.rev rev.offered; unusable = List.rev rev.unusable }
 ;;
 
 (* Whether a read can reach the service a call names, right now, and through
@@ -2546,13 +2531,15 @@ let read_admission ~base_path ~keeper_name ~kept ~provider_id =
        | Ok (Some _) | Error _ -> None)
     | Unreadable_declaration _ | Unusable _ | Switched_off _ | Not_attached _ -> None
   in
-  let readable_sentence =
-    match List.filter_map readable states with
-    | [] -> "This Keeper can read no attached service right now."
-    | ids ->
-      Printf.sprintf "Services this Keeper can read: %s." (String.concat ", " ids)
+  let refuse detail =
+    (* Only a refusal needs to project the other services' schemas. *)
+    let readable_sentence =
+      match List.filter_map readable states with
+      | [] -> "This Keeper can read no attached service right now."
+      | ids -> Printf.sprintf "Services this Keeper can read: %s." (String.concat ", " ids)
+    in
+    Error (detail ^ " " ^ readable_sentence)
   in
-  let refuse detail = Error (detail ^ " " ^ readable_sentence) in
   match List.find_opt (fun state -> String.equal (id_of_state state) provider_id) states with
   | Some (Attached ({ provider; _ } as service)) ->
     (match (unreadable_reason service, readable_choice service) with

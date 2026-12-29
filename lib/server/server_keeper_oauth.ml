@@ -311,9 +311,17 @@ type app_state =
   | App_none
   | App_problem of string
 
+let validate_saved_app ~provider app =
+  Session.validate_app ~provider (Some app)
+  |> Result.map_error Session.start_error_to_string
+;;
+
 let app_state ~base_path ~provider ~account =
   match Store.load_app ~identity_dir:(identity_dir ~base_path) ~provider ~account with
-  | Ok (Some _) -> App_on_file
+  | Ok (Some app) ->
+    (match validate_saved_app ~provider app with
+     | Ok () -> App_on_file
+     | Error problem -> App_problem problem)
   | Ok None -> App_none
   | Error problem -> App_problem problem
 ;;
@@ -493,10 +501,9 @@ let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scope
       | None, Some app -> app.scopes
       | None, None -> []
     in
-    let* () =
-      Store.save_app ~identity_dir:dir ~provider ~account
-        { Store.App.client_id = trimmed; client_secret; scopes }
-    in
+    let app = { Store.App.client_id = trimmed; client_secret; scopes } in
+    let* () = validate_saved_app ~provider app in
+    let* () = Store.save_app ~identity_dir:dir ~provider ~account app in
     Ok
       (`Assoc
         [ "provider", `String provider.Provider.id

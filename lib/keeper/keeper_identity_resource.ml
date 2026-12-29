@@ -119,16 +119,7 @@ let handle ~(config : Workspace.config) ~keeper_name ?transports ?clock ~inline_
     (* Which of an attached service's tools the profile keeps is read from
        the Keeper's file only when a read depends on it: the same selection
        the turn applies to what the services offered. *)
-    let kept offered =
-      Result.map_error
-        (fun error ->
-           Printf.sprintf "cannot read which attached tools %s's profile keeps: %s" keeper_name
-             (Keeper_types_profile.keeper_toml_load_error_to_string error))
-        (Result.map
-           (fun profile -> (Keeper_identity_tool_allow.apply ~allow:profile.Keeper_types_profile.attached_tool_allow offered).Keeper_identity_tool_allow.kept)
-           (Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path
-              keeper_name))
-    in
+    let kept = Keeper_identity_tool_allow.kept_by_profile ~base_path ~keeper_name in
     let* choice, provider =
       Tools.read_admission ~base_path ~keeper_name ~kept ~provider_id:call.provider in
     let* account = Tools.account_named_by choice call.account in

@@ -12,6 +12,8 @@
     Keepers having secret directories. *)
 
 type start_error =
+  | Missing_app
+  | Missing_app_secret
   | Discovery_failed of Keeper_oauth_discovery.error
   | Registration_failed of Keeper_oauth_registration.error
   | No_pkce_s256 of string
@@ -39,6 +41,13 @@ val format_start_error :
   string
 (** Format a {!start_error} with optional registration context ([provider_label],
     [client_name], [redirect_uri]) and status-specific next steps. *)
+
+val validate_app :
+  provider:Keeper_oauth_provider.t ->
+  Keeper_oauth_client_store.App.t option ->
+  (unit, start_error) result
+(** Check the effective app after resolving saved fields. The settings
+    form, listing and login use the same provider requirement. *)
 
 type started = {
   authorize_url : string;  (** where the operator has to go *)
@@ -72,9 +81,10 @@ val start :
   app:Keeper_oauth_client_store.filed_app option ->
       (** The app selected for this login, normally the result of
           {!Keeper_oauth_client_store.app_for_login}. Used as it
-          is, and the login records which account's app it was. Without one,
-          the login prefers CIMD, then fresh dynamic registration for
-          [redirect_uri]. *)
+          is, and the login records which account's app it was. A required
+          app or secret missing stops the login before discovery. When the
+          app is optional and absent the login prefers CIMD, then fresh
+          dynamic registration for [redirect_uri]. *)
   client_name:string ->
   redirect_uri:string ->
   keeper:string ->

@@ -9,6 +9,8 @@ module Pending = Keeper_oauth_pending
 module Store = Keeper_oauth_client_store
 
 type start_error =
+  | Missing_app
+  | Missing_app_secret
   | Discovery_failed of Discovery.error
   | Registration_failed of Registration.error
   | No_pkce_s256 of string
@@ -67,6 +69,10 @@ let registration_context ?provider_label ?client_name ?redirect_uri () =
   subject ^ details
 
 let format_start_error ?provider_label ?client_name ?redirect_uri = function
+  | Missing_app ->
+    "This provider requires a pre-registered app. Save it under Keeper Identity (앱 설정) before connecting."
+  | Missing_app_secret ->
+    "This service requires a Client Secret. Set it under Keeper Identity (앱 설정) before connecting."
   | Discovery_failed err ->
     Printf.sprintf "could not find out where authorization lives: %s"
       (Discovery.error_to_string err)
@@ -97,6 +103,15 @@ let format_start_error ?provider_label ?client_name ?redirect_uri = function
 
 let start_error_to_string err = format_start_error err
 
+let validate_app ~(provider : Provider.t) app =
+  match provider.oauth.app_requirement, app with
+  | (Provider.App_id | App_id_and_secret), None -> Error Missing_app
+  | App_id_and_secret, Some (app : Store.App.t) ->
+    (match String_util.option_trim app.client_secret with
+     | None -> Error Missing_app_secret
+     | Some _ -> Ok ())
+  | App_id, Some _ | Optional_app, _ -> Ok ()
+
 type started = {
   authorize_url : string;
   state : string;
@@ -122,6 +137,9 @@ let start
       ~ttl_sec
       ()
   =
+  (* The provider declaration decides what an operator must supply.
+     A failed local setup must not displace a pending consent. *)
+  let* () = validate_app ~provider (Option.map (fun filed -> filed.Store.app) app) in
   (* Admitted before any network call, so a restart's order is the order the
      operator asked in rather than the order discovery happened to answer. *)
   let admission =

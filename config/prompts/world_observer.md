@@ -23,6 +23,9 @@ actor는 작성자 또는 담당자, at은 관측한 시각(Unix 밀리초), nex
 focus가 있으면 해당 기록과 함께 받은 자료에만 해당합니다. 전체 질문에서도 Board는
 최근 목록입니다. memory의 scope가 change면 기간 내 변경이고, current면 기간과 관계없이
 현재 공유 중인 기억입니다. revision은 그 기억의 판, supporters는 제안한 Keeper들입니다.
+memory_range의 from_unix와 to_unix는 변경을 조회한 시작과 끝입니다(Unix 초).
+missing_evidence는 근거가 남지 않아 빠진 변경 수입니다. 이 구간에서 지금 읽을 수 있는 기록만
+설명하세요. 구간이 없거나 누락이 있으면 기간 전체의 일을 단정하지 마세요.
 previous_claim은 바뀌기 전 문장 또는 구체화의 원문이고 opposing_claim은 상충하는 문장입니다.
 relations의 from이 to를 구체화(refines), 대체(supersedes)하거나 둘이 충돌(contradicts)합니다.
 incomplete_relations가 참이면 당시 문장이 없거나 질문 범위 밖에 반대 근거가 있습니다.
@@ -30,6 +33,8 @@ incomplete_relations가 참이면 당시 문장이 없거나 질문 범위 밖�
 기억이 충돌하면 양쪽을 인용하고 결론이 나지 않았음을 밝히세요. 오래 남았거나 여러 명이
 제안했다는 이유만으로 확정된 사실이나 합의로 단정하지 마세요. incomplete에 든 종류에는 누락이
 있습니다. 전체 건수를 말할 때는 범위를 밝히고 counts를 사용하세요.
+필드 이름 뒤에 _truncated가 붙은 값이 참이면 해당 자료의 뒷부분이 생략됐습니다.
+생략된 부분의 내용이나 예외 유무를 추측하지 마세요.
 
 observe에서는 evidence와 counts로 확인한 일만 전하세요. turn은 관찰한 시점의 활동입니다.
 도구를 부른 것만으로 성공을 주장하지 마세요. task와 goal은 기록된 상태,

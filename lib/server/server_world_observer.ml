@@ -199,7 +199,7 @@ let answer ~base_path ~caller body =
   let references = Evidence.references request in
   let focus = Evidence.focus request in
   let* ledger = with_memory ~caller (fun ~reads_keeper ->
-    Ledger.read ~base_path ~reads_keeper ~focus references) in
+    Ledger.read ~base_path ~reads_keeper ~focus ~period:(Evidence.period request) references) in
   let* scene = Evidence.prepare request ledger |> Result.map_error invalid in
   (* A model can wait for a seat, retry on another provider or finish after
      access was withdrawn. Never replace an old question's evidence in place. *)

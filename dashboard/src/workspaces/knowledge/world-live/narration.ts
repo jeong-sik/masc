@@ -5,16 +5,23 @@ import { relatedMemory } from './current-memory'
 import { participants, PLACES_IN_ORDER, trail, type District, type Place, type RecordView, type Scene } from './scene'
 
 export type Mode = 'observe' | 'imagine'
-export interface Selection {
+export type Selection = {
   readonly place: Place
   /** A place follows its lead story. An individual stops on that exact record. */
   readonly key: string | null
   /** A comparison pins both endpoints. Do not silently slide it forward. */
   readonly compareTo?: string
+  readonly collection?: false
+} | {
+  /** Read the chosen memory range without making its first row the subject. */
+  readonly place: 'memory'
+  readonly key: null
+  readonly compareTo?: never
+  readonly collection: true
 }
 
 export function findFocus(scene: Scene, pick: Selection | null) {
-  if (!pick) return null
+  if (!pick || pick.collection) return null
   const rows = scene[pick.place].records
   return (pick.key === null ? rows[0] : rows.find(item => item.key === pick.key)) ?? null
 }
@@ -39,6 +46,7 @@ export function laterChange(scene: Scene, focus: RecordView, target?: string) {
 /** A historical question only sees the chosen change. A comparison needs
  * both pinned records in the current read, even during a manual refresh. */
 export function evidence(scene: Scene, pick: Selection | null): RecordView[] {
+  if (pick?.collection) return [...scene.memory.records]
   if (pick) {
     const focus = findFocus(scene, pick)
     if (!focus) return []
@@ -183,17 +191,26 @@ const taskStatus: Record<TaskStatus, string> = {
   AwaitingVerification: 'awaiting_verification', Done: 'done', Cancelled: 'cancelled',
 }
 
-export function narrate(rows: readonly RecordView[], pick: Selection | null, gaps: readonly Place[], theme: string,
-  mode: Mode, question: string | null, signal: AbortSignal) {
+export function materials(scene: Scene, pick: Selection | null) {
+  const focus = pick?.collection ? null : pick
+  return {
+    rows: evidence(scene, pick), focus, gaps: incomplete(scene, pick?.place),
+    memoryPeriod: focus ? undefined : scene.memory.memoryPeriod,
+  }
+}
+
+export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof materials>,
+  theme: string, mode: Mode, question: string | null, signal: AbortSignal) {
   const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
   return apiMutate<Story>('POST', '/api/v1/dashboard/world-observer', {
-    mode, theme, question, focus: pick ? 1 : null, incomplete: gaps,
-    ...(pick?.compareTo && { compare_to: 2 }),
+    mode, theme, question, focus: focus ? 1 : null, incomplete: gaps,
+    memory_range: memoryPeriod,
+    ...(focus?.compareTo && { compare_to: 2 }),
     evidence: rows.map(row => row.place === 'memory' ? { kind: row.place, ...row.address } : ({
       kind: row.place, state: row.place === 'task' ? taskStatus[row.state] : row.state.toLowerCase(),
       title: row.title, text: excerpt(row),
       actor: row.actor, at: row.at === null ? null : Math.trunc(row.at),
       ref: row.publicRef, next: row.next ? numbers.get(row.next) : undefined,
     })),
-  }, { signal, decode: raw => readStory(raw, rows, pick) })
+  }, { signal, decode: raw => readStory(raw, rows, focus) })
 }

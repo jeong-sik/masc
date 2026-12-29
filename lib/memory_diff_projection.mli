@@ -98,6 +98,12 @@ val world_change
 (** One entry from [World_memory_changes.read_balance_snapshot], as shown in
     the World diff. [None] for private or unproven changes. *)
 
+val world_changes_in_period :
+  from_unix:float -> to_unix:float -> World_memory_changes.balance_snapshot ->
+  world_change list * int
+(** The reader's retained changes and missing evidence count for the exact
+    bounds of an earlier World diff. Both endpoints are included. *)
+
 type world_diff =
   { observed_rev : int  (** The newest change this reader gets, [0] for none. *)
   ; range : diff_range_view

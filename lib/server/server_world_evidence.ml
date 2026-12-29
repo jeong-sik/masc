@@ -15,7 +15,7 @@ type record =
   { kind : kind
   ; state : string
   ; heading : (string * Yojson.Safe.t) list
-  ; text : string
+  ; text : String_util.truncation
   ; next : int option
   ; relations : Ledger.link list
   }
@@ -27,6 +27,7 @@ type request =
   ; inputs : input array
   ; mandatory : int list
   ; incomplete : kind list
+  ; period : Ledger.period option
   }
 
 type t =
@@ -79,7 +80,12 @@ let nonblank json name =
 ;;
 
 (* A protected value can cross the cut. Always mask a complete field first. *)
-let excerpt text = String_util.(utf8_truncate ~max_chars:720 ~suffix:"…" text |> to_string)
+let excerpt text = String_util.utf8_truncate ~max_chars:720 ~suffix:"…" text
+
+let provider_field name part =
+  let value = name, `String (String_util.to_string part) in
+  if String_util.was_truncated part then [ value; name ^ "_truncated", `Bool true ] else [ value ]
+;;
 
 let optional name encode = function
   | None -> []
@@ -129,10 +135,14 @@ let observation kind json =
   if not (List.for_all String.is_valid_utf_8 (title :: List.filter_map Fun.id [ ref_id; actor ]))
   then Error "invalid world record"
   else (
-    let field value = string (excerpt (mask value)) in
+    let optional_field name = function
+      | None -> []
+      | Some value -> provider_field name (excerpt (mask value))
+    in
     let heading =
-      [ "kind", string (kind_name kind); "state", string state; "title", field title ]
-      @ optional "ref" field ref_id @ optional "actor" field actor
+      [ "kind", string (kind_name kind); "state", string state ]
+      @ provider_field "title" (excerpt (mask title))
+      @ optional_field "ref" ref_id @ optional_field "actor" actor
       @ optional "at" integer at @ optional "next" integer next
     in
     Ok (Observed { kind; state; heading; text = excerpt text; next; relations = [] }))
@@ -168,7 +178,8 @@ let memory (item : Ledger.item) =
     @ (match item.supporters with [] -> [] | names -> [ "supporters", `List (List.map field names) ])
     @ (match item.links with [] -> [] | links -> [ "relations", `List (List.map link links) ])
   in
-  { kind = Memory; state = item.state; heading; text = mask item.detail
+  (* A free-form reason for linking two facts has no claim-size bound. *)
+  { kind = Memory; state = item.state; heading; text = excerpt (mask item.detail)
   ; next = None; relations = item.links }
 ;;
 
@@ -198,14 +209,30 @@ let counts rows =
     `Assoc [ "kind", string kind; "state", string state; "count", integer count ])
 ;;
 
+let read_period json =
+  let* bounds = Fields.optional_object_field json "memory_range" in
+  match bounds with
+  | None -> Ok None
+  | Some bounds ->
+    let* _ = Fields.object_fields ~context:"memory range" ~required:[ "from_unix"; "to_unix" ] bounds in
+    let* start = Fields.required_nullable_float_field bounds "from_unix" in
+    let* finish = Fields.required_nullable_float_field bounds "to_unix" in
+    let dated value = Float.is_finite value && Option.is_some (Ptime.of_float_s value) in
+    (match start, finish with
+     | Some from_unix, Some to_unix when dated from_unix && dated to_unix && from_unix < to_unix ->
+       Ok (Some { Ledger.from_unix; to_unix })
+     | _ -> Error "invalid memory range")
+;;
+
 let read body =
   let* fields = Server_json_object_body.fields body in
   let json = `Assoc fields in
   let* _ =
     Fields.object_fields ~context:"world observation"
       ~required:[ "mode"; "theme"; "question"; "focus"; "evidence"; "incomplete" ]
-      ~optional:[ "compare_to" ] json
+      ~optional:[ "compare_to"; "memory_range" ] json
   in
+  let* period = read_period json in
   let* mode = Fields.required_string_field json "mode" in
   let* mode =
     match mode with
@@ -251,10 +278,11 @@ let read body =
       ; "compare_to", Json_encode.option integer compare_to
       ]
     in
-    { scope = context; inputs = rows; mandatory = required; incomplete })
+    { scope = context; inputs = rows; mandatory = required; incomplete; period })
 ;;
 
 let focus request = match request.mandatory with [] -> None | n :: _ -> Some n
+let period request = request.period
 
 let references request =
   Array.to_list request.inputs
@@ -281,14 +309,23 @@ let prepare request ledger =
       Error "a comparison needs two ordered changes to one memory"
     | _ -> Ok ()
   in
+  let scope, missing_changes =
+    match Ledger.checked_period ledger with
+    | None -> request.scope, false
+    | Some ({ from_unix; to_unix }, missing) ->
+      let range = `Assoc
+        [ "from_unix", `Float from_unix; "to_unix", `Float to_unix; "missing_evidence", integer missing ]
+      in
+      ("memory_range", range) :: request.scope, missing > 0
+  in
   let gaps =
-    if Ledger.missing_relation ledger && not (List.mem Memory request.incomplete) then
+    if (missing_changes || Ledger.missing_relation ledger) && not (List.mem Memory request.incomplete) then
       Memory :: request.incomplete
     else request.incomplete
   in
   let incomplete = "incomplete", `List (List.map (fun k -> string (kind_name k)) gaps) in
   if not (Array.for_all (linked rows) rows) then Error "invalid paths"
-  else Ok { context = ("counts", `List (counts rows)) :: incomplete :: request.scope
+  else Ok { context = ("counts", `List (counts rows)) :: incomplete :: scope
           ; rows; required = request.mandatory }
 ;;
 
@@ -327,7 +364,7 @@ let with_links scene selected =
 let numbered scene ~details n =
   let row = scene.rows.(n - 1) in
   let fields = ("n", integer n) :: row.heading in
-  `Assoc (if details then ("text", string row.text) :: fields else fields)
+  `Assoc (if details then provider_field "text" row.text @ fields else fields)
 ;;
 
 let citation_numbers ~allowed json =

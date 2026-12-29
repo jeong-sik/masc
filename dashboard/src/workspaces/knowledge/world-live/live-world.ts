@@ -7,7 +7,7 @@ import { pictureChoice, reducedMotion, userPrefs } from '../../../lib/user-prefs
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
 import { CuratorConflicts } from '../curator-conflicts'
-import { Guide, type Citation, type Draft } from './guide'
+import { Guide, memoryRange, retarget, type Citation, type Draft } from './guide'
 import { Inspector } from './inspector'
 import { legendFor, VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
@@ -21,7 +21,8 @@ export function LiveWorld(props: LiveWorldProps) {
   const [pick, setPick] = useState<Selection | null>(null)
   const [draft, compose] = useState<Draft | null>(null)
   function select(next: Selection | null) {
-    compose(null)
+    const switchRange = pick?.place === 'memory' && next?.place === 'memory' && (pick.collection || next.collection)
+    compose(switchRange && draft && next ? retarget(scene, next, draft.words) : null)
     setPick(next)
   }
   const map = useRef<HTMLDivElement>(null)
@@ -65,7 +66,7 @@ export function LiveWorld(props: LiveWorldProps) {
             setMemoryScope(scope)
             // Keep an unfinished question bound until the reader explicitly
             // chooses a replacement. Changing scope must never start a call.
-            if (pick?.place === 'memory') setPick({ place: 'memory', key: null })
+            if (pick?.place === 'memory' && !pick.collection) setPick({ place: 'memory', key: null })
           }}>
           <option value="changes">기간 내 변경</option>
           <option value="current">현재 공유 기억</option>
@@ -80,7 +81,8 @@ export function LiveWorld(props: LiveWorldProps) {
     <div ref=${map}><${WorldMap} ...${view} citation=${citation} /></div>
     <div className="wl-reading">
       <${Inspector} key=${pick?.place ?? 'all'} ...${view} />
-      ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick, !pick || pick.place === 'memory' ? memoryScope : null])}
+      ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick, pick?.collection ? memoryRange(scene)
+        : !pick || pick.place === 'memory' ? memoryScope : null])}
           scene=${scene} pick=${pick} anchor=${guide}
           draft=${draft} compose=${compose}
           theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`

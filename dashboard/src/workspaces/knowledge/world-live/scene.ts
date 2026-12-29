@@ -68,6 +68,8 @@ export type RecordView = {
 
 export interface District {
   readonly memoryScope?: MemoryScope
+  /** Exact seconds from the World diff. A new read can move both bounds. */
+  readonly memoryPeriod?: { readonly from_unix: number; readonly to_unix: number }
   readonly records: readonly RecordView[]
   readonly note: string | null
   readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
@@ -214,12 +216,15 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
 }
 
 export function archive(history: WorldMemoryChronology): District {
-  const { events, missingEvidence } = history
+  const { events, missingEvidence, rangeStartSec, rangeEndSec } = history
+  const memoryPeriod = rangeStartSec === null || rangeEndSec === null ? undefined
+    : { from_unix: rangeStartSec, to_unix: rangeEndSec }
   const gaps = events.filter(missingRelation).length
   const notes = []
+  if (!memoryPeriod) notes.push('변경 기록의 조회 기간을 확인할 수 없습니다.')
   if (missingEvidence) notes.push(`이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.`)
   if (gaps) notes.push(`관계 ${gaps}건은 기록 당시의 두 문장을 확인할 수 없습니다.`)
-  return ready(events.map(change), notes.join(' ') || null, missingEvidence > 0 || gaps > 0)
+  return { ...ready(events.map(change), notes.join(' ') || null, notes.length > 0), memoryPeriod }
 }
 
 /** Follow only the explicit turn → Task → Goal references. No title or author matching. */

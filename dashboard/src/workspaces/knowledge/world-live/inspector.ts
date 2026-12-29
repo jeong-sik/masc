@@ -179,16 +179,21 @@ export function Inspector(props: View) {
   return html`<section aria-label="장소 기록">
     <div className="wl-flex">
       <h2>${namesFor(picture)[place]} · ${memory && !history ? '현재 공유 기억' : PLACES[place]}</h2>
-      <button type="button" className="btn-ghost btn-sm" onClick=${() => select(null)}>전체 장면</button>
+      <div className="wl-actions">
+        ${memory && html`<button type="button" className="btn-ghost btn-sm" aria-pressed=${Boolean(pick.collection)}
+          onClick=${() => select(pick.collection ? { place: 'memory', key: null } : { place: 'memory', key: null, collection: true })}>
+          기억 전체 선택</button>`}
+        <button type="button" className="btn-ghost btn-sm" onClick=${() => select(null)}>전체 장면</button>
+      </div>
     </div>
     ${history && html`<div className="wl-flex">
       <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
-      <div className="wl-actions">
+      ${!pick.collection && html`<div className="wl-actions">
         <button type="button" className="btn-ghost btn-sm" disabled=${!older}
           onClick=${() => older && select(choose(older))}>← 이전 기록</button>
         <button type="button" className="btn-ghost btn-sm" disabled=${!newer}
           onClick=${() => newer && select(choose(newer))}>다음 기록 →</button>
-      </div>
+      </div>`}
     </div>`}
     ${district.note && html`<small>${district.note}</small>`}
     ${pick.key && html`<div className="wl-flex">
@@ -196,12 +201,14 @@ export function Inspector(props: View) {
       ${pick.compareTo ? html`<button type="button" className="btn-ghost btn-sm"
         onClick=${() => select({ place, key: pick.key })}>변경 하나만 보기</button>`
         : later && html`<button type="button" className="btn-ghost btn-sm"
-          onClick=${() => select({ ...pick, compareTo: later.key })}>이후 변화 비교</button>`}
+          onClick=${() => select({ place, key: pick.key, compareTo: later.key })}>이후 변화 비교</button>`}
       <button type="button" className="btn-ghost btn-sm" onClick=${() => select({ place, key: null })}>
         ${history ? '최신 기록 따라가기' : '선택 해제'}
       </button>
     </div>`}
-    ${focus ? html`<${Selected} scene=${scene} row=${focus} select=${select} />`
+    ${pick.collection && rows.length ? html`<p role="status">이 범위의 기억 ${rows.length}건을 모두 선택했습니다.
+      검색은 아래 목록만 좁힙니다. 기억 하나를 누르면 그 기록을 선택합니다.</p>`
+      : focus ? html`<${Selected} scene=${scene} row=${focus} select=${select} />`
       : html`<p role="status">${district.state !== 'ready' ? report(district, place)
         : pick.key ? '선택한 기록은 지금 이 목록에서 확인할 수 없습니다.' : '현재 표시할 기록이 없습니다.'}</p>`}
     ${pick.compareTo && focus && (later ? html`<div className="wl-selected">

@@ -95,6 +95,8 @@ export interface WorldMemoryChronicleEvent {
   /** The memory the change touched, when it is on the map now. */
   readonly currentClaimId: string | null
   readonly relation?: WorldMemoryChronicleRelation
+  /** The map and log could not yet establish one reader-visible revision. */
+  readonly relationReadMismatch?: boolean
 }
 
 export function chronicleDisplayFactId(event: WorldMemoryChronicleEvent): string | null {
@@ -102,6 +104,7 @@ export function chronicleDisplayFactId(event: WorldMemoryChronicleEvent): string
 }
 
 export const RELATION_GAP_NOTICE = '관계를 기록한 당시 두 문장을 확인할 수 없습니다.'
+export const RELATION_READ_NOTICE = '지도와 변경 기록의 조회 시점이 일치할 때까지 관계 문장을 숨깁니다.'
 
 export function missingRelation(event: WorldMemoryChronicleEvent): boolean {
   return event.kind === 'edge_added' && !event.relation
@@ -231,6 +234,7 @@ function chronicleEvent(change: Change, now: WorldMemoryNow, readsAgree: boolean
         factId: change.fromFactId,
         category: current?.category ?? null,
         currentClaimId: current?.claimId ?? null,
+        relationReadMismatch: !readsAgree,
         relation: relationOf(change, now, readsAgree),
       }
     }

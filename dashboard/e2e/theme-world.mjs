@@ -91,6 +91,14 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     const asked = route.request().postDataJSON()
     questions.push(asked)
     if (asked.focus === null) {
+      if (asked.evidence.every(row => row.kind === 'memory' && row.fact_id)) {
+        const sources = ['west-tide', 'west-tide-limit'].map(id => asked.evidence.findIndex(row => row.fact_id === id) + 1)
+        return route.fulfill({ json: {
+          text: '기억 전체에서 썰물 때의 이용 규정 두 건을 찾았습니다. 서로 다른 내용을 담고 있습니다.',
+          selected: sources, sources, runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'],
+          reviewer_runtime_id: 'gallery-reader',
+        } })
+      }
       const pier = asked.evidence.findIndex(row => row.seq === 47) + 1
       return route.fulfill({ json: {
         text: 'tide가 서쪽 부두의 재개방을 알렸습니다.', selected: [pier], sources: [pier],
@@ -177,6 +185,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await hit('지금 해설')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.deepEqual(questions[1].evidence.map(row => row.kind), ['memory'])
+  assert.equal(questions[1].memory_range, undefined)
   const selectedLink = () => world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href')
   const earlier = worldMemoryReplyHref({ factId: 'pier', revision: 1, updatedSeq: 46 })
   assert.equal(await selectedLink(), earlier)
@@ -243,6 +252,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await hit('물어보기')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.equal(questions[3].focus, null)
+  assert.equal(questions[3].memory_range.to_unix, instant / 1000)
   assert.deepEqual(questions[3].evidence.find(row => row.seq === 47), { kind: 'memory', seq: 47 })
   assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'executing')
   assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
@@ -286,6 +296,22 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
   await world.locator('.wl-report').scrollIntoViewIfNeeded()
   await capture(page, size + '-world-current')
+  await hit('기억 전체 선택')
+  assert.equal(await words.inputValue(), '썰물에도 서쪽 부두를 쓸 수 있어?')
+  await shared.fill('등불')
+  assert.equal(questions.length, 6)
+  await hit('물어보기')
+  await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
+  assert.equal(questions.length, 7)
+  assert.equal(questions[6].focus, null)
+  assert.equal(questions[6].memory_range, undefined)
+  assert.deepEqual(questions[6].evidence, claims.map(({ claimId, revision }) => ({
+    kind: 'memory', fact_id: claimId, revision,
+  })))
+  assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await world.locator('.wl-report').scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-collection')
+  console.info(size, 'World selected from all current memories without sending search text or other places')
   assert.deepEqual(log.faults, [])
   console.info(size, 'World sent two conflicting current revisions outside the selected period without browser prose')
   console.info(size, 'World kept the dated report on turn replacement, cited live sources and kept a draft pinned on SSE')

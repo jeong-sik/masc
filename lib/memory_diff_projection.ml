@@ -795,6 +795,22 @@ let lacks_evidence : World_memory_changes.shared_change -> bool = function
   | Shared_edge _ | Shared_index | Private_change -> false
 ;;
 
+let world_changes filter (history : World_memory_changes.balance_snapshot) =
+  let in_range =
+    List.filter
+      (fun ((event : World_memory_types.change_event), _) ->
+         Librarian_history_window.includes filter ~at:event.recorded_at
+           ~revision:(Some event.seq))
+      history.changes
+  in
+  let missing = List.length (List.filter (fun (_, change) -> lacks_evidence change) in_range) in
+  List.filter_map (fun (event, change) -> world_change event change) in_range, missing
+;;
+
+let world_changes_in_period ~from_unix ~to_unix =
+  world_changes (Librarian_history_window.Time (from_unix, to_unix))
+;;
+
 let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
   let module Changes = World_memory_changes in
   let open Result.Syntax in
@@ -807,7 +823,7 @@ let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
         ("world memory db unavailable: " ^ World_memory_db.error_to_string (Db_unavailable detail))
   in
   let reads_fact = World_memory_types.fact_readable ~reads_keeper in
-  let* ({ Changes.changes; retained_from_seq; observed_rev; _ } as history) =
+  let* ({ Changes.retained_from_seq; observed_rev; _ } as history) =
     Changes.read_balance_snapshot ~reads_keeper ~base_path
     |> Result.map_error (fun error ->
          "world memory history unavailable: " ^ World_memory_db.error_to_string error)
@@ -821,13 +837,7 @@ let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
       Librarian_history_window.Revisions (from_rev, to_rev), Some from_rev, to_rev
   in
   let from_unix, to_unix = window_bounds filter in
-  let in_range =
-    List.filter
-      (fun ((event : World_memory_types.change_event), _) ->
-         Librarian_history_window.includes filter ~at:event.recorded_at
-           ~revision:(Some event.seq))
-      changes
-  in
+  let changes, missing_evidence = world_changes filter history in
   let total_claims_now, end_total = World_balance.counts ~reads_fact ~range:filter history in
   Ok
     { observed_rev
@@ -837,10 +847,9 @@ let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
         (fun () ->
           fleet_retrieval_heat ~now ~reads_keeper
             ~keepers_dir:(Keeper_memory_writers.binding ~base_path).keepers_dir)
-    ; missing_evidence =
-        List.length (List.filter (fun (_, change) -> lacks_evidence change) in_range)
+    ; missing_evidence
     ; retained_from_seq
-    ; changes = List.filter_map (fun (event, change) -> world_change event change) in_range
+    ; changes
     }
 ;;
 

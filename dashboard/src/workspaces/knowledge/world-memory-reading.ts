@@ -8,7 +8,8 @@ import { unixSecondsToDate } from '../../lib/format-time'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { WorldMemoryHistoryCoverage } from './world-memory-chronology'
 import {
-  WORLD_MEMORY_CHANGE_LABELS, missingRelation, recordedStatement, type WorldMemoryChronicleEvent, type WorldMemoryChronology,
+  RELATION_READ_NOTICE, WORLD_MEMORY_CHANGE_LABELS, missingRelation, recordedStatement,
+  type WorldMemoryChronicleEvent, type WorldMemoryChronology,
 } from './world-memory-chronology-model'
 import type { WorldMemoryHistoryStatus } from './world-memory-diff-reads'
 import type { WorldClaimRow } from './types'
@@ -38,6 +39,7 @@ function collectMemories(claims: readonly WorldClaimRow[], participation: Readon
   chronology: WorldMemoryChronology | null) {
   const groups = new Map<string, Memory>()
   let unresolvedRelations = 0
+  let unmatched = false
   function memoryOf(id: string) {
     const existing = groups.get(id)
     if (existing) return existing
@@ -53,14 +55,15 @@ function collectMemories(claims: readonly WorldClaimRow[], participation: Readon
   for (const event of chronology?.events ?? []) {
     if (event.kind === 'index_upserted') continue
     if (missingRelation(event)) {
-      unresolvedRelations++
+      if (event.relationReadMismatch) unmatched = true
+      else unresolvedRelations++
       continue
     }
     const memory = memoryOf(event.factId)
     memory.changes.push(event)
     if (isRevision(event)) memory.revisions++
   }
-  return { memories: [...groups.values()], unresolvedRelations }
+  return { memories: [...groups.values()], unresolvedRelations, unmatched }
 }
 
 function latestFirst(a: Memory, b: Memory) {
@@ -99,10 +102,10 @@ export function WorldMemoryReading(props: {
   const [lens, setLens] = useState<Lens>('recent')
   const [position, setPosition] = useState({ window: props.window, page: 0 })
   const [expanded, setExpanded] = useState<string | null>(null)
-  const { memories, unresolvedRelations } = useMemo(() => collectMemories(props.claims ?? EMPTY_CLAIMS, props.participation, props.chronology),
+  const { memories, unresolvedRelations, unmatched } = useMemo(() => collectMemories(props.claims ?? EMPTY_CLAIMS, props.participation, props.chronology),
     [props.claims, props.participation, props.chronology])
   // A quiet period can still have current, widely shared memories.
-  const currentFallback = lens === 'recent' && !!props.claims?.length && memories.every(row => row.changes.length === 0)
+  const currentFallback = !unmatched && lens === 'recent' && !!props.claims?.length && memories.every(row => row.changes.length === 0)
   const ranking = currentFallback ? 'participants' : lens
   const rows = useMemo(() => {
     switch (ranking) {
@@ -115,7 +118,7 @@ export function WorldMemoryReading(props: {
   const page = position.window === props.window ? Math.min(position.page, Math.max(0, pages - 1)) : 0
   const start = page * PAGE_SIZE
   const status = lens === 'participants' ? props.currentStatus : props.historyStatus
-  const partial = (props.chronology?.missingEvidence ?? 0) > 0 || unresolvedRelations > 0
+  const partial = (props.chronology?.missingEvidence ?? 0) > 0 || unresolvedRelations > 0 || unmatched
   const subject = lens === 'participants' ? '현재 공유된 기억' : '이 기간의 변경 기록'
   function setPage(next: number) {
     setPosition({ window: props.window, page: next })
@@ -135,11 +138,12 @@ export function WorldMemoryReading(props: {
       </div>
     </div>
     ${lens !== 'participants' && status === 'ready' && html`<${WorldMemoryHistoryCoverage} chronology=${props.chronology} />`}
+    ${lens !== 'participants' && unmatched && html`<p className="wc-coverage" role="status">${RELATION_READ_NOTICE}</p>`}
     ${lens !== 'participants' && unresolvedRelations > 0 && html`<p className="wc-coverage">이 기간의 공개 관계 추가 ${unresolvedRelations}건은 연결된 기억의 원문을 확인할 수 없습니다.</p>`}
     ${status !== 'ready' && html`<p className="wc-empty" role="status">${subject}${status === 'loading' ? '을 불러오는 중입니다.'
       : status === 'failed' ? '을 불러오지 못했습니다.' : '을 확인할 수 없습니다.'}</p>`}
     ${currentFallback && html`<h2>현재 공유된 기억 · 참여 Keeper순</h2>`}
-    ${status === 'ready' && (rows.length === 0 || currentFallback) && html`<p className="wc-empty" role="status">${lens === 'participants' ? '현재 조회된 공유 기억이 없습니다.'
+    ${status === 'ready' && (!unmatched || lens === 'participants') && (rows.length === 0 || currentFallback) && html`<p className="wc-empty" role="status">${lens === 'participants' ? '현재 조회된 공유 기억이 없습니다.'
         : partial ? '확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.'
         : lens === 'changed' ? '조회한 기간에 기억의 수정, 철회 또는 공개 관계 추가가 없습니다.' : '조회한 기간의 기록에 공유 기억의 변화가 없습니다.'}</p>`}
     ${rows.length > 0 && html`<ol className="wm-reading-list">

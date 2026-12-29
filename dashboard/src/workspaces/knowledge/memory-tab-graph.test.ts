@@ -234,17 +234,26 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('reads the dated from-memory in a conflict and opens its live edition separately', async () => {
+    let read = 12
     const log = fakeWorldLog([addedEdge({ seq: 13, at: '2026-12-02T05:00:00Z', fromFactId: 'from',
       endpoints: { toFactId: 'to', fromClaim: 'Observed at sea', toClaim: 'Disputed on land' } })])
     serveWorld(() => ({
-      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: read },
       claims: [{ claimId: 'from', claim: 'Revised at port' }, { claimId: 'to', claim: 'Later on land' }],
       edges: [{ fromFactId: 'from', toFactId: 'to', kind: 'CONTRADICTS', createdSeq: 13 }],
     }), log)
     renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
     const reading = within(await view.findByRole('region', { name: '공유 기억 읽기' }))
+    const withheld = /지도와 변경 기록의 조회 시점이 일치할 때까지/
+    await reading.findByText(withheld)
+    expect(reading.queryByRole('heading', { name: 'Observed at sea' })).toBeNull()
+    expect(reading.queryByRole('heading', { name: 'Revised at port' })).toBeNull()
+    expect(reading.queryByText(/연결된 기억의 원문을 확인할 수 없습니다/)).toBeNull()
+    read = log.observedRev
+    rereadMountedViews()
     const heading = await reading.findByRole('heading', { name: 'Observed at sea' })
+    expect(reading.queryByText(withheld)).toBeNull()
     const row = within(heading.closest('li')!)
     expect(row.getByText(/Disputed on land/)).toBeTruthy()
     expect(reading.queryByText('Revised at port')).toBeNull()
@@ -272,7 +281,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       ...recorded,
     ])
     log.missingEvidence = missingEvidence
-    serveWorld(() => ({ claims: [], edges: [] }), log)
+    serveWorld(() => ({ claims: [], edges: [], log: {
+      __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev,
+    } }), log)
     renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const reading = within(await within(container).findByRole('region', { name: '공유 기억 읽기' }))
     await reading.findByText(notice)

@@ -23,6 +23,15 @@ val route : Keeper_external_attention.item -> (route, string) result
 
 val key : string
 
+val bot_thread_key
+  :  team_id:string -> channel_id:string -> thread_ts:string option -> ts:string -> string
+(** The group whose first listed bot request reserves the Slack thread. *)
+
+val bot_thread_operation : Keeper_external_attention.item -> string option
+(** The exact operation of a recorded Slack bot request, only when its
+    saved reservation matches its workspace, channel and thread. This is
+    admission evidence, never proof that a reply was sent. *)
+
 val fields :
   (string * string) list ->
   ((string * Yojson.Safe.t) list * string option, string) result

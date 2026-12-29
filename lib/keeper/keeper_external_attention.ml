@@ -727,6 +727,11 @@ type location = { start : int; stop : int; number : int }
    fact. A second writer of the same group cannot race the append. *)
 let once_key = "admission_once"
 
+let reserved_group item = List.assoc_opt once_key item.metadata
+
+let reserved_by_another ~dedupe_key item =
+  Option.is_some (reserved_group item) && not (String.equal dedupe_key item.dedupe_key)
+
 type locations =
   { events : location String_map.t
   ; groups : location String_map.t
@@ -749,7 +754,7 @@ let first_items ?once ~path ~event_ids rows =
       if String_map.mem key index then index else String_map.add key here index
     in
     let events = add item.event_id locations.events in
-    let groups = match List.assoc_opt once_key item.metadata with
+    let groups = match reserved_group item with
       | None -> locations.groups
       | Some group -> add group locations.groups
     in
@@ -917,7 +922,7 @@ let with_activity_facts ?activity_text ?authored_text ~base_path item =
   let metadata = List.filter (fun (key, _) -> key <> authored_mentions_key) item.metadata in
   { item with metadata = metadata @ masked @ mentions; attachments }
 
-let observe ?once ?activity_text ?authored_text ~base_path item =
+let observe ?once ?reserved_notice ?activity_text ?authored_text ~base_path item =
   match with_activity_facts ?activity_text ?authored_text ~base_path item with
   | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
   (* Without the masked text the item would read as holding no secret, so it
@@ -927,14 +932,17 @@ let observe ?once ?activity_text ?authored_text ~base_path item =
     let capture channel =
       External_activity_capture.chat ~base_path ~keeper:item.keeper_name
         ?room:(External_activity_capture.room item.conversation.surface) ~key:item.event_id
-        channel ~source:(External_activity.Attention { event_id = item.event_id }) ~uploads:[] in
+        channel ~uploads:[] in
     let notify = match activity_channel item with
       | Some channel -> capture channel
-      | None -> ignore in
+      | None -> (fun ?source:_ _ -> ()) in
     let result = admit_with_clock ?once ~now:Time_compat.now ~base_path item in
     (match result with
      | `Added original ->
-         notify (match original.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
+         notify ~source:(External_activity.Attention { event_id = item.event_id })
+           (match original.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
+     | `Duplicate original when Option.is_some once && reserved_by_another ~dedupe_key:item.dedupe_key original ->
+       Option.iter (fun reason -> notify (External_activity.Not_taken reason)) reserved_notice
      | `Duplicate _ | `Error _ -> ());
     result
 ;;
@@ -944,8 +952,8 @@ let original_result = function
   | `Duplicate original -> Ok (`Duplicate original)
   | `Error detail -> Error detail
 
-let record_original ?once ?activity_text ?authored_text ~base_path item =
-  observe ?once ?activity_text ?authored_text ~base_path item
+let record_original ?once ?reserved_notice ?activity_text ?authored_text ~base_path item =
+  observe ?once ?reserved_notice ?activity_text ?authored_text ~base_path item
   |> original_result
 ;;
 

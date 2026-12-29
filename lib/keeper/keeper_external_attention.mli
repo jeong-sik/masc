@@ -153,8 +153,17 @@ val dedup_window_bytes : int
     include earlier rows. Exposed for tests that size input past the tail
     window. *)
 
+val reserved_group : item -> string option
+(** The one-shot group the admission index reads from this event.
+    Replays of another event in the group return the reserving event. *)
+
+val reserved_by_another : dedupe_key:string -> item -> bool
+(** Whether the stored original belongs to a different message in this
+    reservation. A redelivery of the original does not qualify. *)
+
 val record_original :
-  ?once:string -> ?activity_text:string -> ?authored_text:string ->
+  ?once:string -> ?reserved_notice:External_activity.reservation ->
+  ?activity_text:string -> ?authored_text:string ->
   base_path:string -> item -> ([ `Recorded of item | `Duplicate of item ], string) result
 (** Find the earliest event with this ID or append the new observation in
     one locked transaction. The complete log must decode. A damaged row or
@@ -165,6 +174,8 @@ val record_original :
     A second event in the group returns [`Duplicate] with the first event's
     own ID. Only a retry of that exact ID may resume its dispatch. No
     additional event is written and individual ID lookups stay exact.
+    [reserved_notice] can report this disposition to the private activity
+    page without writing a message source. It never changes admission.
 
     [activity_text] is the message as written, before the gateway added a
     line per file for the Keeper; it defaults to [content_preview]. The item's

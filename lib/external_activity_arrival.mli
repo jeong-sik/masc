@@ -11,8 +11,8 @@ type t = {
           it. It holds nothing else from the body or the headers. *)
 }
 
-val count_table : string
-(** Counts the table: 0 before the first webhook, then 1. *)
+val table : string
+(** The optional table to look for when reading a receipt page. *)
 
 val ddl : string
 

@@ -10,8 +10,9 @@ type channel =
   | Slack of { team_id : string option }
   | Telegram
   | Imessage
-type outcome = Confirmed | Not_sent | Unconfirmed
-type interaction = Message | Ambient | Reply of outcome | Post of outcome
+type outcome = Confirmed | Not_sent | Unconfirmed [@@deriving enumerate]
+type reservation = Bot_thread_reserved of Slack_ts.t
+type interaction = Message | Ambient | Not_taken of reservation | Reply of outcome | Post of outcome
 type chat_source = External_activity_chat_source.t =
   | Attention of { event_id : string }
   | Operation_reply of { operation_id : string; turn_ref : string }
@@ -76,10 +77,13 @@ let origin = function
 let status = function
   | Confirmed -> "confirmed" | Not_sent -> "not_sent" | Unconfirmed -> "unconfirmed"
 
+let outcome_of_status state =
+  List.find_opt (fun outcome -> String.equal state (status outcome)) all_of_outcome
+
 let fields = function
   | Chat { channel; room; interaction } ->
       let kind, state = match interaction with
-        | Message -> "message", "received" | Ambient -> "ambient", "received"
+        | Message | Not_taken _ -> "message", "received" | Ambient -> "ambient", "received"
         | Reply result -> "reply", status result | Post result -> "post", status result in
       let service, tenant_id = origin channel in
       service, kind, state, room, None, None, tenant_id
@@ -317,7 +321,7 @@ let source_fits source interaction = match source, interaction with
   | Attention _, (Message | Ambient) | Operation_reply _, Reply _
   | Posted_message _, (Post _ | Reply _) -> true
   | Attention _, (Reply _ | Post _) | Operation_reply _, (Message | Ambient | Post _)
-  | Posted_message _, (Message | Ambient) -> false
+  | Posted_message _, (Message | Ambient) | _, Not_taken _ -> false
 
 (* Whether a received Webhook was offered to Patchbay is a separate fact from
    its receipt, so the row stays as it is and this names the exceptions. *)
@@ -325,6 +329,24 @@ let is_kept = function
   | Webhook { delivery = Kept; _ } -> true
   | Webhook { delivery = Received | Rejected _ | Acknowledged _ | Not_dispatched | Unknown _; _ }
   | Chat _ -> false
+
+(* Same lifetime and read scope as the receipt. No original, user, upload,
+   message text or thread content is persisted for a skipped bot request. *)
+let reserved_table = "slack_bot_reservations"
+let kept_table = "webhook_kept"
+
+let record_reservation db ~event_key ts =
+  let operation = "record Slack thread reservation" in
+  let* () = exec db ~operation {|
+    CREATE TABLE IF NOT EXISTS slack_bot_reservations (
+      event_key TEXT PRIMARY KEY REFERENCES activity(event_key) ON DELETE CASCADE,
+      message_ts TEXT NOT NULL
+    ) STRICT;
+  |} in
+  statement db ~operation
+    "INSERT INTO slack_bot_reservations(event_key,message_ts) VALUES (?,?)" (fun st ->
+      let* () = bind db st [text event_key; text (Slack_ts.to_string ts)] in
+      Sql.done_ ~error:storage_failure db st ~operation)
 
 let write_row ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ?(uploads = []) ?webhook_run event =
   let service, kind, state, label, installation, http, tenant_id = fields event in
@@ -337,6 +359,8 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ?(
     @ Option.to_list tenant_id) in
   let valid_scope = match owner, event with
     | Installation, Chat _ -> false
+    | Keeper _, Chat { channel = Slack { team_id = None } | Discord _ | Telegram | Imessage;
+                       interaction = Not_taken _; _ } -> false
     | Installation, Webhook _ -> true
     | Keeper { name; principal }, (Chat _ | Webhook _) -> name <> "" && principal <> "" in
   let receipt_id =
@@ -367,7 +391,7 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ?(
       Uploads.encode Slack uploads
     | Chat { channel = Discord _; interaction = Reply _ | Post _; _ } ->
       Uploads.encode Discord uploads
-    | Chat { channel = Slack _ | Discord _; interaction = Message | Ambient; _ }
+    | Chat { channel = Slack _ | Discord _; interaction = Message | Ambient | Not_taken _; _ }
     | Chat { channel = Telegram | Imessage; _ } | Webhook _ -> None
   in
   if not valid_scope || key = "" || not (Float.is_finite at) then Error Unavailable
@@ -384,6 +408,10 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ?(
             optional text receipt_id; optional text detail_str; optional text tenant_id] in
           Sql.done_ ~error:storage_failure db st ~operation) in
         let inserted = Sqlite3.changes db = 1 in
+        let* () = match event with
+          | Chat { interaction = Not_taken (Bot_thread_reserved ts); _ } when inserted ->
+            record_reservation db ~event_key ts
+          | Chat _ | Webhook _ -> Ok () in
         let* () = match webhook_run with
           | Some run when inserted ->
               let operation = "index webhook run receipt" in
@@ -679,12 +707,22 @@ let row_json scopes st =
       | Some arrival -> ["delivery", Arrival.to_json ~first_at:at arrival]
       | None -> [] in
     let service = col 3 and kind = col 4 in
-    let uploads = Uploads.fields ~service ~kind (Sqlite3.column st 16) in
+    let reserved =
+      match service, kind, Sqlite3.column st 16 with
+      | "slack", "message", Sqlite3.Data.TEXT ts ->
+        (match Slack_ts.of_string ts with
+         | Ok id -> ["bot_thread_reserved", `String (Slack_ts.to_string id)]
+         | Error _ -> raise (Sqlite3.Error "invalid Slack receipt timestamp"))
+      | _, _, NULL -> []
+      | _, _, (NONE | INT _ | FLOAT _ | TEXT _ | BLOB _) ->
+        raise (Sqlite3.Error "invalid Slack reservation receipt")
+    in
+    let uploads = Uploads.fields ~service ~kind (Sqlite3.column st 17) in
     `Assoc (uploads @ ["id", `String (col 0); "keeper", keeper; "ts", `Float at;
       "service", `String service; "kind", `String kind; "state", `String (col 5);
       "label", optional_string 6; "installation", optional_string 7; "http_status", http;
       "receipt_id", optional_string 9; "detail", optional_string 10;
-      "tenant_id", optional_string 11] @ kept @ delivery)
+      "tenant_id", optional_string 11] @ kept @ delivery @ reserved)
 
 (* Both an inclusive start and an exclusive continuation must be present
    in this reader's view. Resolve them inside the same read transaction. *)
@@ -735,22 +773,37 @@ let selection ~view db scopes =
            [col 2; installation; col 4; col 5]),
           (" AND (at,id)<=(?,?)", [col 1; text id]))
 
+(* Optional evidence is created on first use. Inspect the schema once
+   inside the page's read transaction, never on the decisions path. *)
+let evidence_tables db =
+  let operation = "list activity evidence tables" in
+  statement db ~operation
+    "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?,?,?)" (fun st ->
+      let* () = bind db st (List.map text [kept_table; Arrival.table; reserved_table; Uploads.table]) in
+      let rec read tables =
+        match Sql.step st with
+        | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+        | Done -> Ok tables
+        | Row -> read (Sqlite3.column_text st 0 :: tables)
+      in
+      read [])
+
 let details ~view db scopes page =
   let operation = "load visible page" in
-  (* The table is made by the first arrival that was not offered. *)
-  let* marked = has_table db
-    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='webhook_kept'" in
-  let kept = if marked
+  let* tables = match view, page with
+    | Decisions, _ | (Receipts _ | Linked _ | Latest), [] -> Ok []
+    | (Receipts _ | Linked _ | Latest), _ :: _ -> evidence_tables db in
+  let kept = if List.mem kept_table tables
     then ",EXISTS(SELECT 1 FROM webhook_kept k WHERE k.event_key=activity.event_key)"
     else ",0" in
-  let* counted = has_table db Arrival.count_table in
-  let* present = match view, page with
-    | Decisions, _ | (Receipts _ | Linked _ | Latest), [] -> Ok false
-    | (Receipts _ | Linked _ | Latest), _ :: _ -> has_table db Uploads.count_table in
+  let reservation = if List.mem reserved_table tables
+    then ",(SELECT message_ts FROM slack_bot_reservations b WHERE b.event_key=activity.event_key)"
+    else ",NULL" in
   let sql, decode = match view with
     | Receipts _ | Linked _ | Latest ->
       ("SELECT id,scope,at,service,kind,state,label,installation,http,receipt_id,detail,tenant_id"
-       ^ kept ^ Arrival.columns ~present:counted ^ Uploads.select_suffix ~present), row_json
+       ^ kept ^ Arrival.columns ~present:(List.mem Arrival.table tables)
+       ^ reservation ^ Uploads.select_suffix ~present:(List.mem Uploads.table tables)), row_json
     | Decisions ->
       "SELECT id,scope,at,asked_at,approval_id,tool,outcome FROM tool_decisions WHERE id=?",
       settlement_json in

@@ -58,7 +58,8 @@ val record_external_attention :
   (Masc.Keeper_external_attention.item, string) result
 (** The durable attention producer of both the triggered and ambient lanes.
     Bot mentions share a reservation per Keeper, workspace and thread. A
-    different message in that thread returns the first original. *)
+    different message in that thread returns the first original. A separate
+    timestamp-only receipt can explain that decision in the timeline. *)
 
 val recorded_message_context :
   base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->

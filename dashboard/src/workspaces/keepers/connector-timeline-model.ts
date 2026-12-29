@@ -171,6 +171,9 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const { uploads, headline, outcome, hasFileIssues } = receiptDelivery(receipt)
   const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source,
     githubEvent && 'GitHub', githubEvent, keeper ?? '공용 작업 공간', label, operation, message?.author,
+    message?.botThreadReplies && '스레드 첫 봇 요청 bot mention',
+    receipt.kind === 'message' && receipt.reservedBotTs && `bot_thread_reserved ${receipt.reservedBotTs}`,
+    ...(message?.botThreadReplies ?? []).map(state => receiptStatus[state]),
     message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
     ...(message ? receiptDocumentSearch(message) : []),

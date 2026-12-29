@@ -2,7 +2,7 @@
     This table is written in the activity transaction and pruned by the same
     foreign key. It does not contain message text or downloadable URLs. *)
 
-val count_table : string
+val table : string
 val ddl : string
 val insert : string
 val select_suffix : present:bool -> string

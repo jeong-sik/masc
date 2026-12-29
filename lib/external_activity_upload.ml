@@ -1,7 +1,6 @@
 module U = Connector_upload
 
-let count_table =
-  "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='upload_receipts'"
+let table = "upload_receipts"
 
 let ddl = {|
   CREATE TABLE IF NOT EXISTS upload_receipts (

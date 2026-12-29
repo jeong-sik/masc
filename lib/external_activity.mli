@@ -15,7 +15,21 @@ type channel =
   | Telegram
   | Imessage
 type outcome = Confirmed | Not_sent | Unconfirmed
-type interaction = Message | Ambient | Reply of outcome | Post of outcome
+
+val status : outcome -> string
+(** The transport verdict as recorded in the [state] of a reply or post. *)
+
+val outcome_of_status : string -> outcome option
+
+type reservation = Bot_thread_reserved of Slack_ts.t
+type interaction =
+  | Message
+  | Ambient
+  | Not_taken of reservation
+      (** A listed Slack bot called an already reserved thread. A passive
+          receipt for this timestamp with no message source or uploads. *)
+  | Reply of outcome
+  | Post of outcome
 type detail_code =
   | Signature_invalid
   | Missing_credential

@@ -393,6 +393,7 @@ let ignored_label = function
   | Gw.Guest_code_sent -> "guest_code_sent"
   | Gw.Observational_event -> "observational"
   | Gw.Bot_echo -> "bot_echo"
+  | Gw.Bot_thread_reserved -> "bot_thread_reserved"
   | Gw.Empty_message -> "empty_message"
   | Gw.Oversized_message -> "oversized_message"
 ;;

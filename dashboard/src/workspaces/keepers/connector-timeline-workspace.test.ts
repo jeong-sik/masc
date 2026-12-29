@@ -2071,6 +2071,46 @@ describe('Keeper workspace connector timeline', () => {
     expect(originals.sort()).toEqual(['art', 'studio'])
   })
 
+  it('distinguishes an admitted bot request from the replies linked to it', async () => {
+    const shown = { status: 'shown', author: 'Partner', author_id: 'U1', text: '확인 부탁해요',
+      truncated: false, writer: 'sender' }
+    const received = (letter: string, ts: number, outcomes: unknown) => ({
+      ...incoming, id: letter.repeat(64), ts, message: { ...shown, bot_thread_replies: outcomes },
+    })
+    network({ activity: () => activityPage([
+      received('a', 350, []), received('b', 340, ['not_sent']), received('c', 330, ['confirmed']),
+      received('d', 320, undefined), { ...received('e', 310, []), service: 'discord' },
+      received('f', 300, ['unknown']), received('1', 290, ['unconfirmed', 'confirmed']),
+    ]) })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const summary = await view.findByText('스레드 첫 봇 요청 접수 · 답장 발송 여부 미확인')
+    const hint = summary.closest('details')!
+    expect(hint.open).toBe(false)
+    fireEvent.click(summary)
+    expect(hint.open).toBe(true)
+    expect(within(hint).getByText(/봇이 새 스레드/)).toBeTruthy()
+    expect(view.getByText('스레드 첫 봇 요청 접수 · 발신 안 됨')).toBeTruthy()
+    expect(view.getByText('스레드 첫 봇 요청 접수 · 전송 확인')).toBeTruthy()
+    const mixed = view.getByText('스레드 첫 봇 요청 접수 · 연결된 답장 기록 2건')
+    fireEvent.click(mixed)
+    expect(within(mixed.closest('details')!).getByText('전송 미확인 1건 · 전송 확인 1건')).toBeTruthy()
+    expect(view.getAllByText(/^스레드 첫 봇 요청 접수/)).toHaveLength(4)
+  })
+
+  it('explains a skipped bot mention even when the first request is on another page', async () => {
+    network({ activity: () => activityPage([{ ...incoming, bot_thread_reserved: '1710000000.000762' }]) })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const skipped = (await view.findByText('1710000000.000762')).closest('details')!
+    fireEvent.click(skipped.querySelector('summary')!)
+    expect(skipped.open).toBe(true)
+    expect(within(skipped).getByText(/새 작업은 시작하지 않았습니다/)).toBeTruthy()
+    expect(within(skipped).getByText(/봇이 새 스레드/)).toBeTruthy()
+    expect(view.queryByText('본문을 남기지 않은 기록')).toBeNull()
+    expect(view.queryByText(/^스레드 첫 봇 요청 접수/)).toBeNull()
+  })
+
   it('lists the files of an inbound message beside what was written', async () => {
     const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '', truncated: false, writer: 'sender',
       attachments: [{ name: null, media_type: 'image/png', bytes: 68 }] }

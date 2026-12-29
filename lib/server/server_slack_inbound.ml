@@ -163,6 +163,15 @@ let mark_receipt ~(app : Server_slack_gateway_app.gateway_app) ~clock ~base_dir 
       "slack receipt reaction failed (channel=%s message=%s keeper=%s operation=%s): %s"
       channel_id message_ts keeper_name operation_id detail
 
+type recording =
+  | Original of Keeper_external_attention.item
+  | Recording_failed of string
+  | Ignored of Gw.ignored_reason
+
+let recording = function
+  | Ok item -> Original item
+  | Error detail -> Recording_failed detail
+
 let record_event ~app ~writer ~registration ~read ~context_cache ~clock
     ~base_dir (ev : Gw.slack_event) =
   match ev with
@@ -172,7 +181,6 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
       ; mentioned_user_ids = _; context_entities; sender_team_id } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
-    let reading = read ~blocks ~files text in
     match bot_id with
     | Some _ ->
       (* Bot/app author — skip to avoid connector loops (a bot replying to a
@@ -180,11 +188,12 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
          here, where the outbound side is known, not in the pure FSM. *)
       Slack_observability.record_gateway_event ~route:Slack_observability.Control
         Slack_observability.Ignored;
-      None
+      Ignored Gw.Bot_echo
     | None ->
+      let reading = read ~blocks ~files text in
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
-      Some
+      recording
         (record_inbound ~app ~bot_mention:false ~writer ~registration ~context_cache ~clock
            ~base_dir ~channel_id
            ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
@@ -193,13 +202,11 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
     when writer <> Server_slack_keeper_queue_entry.Guest_message || Option.is_none registration ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Ignored;
-    None
+    Ignored Gw.Bot_echo
   | Gw.App_mention
       { channel_id; thread_ts; user_id; user_name; text; blocks; ts; bot_id; files; team_id = _
       ; sender_team_id; conversation = _ } ->
     let reading = read ~blocks ~files text in
-    Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
-      Slack_observability.App_mention;
     let bot_mention = Option.is_some bot_id in
     let result =
       record_inbound ~app ~bot_mention ~writer ~registration ~context_cache ~clock
@@ -211,20 +218,23 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
     in
     (match result with
      | Ok original when bot_mention &&
-         not (String.equal original.dedupe_key
-                (Server_slack_original_messages.slack_attention_key ~channel_id ~ts)) ->
-         None
-     | Ok _ | Error _ -> Some result)
+         Keeper_external_attention.reserved_by_another
+           ~dedupe_key:(Server_slack_original_messages.slack_attention_key ~channel_id ~ts) original ->
+         Slack_observability.record_gateway_event ~route:Control Bot_thread_reserved;
+         Ignored Gw.Bot_thread_reserved
+     | Ok _ | Error _ ->
+       Slack_observability.record_gateway_event ~route:Triggered App_mention;
+       recording result)
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
   | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ ->
     (* [submit_event] handles these directly: a reaction by [submit_reaction],
        and none of the others starts a turn. *)
-    None
+    Ignored Gw.Observational_event
   | Gw.Ignored_event _ ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Ignored;
-    None
+    Ignored Gw.Observational_event
 
 let operation_receipt ~keeper_name ~operation_id
     (outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result) =

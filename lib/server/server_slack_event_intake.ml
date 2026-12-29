@@ -82,9 +82,9 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
       in
       let read = Server_slack_names.read_message ~app ~base_dir ~writer ?user_directory ?bot_user_id in
       match Server_slack_inbound.record_event ~app ~writer ~registration ~read ~context_cache ~clock ~base_dir ev with
-      | None -> Ok (Gw.Intentionally_ignored Gw.Bot_echo)
-      | Some (Error detail) -> Server_slack_gateway_app.ingress_refusal detail
-      | Some (Ok original) ->
+      | Ignored reason -> Ok (Gw.Intentionally_ignored reason)
+      | Recording_failed detail -> Server_slack_gateway_app.ingress_refusal detail
+      | Original original ->
         Server_slack_original_dispatch.finish_original ~app ~writer ~registration ~bot_user_id ~deliver ~ingress ~dispatch_for_delivery ~clock
           ~base_dir ~event_team_id ~channel_id ~thread_ts ~ts:event_id ~user_id
           ~sender_team_id original

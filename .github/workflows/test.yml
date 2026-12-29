@@ -359,7 +359,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.patchbay_recipes
         run: |
           set -euo pipefail
-          opam exec -- dune build -j 4 test/patchbay_recipes/replay.exe
+          opam exec -- dune build -j 4 test/patchbay_recipes/patchbay_recipe_replay.exe
           cd dashboard
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile

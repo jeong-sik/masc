@@ -15,7 +15,7 @@ let member = "sender"
 
 let rosters : Engine.group_roster list =
   [{ group_id = or_fail "group" (F.validate_slug "builders");
-     members = [member, Engine.Member_idle] }]
+     members = [member, Engine.Member_busy; "ready", Engine.Member_idle; "busy", Engine.Member_busy] }]
 
 let example (source : F.out_jack) =
   let goal = Some "pilot" in
@@ -44,24 +44,27 @@ let observation (decision : Engine.dispatched_effect) =
     | Wake_keeper {keeper_name; _} -> "wake", [ "receiver", `String keeper_name ]
     | Passed_on _ -> "forward", []
     | Withheld_goal_links_unread _ -> "links_unread", []
+    | Withheld_quorum_short {required; available; _} ->
+        "quorum_short", ["required", `Int required; "available", `Int available]
     | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _
     | Trigger_patch_walk _ | Withheld_gate_shut _ | Withheld_gate_unread _
-    | Withheld_no_member _ | Withheld_quorum_short _ | Withheld_from_keeper _
+    | Withheld_no_member _ | Withheld_from_keeper _
     | Withheld_delivery_unread _ | Withheld_loop _ ->
         failwith ("Unexpected routing outcome on " ^ String.concat ", " (Engine.effect_cables decision))
   in
   let cables = List.map (fun id -> `String id) (Engine.effect_cables decision) in
   `Assoc (("kind", `String kind) :: ("cables", `List cables) :: receiver)
 
-let decide patch event =
+let decide ~owner patch event =
   let decisions = Engine.step_trigger ~patches:[patch] ~rosters
-    ~owner_of_subject:(fun ~subject_key:_ -> None)
+    ~owner_of_subject:(fun ~subject_key:_ -> owner)
     ~eval_gate:(fun ~assuming:_ _ -> failwith "Unexpected Gate in a baseline recipe")
     ~goal_links:(P.goal_links event) (P.envelope event)
   in
   `List (List.map observation decisions)
 
-let trial (draft : T.patch_doc) address =
+let trial ~owner (draft : T.patch_doc) address =
+  let decide = decide ~owner in
   let source = or_fail address (F.parse_out_jack address) in
   let event = example source in
   let envelope = P.envelope event in
@@ -85,7 +88,8 @@ let replay row =
   let draft = T.parse_toml ~id toml |> Result.map_error T.parse_error_to_string |> or_fail id in
   if draft.enabled || T.has_operator_authority draft then failwith ("Unsafe default in " ^ id);
   let inputs = U.member "sources" row |> U.to_list |> List.map U.to_string in
-  let results = List.map (fun from -> trial draft from) inputs in
+  let owner = U.member "owner" row |> U.to_string_option in
+  let results = List.map (trial ~owner draft) inputs in
   `Assoc ["id", `String id; "trials", `List results]
 
 let () =

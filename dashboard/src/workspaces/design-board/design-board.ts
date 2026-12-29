@@ -61,7 +61,7 @@ interface OpenBoard extends Board {
 }
 
 const openPins = (globalThis as any).__mode==='base'?earlierPins:currentPins
-const DesignStory = (globalThis as any).__mode==='base'?earlierStory:currentStory
+const DesignStory = ['current','activity'].includes((globalThis as any).__mode)?earlierStory:currentStory
 let opened: OpenBoard | null = null
 
 /**
@@ -161,7 +161,7 @@ function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['qu
   const round = numberIn(query.round)
   if (round !== undefined) return html`<${DesignChoose} key=${`${design}:${round}`} board=${board} design=${design} round=${round} />`
   const draft = numberIn(query.draft)
-  if ((globalThis as any).__mode==='activity'){
+  if (['activity','keep'].includes((globalThis as any).__mode)){
     const initialCompare = numberIn(query.compare)
     const initialFrame = query.frame || undefined
     const opened = draft===undefined ? null : html`<${DesignDraft} key=${design+'/'+draft} board=${board} design=${design} draft=${draft}

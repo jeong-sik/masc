@@ -64,7 +64,7 @@ export async function checkStudioPage(parent,options){
     return project({name:f.name,data:f.buffer.toString('base64')},id)
   }
   const initial=fixture('Comparison',152,'preview'),other=fixture('Different score',16,'other')
-  const pairs=sequence(["current","size","quick","bound","cv","group","fold","quickBound","quickFold"])
+  const pairs=sequence(["current","size","group","ends","near","thin","bare","tight"])
   const failures=[]
   for(const [n,mode] of pairs.entries()){
     await studioSession(parent,{...options,initial,other,mode},async(page,app)=>{

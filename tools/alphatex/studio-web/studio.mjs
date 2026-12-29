@@ -1278,6 +1278,7 @@ export function mountStudio(host, bridge) {
     if (written?.score === score && written.index === index && written.profile === ui.profile.value &&
         written.colors === colors && scoreCursor?.parentNode === ui.score) return
     if (score.tracks[index]) {
+      saved=[];delete ui.score.dataset.shelf
       const width = ui.score.clientWidth
       barBoxes = drawOriginalPart(ui.score, bridge, score, index, ui.profile.value)
       scoreCursor = document.createElement('span')
@@ -2299,30 +2300,44 @@ export function mountStudio(host, bridge) {
     ui[field].onchange = () => setSound(field, Number(ui[field].value))
   }
   const trial=window.__mode
-  const trim=['quick','quickBound','quickFold'].includes(trial)
-  const group=trial==='group'
-  const virtual=group||trial==='bound'||trial==='quickBound'
-  const fold=['fold','quickFold'].includes(trial)
-  if(trial==='cv')ui.score.dataset.cv=''
+  const trim=['near','thin','bare','tight'].includes(trial)
+  const virtual=trial!=='current'&&trial!=='size'
+  const shelf=trial==='tight'||trial==='bare'
+  const margin=trial==='thin'||trial==='tight' ? .15 : 1
   let saved=[]
   function expose(hold){
     const root=ui.score
     if(!virtual||!hold&&!saved.length||root.hidden)return
-    const y=root.scrollTop,h=root.clientHeight
-    if(!h)return
-    const rows=hold?[...root.querySelectorAll(':scope > svg')]:saved
-    saved=[]
-    for(const s of rows){
-      const t=parseFloat(s.style.top),b=t+parseFloat(s.getAttribute('height'))
-      const park=s.parentNode===root&&(b<y-h||t>y+2*h)&&(!group||s!==root.querySelector(':scope > svg:last-of-type'))
-      s.toggleAttribute(group?'data-suspend':'data-tonly',park)
-      if(park)saved.push(s)
+    const x=root.scrollLeft,y=root.scrollTop,w=root.clientWidth,h=root.clientHeight
+    if(!w||!h)return
+    if(hold){
+      const parts=[...root.querySelectorAll(':scope>svg')].map(s=>{
+        const t=parseFloat(s.style.top),l=parseFloat(s.style.left),b=t+parseFloat(s.getAttribute('height')),r=l+parseFloat(s.getAttribute('width'))
+        return {s,t,l,b,r}
+      })
+      if(!parts.length)return
+      const last=parts.reduce((a,b)=>a.b>b.b?a:b)
+      const wide=parts.reduce((a,b)=>a.r>=b.r?a:b)
+      if(shelf){
+        root.style.setProperty('--extent-x',wide.r+'px')
+        root.style.setProperty('--extent-y',last.b+'px')
+        root.dataset.shelf=''
+      }
+      saved=parts.filter(row=>shelf||trial==='group'&&row!==parts.at(-1)||trial!=='group'&&row!==last&&row!==wide)
     }
+    saved=saved.filter(({s,t,l,b,r})=>{
+      const park=s.parentNode===root&&(b<y-h*margin||t>y+h*(1+margin)||r<x-w*margin||l>x+w*(1+margin))
+      s.toggleAttribute('data-suspend',park)
+      return park
+    })
   }
-  if(virtual)ui.score.addEventListener('scroll',()=>expose(false),{passive:true})
+  if(virtual){
+    const ro=new ResizeObserver(()=>expose(false));ro.observe(ui.score)
+    ui.score.addEventListener('scroll',()=>expose(false),{passive:true})
+  }
   function partial(){
     updateTabVisibility()
-    drawRoll()
+    drawNotation()
     updateTime(tick)
   }
   function updateTabVisibility(){
@@ -2339,11 +2354,7 @@ export function mountStudio(host, bridge) {
       option.disabled = view === 'source'
       if (option.disabled && option.selected) ui.profile.value = 'score-tab'
     }
-    if(fold && score){
-      ui.score.hidden=false
-      ui.score.inert=view!=='source'
-      ui.score.toggleAttribute('data-fold',view!=='source')
-    }else ui.score.hidden = view !== 'source'
+    ui.score.hidden = view !== 'source'
     ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
     ui.paperZoom.hidden = view !== 'score'
     ui.editor.hidden = view === 'source' || !track()

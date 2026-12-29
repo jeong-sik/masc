@@ -1,6 +1,6 @@
 /** 「내력」: how a design came to be, the newest first. */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import './design-story.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -61,21 +61,35 @@ function indexStory(drafts: readonly Draft[], words: readonly Left[], width: num
   return { faces, children, notes }
 }
 
-function Drawn({ board, design, draft, index }: {
-  board: Board; design: string; draft: Draft; index: ReturnType<typeof indexStory>
-}) {
-  const { installationId, shelf } = board
+function cardFor(draft: Draft, index: ReturnType<typeof indexStory>) {
   // The store lists drafts in descending number order, including partial pages.
   const family = draft.from === null ? [] : index.children.get(draft.from) ?? []
-  const latestSibling = family[0] === draft ? family[1] : family[0]
-  const children = index.children.get(draft.n) ?? []
-  const missing = whyNoPicture(draft)
-  const words = index.notes.get(draft.n) ?? []
+  const sibling = family[0] === draft ? family[1] : family[0]
+  const { n, note, from, took, wears, who } = draft
+  return {
+    n, note, from, took, wears, who,
+    age: formatRelativeTime(draft.at), missing: whyNoPicture(draft),
+    face: index.faces.get(n),
+    parent: from !== null && index.faces.has(from) ? { face: index.faces.get(from) } : undefined,
+    branch: sibling && { n: sibling.n, count: family.length - 1 },
+    children: index.children.get(n)?.length ?? 0,
+    words: index.notes.get(n)?.map(({ key, frame, say, by }) => ({ key, frame, say, by })) ?? [],
+  }
+}
+
+// A new reading gives every draft a new object, even when only one
+// card changed. Compare that card's display data, including relatives.
+// The pictures subscribe independently in Leaf.
+const Drawn = memo(function Drawn({ board, design, card: draft }: {
+  board: Board; design: string; card: ReturnType<typeof cardFor>
+}) {
+  const { installationId, shelf } = board
+  const { missing, branch, parent, children, words } = draft
   const link = (n: number, options?: DesignDraftLinkOptions) => `#${designDraftLink(installationId, design, n, options)}`
   return html`
     <li className="db-drawn">
       <a className="db-leaves db-loose" href=${link(draft.n)} aria-label=${`시안 ${draft.n} 보기`}>
-        <${Leaf} shelf=${shelf} shot=${index.faces.get(draft.n)} />
+        <${Leaf} shelf=${shelf} shot=${draft.face} />
       </a>
       <div>
         <h2>시안 <b>${draft.n}</b></h2>
@@ -84,23 +98,23 @@ function Drawn({ board, design, draft, index }: {
         ${draft.from !== null && html`
           <div className="db-lineage">
             <a className="db-from" href=${link(draft.from)}>
-              ${index.faces.has(draft.from) && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${index.faces.get(draft.from)} /></span>`}
+              ${parent !== undefined && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${parent.face} /></span>`}
               시안 ${draft.from}에서 고침
             </a>
             <a className="db-branch-link" href=${link(draft.n, { compare: draft.from })} aria-label=${`시안 ${draft.n} · 시안 ${draft.from} 비교`}>
               앞 시안과 비교
             </a>
           </div>`}
-        ${latestSibling !== undefined && html`
+        ${branch !== undefined && html`
           <div className="db-lineage db-branch">
-            <span className="db-branch-badge">같은 바탕 갈래 · 형제 ${family.length - 1}개</span>
-            <a className="db-branch-link" href=${link(draft.n, { compare: latestSibling.n })}>
-              형제 시안 ${latestSibling.n} 비교
+            <span className="db-branch-badge">같은 바탕 갈래 · 형제 ${branch.count}개</span>
+            <a className="db-branch-link" href=${link(draft.n, { compare: branch.n })}>
+              형제 시안 ${branch.n} 비교
             </a>
           </div>`}
-        ${children.length > 1 && html`
+        ${children > 1 && html`
           <div className="db-lineage db-branch">
-            <span className="db-branch-badge">여기서 갈래 ${children.length}개</span>
+            <span className="db-branch-badge">여기서 갈래 ${children}개</span>
           </div>`}
         ${draft.wears !== null && html`<p>바탕은 ${placeOf(design, draft.wears)}에서</p>`}
         ${(Object.entries(draft.took) as [Facet, string][]).map(([facet, address]) => html`
@@ -127,10 +141,11 @@ function Drawn({ board, design, draft, index }: {
                 </li>`
             })}
           </ul>`}
-        <p className="db-quiet">${draft.who} · ${formatRelativeTime(draft.at)}</p>
+        <p className="db-quiet">${draft.who} · ${draft.age}</p>
       </div>
     </li>`
-}
+}, (previous, next) => previous.board === next.board && previous.design === next.design
+  && JSON.stringify(previous.card) === JSON.stringify(next.card))
 
 function Asked({ board: { installationId, shelf, counter }, round }: { board: Board; round: Round }) {
   const { answer, withdrawn } = round
@@ -225,7 +240,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
     const index = indexStory(design.drafts, words ?? [], width)
     return storyOf(design).map(event => {
       switch (event.kind) {
-        case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} draft=${event.draft} index=${index} />`
+        case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} card=${cardFor(event.draft, index)} />`
         case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
         case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
       }

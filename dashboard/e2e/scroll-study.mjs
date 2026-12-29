@@ -156,7 +156,7 @@ export async function switchStudy(page,app,mode,n) {
   await el('score').evaluate(el=>el.scrollTop=0)
   await page.evaluate(async()=>{for(let i=0;i<4;i++)await new Promise(requestAnimationFrame)})
   const wide=await el('score').evaluate(el=>[...el.querySelectorAll(':scope>svg')].reduce((w,s)=>Math.max(w,s.getBoundingClientRect().width),0))
-  const moves=[]
+  const before=await el('score').evaluate(node=>[node.scrollWidth,node.scrollHeight]);const moves=[]
   for(let i=0;i<5;i++){
     for(const next of ['scoreView','sourceView']){
       await app.evaluate(root=>{
@@ -200,7 +200,24 @@ export async function switchStudy(page,app,mode,n) {
     }
   }
   console.info('FRAME_SWITCH '+JSON.stringify({mode,n,wide,moves}))
-  if(n>=9)return
+  const after=await el('score').evaluate(async node=>{
+    const results=[],height=node.clientHeight,full=node.scrollHeight
+    const frame=()=>new Promise(requestAnimationFrame)
+    const rows=[...node.querySelectorAll(':scope > svg')].map(svg=>({svg,top:parseFloat(svg.style.top),bottom:parseFloat(svg.style.top)+parseFloat(svg.getAttribute('height'))}))
+    for(const amount of [0,1,.45,.82,0]){
+      node.scrollTop=(full-height)*amount
+      await frame()
+      await frame()
+      const y=node.scrollTop
+      const active=rows.filter(({top,bottom})=>bottom>y+1&&top<y+height-1)
+      results.push({y,count:active.length,blank:active.filter(({svg})=>!svg.hasChildNodes()||!svg.getBoundingClientRect().height).length})
+    }
+    return{limits:[node.scrollWidth,node.scrollHeight],results}
+  })
+  console.info('FRAME_BOUND '+JSON.stringify({mode,n,before,after}))
+  assert.deepEqual(after.limits,before)
+  assert(after.results.every(r=>r.blank===0))
+  if(n>=8)return
   await el('scoreView').click()
   await page.setViewportSize({width:390,height:844})
   await el('sourceView').click()

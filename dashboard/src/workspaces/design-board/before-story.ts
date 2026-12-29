@@ -6,16 +6,16 @@ import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designQuestionLink, type DesignDraftLinkOptions } from '../../routes/paths'
 import { formatBytes } from '../settings/settings-number-format'
-import type { Draft, Facet, Release, Round } from './design-answers'
+import type { Draft, Facet, Release, Round, Shot } from './design-answers'
 import type { Board } from './design-board'
-import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './before-frames'
+import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './design-frames'
 import { FACET_NAMES, personOf, Reasons, saidIn } from './design-hand'
-import { Leaf, useNear, useTable } from './before-leaf'
+import { Leaf, useNear, useTable } from './design-leaf'
 import { frameLabel } from './design-look'
 import { sayingOf } from './design-marks'
 import { Note } from './design-note'
 import type { Shelf } from './design-pictures'
-import type { Left } from './before-pins'
+import type { Left } from './design-pins'
 import { glassOf } from './design-pinning'
 import { DesignReaders } from './design-readers'
 import { ReleaseFiles } from './design-release-files'
@@ -41,12 +41,12 @@ const placeOf = (design: string, address: string) =>
 
 /** A story can contain hundreds of revisions. Build each family and each
  *  set of notes once. Only the newest sibling other than this draft is shown. */
-function indexStory(drafts: readonly Draft[], words: readonly Left[]) {
-  const byNumber = new Map<number, Draft>()
+function indexStory(drafts: readonly Draft[], words: readonly Left[], width: number) {
+  const faces = new Map<number, Shot | undefined>()
   const children = new Map<number, Draft[]>()
   const notes = new Map<number, Left[]>()
   for (const draft of drafts) {
-    byNumber.set(draft.n, draft)
+    faces.set(draft.n, faceOf(draft, width))
     if (draft.from === null) continue
     const family = children.get(draft.from)
     if (family) family.push(draft)
@@ -58,14 +58,13 @@ function indexStory(drafts: readonly Draft[], words: readonly Left[]) {
     if (group) group.push(word)
     else notes.set(word.draft, [word])
   }
-  return { byNumber, children, notes }
+  return { faces, children, notes }
 }
 
 function Drawn({ board, design, draft, index }: {
   board: Board; design: string; draft: Draft; index: ReturnType<typeof indexStory>
 }) {
   const { installationId, shelf } = board
-  const from = draft.from === null ? undefined : index.byNumber.get(draft.from)
   // The store lists drafts in descending number order, including partial pages.
   const family = draft.from === null ? [] : index.children.get(draft.from) ?? []
   const latestSibling = family[0] === draft ? family[1] : family[0]
@@ -76,7 +75,7 @@ function Drawn({ board, design, draft, index }: {
   return html`
     <li className="db-drawn">
       <a className="db-leaves db-loose" href=${link(draft.n)} aria-label=${`시안 ${draft.n} 보기`}>
-        <${Leaf} shelf=${shelf} shot=${faceOf(draft)} />
+        <${Leaf} shelf=${shelf} shot=${index.faces.get(draft.n)} />
       </a>
       <div>
         <h2>시안 <b>${draft.n}</b></h2>
@@ -85,7 +84,7 @@ function Drawn({ board, design, draft, index }: {
         ${draft.from !== null && html`
           <div className="db-lineage">
             <a className="db-from" href=${link(draft.from)}>
-              ${from !== undefined && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(from)} /></span>`}
+              ${index.faces.has(draft.from) && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${index.faces.get(draft.from)} /></span>`}
               시안 ${draft.from}에서 고침
             </a>
             <a className="db-branch-link" href=${link(draft.n, { compare: draft.from })} aria-label=${`시안 ${draft.n} · 시안 ${draft.from} 비교`}>
@@ -216,9 +215,22 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
   const { table, onScroll } = useTable(`${installationId}/${name}`)
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : undefined
-  const story = useMemo(() => design === undefined ? [] : storyOf(design), [design])
   const words = design && board.pins.of(name)
-  const index = useMemo(() => indexStory(design?.drafts ?? [], words ?? []), [design?.drafts, words])
+  const width = window.innerWidth
+  // Revisiting a design shows its last reading while the next one arrives.
+  // Changes to the status and toolbar leave the cards and their links alone.
+  // Each thumbnail and each answer still follows its own signal.
+  const story = useMemo(() => {
+    if (!design) return []
+    const index = indexStory(design.drafts, words ?? [], width)
+    return storyOf(design).map(event => {
+      switch (event.kind) {
+        case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} draft=${event.draft} index=${index} />`
+        case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
+        case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
+      }
+    })
+  }, [board, design, name, width, words])
   const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole
 
@@ -238,13 +250,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
         <p role="alert">${trouble}</p>
         <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}
       <ol className="db-story" aria-label="내력, 새것부터">
-        ${design !== undefined && story.map((event) => {
-          switch (event.kind) {
-            case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} draft=${event.draft} index=${index} />`
-            case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
-            case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
-          }
-        })}
+        ${story}
       </ol>
       ${!whole && trouble === undefined && html`<p role="status">내력을 읽고 있습니다.</p>`}
       ${whole && story.length === 0 && html`<p role="status">아직 시안이 없습니다.</p>`}

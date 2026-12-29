@@ -52,7 +52,7 @@ async function card(page, colour, title) {
 async function scrollHistory({ page, board, installation, designs, cards, capture, origin, mode, n }) {
   // Keep the assets identical across revisions to isolate the cost of
   // scrolling the board from the cost of downloading and decoding images.
-  const design = 'season', count = n<12?160:11
+  const design = 'season', count = n<16?160:11
   const drafts = Array.from({ length: count }, (_, i) => {
     const n = count - i
     return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1 })

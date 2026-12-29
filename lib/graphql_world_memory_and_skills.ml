@@ -20,6 +20,7 @@ type 'ctx fields =
   }
 
 let make_fields (type ctx)
+    ~(reviews : ctx Graphql_world_memory_review.fields)
     ~(authorize :
        ctx ->
        parent:string ->
@@ -596,6 +597,7 @@ let make_fields (type ctx)
           ; Schema.field "observerLimits" ~typ:(Schema.non_null observer_limits_typ) ~args:Arg.[]
               ~doc:"Question and excerpt limits in Unicode scalar values, including any ellipsis."
               ~resolve:(fun _ _ -> ())
+          ; Graphql_world_memory_review.current_field reviews (fun record -> record.wm_view)
           ; Schema.field "digest"
               ~typ:world_memory_digest_typ
               ~args:Arg.[]

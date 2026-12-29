@@ -5353,6 +5353,7 @@ type Mutation {
   saveWikiPage(input: SaveWikiPageInput!): SaveWikiPageResult!
   saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
   deleteWebPushSubscription(id: String!): Boolean!
+  saveWorldMemoryReview(decision: WorldMemoryReviewDecision!, expectedChangeId: String, scope: WorldMemoryReviewScope!, seq: Int!, version: String!): WorldMemoryReviewResult!
   createDirectBoardPost(input: CreateDirectBoardPostInput!): CreateBoardPostResult!
   createBoardPost(input: CreateBoardPostInput!): CreateBoardPostResult!
   createBoardSubBoard(input: CreateBoardSubBoardInput!): CreateBoardSubBoardResult!
@@ -9334,6 +9335,7 @@ enum WorkspaceMemoryLedgerStatus {
 type WorldMemory {
   state: WorldMemoryState!
   observerLimits: WorldObserverLimits!
+  myReviews: [WorldMemoryReview!]
   digest: WorldMemoryDigest
   claims: [WorldMemoryClaim!]!
   edges: [WorldMemoryEdge!]!
@@ -9365,6 +9367,7 @@ type WorldMemoryClaim {
 type WorldMemoryDiff {
   storeState: WorldMemoryState!
   observerLimits: WorldObserverLimits!
+  myReviews: [WorldMemoryReview!]
   observedRev: Int!
   range: MemoryDiffRange!
   totalClaimsNow: Int!
@@ -9474,6 +9477,38 @@ type WorldMemoryProposer {
   keeperId: String!
   complete: Boolean!
   members: [WorkspaceMemoryLedgerFact!]!
+}
+
+type WorldMemoryReview {
+  seq: Int!
+  version: String!
+  decision: WorldMemoryReviewDecision!
+  generation: Int!
+  changeId: String
+}
+
+enum WorldMemoryReviewDecision {
+  UNREVIEWED
+  LATER
+  CHECKED
+}
+
+enum WorldMemoryReviewOutcome {
+  SAVED
+  STALE
+  CONFLICT
+  UNAVAILABLE
+  UNCERTAIN
+}
+
+type WorldMemoryReviewResult {
+  outcome: WorldMemoryReviewOutcome!
+  review: WorldMemoryReview
+}
+
+enum WorldMemoryReviewScope {
+  CURRENT
+  HISTORY
 }
 
 type WorldMemorySnapshotFile {

@@ -300,6 +300,7 @@ let workspace =
     ; no_reference Run_eio.runs_dirname
     ; no_reference Tool_metrics_store.database_filename
     ; no_reference World_memory_db.database_filename
+    ; no_reference World_memory_review.dirname
     ; no_reference Workspace_memory_ledger.dirname
     ; no_reference Presentation_runtime_dependencies.runtime_tools_dirname
     ]

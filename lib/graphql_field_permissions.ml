@@ -188,6 +188,9 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "webPushSubscriptions", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "saveWebPushSubscription", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteWebPushSubscription", Holds Masc_domain.CanAdmin)
+  (* A private annotation on a readable record. The resolver also requires
+     the person's interactive session, including for an administrator. *)
+  ; ("Mutation", "saveWorldMemoryReview", Holds Masc_domain.CanReadState)
   ; ("Mutation", "createDirectBoardPost", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "createBoardPost", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "createBoardSubBoard", Holds Masc_domain.CanBroadcast)

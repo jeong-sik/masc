@@ -615,8 +615,25 @@ let wiki_bundle =
     ~start_mutation:(fun ctx ~field ->
       Result.map authorized (Graphql_field_permissions.start_mutation ctx ~field))
 
+let world_memory_reviews =
+  let reader (live : Graphql_request_context.live_ctx) =
+    World_memory_review.reader ~config:live.workspace_config live.caller
+  in
+  Graphql_world_memory_review.make
+    ~reader:(function
+      | Graphql_request_context.Introspection_only -> None
+      | Live { live; _ } -> reader live)
+    ~start_mutation:(fun ctx ~field ->
+      let open Result.Syntax in
+      let* live = Graphql_field_permissions.start_mutation ctx ~field in
+      match reader live with
+      | None -> Error (Gql_field_error.forbidden "personal review needs a member session")
+      | Some owner -> Ok (owner, live.Graphql_request_context.sources.reads_keeper))
+
+let save_world_memory_review = Graphql_world_memory_review.save_field world_memory_reviews
+
 let world_memory_and_skills_fields =
-  Graphql_world_memory_and_skills.make_fields ~authorize:(fun ctx ~parent ~field ->
+  Graphql_world_memory_and_skills.make_fields ~reviews:world_memory_reviews ~authorize:(fun ctx ~parent ~field ->
     match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->
@@ -627,7 +644,7 @@ let world_memory_and_skills_fields =
           })
 
 let memory_diff_query_fields =
-  Graphql_memory_diff.make_fields
+  Graphql_memory_diff.make_fields ~reviews:world_memory_reviews
     ~authorize:(fun ctx ~parent ~field ->
       match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
       | Error msg -> Error msg

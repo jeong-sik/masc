@@ -28,7 +28,9 @@ let compute work =
   Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
 
-type callback_error = Superseded | Reader_unavailable of string
+type withdrawal = Read_scope_changed | Pass_retired | Lane_changed | Input_committed
+
+type callback_error = Superseded of withdrawal | Reader_unavailable of string
 
 type lane_stage =
   | Choosing_slot
@@ -38,7 +40,7 @@ type lane_stage =
   | Running_client of string
 
 let callback_error_to_string = function
-  | Superseded -> "curator pass superseded"
+  | Superseded _ -> "curator pass superseded"
   | Reader_unavailable detail -> detail
 
 let iso8601_now () = Masc_domain.iso8601_of_unix_seconds (Time_compat.now ())
@@ -446,7 +448,7 @@ type step_end =
   | Nothing_pending
   | Not_asked of lane_standing
   | Drained
-  | Withdrawn
+  | Withdrawn of withdrawal
   | Lane_silent
   | Host_failed of host_step * string
 
@@ -455,7 +457,7 @@ type step_end =
    change. *)
 let awaits_tick = function
   | Nothing_pending | Drained | Not_asked (Not_published _ | Not_resolved _) -> false
-  | Withdrawn | Lane_silent | Not_asked Replacement_in_progress | Host_failed _ -> true
+  | Withdrawn _ | Lane_silent | Not_asked Replacement_in_progress | Host_failed _ -> true
 ;;
 
 (* What the owner is doing, from when. A projection for operators: the
@@ -564,10 +566,18 @@ type owner =
 
 (* Under the owner's mutex. A new commit is a reason to read again, never
    evidence that a particular fact still exists. Ignore unrelated stores. *)
-let current (owner : owner) pass stores =
-  Narrowing.live ~stopped:owner.stopped owner.memory pass
-  && not owner.lane_changed
-  && Stores.disjoint stores owner.changed_during_read
+let invalidation (owner : owner) pass stores =
+  if not (Narrowing.live ~stopped:owner.stopped owner.memory pass) then Some Pass_retired
+  else if owner.lane_changed then Some Lane_changed
+  else if not (Stores.disjoint stores owner.changed_during_read) then Some Input_committed
+  else None
+;;
+
+(* Report the check that stopped the request. Several changes may already
+   have occurred by the time a waiting fiber gets to run. *)
+let withdrawal owner pass stores = function
+  | Operator.Changed -> Some Read_scope_changed
+  | Operator.Unchanged -> invalidation owner pass stores
 ;;
 
 let set_activity (owner : owner) activity =
@@ -640,10 +650,9 @@ let request_check ~owner ~pass ~stores ~scope =
     if Option.is_none (Atomic.get stopped) then (
       match Operator.confirm scope with
       | Error detail -> refuse (Reader_unavailable detail)
-      | Ok Operator.Changed -> refuse Superseded
-      | Ok Operator.Unchanged ->
-        if not (Stdlib.Mutex.protect owner.mutex (fun () -> current owner pass stores))
-        then refuse Superseded);
+      | Ok readers ->
+        Stdlib.Mutex.protect owner.mutex (fun () ->
+          Option.iter (fun why -> refuse (Superseded why)) (withdrawal owner pass stores readers)));
     match Atomic.get stopped with None -> Ok () | Some why -> Error why
 ;;
 
@@ -655,15 +664,16 @@ let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~stores ~sent
     let* readers = Operator.confirm scope |> Result.map_error (fun detail -> Reading, detail) in
     let* proposed =
       Stdlib.Mutex.protect owner.mutex (fun () ->
-        if readers = Operator.Changed || not (current owner pass stores) then Ok None
-        else
+        match withdrawal owner pass stores readers with
+        | Some why -> Ok (Either.Left why)
+        | None ->
           Narrowing.answered owner.memory pass ~sent
-          |> Result.map Option.some
+          |> Result.map (fun proposal -> Either.Right proposal)
           |> Result.map_error (fun err -> Deciding, Narrowing.error_to_string err))
     in
     match proposed with
-    | None -> Ok None
-    | Some (memory, continuation) ->
+    | Either.Left why -> Ok (Either.Left why)
+    | Either.Right (memory, continuation) ->
       let* ledger =
         record_answer ~base_path plan
         |> Result.map_error (fun detail -> Recording, detail)
@@ -671,7 +681,7 @@ let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~stores ~sent
       Stdlib.Mutex.protect owner.mutex (fun () ->
         owner.memory <- memory;
         owner.recorded <- add_coverage owner.recorded (coverage batch));
-      Ok (Some (ledger, continuation)))
+      Ok (Either.Right (ledger, continuation)))
 ;;
 
 (* One classification pass (RFC curator §4.1 to §4.4). The owner's memory
@@ -731,10 +741,12 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
      Read the revision and its remaining work under one lock. *)
   let next pass =
     Stdlib.Mutex.protect owner.mutex (fun () ->
-      if not (current owner pass Stores.empty) then Either.Left Withdrawn
-      else match Narrowing.next owner.memory pass with
-        | None -> Either.Left (if Narrowing.waiting owner.memory then Lane_silent else Drained)
-        | Some request -> Either.Right request)
+      match invalidation owner pass Stores.empty with
+      | Some why -> Either.Left (Withdrawn why)
+      | None ->
+        (match Narrowing.next owner.memory pass with
+         | None -> Either.Left (if Narrowing.waiting owner.memory then Lane_silent else Drained)
+         | Some request -> Either.Right request))
   in
   let rec ask ledger plans pass =
     match next pass with
@@ -791,7 +803,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
              ~slots:candidates batch step
          in
          (match step, response with
-          | _, Error (Interrupted Superseded) -> Ok Withdrawn
+          | _, Error (Interrupted (Superseded why)) -> Ok (Withdrawn why)
           | _, Error (Interrupted (Reader_unavailable detail)) -> Error (Reading, detail)
           | Request.Plan_search _, (Error (Lane_unavailable _) | Ok (Exhausted _ | Stopped _)) ->
             (* A failed expansion says nothing about classification capacity
@@ -812,8 +824,8 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
                  (Recording_answer { since = Time_compat.now (); facts = List.length sent });
                let* result = record_current_answer ~base_path ~owner ~scope ~pass ~stores ~sent ~batch plan in
                (match result with
-                | None -> Ok Withdrawn
-                | Some (ledger, continuation) ->
+                | Either.Left why -> Ok (Withdrawn why)
+                | Either.Right (ledger, continuation) ->
                   Mcp_server_eio_resource.notify_world_memory_updated ();
                   World_memory.fold_shared_claims ~base_path;
                   let plans = List.fold_left (Fun.flip Ledger.Fact_map.remove) plans sent in
@@ -937,7 +949,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
      Log.Server.debug
        "workspace curator classification not asked: %s"
        (lane_standing_to_string standing)
-   | Nothing_pending | Drained | Withdrawn | Lane_silent -> ())
+   | Nothing_pending | Drained | Withdrawn _ | Lane_silent -> ())
 ;;
 
 (* The caller holds [owner.mutex]. Resolving promises happens after releasing
@@ -1190,7 +1202,14 @@ module Status = struct
         ; "detail", `String (lane_standing_to_string standing)
         ]
     | Drained -> `Assoc [ "kind", `String "drained" ]
-    | Withdrawn -> `Assoc [ "kind", `String "withdrawn" ]
+    | Withdrawn why ->
+      let reason = match why with
+        | Read_scope_changed -> "read_scope_changed"
+        | Pass_retired -> "pass_retired"
+        | Lane_changed -> "lane_changed"
+        | Input_committed -> "input_committed"
+      in
+      `Assoc [ "kind", `String "withdrawn"; "reason", `String reason ]
     | Lane_silent -> `Assoc [ "kind", `String "lane_silent" ]
     | Host_failed (step, detail) ->
       `Assoc

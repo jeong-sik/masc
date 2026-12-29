@@ -522,6 +522,15 @@ or a ledger write. A visit already started still checks its authority
 before publication. An unrelated store change queues a later read and
 leaves the current request in place.
 
+The operator's last pass reports the check that withdrew a request.
+`read_scope_changed` is a confirmed difference in Keeper visibility,
+`pass_retired` means the pass is no longer live, `lane_changed` is a
+registry notification for this lane, and `input_committed` is a commit
+notice for a store used by the request. A notice alone says nothing
+about a particular sentence. When several checks could stop the request
+the first refusal stands. An unavailable authority is still a read
+failure. The reason contains no Keeper, account or record identity.
+
 On full surfaces that cannot call or load the shared reader, host
 selection can supply evidence when the same selection policy admits
 the Keeper. With selection disabled or the Keeper excluded, it skips

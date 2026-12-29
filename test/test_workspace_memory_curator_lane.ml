@@ -288,7 +288,7 @@ let classification_end base_path =
   | Some Curator.Nothing_pending -> "nothing pending"
   | Some (Curator.Not_asked _) -> "not asked"
   | Some Curator.Drained -> "drained"
-  | Some Curator.Withdrawn -> "withdrawn"
+  | Some (Curator.Withdrawn _) -> "withdrawn"
   | Some Curator.Lane_silent -> "lane silent"
   | Some (Curator.Host_failed (_, detail)) -> "host failed: " ^ detail
 ;;
@@ -320,6 +320,22 @@ let tick ~clock base_path =
   after_pass ~clock base_path (fun () -> Curator.retry_pending_observations ~base_path)
 ;;
 
+let check_withdrawal base_path expected reason =
+  match Curator.Status.read ~base_path with
+  | Ok (Some status) ->
+    let ended = Option.map (fun (pass : Curator.pass) -> pass.outcome) status.last_pass in
+    check bool "the old pass was withdrawn by this check" true
+      (ended = Some (Curator.Ended (Curator.Withdrawn expected)));
+    check bool "the withdrawal still permits a retry" true status.observation_retry;
+    let open Yojson.Safe.Util in
+    let result = Curator.Status.to_json status |> member "last_pass" |> member "outcome"
+                 |> member "classification" in
+    check string "the operator sees the same reason" reason (member "reason" result |> to_string);
+    check (list string) "no source or account identity in the reason" ["kind"; "reason"]
+      (to_assoc result |> List.map fst |> List.sort String.compare)
+  | Ok None | Error _ -> fail "missing last pass during the replacement"
+;;
+
 let check_read_failure ~base_path ~inventory =
   match Curator.Status.read ~base_path with
   | Ok (Some { observation_retry; last_pass = Some pass; _ }) ->
@@ -327,7 +343,7 @@ let check_read_failure ~base_path ~inventory =
     check bool "only this pass supplies the inventory" true (pass.inventory = inventory);
     (match pass.outcome with
      | Ended (Host_failed (step, _)) -> check bool "failed at read time" true (step = Reading)
-     | Raised _ | Ended (Nothing_pending | Not_asked _ | Drained | Withdrawn | Lane_silent) ->
+     | Raised _ | Ended (Nothing_pending | Not_asked _ | Drained | Withdrawn _ | Lane_silent) ->
        fail "expected a failure to read")
   | Ok (Some { last_pass = None; _ } | None) | Error _ -> fail "missing result after read failure"
 ;;
@@ -449,7 +465,9 @@ let test_search_reset_and_retry () =
          | Ok (Written _ | Moved) | Error _ -> fail "saving the search prompt must reset the pass");
         search_answer (fun _ -> ["obsolete"]) subjects)
       else if Atomic.get available then search_answer (fun _ -> []) subjects
-      else bad_request
+      else (
+        check_withdrawal base_path Curator.Pass_retired "pass_retired";
+        bad_request)
     in
     let evidence = Atomic.make [] in
     let classify _ body =
@@ -584,15 +602,16 @@ let test_withdraw_waiting_requests () =
   in
   let free_lane () = publish_lane base_path [server.base_url] in
   let queue () = (Scheduler.snapshot seats).queue_length in
-  let blocked visit =
+  let blocked ?facts:expected visit =
     await_owner clock (fun () ->
       match Curator.Status.read ~base_path with
-      | Ok (Some ({ activity = Curator.Walking_lane { stage; visit = active; _ }; _ } as state)) ->
+      | Ok (Some ({ activity = Curator.Walking_lane { stage; visit = active; facts; _ }; _ } as state)) ->
         let waiting = match stage with
           | Waiting_for_slot _ -> true
           | Choosing_slot | Measuring_input _ | Dispatching_http _ | Running_client _ -> false
         in
-        if not waiting || active <> visit || queue () = 0 then false else
+        if not waiting || active <> visit || queue () = 0
+           || Option.exists (( <> ) facts) expected then false else
         let open Yojson.Safe.Util in
         let stage = Curator.Status.to_json state |> member "activity" |> member "stage" in
         let start = member "at_start" stage in
@@ -643,6 +662,15 @@ let test_withdraw_waiting_requests () =
     check int "the revoked source did not get a fallback assignment" 1 (claim_count base_path);
     commit_facts ~base_path ~keeper_id:"harbor" ["new fact"];
     blocked Curator.Choosing_queries;
+    (* This changes only who may read the already committed source.
+       Neither request can acquire a seat. The replacement's subjects
+       tell us which of the two scopes is now being used. *)
+    set Authz_keeper_event.Shared_pool;
+    blocked ~facts:2 Curator.Choosing_queries;
+    check_withdrawal base_path Curator.Read_scope_changed "read_scope_changed";
+    set Authz_keeper_event.Owner_only;
+    blocked ~facts:1 Curator.Choosing_queries;
+    check_withdrawal base_path Curator.Read_scope_changed "read_scope_changed";
     Rbac.with_unreadable_zone (fun () ->
       await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
       check int "a stopped authority cancels the wait with every seat still held" 0 (queue ());
@@ -661,12 +689,7 @@ let test_withdraw_waiting_requests () =
 let test_search_lane_replaced () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let fresh_search subjects =
-      (match Curator.Status.read ~base_path with
-       | Ok (Some status) ->
-         let ended = Option.map (fun (pass : Curator.pass) -> pass.outcome) status.last_pass in
-         check bool "the interrupted search did not finish its work" true
-           (ended = Some (Curator.Ended Curator.Withdrawn))
-       | Ok None | Error _ -> fail "missing last pass after replacing the lane");
+      check_withdrawal base_path Curator.Lane_changed "lane_changed";
       search_answer (fun _ -> []) subjects
     in
     let replacement, assigned = scene_server ~sw ~net ~clock ~search:fresh_search (fun _ -> answered) in
@@ -691,7 +714,8 @@ let test_search_loses_its_subject () =
     let changed = Atomic.make false in
     let search subjects =
       if not (Atomic.exchange changed true) then
-        commit_facts ~base_path ~keeper_id:"archivist" ["replacement"];
+        commit_facts ~base_path ~keeper_id:"archivist" ["replacement"]
+      else check_withdrawal base_path Curator.Input_committed "input_committed";
       search_answer (fun _ -> []) subjects
     in
     let server, classified = scene_server ~sw ~net ~clock ~search (fun _ -> answered) in

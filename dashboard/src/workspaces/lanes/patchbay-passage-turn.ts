@@ -1,22 +1,51 @@
-import type { PassageTurn } from '../../patchbay/cable-passages'
-import { formatDateTimeKo } from '../../lib/format-time'
+import type { PassageAttempt, PassageTurnHistory } from '../../patchbay/cable-passages'
+import { formatDateTimeKo, formatTimeHms } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { connectorTimelinePath } from '../../routes/paths'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
 
-export function PassageTurnDetail({ turn, queued }: { readonly turn: PassageTurn; readonly queued: boolean }) {
-  switch (turn.kind) {
-    // The row already says it is in the queue. No finished log is scanned
-    // while that is true, and no opening time may be visible to this reader.
-    case 'unobserved': return queued ? null : html`<span role="note">최근 턴에서 처리 결과 미확인</span>`
-    case 'unreadable': return html`<span>턴 기록 읽기 실패</span>`
-    case 'running': return html`<span>턴 진행 중 · ${formatDateTimeKo(turn.at)} 시작</span>`
-    case 'finished': {
-      const href = connectorTimelinePath({ kind: 'turn', keeper: turn.keeper, turnRef: turn.ref, from: turn.start, until: turn.until })
-      return html`
-        <span>턴 ${turnOutcomeLabel(turn.outcome)} · ${formatDateTimeKo(turn.end)}</span>
-        <a className="pb-btn" href=${'#' + href}>이 턴의 기록</a>
-      `
-    }
-  }
+function attemptLink(keeper: string, attempt: PassageAttempt) {
+  const href = connectorTimelinePath({
+    kind: 'turn', keeper, turnRef: attempt.ref, from: attempt.start, until: attempt.until,
+  })
+  return html`
+    <li>
+      <time title=${formatDateTimeKo(attempt.start)}>${formatTimeHms(attempt.start)}</time>
+      <span aria-hidden="true">→</span>
+      <time title=${formatDateTimeKo(attempt.end)}>${formatTimeHms(attempt.end)}</time>
+      <a href=${'#' + href} aria-label=${`${turnOutcomeLabel(attempt.outcome)} 턴 기록 ${attempt.ref}`}>
+        ${turnOutcomeLabel(attempt.outcome)} 기록
+      </a>
+    </li>
+  `
+}
+
+interface TurnDetailProps {
+  readonly history: PassageTurnHistory | null
+  readonly queued: boolean
+  readonly receivedAt: number
+}
+
+export function PassageTurnDetail({ history, queued, receivedAt }: TurnDetailProps) {
+  if (!history) return queued ? null : html`<span role="note">턴 기록 미확인</span>`
+  const { attempts, boundary, runningSince, keeper } = history
+  const firstStart = attempts[0]?.start ?? runningSince
+  const unreadable = boundary === 'READ_ERROR'
+  if (firstStart === null && !unreadable && queued) return null
+  return html`
+    <div className="pb-passage-attempts">
+      ${firstStart !== null && firstStart >= receivedAt && html`
+        <span>확인된 첫 시작 · 접수 ${(firstStart - receivedAt).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초 후</span>
+      `}
+      ${attempts.length > 0 && html`
+        <ol aria-label="신호를 받은 턴">
+          ${attempts.map(attempt => attemptLink(keeper, attempt))}
+        </ol>
+      `}
+      ${runningSince !== null && html`<span>진행 중 · ${formatDateTimeKo(runningSince)} 시작</span>`}
+      ${unreadable && html`<span role="note">턴 기록을 읽다가 중단되어 이전 시도가 빠질 수 있습니다.</span>`}
+      ${boundary === 'WINDOW_LIMIT' && html`<span role="note">최근 턴만 조회했습니다. 더 이른 시도는 확인되지 않았습니다.</span>`}
+      ${firstStart === null && boundary === 'LOG_START' && html`<span role="note">수신 턴 기록 없음</span>`}
+    </div>
+  `
 }

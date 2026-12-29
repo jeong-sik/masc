@@ -236,14 +236,23 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
   })
   const NEWEST = [lineOf('t-new', 2, false), lineOf('t-old', 200, true), lineOf('t-older', 300, null)]
 
-  it('follows an exact event across recipients and links only the observed turn', async () => {
+  it('opens each exact receiving turn, including a failed attempt before recovery', async () => {
+    const selected = { ref: 'id-a', verificationId: 'vrf-a' }
     const newest: CablePassageLine[] = [
-      { ...lineOf('same-task', 1, false), event: { ref: 'id-a', turn: {
-        kind: 'finished', keeper: 'k-1', ref: 'turn-1', start: 10, end: 20, until: 21, outcome: 'ERRORED',
+      { ...lineOf('same-task', 1, false), event: { ...selected, history: {
+        keeper: 'k-1', boundary: 'LOG_START', runningSince: null,
+        attempts: [
+          { ref: 'turn-1', start: 10, end: 20, until: 21, outcome: 'ERRORED' },
+          { ref: 'turn-3', start: 24, end: 35, until: 36, outcome: 'COMPLETED' },
+        ],
       } } },
-      { ...lineOf('same-task', 1, true), keeperName: 'k-2', event: { ref: 'id-a', turn: { kind: 'running', at: 11 } } },
-      { ...lineOf('same-task', 1, true), keeperName: 'k-3', event: { ref: 'id-a', turn: { kind: 'unobserved' } } },
-      { ...lineOf('same-task', 1, false), keeperName: 'other', event: { ref: 'id-b', turn: { kind: 'unobserved' } } },
+      { ...lineOf('same-task', 1, true), keeperName: 'k-2', event: { ...selected, history: {
+        keeper: 'k-2', boundary: 'WINDOW_LIMIT', runningSince: 11, attempts: [],
+      } } },
+      { ...lineOf('same-task', 1, true), keeperName: 'k-3', event: { ...selected, history: null } },
+      { ...lineOf('same-task', 1, false), keeperName: 'other', event: {
+        ref: 'id-b', verificationId: 'vrf-b', history: null,
+      } },
     ]
     const view = render(h(CablePassageLog, {
       patchId: 'handoff', cableId: 'ab', fromJack: 'domain:tasks.out.task_submitted',
@@ -262,12 +271,14 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     expect(reference.open).toBe(false)
     fireEvent.click(reference.querySelector('summary')!)
     expect(reference.open).toBe(true)
-    const href = view.getByRole('link', { name: '이 턴의 기록' }).getAttribute('href')!
-    const params = new URLSearchParams(href.split('?')[1])
-    expect(params.get('turn')).toBe('k-1')
-    expect(params.get('turn_ref')).toBe('turn-1')
-    expect(params.get('from')).toBe('10')
-    expect(params.get('until')).toBe('21')
+    const destinations = view.getAllByRole('link').map(link => {
+      const params = new URLSearchParams(link.getAttribute('href')!.split('?')[1])
+      return ['turn', 'turn_ref', 'from', 'until'].map(field => params.get(field))
+    })
+    expect(destinations).toEqual([
+      ['k-1', 'turn-1', '10', '21'],
+      ['k-1', 'turn-3', '24', '36'],
+    ])
     fireEvent.click(view.getByRole('button', { name: '전체 기록 보기' }))
     expect(view.getByText('other')).toBeTruthy()
     expect(view.queryByText('id-a')).toBeNull()

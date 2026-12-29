@@ -276,8 +276,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
                         <strong>${props.toLabel ?? toJack}</strong>
                       </div>
                       <time>${formatDateTimeKo(line.at)}</time>
+                      ${line.event.verificationId && html`<code>제출 ${line.event.verificationId}</code>`}
                       ${line.keeperName && line.outcome.kind === 'delivered' && html`
-                        <${PassageTurnDetail} turn=${line.event.turn} queued=${queued} />
+                        <${PassageTurnDetail} history=${line.event.history} queued=${queued} receivedAt=${line.at} />
                       `}
                     </div>
                   `}

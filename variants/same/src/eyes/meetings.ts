@@ -27,20 +27,31 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
   // Letters that fill their lines touch when the lines are stacked. Both of these are in em of the smaller one.
   const TOUCH = 0.05, CLEAR = 0.03
   const AROUND = 2        // In px, one pixel of the picture. Farther from the place where they meet, a box can end that hides one of the lines.
-  /** The letters of a line as far as its window shows them, each with so many px around it. */
-  const setAgain = ({ sheet, words, font, spacing, gap, direction, place }: Setting, { left, top, right, bottom }: Rect, area: Line['ink'], scale: number, spread = 0): Uint8Array => {
-    sheet.canvas.width = Math.ceil(area.w * scale); sheet.canvas.height = Math.ceil(area.h * scale)
-    sheet.setTransform(scale, 0, 0, scale, -area.x * scale, -area.y * scale)
+  /**
+   * The letters of a line as far as its window shows them, once for each of these: with so many px around each. They are set
+   * on one sheet, one below the other, since most of the time goes with making a sheet and reading it.
+   */
+  const setAgain = ({ sheet, words, font, spacing, gap, direction, place }: Setting, { left, top, right, bottom }: Rect, area: Line['ink'], scale: number, spreads: readonly number[] = [0]): Uint8Array[] => {
+    const wide = Math.ceil(area.w * scale), high = Math.ceil(area.h * scale)
+    sheet.canvas.width = wide; sheet.canvas.height = high * spreads.length
     const x = Math.max(left, area.x), y = Math.max(top, area.y)
-    sheet.beginPath(); sheet.rect(x, y, Math.max(0, Math.min(right, area.x + area.w) - x), Math.max(0, Math.min(bottom, area.y + area.h) - y)); sheet.clip()
-    sheet.transform(...place)
-    sheet.font = font; sheet.letterSpacing = spacing; sheet.wordSpacing = gap; sheet.direction = direction; sheet.textAlign = 'left'
-    sheet.fillText(words, 0, 0)
-    // A line more than twice as wide as a round dot, such as those in "11:17", leaves a ring around it free. One of half that width fills it.
-    for (const by of spread ? [spread, spread / 2] : []) { sheet.lineWidth = (by * 2) / Math.hypot(place[2], place[3]); sheet.strokeText(words, 0, 0) }
-    const { data } = sheet.getImageData(0, 0, sheet.canvas.width, sheet.canvas.height), inked = new Uint8Array(data.length / 4)
-    for (let i = 0; i < inked.length; i++) if (data[i * 4 + 3]! > INKED) inked[i] = 1
-    return inked
+    for (const [i, spread] of spreads.entries()) {
+      sheet.save()
+      sheet.setTransform(scale, 0, 0, scale, -area.x * scale, -area.y * scale + i * high)
+      sheet.beginPath(); sheet.rect(x, y, Math.max(0, Math.min(right, area.x + area.w) - x), Math.max(0, Math.min(bottom, area.y + area.h) - y)); sheet.clip()
+      sheet.transform(...place)
+      sheet.font = font; sheet.letterSpacing = spacing; sheet.wordSpacing = gap; sheet.direction = direction; sheet.textAlign = 'left'
+      sheet.fillText(words, 0, 0)
+      // A line more than twice as wide as a round dot, such as those in "11:17", leaves a ring around it free. One of half that width fills it.
+      for (const by of spread ? [spread, spread / 2] : []) { sheet.lineWidth = (by * 2) / Math.hypot(place[2], place[3]); sheet.strokeText(words, 0, 0) }
+      sheet.restore()
+    }
+    const { data } = sheet.getImageData(0, 0, wide, high * spreads.length), size = wide * high
+    return spreads.map((_, k) => {
+      const inked = new Uint8Array(size)
+      for (let i = 0, at = k * size * 4 + 3; i < size; i++, at += 4) if (data[at]! > INKED) inked[i] = 1
+      return inked
+    })
   }
   const scaleOf = ({ w, h }: Line['ink'], size: number) => Math.min(Math.max(1, FINE / size), Math.sqrt(MOST_PIXELS / (w * h)))
   /** Some of the places where `is` holds, spread evenly. */
@@ -63,10 +74,9 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
   const again = lines.map(({ view, size, chars }, i) => {
     const setting = settings[i], open = windows[i]!
     if (!setting || view.w < 1 || view.h < 1) return { points: [], mixed: [], blanks: [], area: 0, crossed: false }
-    const scale = scaleOf(view, size), set = (spread: number) => setAgain(setting, open, view, scale, spread)
-    const letters = set(0), close = set(CLEAR_OF), wide = set(CLEAR_OF + 1 + size * NEAR)
+    const scale = scaleOf(view, size), [letters, close, wide] = setAgain(setting, open, view, scale, [0, CLEAR_OF, CLEAR_OF + 1 + size * NEAR]) as [Uint8Array, Uint8Array, Uint8Array]
     // Letters of other lines that stand here, each with the blur around it.
-    const others = settings.flatMap((its, k) => (its && k !== i && cross(view, lines[k]!.ink) ? [setAgain(its, windows[k]!, view, scale, CLEAR_OF)] : []))
+    const others = settings.flatMap((its, k) => (its && k !== i && cross(view, lines[k]!.ink) ? setAgain(its, windows[k]!, view, scale, [CLEAR_OF]) : []))
     const alone = (k: number) => others.every(o => !o[k]), at = pointOf(view, scale)
     const all = some(letters, k => !!letters[k], Math.max(SOME, chars * PER_LETTER))
     return {
@@ -83,8 +93,8 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
     const y = Math.min(a.ink.y, b.ink.y), bottom = Math.max(a.ink.y + a.ink.h, b.ink.y + b.ink.h)
     if (!one || !other || right - x < 1) return
     const small = Math.min(a.size, b.size), area = { x, y, w: right - x, h: bottom - y }, scale = scaleOf(area, small)
-    const first = setAgain(one, windows[upper]!, area, scale), second = setAgain(other, windows[lower]!, area, scale)
-    const near = a.chars === 1 || b.chars === 1 ? setAgain(b.chars === 1 ? other : one, windows[b.chars === 1 ? lower : upper]!, area, scale, small * SPREAD) : undefined
+    const [first] = setAgain(one, windows[upper]!, area, scale) as [Uint8Array], [second] = setAgain(other, windows[lower]!, area, scale) as [Uint8Array]
+    const near = a.chars === 1 || b.chars === 1 ? setAgain(b.chars === 1 ? other : one, windows[b.chars === 1 ? lower : upper]!, area, scale, [small * SPREAD])[0] : undefined
     const w = Math.ceil(area.w * scale), h = Math.ceil(area.h * scale)
     let deep = 0, shared = 0, ofFirst = 0, ofSecond = 0
     const place = { left: w, top: h, right: 0, bottom: 0 }

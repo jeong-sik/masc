@@ -310,6 +310,14 @@ val transact_goal_with_input_state :
     its entire revision, so [Measured] must be the sole outbox row.
     Measurements and reviews pass their committed decoders before the write. *)
 
+val criterion_review_recorded :
+  Workspace_utils.config -> state:state -> goal_id:string ->
+  request_id:string -> criterion_revision:string -> Goal_event_row.criterion_verdict ->
+  (bool, string) result
+(** Reconcile an unacknowledged review against the outbox and the committed
+    ledger. Call inside {!transact_goal_with_input_state} with its input
+    state. A conflicting identity or unreadable ledger refuses a replay. *)
+
 val transact_goal :
   ?effects:(goal -> 'a -> Goal_event_row.t list) ->
   ?on_primary_commit:(goal -> 'a -> unit) ->

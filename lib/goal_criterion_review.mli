@@ -26,6 +26,7 @@ type record = {
   requested_at : string;
   supersedes : string option;
   phase : phase;
+  audit_pending : bool;  (** Settled, awaiting acknowledgement by the Goal store. *)
 }
 type error =
   | Store_unavailable of string
@@ -54,7 +55,8 @@ val retain_reply : Workspace_utils.config -> record -> receipt -> (record, error
 val publish : Workspace_utils.config -> record -> (record, error) result
 (** CAS against the complete current criterion. Stale judgments remain
     [Superseded], never a verdict for the replacement criterion. A current
-    reasonless or absent verdict becomes [Deferred], not semantic rejection. *)
+    reasonless or absent verdict becomes [Deferred]. Retrying an interrupted
+    publication reconciles the original request without dispatching it. *)
 val retain_unknown : Workspace_utils.config -> record -> original -> detail:string ->
   tools:Verification_run_registry.tool_observation list -> (unit, error) result
 val defer_preparation : Workspace_utils.config -> record -> detail:string -> (unit, error) result

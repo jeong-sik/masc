@@ -65,6 +65,11 @@ type criterion_verdict =
   | Superseded
       (** The criterion changed before the judgment was published. *)
 
+val review_matches :
+  request_id:string -> criterion_revision:string -> criterion_verdict ->
+  Yojson.Safe.t -> (bool, string) result
+(** Compare the complete review payload using the phase at the event's commit. *)
+
 (** A row a Goal transaction adds. *)
 type t =
   | Phase_changed of cause

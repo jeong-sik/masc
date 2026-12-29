@@ -613,6 +613,48 @@ let transact_goal_with_input_state ?effects ?on_primary_commit config ~goal_id f
              | Ok () -> Ok (updated, result)
              | Error detail -> Error (Persist_failed detail)))
 
+(* Only the interval between the two primary writes and the acknowledgement
+   needs reconciliation. The Goal lock also orders us against outbox flushes. *)
+let criterion_review_recorded config ~(state : state) ~goal_id ~request_id
+    ~criterion_revision verdict =
+  let matches payload = Json_util.get_string payload "request_id" = Some request_id in
+  let verify found (event : pending_event) =
+    if event.kind <> Criterion_reviewed || not (matches event.payload) then Ok found
+    else
+      let* same = Goal_event_row.review_matches ~request_id ~criterion_revision
+          verdict event.payload in
+      if found then Error ("Duplicate Goal review request: " ^ request_id)
+      else if not (same && String.equal goal_id event.goal_id) then
+        Error ("Conflicting Goal review request: " ^ request_id)
+      else Ok true in
+  let* queued = List.fold_left (fun acc event ->
+    let* found = acc in verify found event) (Ok false) state.pending_events in
+  if queued then Ok true else
+  let inspect acc line =
+    let* found = acc in
+    if String.trim line = "" then Ok found else
+    match Yojson.Safe.from_string line with
+    | exception Yojson.Json_error detail -> Error ("Unreadable Goal ledger row: " ^ detail)
+    | json ->
+      (match Json_util.assoc_member_opt "payload" json with
+       | Some payload when matches payload
+           && Json_util.get_string json "event_type" = Some (event_kind_to_string Criterion_reviewed) ->
+         let* event = pending_event_of_yojson json
+           |> Result.map_error (fun (error : schema_rejection) -> error.detail) in
+         verify found event
+       | Some _ | None -> Ok found) in
+  match Fs_compat.fold_private_jsonl_locked_result (goal_events_path config)
+          ~init:(Ok false) ~f:inspect with
+  | Fs_compat.Private_file_succeeded Fs_compat.Private_jsonl_fold.Missing -> Ok false
+  | Fs_compat.Private_file_succeeded (Present {value; _}) -> value
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure _ ->
+    Error "Goal ledger read could not be finalized"
+  | Fs_compat.Private_file_failed error
+  | Fs_compat.Private_file_failed_with_cleanup_failure {error; _} ->
+    (match error with
+     | Fs_compat.Private_jsonl_fold.Snapshot_changed -> Error "Goal ledger changed during review recovery"
+     | Read_error detail -> Error (Fs_compat.Private_jsonl_rows.error_to_string detail))
+
 let transact_goal ?effects ?on_primary_commit config ~goal_id f =
   transact_goal_with_input_state ?effects ?on_primary_commit config ~goal_id (fun _ goal -> f goal)
 

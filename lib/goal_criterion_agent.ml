@@ -92,6 +92,7 @@ let flush_observed config =
 
 let process ?(sw=None) config ~goal_id =
   let* record = R.request config ~goal_id ~actor:"system:goal-criterion-review" ~retry:false in
+  if record.audit_pending then R.publish config record |> Result.map (fun _ -> ()) else
   match record.phase with
   | R.Judged _ -> R.publish config record |> Result.map (fun _ -> ())
   | Dispatching _ | Execution_unknown _ | Reviewed _ | Deferred _ | Superseded _ -> Ok ()
@@ -171,9 +172,11 @@ let collect config =
   let* records = R.load config in
   (* Retained replies need no new model admission. Recover their publication
      even after a pause/terminal transition or a criterion replacement. *)
-  List.iter (fun (record : R.record) -> match record.phase with
-    | R.Judged _ -> log_result (R.publish config record |> Result.map (fun _ -> ()))
-    | Pending _ | Dispatching _ | Reviewed _ | Deferred _ | Execution_unknown _ | Superseded _ -> ()) records;
+  List.iter (fun (record : R.record) ->
+    if record.audit_pending || (match record.phase with
+        | R.Judged _ -> true
+        | Pending _ | Dispatching _ | Reviewed _ | Deferred _ | Execution_unknown _ | Superseded _ -> false)
+    then log_result (R.publish config record |> Result.map (fun _ -> ()))) records;
   let current = R.current_lookup records in
   Ok (List.filter_map (fun (goal : Goal_store.goal) ->
     if not (active_goal goal) then None else match current goal with

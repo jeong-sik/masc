@@ -213,7 +213,7 @@ let test_each_move_names_its_phases_actor_and_cause () = with_workspace (fun con
   | Goal_store.Available state -> check int "every row reached the ledger" 0 (List.length state.pending_events)
   | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable")
 
-let with_reviewer verdict run =
+let with_reviewer ?(on_call=fun () -> ()) verdict run =
   let previous = Atomic.get AR.run_llm_reviewer_fn in
   let slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
   Fun.protect ~finally:(fun () -> Atomic.set AR.run_llm_reviewer_fn previous;
@@ -224,6 +224,7 @@ let with_reviewer verdict run =
       (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
            ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
            ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+        on_call ();
         Ok {AR.selected_runtime_id=evaluator_runtime; evaluator_execution=None; verdict});
     run ())
 
@@ -269,12 +270,20 @@ let test_published_criterion_review_adds_one_row () = with_workspace (fun config
   check int "publishing a settled review adds no row" 1
     (List.length (rows config ~goal_id "goal_criterion_reviewed")))
 
-(* The review ledger is written before goals.json. When that Goal write
-   fails, publish answers the failure and the review stays settled without
-   its goal_criterion_reviewed row: the window the stages RFC (sections 7.3
-   and 7.11) accepts. *)
-let test_a_failed_goal_write_leaves_the_review_settled_without_a_row () = with_workspace (fun config ->
-  let goal_id = create config (Person_client "planner") "Lose the review row" in
+(* Interrupt both sides of the handoff. Recovery must publish the same
+   judgment exactly once without making another reviewer call. *)
+let test_review_survives_interrupted_publication () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Recover the review row" in
+  let reason = "The target can be reached." in
+  let calls = ref 0 in
+  let run = with_reviewer ~on_call:(fun () -> incr calls) (Some (AR.Approve reason)) in
+  let record () = match Goal_criterion_review.load config with
+    | Ok [record] -> record
+    | Ok _ -> fail "expected a single review request"
+    | Error error -> fail (Goal_criterion_review.error_to_string error) in
+  let recover () = run (fun () ->
+    match Goal_criterion_agent.For_testing.recover config with
+    | Ok () -> () | Error error -> fail (Goal_criterion_review.error_to_string error)) in
   let primary = Goal_store.goals_path config in
   let aside = primary ^ ".aside" in
   let blocked = ref false in
@@ -302,7 +311,7 @@ let test_a_failed_goal_write_leaves_the_review_settled_without_a_row () = with_w
           Sys.rename primary aside;
           Unix.mkdir primary 0o700;
           blocked := true));
-      with_reviewer (Some (AR.Approve "The target can be reached.")) (fun () ->
+      run (fun () ->
         match Goal_criterion_agent.For_testing.process config ~goal_id with
         | Ok () -> fail "publish succeeded although the Goal write failed"
         | Error (_ : Goal_criterion_review.error) -> ()));
@@ -313,7 +322,47 @@ let test_a_failed_goal_write_leaves_the_review_settled_without_a_row () = with_w
     | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable" in
   check int "the refused Goal write queued no review row" 0
     (List.length (List.filter (fun (event : Goal_store.pending_event) ->
-       event.kind = Goal_store.Criterion_reviewed) pending)))
+       event.kind = Goal_store.Criterion_reviewed) pending));
+  let original = record () in
+  check bool "settled receipt retains its delivery intent" true original.audit_pending;
+  let file = Goal_criterion_review.path config in
+  let before_ack = Fs_compat.load_file file in
+  let ledger = Goal_store.goal_events_path config in
+  let history = Fs_compat.load_file ledger in
+  Fs_compat.invalidate_cached_writer ledger;
+  Fs_compat.save_file ledger (history ^ "truncated row\n");
+  (match Goal_criterion_review.publish config original with
+   | Error (Goal_criterion_review.Store_unavailable _) -> ()
+   | Error error -> fail (Goal_criterion_review.error_to_string error)
+   | Ok _ -> fail "unreadable ledger treated as an absent review");
+  check bool "read failure retains delivery intent" true (record ()).audit_pending;
+  Fs_compat.save_file ledger history;
+  recover ();
+  recover ();
+  let verify () =
+    check bool "delivery acknowledged" false (record ()).audit_pending;
+    check int "one call despite recovery" 1 !calls;
+    match rows config ~goal_id "goal_criterion_reviewed" with
+    | [row] ->
+      check string "original request" original.request_id (U.member "request_id" row |> U.to_string);
+      check string "original reason" reason (U.member "reason" row |> U.to_string);
+      check string "original revision" (goal config goal_id).criterion_revision
+        (U.member "criterion_revision" row |> U.to_string)
+    | reviewed -> failf "expected one recovered row, got %d" (List.length reviewed) in
+  verify ();
+  (* Simulate a lost acknowledgement after a concurrent flush. *)
+  Fs_compat.save_file file before_ack;
+  recover ();
+  verify ();
+  (* A different verdict under this identity is never an acknowledgement. *)
+  Fs_compat.save_file file before_ack;
+  (match Goal_store.transact_goal_with_input_state config ~goal_id (fun state current ->
+       Ok (current, Goal_store.criterion_review_recorded config ~state ~goal_id
+         ~request_id:original.request_id ~criterion_revision:current.criterion_revision
+         (Goal_event_row.Needs_revision { reason }))) with
+   | Ok (_, Error _) -> ()
+   | Ok (_, Ok _) -> fail "conflicting verdict accepted"
+   | Error error -> fail (Goal_store.write_error_to_string error)))
 
 (* A row the ledger refused waits in goals.json. The store reads it back
    and a later flush delivers it once. *)
@@ -335,6 +384,18 @@ let test_a_retained_criterion_row_reloads_and_delivers_once () = with_workspace 
   let retained = match Goal_store.load_source config with
     | Goal_store.Available state -> state
     | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable" in
+  let request_id = match Goal_criterion_review.load config with
+    | Ok [record] -> record.request_id
+    | Ok _ -> fail "expected one review"
+    | Error error -> fail (Goal_criterion_review.error_to_string error) in
+  (match Goal_store.transact_goal_with_input_state config ~goal_id (fun state current ->
+       Ok (current, Goal_store.criterion_review_recorded config ~state ~goal_id ~request_id
+         ~criterion_revision:current.criterion_revision
+         (Goal_event_row.Needs_revision { reason = "The target is not observable." }))) with
+   | Ok (_, Ok true) -> ()
+   | Ok (_, Ok false) -> fail "the outbox was missed"
+   | Ok (_, Error detail) -> fail detail
+   | Error error -> fail (Goal_store.write_error_to_string error));
   Unix.rmdir ledger_path;
   Fs_compat.save_file ledger_path history;
   (match Goal_store.flush_pending_events config with
@@ -821,8 +882,8 @@ let () =
             test_each_move_names_its_phases_actor_and_cause
         ; test_case "a published criterion review adds one row" `Quick
             test_published_criterion_review_adds_one_row
-        ; test_case "a failed Goal write leaves the review settled without a row" `Quick
-            test_a_failed_goal_write_leaves_the_review_settled_without_a_row
+        ; test_case "interrupted criterion publication recovers once" `Quick
+            test_review_survives_interrupted_publication
         ; test_case "a retained criterion row reloads and delivers once" `Quick
             test_a_retained_criterion_row_reloads_and_delivers_once
         ; test_case "repeat of a pending measurement keeps history and semantic revision" `Quick test_same_observation_while_previous_intent_is_pending

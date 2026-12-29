@@ -20,6 +20,7 @@ type record = {
   goal_id : string; request_id : string; criterion : Goal_store.criterion;
   requested_by : string; requested_at : string; supersedes : string option;
   phase : phase;
+  audit_pending : bool;
 }
 type error = Store_unavailable of string | Goal_unavailable of Goal_store.write_error
   | Conflict of string
@@ -118,15 +119,16 @@ let phase_of_json json =
      | "superseded" -> Ok (Superseded receipt)
      | _ -> Error "Review phase disagrees with its structured verdict")
   | _ -> Error "Unknown Goal criterion review phase"
-let record_to_json (record : record) = `Assoc [
+let record_to_json (record : record) = `Assoc ([
   "goal_id", `String record.goal_id; "request_id", `String record.request_id;
   "criterion", Goal_store.criterion_to_yojson record.criterion;
   "requested_by", `String record.requested_by; "requested_at", `String record.requested_at;
   "supersedes", (match record.supersedes with None -> `Null | Some id -> `String id);
   "phase", phase_to_json record.phase]
+  @ if record.audit_pending then ["audit_pending", `Bool true] else [])
 let record_of_json json =
   let* fields = fields ["goal_id"; "request_id"; "criterion"; "requested_by";
-    "requested_at"; "supersedes"; "phase"] json in
+    "requested_at"; "supersedes"; "phase"; "audit_pending"] json in
   let* goal_id = text "goal_id" fields in
   let* () = Goal_store.validate_goal_id goal_id |> Result.map_error Goal_store.goal_id_error_to_string in
   let* request_id = text "request_id" fields in
@@ -137,9 +139,13 @@ let record_of_json json =
     | Some `Null -> Ok None | Some (`String id) when String.trim id <> "" -> Ok (Some id)
     | None | Some _ -> Error "Invalid criterion review predecessor" in
   let* phase = field "phase" fields |> decode phase_of_json in
+  let* audit_pending = match List.assoc_opt "audit_pending" fields, phase with
+    | None, _ -> Ok false
+    | Some (`Bool true), (Reviewed _ | Deferred _ | Superseded _) -> Ok true
+    | Some _, _ -> Error "Invalid pending Goal review event" in
   if String.trim request_id = "" || String.trim requested_by = "" || String.trim requested_at = ""
   then Error "Criterion review identity is blank"
-  else Ok {goal_id; request_id; criterion; requested_by; requested_at; supersedes; phase}
+  else Ok {goal_id; request_id; criterion; requested_by; requested_at; supersedes; phase; audit_pending}
 module Ids = Set.Make (String)
 module Criteria = Map.Make (struct type t = string * string let compare = Stdlib.compare end)
 let records_of_json json =
@@ -237,8 +243,8 @@ let transaction config change =
     Ok value) with
   | Ok result -> result
   | Error error -> Error (Store_unavailable (Masc_domain.masc_error_to_string error))
-let with_goal ?effects config ~goal_id work =
-  match Goal_store.transact_goal ?effects config ~goal_id (fun goal -> Ok (goal, work goal)) with
+let with_goal config ~goal_id work =
+  match Goal_store.transact_goal config ~goal_id (fun goal -> Ok (goal, work goal)) with
   | Ok (_, result) -> result
   | Error error -> Error (Goal_unavailable error)
 let recover_interrupted config =
@@ -285,21 +291,21 @@ let request ?expected_criterion ?expected_request_id config ~goal_id ~actor ~ret
       let record = {goal_id; request_id=Random_id.hex ~bytes:16;
         criterion=Goal_store.criterion_of_goal goal; requested_by=actor;
         requested_at=Masc_domain.now_iso (); supersedes=Option.map (fun record -> record.request_id) previous;
-        phase=Pending None} in
+        phase=Pending None; audit_pending=false} in
       Ok (records @ [record], record)))
-(* Also answers the phase the record had before [change]. *)
-let update_from config (expected : record) change = transaction config (fun records ->
+let change_record config (expected : record) change = transaction config (fun records ->
   match List.find_opt (fun (record : record) -> record.request_id = expected.request_id) records with
   | None -> Error (Conflict "Criterion review request is missing")
   | Some current when current.goal_id <> expected.goal_id
       || not (Goal_store.criterion_equal current.criterion expected.criterion) ->
     Error (Conflict "Criterion review identity changed")
   | Some current ->
-    let* phase = change current.phase in
-    let updated = {current with phase} in
+    let* updated = change current in
     Ok (List.map (fun (record : record) -> if record.request_id = current.request_id then updated else record) records,
         (current.phase, updated)))
-let update config expected change = Result.map snd (update_from config expected change)
+let update config expected change =
+  change_record config expected (fun current ->
+    let+ phase = change current.phase in {current with phase}) |> Result.map snd
 let begin_dispatch config record original =
   let* _ = original_of_json (original_to_json original) |> Result.map_error (fun detail -> Conflict detail) in
   with_goal config ~goal_id:record.goal_id (fun goal ->
@@ -317,56 +323,64 @@ let retain_reply config record receipt = update config record (function
   | (Judged saved | Reviewed saved | Deferred saved | Superseded saved) as phase when saved = receipt -> Ok phase
   | Pending _ | Dispatching _ | Judged _ | Reviewed _ | Deferred _ | Execution_unknown _ | Superseded _ ->
     Error (Conflict "Reply does not match its retained criterion review original"))
-(* How the judgment a publish settled reads in the Goal ledger. Only the
-   publish that moves a retained judgment adds a row; publishing a review
-   that is already settled adds none. A reviewed receipt without a verdict
-   reads as deferred, as {!project_fields} shows it. The review ledger is
-   written first: when goals.json then fails, publish answers that error and
-   the row is never written, the window the stages RFC (section 7.11) also
-   takes for a measured row. *)
-let settled_verdict ~previous (record : record) =
-  match previous with
-  | Pending _ | Dispatching _ | Reviewed _ | Deferred _ | Execution_unknown _ | Superseded _ -> None
-  | Judged _ ->
-    (match record.phase with
-     | Reviewed receipt ->
-       Some (match receipt.result.verdict with
-         | Some (AR.Approve reason) -> Goal_event_row.Viable {reason}
-         | Some (AR.Reject {reason; flaws = _}) -> Goal_event_row.Needs_revision {reason}
-         | None -> Goal_event_row.Deferred)
-     | Deferred _ -> Some Goal_event_row.Deferred
-     | Superseded _ -> Some Goal_event_row.Superseded
-     | Pending _ | Dispatching _ | Judged _ | Execution_unknown _ -> None)
+(* The settled receipt and its delivery intent are one review-ledger commit.
+   On recovery the verdict belongs to that revision even if the Goal moved. *)
+let settled_verdict (record : record) = match record.phase with
+  | Reviewed receipt ->
+    Ok (match receipt.result.verdict with
+      | Some (AR.Approve reason) -> Goal_event_row.Viable {reason}
+      | Some (AR.Reject {reason; flaws = _}) -> Goal_event_row.Needs_revision {reason}
+      | None -> Goal_event_row.Deferred)
+  | Deferred _ -> Ok Goal_event_row.Deferred
+  | Superseded _ -> Ok Goal_event_row.Superseded
+  | Pending _ | Dispatching _ | Judged _ | Execution_unknown _ ->
+    Error (Conflict "No settled criterion judgment")
 let publish config record =
   let effects _goal = function
     | Ok (_, Some row) -> [row]
     | Ok (_, None) | Error _ -> [] in
-  let published = with_goal ~effects config ~goal_id:record.goal_id (fun goal ->
-    let* previous, published = update_from config record (function
+  let settle state goal =
+    let* previous, published = change_record config record (fun current ->
+      match current.phase with
       | Judged receipt ->
-        if not (Goal_store.criterion_equal record.criterion (Goal_store.criterion_of_goal goal))
-        then Ok (Superseded receipt)
-        else if admissible receipt.result then Ok (Reviewed receipt) else Ok (Deferred receipt)
-      | Reviewed receipt -> Ok (Reviewed receipt)
-      | Deferred receipt -> Ok (Deferred receipt)
-      | Superseded receipt -> Ok (Superseded receipt)
-      | Pending _ | Dispatching _ | Execution_unknown _ -> Error (Conflict "No retained criterion judgment to publish")) in
+        let phase =
+          if not (Goal_store.criterion_equal current.criterion (Goal_store.criterion_of_goal goal))
+          then Superseded receipt
+          else if admissible receipt.result then Reviewed receipt else Deferred receipt in
+        Ok {current with phase; audit_pending=true}
+      | Reviewed _ | Deferred _ | Superseded _ -> Ok current
+      | Pending _ | Dispatching _ | Execution_unknown _ ->
+        Error (Conflict "No retained criterion judgment to publish")) in
+    if not published.audit_pending then Ok (published, None) else
     let Goal_store.Criterion {revision; _} = published.criterion in
-    Ok (published, Option.map (fun verdict ->
-      Goal_event_row.Criterion_reviewed
-        {request_id = published.request_id; criterion_revision = revision; verdict})
-      (settled_verdict ~previous published))) in
-  (* The committing call moves the row to the ledger; the maintenance pass
-     retries a move that failed. *)
-  (match published with
-   | Ok (_, Some _) ->
-     (match Goal_store.flush_pending_events config with
-      | Ok () -> ()
-      | Error detail ->
-        Log.Misc.warn "goal criterion review row retained for retry goal_id=%s detail=%s"
-          record.goal_id detail)
-   | Ok (_, None) | Error _ -> ());
-  Result.map fst published
+    let request_id = published.request_id in
+    let* verdict = settled_verdict published in
+    let* recorded = match previous with
+      | Judged _ -> Ok false
+      | Reviewed _ | Deferred _ | Superseded _ ->
+        Goal_store.criterion_review_recorded config ~state ~goal_id:published.goal_id
+          ~request_id ~criterion_revision:revision verdict
+        |> Result.map_error (fun detail -> Store_unavailable detail)
+      | Pending _ | Dispatching _ | Execution_unknown _ ->
+        Error (Conflict "Invalid review publication transition") in
+    Ok (published, if recorded then None else
+        Some (Goal_event_row.Criterion_reviewed {request_id; criterion_revision=revision; verdict})) in
+  let* published, _ = match Goal_store.transact_goal_with_input_state ~effects config
+      ~goal_id:record.goal_id (fun state goal -> Ok (goal, settle state goal)) with
+    | Ok (_, result) -> result
+    | Error error -> Error (Goal_unavailable error) in
+  if not published.audit_pending then Ok published else
+  (* Only after the Goal primary owns the event can the review forget its
+     intent. An interrupted acknowledgement will find the outbox or the row. *)
+  let acknowledged = change_record config published (fun current ->
+    if current.phase <> published.phase then Error (Conflict "Settled review changed")
+    else Ok {current with audit_pending=false}) |> Result.map snd in
+  (match Goal_store.flush_pending_events config with
+   | Ok () -> ()
+   | Error detail ->
+     Log.Misc.warn "goal criterion review row retained for retry goal_id=%s detail=%s"
+       record.goal_id detail);
+  acknowledged
 let retain_unknown config record original ~detail ~tools =
   update config record (function
     | Dispatching saved when saved = original -> Ok (Execution_unknown {original; detail; tools})

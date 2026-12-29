@@ -1097,14 +1097,21 @@ let test_cable_event_turn () =
         patchbayCablePassages(patchId: "calls", cableId: "called",
           fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, readTurns: $readTurns) {
           ... on PatchbayCablePassageLines {
-            newest { subjectKey eventRef turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable }
+            newest {
+              subjectKey eventRef turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable
+              turnHistory { boundary runningSince attempts { turnRef openedAt closedAt callsUntil outcome } }
+            }
           }
         }
       }|}
     |> answered "event" |> member "patchbayCablePassages" |> member "newest" |> Yojson.Safe.Util.to_list
   in
-  let lookup pending =
+  let history pending =
     T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha") ~pending [line; same_subject]
+  in
+  let lookup pending =
+    let find = history pending in
+    fun line -> T.current (find line)
   in
   let held when_taken = P.Row_map.singleton ("alpha", envelope.event_id) when_taken in
   Alcotest.(check bool) "waiting is not a turn" true (lookup (held None) line = T.Unobserved);
@@ -1112,6 +1119,14 @@ let test_cable_event_turn () =
     (lookup (held (Some ws.now)) line = T.Running ws.now);
   Alcotest.(check bool) "unclosed turn has no result" true (lookup P.Row_map.empty line = T.Unobserved);
   close_turn ws "alpha" ~outcome:Turn_log.Errored ~opened ~closes:1 ();
+  let failed_before_retry pending expected =
+    match history pending line with
+    | Some {current; attempts = [{outcome = Turn_log.Errored; _}]; boundary = T.Log_start} ->
+        Alcotest.(check bool) "the pending queue decides current status" true (current = expected)
+    | _ -> Alcotest.fail "a pending row hid an earlier failure"
+  in
+  failed_before_retry (held None) T.Unobserved;
+  failed_before_retry (held (Some ws.now)) (T.Running ws.now);
   let newer = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = "other"}; by_schedule "digest"] 2 in
   close_turn ws "alpha" ~opened:newer ~closes:2 ();
   let tick occurrence_id =
@@ -1123,15 +1138,15 @@ let test_cable_event_turn () =
   let due, later = tick "occ-1", tick "occ-2" in
   let observed = T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha")
       ~pending:P.Row_map.empty [due; later] in
-  (match observed due with
+  (match T.current (observed due) with
    | T.Finished {turn_ref = actual; _} ->
        Alcotest.(check string) "the same schedule occurrence" (Ids.Turn_ref.to_string (turn_ref "alpha" 2))
          (Ids.Turn_ref.to_string actual)
    | _ -> Alcotest.fail "no turn for the scheduled wake");
-  Alcotest.(check bool) "a later occurrence has no result" true (observed later = T.Unobserved);
+  Alcotest.(check bool) "a later occurrence has no result" true (T.current (observed later) = T.Unobserved);
   let hidden = T.for_lines ~config:ws.config ~reads_keeper:(Fun.const false)
       ~pending:(held (Some ws.now)) [line] in
-  Alcotest.(check bool) "private running turn withheld" true (hidden line = T.Unobserved);
+  Alcotest.(check bool) "private running turn and previous attempts withheld" true (hidden line = None);
   let without_turns why rows =
     Alcotest.(check int) (why ^ " keeps both deliveries") 2 (List.length rows);
     List.iter
@@ -1140,7 +1155,7 @@ let test_cable_event_turn () =
         Alcotest.(check bool) (why ^ " reports no log error") true (member "turnLogUnreadable" row = `Bool false);
         List.iter
           (fun field -> Alcotest.(check bool) (why ^ " hides " ^ field) true (member field row = `Null))
-          ["turnRef"; "turnOpenedAt"; "turnClosedAt"; "turnOutcome"; "turnCallsUntil"])
+          ["turnRef"; "turnOpenedAt"; "turnClosedAt"; "turnOutcome"; "turnCallsUntil"; "turnHistory"])
       rows
   in
   let requested = ["readTurns", `Bool true] in
@@ -1161,7 +1176,7 @@ let test_cable_event_turn () =
          (Yojson.Safe.Util.to_string (member "turnOutcome" matching))
    | _ -> Alcotest.fail "the two events did not come through");
   let duplicate = {line with outcome = P.Already_held {row_id = "queue-row"}} in
-  Alcotest.(check bool) "duplicate did not start a turn" true (lookup P.Row_map.empty duplicate = T.Unobserved);
+  Alcotest.(check bool) "duplicate did not start a turn" true (history P.Row_map.empty duplicate = None);
   (* An unmatched delivery must not walk a Keeper's entire history. Use
      the timeline's actual window, including turns with no cable input. *)
   append_page ws "alpha" (fun write ->
@@ -1181,6 +1196,32 @@ let test_cable_event_turn () =
   (match recent same_subject with
    | T.Finished {outcome = Turn_log.Completed; _} -> ()
    | _ -> Alcotest.fail "a missing event hid the other event's result");
+  let retry = Turn_log.Patchbay_event {event = envelope.event_id} in
+  let failed = Turns.turns_looked_at + 2 in
+  let first = open_turn ws "alpha" ~stimuli:[retry; retry] ~at:ws.now failed in
+  close_turn_at ws "alpha" ~opened:first ~outcome:Turn_log.Errored (ws.now +. 1.);
+  let resumed = open_turn ws "alpha" ~stimuli:[retry] ~at:(ws.now -. 1.) (failed + 1) in
+  close_turn_at ws "alpha" ~opened:resumed ~outcome:Turn_log.Cancelled ws.now;
+  let recovered = open_turn ws "alpha" ~stimuli:[retry] ~at:(ws.now +. 2.) (failed + 2) in
+  close_turn_at ws "alpha" ~opened:recovered (ws.now +. 3.);
+  let check_retries boundary =
+    let matching = List.nth (allowed requested) 1 in
+    let result = member "turnHistory" matching in
+    let attempts = Yojson.Safe.Util.to_list (member "attempts" result) in
+    let reference n = Ids.Turn_ref.to_string (turn_ref "alpha" n) in
+    Alcotest.(check string) "current remains the latest turn" (reference (failed + 2))
+      (Yojson.Safe.Util.to_string (member "turnRef" matching));
+    Alcotest.(check string) "the log reports where it stopped" boundary
+      (Yojson.Safe.Util.to_string (member "boundary" result));
+    Alcotest.(check (list (pair string string))) "one row per attempt in append order"
+      [ reference failed, "ERRORED"; reference (failed + 1), "CANCELLED"; reference (failed + 2), "COMPLETED" ]
+      (List.map (fun attempt ->
+          Yojson.Safe.Util.to_string (member "turnRef" attempt),
+          Yojson.Safe.Util.to_string (member "outcome" attempt)) attempts)
+  in
+  check_retries "WINDOW_LIMIT";
+  spoil_line ws "alpha" ~at:opened;
+  check_retries "READ_ERROR";
   append_text (log_path ws "alpha") "not a turn record\n";
   Alcotest.(check bool) "do not skip unreadable log lines" true (lookup P.Row_map.empty line = T.Unreadable)
 ;;

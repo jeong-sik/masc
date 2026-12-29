@@ -1860,7 +1860,50 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (Graphql_cable_passages.passage_line_outcome_name v) ~value:v)
            Graphql_cable_passages.all_of_passage_line_outcome)
   in
-  let turn_of (view : Graphql_cable_passages.passage_line_view) = view.turn in
+  let module Turns = Keeper_patchbay_turns in
+  let attempt_typ =
+    Schema.obj "PatchbayCableTurnAttempt"
+      ~fields:
+        [ Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> Ids.Turn_ref.to_string a.turn_ref)
+        ; Schema.field "openedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.opened_at)
+        ; Schema.field "closedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.closed_at)
+        ; Schema.field "callsUntil" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) ->
+              Keeper_turn_log_finished.calls_until ~opened_at:a.opened_at ~closed_at:a.closed_at)
+        ; Schema.field "outcome" ~typ:(Schema.non_null outcome_typ) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.outcome)
+        ]
+  in
+  let boundary_typ =
+    Schema.enum "PatchbayCableTurnBoundary"
+      ~values:
+        [ Schema.enum_value "LOG_START" ~value:Turns.Log_start
+        ; Schema.enum_value "WINDOW_LIMIT" ~value:Turns.Window_limit
+        ; Schema.enum_value "READ_ERROR" ~value:Turns.Read_error
+        ]
+  in
+  let history_typ =
+    Schema.obj "PatchbayCableTurnHistory"
+      ~fields:
+        [ Schema.field "attempts"
+            ~doc:"Closed turns for this recipient and event, oldest observed first in log order."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null attempt_typ))) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.attempts)
+        ; Schema.field "boundary"
+            ~doc:"Where the reverse scan stopped. Older attempts can be missing at a limit or a read error."
+            ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.boundary)
+        ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) ->
+              match history.current with
+              | Running at -> Some at
+              | Unobserved | Unreadable | Finished _ -> None)
+        ]
+  in
+  let turn_of (view : Graphql_cable_passages.passage_line_view) = Turns.current view.turn_history in
   let passage_line_typ =
     Schema.obj "PatchbayCablePassageLine"
       ~fields:
@@ -1928,6 +1971,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
               Agent_core_sha256.hex view.passage_line.envelope.event_id)
         ; Schema.field "turnOpenedAt"
+            ~doc:"Start of the active or latest closed turn. For earlier attempts see turnHistory."
             ~typ:Schema.float ~args:Arg.[]
             ~resolve:(fun _ view ->
               match turn_of view with
@@ -1964,6 +2008,8 @@ let make_fields (type ctx)
               match turn_of view with
               | Unreadable -> true
               | Unobserved | Running _ | Finished _ -> false)
+        ; Schema.field "turnHistory" ~typ:history_typ ~args:Arg.[]
+            ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) -> view.turn_history)
         ]
   in
   let passage_lines_typ =

@@ -5398,6 +5398,7 @@ type PatchbayCablePassageLine {
   turnRef: String
   turnOutcome: KeeperTurnOutcome
   turnLogUnreadable: Boolean!
+  turnHistory: PatchbayCableTurnHistory
 }
 
 type PatchbayCablePassageLines {
@@ -5416,6 +5417,26 @@ type PatchbayCablePassageLinesUnreadable {
 type PatchbayCableTurn {
   keeperName: String!
   startedAt: Float!
+}
+
+type PatchbayCableTurnAttempt {
+  turnRef: String!
+  openedAt: Float!
+  closedAt: Float!
+  callsUntil: Float!
+  outcome: KeeperTurnOutcome!
+}
+
+enum PatchbayCableTurnBoundary {
+  LOG_START
+  WINDOW_LIMIT
+  READ_ERROR
+}
+
+type PatchbayCableTurnHistory {
+  attempts: [PatchbayCableTurnAttempt!]!
+  boundary: PatchbayCableTurnBoundary!
+  runningSince: Float
 }
 
 type PatchbayCableWaiting {

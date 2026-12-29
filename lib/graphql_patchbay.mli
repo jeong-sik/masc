@@ -83,6 +83,9 @@ val make_fields :
     the queue holds the row at the time of the call.
     Turn details require both [readTurns: true] and [reads_keeper] for the
     recipient. Otherwise the passage is returned without looking up the turn.
+    The current turn follows the queue first, then the latest closed turn.
+    [turnHistory] also names earlier attempts in the recent log window,
+    including failed attempts for deliveries still in the queue.
     A check run of a group shows its paths and its ending sentence, which
     quotes the check's output, only where [reads_keeper] admits the caller to
     the Keeper that started it, as the check tools answer no other Keeper.

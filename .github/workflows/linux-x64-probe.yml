@@ -502,6 +502,25 @@ jobs:
           set -euo pipefail
           scripts/opam-pin-external-deps.sh --with-compact-protocol --with-bisect
           opam install ./masc.opam --deps-only --locked --with-test --yes
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: inputs.target == 'installable-runtime-macos-arm64'
+        with:
+          node-version: '24'
+      - name: Build the same-source Dashboard and embedded studios
+        if: inputs.target == 'installable-runtime-macos-arm64'
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@12.26.0 --activate
+          (cd tools/sound && rustup toolchain install --profile minimal)
+          scripts/build-dashboard-if-needed.sh --force
+          source scripts/lib/install-dashboard-beside-binary.sh
+          test "$(dashboard_bundle_source_identity assets/dashboard checkout)" = "$CANDIDATE_SHA/clean"
+          compgen -G 'assets/dashboard/assets/masc-sound-*.wasm'
+          scripts/build-music-studio.sh
+          scripts/build-design-studio.sh
       - name: Build the actual Ego runtime path
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
@@ -516,9 +535,12 @@ jobs:
             # This candidate must include the installer's read-only export and
             # packaging helper. Never mix a newer installer with older binaries.
             bash scripts/install-local-build.sh --print-build-targets > "$RUNNER_TEMP/ego-runtime-probe/build-targets.txt"
+            bash scripts/install-local-build.sh --print-build-targets --machine-workers > "$RUNNER_TEMP/ego-runtime-probe/operational-targets.txt"
+            printf '%s\n' ./bin/masc_radio_decide.exe ./bin/masc_radio_recording.exe >> "$RUNNER_TEMP/ego-runtime-probe/operational-targets.txt"
             targets=()
-            while IFS= read -r target; do targets+=("$target"); done < "$RUNNER_TEMP/ego-runtime-probe/build-targets.txt"
+            while IFS= read -r target; do targets+=("$target"); done < "$RUNNER_TEMP/ego-runtime-probe/operational-targets.txt"
             scripts/dune-local.sh build --root "$PWD" "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/ego-runtime-probe/build.log"
+            (cd tools/result-filter && rustup toolchain install --profile minimal && cargo build --release --locked)
           else
             targets=(bin/main_eio.exe bin/masc_browser_addon_worker.exe bin/masc_native_addon_launcher.exe)
             printf '%s\n' "${targets[@]}" > "$RUNNER_TEMP/ego-runtime-probe/build-targets.txt"
@@ -551,8 +573,23 @@ jobs:
             cp "$bundle/build-receipt.json" "$PROBE_OUT/build-receipt.json"
             # Actions ZIP downloads discard executable permissions; retain the
             # canonical installer and .exe inputs in a mode-preserving archive.
-            tar -czf "$PROBE_OUT/installable-runtime.tar.gz" -C "$bundle" .
-            (cd "$PROBE_OUT" && shasum -a 256 installable-runtime.tar.gz build-receipt.json > SHA256SUMS)
+            COPYFILE_DISABLE=1 tar -czf "$PROBE_OUT/installable-runtime.tar.gz" -C "$bundle" .
+
+            # Keep the verified installer input archive compatible with the
+            # candidate's verifier. Stage the optional companions and Dashboard
+            # beside its verified inputs when installing into a trusted checkout.
+            extras="$RUNNER_TEMP/masc-installable-runtime-extras"
+            mkdir -p "$extras/bin" "$extras/assets"
+            while IFS= read -r target; do
+              target=${target#./}
+              if [ ! -f "$bundle/$target" ]; then
+                install -m 755 "_build/default/$target" "$extras/$target"
+              fi
+            done < "$PROBE_OUT/operational-targets.txt"
+            install -m 755 tools/result-filter/target/release/masc-result-filter "$extras/bin/masc_result_filter.exe"
+            cp -R assets/dashboard "$extras/assets/dashboard"
+            COPYFILE_DISABLE=1 tar -czf "$PROBE_OUT/dashboard-and-companions.tar.gz" -C "$extras" .
+            (cd "$PROBE_OUT" && shasum -a 256 installable-runtime.tar.gz dashboard-and-companions.tar.gz build-receipt.json > SHA256SUMS)
             exit 0
           fi
           cp _build/default/bin/main_eio.exe "$PROBE_OUT/masc"
@@ -578,6 +615,30 @@ jobs:
               relocatable_runtime_verified=False)
           (root / 'build-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
           PY
+      - name: Exercise the downloaded inputs with the checkout installer
+        if: inputs.target == 'installable-runtime-macos-arm64'
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          PROBE_OUT: ${{ runner.temp }}/ego-runtime-probe
+        run: |
+          set -euo pipefail
+          (cd "$PROBE_OUT" && shasum -a 256 --check SHA256SUMS)
+          inputs="$RUNNER_TEMP/masc-install-check-inputs"
+          prefix="$RUNNER_TEMP/masc-install-check-prefix"
+          python3 scripts/ci/runtime-install-artifact.py extract --trusted-repo "$PWD" \
+            --directory "$inputs" --archive "$PROBE_OUT/installable-runtime.tar.gz" \
+            --source "$CANDIDATE_SHA" --workflow-head "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+          tar -xzf "$PROBE_OUT/dashboard-and-companions.tar.gz" -C "$inputs"
+          mv assets/dashboard "$RUNNER_TEMP/masc-dashboard-before-extraction"
+          mv "$inputs/assets/dashboard" assets/dashboard
+          # Keep checkout-dependent steps such as install-radio.py upgrade
+          # available on an existing workspace. Only build outputs come from CI.
+          bash scripts/install-local-build.sh --skip-build --machine-workers \
+            --build-dir "$inputs/bin" --prefix "$prefix" --base-path "$RUNNER_TEMP/masc-install-check-workspace"
+          test "$("$prefix/masc" build-commit)" = "$CANDIDATE_SHA"
+          source scripts/lib/install-dashboard-beside-binary.sh
+          test "$(dashboard_bundle_source_identity "$prefix/assets/dashboard")" = "$CANDIDATE_SHA/clean"
       - name: Preserve candidate or failed-build evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

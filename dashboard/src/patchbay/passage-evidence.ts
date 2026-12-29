@@ -38,10 +38,21 @@ async function readTurnCalls(keeper: string, turn: PassageAttempt, signal: Abort
   }
 }
 
+// A wait detail needs only the other turn's record. It must not fetch
+// that turn's prompt, memory, approval history or delegation graph.
+async function readWaitRecord(keeper: string, ref: string, signal: AbortSignal) {
+  const api = await import('../workspaces/keepers/keeper-turn-evidence-api')
+  if (signal.aborted) return null
+  const result = await api.fetchKeeperTurnRecordApi(keeper, ref, signal)
+  if (!result.ok || signal.aborted) return null
+  return { kind: result.value.turn_kind, requestMs: result.value.request_latency_ms }
+}
+
 export interface PassageEvidence {
   readonly approvals: typeof readTurnApprovals
   readonly calls: typeof readTurnCalls
   readonly context?: ReadRunContext
+  readonly waitRecord?: typeof readWaitRecord
 }
 
-export const passageEvidence = { approvals: readTurnApprovals, calls: readTurnCalls, context: readRunContext }
+export const passageEvidence = { approvals: readTurnApprovals, calls: readTurnCalls, context: readRunContext, waitRecord: readWaitRecord }

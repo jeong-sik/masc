@@ -1,0 +1,58 @@
+.pb-pin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  border-inline-start: 3px solid var(--pb-blue);
+  padding: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--pb-ink);
+  overflow-wrap: anywhere;
+}
+.pb-compare table { font-variant-numeric: tabular-nums; }
+.pb-compare :is(th,td) { vertical-align: top; line-height: 1.5; }
+.pb-compare td:last-child { color: var(--pb-blue); }
+.pb-compare :is(th,td):nth-child(2) { background: var(--pb-surface-subtle); }
+.pb-simulation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding-block: var(--sp-2);
+  border-top: 1px solid var(--pb-hairline);
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.pb-simulation > div:not(.pb-simulation-key) {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) 6rem;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.pb-simulation-track {
+  display: flex;
+  background: var(--pb-surface-subtle);
+  height: .85rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.pb-simulation [data-kind="run"] { --segment: var(--pb-green); }
+.pb-simulation [data-kind="wait"] { --segment: var(--pb-muted); }
+.pb-simulation [data-kind="scheduled"] { --segment: var(--pb-ochre); }
+.pb-simulation-track i, .pb-simulation-key span::before { background: var(--segment); }
+.pb-simulation-key span::before {
+  display: inline-block;
+  width: .7em;
+  height: .7em;
+  margin-inline-end: .4em;
+  content: '';
+}
+.pb-simulation-key { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+@container run (max-width: 34rem) {
+  .pb-simulation > div:not(.pb-simulation-key) { grid-template-columns: minmax(0, 1fr) auto; }
+  .pb-simulation-track { grid-row: 2; grid-column: 1 / -1; }
+  .pb-compare tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pb-compare :is(th,td) { min-width: 0; overflow-wrap: anywhere; }
+  .pb-compare th:first-child { grid-column: 1 / -1; color: var(--pb-blue); }
+  .pb-compare thead th:first-child { position: absolute; clip-path: inset(100%); }
+  .pb-compare tbody th { border-block-end: 0; }
+}

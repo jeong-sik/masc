@@ -1,19 +1,16 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
+import type { ChangeEvent } from 'react'
 import type { TurnApproval, TurnApprovals } from '../../api/patchbay-turn-approvals'
 import { formatDateTimeKo, formatDuration, SECONDS_PER_MINUTE, unixSecondsToDate } from '../../lib/format-time'
 import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
-import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
+import { callSummary, outcomes, useTurnCalls } from './patchbay-turn-calls'
 import type { PassageAttempt } from '../../patchbay/cable-passages'
 import type { PassageEvidence, TurnCalls } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
 import { DeliveryTrail, elapsed, receiptLabel, stepLabel } from './patchbay-delivery'
+import type { ComparisonInput } from './patchbay-comparison'
 import { RunInputDetails } from './patchbay-run-input'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
-
-const outcomes: Record<RecordedToolOutcome, string> = {
-  succeeded: '성공', failed: '실패', deferred: '보류', unsettled: '결과 미확정', malformed: '결과 확인 불가',
-}
 
 export type Turn = { ref: string; start: number; closed: PassageAttempt | null }
 
@@ -31,36 +28,6 @@ export function approvalSummary(gate: TurnApprovals | null | undefined) {
   const refused = gate.rows.some(row => row.kind === 'decided' && row.decision === 'reject')
   const pending = gate.rows.some(row => row.kind === 'pending')
   return { value: labels.join(' · '), tone: refused ? 'error' : pending ? 'wait' : 'ok' } as const
-}
-
-export function callSummary(calls: TurnCalls | null | undefined) {
-  if (calls === undefined) return { value: '조회 중' }
-  if (!calls) return { value: '확인 불가', tone: 'unknown' } as const
-  if (!calls.entries.length) return { value: '호출 기록 없음', tone: 'unknown' } as const
-  const counts = new Map<RecordedToolOutcome, number>()
-  for (const entry of calls.entries) counts.set(entry.outcome, (counts.get(entry.outcome) ?? 0) + 1)
-  const failed = counts.has('failed') || counts.has('malformed')
-  const waiting = counts.has('deferred') || counts.has('unsettled')
-  return { value: [...counts].map(([key, n]) => `${outcomes[key]} ${n}건`).join(' · '),
-    tone: failed ? 'error' : waiting ? 'wait' : 'ok' } as const
-}
-
-/** A delayed response cannot paint the previous turn's calls in the new one. */
-export function useTurnCalls(read: PassageEvidence, keeper: string | null, row?: PassageAttempt | null) {
-  // A live read reconstructs objects even when this closed span did not change.
-  const { ref, start, end, until, outcome } = row ?? {}
-  const attempt = useMemo(() => ref && start !== undefined && end !== undefined && until !== undefined && outcome
-    ? { ref, start, end, until, outcome } : null, [ref, start, end, until, outcome])
-  const [answer, setAnswer] = useState<{ keeper: string; attempt: PassageAttempt; calls: TurnCalls | null }>()
-  useEffect(() => {
-    if (!keeper || !attempt) return
-    const controller = new AbortController()
-    void read.calls(keeper, attempt, controller.signal).catch(() => null).then(calls => {
-      if (!controller.signal.aborted) setAnswer({ keeper, attempt, calls })
-    })
-    return () => controller.abort()
-  }, [keeper, attempt, read])
-  return answer && answer.keeper === keeper && answer.attempt === attempt ? answer.calls : undefined
 }
 
 type FollowUp = { attempt: PassageAttempt; decisions: TurnApproval[] }
@@ -101,7 +68,8 @@ function callNotes(calls: TurnCalls | null | undefined, scope: string) {
   `
 }
 
-export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect }: {
+export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect, comparison }: {
+  readonly comparison?: ComparisonInput
   readonly gate?: TurnApprovals | null
   readonly calls?: TurnCalls | null
   readonly turn: Turn
@@ -183,7 +151,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
     `}
     ${turn.closed && read.context && html`
       <${RunInputDetails} key=${JSON.stringify([keeper, turn.ref])} read=${read.context}
-        origin=${{ keeper, ref: turn.ref }} next=${attempt ? { keeper, ref: attempt.ref } : undefined} />
+        comparison=${comparison} origin=${{ keeper, ref: turn.ref }} next=${attempt ? { keeper, ref: attempt.ref } : undefined} />
     `}
     ${callNotes(calls, '수신 턴')}
     ${callNotes(nextCalls, '후속 턴')}

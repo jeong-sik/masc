@@ -1,9 +1,12 @@
-import type { PassageTurnHistory, WaitOverlap } from '../../patchbay/cable-passages'
+import { useEffect, useState } from 'react'
+import type { PassageAttempt, PassageTurnHistory, WaitOverlap } from '../../patchbay/cable-passages'
 import { waitBreakdown } from '../../patchbay/run-replay'
 import { formatTimeHms } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
+import type { PassageEvidence, RunCall } from '../../patchbay/passage-evidence'
 import type { Turn } from './patchbay-turn-events'
+import { callSummary, outcomes, useTurnCalls } from './patchbay-turn-calls'
 import './patchbay-wait.css'
 
 const names: Record<WaitOverlap['activity'], string> = {
@@ -18,11 +21,49 @@ export function seconds(value: number) {
 
 export { waitBreakdown } from '../../patchbay/run-replay'
 
-export function WaitBreakdown({ received, turn, history }: {
+type PriorRecord = Awaited<ReturnType<NonNullable<PassageEvidence['waitRecord']>>>
+
+function PriorTurn({ read, keeper, turn }: {
+  readonly read: PassageEvidence
+  readonly keeper: string
+  readonly turn: PassageAttempt
+}) {
+  const [record, set] = useState<PriorRecord>()
+  const calls = useTurnCalls(read, keeper, turn)
+  useEffect(() => {
+    const controller = new AbortController()
+    void read.waitRecord?.(keeper, turn.ref, controller.signal).catch(() => null).then(value => {
+      if (!controller.signal.aborted) set(value)
+    })
+    return () => controller.abort()
+  }, [read, keeper, turn.ref])
+  const longest = calls?.entries.reduce<RunCall | undefined>((best, item) =>
+    (item.durationMs ?? 0) > (best?.durationMs ?? 0) ? item : best, undefined)
+  return html`
+    <section className="pb-wait-details" aria-label="겹친 턴의 근거">
+      <header><strong>${turn.ref} · ${turnOutcomeLabel(turn.outcome)}</strong>
+        <span>${record ? record.kind === 'direct' ? '직접 요청 턴' : '자율 턴' : '요청 유형 미확인'}</span>
+        <span>전체 ${seconds(turn.end - turn.start)}</span>
+      </header>
+      <p>모델 요청 ${record?.requestMs == null ? '시간 미확인' : seconds(record.requestMs / 1000)}
+        · 도구 ${callSummary(calls).value}</p>
+      ${longest && html`<p>
+        가장 긴 호출 · <strong>${longest.tool}</strong> · ${seconds(longest.durationMs! / 1000)}
+        · ${outcomes[longest.outcome]}
+      </p>`}
+      ${(calls?.truncated || calls?.gap || calls?.reversed) && html`<p role="note">일부 호출이나 시각을 확인할 수 없습니다.</p>`}
+      <p>구간이 겹친 턴의 전체 기록입니다. 모델 대기와 도구 호출은 서로 겹칠 수 있습니다.</p>
+    </section>
+  `
+}
+
+export function WaitBreakdown({ received, turn, history, read }: {
+  readonly read?: PassageEvidence
   readonly received: number
   readonly turn: Turn
   readonly history: PassageTurnHistory
 }) {
+  const [expanded, expand] = useState<string | null>(null)
   const index = turn.closed ? history.attempts.findIndex(a => a.ref === turn.ref) : history.attempts.length
   const previous = history.attempts[index - 1]
   const start = previous?.end ?? received
@@ -32,6 +73,7 @@ export function WaitBreakdown({ received, turn, history }: {
     return html`<p role="note">기록 시각이 역전되어 대기를 계산하지 않았습니다.</p>`
   }
   const { total, occupied, other, rows } = wait
+  const selected = rows.find(row => row.turn.ref === expanded)?.turn
   const duration = total + (runtime ?? 0)
   const width = (span: number) => duration > 0 ? span * 100 / duration + '%' : '0%'
   return html`
@@ -60,12 +102,20 @@ export function WaitBreakdown({ received, turn, history }: {
             <tbody>
               ${rows.map(({ from, to, turn, activity }) => html`
                 <tr key=${turn.ref}>
-                  <th scope="row">${names[activity]} <span>${turnOutcomeLabel(turn.outcome)}</span></th>
+                  <th scope="row">
+                    ${read ? html`<button className="pb-btn" type="button" aria-expanded=${turn.ref === expanded}
+                      title=${turn.ref} onClick=${() => expand(turn.ref === expanded ? null : turn.ref)}>
+                      ${names[activity]} ${turn.ref.slice(turn.ref.lastIndexOf('#'))}
+                    </button>` : names[activity]}
+                    <span>${turnOutcomeLabel(turn.outcome)}</span>
+                  </th>
                   <td>${formatTimeHms(from)} → ${formatTimeHms(to)}</td><td>${seconds(to - from)}</td>
                 </tr>
               `)}
             </tbody>
           </table>
+          ${read && selected && html`<${PriorTurn} key=${JSON.stringify([history.keeper, selected.ref])}
+            read=${read} keeper=${history.keeper} turn=${selected} />`}
           <p>같은 Keeper에서 시간이 겹친 기록입니다. 중복 구간은 한 번만 세며 지연 원인은 확정할 수 없습니다.</p>
         </details>
       `}

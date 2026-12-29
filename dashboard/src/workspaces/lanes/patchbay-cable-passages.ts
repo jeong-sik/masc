@@ -20,6 +20,8 @@ import type {
   CablePassageLine, CablePassageOutcome, CablePassagesOutcome, ReadCablePassages,
 } from '../../patchbay/cable-passages'
 import { accessLost, type ApiError } from '../../core/transport'
+import type { RunSample } from '../../patchbay/run-comparison'
+import { PinNotice } from './patchbay-comparison'
 import { withEarlier } from '../../patchbay/cable-passages'
 import type { PassageEvidence } from '../../patchbay/passage-evidence'
 import { useFollowedReads } from '../../core/followed-reads'
@@ -176,6 +178,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
   const [page, setPage] = useState(newestPage)
   const [choice, choose] = useState<Selection>(null)
   const [live, setLive] = useState(true)
+  const [pinned, pin] = useState<RunSample | null>(null)
   const event = choice?.event ?? null
   const listId = useId()
   const pending = useRef<AbortController | null>(null)
@@ -186,6 +189,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
     pending.current = null
     dirty.current = false
     choose(null)
+    pin(null)
     setPage(newestPage)
     setLive(true)
     setState({ kind: 'closed' })
@@ -221,6 +225,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
         const error = res.error
         const temporary = !accessLost(error) && (error.kind === 'network' || error.kind === 'timeout'
           || (error.kind === 'server' && error.retryable))
+        if (!temporary) pin(null)
         setState(old => {
           if (temporary && load.kind === 'follow' && old.kind === 'read') return { ...old, stale: error.message }
           if (temporary && load.kind === 'older') return { kind: 'read', outcome: load.lines, stale: error.message }
@@ -228,6 +233,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
         })
         return
       }
+      if (res.value.kind === 'unreadable') pin(null)
       setState({ kind: 'read', outcome: load.kind === 'older' ? withEarlier(load.lines, load.line, res.value) : res.value })
     })
   }, [read, patchId, cableId, fromJack, toJack])
@@ -338,7 +344,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           `}
           ${props.evidence && choice && visible.length > 0 && html`
             <${RunTrace} key=${choice.event} read=${props.evidence} lines=${visible} from=${fromJack}
-              choice=${choice} choose=${choose} live=${live}
+              choice=${choice} choose=${choose} live=${live} board=${{ pinned, pin }}
               earlier=${anchor ? (line: CablePassageLine) => readNow(choice, page, { kind: 'older', lines: outcome, line }) : undefined}
               label=${props.fromLabel ?? fromJack} names=${props.channelNames} />
           `}
@@ -411,6 +417,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
     ${open && html`
       <div className="pb-cable-passages" data-testid="pb-cable-passages" role="region" aria-label=${CABLE_PASSAGES_TEXT.region}>
         ${event === null && html`<${PassageSearch} page=${page} open=${openPage} />`}
+        ${current && pinned && html`<${PinNotice} pinned=${pinned} pin=${pin} />`}
         ${body}
         ${event !== null && (state.kind === 'failed' || (state.kind === 'read' && state.outcome.kind === 'unreadable')) && html`
           <button type="button" className="pb-btn" onClick=${() => readNow()}>전체 기록 보기</button>

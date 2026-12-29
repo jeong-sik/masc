@@ -82,6 +82,21 @@
 .pb-wait :is(td,th):last-child { text-align: end; width: 23%; }
 .pb-wait td, .pb-wait th span { font-weight: 400; }
 .pb-wait p { color: var(--pb-muted); }
+.pb-wait th .pb-btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding: var(--sp-1);
+}
+.pb-wait-details {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  background: var(--pb-surface-subtle);
+  border-inline-start: 3px solid var(--pb-ochre);
+}
+.pb-wait-details p { color: var(--pb-ink-soft); }
 .ap-shell[data-mobile="true"] :is(.pb-history-search input, .pb-history-search select, .pb-wait summary, .pb-cable-passages .pb-btn) {
   min-height: var(--mobile-touch-target-min);
 }

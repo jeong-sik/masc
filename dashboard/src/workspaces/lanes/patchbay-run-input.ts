@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { html } from '../../lib/html'
 import type { ReadRunContext, RunContext, TurnComposition } from '../../patchbay/run-context'
 import { BLOCK_NAMES, MEMORY_BLOCK_IDS } from '../keepers/keeper-prompt-blocks'
+import { Comparison, type ComparisonInput } from './patchbay-comparison'
 import { Swarm } from './patchbay-swarm'
 import './patchbay-run-input.css'
 
@@ -87,9 +88,15 @@ function InputBlocks({ record }: { readonly record: TurnComposition }) {
 }
 
 type Target = { keeper: string; ref: string }
-interface InputProps { readonly read: ReadRunContext; readonly origin: Target; readonly next?: Target }
+interface InputProps {
+  readonly read: ReadRunContext
+  readonly origin: Target
+  readonly next?: Target
+  readonly comparison?: ComparisonInput
+}
 
-function Observations({ target, read, visit }: {
+function Observations({ target, read, visit, comparison }: {
+  readonly comparison?: ComparisonInput
   readonly target: Target
   readonly read: ReadRunContext
   readonly visit: (keeper: string, ref: string) => void
@@ -105,6 +112,7 @@ function Observations({ target, read, visit }: {
     return () => controller.abort()
   }, [read, keeper, ref])
   if (answer === undefined) return html`<p role="status">선택한 턴의 근거를 읽는 중…</p>`
+  if (comparison) return html`<${Comparison} input=${comparison} view=${answer} />`
   if (!answer) return html`<p role="alert">이 턴의 근거를 읽지 못했습니다.</p>`
   return html`
     ${answer.record ? html`<${InputBlocks} record=${answer.record} />` : html`<p role="note">턴의 입력 구성을 확인할 수 없습니다.</p>`}
@@ -113,8 +121,10 @@ function Observations({ target, read, visit }: {
   `
 }
 
-export function RunInputDetails({ read, origin, next }: InputProps) {
-  const [open, setOpen] = useState(false)
+export function RunInputDetails({ read, origin, next, comparison }: InputProps) {
+  const [mode, setMode] = useState<'input' | 'compare' | null>(null)
+  const open = mode === 'input'
+  const comparing = mode === 'compare' && !!comparison
   const [child, setChild] = useState<Target | 'follow' | null>(null)
   const [version, refresh] = useState(0)
   const id = useId()
@@ -123,18 +133,24 @@ export function RunInputDetails({ read, origin, next }: InputProps) {
     <div className="pb-run-input">
       <header>
         <button type="button" className="pb-btn" aria-expanded=${open} aria-controls=${open ? id : undefined}
-          onClick=${() => { setOpen(!open); setChild(null) }}>입력 · 메모리 · 협업 ${open ? '접기' : '보기'}</button>
+          onClick=${() => { setMode(open ? null : 'input'); setChild(null) }}>입력 · 메모리 · 협업 ${open ? '접기' : '보기'}</button>
+        ${comparison && html`
+          <button type="button" className="pb-btn" aria-expanded=${comparing} aria-controls=${comparing ? id : undefined}
+            onClick=${() => { setMode(comparing ? null : 'compare'); setChild(null) }}>
+            실행 비교 · 격리 모의 ${comparing ? '접기' : '보기'}
+          </button>
+        `}
         ${open && html`
           ${child && html`<button type="button" className="pb-btn" onClick=${() => setChild(null)}>수신 턴으로</button>`}
           ${next && child !== 'follow' && html`<button type="button" className="pb-btn" onClick=${() => setChild('follow')}>후속 턴 보기</button>`}
           <button type="button" className="pb-btn" onClick=${() => refresh(v => v + 1)}>근거 새로고침</button>
         `}
       </header>
-      ${open && html`
-        <section id=${id} aria-label="턴별 근거">
+      ${(open || comparing) && html`
+        <section id=${id} aria-label=${comparing ? '실행 비교와 모의' : '턴별 근거'}>
           <header><strong>${target.keeper}</strong><code>${target.ref}</code></header>
           <${Observations} key=${JSON.stringify([target.keeper, target.ref, version])}
-            read=${read} target=${target} visit=${(keeper: string, ref: string) => setChild({ keeper, ref })} />
+            comparison=${comparing ? comparison : undefined} read=${read} target=${target} visit=${(keeper: string, ref: string) => setChild({ keeper, ref })} />
         </section>
       `}
     </div>

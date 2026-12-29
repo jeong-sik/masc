@@ -177,15 +177,17 @@ it('draws only the row of an edited note again, as a score opened with the edit 
   expect(host.innerHTML).toBe(fresh.host.innerHTML)
 })
 
-it('asks for the size of the page once for an edit, and not at all as the music plays on', () => {
-  const { host, surface, draw, initial } = editor()
+it('does not ask for the size of the page for an edit, nor as the music plays on', () => {
+  const { host, surface, draw, hit, initial } = editor()
   let asked = 0
   const { clientHeight } = host
   Object.defineProperty(host, 'clientHeight', { configurable: true, get() { asked++; return clientHeight } })
+  const before = hit(0)
   draw(part(initial.track.notes.map(n => n.id === 'n0' ? { ...n, pitch: 65 } : n)))
-  expect(asked).toBe(1)
-  for (let tick = 0; tick < 4 * ticks; tick += 240) surface.position(tick, true)
-  expect(asked).toBe(1)
+  expect(hit(0)).not.toBe(before)
+  for (let tick = 0; tick < 12 * ticks; tick += 240) surface.position(tick, true)
+  expect(host.scrollTop).toBeGreaterThan(0)
+  expect(asked).toBe(0)
 })
 
 it('colors a shared stem for all its notes, a slash for any of them, and clears the last modifier pick', () => {

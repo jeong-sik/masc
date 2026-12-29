@@ -83,9 +83,10 @@ export function scoreSurface(host, actions) {
     return { ...target, margin: x < row.left || x > row.bars.at(-1).right || y < row.top || y > row.bottom }
   }
   // To tell a size the browser first lays out all that has changed, and that takes far
-  // longer than drawing. One reading serves until the next drawing, scroll or resize.
+  // longer than drawing. One reading serves until the page is scrolled, resized or hidden.
   let view
-  const look = () => view ??= { left: host.scrollLeft, top: host.scrollTop, width: host.clientWidth, height: host.clientHeight }
+  const look = () => view?.width ? view
+    : view = { left: host.scrollLeft, top: host.scrollTop, width: host.clientWidth, height: host.clientHeight }
   function scrollTo(top) {
     look()
     host.scrollTop = top
@@ -197,10 +198,9 @@ export function scoreSurface(host, actions) {
     return y < place.row.top + 30 || y > place.row.tabTop - 20
   }
   function draw(next) {
-    view = undefined
     const changed = !state || state.song.id !== next.song.id || state.track.id !== next.track.id
-    // A selection updates the toolbar and the editor in the same event.
-    // ResizeObserver supplies the new width after their layout is final.
+    // An edit or a selection updates the toolbar and the editor in the same
+    // event. ResizeObserver supplies the new size after their layout is final.
     const resized = state && (state.scale !== next.scale || state.profile !== next.profile ||
       !pointing && width !== look().width)
     const rebuild = changed || resized || state.pages !== next.pages || state.bars !== next.bars ||
@@ -218,10 +218,8 @@ export function scoreSurface(host, actions) {
         ? '1~7로 음을 고르세요. +와 -는 반음, 대괄호는 옥타브 이동입니다. Enter로 입력하고 0으로 쉽니다.'
         : activePart === 'slash' ? '슬래시를 끌면 음높이를 유지한 채 박이 바뀝니다. Enter로 입력합니다.'
           : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter나 화살표로 입력합니다. 마디는 드래그로 고릅니다.')
-      if (changed) {
-        host.scrollTop = host.scrollLeft = 0
-        view = undefined
-      }
+      const seen = look()
+      if (changed && (seen.top || seen.left)) host.scrollTop = host.scrollLeft = seen.top = seen.left = 0
     }
     if (drag && (rebuild || next.busy)) cancel()
     state = next

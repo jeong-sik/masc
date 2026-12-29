@@ -367,7 +367,9 @@ val submission_receipt :
   base_path:string -> request_id:string -> task_id:string -> worker:string ->
   (Yojson.Safe.t, evidence_access_failure) result
 (** Capture the text file identities and diagnostics for one exact persisted
-    submission. Verifies the request id, Task and producer. [text_files] gives
+    submission. Verifies the request id, Task and producer. The returned
+    [task_id] and [verification_id] identify the submitted Task and revision
+    even when a turn handled more than one Task. [text_files] gives
     each captured text's reference, kind and byte count without the body.
     Inline text carries [content_sha256] for comparison. A stored text carries
     [sha256], also its blob address. Internal adapters call this before notifying the

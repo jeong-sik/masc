@@ -632,8 +632,8 @@ let submission_receipt ~base_path ~request_id ~task_id ~worker =
       | Evidence_artifact_binary _ | Evidence_check _ | Evidence_note _
       | Evidence_collaboration _ | Evidence_artifact_unreadable _ | Evidence_invalid_reference ->
         None) items in
-    Ok (`Assoc ["verification_id", `String request_id; "text_files", `List text_files;
-      "diagnostics", `List diagnostics])
+    Ok (`Assoc [ "task_id", `String request.task_id; "verification_id", `String request.id;
+      "text_files", `List text_files; "diagnostics", `List diagnostics ])
 ;;
 
 let inspect_submitted_evidence_for_authority ~base_path ~request_id ~task_id

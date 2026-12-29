@@ -71,15 +71,68 @@ async function watchPaper(button, heading, link) {
   }, { title: await heading.elementHandle(), more: await link.elementHandle() })
 }
 
-export async function checkLongRead({ page, origin, size, capture, desk, log, refresh, writes }) {
+async function listPosition(queue) {
+  return queue.evaluate(rows => {
+    const list = rows.closest('.wl-results')
+    const frame = rows.closest('.kn-scroll-body')
+    const search = frame.querySelector('input[type="search"]')
+    const bounds = list.getBoundingClientRect()
+    return {
+      search: search.getBoundingClientRect().top,
+      top: bounds.top, height: bounds.height,
+      excess: frame.scrollHeight - frame.clientHeight,
+      scroll: frame.scrollTop, inside: list.scrollHeight > list.clientHeight,
+    }
+  })
+}
+
+async function tone(button) {
+  return button.evaluate(async node => {
+    const style = getComputedStyle(node)
+    await Promise.all(node.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime))
+      .map(a => a.finished.catch(() => {})))
+    return [style.backgroundColor, style.color, style.borderColor]
+  })
+}
+
+export async function checkLongRead({ page, origin, size, capture, desk, log, refresh, writes, seedMark }) {
   const priorWrites = writes.length
   log.changes = Array.from({ length: 298 }, (_, i) => event(log.now, 4352 + i))
   log.observedRev = 4649
+  seedMark(4644)
   await page.goto(origin + '/dashboard/' + worldMemoryEventHref(4649))
   await desk.getByRole('link', { name: '← 변경 이력으로' }).click()
   await desk.getByText('전체 298건', { exact: true }).waitFor()
   const queue = desk.getByRole('list', { name: '기록 목록' })
   const row = queue.getByRole('button', { name: /r4644 ·/ })
+  const draft = desk.getByRole('textbox')
+  const question = '이 선석의 야간 운항 조건은?'
+  if (size === 'desktop') {
+    await desk.getByRole('button', { name: 'AI에 질문' }).click()
+    await draft.fill(question)
+  }
+  const initial = await listPosition(queue)
+  const sameWindow = async stage => {
+    const next = await listPosition(queue)
+    console.info(size, 'Archive viewport', stage, JSON.stringify(next))
+    assert(next.excess <= 1 && next.scroll === 0, 'The outer reader scrolled with its list')
+    for (const key of ['search', 'top', 'height']) {
+      assert(Math.abs(next[key] - initial[key]) <= 1, key + ' changed at ' + stage)
+    }
+    return next
+  }
+  const more = desk.getByRole('button', { name: '기록 더 보기' })
+  const nextPage = queue.getByRole('button', { name: /r4641 ·/ })
+  assert.equal(await nextPage.count(), 0)
+  await more.press('Enter')
+  await nextPage.waitFor()
+  assert(await nextPage.evaluate(node => node === document.activeElement))
+  assert.equal(await queue.getByRole('button', { name: /r4649 ·/ }).getAttribute('aria-pressed'), 'true')
+  assert((await sameWindow('more')).inside, 'More rows should scroll within the queue')
+  if (size === 'desktop') {
+    assert.equal(await draft.inputValue(), question)
+    await desk.getByRole('button', { name: '질문 접기' }).click()
+  }
   await row.click()
   const paper = desk.getByRole('region', { name: '기억 본문' })
   const title = paper.getByRole('heading', { name: sentence })
@@ -88,6 +141,8 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   await title.waitFor()
   assert(await paper.evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.equal(await action.getAttribute('aria-disabled'), 'false')
+  assert.equal(await action.getAttribute('aria-pressed'), 'true')
+  const selected = await tone(action)
   await capture(page, size + '-memory-298')
   const watch = await watchPaper(action, title, link)
   log.changes = [...log.changes, ...Array.from({ length: 100 }, (_, i) => event(log.now, 4650 + i))]
@@ -95,6 +150,8 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   await refresh({ additions: true, marks: false }, async () => {
     await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
     assert.equal(await action.getAttribute('aria-disabled'), 'true')
+    assert.equal(await action.getAttribute('aria-pressed'), 'true')
+    assert.deepEqual(await tone(action), selected, 'Rechecking a known mark must not remove its selection colours')
   })
   await paper.getByText(/내 표시를 읽지 못했습니다/).waitFor()
   assert.equal(await action.getAttribute('aria-disabled'), 'true')
@@ -106,7 +163,8 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   await refresh({ additions: true, marks: true }, async () => {
     await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
   })
-  await paper.getByText('나만 보는 표시 · 미확인', { exact: true }).waitFor()
+  await paper.getByRole('button', { name: '이 변경 확인', pressed: true }).waitFor()
+  assert.deepEqual(await tone(action), selected)
   assert.equal(await action.getAttribute('aria-disabled'), 'false')
   const result = await watch.evaluate(stop => stop())
   await watch.dispose()
@@ -121,10 +179,19 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   assert(await desk.evaluate(el => el.scrollWidth <= el.clientWidth))
   assert(await queue.evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.equal(await row.getAttribute('aria-pressed'), 'true')
+  await sameWindow('returned')
+  assert(await row.getByText('확인함', { exact: true }).evaluate(label => {
+    const box = label.getBoundingClientRect()
+    const line = label.parentElement.getBoundingClientRect()
+    return box.left >= line.left && box.right <= line.right + 1 && label.scrollWidth <= label.clientWidth
+  }), 'A long Keeper name must leave the mark visible')
   await capture(page, size + '-memory-298-list')
   await show.click()
   await desk.getByText('전체 399건', { exact: true }).waitFor()
   await desk.getByRole('searchbox', { name: '변경 목록 검색' }).fill('r4644')
+  await row.waitFor()
+  assert.equal(await queue.getByRole('button').count(), 1)
+  await sameWindow('one match')
   await row.click()
   await title.waitFor()
   // An unqualified invalidation must still remove the old text and all

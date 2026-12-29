@@ -207,7 +207,7 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
   return html`<div className="wl-index">
     ${memory && html`<div className="wl-flex wl-filter">
       <input ref=${searchRef} type="search" enterKeyHint="search" aria-label=${history ? '변경 목록 검색' : '현재 기억 검색'}
-        data-shortcut-search="true" placeholder=${history ? '내용, Keeper, 기록 번호로 찾기' : '내용이나 Keeper로 찾기'} value=${filter}
+        data-shortcut-search="true" placeholder=${history ? '내용, Keeper, 기록 번호' : '내용이나 Keeper로 찾기'} value=${filter}
         onChange=${(event: ChangeEvent<HTMLInputElement>) => filterBy(event.currentTarget.value)}
         onKeyDown=${(event: KeyboardEvent<HTMLInputElement>) => {
           if (event.nativeEvent.isComposing) return
@@ -258,9 +258,12 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
         ${found.slice(0, count).map(row => html`<li key=${row.key}>
           <button type="button" aria-pressed=${focus === row} aria-disabled=${!!district.reportRead}
             onClick=${() => { if (!district.reportRead) pick(row) }}>
-            <span>${row.title}</span> <small>${memory && html`<${ReviewLabel} row=${row} results=${results} />`}${row.line} ${timestamp(row)}
+            <span>${row.title}</span>
+            <small><span>${row.line} ${timestamp(row)}</span>
               ${row.place === 'memory' && row.peers?.some(link => link.kind === 'contradicts')
-                && html`<b className="wl-contradiction">충돌</b>`}</small>
+                && html`<b className="wl-contradiction">충돌</b>`}
+              ${memory && html`<${ReviewLabel} row=${row} results=${results} />`}
+            </small>
           </button>
         </li>`)}
       </ol>`}

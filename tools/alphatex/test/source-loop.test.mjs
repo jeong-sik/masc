@@ -1,3 +1,4 @@
+import { sourceGroups, sourcePaths } from '../native-programs.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Worker } from 'node:worker_threads'
@@ -129,7 +130,7 @@ for (offset,count): (Int64,Int64) in [(0,0),(-1,1),(8,1),(7,2),(Int64.max,1)] {
 print("NATIVE_PCM_WINDOW_PASS")\n`
   await writeFile(join(root,'main.swift'),main)
   const binary=join(root,'read-window')
-  await execute('xcrun',['swiftc',join(root,'main.swift'),'-o',binary,'-framework','AVFoundation','-framework','CoreAudio'])
+  await execute('xcrun',['swiftc',join(root,'main.swift'),...sourcePaths(sourceGroups.audio),'-o',binary,'-framework','AVFoundation','-framework','CoreAudio'])
   assert.equal((await execute(binary,[path])).stdout.trim(),'NATIVE_PCM_WINDOW_PASS')
 }))
 

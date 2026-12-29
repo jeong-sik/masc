@@ -5,116 +5,6 @@ import Foundation
 import AVFoundation
 import AudioToolbox
 import CoreAudio
-import CoreMIDI
-
-// macOS 27 puts a node's audio unit behind a borrowing closure and lets
-// connecting, tapping and playing report failure. Each Mac compiles these
-// sources at install. An SDK before macOS 27 (its AVFAudio module version is
-// below 794) or an older running system keeps the earlier calls, which act on
-// the same device and unit.
-private func deviceID(of node: AVAudioNode) -> AudioDeviceID {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.deviceID } }
-    else { return node.auAudioUnit.deviceID }
-#else
-    return node.auAudioUnit.deviceID
-#endif
-}
-
-private func setDevice(_ device: AudioDeviceID, of node: AVAudioNode) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { try node.withAUAudioUnit { try $0.setDeviceID(device) } }
-    else { try node.auAudioUnit.setDeviceID(device) }
-#else
-    try node.auAudioUnit.setDeviceID(device)
-#endif
-}
-
-private func connect(_ engine: AVAudioEngine, _ source: AVAudioNode, to destination: AVAudioNode,
-                     format: AVAudioFormat?) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { try engine.connectNode(source, to: destination, format: format) }
-    else { engine.connect(source, to: destination, format: format) }
-#else
-    engine.connect(source, to: destination, format: format)
-#endif
-}
-
-private func withIOUnit<R>(_ node: AVAudioIONode, _ body: (AudioUnit?) throws -> R) throws -> R {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { return try node.withAudioUnit { unit throws -> R in try body(copy unit) } }
-    else { return try body(node.audioUnit) }
-#else
-    return try body(node.audioUnit)
-#endif
-}
-
-// Not private: test-music-session-format.mjs records through this tap.
-func installTap(on node: AVAudioNode, frames: AVAudioFrameCount, format: AVAudioFormat,
-                _ block: @escaping (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) {
-        // The read-only block is copied into a buffer of its own format; the
-        // receiver then copies that into its writer pool, as with the old tap.
-        try node.installAudioTap(onBus: 0, bufferSize: frames, format: format) { buffer, time in
-            block(AVAudioPCMBuffer(copying: buffer), time)
-        }
-    } else {
-        node.installTap(onBus: 0, bufferSize: frames, format: format, block: block)
-    }
-#else
-    node.installTap(onBus: 0, bufferSize: frames, format: format, block: block)
-#endif
-}
-
-struct SessionFailure: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-}
-
-func checked(_ status: OSStatus, _ operation: String) throws {
-    if status != noErr { throw SessionFailure("\(operation): OSStatus \(status)") }
-}
-
-func encoded(_ value: [String: Any]) throws -> Data {
-    var data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
-    data.append(10)
-    return data
-}
-
-// A parent can close its event pipe while recording still owns files. Convert
-// that loss into a throwing write so Capture can finalize a failed session.
-let protectOutputPipe: Void = { _ = signal(SIGPIPE, SIG_IGN) }()
-
-func emit(_ value: [String: Any]) throws {
-    _ = protectOutputPipe
-    try FileHandle.standardOutput.write(contentsOf: encoded(value))
-}
-
-func address(_ selector: AudioObjectPropertySelector,
-             _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-}
-
-func audioString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> String {
-    var key = address(selector)
-    var value: UnsafeRawPointer? = nil
-    var size = UInt32(MemoryLayout<UnsafeRawPointer?>.size)
-    try checked(AudioObjectGetPropertyData(object, &key, 0, nil, &size, &value), "read audio device string")
-    guard let value else { throw SessionFailure("audio device string is unavailable") }
-    return Unmanaged<CFString>.fromOpaque(value).takeRetainedValue() as String
-}
-
-func channels(_ object: AudioObjectID, _ scope: AudioObjectPropertyScope) throws -> Int {
-    var key = address(kAudioDevicePropertyStreamConfiguration, scope)
-    var size: UInt32 = 0
-    try checked(AudioObjectGetPropertyDataSize(object, &key, 0, nil, &size), "read audio stream configuration size")
-    let memory = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
-    defer { memory.deallocate() }
-    try checked(AudioObjectGetPropertyData(object, &key, 0, nil, &size, memory), "read audio stream configuration")
-    return UnsafeMutableAudioBufferListPointer(memory.assumingMemoryBound(to: AudioBufferList.self))
-        .reduce(0) { $0 + Int($1.mNumberChannels) }
-}
 
 struct AudioDevice {
     let object: AudioObjectID
@@ -126,16 +16,11 @@ struct AudioDevice {
 }
 
 func audioDevices() throws -> [AudioDevice] {
-    var key = address(kAudioHardwarePropertyDevices)
-    var size: UInt32 = 0
-    try checked(AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &key, 0, nil, &size), "list audio devices")
-    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    try checked(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &key, 0, nil, &size, &ids), "read audio devices")
-    return try ids.map { id in
-        AudioDevice(object: id, uid: try audioString(id, kAudioDevicePropertyDeviceUID),
-                    name: try audioString(id, kAudioObjectPropertyName),
-                    inputs: try channels(id, kAudioObjectPropertyScopeInput),
-                    outputs: try channels(id, kAudioObjectPropertyScopeOutput))
+    try audioObjects().map { id in
+        AudioDevice(object: id, uid: try deviceString(id, kAudioDevicePropertyDeviceUID),
+                    name: try deviceString(id, kAudioObjectPropertyName),
+                    inputs: try deviceChannels(id, kAudioObjectPropertyScopeInput),
+                    outputs: try deviceChannels(id, kAudioObjectPropertyScopeOutput))
     }
 }
 
@@ -168,22 +53,15 @@ func monitorStreamFormat(sampleRate: Double, inputs: Int, outputs: Int) -> AVAud
                       discrete: inputs > unlabelledChannelLimit || outputs > unlabelledChannelLimit)
 }
 
-struct MidiSource {
-    let endpoint: MIDIEndpointRef
-    let uid: Int32
+struct RecordedSource {
+    let source: MidiSource
     let name: String
-    var json: [String: Any] { ["id": String(uid), "name": name] }
+    var json: [String: Any] { ["id": String(source.uid), "name": name] }
 }
 
-func midiSources() throws -> [MidiSource] {
-    try (0..<MIDIGetNumberOfSources()).map { index in
-        let endpoint = MIDIGetSource(index)
-        var uid: Int32 = 0
-        var name: Unmanaged<CFString>?
-        try checked(MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uid), "read MIDI source identity")
-        try checked(MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &name), "read MIDI source name")
-        guard let name else { throw SessionFailure("MIDI source name is unavailable") }
-        return MidiSource(endpoint: endpoint, uid: uid, name: name.takeRetainedValue() as String)
+func midiSources() throws -> [RecordedSource] {
+    try MidiDriver.endpoints(.source).map { endpoint in
+        RecordedSource(source: MidiSource(endpoint: endpoint, uid: try MidiDriver.state(endpoint).uid), name: try MidiDriver.name(endpoint))
     }
 }
 
@@ -194,8 +72,8 @@ final class Capture {
     let directory: URL?
     let monitorOutput: AudioDevice?
     let input: AudioDevice
-    let sources: [MidiSource]
-    let hostClock: mach_timebase_info_data_t
+    let sources: [RecordedSource]
+    let hostClock: HostClock
     let engine = AVAudioEngine()
     let writer = DispatchQueue(label: "masc.music.writer")
     let state = NSLock()
@@ -206,8 +84,7 @@ final class Capture {
     var createdDirectory = false
     var tapInstalled = false
     var configurationObserver: NSObjectProtocol?
-    var deviceAliveListener: AudioObjectPropertyListenerBlock?
-    var outputAliveListener: AudioObjectPropertyListenerBlock?
+    let listeners = DeviceListeners()
     var aggregate: AudioObjectID = 0
     var routeDevice: AudioObjectID { aggregate == 0 ? input.object : aggregate }
     var monitoringSnapshot: [String: Any] = ["state": "off"]
@@ -219,8 +96,7 @@ final class Capture {
     var midiPackets: UInt64 = 0
     var requestedHost: UInt64 = 0
     var firstAudioHost: UInt64?
-    var client = MIDIClientRef()
-    var port = MIDIPortRef()
+    var midiInput: MidiInputPort?
     var signalSources: [DispatchSourceSignal] = []
     var format: AVAudioFormat?
     var pool: [AVAudioPCMBuffer] = []
@@ -229,11 +105,9 @@ final class Capture {
     var slots: DispatchSemaphore?
     let midiSlots = DispatchSemaphore(value: 1024)
 
-    init(directory: URL?, input: AudioDevice, sources: [MidiSource], monitorOutput: AudioDevice? = nil) {
-        _ = protectOutputPipe
+    init(directory: URL?, input: AudioDevice, sources: [RecordedSource], monitorOutput: AudioDevice? = nil) throws {
         self.directory = directory; self.input = input; self.sources = sources; self.monitorOutput = monitorOutput
-        var clock = mach_timebase_info_data_t()
-        mach_timebase_info(&clock)
+        guard let clock = HostClock() else { throw AudioFailure("recording host clock is unavailable") }
         hostClock = clock
     }
 
@@ -272,33 +146,27 @@ final class Capture {
     }
 
     func checkInputAlive() throws {
-        var key = address(kAudioDevicePropertyDeviceIsAlive)
-        var alive: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        try checked(AudioObjectGetPropertyData(input.object, &key, 0, nil, &size, &alive),
-                    "read selected input device state")
-        guard alive != 0 else { throw SessionFailure("selected input device is no longer alive") }
-        guard try audioString(input.object, kAudioDevicePropertyDeviceUID) == input.uid else {
-            throw SessionFailure("selected input device identity changed")
+        guard try deviceNumber(input.object, kAudioDevicePropertyDeviceIsAlive) != 0 else {
+            throw AudioFailure("selected input device is no longer alive")
+        }
+        guard try deviceString(input.object, kAudioDevicePropertyDeviceUID) == input.uid else {
+            throw AudioFailure("selected input device identity changed")
         }
     }
 
     func checkInputConfiguration() throws {
         try checkInputAlive()
-        guard engine.isRunning else { throw SessionFailure("audio engine stopped during recording") }
+        guard engine.isRunning else { throw AudioFailure("audio engine stopped during recording") }
         let node = engine.inputNode
         guard try withIOUnit(node, { $0 != nil }), deviceID(of: node) == routeDevice else {
-            throw SessionFailure("audio engine changed the selected input device")
+            throw AudioFailure("audio engine changed the selected input device")
         }
         if let output = monitorOutput {
-            var key = address(kAudioDevicePropertyDeviceIsAlive)
-            var alive: UInt32 = 0; var size = UInt32(MemoryLayout<UInt32>.size)
-            try checked(AudioObjectGetPropertyData(output.object, &key, 0, nil, &size, &alive), "read monitor output state")
-            guard alive != 0, deviceID(of: engine.outputNode) == routeDevice else {
-                throw SessionFailure("selected monitoring output is unavailable or changed")
+            guard try deviceNumber(output.object, kAudioDevicePropertyDeviceIsAlive) != 0, deviceID(of: engine.outputNode) == routeDevice else {
+                throw AudioFailure("selected monitoring output is unavailable or changed")
             }
-            guard try audioString(output.object, kAudioDevicePropertyDeviceUID) == output.uid else {
-                throw SessionFailure("selected monitoring output identity changed")
+            guard try deviceString(output.object, kAudioDevicePropertyDeviceUID) == output.uid else {
+                throw AudioFailure("selected monitoring output identity changed")
             }
         }
         if aggregate != 0, let output = monitorOutput {
@@ -307,18 +175,18 @@ final class Capture {
                 for (bus, expected) in [(UInt32(1), (0..<input.inputs).map(Int32.init)),
                                         (UInt32(0), [Int32](repeating: -1, count: input.outputs) + (0..<output.outputs).map(Int32.init))] {
                     var size: UInt32 = 0
-                    try checked(AudioUnitGetPropertyInfo(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &size, nil), "read monitor channel map size")
-                    guard Int(size) == expected.count * MemoryLayout<Int32>.size else { throw SessionFailure("monitor channel map size changed") }
+                    try audioChecked(AudioUnitGetPropertyInfo(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &size, nil), "read monitor channel map size")
+                    guard Int(size) == expected.count * MemoryLayout<Int32>.size else { throw AudioFailure("monitor channel map size changed") }
                     var actual = [Int32](repeating: -1, count: expected.count)
-                    try checked(AudioUnitGetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &actual, &size), "read monitor channel map")
-                    guard actual == expected else { throw SessionFailure("monitor channel map changed") }
+                    try audioChecked(AudioUnitGetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &actual, &size), "read monitor channel map")
+                    guard actual == expected else { throw AudioFailure("monitor channel map changed") }
                 }
             }
         }
         let hardware = node.inputFormat(forBus: 0)
         guard let format, hardware.sampleRate == format.sampleRate,
               hardware.channelCount == (aggregate == 0 ? input.inputs : input.inputs + (monitorOutput?.inputs ?? 0)) else {
-            throw SessionFailure("selected audio input sample rate or channel count changed")
+            throw AudioFailure("selected audio input sample rate or channel count changed")
         }
     }
 
@@ -342,22 +210,14 @@ final class Capture {
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
                 self?.validateConfigurationChange()
             }
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        let alive = address(kAudioDevicePropertyDeviceIsAlive)
+        try listeners.observe(input.object, alive) { [weak self] in
             guard let self else { return }
             do { try self.checkInputAlive() }
             catch { self.interrupted("selected audio input became unavailable: \(error)") }
         }
-        var key = address(kAudioDevicePropertyDeviceIsAlive)
-        try checked(AudioObjectAddPropertyListenerBlock(input.object, &key, .main, listener),
-                    "observe selected audio input state")
-        deviceAliveListener = listener
         if let output = monitorOutput {
-            let outputListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                self?.validateConfigurationChange()
-            }
-            try checked(AudioObjectAddPropertyListenerBlock(output.object, &key, .main, outputListener),
-                        "observe selected monitoring output")
-            outputAliveListener = outputListener
+            try listeners.observe(output.object, alive) { [weak self] in self?.validateConfigurationChange() }
         }
         try checkInputAlive()
     }
@@ -370,29 +230,22 @@ final class Capture {
                             "outputSeconds": engine.outputNode.presentationLatency]]
     }
 
-    func checkMidiSourcesOnline() throws {
-        for source in sources {
-            var offline: Int32 = 0
-            let status = MIDIObjectGetIntegerProperty(source.endpoint, kMIDIPropertyOffline, &offline)
-            // Virtual endpoints need not publish the physical-device property.
-            if status == kMIDIUnknownProperty { continue }
-            try checked(status, "read selected MIDI source state")
-            guard offline == 0 else { throw SessionFailure("selected MIDI source is offline: \(source.name)") }
-        }
+    func checkMidiSources() throws {
+        for recorded in sources { try recorded.source.check() }
     }
 
     func handle(_ name: String) throws -> FileHandle {
-        guard let directory else { throw SessionFailure("monitor-only session cannot create recording files") }
+        guard let directory else { throw AudioFailure("monitor-only session cannot create recording files") }
         let url = directory.appendingPathComponent(name)
         guard FileManager.default.createFile(atPath: url.path, contents: nil,
                                             attributes: [.posixPermissions: 0o600]) else {
-            throw SessionFailure("cannot create \(name)")
+            throw AudioFailure("cannot create \(name)")
         }
         return try FileHandle(forWritingTo: url)
     }
 
     func start() throws {
-        guard Thread.isMainThread else { throw SessionFailure("recording lifecycle must start on the main thread") }
+        guard Thread.isMainThread else { throw AudioFailure("recording lifecycle must start on the main thread") }
         do { try startResources() }
         catch {
             state.lock()
@@ -408,7 +261,7 @@ final class Capture {
     private func startResources() throws {
         if let directory {
             guard !FileManager.default.fileExists(atPath: directory.path) else {
-                throw SessionFailure("session directory already exists; recordings are never overwritten")
+                throw AudioFailure("session directory already exists; recordings are never overwritten")
             }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                    attributes: [.posixPermissions: 0o700])
@@ -417,7 +270,7 @@ final class Capture {
             blocks = try handle("audio-blocks.jsonl")
         }
         let node = engine.inputNode
-        guard try withIOUnit(node, { $0 != nil }) else { throw SessionFailure("audio input unit is unavailable") }
+        guard try withIOUnit(node, { $0 != nil }) else { throw AudioFailure("audio input unit is unavailable") }
         if let output = monitorOutput, output.object != input.object {
             // AVAudioEngine has one I/O unit. Two selected devices require a
             // private aggregate; neither system default nor peer channels change.
@@ -429,37 +282,37 @@ final class Capture {
                 kAudioAggregateDeviceSubDeviceListKey: [
                     [kAudioSubDeviceUIDKey: input.uid, kAudioSubDeviceDriftCompensationKey: 1],
                     [kAudioSubDeviceUIDKey: output.uid]]]
-            try checked(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregate), "create private input/output route")
+            try audioChecked(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregate), "create private input/output route")
         }
         if monitorOutput != nil { try setDevice(routeDevice, of: engine.outputNode) }
         try setDevice(routeDevice, of: node)
         guard deviceID(of: node) == routeDevice else {
-            throw SessionFailure("audio engine did not select the requested input device")
+            throw AudioFailure("audio engine did not select the requested input device")
         }
         let hardware = node.inputFormat(forBus: 0)
         guard hardware.sampleRate > 0, hardware.channelCount > 0,
               let captureFormat = captureStreamFormat(sampleRate: hardware.sampleRate, inputs: input.inputs) else {
-            throw SessionFailure("input device has no usable audio stream")
+            throw AudioFailure("input device has no usable audio stream")
         }
         format = captureFormat
         if let output = monitorOutput {
             guard deviceID(of: engine.outputNode) == routeDevice else {
-                throw SessionFailure("audio engine did not select the requested monitoring output")
+                throw AudioFailure("audio engine did not select the requested monitoring output")
             }
             try connect(engine, node, to: engine.mainMixerNode, format: captureFormat)
             guard let outputFormat = monitorStreamFormat(sampleRate: hardware.sampleRate,
                                                          inputs: input.inputs, outputs: output.outputs) else {
-                throw SessionFailure("monitor output has no usable audio stream")
+                throw AudioFailure("monitor output has no usable audio stream")
             }
             try connect(engine, engine.mainMixerNode, to: engine.outputNode, format: outputFormat)
             if aggregate != 0 {
                 try withIOUnit(node) { unit in
-                    guard let unit else { throw SessionFailure("monitor I/O unit is unavailable") }
+                    guard let unit else { throw AudioFailure("monitor I/O unit is unavailable") }
                     var inputMap = (0..<input.inputs).map(Int32.init)
-                    try checked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 1,
+                    try audioChecked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 1,
                         &inputMap, UInt32(inputMap.count * MemoryLayout<Int32>.size)), "select aggregate input channels")
                     var outputMap = [Int32](repeating: -1, count: input.outputs) + (0..<output.outputs).map(Int32.init)
-                    try checked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 0,
+                    try audioChecked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 0,
                         &outputMap, UInt32(outputMap.count * MemoryLayout<Int32>.size)), "select aggregate output channels")
                 }
             }
@@ -481,7 +334,7 @@ final class Capture {
             slots = DispatchSemaphore(value: capacity)
             pool = try (0..<capacity).map { _ in
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: captureFormat, frameCapacity: maxFrames) else {
-                    throw SessionFailure("cannot allocate audio capture buffer")
+                    throw AudioFailure("cannot allocate audio capture buffer")
                 }
                 return buffer
             }
@@ -491,36 +344,16 @@ final class Capture {
             tapInstalled = true
         }
         try monitorInput()
-        requestedHost = mach_absolute_time()
+        requestedHost = HostClock.now()
         if !sources.isEmpty {
-            try checked(MIDIClientCreateWithBlock("MASC music recording" as CFString, &client, { [weak self] notification in
+            let input = try MidiInputPort(name: "MASC music recording", changed: { [weak self] in
                 guard let self else { return }
-                switch notification.pointee.messageID {
-                case .msgObjectRemoved:
-                    let removed = UnsafeRawPointer(notification).assumingMemoryBound(to: MIDIObjectAddRemoveNotification.self)
-                        .pointee.child
-                    if self.sources.contains(where: { $0.endpoint == removed }) {
-                        self.interrupted("selected MIDI source was removed; recording interrupted")
-                    }
-                case .msgPropertyChanged:
-                    let change = UnsafeRawPointer(notification).assumingMemoryBound(to: MIDIObjectPropertyChangeNotification.self)
-                        .pointee
-                    if change.propertyName.takeUnretainedValue() == kMIDIPropertyOffline {
-                        do { try self.checkMidiSourcesOnline() }
-                        catch { self.interrupted("selected MIDI input became unavailable: \(error)") }
-                    }
-                default: break
-                }
-            }), "create MIDI client")
-            try checked(MIDIInputPortCreateWithProtocol(client, "MASC recording input" as CFString,
-                MIDIProtocolID._2_0, &port, { [weak self] list, connection in
-                    self?.acceptMidi(list, connection)
-                }), "create MIDI input port")
-            for source in sources {
-                try checked(MIDIPortConnectSource(port, source.endpoint,
-                    UnsafeMutableRawPointer(bitPattern: UInt(source.endpoint))), "connect MIDI input")
-            }
-            try checkMidiSourcesOnline()
+                do { try self.checkMidiSources() }
+                catch { self.interrupted("selected MIDI input became unavailable: \(error)") }
+            }, receive: { [weak self] in self?.acceptMidi($0) })
+            midiInput = input
+            for recorded in sources { try input.connect(recorded.source.endpoint) }
+            try checkMidiSources()
         }
         // Publish the common clock before admission opens. Callbacks can run
         // inside engine.start(), and must never overtake this session header.
@@ -528,19 +361,18 @@ final class Capture {
             if let directory {
                 publish(["kind": "recording", "directory": directory.path, "sampleRate": captureFormat.sampleRate,
                   "channels": captureFormat.channelCount, "input": input.json, "midiSources": sources.map(\.json),
-                  "clock": ["kind": "mach-host-time", "numer": hostClock.numer, "denom": hostClock.denom,
-                            "requestedStart": String(requestedHost)]])
+                  "clock": hostClock.json.merging(["requestedStart": String(requestedHost)]) { _, new in new }])
             }
         }
         state.lock()
         let failure = firstFailure
         if failure == nil { accepting = true }
         state.unlock()
-        if let failure { throw SessionFailure(failure) }
+        if let failure { throw AudioFailure(failure) }
         try engine.start()
         try checkInputConfiguration()
         state.lock(); let startFailure = firstFailure; state.unlock()
-        if let startFailure { throw SessionFailure(startFailure) }
+        if let startFailure { throw AudioFailure(startFailure) }
         if monitorOutput != nil {
             monitoringSnapshot = monitoring
             publish(["kind": "monitoring", "monitoring": monitoringSnapshot])
@@ -598,29 +430,17 @@ final class Capture {
         }
     }
 
-    func acceptMidi(_ list: UnsafePointer<MIDIEventList>, _ connection: UnsafeMutableRawPointer?) {
+    func acceptMidi(_ delivery: MidiDelivery) {
         guard beginCallback() else { return }
         defer { callbacks.leave() }
-        guard let connection else { fail("MIDI callback has no selected source identity"); return }
-        let endpoint = MIDIEndpointRef(UInt(bitPattern: connection))
-        guard let source = sources.first(where: { $0.endpoint == endpoint }) else { return }
-        let rawList = UnsafeRawPointer(list)
-        let packetCount = rawList.loadUnaligned(fromByteOffset: MemoryLayout<MIDIEventList>.offset(of: \.numPackets)!, as: UInt32.self)
-        let midiProtocol = rawList.loadUnaligned(fromByteOffset: MemoryLayout<MIDIEventList>.offset(of: \.protocol)!, as: UInt32.self)
-        var packet = rawList.advanced(by: MemoryLayout<MIDIEventList>.offset(of: \.packet)!)
-        for _ in 0..<packetCount {
+        guard let endpoint = delivery.source else { fail("MIDI callback has no selected source identity"); return }
+        guard let recorded = sources.first(where: { $0.source.endpoint == endpoint }) else { return }
+        guard let wire = delivery.wire else { fail("MIDI input arrived in an unknown protocol"); return }
+        for packet in delivery.packets {
             guard midiSlots.wait(timeout: .now()) == .success else { fail("MIDI writer overrun; recording stopped without hiding lost input"); return }
-            // CoreMIDI packets are variable-length despite the C declaration's
-            // words[64]. Copying packet.pointee reads past short allocations.
-            let timestamp = packet.loadUnaligned(fromByteOffset: MemoryLayout<MIDIEventPacket>.offset(of: \.timeStamp)!, as: MIDITimeStamp.self)
-            let wordCount = packet.loadUnaligned(fromByteOffset: MemoryLayout<MIDIEventPacket>.offset(of: \.wordCount)!, as: UInt32.self)
-            let words = packet.advanced(by: MemoryLayout<MIDIEventPacket>.offset(of: \.words)!)
-                .assumingMemoryBound(to: UInt32.self)
-            let copied = Array(UnsafeBufferPointer(start: words, count: Int(wordCount)))
-            let receivedHost = mach_absolute_time()
-            let row: [String: Any] = ["kind": "midi", "source": String(source.uid),
-                "protocol": midiProtocol, "hostTime": String(timestamp == 0 ? receivedHost : timestamp),
-                "timestampOrigin": timestamp == 0 ? "received" : "packet", "words": copied]
+            let row: [String: Any] = ["kind": "midi", "source": String(recorded.source.uid),
+                "protocol": wire.rawValue, "hostTime": String(packet.host == 0 ? HostClock.now() : packet.host),
+                "timestampOrigin": packet.host == 0 ? "received" : "packet", "words": packet.words]
             writer.async {
                 defer { self.midiSlots.signal() }
                 do {
@@ -629,7 +449,6 @@ final class Capture {
                     self.publish(row)
                 } catch { self.fail("MIDI write failed: \(error)") }
             }
-            packet = UnsafeRawPointer(words.advanced(by: Int(wordCount)))
         }
     }
 
@@ -648,35 +467,25 @@ final class Capture {
         if wasAccepting {
             // A pending main-queue device notification must not let an
             // operator stop publish an already interrupted capture as success.
-            do { try checkInputConfiguration(); try checkMidiSourcesOnline() }
+            do { try checkInputConfiguration(); try checkMidiSources() }
             catch { fail("capture device became unavailable: \(error)") }
         }
         if let observer = configurationObserver {
             NotificationCenter.default.removeObserver(observer)
             configurationObserver = nil
         }
-        if let listener = deviceAliveListener {
-            var key = address(kAudioDevicePropertyDeviceIsAlive)
-            AudioObjectRemovePropertyListenerBlock(input.object, &key, .main, listener)
-            deviceAliveListener = nil
-        }
-        if let listener = outputAliveListener, let output = monitorOutput {
-            var key = address(kAudioDevicePropertyDeviceIsAlive)
-            AudioObjectRemovePropertyListenerBlock(output.object, &key, .main, listener)
-            outputAliveListener = nil
-        }
+        listeners.cancel()
         engine.stop()
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false
         }
-        if port != 0 { MIDIPortDispose(port); port = 0 }
-        if client != 0 { MIDIClientDispose(client); client = 0 }
+        try? midiInput?.close(); midiInput = nil
         callbacks.wait()
         if aggregate != 0 {
             let owned = aggregate
             do {
-                try checked(AudioHardwareDestroyAggregateDevice(owned), "destroy private input/output route")
+                try audioChecked(AudioHardwareDestroyAggregateDevice(owned), "destroy private input/output route")
                 aggregate = 0
             }
             catch { fail("monitor route cleanup failed: \(error)") }
@@ -700,9 +509,8 @@ final class Capture {
             do {
                 state.lock(); let failure = firstFailure; state.unlock()
                 var manifest: [String: Any] = ["schemaVersion": 1, "state": failure == nil ? "recorded" : "failed",
-                    "failure": failure as Any? ?? NSNull(), "clock": ["kind": "mach-host-time",
-                        "numer": hostClock.numer, "denom": hostClock.denom, "requestedStart": String(requestedHost),
-                        "firstAudioHostTime": firstAudioHost.map(String.init) as Any? ?? NSNull()],
+                    "failure": failure as Any? ?? NSNull(), "clock": hostClock.json.merging(["requestedStart": String(requestedHost),
+                        "firstAudioHostTime": firstAudioHost.map(String.init) as Any? ?? NSNull()]) { _, new in new },
                     "sampleRate": format?.sampleRate ?? 0, "channels": format?.channelCount ?? 0,
                     "audioFrames": String(frames), "midiPacketCount": String(midiPackets),
                     "audio": "audio.wav", "audioBlocks": "audio-blocks.jsonl", "midi": "midi.ump.jsonl",
@@ -737,6 +545,9 @@ func option(_ name: String) -> String? {
 #if !MUSIC_INPUT_LIBRARY
 @main enum MusicInputMain {
 static func main() {
+// A parent can close its event pipe while recording still owns files. The
+// write then throws, and Capture finalizes a failed session.
+_ = signal(SIGPIPE, SIG_IGN)
 do {
     switch CommandLine.arguments.dropFirst().first {
     case "devices":
@@ -746,47 +557,37 @@ do {
     case "record", "monitor":
         let recording = CommandLine.arguments[1] == "record"
         guard let uid = option("--input"), !recording || option("--directory") != nil else {
-            throw SessionFailure("record requires --input UID and --directory NEW_PATH; monitor requires --input UID and --monitor-output UID")
+            throw AudioFailure("record requires --input UID and --directory NEW_PATH; monitor requires --input UID and --monitor-output UID")
         }
         let selectedOutput: AudioDevice?
         if let output = option("--monitor-output") {
             guard let found = try audioDevices().first(where: { $0.uid == output && $0.outputs > 0 }) else {
-                throw SessionFailure("selected monitoring output is unavailable")
+                throw AudioFailure("selected monitoring output is unavailable")
             }
             selectedOutput = found
         } else { selectedOutput = nil }
-        guard recording || selectedOutput != nil else { throw SessionFailure("monitor requires --monitor-output UID") }
+        guard recording || selectedOutput != nil else { throw AudioFailure("monitor requires --monitor-output UID") }
         guard let input = try audioDevices().first(where: { $0.uid == uid && $0.inputs > 0 }) else {
-            throw SessionFailure("selected input device is unavailable")
+            throw AudioFailure("selected input device is unavailable")
         }
         let midiSelection = recording ? (option("--midi") ?? "all") : "none"
         let available = midiSelection == "none" ? [] : try midiSources()
-        let selected: [MidiSource]
+        let selected: [RecordedSource]
         switch midiSelection {
         case "none": selected = []
         case "all": selected = available
         default:
-            selected = available.filter { String($0.uid) == midiSelection }
-            if selected.isEmpty { throw SessionFailure("selected MIDI input is unavailable") }
+            selected = available.filter { String($0.source.uid) == midiSelection }
+            if selected.isEmpty { throw AudioFailure("selected MIDI input is unavailable") }
         }
-        let capture = Capture(directory: recording ? option("--directory").map { URL(fileURLWithPath: $0) } : nil,
+        let capture = try Capture(directory: recording ? option("--directory").map { URL(fileURLWithPath: $0) } : nil,
                               input: input, sources: selected, monitorOutput: selectedOutput)
-        for sig in [SIGINT, SIGTERM, SIGHUP] {
-            signal(sig, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            source.setEventHandler { capture.stop() }
-            source.resume(); capture.signalSources.append(source)
-        }
+        capture.signalSources = onStopSignals { capture.stop() }
         try capture.start()
-        DispatchQueue.global().async {
-            while let line = readLine() {
-                if line == "stop" { DispatchQueue.main.async { capture.stop() }; return }
-            }
-            DispatchQueue.main.async { capture.stop() }
-        }
+        readCommands { if $0 == "stop" { capture.stop() } } end: { capture.stop() }
         RunLoop.main.run()
     default:
-        throw SessionFailure("usage: masc-music-native devices | audio-devices | record --input UID --directory NEW_PATH [--midi all|none|UID] [--monitor-output UID] | monitor --input UID --monitor-output UID")
+        throw AudioFailure("usage: masc-music-native devices | audio-devices | record --input UID --directory NEW_PATH [--midi all|none|UID] [--monitor-output UID] | monitor --input UID --monitor-output UID")
     }
 } catch {
     try? emit(["kind": "error", "message": String(describing: error)])

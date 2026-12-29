@@ -10,25 +10,26 @@ import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 
-// CoreMidi is the macOS driver: the one source here that calls CoreMIDI.
+// CoreMidi and CoreAudioDevice hold the macOS device calls.
 const midi = ['Program', 'MidiEndpoints', 'CoreMidi']
 const ump = [...midi, 'MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
 const sourceMidi = [...ump, 'UmpRegions', 'HybridMidiTransport', 'UmpLoopTransport']
-const clocks = ['WaveLoopClock', 'SourceAudioClock', 'CaptureAudioClock', 'PulseAudioClock', 'PulseLoopClock']
+const audio = ['Program', 'AudioFailure', 'CoreAudioDevice']
+const clocks = ['AudioFailure', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAudioClock', 'PulseAudioClock', 'PulseLoopClock']
 
-export const sourceGroups = { midi, ump, sourceMidi, clocks }
+export const sourceGroups = { audio, midi, ump, sourceMidi, clocks }
 
 // `script` marks a program whose first source holds top-level code instead of
 // an `@main` type.
 export const programs = {
-  'music-native': { sources: ['MusicSession'],
+  'music-native': { sources: [...audio, ...midi, 'MusicSession'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true },
   'music-cubase': { sources: ['CubaseProject'], frameworks: ['AppKit'], script: true },
-  'music-transport': { sources: ['MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'], script: true },
-  'music-pcm-output': { sources: ['PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
+  'music-transport': { sources: [...audio, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'] },
+  'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'] },
   'music-midi': { sources: [...midi, 'MidiTransport', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
   'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
-  'music-arrangement': { sources: ['WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
+  'music-arrangement': { sources: [...audio, 'WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'] },
   'music-midi-input': { sources: [...midi, 'MidiInput'], frameworks: ['CoreMIDI'] },
   'music-midi-live': { sources: [...sourceMidi, 'UmpLiveInput', ...clocks, 'LiveMidiReservations', 'LiveMidiMain'],
@@ -44,7 +45,7 @@ function program(name) {
 // the list does not hold is an error: the harness would compile both.
 export function sourcePaths(names, { without = [] } = {}) {
   for (const name of without) if (!names.includes(name)) throw new Error(`${name} is not one of these sources`)
-  return names.filter(name => !without.includes(name)).map(name => join(here, 'native', `${name}.swift`))
+  return [...new Set(names)].filter(name => !without.includes(name)).map(name => join(here, 'native', `${name}.swift`))
 }
 export const programSources = (name, options) => sourcePaths(program(name).sources, options)
 

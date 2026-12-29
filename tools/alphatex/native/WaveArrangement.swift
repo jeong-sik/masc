@@ -6,130 +6,6 @@ import AVFoundation
 import CoreAudio
 import CryptoKit
 
-// macOS 27 puts a node's audio unit behind a borrowing closure and lets
-// connecting, tapping and playing report failure. Each Mac compiles these
-// sources at install. An SDK before macOS 27 (its AVFAudio module version is
-// below 794) or an older running system keeps the earlier calls, which act on
-// the same device and unit.
-private func deviceID(of node: AVAudioNode) -> AudioDeviceID {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.deviceID } }
-    else { return node.auAudioUnit.deviceID }
-#else
-    return node.auAudioUnit.deviceID
-#endif
-}
-
-private func setDevice(_ device: AudioDeviceID, of node: AVAudioNode) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { try node.withAUAudioUnit { try $0.setDeviceID(device) } }
-    else { try node.auAudioUnit.setDeviceID(device) }
-#else
-    try node.auAudioUnit.setDeviceID(device)
-#endif
-}
-
-private func maximumFramesToRender(_ node: AVAudioNode) -> AUAudioFrameCount {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.maximumFramesToRender } }
-    else { return node.auAudioUnit.maximumFramesToRender }
-#else
-    return node.auAudioUnit.maximumFramesToRender
-#endif
-}
-
-private func addRenderObserver(_ node: AVAudioNode, _ observer: @escaping AURenderObserver) -> Int {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.token(byAddingRenderObserver: observer) } }
-    else { return node.auAudioUnit.token(byAddingRenderObserver: observer) }
-#else
-    return node.auAudioUnit.token(byAddingRenderObserver: observer)
-#endif
-}
-
-private func removeRenderObserver(_ node: AVAudioNode, _ token: Int) {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { node.withAUAudioUnit { $0.removeRenderObserver(token) } }
-    else { node.auAudioUnit.removeRenderObserver(token) }
-#else
-    node.auAudioUnit.removeRenderObserver(token)
-#endif
-}
-
-private func connect(_ engine: AVAudioEngine, _ source: AVAudioNode, to destination: AVAudioNode,
-                     format: AVAudioFormat?) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { try engine.connectNode(source, to: destination, format: format) }
-    else { engine.connect(source, to: destination, format: format) }
-#else
-    engine.connect(source, to: destination, format: format)
-#endif
-}
-
-private func play(_ player: AVAudioPlayerNode, at when: AVAudioTime) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { try player.playAudio(at: when) }
-    else { player.play(at: when) }
-#else
-    player.play(at: when)
-#endif
-}
-
-func audioChecked(_ value: OSStatus, _ operation: String) throws {
-    if value != noErr { throw AudioFailure("\(operation): OSStatus \(value)") }
-}
-func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-}
-func deviceNumber(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> UInt32 {
-    var key = address(selector), value: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
-    try audioChecked(AudioObjectGetPropertyData(object, &key, 0, nil, &size, &value), "read selected device property")
-    return value
-}
-func deviceString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> String {
-    var key = address(selector), size = UInt32(MemoryLayout<UnsafeRawPointer?>.size), value: UnsafeRawPointer?
-    try audioChecked(AudioObjectGetPropertyData(object, &key, 0, nil, &size, &value), "read selected device identity")
-    guard let value else { throw AudioFailure("selected device identity is unavailable") }
-    return Unmanaged<CFString>.fromOpaque(value).takeRetainedValue() as String
-}
-func outputChannels(_ object: AudioObjectID) throws -> Int {
-    var key = address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput), size: UInt32 = 0
-    try audioChecked(AudioObjectGetPropertyDataSize(object, &key, 0, nil, &size), "read output configuration size")
-    guard size >= MemoryLayout<AudioBufferList>.size else { throw AudioFailure("output configuration is unavailable") }
-    let memory = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
-    defer { memory.deallocate() }
-    try audioChecked(AudioObjectGetPropertyData(object, &key, 0, nil, &size, memory), "read output configuration")
-    return UnsafeMutableAudioBufferListPointer(memory.assumingMemoryBound(to: AudioBufferList.self)).reduce(0) { $0 + Int($1.mNumberChannels) }
-}
-struct OutputDevice {
-    let object: AudioObjectID
-    let uid: String
-    let name: String
-    let channels: Int
-    var json: [String: Any] { ["id": uid, "name": name, "outputs": channels] }
-    init(_ requested: String?) throws {
-        var object = AudioObjectID(kAudioObjectUnknown)
-        if let requested {
-            var key = address(kAudioHardwarePropertyTranslateUIDToDevice), uid = requested as CFString
-            var size = UInt32(MemoryLayout<AudioObjectID>.size)
-            try withUnsafePointer(to: &uid) { pointer in
-                try audioChecked(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &key,
-                    UInt32(MemoryLayout<CFString>.size), pointer, &size, &object), "resolve selected output UID")
-            }
-        } else { object = try deviceNumber(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice) }
-        guard object != kAudioObjectUnknown else { throw AudioFailure("selected audio output is unavailable") }
-        self.object = object
-        uid = try deviceString(object, kAudioDevicePropertyDeviceUID)
-        name = try deviceString(object, kAudioObjectPropertyName)
-        channels = try outputChannels(object)
-        guard channels > 0, requested == nil || requested == uid else { throw AudioFailure("selected device has no matching audio output") }
-    }
-}
-func audioEmit(_ value: [String: Any]) throws {
-    var data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]); data.append(10)
-    try FileHandle.standardOutput.write(contentsOf: data)
-}
-func report(_ value: String) { try? FileHandle.standardError.write(contentsOf: Data((value + "\n").utf8)) }
 func futureHost(_ seconds: Double, from origin: UInt64) throws -> UInt64 {
     guard seconds.isFinite, seconds >= 0, seconds < AVAudioTime.seconds(forHostTime: UInt64.max - origin) else {
         throw AudioFailure("region exceeds the native host timestamp range")
@@ -584,7 +460,7 @@ final class ArrangementTransport {
     var musicalAnchor: UInt64 = 0
     var loopPosition = PracticeLoopPosition.introduction(nil)
     var generation: UInt64 = 0
-    var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    let listeners = DeviceListeners()
     var signals: [DispatchSourceSignal] = []
     var configuration: NSObjectProtocol?
     var midi: (any CoordinatedMidiTransport)?
@@ -659,7 +535,7 @@ final class ArrangementTransport {
         let alive = try deviceNumber(device.object, kAudioDevicePropertyDeviceIsAlive)
         let currentBufferFrames = try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize)
         guard currentBufferFrames == bufferFrames else { throw AudioFailure("output hardware buffer size changed during playback; restart or remeasure") }
-        guard alive != 0, try outputChannels(device.object) >= Int(renderChannels),
+        guard alive != 0, try deviceChannels(device.object, kAudioObjectPropertyScopeOutput) >= Int(renderChannels),
               engine.outputNode.outputFormat(forBus: 0).channelCount == renderChannels, try deviceString(device.object, kAudioDevicePropertyDeviceUID) == device.uid,
               deviceID(of: engine.outputNode) == device.object else { throw AudioFailure("selected output is unavailable or changed") }
         if (state == .playing || state == .starting) && !engine.isRunning { throw AudioFailure("audio engine stopped after output configuration changed") }
@@ -728,7 +604,7 @@ final class ArrangementTransport {
     func publish(refusal: String? = nil) {
         var event = snapshot(state == .playing ? "playing" : "paused")
         if let refusal { event["refusal"] = refusal }
-        do { try audioEmit(event) }
+        do { try emit(event) }
         catch { finish(reason: "event-output-failed", error: error, publish: false) }
     }
     func clearRenderStart() {
@@ -852,14 +728,11 @@ final class ArrangementTransport {
             timer.resume()
         }
     }
-    func monitor(_ object: AudioObjectID, _ original: AudioObjectPropertyAddress) throws {
-        var key = original
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+    func monitor(_ object: AudioObjectID, _ key: AudioObjectPropertyAddress) throws {
+        try listeners.observe(object, key) { [weak self] in
             guard let self, self.state != .stopped else { return }
             do { try self.checkOutput() } catch { self.finish(reason: "output-unavailable", error: error) }
         }
-        try audioChecked(AudioObjectAddPropertyListenerBlock(object, &key, .main, listener), "observe selected output")
-        listeners.append((object, key, listener))
     }
     func start() throws {
         try checkOutput()
@@ -872,11 +745,7 @@ final class ArrangementTransport {
             guard let self, self.state != .stopped else { return }
             do { try self.checkOutput() } catch { self.finish(reason: "output-configuration-changed", error: error) }
         }
-        for number in [SIGINT, SIGTERM, SIGHUP] {
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { [weak self] in self?.finish(reason: "signal") }; source.resume(); signals.append(source)
-        }
+        signals = onStopSignals { [weak self] in self?.finish(reason: "signal") }
         try schedule(from: 0, playing: true)
     }
     func receive(_ line: String) {
@@ -910,7 +779,7 @@ final class ArrangementTransport {
             case .status: break
             case .recordingEpoch(let request):
                 var event = snapshot(state == .playing ? "playing" : "paused")
-                event["recordingRequest"] = request; try audioEmit(event); return
+                event["recordingRequest"] = request; try emit(event); return
             case .stop: finish(reason: "stop"); return
             }
             if state != .stopped && state != .starting { publish() }
@@ -930,12 +799,11 @@ final class ArrangementTransport {
         midi?.finish(reason: reason, error: finalError, publish: false)
         finalError = finalError ?? midi?.terminalFailure
         if let configuration { NotificationCenter.default.removeObserver(configuration) }; configuration = nil
-        for (object, original, listener) in listeners { var key = original; AudioObjectRemovePropertyListenerBlock(object, &key, .main, listener) }
-        listeners.removeAll(); for source in signals { source.cancel() }; signals.removeAll()
+        listeners.cancel(); for source in signals { source.cancel() }; signals.removeAll()
         var failure = finalError != nil; event["reason"] = reason; event["success"] = !failure
         if let finalError { report(String(describing: finalError)) }
         if publish {
-            do { if let finalError { try audioEmit(["kind": "error", "message": String(describing: finalError)]) }; try audioEmit(event) }
+            do { if let finalError { try emit(["kind": "error", "message": String(describing: finalError)]) }; try emit(event) }
             catch { failure = true; report("audio event output failed: \(error)") }
         }
         exit(failure ? 1 : 0)
@@ -1066,7 +934,7 @@ func renderWaveArrangement(_ plan: Plan, output path: String) throws {
         }
     }
     guard Darwin.link(stage.path, destination.path) == 0 else { throw AudioFailure("cannot publish WAV export without replacing a file: errno \(errno)") }
-    try audioEmit(["kind": "rendered", "path": path, "frames": total, "sampleRate": rate, "channels": channels, "peak": peak])
+    try emit(["kind": "rendered", "path": path, "frames": total, "sampleRate": rate, "channels": channels, "peak": peak])
 }
 
 struct Options {
@@ -1102,7 +970,7 @@ do {
     if extraction.first == "extract-ump-region" {
         guard extraction.count == 3, extraction[1] == "--file" else { throw MidiFailure("extract-ump-region requires --file PLAN") }
         let plan = try JSONDecoder().decode(UmpRegionExtraction.self, from: Data(contentsOf: URL(fileURLWithPath: extraction[2])))
-        try audioEmit(plan.extract()); return
+        try emit(plan.extract()); return
     }
     let options = try Options()
     let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: URL(fileURLWithPath: options.file!)))
@@ -1113,14 +981,11 @@ do {
     }
     let transport = try ArrangementTransport(plan: plan, output: options.output, loop: options.loop)
     do { try transport.start() } catch { transport.finish(reason: "start-failed", error: error) }
-    DispatchQueue.global().async {
-        while let line = readLine() { DispatchQueue.main.async { transport.receive(line) } }
-        DispatchQueue.main.async { transport.finish(reason: "eof") }
-    }
+    readCommands { transport.receive($0) } end: { transport.finish(reason: "eof") }
     withExtendedLifetime(transport) { RunLoop.main.run() }
 } catch {
     report(String(describing: error))
-    do { try audioEmit(["kind": "error", "message": String(describing: error)]) } catch { report("audio event output failed: \(error)") }
+    do { try emit(["kind": "error", "message": String(describing: error)]) } catch { report("audio event output failed: \(error)") }
     exit(1)
 }
 

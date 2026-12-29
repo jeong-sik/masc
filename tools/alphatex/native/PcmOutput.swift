@@ -2,81 +2,6 @@ import Foundation
 import AVFoundation
 import CoreAudio
 
-// macOS 27 puts a node's audio unit behind a borrowing closure and lets
-// connecting, tapping and playing report failure. Each Mac compiles these
-// sources at install. An SDK before macOS 27 (its AVFAudio module version is
-// below 794) or an older running system keeps the earlier calls, which act on
-// the same device and unit.
-private func deviceID(of node: AVAudioNode) -> AudioDeviceID {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.deviceID } }
-    else { return node.auAudioUnit.deviceID }
-#else
-    return node.auAudioUnit.deviceID
-#endif
-}
-
-private func setDevice(_ device: AudioDeviceID, of node: AVAudioNode) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { try node.withAUAudioUnit { try $0.setDeviceID(device) } }
-    else { try node.auAudioUnit.setDeviceID(device) }
-#else
-    try node.auAudioUnit.setDeviceID(device)
-#endif
-}
-
-private func connect(_ engine: AVAudioEngine, _ source: AVAudioNode, to destination: AVAudioNode,
-                     format: AVAudioFormat?) throws {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { try engine.connectNode(source, to: destination, format: format) }
-    else { engine.connect(source, to: destination, format: format) }
-#else
-    engine.connect(source, to: destination, format: format)
-#endif
-}
-
-private func maximumFramesToRender(_ node: AVAudioNode) -> AUAudioFrameCount {
-#if canImport(AVFAudio, _version: 794)
-    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.maximumFramesToRender } }
-    else { return node.auAudioUnit.maximumFramesToRender }
-#else
-    return node.auAudioUnit.maximumFramesToRender
-#endif
-}
-
-private func checked(_ status: OSStatus, _ message: String) throws {
-    guard status == noErr else { throw PcmFailure("\(message): OSStatus \(status)") }
-}
-private func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-}
-private func deviceString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> String {
-    var key = address(selector), size = UInt32(MemoryLayout<UnsafeRawPointer?>.size)
-    var value: UnsafeRawPointer?
-    try checked(AudioObjectGetPropertyData(object, &key, 0, nil, &size, &value), "read PCM output identity")
-    guard let value else { throw PcmFailure("PCM output identity unavailable") }
-    return Unmanaged<CFString>.fromOpaque(value).takeRetainedValue() as String
-}
-private func deviceNumber(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> UInt32 {
-    var key = address(selector), size = UInt32(MemoryLayout<UInt32>.size), value: UInt32 = 0
-    try checked(AudioObjectGetPropertyData(object, &key, 0, nil, &size, &value), "read PCM output property")
-    return value
-}
-private func selectedDevice(_ uid: String?) throws -> AudioObjectID {
-    if let uid {
-        var key = address(kAudioHardwarePropertyDevices), size: UInt32 = 0
-        try checked(AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &key, 0, nil, &size), "list PCM outputs")
-        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        try checked(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &key, 0, nil, &size, &devices), "read PCM outputs")
-        guard let found = try devices.first(where: { try deviceString($0, kAudioDevicePropertyDeviceUID) == uid }) else { throw PcmFailure("selected PCM output unavailable") }
-        return found
-    }
-    return try deviceNumber(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
-}
-private func emit(_ value: [String: Any]) throws {
-    var bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]); bytes.append(10)
-    try FileHandle.standardOutput.write(contentsOf: bytes)
-}
 private enum PcmCommand: Decodable {
     case block(UInt64, Data), stop
     enum Keys: String, CodingKey { case kind, id, pcm }
@@ -87,9 +12,9 @@ private enum PcmCommand: Decodable {
         case .stop: self = .stop
         case .block:
             let encoded = try c.decode(String.self, forKey: .pcm)
-            guard let data = Data(base64Encoded: encoded), data.base64EncodedString() == encoded else { throw PcmFailure("invalid canonical PCM base64") }
+            guard let data = Data(base64Encoded: encoded), data.base64EncodedString() == encoded else { throw AudioFailure("invalid canonical PCM base64") }
             let text = try c.decode(String.self, forKey: .id)
-            guard let id = UInt64(text), String(id) == text else { throw PcmFailure("invalid PCM block identity") }
+            guard let id = UInt64(text), String(id) == text else { throw AudioFailure("invalid PCM block identity") }
             self = .block(id, data)
         }
     }
@@ -99,9 +24,7 @@ private enum PcmCommand: Decodable {
 private final class PcmOutput {
     enum State { case prepared, playing, stopped }
     let engine = AVAudioEngine()
-    let device: AudioObjectID
-    let uid: String
-    let name: String
+    let device: OutputDevice
     let frames: UInt32
     let rate: Double
     let channels: AVAudioChannelCount
@@ -116,29 +39,25 @@ private final class PcmOutput {
     var lastResponseNanoseconds: UInt64 = 0
     var playingBlocks: UInt64 = 0
     var maxPlayingResponseNanoseconds: UInt64 = 0
-    let timebase: mach_timebase_info_data_t
+    let clock: HostClock
     var clockReported = false
     var playingReported = false
-    var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    let listeners = DeviceListeners()
     var signals: [DispatchSourceSignal] = []
     var configuration: NSObjectProtocol?
 
     init(output: String?) throws {
-        var hostTimebase = mach_timebase_info_data_t()
-        mach_timebase_info(&hostTimebase)
-        guard hostTimebase.numer > 0, hostTimebase.denom > 0 else { throw PcmFailure("PCM host clock is unavailable") }
-        timebase = hostTimebase
-        device = try selectedDevice(output)
-        uid = try deviceString(device, kAudioDevicePropertyDeviceUID)
-        name = try deviceString(device, kAudioObjectPropertyName)
-        try setDevice(device, of: engine.outputNode)
+        guard let clock = HostClock() else { throw AudioFailure("PCM host clock is unavailable") }
+        self.clock = clock
+        device = try OutputDevice(output)
+        try setDevice(device.object, of: engine.outputNode)
         let destination = engine.outputNode.outputFormat(forBus: 0)
         rate = destination.sampleRate
         channels = destination.channelCount
-        frames = try deviceNumber(device, kAudioDevicePropertyBufferFrameSize)
+        frames = try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize)
         guard rate.isFinite, rate > 0, rate.rounded() == rate, frames > 0,
               frames <= 1 << 24, destination.channelCount > 0,
-              let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { throw PcmFailure("selected output has no supported PCM format") }
+              let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { throw AudioFailure("selected output has no supported PCM format") }
         // Double buffering limits queued live latency; reserve the AU's maximum
         // render quantum too, so callback memory always covers its API bound.
         ring = try PcmRing(capacity: 2 * Int(max(frames, maximumFramesToRender(engine.outputNode))))
@@ -170,18 +89,18 @@ private final class PcmOutput {
         try connect(engine, node, to: engine.mainMixerNode, format: format)
     }
     func check() throws {
-        guard try deviceNumber(device, kAudioDevicePropertyDeviceIsAlive) != 0,
-              try deviceString(device, kAudioDevicePropertyDeviceUID) == uid,
-              try deviceNumber(device, kAudioDevicePropertyBufferFrameSize) == frames,
-              deviceID(of: engine.outputNode) == device,
+        guard try deviceNumber(device.object, kAudioDevicePropertyDeviceIsAlive) != 0,
+              try deviceString(device.object, kAudioDevicePropertyDeviceUID) == device.uid,
+              try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize) == frames,
+              deviceID(of: engine.outputNode) == device.object,
               engine.outputNode.outputFormat(forBus: 0).sampleRate == rate,
-              engine.outputNode.outputFormat(forBus: 0).channelCount == channels else { throw PcmFailure("selected PCM output changed or disappeared") }
+              engine.outputNode.outputFormat(forBus: 0).channelCount == channels else { throw AudioFailure("selected PCM output changed or disappeared") }
         try checkRender()
     }
     // Property observers own hardware revalidation. Audio demand must not issue
     // synchronous device-property queries while its next block is due.
     func checkRender() throws {
-        if state == .playing && !engine.isRunning { throw PcmFailure("PCM output engine stopped") }
+        if state == .playing && !engine.isRunning { throw AudioFailure("PCM output engine stopped") }
         if let failure = renderFailure() { throw failure }
     }
     var faultKind: String {
@@ -192,22 +111,19 @@ private final class PcmOutput {
         default: return "unknown"
         }
     }
-    func renderFailure() -> PcmFailure? {
+    func renderFailure() -> AudioFailure? {
         switch ring.fault.load(ordering: .acquiring) {
         case 0: return nil
-        case 1: return PcmFailure("PCM output underrun: \(ring.missing.load(ordering: .acquiring)) missing frames")
-        case 2: return PcmFailure("PCM output render format failure")
-        default: return PcmFailure("PCM output has an invalid render fault")
+        case 1: return AudioFailure("PCM output underrun: \(ring.missing.load(ordering: .acquiring)) missing frames")
+        case 2: return AudioFailure("PCM output render format failure")
+        default: return AudioFailure("PCM output has an invalid render fault")
         }
     }
-    func monitor(_ object: AudioObjectID, _ original: AudioObjectPropertyAddress) throws {
-        var key = original
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+    func monitor(_ object: AudioObjectID, _ key: AudioObjectPropertyAddress) throws {
+        try listeners.observe(object, key) { [weak self] in
             guard let self, self.state != .stopped else { return }
             do { try self.check() } catch { self.finish(error) }
         }
-        try checked(AudioObjectAddPropertyListenerBlock(object, &key, .main, listener), "observe PCM output")
-        listeners.append((object, original, listener))
     }
     func start() throws {
         try check()
@@ -215,36 +131,31 @@ private final class PcmOutput {
             guard let self, self.state != .stopped else { return }
             do { try self.checkRender(); try self.publishClock(); try self.request() } catch { self.finish(error) }
         }
-        try monitor(device, address(kAudioDevicePropertyDeviceIsAlive))
-        try monitor(device, address(kAudioDevicePropertyDeviceUID))
-        try monitor(device, address(kAudioDevicePropertyBufferFrameSize))
-        try monitor(device, address(kAudioDevicePropertyNominalSampleRate))
-        try monitor(device, address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput))
+        try monitor(device.object, address(kAudioDevicePropertyDeviceIsAlive))
+        try monitor(device.object, address(kAudioDevicePropertyDeviceUID))
+        try monitor(device.object, address(kAudioDevicePropertyBufferFrameSize))
+        try monitor(device.object, address(kAudioDevicePropertyNominalSampleRate))
+        try monitor(device.object, address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput))
         try monitor(AudioObjectID(kAudioObjectSystemObject), address(kAudioHardwarePropertyDevices))
         configuration = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.state != .stopped else { return }
             do { try self.check() } catch { self.finish(error) }
         }
-        for number in [SIGINT, SIGTERM, SIGHUP] {
-            signal(number, SIG_IGN)
-            let s = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            s.setEventHandler { [weak self] in self?.finish(PcmFailure("PCM output interrupted")) }
-            s.resume(); signals.append(s)
-        }
-        try emit(["kind": "ready", "schemaVersion": 3, "device": ["id": uid, "name": name],
+        signals = onStopSignals { [weak self] in self?.finish(AudioFailure("PCM output interrupted")) }
+        try emit(["kind": "ready", "schemaVersion": 3, "device": ["id": device.uid, "name": device.name],
                   "sampleRate": rate, "blockFrames": frames, "prefillFrames": frames * 2])
         try request()
     }
     func publishClock() throws {
         guard playingReported, !clockReported, let anchor = ring.anchor.snapshot else { return }
-        try emit(["kind": "clock", "schemaVersion": 1, "device": ["id": uid, "name": name],
-                  "sampleRate": rate, "clock": ["kind": "mach-host-time", "numer": timebase.numer, "denom": timebase.denom],
+        try emit(["kind": "clock", "schemaVersion": 1, "device": ["id": device.uid, "name": device.name],
+                  "sampleRate": rate, "clock": clock.json,
                   "anchor": ["frame": String(anchor.frame), "hostTime": String(anchor.hostTime)]])
         clockReported = true
     }
     func request() throws {
         guard state != .stopped, pending == nil, ring.available <= UInt64(frames) else { return }
-        guard requested < UInt64.max else { throw PcmFailure("PCM request identity exhausted") }
+        guard requested < UInt64.max else { throw AudioFailure("PCM request identity exhausted") }
         requested += 1; pending = (requested, DispatchTime.now().uptimeNanoseconds)
         try emit(["kind": "need", "id": String(requested), "frames": frames,
                   "startFrame": String(ring.written.load(ordering: .acquiring))])
@@ -256,7 +167,7 @@ private final class PcmOutput {
             switch try JSONDecoder().decode(PcmCommand.self, from: Data(line.utf8)) {
             case .stop: finish(); return
             case .block(let id, let data):
-                guard let demand = pending, demand.id == id, data.count == Int(frames) * 2 * 4 else { throw PcmFailure("unexpected PCM block identity/size") }
+                guard let demand = pending, demand.id == id, data.count == Int(frames) * 2 * 4 else { throw AudioFailure("unexpected PCM block identity/size") }
                 let samples = data.withUnsafeBytes { bytes in
                     stride(from: 0, to: data.count, by: 4).map { offset in
                         Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
@@ -295,9 +206,7 @@ private final class PcmOutput {
             do { try check() } catch let validationError { error = validationError }
         }
         if let configuration { NotificationCenter.default.removeObserver(configuration) }
-        for (object, original, listener) in listeners {
-            var key = original; AudioObjectRemovePropertyListenerBlock(object, &key, .main, listener)
-        }
+        listeners.cancel()
         for s in signals { s.cancel() }
         notifications.cancel()
         do {
@@ -324,16 +233,13 @@ private final class PcmOutput {
         _ = signal(SIGPIPE, SIG_IGN)
         do {
             let args = Array(CommandLine.arguments.dropFirst())
-            guard args.isEmpty || (args.count == 2 && args[0] == "--output" && !args[1].isEmpty) else { throw PcmFailure("usage: music-pcm-output [--output UID]") }
+            guard args.isEmpty || (args.count == 2 && args[0] == "--output" && !args[1].isEmpty) else { throw AudioFailure("usage: music-pcm-output [--output UID]") }
             if #available(macOS 15.0, *) {
                 let output = try PcmOutput(output: args.isEmpty ? nil : args[1])
                 do { try output.start() } catch { output.finish(error) }
-                DispatchQueue.global().async {
-                    while let line = readLine() { DispatchQueue.main.async { output.receive(line) } }
-                    DispatchQueue.main.async { output.finish(PcmFailure("PCM input closed without stop")) }
-                }
+                readCommands { output.receive($0) } end: { output.finish(AudioFailure("PCM input closed without stop")) }
                 withExtendedLifetime(output) { RunLoop.main.run() }
-            } else { throw PcmFailure("PCM output requires macOS 15 or newer") }
+            } else { throw AudioFailure("PCM output requires macOS 15 or newer") }
         } catch {
             try? emit(["kind": "error", "message": String(describing: error)])
             exit(1)

@@ -121,7 +121,7 @@ this layer with `openVstStream`, using the requested device sample rate.
 exports the active/last monitor report with `:step-diagnostics PATH`, without
 overwriting a file or exporting captured vendor preset bytes.
 
-Checks: compile/run `PcmRing.swift` with `test-pcm-ring.swift` for wrap, overflow,
+Checks: compile/run `AudioFailure.swift` and `PcmRing.swift` with `test-pcm-ring.swift` for wrap, overflow,
 finite transaction validation, underrun, concurrent stereo ordering and retirement.
 `test/pcm-output.test.mjs` checks actual child protocol/producer ownership. Native
 device and continuous VST probes are recorded separately from these checks.

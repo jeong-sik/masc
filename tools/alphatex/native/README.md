@@ -11,12 +11,11 @@ all channels of the selected audio input and selected MIDI sources concurrently.
 The input is identified by its persistent CoreAudio UID, MIDI sources by their
 CoreMIDI unique IDs. It does not change the system default input or output.
 
-Build the standalone helper with the Xcode command-line tools:
+Build the standalone helper with the Xcode command-line tools. The sources and
+frameworks of every helper are in `../native-programs.mjs`:
 
 ```sh
-xcrun swiftc -parse-as-library -O MusicSession.swift -o music-native \
-  -framework AVFoundation -framework CoreAudio -framework CoreMIDI -framework AudioToolbox \
-  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist
+node ../native-programs.mjs compile music-native music-native
 ./music-native devices
 ./music-native record --input DEVICE_UID --midi all --directory NEW_TAKE_DIRECTORY
 ```

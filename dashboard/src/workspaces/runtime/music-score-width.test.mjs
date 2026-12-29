@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { previewSurface } from '../../../../tools/alphatex/studio-web/gp-preview.mjs'
-import { watchScoreWidth } from '../../../../tools/alphatex/studio-web/score-width.mjs'
+import { originalViewport, watchScoreWidth } from '../../../../tools/alphatex/studio-web/score-width.mjs'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -58,6 +58,43 @@ function preview() {
     resize, advance,
   }
 }
+
+it('keeps both scroll limits and reveals the same notation on a jump or a taller viewport', () => {
+  const { host, resize } = scrollport()
+  const viewport = originalViewport(host)
+  function part(left, top) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    Object.assign(node.style, { position: 'absolute', left: left + 'px', top: top + 'px' })
+    node.setAttribute('width', '380px')
+    node.setAttribute('height', '640px')
+    node.append(document.createElementNS(node.namespaceURI, 'path'))
+    host.append(node)
+    return node
+  }
+  const first = part(0, 0), far = part(3800, 0), end = part(0, 6400)
+  const across = part(1900.5, 0), down = part(0, 1920.5)
+  const ink = across.firstChild
+  const visible = () => [...host.children].filter(node => !node.hasAttribute('data-distant'))
+  viewport.leave()
+  expect(visible()).toEqual([first, far, end])
+  host.hidden = true
+  host.scrollLeft = 1900
+  host.dispatchEvent(new Event('scroll'))
+  expect(visible()).toEqual([first, far, end])
+  host.hidden = false
+  resize(380)
+  expect(visible()).toEqual([first, far, end, across])
+  expect(across.firstChild).toBe(ink)
+  host.scrollLeft = 0
+  host.dispatchEvent(new Event('scroll'))
+  resize(380, 2100)
+  expect(visible()).toContain(down)
+  viewport.leave()
+  host.scrollLeft = 1900
+  host.dispatchEvent(new Event('scroll'))
+  expect(visible()).toContain(across)
+  viewport.clear()
+})
 
 it('uses the final height when the width returns to its painted size before the next frame', () => {
   const p = scrollport()

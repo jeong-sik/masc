@@ -175,14 +175,18 @@ export async function checkInteraction(page, app, directory, fonts) {
   const last = rows.locator('.ms-track-row').last()
   assert(position.source[0] > 0 && position.down[0] > 0)
   await wheel(page, source, 100000)
-  assert(await source.evaluate(host => {
-    const view = host.getBoundingClientRect()
+  const showsMusic = () => source.evaluate(host => {
+    // A hidden SVG has a zero-sized client rect. Find the expected
+    // systems by their page coordinates before checking the real boxes.
+    const y = host.scrollTop, end = y + host.clientHeight
     const visible = [...host.querySelectorAll(':scope > svg')].filter(node => {
-      const box = node.getBoundingClientRect()
-      return box.bottom > view.top + 1 && box.top < view.bottom - 1
+      const top = parseFloat(node.style.top)
+      return top + parseFloat(node.getAttribute('height')) > y + 1 && top < end - 1
     })
-    return visible.some(svg => svg.querySelector('text, path')) && visible.every(svg => svg.hasChildNodes())
-  }), 'A wheel jump must reveal the last systems, including the notes, before a track change')
+    return visible.some(svg => svg.querySelector('text, path'))
+      && visible.every(svg => svg.getBoundingClientRect().height > 0 && svg.hasChildNodes())
+  })
+  assert(await showsMusic(), 'A wheel jump must reveal the last systems, including the notes, before a track change')
   const track = await last.locator('.ms-track-info button').first().evaluate(button => {
     const box = button.getBoundingClientRect()
     const x = box.left + box.width / 2, y = box.top + box.height / 2
@@ -267,7 +271,7 @@ export async function checkInteraction(page, app, directory, fonts) {
   const desktopWidth = await source.evaluate(node => Math.max(
     ...[...node.querySelectorAll(':scope > svg')].map(svg => svg.getBoundingClientRect().width)))
   const paper = el('paper')
-  const [scrolled] = await wheel(page, source, 100000)
+  const [scrolled, , extent] = await wheel(page, source, 100000)
   assert(scrolled > 0)
   for (const name of ['scoreView', 'sourceView', 'scoreView']) {
     const gesture = await sample(app, () => el(name).click())
@@ -279,6 +283,11 @@ export async function checkInteraction(page, app, directory, fonts) {
     } else {
       assert.equal(await paper.isVisible(), false)
       assert.equal(await source.evaluate(node => node.scrollTop), scrolled)
+      assert(await showsMusic(), 'The original must reopen at the last system')
+      const [middle, , total] = await wheel(page, source, -Math.round(scrolled / 2))
+      assert.equal(total, extent)
+      assert(middle > 0 && middle < scrolled)
+      assert(await showsMusic(), 'The systems between the ends must be visible on the first jump back')
     }
   }
   await paper.press('Home')

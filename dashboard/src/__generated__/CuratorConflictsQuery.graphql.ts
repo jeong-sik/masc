@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<c18bb0124161b8ee1ae262c11236b76e>>
- * @relayHash b8ec031481890c566eee42002e1c5adf
+ * @generated SignedSource<<34bb6669665c70f34f7cd2f2434bd376>>
+ * @relayHash 79f161031f8dbe0ba1d0820bcfda1e22
  * @lightSyntaxTransform
  */
 
@@ -8,15 +8,20 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID ae6de88265087d90882b272d6692c0a197e301dfb056a8dc511cb7405d8183ee
+// @relayRequestID 1d4e788d0b8dfe863109e96aa6c3aa8e8945e1f7f8349896788b3229d6c5df28
 
 import { ConcreteRequest } from 'relay-runtime';
+export type WorkspaceMemoryLedgerSourceState = "ABSENT" | "PRESENT" | "UNAVAILABLE" | "%future added value";
 export type WorkspaceMemoryLedgerStatus = "AVAILABLE" | "MISSING" | "%future added value";
 export type CuratorConflictsQuery$variables = Record<PropertyKey, never>;
 export type CuratorConflictsQuery$data = {
   readonly workspaceMemoryLedger: {
     readonly conflicts: ReadonlyArray<{
       readonly id: string;
+      readonly members: ReadonlyArray<{
+        readonly currentClaim: string | null | undefined;
+        readonly sourceState: WorkspaceMemoryLedgerSourceState;
+      }>;
       readonly text: string;
     }>;
     readonly status: WorkspaceMemoryLedgerStatus;
@@ -65,6 +70,31 @@ var v0 = [
             "kind": "ScalarField",
             "name": "text",
             "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "WorkspaceMemoryLedgerFact",
+            "kind": "LinkedField",
+            "name": "members",
+            "plural": true,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "sourceState",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "currentClaim",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
           }
         ],
         "storageKey": null
@@ -91,16 +121,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "b8ec031481890c566eee42002e1c5adf",
-    "id": "ae6de88265087d90882b272d6692c0a197e301dfb056a8dc511cb7405d8183ee",
+    "cacheID": "79f161031f8dbe0ba1d0820bcfda1e22",
+    "id": "1d4e788d0b8dfe863109e96aa6c3aa8e8945e1f7f8349896788b3229d6c5df28",
     "metadata": {},
     "name": "CuratorConflictsQuery",
     "operationKind": "query",
-    "text": "query CuratorConflictsQuery {\n  workspaceMemoryLedger {\n    status\n    conflicts {\n      id\n      text\n    }\n  }\n}\n"
+    "text": "query CuratorConflictsQuery {\n  workspaceMemoryLedger {\n    status\n    conflicts {\n      id\n      text\n      members {\n        sourceState\n        currentClaim\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "33dff6337b55a5dcfd8736c37d3c934f";
+(node as any).hash = "5d45817f48b3ebcb2f1b3f5086352ce4";
 
 export default node;

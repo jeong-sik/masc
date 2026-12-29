@@ -19,7 +19,9 @@ from test_radio_web import MultiChannelWebReceiverTests
 import studio_hls
 out = Path(sys.argv[1])
 duration = 300
-full=os.environ.get("PROFILE")=="radio-full"
+defer=os.environ.get("PROFILE")=="radio-recover"
+full=defer or os.environ.get("PROFILE")=="radio-full"
+if defer:import recovery
 width=1920 if full else 1280
 preset='full-hd' if full else 'hd'
 layout='stereo' if full else 'mono'
@@ -98,8 +100,17 @@ async def serve(station,client,children):
         mainlinks=first["output"]["playlists"]
         old=(await playlist(mainlinks["tv"]))[2]
         epoch=time.monotonic()
+        options={}
+        if defer:
+            # Only the recorder's binary is present on its search path. FFprobe
+            # cannot run while the live studio is active in this mode.
+            binaries=out.parent/"demux-only"
+            binaries.mkdir()
+            (binaries/"ffmpeg").symlink_to("/usr/bin/ffmpeg")
+            options={"env":{**os.environ,"PATH":str(binaries)},"stdout":asyncio.subprocess.PIPE}
         recorder=await asyncio.create_subprocess_exec(sys.executable,"-B","scripts/radio-aircheck.py",
-            "--port",str(station.port),"--channel","main","--out",out/"recording","--seconds",str(duration))
+            "--port",str(station.port),"--channel","main","--capture-only" if defer else "--out",out/"recording",
+            "--seconds",str(duration),**options)
         children.append(recorder)
         async def take():
             started=time.monotonic()
@@ -170,6 +181,7 @@ async def serve(station,client,children):
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(observe())
             tasks.create_task(trouble())
+            if defer:tasks.create_task(recovery.stop_measurement(station,out,children,epoch))
         tail=time.monotonic()
         assert await asyncio.wait_for(recorder.wait(),90)==0
         experiment["analysis_and_tail_s"]=round(time.monotonic()-tail,3)
@@ -178,12 +190,28 @@ async def serve(station,client,children):
         assert end["state"]=="live" and end["playlists"]==mainlinks
         experiment["after_analysis"]={k:v for k,v in end.items() if k!="playlists"}
         save("failure.json",experiment)
-        report=json.loads((out/"recording/measurement.json").read_text())
+        if defer:
+            recovery.no_reports(out/"recording")
+            captured=json.loads(await recorder.stdout.read())
+            assert captured["analyzed"] is False and captured["status"]=="captured"
+            receipt=recovery.read(out/"recording"/"capture.json")
+            assert captured["capture_sha256"]==receipt["sha256"]
+            details=dict(capture_only=captured,ended_live=round(time.monotonic()-epoch,3),hashes=recovery.verify(out/"recording"))
+            save("captured.json",details)
+        else:report=json.loads((out/"recording/measurement.json").read_text())
         for ch in owned: assert station.store.current_segment(ch)["id"]==owned[ch]
         node.stdin.write(b"finish\n")
         await node.stdin.drain()
         assert await asyncio.wait_for(node.wait(),22)==0
-        hashes={name:pcm_hash(out/"recording"/name) for name in ("tv.mp4","radio.m4a")}
+        if defer:
+            assert await missing(mainlinks["tv"]) and await missing(mainlinks["radio"])
+            details["hls_gone_s"]=round(time.monotonic()-epoch,3)
+            save("captured.json",details)
+            await asyncio.to_thread(recovery.inspect_both,out,out)
+            report=recovery.read(out/"recording"/"measurement.json")
+            both=recovery.read(out/"recovery.json")
+            hashes={key:"SHA256="+both["recording"]["details"][tag]["pcm"] for key,tag in (("tv.mp4","tv"),("radio.m4a","radio"))}
+        else:hashes={name:pcm_hash(out/"recording"/name) for name in ("tv.mp4","radio.m4a")}
         print("Decoded 48 kHz PCM",hashes,flush=True)
         assert len(set(hashes.values()))==1
         assert any(k.get("channels")== (2 if full else 1) for k in report["tv"]["streams"])
@@ -206,7 +234,7 @@ async def main():
     await fixture.asyncSetUp()
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as client:
-            async with asyncio.timeout(560):
+            async with asyncio.timeout(780 if defer else 560):
                 await serve(fixture,client,children)
     finally:
         for child in children:

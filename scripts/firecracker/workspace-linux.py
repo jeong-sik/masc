@@ -1,15 +1,20 @@
 """Provision the MASC-owned Lima guest. This program never runs on the Mac."""
 
 from io import BytesIO
+from hashlib import md5
+import json
 import os
 from pathlib import Path
 import platform
 import pwd
 import re
+import select
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from zipfile import ZipFile
 
 ROOT = Path("/opt/masc-pool")
@@ -30,12 +35,8 @@ def progress(message):
 
 
 def write_new(path, data, mode, *, refresh=False):
-    if path.is_symlink() or (path.exists() and (
-            not path.is_file() or path.stat().st_uid != 0 or path.stat().st_nlink != 1
-            or path.stat().st_mode & 0o022)):
-        raise ValueError(f"unsafe {path.name}")
-    if path.exists():
-        if path.read_bytes() == data:
+    if os.path.lexists(path):
+        if protected(path) == data:
             return
         if not refresh:
             raise ValueError(f"refusing to replace {path.name}")
@@ -47,15 +48,48 @@ def write_new(path, data, mode, *, refresh=False):
             output.flush()
             os.fsync(output.fileno())
         staged.replace(path)
+    parent = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
 
 
-def prepare(bundle):
+def service_definition():
+    return f"""[Unit]
+Description=MASC Keeper workspace pool
+After=local-fs.target
+
+[Service]
+User={USER}
+Group={USER}
+SupplementaryGroups=kvm
+Environment=PATH={PATH}
+ExecStart=/usr/bin/python3 -I {ROOT}/worker.pyz compute-serve {ROOT}/compute.toml
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths={HOME}
+PrivateTmp=true
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+""".encode()
+
+
+def identities(bundle):
     key = bundle.read("key").decode("ascii")
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/=]+", key):
         raise ValueError("invalid server public key")
     source = bundle.read("source").decode("ascii")
     if not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", source):
         raise ValueError("missing clean guest source identity")
+    return key, source
+
+
+def prepare(bundle):
+    key, source = identities(bundle)
     if not ROOT.exists():
         if SERVICE.exists() or HOME.exists():
             raise ValueError("another worker already exists")
@@ -118,26 +152,7 @@ profile = "offline"
 work_size = "2g"
 idle_sec = 30
 """.encode(), 0o644, refresh=True)
-    write_new(SERVICE, f"""[Unit]
-Description=MASC Keeper workspace pool
-After=local-fs.target
-
-[Service]
-User={USER}
-Group={USER}
-SupplementaryGroups=kvm
-Environment=PATH={PATH}
-ExecStart=/usr/bin/python3 -I {ROOT}/worker.pyz compute-serve {ROOT}/compute.toml
-UMask=0077
-NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths={HOME}
-PrivateTmp=true
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-""".encode(), 0o644)
+    write_new(SERVICE, service_definition(), 0o644)
     # Install the fixed role with the service account's permissions. Root
     # never follows a path or writes a file in the worker's writable home.
     command = f"/usr/bin/python3 -I {ROOT}/worker.pyz workspace-pool-request {STATE}"
@@ -162,21 +177,188 @@ else:
     run("systemctl", "restart", SERVICE.name)
 
 
-def main():
-    if os.getuid() != 0 or platform.system() != "Linux" or platform.machine() != "aarch64":
-        raise ValueError("requires a dedicated ARM Linux worker")
-    if not Path("/dev/kvm").is_char_device():
-        raise ValueError("nested KVM unavailable")
-    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
-    os.umask(0o022)
-    with ZipFile(BytesIO(sys.stdin.buffer.read())) as bundle:
-        prepare(bundle)
+def protected(path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or info.st_mode & 0o022):
+        raise ValueError(f"unexpected ownership of {path.name}")
+    return path.read_bytes()
+
+
+def replacement(before, previous, source):
+    # The image name identifies the imported root filesystem. Only the two
+    # guest binary fields may change, even on later upgrades.
+    cfg = tomllib.loads(before.decode())
+    first, second = ROOT / "shim-a", ROOT / "shim-b"
+    old_path = cfg["shim_path"]
+    if (cfg["worker_id"] != "masc-workspace" or cfg["keepers"] != [] or cfg["state_dir"] != str(STATE)
+            or cfg["workspace_pool"]["profile"] != "offline" or "workspaces" in cfg
+            or old_path not in (str(HOME / "masc-exec-shim"), str(first), str(second))
+            or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", previous)
+            or cfg["shim_source"] != previous or previous == source):
+        raise ValueError("workspace service settings changed")
+    target = second if old_path == str(first) else first
+    text = before.decode()
+    for field, value in (("shim_path", str(target)), ("shim_source", source)):
+        text, matches = re.subn(rf'^{field} = "{re.escape(cfg[field])}"$', f'{field} = "{value}"', text, flags=re.M)
+        if matches != 1:
+            raise ValueError("unexpected managed service layout")
+        cfg[field] = value
+    if tomllib.loads(text) != cfg:
+        raise ValueError("refusing unrelated service changes")
+    return target, text.encode()
+
+
+def stage(path, shim, account):
+    # The launcher reads as the service user. Never open a writable file
+    # from that user's home as root or overwrite the configured slot.
+    with path.open("xb") as out:
+        out.write(shim)
+        out.flush()
+        os.fchown(out.fileno(), account.pw_uid, account.pw_gid)
+        os.fchmod(out.fileno(), 0o500)
+        os.fsync(out.fileno())
+
+
+def service_state():
+    raw = subprocess.check_output(["systemctl", "show", "--all", SERVICE.name,
+                                   "--property=FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,MainPID"],
+                                  stdin=subprocess.DEVNULL, text=True)
+    state = dict(line.split("=", 1) for line in raw.splitlines())
+    if (state["FragmentPath"] != str(SERVICE) or state["DropInPaths"] or state["NeedDaemonReload"] != "no"):
+        raise ValueError("unexpected workspace service unit")
+    return state["ActiveState"], int(state["MainPID"])
+
+
+def drain():
+    # compute-serve closes admission and waits for outstanding channels and
+    # syncfs. Never signal its VMMs, not even if a channel raced the idle check.
+    state, pid = service_state()
+    if state != "active" or pid <= 1:
+        raise ValueError("workspace service is not running")
+    fd = os.pidfd_open(pid)
+    try:
+        if service_state() != (state, pid):
+            raise ValueError("workspace service changed")
+        run("systemctl", "kill", "--kill-whom=main", "--signal=TERM", SERVICE.name)
+        select.select([fd], [], [])
+    finally:
+        os.close(fd)
+    # systemd may not have reaped its child yet. An early start request
+    # could otherwise be mistaken for a no-op on the draining unit.
+    while True:
+        phase, current = service_state()
+        if phase in ("inactive", "failed"):
+            return
+        if current not in (0, pid) or phase not in ("active", "deactivating"):
+            raise ValueError("workspace service restarted externally")
+        time.sleep(0.1)
+
+
+def wait_ready():
     deadline = time.monotonic() + 30
     while not (STATE / "pool.sock").is_socket():
         if time.monotonic() >= deadline:
             raise TimeoutError("workspace pool did not start")
         time.sleep(0.2)
     run("systemctl", "is-active", "--quiet", SERVICE.name)
+
+
+def worker_output(account, *args, timeout, original=None):
+    # Own the client holding the workspace socket directly. On timeout
+    # check_output kills and reaps that client before rollback drains the
+    # service. Killing a runuser parent alone could leave its child connected.
+    env = {"PATH": PATH, "HOME": str(HOME), "USER": USER, "LOGNAME": USER}
+    if original is not None:
+        env["SSH_ORIGINAL_COMMAND"] = original
+    return subprocess.check_output(
+        ["/usr/bin/python3", "-I", "-B", ROOT / "worker.pyz", *args],
+        user=account.pw_uid, group=account.pw_gid, extra_groups=(), env=env,
+        stdin=subprocess.DEVNULL, timeout=timeout,
+    )
+
+
+def prove_guest(account, source):
+    # A running service alone cannot prove compatibility with an older
+    # worker and rootfs. Use the same fixed probe channel as a Keeper.
+    response = worker_output(account, "workspace-pool-request", STATE,
+                             original="masc-workspace .install probe", timeout=65)
+    ready, _, body = response.partition(b"\n")
+    if ready != b"ready" or json.loads(body)["source_identity"] != source:
+        raise ValueError("the guest did not confirm the new executable")
+
+
+def activate(config, before, after, account, source):
+    # Prepare a durable rollback file while the old service is still up.
+    # Restoring it by rename does not require allocating a replacement.
+    backup = ROOT / "compute.previous.toml"
+    write_new(backup, before, 0o644, refresh=True)
+    drain()
+    try:
+        if protected(config) != before:
+            raise ValueError("workspace settings changed during handoff")
+        write_new(config, after, 0o644, refresh=True)
+        run("systemctl", "start", SERVICE.name)
+        wait_ready()
+        prove_guest(account, source)
+    except Exception:
+        try:
+            if protected(config) == after and protected(backup) == before:
+                backup.replace(config)
+                if service_state()[0] == "active":
+                    drain()
+        finally:
+            # Make a start attempt even after an I/O failure during
+            # recovery. Never overwrite an intervening operator edit.
+            try:
+                run("systemctl", "reset-failed", SERVICE.name)
+            finally:
+                run("systemctl", "start", SERVICE.name)
+                wait_ready()
+        raise
+
+
+def update_shim(bundle):
+    key, source = identities(bundle)
+    previous = bundle.read("previous").decode("ascii")
+    shim = bundle.read("shim")
+    account = pwd.getpwnam(USER)
+    root = ROOT.lstat()
+    if (not stat.S_ISDIR(root.st_mode) or root.st_uid != os.geteuid() or root.st_mode & 0o022
+            or not account.pw_uid or not account.pw_gid or Path(account.pw_dir) != HOME
+            or protected(ROOT / "owner") != key.encode() or protected(SERVICE) != service_definition()
+            or shim[:6] != b"\x7fELF\x02\x01" or shim[18:20] != b"\xb7\x00"
+            or set(re.findall(rb"MASC_SOURCE_IDENTITY=([^;]{1,160});", shim)) != {source.encode()}):
+        raise ValueError("unexpected worker owner, service or guest executable")
+    config = ROOT / "compute.toml"
+    before = protected(config)
+    target, after = replacement(before, previous, source)
+    scope = md5(os.fsencode(STATE / "workspaces"), usedforsecurity=False).hexdigest()
+    with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        candidate = Path(directory) / "shim"
+        stage(candidate, shim, account)
+        guests = worker_output(account, "list", "--workspace", scope, timeout=10)
+        if json.loads(guests) != [] or protected(config) != before:
+            raise ValueError("workspace busy or settings changed")
+        candidate.replace(target)
+        activate(config, before, after, account, source)
+
+
+def main():
+    if os.getuid() != 0 or os.geteuid() != 0 or platform.system() != "Linux" or platform.machine() != "aarch64":
+        raise ValueError("requires a dedicated ARM Linux worker")
+    if not Path("/dev/kvm").is_char_device():
+        raise ValueError("nested KVM unavailable")
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    os.umask(0o022)
+    with ZipFile(BytesIO(sys.stdin.buffer.read())) as bundle:
+        if sys.argv[1:] == ["--update-shim"]:
+            update_shim(bundle)
+            return
+        if sys.argv[1:]:
+            raise ValueError("unknown worker operation")
+        prepare(bundle)
+    wait_ready()
 
 
 if __name__ == "__main__":

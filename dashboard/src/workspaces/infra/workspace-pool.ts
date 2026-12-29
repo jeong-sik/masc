@@ -25,11 +25,11 @@ const worker = Schema.Union(
 )
 const operation = Schema.Struct({
   id: name,
-  action: Schema.Literal('enable', 'disable', 'verify'),
+  action: Schema.Literal('enable', 'disable', 'verify', 'update_shim'),
   phase: Schema.Literal('running', 'succeeded', 'failed'),
   started_at: Schema.Finite, finished_at: Schema.NullOr(Schema.Finite),
   progress: Schema.Union(
-    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'guest', 'saving') }),
+    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'idle', 'updating', 'guest', 'saving') }),
     Schema.Struct({ step: Schema.Literal('firecracker', 'kernel', 'debian'), received: count, total: positive })
       .pipe(Schema.filter(row => row.received <= row.total)),
   ),
@@ -158,5 +158,9 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     setWriting(false)
     refresh()
   }
-  return { view, failure, writing, rejected, uncertain, paused, setPaused, refresh, start }
+  const checkNow = () => {
+    setRejected(null)
+    refresh()
+  }
+  return { view, failure, writing, rejected, uncertain, paused, setPaused, refresh: checkNow, start }
 }

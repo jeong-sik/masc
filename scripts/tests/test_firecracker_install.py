@@ -99,11 +99,12 @@ class Installation(unittest.TestCase):
 
     def test_dashboard_observes_only_the_verified_linux_resource_fields(self):
         sample = self.host["sample_worker"]
+        guest = dict(keeper="review", state="running", cpus=1, memory=512 << 20)
         metrics = dict(memory_total=1024, memory_available=0, disk_total=1024, disk_available=512,
                        max_cpus=2, max_memory_mib=1024, guest_cpus=1, guest_memory_mib=512,
                        cpu_percent=0, idle_sec=30, shim_source="c" * 40 + "/clean",
-                       guests=[dict(keeper="review", state="running", cpus=1, memory=512 << 20)])
-        raw = {**metrics, "logs": "private", "guests": [{**metrics["guests"][0], "path": "private"}]}
+                       guests=[guest])
+        raw = {**metrics, "logs": "private", "guests": [{**guest, "path": "private"}]}
         bundle = MagicMock()
         bundle.return_value.__enter__.return_value.read.return_value = b"pass"
         capture = Mock(side_effect=lambda *_, **_kw: json.dumps(raw).encode())

@@ -80,6 +80,38 @@ let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
      && Option.is_some after.marker)
 ;;
 
+let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
+  let tasks = ref [] in
+  let inspect ~base_path:_ ~expected_port:_ = Error "worker is busy" in
+  let prepare ~task ~base_path:_ ~expected_port ~update =
+    tasks := (task, expected_port) :: !tasks;
+    match task with
+    | Selection.Check_guest -> Ok 24871
+    | Selection.Replace_shim ->
+      update { Server_workspace_pool_worker.stage = Idle; transfer = None };
+      Error "guest appeared during confirmation"
+  in
+  let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
+  let first = read controller in
+  check bool "cannot update before enrollment" true
+    (Pool.start controller (input first "update_shim") ~settled:no_execution = Error Pool.Protected);
+  let installed = submit controller (input first "enable") in
+  check bool "endpoint installed" true (installed ());
+  let before = In_channel.with_open_bin file In_channel.input_all in
+  let preview = read controller in
+  let request = input preview "update_shim" in
+  let posted = submit controller request in
+  check bool "no false completion" false (posted ());
+  let operation = field "operation" (read controller) in
+  check bool "idle failure visible on reconnect" true
+    (field "phase" operation = `String "failed" && field "step" (field "progress" operation) = `String "idle");
+  check bool "update uses only the enrolled endpoint" true
+    (!tasks = [Selection.Replace_shim, 24871; Selection.Check_guest, 0]);
+  check string "worker update never edits runtime.toml" before (In_channel.with_open_bin file In_channel.input_all);
+  check bool "failed update is not replayable" true
+    (Pool.start controller request ~settled:no_execution = Error Pool.Changed)
+;;
+
 let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   let inspect_started, inspected = Eio.Promise.create () in
   let release, release_probe = Eio.Promise.create () in
@@ -93,7 +125,8 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   let prepare_started, started = Eio.Promise.create () in
   let guest, finish = Eio.Promise.create () in
   let visited = ref [] in
-  let prepare ~base_path:_ ~expected_port ~update =
+  let prepare ~task ~base_path:_ ~expected_port ~update =
+    check bool "ordinary actions never replace the binary" true (task = Selection.Check_guest);
     visited := expected_port :: !visited;
     update { Server_workspace_pool_worker.stage = Kernel; transfer = Some (4096, 8192) };
     if expected_port = 0 then Eio.Promise.resolve started ();
@@ -141,7 +174,7 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
 
 let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
   let inspect ~base_path:_ ~expected_port:_ = Error "unavailable" in
-  let prepare ~base_path:_ ~expected_port:_ ~update:_ =
+  let prepare ~task:_ ~base_path:_ ~expected_port:_ ~update:_ =
     checked (Selection.disable_current ~base_path ~publish:(fun ~edit:_ -> fail "no managed endpoint"));
     Ok 23456
   in
@@ -157,4 +190,5 @@ let () =
   run "managed workspace console"
     [ "workspace", [ test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
                    ; test_case "explicit CLI opt-out after a concurrent installation" `Quick opt_out_current
+                   ; test_case "explicit update and concurrent lease" `Quick update_shim
                    ; test_case "CLI opt-out during guest check" `Quick concurrent_choice ] ]

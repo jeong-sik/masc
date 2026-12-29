@@ -300,6 +300,10 @@ def guest_shim(base, source):
     return data
 
 
+def public_key(root):
+    return b" ".join(capture("/usr/bin/ssh-keygen", "-y", "-f", root / KEY).split()[:2])
+
+
 def bundle(resources, shim, source, key, cache):
     release = verified(cache, *FIRECRACKER)
     with tarfile.open(fileobj=io.BytesIO(release), mode="r:gz") as tar:
@@ -513,7 +517,7 @@ def prepare(base, root, source, expected_port, resume):
         progress("The Linux worker stays on (2 CPUs, 3 GiB RAM, 16 GiB disk). "
                  "Guests stop when idle. Use --workspace-pool off to skip automatic setup.")
         cache = directory(directory(base / ".masc/cache") / "firecracker")
-        public = b" ".join(capture("/usr/bin/ssh-keygen", "-y", "-f", root / KEY).split()[:2])
+        public = public_key(root)
         with ZipFile(sys.argv[0]) as resources:
             payload = bundle(resources, shim, source, public, cache)
             provision = resources.read("workspace-linux.py").decode()
@@ -657,6 +661,40 @@ def inspect_worker(base, source, expected_port):
     return dict(result, state="running", usage=sample_worker(name))
 
 
+def update_shim(base, root, source, expected_port):
+    """Only an existing, pinned and idle worker may change its configured guest binary."""
+    require(1024 <= expected_port <= 65535, "select a managed worker before updating")
+    report("identity")
+    snapshot = inspect_worker(base, source, expected_port)
+    require(snapshot["state"] == "running" and snapshot["local_shim"], "worker or matching local shim unavailable")
+    name, usage = snapshot["name"], snapshot["usage"]
+    previous = usage["shim_source"]
+    require(previous != source, "worker already uses this source")
+    report("idle")
+    require(usage["guests"] == [], "wait for all workspace guests to finish")
+    ensure_key(root, new=False)
+    data = io.BytesIO()
+    with ZipFile(data, "w") as payload:
+        payload.writestr("key", public_key(root))
+        payload.writestr("previous", previous)
+        payload.writestr("source", source)
+        payload.writestr("shim", guest_shim(base, source))
+    with ZipFile(sys.argv[0]) as resources:
+        program = resources.read("workspace-linux.py").decode()
+    report("updating")
+    # A fixed transient unit serializes changes in Linux and can finish the
+    # service handoff even if the Mac loses SSH after sending the payload.
+    capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
+            "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update", "/usr/bin/python3", "-I", "-B",
+            "-c", program, "--update-shim", data=data.getvalue(), quiet=True, timeout=240)
+    verified = inspect_worker(base, source, expected_port)
+    require(verified["state"] == "running" and verified["name"] == name
+            and verified["usage"]["shim_source"] == source, "worker update unconfirmed")
+    report("guest")
+    check_guest(root, expected_port)
+    return dict(name=name, port=expected_port)
+
+
 def main():
     global events
     parser = argparse.ArgumentParser()
@@ -667,20 +705,22 @@ def main():
     mode.add_argument("--resume", action="store_true")
     mode.add_argument("--inspect", action="store_true")
     mode.add_argument("--events", action="store_true")
+    mode.add_argument("--update-shim", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     base = args.base_path.resolve(strict=True)
     if args.inspect:
         print(json.dumps(inspect_worker(base, args.source, args.expected_port)))
         return
-    events = args.events
+    events = args.events or args.update_shim
     report("preflight")
     require(supports_nested(), "this Mac does not support nested Apple virtualization")
     require(shutil.which("limactl"), "install Lima 2 or later to prepare a Linux worker")
     require(not args.resume or 1024 <= args.expected_port <= 65535, "resume requires an installed port")
     home = directory(base / ".masc", create=False)
-    ssh = directory(home / "ssh", create=not args.resume)
-    root = directory(ssh / "firecracker", create=not args.resume)
+    create = not (args.resume or args.update_shim)
+    ssh = directory(home / "ssh", create=create)
+    root = directory(ssh / "firecracker", create=create)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
@@ -688,7 +728,11 @@ def main():
         except BlockingIOError as error:
             report("busy")
             raise Refused("worker setup or resume is already running") from error
-        print(json.dumps(prepare(base, root, args.source, args.expected_port, args.resume)))
+        if args.update_shim:
+            result = update_shim(base, root, args.source, args.expected_port)
+        else:
+            result = prepare(base, root, args.source, args.expected_port, args.resume)
+        print(json.dumps(result))
     finally:
         os.close(fd)
 

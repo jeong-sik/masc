@@ -211,15 +211,8 @@ let reconcile_head_with_body (h : turn_head_summary) ~body_blob =
         actual_bytes;
       }
 
-type pressure_source =
-  | Tool_schema_pressure
-  | Memory_recall_pressure
-  | Transcript_history_pressure
-  | Balanced_budget
-
 type request_forecast = {
   utilization_bps : int;
-  dominant_pressure : pressure_source;
   should_compact_before_turn : bool;
   headroom_tokens : int;
 }
@@ -404,34 +397,25 @@ let decode_head_summary_wire (wire : string) :
             }
     | _ -> Error (Malformed_wire_json "wire payload must be a JSON object")
 
-let forecast_next_request ~compaction_threshold_bps (h : turn_head_summary) :
-    request_forecast =
-  let utilization_bps =
-    (h.estimated_prompt_tokens * 10000) / max 1 h.context_window_tokens
-  in
-  let headroom_tokens =
-    max 0 (h.context_window_tokens - h.estimated_prompt_tokens)
-  in
-  let approx_total_bytes =
-    max 1 (h.tool_schema_bytes + h.memory_recall_bytes + h.checkpoint_bytes)
-  in
-  let tool_share_bps = (h.tool_schema_bytes * 10000) / approx_total_bytes in
-  let memory_share_bps = (h.memory_recall_bytes * 10000) / approx_total_bytes in
-  let history_share_bps = (h.checkpoint_bytes * 10000) / approx_total_bytes in
-  let dominant_pressure =
-    if utilization_bps < 4000 && tool_share_bps < 3500 && memory_share_bps < 3500
-    then Balanced_budget
-    else if tool_share_bps >= memory_share_bps && tool_share_bps >= history_share_bps
-    then Tool_schema_pressure
-    else if memory_share_bps >= history_share_bps then Memory_recall_pressure
-    else Transcript_history_pressure
-  in
-  {
-    utilization_bps;
-    dominant_pressure;
-    should_compact_before_turn = utilization_bps >= compaction_threshold_bps;
-    headroom_tokens;
-  }
+let forecast_next_request ~compaction_threshold_bps (h : turn_head_summary) =
+  let prompt = h.estimated_prompt_tokens and window = h.context_window_tokens in
+  if compaction_threshold_bps < 0 then
+    Error (Invalid_summary_field "compaction_threshold_bps must be >= 0")
+  else if window <= 0 then Error (Invalid_summary_field "context_window_tokens must be > 0")
+  else if prompt < 0 then Error (Invalid_summary_field "estimated_prompt_tokens must be >= 0")
+  else
+    (* A large valid token count can overflow the multiplication before
+       division, even for a utilization of exactly 100%. *)
+    let scaled = Z.(div (mul (of_int prompt) (of_int 10_000)) (of_int window)) in
+    if not (Z.fits_int scaled) then
+      Error (Invalid_summary_field "utilization exceeds the supported basis-point range")
+    else
+      let utilization_bps = Z.to_int scaled in
+      Ok
+        { utilization_bps
+        ; should_compact_before_turn = utilization_bps >= compaction_threshold_bps
+        ; headroom_tokens = max 0 (window - prompt)
+        }
 
 type turn_frame = {
   seq : int;

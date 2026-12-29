@@ -306,50 +306,56 @@ describe('correcting a memory', () => {
     await page.closed()
   })
 
-  it('sets aria-invalid only on refused corrections and clears it on edit, while keeping aria-describedby for unanswered/not_current', async () => {
+  it('sets aria-invalid only on invalid-input refusals and clears on edit, while keeping aria-describedby for operational/server refusals', async () => {
     const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
-    let mode: 'unanswered' | 'not_current' | 'refused' = 'unanswered'
+    let mode: 'unanswered' | 'not_current' | 'keeper_not_registered' | 'forbidden' | 'snapshot_unreadable' | 'rests_on_fact' | 'invalid_request' = 'unanswered'
     serve(memory, () => {
-      if (mode === 'unanswered') throw new TypeError('connection reset')
-      if (mode === 'not_current') return json({ error: 'memory is not current', code: 'memory_fact_not_current' }, 409)
-      return json({ error: 'claim is rejected', code: 'invalid_request' }, 400)
+      switch (mode) {
+        case 'unanswered': throw new TypeError('connection reset')
+        case 'not_current': return json({ error: 'memory is not current', code: 'memory_fact_not_current' }, 409)
+        case 'keeper_not_registered':
+          return json({
+            ok: false, code: 'memory_unwritable', unwritable: 'keeper_not_registered',
+            keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'),
+          }, 503)
+        case 'forbidden': return json({ error: 'admin required' }, 403)
+        case 'snapshot_unreadable': return json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503)
+        case 'rests_on_fact': return json({ error: 'claim rests on fact', code: 'memory_claim_rests_on_fact' }, 409)
+        case 'invalid_request': return json({ error: 'claim is rejected', code: 'invalid_request' }, 400)
+      }
     })
 
-    // unanswered (transport error): aria-describedby includes alert id, aria-invalid stays absent
-    const page1 = await openForm('The key is in the vault.')
-    page1.type('The key is in the team vault.')
-    fireEvent.click(page1.button('저장'))
-    const alert1 = await page1.form().findByRole('alert')
-    expect(page1.field().getAttribute('aria-invalid')).toBeNull()
-    expect(page1.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert1.id)
-    fireEvent.click(page1.button('그만두기'))
-    await page1.closed()
-    cleanup()
+    // Non-input errors keep aria-describedby alert without marking the textarea aria-invalid
+    for (const nonInputMode of ['unanswered', 'not_current', 'keeper_not_registered', 'forbidden', 'snapshot_unreadable'] as const) {
+      mode = nonInputMode
+      const page = await openForm('The key is in the vault.')
+      page.type(`Draft for ${nonInputMode}.`)
+      fireEvent.click(page.button('저장'))
+      const alert = await page.form().findByRole('alert')
+      expect(page.field().getAttribute('aria-invalid')).toBeNull()
+      expect(page.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert.id)
+      fireEvent.click(page.button('그만두기'))
+      await page.closed()
+      cleanup()
+    }
 
-    // not_current (conflict): aria-describedby includes alert id, aria-invalid stays absent
-    mode = 'not_current'
-    const page2 = await openForm('The key is in the vault.')
-    page2.type('Another text.')
-    fireEvent.click(page2.button('저장'))
-    const alert2 = await page2.form().findByRole('alert')
-    expect(page2.field().getAttribute('aria-invalid')).toBeNull()
-    expect(page2.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert2.id)
-    fireEvent.click(page2.button('그만두기'))
-    await page2.closed()
-    cleanup()
+    // Invalid-input refusals (memory_claim_rests_on_fact & 400 validation) set aria-invalid="true" and clear on edit
+    for (const inputMode of ['rests_on_fact', 'invalid_request'] as const) {
+      mode = inputMode
+      const page = await openForm('The key is in the vault.')
+      page.type(`Bad text for ${inputMode}.`)
+      fireEvent.click(page.button('저장'))
+      const alert = await page.form().findByRole('alert')
+      expect(page.field().getAttribute('aria-invalid')).toBe('true')
+      expect(page.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert.id)
 
-    // refused (validation/refusal): sets aria-invalid="true" and clears both refusal & aria-invalid on edit
-    mode = 'refused'
-    const page3 = await openForm('The key is in the vault.')
-    page3.type('Bad text.')
-    fireEvent.click(page3.button('저장'))
-    const alert3 = await page3.form().findByRole('alert')
-    expect(page3.field().getAttribute('aria-invalid')).toBe('true')
-    expect(page3.field().getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert3.id)
-
-    page3.type('Better text.')
-    expect(page3.field().getAttribute('aria-invalid')).toBeNull()
-    expect(page3.form().queryByRole('alert')).toBeNull()
+      page.type(`Better text for ${inputMode}.`)
+      expect(page.field().getAttribute('aria-invalid')).toBeNull()
+      expect(page.form().queryByRole('alert')).toBeNull()
+      fireEvent.click(page.button('그만두기'))
+      await page.closed()
+      cleanup()
+    }
   })
 })
 
@@ -376,14 +382,20 @@ describe('the answer to a correction', () => {
     expect(await answer).toEqual({ kind: 'unanswered' })
   })
 
-  it('is a refusal when the server says why it wrote nothing', async () => {
-    for (const response of [
-      json({
+  it('is a refusal when the server says why it wrote nothing, distinguishing input validation from operational refusals', async () => {
+    for (const [response, invalidInput] of [
+      [json({
         ok: false, code: 'memory_unwritable', unwritable: 'keeper_not_registered',
         keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'),
-      }, 503),
-      json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503),
-      json({ error: 'claim is the text this memory already has', code: 'invalid_request' }, 400),
-    ]) expect((await ask(response)).kind).toBe('refused')
+      }, 503), false],
+      [json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503), false],
+      [json({ error: 'forbidden' }, 403), false],
+      [json({ error: 'claim is the text this memory already has', code: 'invalid_request' }, 400), true],
+      [json({ error: 'claim rests on fact', code: 'memory_claim_rests_on_fact' }, 409), true],
+    ] as const) {
+      const answer = await ask(response)
+      expect(answer.kind).toBe('refused')
+      if (answer.kind === 'refused') expect(answer.invalidInput).toBe(invalidInput)
+    }
   })
 })

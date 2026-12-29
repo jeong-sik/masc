@@ -105,7 +105,7 @@ export function SourceButton({ line, fields, mark, name }: Props) {
         })}
         ${invalid && html`<p role="alert">사용자 정보가 없는 HTTP 또는 HTTPS 주소를 입력하세요. 최대 ${MAX_LINK}자입니다.</p>`}
         ${typeof editing.status === 'object' && html`
-          <p role="alert">${editing.status.error}
+          <p><span role="alert">${editing.status.error}</span>
             <button type="button" onClick=${read}>저장된 주소 다시 읽기</button>
           </p>`}
         ${editing.status === 'saved' && html`<p role="status">${editing.view || editing.behavior ? '연결을 저장했습니다.' : '연결을 해제했습니다.'}</p>`}
@@ -126,7 +126,7 @@ export function SourceButton({ line, fields, mark, name }: Props) {
         <strong>시안 ${fields.draft} · ${name}</strong>
         <p>이 시안을 볼 수 있는 Keeper와 공유합니다. 내보내는 파일에는 주소가 들어가지 않습니다.</p>
         ${panel.kind === 'reading' ? html`<p role="status">연결을 읽고 있습니다.</p>`
-          : panel.kind === 'failed' ? html`<p role="alert">${panel.say} <button type="button" onClick=${read}>다시 읽기</button></p>`
+          : panel.kind === 'failed' ? html`<p><span role="alert">${panel.say}</span> <button type="button" onClick=${read}>다시 읽기</button></p>`
           : form(panel)}
       <//>`, document.body)}
   `

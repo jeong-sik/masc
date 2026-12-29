@@ -1,9 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests, resourceCache, sessionEpoch } from '../../core'
+import { html } from '../../lib/html'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
 import { rackOf } from './addon-rack'
 import {
   decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, linkSubscriptions, subscriptionState, withSubscription,
   withSubscriptionMoved, withSubscriptionWake, withoutSubscription,
 } from './addon-subscriptions'
+import { AddonsTab } from './addons-tab'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
 
 const subscription = (keeper: string, run: string, installation: string, output = 'changes', wake = false) =>
@@ -188,5 +196,104 @@ describe('saving subscriptions', () => {
     expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false }))
       .toEqual([{ keeperName: 'deshi', runId: 'study', installationId: 'documents', outputId: 'changes', wake: false }])
     expect(withoutSubscription(config, { keeperName: 'sensei', runId: 'study', installationId: 'documents', outputId: 'summary', wake: false })).toEqual(held)
+  })
+})
+
+describe('AddonsTab subscription save token guard', () => {
+  const originalFetch = globalThis.fetch
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetShellStateForTests()
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    globalThis.fetch = originalFetch
+    resourceCache.clearAll()
+    resetShellStateForTests()
+    resetAuthStateForTests()
+  })
+
+  it('prevents a stale subscription save from unlocking or overwriting a newer save after same-epoch access toggle', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    const rackPayload = {
+      configuration: {
+        directory: '/cfg', complete: true, issues: [],
+        declarations: [{
+          id: 'documents', source_path: '/cfg/documents.toml', enabled: true, instance_id: 'w-documents',
+          source_revision: 'src-documents', desired_revision: 'rev-documents',
+          application: { kind: 'applied', instance_id: 'w-documents' }, title: null, ui_category: null,
+        }],
+      },
+      instances: [{
+        instance_id: 'w-documents', addon_id: 'documents', title: 'Documents', revision: 'r1', incarnation: 'i1',
+        run_id: 'study', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0,
+        action_schema: null,
+        configuration: { id: 'documents', source_path: '/cfg/documents.toml', revision: 'rev-documents' },
+        binding: { sources: [] }, visibility: { kind: 'shared' },
+        package: { outputs: { changes: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+      }],
+      rows: [],
+      coverage: [],
+    }
+    const pendingSaves: Array<(res: Response) => void> = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(rackPayload))
+      if (url.startsWith('/api/v1/lane-addons/asks')) return json({ asks: [] })
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { readonly operation?: string }
+        if (body.operation === 'save') {
+          return await new Promise<Response>((resolve) => { pendingSaves.push(resolve) })
+        }
+        return json(inspectAnswer())
+      }
+      return json({})
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const removeBtn1 = await screen.findByRole('button', { name: 'Keeper deshi의 changes 구독 삭제' }) as HTMLButtonElement
+    expect(removeBtn1.disabled).toBe(false)
+
+    // Request 1 starts and locks subscription controls.
+    fireEvent.click(removeBtn1)
+    await waitFor(() => expect(pendingSaves).toHaveLength(1))
+    expect(removeBtn1.disabled).toBe(true)
+
+    // Toggle canUseAddons true -> false -> true within the SAME sessionEpoch.
+    const epochBefore = sessionEpoch.peek()
+    act(() => { authSession.value = makePlayerSession() })
+    act(() => { authSession.value = makeSignedInSession({ role: 'admin' }) })
+    expect(sessionEpoch.peek()).toBe(epochBefore)
+
+    // Request 2 starts after access returns and locks the fresh controls.
+    const removeBtn2 = await screen.findByRole('button', { name: 'Keeper deshi의 changes 구독 삭제' }) as HTMLButtonElement
+    expect(removeBtn2.disabled).toBe(false)
+    fireEvent.click(removeBtn2)
+    await waitFor(() => expect(pendingSaves).toHaveLength(2))
+    expect(removeBtn2.disabled).toBe(true)
+
+    // Stale Request 1 fails while Request 2 is still in flight: must NOT unlock controls or show stale error.
+    await act(async () => {
+      pendingSaves[0]!(json({ error: 'stale conflict' }, 409))
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(removeBtn2.disabled).toBe(true)
+    fireEvent.click(removeBtn2)
+    expect(pendingSaves).toHaveLength(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(shellToasts.value).toEqual([])
+
+    // Request 2 completes cleanly, announces success, and unlocks controls after reload.
+    await act(async () => {
+      pendingSaves[1]!(json(inspectAnswer()))
+    })
+    await waitFor(() => expect(removeBtn2.disabled).toBe(false))
+    expect(shellToasts.value.at(-1)?.tone).toBe('success')
   })
 })

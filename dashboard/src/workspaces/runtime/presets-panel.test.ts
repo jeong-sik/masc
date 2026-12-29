@@ -781,7 +781,7 @@ describe('Settings → presets', () => {
     expect(current()).toBe('default')
   })
 
-  it('wires aria-invalid/aria-describedby on invalid preset name, scopes role="alert" off confirm/refusal buttons, and prevents repeated Enter on delete', async () => {
+  it('wires aria-invalid/aria-describedby on invalid preset name, scopes role="alert" off confirm/refusal buttons, and prevents repeated Enter on restore/delete', async () => {
     serve(() => jsonResponse({ ok: false, error: 'preset default not found' }, 404))
     await open('default')
 
@@ -802,6 +802,21 @@ describe('Settings → presets', () => {
     await typeInto('새 프리셋 이름', 'valid-name')
     expect(nameInput.getAttribute('aria-invalid')).toBeNull()
     expect(nameInput.getAttribute('aria-describedby')).toBeNull()
+
+    // Restore confirm scopes role="alert" to warning text only and prevents repeated Enter on preset-restore-go.
+    click('[data-testid="preset-restore"]')
+    await flushUi()
+    const restoreConfirm = container.querySelector<HTMLElement>('[data-testid="preset-restore-confirm"]')!
+    expect(restoreConfirm).not.toBeNull()
+    expect(restoreConfirm.getAttribute('role')).toBeNull()
+    expect(restoreConfirm.querySelector('[role="alert"]')?.textContent).toContain('_autosave')
+    const restoreGo = restoreConfirm.querySelector<HTMLButtonElement>('[data-testid="preset-restore-go"]')!
+    for (const btn of restoreConfirm.querySelectorAll('button')) {
+      expect(btn.closest('[role="alert"]')).toBeNull()
+    }
+    const repeatedRestoreEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    restoreGo.dispatchEvent(repeatedRestoreEnter)
+    expect(repeatedRestoreEnter.defaultPrevented).toBe(true)
 
     // Delete confirm scopes role="alert" to warning text only and prevents repeated Enter on preset-delete-go.
     click('[data-testid="preset-delete"]')

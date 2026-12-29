@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
 import { shortIdentifier } from '../../lib/short-id'
-import { useCopyFeedback } from './copyable-code'
+import { useCopyFeedback } from './use-copy-feedback'
 
 const COPIED_LABEL_MS = 1600
 

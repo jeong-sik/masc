@@ -22,7 +22,7 @@ import {
   peekWorkspaceMediaObjectUrl,
   type WorkspaceMediaObjectUrlLease,
 } from '../../lib/workspace-media-cache'
-import { useCopyFeedback } from '../common/copyable-code'
+import { useCopyFeedback } from '../common/use-copy-feedback'
 import {
   MediaLightbox,
   type GalleryNavigation,

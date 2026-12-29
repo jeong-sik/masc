@@ -81,7 +81,7 @@ export function ReleaseFiles({ line, design, release }: Props) {
       </select>
       ${selected && (selected.content === null ? html`<p role="status">파일을 읽고 있습니다.</p>`
         : selected.content.ok ? html`<${Preview} file=${selected.file} content=${selected.content.value} />`
-        : html`<p role="alert">${selected.content.error} <button type="button" onClick=${() => choose(selected.file)}>다시 읽기</button></p>`)}
+        : html`<p><span role="alert">${selected.content.error}</span> <button type="button" onClick=${() => choose(selected.file)}>다시 읽기</button></p>`)}
     `
   }
 
@@ -94,7 +94,7 @@ export function ReleaseFiles({ line, design, release }: Props) {
           <button type="button" onClick=${close}>닫기</button>
         </header>
         ${panel.kind === 'opening' ? html`<p role="status">파일 목록을 읽고 있습니다.</p>`
-          : panel.kind === 'failed' ? html`<p role="alert">${panel.say} <button type="button" onClick=${open}>다시 읽기</button></p>`
+          : panel.kind === 'failed' ? html`<p><span role="alert">${panel.say}</span> <button type="button" onClick=${open}>다시 읽기</button></p>`
           : browser(panel.files, panel.selected)}
       <//>`, document.body)}
   `

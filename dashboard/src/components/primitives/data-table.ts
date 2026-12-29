@@ -31,7 +31,7 @@ import {
   type SortingState,
 } from '@tanstack/react-table'
 import { formatObserved, type Observed } from '../../core/resource-cache'
-import { tCommon } from '../../lib/copy'
+import { resolveCopy, tCommon } from '../../lib/copy'
 import { EmptyState } from '../common/feedback-state'
 import { useVirtualList } from './virtual-list'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
@@ -282,8 +282,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     : undefined
   const trimmedCaption = props.caption?.trim() ?? ''
   const scrollLabel = trimmedCaption !== ''
-    ? (/(?:표|table)$/i.test(trimmedCaption) ? `${trimmedCaption} 스크롤` : `${trimmedCaption} 표`)
-    : '데이터 표'
+    ? (/(?:표|table)$/i.test(trimmedCaption)
+        ? `${trimmedCaption} ${resolveCopy({ ko: '스크롤', en: 'scroll' })}`
+        : `${trimmedCaption} ${resolveCopy({ ko: '표', en: 'table' })}`)
+    : resolveCopy({ ko: '데이터 표', en: 'Data table' })
 
   return html`
     <div className=${`dtable-wrap ${props.className ?? ''}`.trim()}>

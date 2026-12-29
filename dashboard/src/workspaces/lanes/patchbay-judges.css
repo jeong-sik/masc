@@ -96,3 +96,16 @@
   .pb-tool-wiring .pb-node-path > :is(label, div) { flex: auto; }
   .pb-tool-wiring .pb-node-edge { border: 0; border-inline-start: 1.5px solid currentColor; }
 }
+:where(:root[data-mobile="true"]) .pb-tool-wiring :is(button, input, select),
+:where(:root[data-mobile="true"]) .pb-approval :is(button, summary, select, .pb-judge-id) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+@media (forced-colors: active) {
+  .pb-approval .pb-judge-id[aria-invalid="true"] {
+    border: 2px solid Mark;
+  }
+  .pb-tool-wiring [role="note"] {
+    border-inline-start: 3px solid Highlight;
+  }
+}

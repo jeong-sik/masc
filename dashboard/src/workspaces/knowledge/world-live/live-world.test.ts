@@ -640,3 +640,16 @@ it('drops a late model response on a session change and lets members visit witho
   expect(view.queryByRole('button', { name: '지금 해설' })).toBeNull()
   expect(view.queryByRole('textbox')).toBeNull()
 })
+
+it('makes the narration preview record list keyboard-focusable with an accessible name', async () => {
+  const { view } = openWorld()
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  const summary = view.getByText(/해설 서버에 보낼 기록 \d+건/)
+  const details = summary.closest('details')!
+  details.open = true
+  fireEvent(details, new Event('toggle'))
+  const previewList = await view.findByRole('list', { name: '해설 서버에 보낼 기록 목록' })
+  expect(previewList.tagName).toBe('OL')
+  expect(previewList.tabIndex).toBe(0)
+  expect(previewList.getAttribute('role')).toBeNull()
+})

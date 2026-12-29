@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { ok } from '../../../lib/result'
 import { makeSignedInSession } from '../../../test-support/auth-session'
@@ -78,15 +78,17 @@ it('says that the folders could not be read, reads them again, and shows nothing
   const answer = vi.fn(async () => json({ error: 'locked' }, 503))
   vi.stubGlobal('fetch', answer)
   const { container } = await open()
-  const again = async () => within(await screen.findByRole('alert')).getByRole('button', { name: '다시 불러오기' })
-  await again()
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('남은 로그인 폴더를 읽지 못했습니다.')
+  const again = screen.getByRole('button', { name: '다시 불러오기' })
+  expect(again.closest('[role="alert"]')).toBeNull()
   answer.mockImplementation(async () => json({ accounts: [folder('codex', 'k1', { state: 'read', email: 'ada@example.test', plan: [] })] }))
-  fireEvent.click(await again())
+  fireEvent.click(again)
   await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
   expect(container.textContent).toBe('')
 })
 
-it('blocks double-submit, disables keep while removing, prevents repeated Enter, and drops late replies after unmount in LoginRemoval', async () => {
+it('blocks double-submit, disables keep while removing, prevents repeated Enter, calls onLook after row unmount while epoch matches, and drops stale epoch replies', async () => {
   let finishRemove: (() => void) | null = null
   const removeCalls: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -122,13 +124,102 @@ it('blocks double-submit, disables keep while removing, prevents repeated Enter,
   fireEvent.click(keepBtn)
   expect(onKeep).not.toHaveBeenCalled()
 
-  // Unmounting mid-flight suppresses onRemoved/onLook when the late answer arrives.
+  // Unmounting the row mid-flight still refreshes via onLook() on success in the same epoch,
+  // while suppressing mounted-only onRemoved().
   rendered.unmount()
   await act(async () => {
     finishRemove!()
-    await Promise.resolve()
-    await Promise.resolve()
+    await new Promise((r) => setTimeout(r, 0))
   })
+  await waitFor(() => expect(onLook).toHaveBeenCalledTimes(1))
   expect(onRemoved).not.toHaveBeenCalled()
-  expect(onLook).not.toHaveBeenCalled()
+
+  // Advancing sessionEpoch before the reply arrives suppresses onLook() as well.
+  finishRemove = null
+  const onRemoved2 = vi.fn()
+  const onLook2 = vi.fn()
+  function Harness2() {
+    const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+    return html`<${ModelsContext.Provider} value=${view}>
+      <${LoginRemoval} found=${offered} id="k3" onRemoved=${onRemoved2} onLook=${onLook2} onKeep=${vi.fn()} />
+    <//>`
+  }
+  const rendered2 = render(html`<${Harness2} />`)
+  fireEvent.click(screen.getByRole('button', { name: /^삭제/ }))
+  await waitFor(() => expect(finishRemove).not.toBeNull())
+  rendered2.unmount()
+  bumpSessionEpoch()
+  await act(async () => {
+    finishRemove!()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(onRemoved2).not.toHaveBeenCalled()
+  expect(onLook2).not.toHaveBeenCalled()
+})
+
+it('refreshes LeftLogins after row collapse unmount, and avoids zombie fetches after LeftLogins unmount and session close while still rereading settings', async () => {
+  let folders = [
+    folder('codex', 'k1', { state: 'read', email: 'ada@example.test', plan: [] }),
+    folder('codex', 'k2', UNREAD),
+    folder('claude', 'k3', { state: 'read', email: 'bo@example.test', plan: [] }),
+  ]
+  let unusedReads = 0
+  let finishRemove: (() => void) | null = null
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(url).includes('/logins/remove')) {
+      unusedReads += 1
+      return json({ accounts: folders })
+    }
+    const body = JSON.parse(String(init?.body)) as { readonly kept_login: string }
+    return await new Promise<Response>((resolve) => {
+      finishRemove = () => {
+        folders = folders.filter(({ account_id: id }) => id !== body.kept_login)
+        resolve(json({ ok: true }))
+      }
+    })
+  }))
+
+  const settings = fakeLineServer(makeExample())
+  const reread = vi.fn(settings.reread)
+  const fetchConnectionsMock = vi.fn(async () => ok<Connections>({ found: [offered], services: [], ownServer: null }))
+  const session = openConnectSession({
+    stored: settings.stored, reread, save: settings.save, line: createSaveLine(settings),
+    connect: vi.fn(), replaceKey: vi.fn(), say: vi.fn(), check: vi.fn(), signIn: vi.fn(),
+  }, fetchConnectionsMock)
+  await session.lookAgain()
+  const rendered = render(html`<${Scene} session=${session} query="" />`)
+
+  // Part 1: Collapse LeftLogins while k2 removal is in flight -> row unmounts, list still refreshes on settle.
+  expect(await screen.findByRole('button', { name: '쓰지 않는 로그인 폴더 2개 보기' })).toBeTruthy()
+  await unfold()
+  const [firstRow] = screen.getAllByTestId('connect-left')
+  fireEvent.click(within(firstRow!).getByRole('button', { name: /^로그인 삭제/ }))
+  fireEvent.click(within(firstRow!).getByRole('button', { name: /^삭제/ }))
+  await waitFor(() => expect(finishRemove).not.toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: '쓰지 않는 로그인 폴더 접기' }))
+  expect(rows()).toEqual([])
+  await act(async () => { finishRemove!() })
+  expect(await screen.findByRole('button', { name: '쓰지 않는 로그인 폴더 1개 보기' })).toBeTruthy()
+
+  // Part 2: Unmount LeftLogins + close ConnectSession while k3 removal is in flight ->
+  // server.reread() still runs behind the closed modal, but no zombie LeftLogins or ConnectSession fetches start.
+  finishRemove = null
+  await unfold()
+  const [remainingRow] = screen.getAllByTestId('connect-left')
+  fireEvent.click(within(remainingRow!).getByRole('button', { name: /^로그인 삭제/ }))
+  fireEvent.click(within(remainingRow!).getByRole('button', { name: /^삭제/ }))
+  await waitFor(() => expect(finishRemove).not.toBeNull())
+
+  rendered.unmount()
+  session.close()
+  const unusedBefore = unusedReads
+  const connBefore = fetchConnectionsMock.mock.calls.length
+  const rereadBefore = reread.mock.calls.length
+  await act(async () => {
+    finishRemove!()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  await waitFor(() => expect(reread.mock.calls.length).toBe(rereadBefore + 1))
+  expect(unusedReads).toBe(unusedBefore)
+  expect(fetchConnectionsMock.mock.calls.length).toBe(connBefore)
 })

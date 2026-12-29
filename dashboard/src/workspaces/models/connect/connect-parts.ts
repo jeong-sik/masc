@@ -1,7 +1,7 @@
 /** Small parts the rows of the connect window share. */
 
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { useCopyFeedback } from '../../../components/common/copyable-code'
+import { useCopyFeedback } from '../../../components/common/use-copy-feedback'
 import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import type { ModelSettings } from '../model-types'

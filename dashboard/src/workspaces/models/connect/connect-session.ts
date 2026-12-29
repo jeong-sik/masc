@@ -67,6 +67,7 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
   const look = signal<Look>({ connections: null, isLooking: false, trouble: null })
   const unfolded = signal(first)
   let looking: AbortController | null = null
+  let closed = false
   const epoch = sessionEpoch.peek()
 
   const flow = createConnectFlow(server, {
@@ -89,12 +90,13 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
   }
 
   async function find(): Promise<void> {
+    if (closed) return
     looking?.abort()
     const mine = new AbortController()
     looking = mine
     look.value = { ...look.peek(), isLooking: true, trouble: null }
     const read = await fetch(mine.signal)
-    if (looking !== mine) return
+    if (closed || looking !== mine) return
     const { connections } = look.peek()
     // A service that is not among those to connect is a server of one's own.
     if (read.ok && connections === null && first !== null && !read.value.services.some((service) => serviceRow(service) === first)) unfolded.value = OWN_SERVER_ROW
@@ -119,9 +121,10 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
     // No notice comes of a program that was installed, and the screen behind goes by the settings. The window does not wait for them.
     lookAgain() {
       void server.reread()
-      return find()
+      return closed ? Promise.resolve() : find()
     },
     close() {
+      closed = true
       looking?.abort()
       looking = null
       flow.close()

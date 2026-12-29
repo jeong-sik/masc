@@ -2,7 +2,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { html } from '../../lib/html'
-import { copyToClipboard, useCopyFeedback } from './copyable-code'
+import { copyToClipboard } from './copyable-code'
+import { useCopyFeedback } from './use-copy-feedback'
 import { CopyIdButton } from './short-id'
 import type { ExecCommandFn, HappyDomDocument } from './happy-dom-helpers.test-fixture'
 

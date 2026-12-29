@@ -129,3 +129,13 @@
 .ap-shell[data-mobile="true"] .as-panel .as-recount {
   min-width: var(--mobile-touch-target-min);
 }
+
+@media (forced-colors: active) {
+  .as-bar {
+    border: 1px solid CanvasText;
+  }
+  .as-bar span {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}

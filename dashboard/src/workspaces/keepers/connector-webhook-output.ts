@@ -1,7 +1,7 @@
 import { redactJsonValue } from '../../components/primitives/structured-payload'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Copy } from 'lucide-react'
-import { copyToClipboard } from '../../components/common/copyable-code'
+import { useCopyFeedback } from '../../components/common/use-copy-feedback'
 import { isCloudEventProtocol, WEBHOOK_PROTOCOL_INFO, type WebhookProtocol } from '../runtime/webhook-protocols'
 import { cloudEventResult } from './connector-cloudevents'
 import { githubWebhookResult } from './connector-github-webhook'
@@ -163,7 +163,8 @@ function deliveryName(source: WebhookReceiptSource) {
 }
 
 function ReceiptHeader({ evidence, full }: { readonly evidence: WebhookReceiptEvidence; readonly full: string }) {
-  const [message, setMessage] = useState('')
+  const { feedback, copy } = useCopyFeedback({ recordFailure: true })
+  const message = feedback === null ? '' : feedback.ok ? '복사됨' : '복사 실패 · 직접 선택해 주세요'
   const { protocol, outputId, source, bodySha256 } = evidence
   const name = Object.hasOwn(WEBHOOK_PROTOCOL_INFO, protocol)
     ? WEBHOOK_PROTOCOL_INFO[protocol as WebhookProtocol].shortLabel : protocol
@@ -177,9 +178,8 @@ function ReceiptHeader({ evidence, full }: { readonly evidence: WebhookReceiptEv
         <div><dt>본문 SHA-256</dt><dd>${bodySha256}</dd></div>
       </dl>
     </details>
-    <button type="button" onClick=${async (e: { currentTarget: HTMLButtonElement }) => {
-      const ok = await copyToClipboard(full, e.currentTarget.closest('dialog') ?? undefined)
-      setMessage(ok ? '복사됨' : '복사 실패 · 직접 선택해 주세요')
+    <button type="button" onClick=${(e: { currentTarget: HTMLButtonElement }) => {
+      void copy('default', full, e.currentTarget.closest('dialog') ?? undefined)
     }}>
       <${Copy} size=${13} aria-hidden="true" /> <span aria-live="polite">${message || 'JSON 복사'}</span>
     </button>
@@ -192,7 +192,7 @@ export function WebhookOutput({ evidence, className }: {
 }) {
   const { preview, full, value } = useMemo(() => formatPayloadPreview(evidence.payload), [evidence.payload])
   const result = useMemo(() => presentation(evidence, value), [evidence, value])
-  const original = html`<pre className=${className}><code>${preview}</code></pre>`
+  const original = html`<pre className=${className} tabIndex=${0} aria-label="수신 JSON"><code>${preview}</code></pre>`
   return html`
     <${ReceiptHeader} key=${evidence.eventId} evidence=${evidence} full=${full} />
     <${DeliveryHistory} evidence=${evidence} />

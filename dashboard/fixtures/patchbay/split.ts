@@ -52,7 +52,7 @@ export function SplitExample() {
             </select>
           </label>
         </div>
-        <${ToolSplitPreview} split=${split} target=${judge} />
+        <${ToolSplitPreview} split=${split} target=${judge} testedJudge=${ready ? target : null} />
         <button type="button" className="run" onClick=${ready ? () => stage(saved) : apply}>
           ${ready ? '분리 되돌리기' : '초안에서 분리'}
         </button>

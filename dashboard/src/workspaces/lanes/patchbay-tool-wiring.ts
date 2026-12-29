@@ -49,16 +49,19 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
   const [dividing, divide] = useState<string | null>(null)
   const [open, show] = useState(!!wiring)
   const id = useId()
-  const body = useRef<HTMLDivElement>(null)
+  const judgePicker = useRef<HTMLSelectElement>(null)
+  const firstAction = useRef<HTMLButtonElement>(null)
+  const splitButton = useRef<HTMLButtonElement>(null)
   const focusAfter = useRef<'new' | 'pick' | 'split' | null>(null)
   useLayoutEffect(() => {
     if (!focusAfter.current) return
-    const target = focusAfter.current === 'new' ? 'input'
-      : focusAfter.current === 'split' ? '[data-split]:enabled' : '.pb-tool-destination :is(select, button):enabled'
+    const target = focusAfter.current === 'new' ? entry.field.current
+      : focusAfter.current === 'split' && splitButton.current ? splitButton.current
+      : judgePicker.current ?? firstAction.current
     focusAfter.current = null
-    const control = body.current?.querySelector<HTMLElement>(target) ?? entry.opener.current
-    control?.focus()
-  }, [wiring, startEditing, entry.opener, dividing])
+    if (target && !target.disabled) target.focus()
+    else entry.opener.current?.focus()
+  }, [wiring, startEditing, entry.field, entry.opener, dividing])
   const judges = patch.judges ?? []
   // Keep an unfinished form bound to its original pair across a roster change.
   const keeper = wiring?.keeper ?? picked
@@ -92,11 +95,12 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
   }
   const destination = () => {
     if (!requested && local.length) return html`
-      ${local.map(({ cable }) => html`
-        <button type="button" key=${cable.id} className="pb-btn" disabled=${!!pause} onClick=${() => inspect(cable.id)}>
+      ${local.map(({ cable }, index) => html`
+        <button type="button" key=${cable.id} className="pb-btn" ref=${index === 0 ? firstAction : undefined}
+          disabled=${!!pause} onClick=${() => inspect(cable.id)}>
           ${cable.judge || '심판 미지정'} · 케이블 열기${local.length > 1 && ` · ${cable.id}`}
         </button>`)}
-      ${candidate && !wiring && html`<button type="button" className="pb-btn" data-split disabled=${!!paused}
+      ${candidate && !wiring && html`<button type="button" className="pb-btn" ref=${splitButton} disabled=${!!paused}
         onClick=${() => {
           focusAfter.current = 'pick'
           assign('')
@@ -112,7 +116,7 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
     return html`
       ${choices.length > 0 && html`
         <label>패치 심판
-          <select className="pb-dsl-select" value=${judge}
+          <select className="pb-dsl-select" ref=${judgePicker} value=${judge}
             onChange=${(e: ChangeEvent<HTMLSelectElement>) => assign(e.currentTarget.value)}>
             <option value="">심판 선택</option>
             ${choices.map(row => html`<option key=${row.id} value=${row.id}>${row.id}</option>`)}
@@ -121,7 +125,7 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
         ${!requested && html`<button type="button" className="pb-btn" disabled=${!!reason || !judge}
           onClick=${() => submit(judge)}>초안에 연결</button>`}
       `}
-      <button type="button" className="pb-btn" disabled=${!!reason} onClick=${() => {
+      <button type="button" className="pb-btn" ref=${firstAction} disabled=${!!reason} onClick=${() => {
         focusAfter.current = 'new'
         entry.start(judges.map(row => row.id), { keeper, effect, splitKey: requested })
       }}>새 심판 만들기</button>
@@ -139,7 +143,7 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
       <button type="button" className="pb-btn" ref=${entry.opener} aria-expanded=${open} aria-controls=${id}
         onClick=${() => show(!open)}>패치 전용 심판 연결</button>
       <span>도구 호출 → 도구 실행${entry.pending?.wiring && ' · 심판 작성 중'}</span>
-      <div className="pb-tool-body" ref=${body} id=${id} hidden=${!open}>
+      <div className="pb-tool-body" id=${id} hidden=${!open}>
         ${(open || wiring) && html`
           <p>게시와 코드 실행에 다른 심판을 연결할 수 있습니다. 연결하지 않은 작업의 승인은 기존 Gate 설정을 따릅니다.</p>
           <p role="note">케이블을 하나만 켜도 이 Keeper는 내장 도구로 읽기만 할 수 있고, 클라이언트에 직접 연결한 MCP 서버는 해당 턴에서 빠집니다.</p>

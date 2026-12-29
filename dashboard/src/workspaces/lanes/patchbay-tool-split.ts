@@ -5,25 +5,26 @@ import type { ToolSplit } from '../../patchbay/patchbay-tool-branch'
 import { ShellIcon } from '../../shell/icons'
 import './patchbay-tool-split.css'
 
-export function ToolSplitPreview({ split, target }: {
+export function ToolSplitPreview({ split, target, testedJudge }: {
   readonly split: ToolSplit
   readonly target: string
+  readonly testedJudge?: string | null
 }) {
   const { source, effect, judge, remaining, expandsAny } = split
   return html`
-    <div className="pb-split-preview" role="group" aria-label="분리 미리보기">
+    <div className="pb-split-preview" role="group" aria-label=${testedJudge ? '분리한 초안' : '분리 미리보기'}>
       <div className="pb-split-map">
         <div className="pb-split-source">
           <span>분리 전 · ${source.id}</span>
           <strong>${judge}</strong>
         </div>
         <div className="pb-split-paths">
-          <div className="pb-split-path" data-branch="move">
+          <div className="pb-split-path" data-branch="move" data-tested=${testedJudge === target}>
             <div><span>새 케이블</span><strong>${approvalRuleLabel(effect)}</strong></div>
             <span className="pb-split-link" aria-hidden="true"></span>
             <strong><${ShellIcon} name="models" size=${14} />${target || '심판 선택'}</strong>
           </div>
-          <div className="pb-split-path" data-branch="keep">
+          <div className="pb-split-path" data-branch="keep" data-tested=${testedJudge === judge}>
             <div><span>기존 케이블에 유지</span><strong>${remaining.map(approvalRuleLabel).join(' · ')}</strong></div>
             <span className="pb-split-link" aria-hidden="true"></span>
             <strong><${ShellIcon} name="models" size=${14} />${judge}</strong>

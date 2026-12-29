@@ -64,6 +64,11 @@
   border-color: var(--split-wire);
   background: color-mix(in srgb, var(--split-wire) 9%, var(--pb-surface));
 }
+.pb-split-path[data-tested="true"] { --split-wire: var(--pb-green); }
+.pb-split-path[data-tested="true"] > :is(div, strong) {
+  outline: 2px solid var(--split-wire);
+  background: color-mix(in srgb, var(--split-wire) 10%, var(--pb-surface));
+}
 .pb-split-link { position: relative; border-block-start: 2px solid var(--split-wire); }
 .pb-split-link::after {
   inset: -5px 4px auto auto;
@@ -85,10 +90,17 @@
     height: 100%;
     border-block-start: 0;
     border-radius: 0;
-    background: linear-gradient(var(--split-wire), var(--split-wire)) center / 100% 2px no-repeat;
+  }
+  .pb-split-path:first-child::after {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 1px) auto auto 0;
+    width: var(--sp-4);
+    border-top: 2px solid var(--split-wire);
   }
 }
 @media (forced-colors: active) {
   .pb-split-preview { --split-wire: CanvasText; }
+  .pb-split-path[data-tested="true"] { --split-wire: Highlight; }
   .pb-split-path:first-child > div { border-style: double; border-width: 3px; }
 }

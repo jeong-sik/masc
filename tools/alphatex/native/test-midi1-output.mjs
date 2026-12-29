@@ -199,7 +199,9 @@ import CoreMIDI
   const state='wireTrace.record(.owner,port,owner:WireOwnerState(held:held.values.reduce(0,+),pedals:pedals.count,exclusive:exclusive.count,closed:closed))'
   tracedOutput=tracedOutput.replace(edge,edge+'\n        '+state)
  }
- await writeFile(join(directory,'Output.swift'),tracedOutput+String.raw`
+ await writeFile(join(directory,'Output.swift'),tracedOutput)
+ await writeFile(join(directory,'Trace.swift'),String.raw`import Foundation
+import CoreMIDI
 enum WireTraceKind:String,Codable {case source,send,sendResult,callbackEntry,receive,owner}
 struct WireOwnerState:Encodable {let held:Int,pedals:Int,exclusive:Int;let closed:Bool}
 struct WireTraceRow:Encodable {
@@ -249,7 +251,7 @@ func traceSend(_ port:MIDIPortRef,_ destination:MIDIEndpointRef,_ list:UnsafePoi
 }
 `)
  const files=programSources('music-midi-live',{without:['CoreMidi','UmpOutput','LiveMidiReservations','LiveMidiMain']})
- let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...files,join(directory,'Driver.swift'),join(directory,'Output.swift'),join(directory,'Probe.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
+ let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY',...files,join(directory,'Driver.swift'),join(directory,'Output.swift'),join(directory,'Trace.swift'),join(directory,'Probe.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(r.status,0,r.stderr)
  r=spawnSync(join(directory,'probe'),[],{encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr);process.stdout.write(r.stdout)
 } finally {await rm(directory,{recursive:true,force:true})}

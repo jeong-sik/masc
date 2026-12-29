@@ -1,0 +1,97 @@
+{
+  "base": "064cb464de7754ead25f04cebc2e81da01f21d6b",
+  "head": "7bb61f45e7f61cc62709204ca1dfe953429bb4af",
+  "files": {
+    "bundle-studio-package.mjs": {
+      "base": "641f640405af1cd81675df8355555501d22bafed",
+      "change": "162b588784b46f68256999b8da1c0f53d38ef120",
+      "table": [
+        [
+          17,
+          1,
+          "  entryPoints: { studio: './studio-web/studio.mjs' },"
+        ]
+      ]
+    },
+    "midi-source.mjs": {
+      "base": "de10d141c9483fd356fb8905b43dc315d036ce4f",
+      "change": "43ffc2d04b616ab05aa4186bb7df9a976e493ce1",
+      "table": [
+        [
+          518,
+          4,
+          "    for (const event of encodedEvents(events)) { await checkpoint?.(); bytes.push(event) }"
+        ],
+        [
+          392,
+          85
+        ],
+        [
+          198,
+          3
+        ],
+        [
+          187,
+          1,
+          "function original(source) {"
+        ]
+      ]
+    },
+    "studio-performance.mjs": {
+      "base": "3507f7981068591eb771b089dbdf9aa9f8c0a6f7",
+      "change": "cd1acdf60989e83302b175a40ea16e1cf7bf726a",
+      "table": [
+        [
+          161,
+          1
+        ],
+        [
+          91,
+          1,
+          "function trackId(kind, index, channel) {"
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "d1e7b31500f21d231afb370f95335277c3931a84",
+      "change": "c65b6ecb447b75be2ffe53fb152f80e8c92d297d",
+      "table": [
+        [
+          2773,
+          1
+        ],
+        [
+          1723,
+          1
+        ],
+        [
+          607,
+          8,
+          "    const midi = applySourceEdits(song.kind, song.midi, sourceEdits())",
+          "    return performanceMidi(timing, midi, draft.parts, tracks, trackSounds(draft.tracks), maxTick)"
+        ],
+        [
+          492,
+          1
+        ],
+        [
+          450,
+          1
+        ],
+        [
+          5,
+          2,
+          "import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'"
+        ]
+      ]
+    },
+    "studio-web/playback-worker.mjs": {
+      "change": "661d75e20c3a3268be0ea99f502feecd46bc5f6e",
+      "base": null
+    },
+    "studio-web/playback.mjs": {
+      "change": "c6865d1dac423f2508e4a51ebb45863bc6ceb0ea",
+      "base": null
+    }
+  }
+}

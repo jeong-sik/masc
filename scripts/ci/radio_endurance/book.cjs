@@ -159,6 +159,39 @@ async function exercise(browser,name,width,height) {
       }
     }
     await shot("relay","#outputs")
+    const impairment=getJson("data/srt-receptions.json")
+    log.quality={points:[],profiles:[]}
+    const pair=await pg.locator("#reveal img").evaluateAll(images=>Promise.all(images.map(async v=>{
+      await v.decode()
+      return [v.getAttribute("src"),v.naturalWidth,v.naturalHeight]
+    })))
+    assert.deepEqual(pair,[["frames/direct.png",1920,1080],["frames/damaged.png",1920,1080]])
+    const share=pg.locator("#share")
+    for (const motion of ["Home","End","Home","ArrowRight"]){
+      await share.press(motion)
+      const point=await pg.locator("#reveal").evaluate(block=>({
+        at:document.getElementById("share").valueAsNumber,
+        visible:100*parseFloat(getComputedStyle(block,"::after").left)/block.getBoundingClientRect().width
+      }))
+      assert(Math.abs(point.at-point.visible)<.4)
+      log.quality.points.push(point)
+    }
+    assert.deepEqual(log.quality.points.map(p=>p.at),[0,100,0,1])
+    await share.evaluate(slider=>{slider.value="50";slider.dispatchEvent(new Event("input",{bubbles:true}))})
+    for(const ms of [1000,600,200]){
+      await pg.click('[data-delay="'+ms+'"]')
+      const observed=await pg.locator(".route-row").evaluateAll(nodes=>nodes.map(row=>({
+        name:row.dataset.condition,pass:[...row.querySelectorAll("i")].map(b=>!b.dataset.lost)})))
+      assert.equal(observed.length,6)
+      for (const group of observed) {
+        const orig=impairment.runs.filter(r=>r.condition===group.name&&r.receiver_latency_ms===ms)
+          .sort((a,b)=>a.batch-b.batch)
+        assert.deepEqual(group.pass,orig.map(r=>r.complete))
+      }
+      log.quality.profiles.push([ms,observed.flatMap(t=>t.pass).filter(Boolean).length])
+      await bounds()
+    }
+    await shot("loss","#impairment")
     for(const k of ["late","conflict","timeout","recovered","changed-grant"]){
       await pg.click('[data-case="'+k+'"]')
       await pg.waitForFunction(()=>[...document.querySelectorAll("#checks img")].every(img=>img.complete&&img.naturalWidth&&img.currentSrc===img.src))

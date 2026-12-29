@@ -159,12 +159,70 @@ for mode in ("original","changed","different-windows"):
     source=root/"negative"/"single-packet"/mode
     (clips/mode).mkdir()
     for filename in ("measurement.json","tv.mp4","radio.m4a","index.html"):shutil.copyfile(source/filename,clips/mode/filename)
+
+# Same 16 s source, link with no injection vs link with loss. The product
+# runs and this extraction run are distinct. Never render a synthetic image.
+network=root/"impairment"
+paths=read(network/"paths.json")
+assert sources["impairment"]["sha"]==paths["source"] and len(paths["runs"])==72
+assert all(r["tx"]==r["rx"]==0 for r in paths["runs"])
+assert len({(r["condition"],r["receiver_latency_ms"],r["batch"]) for r in paths["runs"]})==72
+shutil.copyfile(network/"paths.json",raw/"srt-receptions.json")
+def received(name,label):
+    row=next(x for x in paths["runs"] if x["file"]==name)
+    local=clips/(label+".mp4")
+    assert digest(network/name)==row["sha256"]
+    shutil.copyfile(network/name,local)
+    assert row["pictures"]["total"]==480
+    return row,local
+good,reference=received("0-direct-200.mp4","direct")
+bad,lossy=received("0-late-200.mp4","damaged")
+short,missing=received("0-brief-1000.mp4","missing")
+assert good["complete"] and not bad["complete"] and not short["complete"]
+assert good["aac"]["sequential"]==bad["aac"]["sequential"]==750 and short["aac"]["total"]==749
+assert good["pictures"]["start"]==bad["pictures"]["start"] and bad["pictures"]["discontinuities"]==0
+def frame_times(file):
+    return json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-show_packets",
+        "-show_entries","packet=pts_time","-of","json",str(file)]))["packets"]
+times=frame_times(reference)
+assert len(times)==480 and times==frame_times(lossy)
+# FFmpeg reports n starting at 1. Save exactly those decoded 1080p frames
+# from the two original MP4s at the same timestamp, with no rescaling.
+base_cmd=["ffmpeg","-nostdin","-v","error","-threads","1","-filter_threads","1","-filter_complex_threads","1"]
+cmd=[*base_cmd,"-i",str(reference),"-threads","1","-i",str(lossy),"-an",
+    "-filter_complex","[0:v][1:v]ssim=stats_file=-","-f","null","-"]
+res=subprocess.run(cmd,capture_output=True,text=True,check=True,timeout=140)
+(raw/"srt-ssim.txt").write_text(res.stdout)
+(raw/"srt-decode.txt").write_text(res.stderr)
+scores=[]
+for row in res.stdout.splitlines():
+    if row.startswith("n:"):
+        attrs=dict(x.split(":",1) for x in row.split() if ":" in x)
+        assert int(attrs["n"])==len(scores)+1
+        scores.append(float(attrs["All"]))
+assert len(scores)==480 and min(scores)<1 and all(map(math.isfinite,scores)),len(scores)
+lowest=scores.index(min(scores))
+for file,key in ((reference,"direct"),(lossy,"damaged")):
+    result=subprocess.run([*base_cmd,"-i",str(file),"-vf",f"select=eq(n\\,{lowest})","-frames:v","1","-fps_mode","passthrough",
+        "-threads:v","1",str(images/(key+".png"))],capture_output=True,timeout=60,check=True)
+assert digest(images/"direct.png")!=digest(images/"damaged.png")
+series=[]
+for r in paths["runs"]:
+    series.append(dict(name=r["condition"],ms=r["receiver_latency_ms"],i=r["batch"],passed=r["complete"],
+        dropped=r["sent"]["dropped"],back=r["back"]["dropped"],frames=r["pictures"]["total"],ordered=r["pictures"]["sequential"],
+        packets=r["aac"]["total"],matched=r["aac"]["sequential"]))
+quality=dict(samples=series,selected=lowest+1,pts=float(times[lowest]["pts_time"]),score=scores[lowest],
+             failed=bad["pictures"]["total"]-bad["pictures"]["sequential"],passed=sum(r["passed"] for r in series),
+             ordered=sum(r["frames"]==480 and r["packets"]==750 for r in series),sha=paths["input_sha256"])
+save(raw/"srt-quality.json",quality)
+print("SSIM",lowest+1,quality["pts"],quality["score"],"sampled",len(scores),"passed",quality["passed"],flush=True)
+
 totals=dict(held=sum(t["held"] for t in periods),sent=sum(t["sent"] for t in periods),silent=sum(t["quiet"] for t in periods),
             bars=sum(t["bars"] for t in periods),seconds=len(seconds),minutes=count,positions=len(intakes),programme=report["frames"],
             preview=cues["video"]["nb_read_frames"],sha=report["source"],joined=report["matching_seconds"],
             ack=report["ack_ms"],gap=report["gap_count"],changes=len(cuts)-1)
 save(raw/"combined.json",totals)
-data=dict(storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
+data=dict(quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
 body=Path(__file__).with_name("book.html").read_text().replace("/*VERIFIED*/",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c"))
 (out/"index.html").write_text(body)
 print("evidence",totals,len(media),hashes,negative,flush=True)

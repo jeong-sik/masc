@@ -151,6 +151,22 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
  .block{padding:14px 16px}
 }
 @media(max-width:380px){.tag{font-size:.65rem}.keys button{padding:7px 9px}.log{font-size:.74rem}.log th,.log td{padding:10px 3px}.groups button{font-size:.8rem;padding:9px 8px}.jump button{font-size:.81rem}.hero h1{font-size:2.4rem}}
+.split{position:relative;--cut:50%;overflow:hidden;border-radius:8px}
+.split img{display:block;width:100%;height:auto}
+#damaged-frame{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut))}
+.split::after{content:"";position:absolute;bottom:0;top:0;left:var(--cut);width:2px;background:var(--gold);box-shadow:0 1px 3px #110d12}
+#share{display:block;margin:8px 0 0}
+#impairment .between{font-size:.81rem;gap:4px;color:var(--soft)}
+#ratio{font:600 .85rem var(--digits);color:var(--gold)}
+.damage-grid{margin-block:26px}
+.latencies{margin-top:18px}
+#path-groups{margin-top:16px}
+.route-row{display:grid;align-items:center;gap:12px;grid-template-columns:2fr 1fr auto;border-bottom:1px solid var(--line);padding:10px 0;color:var(--soft);font-size:.91rem}
+.route-row b{color:var(--paper);font:600 .88rem var(--digits)}
+.route-bar{display:flex;gap:4px}
+.route-bar i{display:grid;place-items:center;flex:1;min-height:20px;background:#17433b;color:#99edd9;border-radius:4px;font:750 .8rem var(--digits)}
+.route-bar i[data-lost]{background:#4a292a;color:#ffa68d}
+@media(max-width:560px){.route-row{grid-template-columns:1fr auto;gap:6px}.route-bar{grid-row:2;grid-column:1/-1}}
 </style>
 </head>
 <body>
@@ -161,7 +177,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     </svg>MASC Radio
   </a>
   <span class="tag">수신 기록 · 오프라인</span>
-  <nav aria-label="내용"><a href="#timeline">연속 송출</a><a href="#outputs">수신 파일</a><a href="#checks">입력 점검</a><a href="#data">근거</a></nav>
+  <nav aria-label="내용"><a href="#timeline">연속 송출</a><a href="#outputs">수신 파일</a><a href="#impairment">손실 재현</a><a href="#checks">입력 점검</a><a href="#data">근거</a></nav>
 </header>
 <main>
   <section class="wall" aria-labelledby="programme">
@@ -263,8 +279,45 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
           <a href="media/different-windows/index.html">시간대 불일치</a></div></div>
     </div>
   </section>
+  <section id="impairment" class="unit" aria-labelledby="damage">
+    <div class="section-id">03　/　손실 재현</div>
+    <h2 id="damage">파일 길이는 같아도 그림은 달랐습니다</h2>
+    <p class="prose">같은 16초를 SRT로 보냈습니다. 두 수신 파일은 1080p 영상 480장과 AAC 750개를 담고 있습니다. 두 송신기와 수신기 모두 정상 종료했습니다. 아래 두 화면은 같은 재생 시각에 표시된 프레임입니다.</p>
+    <div class="lanes reverse damage-grid">
+      <figure>
+        <div class="split" id="reveal">
+          <img src="frames/direct.png" alt="손실을 넣지 않은 경로에서 받은 영상">
+          <img id="damaged-frame" src="frames/damaged.png" alt="지연과 패킷 손실이 있는 경로에서 같은 순간에 받은 영상">
+        </div>
+        <input type="range" id="share" min="0" max="100" value="50" aria-label="화면에서 정상 수신본이 차지하는 비율">
+        <div class="between"><span>← 손실 경로만</span><output id="ratio" for="share"></output><span>정상만 →</span></div>
+        <figcaption id="difference"></figcaption>
+      </figure>
+      <div>
+        <h3 id="different"></h3>
+        <p class="details">정상 수신본은 네트워크 장애를 넣지 않았습니다. 다른 경로에는 편도 35±6ms 지연을 넣고, 각 방향에서 데이터그램 50개마다 1개를 제외했습니다. 두 수신 지연 설정은 200ms입니다.</p>
+        <p class="details">영상 전체 480장을 같은 시각끼리 짝지어 원래 크기에서 구조적 유사도(SSIM)가 가장 낮은 시점을 골랐습니다. 슬라이더로 두 그림의 경계를 옮겨 보세요.</p>
+        <div class="links"><a href="frames/direct.png">정상 화면</a><a href="frames/damaged.png">손상 화면</a><a href="data/srt-ssim.txt">480개 값</a></div>
+        <div class="links"><a href="media/direct.mp4" download>정상 MP4</a><a href="media/damaged.mp4" download>손상 MP4</a></div>
+        <p class="warning">다운로드 영상에는 기준음이 들립니다. 음량을 먼저 낮추세요.</p>
+      </div>
+    </div>
+    <div class="block">
+      <h3 id="receiver-total"></h3>
+      <p class="details">한 기기 안에 6가지 전송 조건을 만들고, 지연 설정마다 같은 구간을 네 번씩 보냈습니다. 실험마다 64×36으로 축소해 디코딩한 영상과 압축 AAC의 순서, 시각과 오류를 확인했습니다.</p>
+      <div class="keys latencies" role="group" aria-label="수신기 지연 설정">
+        <button data-delay="200" type="button" aria-pressed="true">200 ms</button>
+        <button data-delay="600" type="button" aria-pressed="false">600 ms</button>
+        <button data-delay="1000" type="button" aria-pressed="false">1,000 ms</button>
+      </div>
+      <div id="path-groups" aria-live="polite"></div>
+      <p id="per-delay" class="metric"></p>
+      <p class="details">55ms와 420ms 차단은 송신 데이터가 들어온 순간부터 양방향에 적용했습니다. 24회 모두 영상 480장이 도착했고 AAC는 749개만 남았습니다. 이 시험으로 실제 인터넷 회선의 성공률을 추정할 수는 없습니다.</p>
+      <div class="links"><a href="media/missing.mp4" download>음성 패킷 누락 MP4</a><a href="data/srt-receptions.json">72회 원본</a><a href="data/srt-decode.txt">디코더 오류</a></div>
+    </div>
+  </section>
   <section class="unit" id="checks" aria-labelledby="level">
-    <div class="section-id">03　/　송출 전 점검</div>
+    <div class="section-id">04　/　송출 전 점검</div>
     <h2 id="level">승인한 녹음에서 실제 입력 확인</h2>
     <p class="prose">콘솔에서 미리 확인하는 값은 송출 입력의 샘플 피크입니다. 같은 채널과 편성에서 승인 목록만 바꿔 보고 디코더가 멈출 때와 다시 동작할 때를 확인했습니다. 두 화면은 실제 브라우저에서 캡처했습니다.</p>
     <div class="keys" role="group" aria-label="점검 상황" style="margin-top:20px">
@@ -283,7 +336,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       <a href="data/updated-server.json">디코더 종료와 복구</a></div>
   </section>
   <section class="unit" id="data" aria-labelledby="basis">
-    <div class="section-id">04　/　검증 범위</div>
+    <div class="section-id">05　/　검증 범위</div>
     <h2 id="basis">이 기록을 해석할 때</h2>
     <div class="status">
       <div><h3>수신기로 확인한 범위</h3><p>외부 음원 서비스와 마이크를 사용하지 않았습니다. 한국어 시범 방송, 연속 송출과 오류 검출은 서로 다른 실행입니다. 영상·음성은 각 실행에서 실제로 받은 파일과 발췌본입니다. 전체 기준음 방송은 결과 파일과 일치 여부를 함께 기록했습니다.</p></div>
@@ -510,7 +563,50 @@ function compare(key){
 }
 bindGroup("case",compare)
 compare("changed-grant")
-const names={storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+const quality=d.quality,share=el("share")
+const paths={direct:"추가 지연 없음",delay:"편도 14ms",periodic:"14±3ms · 100개마다 1개 제외",late:"35±6ms · 50개마다 1개 제외",brief:"55ms 차단",long:"420ms 차단"}
+function reveal(){
+  const ratio=share.valueAsNumber+"%"
+  el("reveal").style.setProperty("--cut",ratio)
+  share.setAttribute("aria-valuetext","정상 수신본 "+ratio)
+  put("ratio",ratio)
+}
+share.oninput=reveal
+reveal()
+put("different","순서대로 맞지 않은 그림 "+quality.failed+"장")
+put("difference",quality.selected+"번째 그림 · "+quality.pts.toFixed(3)+"초 · SSIM "+quality.score.toFixed(4)+" / 1")
+put("receiver-total","정상 종료 "+quality.samples.length+"회 중 내용과 시각이 일치한 수신본은 "+quality.passed+"개였습니다")
+function showDelay(key){
+  const group=el("path-groups")
+  group.replaceChildren()
+  const current=quality.samples.filter(r=>r.ms===Number(key))
+  for (const [code,label] of Object.entries(paths)){
+    const trials=current.filter(r=>r.name===code).sort((a,b)=>a.i-b.i)
+    const row=document.createElement("div"), title=document.createElement("span")
+    const marks=document.createElement("span"), amount=document.createElement("b")
+    row.className="route-row"
+    row.dataset.condition=code
+    title.textContent=label
+    marks.className="route-bar"
+    marks.setAttribute("aria-hidden","true")
+    for (const trial of trials){
+      const badge=document.createElement("i")
+      if(!trial.passed)badge.dataset.lost="true"
+      badge.textContent=trial.passed?"✓":"×"
+      badge.title=(trial.i+1)+"회 · 송신 방향 제외 "+trial.dropped+"개 · 수신 "+trial.frames+"장 / AAC "+trial.packets+"개"
+      marks.append(badge)
+    }
+    const n=trials.filter(t=>t.passed).length
+    amount.textContent=n+" / "+trials.length
+    amount.setAttribute("aria-label",trials.length+"회 중 "+n+"회 통과")
+    row.append(title,marks,amount)
+    group.append(row)
+  }
+  put("per-delay",fmt(Number(key))+"ms로 받은 "+current.length+"개 중 "+current.filter(t=>t.passed).length+"개가 통과했습니다.")
+}
+bindGroup("delay",showDelay)
+showDelay("200")
+const names={impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

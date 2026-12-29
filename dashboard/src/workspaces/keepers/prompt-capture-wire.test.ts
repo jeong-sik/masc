@@ -238,6 +238,27 @@ describe('prompt capture wire decoders', () => {
       .toEqual({ state: 'unreadable' })
   })
 
+  it('isolates an ambiguous resume decision from valid inputs and older or fresh positions', () => {
+    const total = {
+      state: 'measured', scope: 'conversation_delta', position: 'resumed', runtime_id: 'r',
+      input_tokens: 800, cache_read_input_tokens: 560,
+    }
+    const partial = { id: 'dynamic_context', action: 'partial' }
+    const receipt = { system_refresh: 'observations', blocks: [partial] }
+    const read = (extra: Record<string, unknown>) =>
+      decodePromptCapture(capture({ client_cache: { ...total, ...extra } })).client_cache
+    expect(read({ codex_resume: receipt })).toEqual({ ...total, codex_resume: receipt })
+    for (const codex_resume of [
+      { ...receipt, blocks: [partial, partial] }, { ...receipt, system_refresh: 'other' },
+      { ...receipt, blocks: [{ ...partial, action: 'other' }] }, null,
+    ]) expect(read({ codex_resume })).toEqual(total)
+    expect(read({ codex_start: 'binding_changed' })).toEqual(total)
+    expect(read({ codex_resume: receipt, codex_start: 'binding_changed' })).toEqual(total)
+    expect(read({ codex_resume: receipt, position: 'fresh' })).toEqual({ ...total, position: 'fresh' })
+    expect(read({ codex_resume: receipt, position: undefined })).toEqual({ ...total, position: undefined })
+    expect(read({ codex_resume: {}, input_tokens: '800' })).toEqual({ state: 'unreadable' })
+  })
+
   it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {
     const page = decodePromptCaptureIndex(indexPayload())
     expect(page.entries).toHaveLength(2)

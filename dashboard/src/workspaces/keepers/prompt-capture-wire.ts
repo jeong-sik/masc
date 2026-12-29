@@ -68,6 +68,14 @@ const CodexStartSchema = Schema.Literal(
   'ephemeral_thread', 'no_saved_thread', 'no_settled_thread', 'recovery_restart', 'binding_changed',
 )
 export type CodexStart = Schema.Schema.Type<typeof CodexStartSchema>
+const CodexResumeSchema = Schema.Struct({
+  system_refresh: Schema.Literal('none', 'observations', 'full'),
+  blocks: Schema.Array(Schema.Struct({
+    id: PromptBlockIdSchema,
+    action: Schema.Literal('whole', 'partial', 'held'),
+  })).pipe(Schema.filter(blocks => new Set(blocks.map(b => b.id)).size === blocks.length)),
+})
+export type CodexResume = Schema.Schema.Type<typeof CodexResumeSchema>
 
 // A client's resolved delta or a single attempt's complete request sum.
 // No raw conversation counter is used as a denominator.
@@ -89,6 +97,7 @@ const ClientCacheSchema = Schema.Union(
     ...settled,
     scope: Schema.Literal('conversation_delta'),
     position: Schema.optional(Schema.Literal('resumed')),
+    codex_resume: Schema.optional(CodexResumeSchema),
   }),
 )
 const RequestCacheSchema = Schema.Union(
@@ -119,12 +128,17 @@ const decodeRequestCache = Schema.decodeUnknownResult(RequestCacheSchema)
 function decodedCache(client: unknown, requests: unknown): CacheFields {
   if (client === undefined && requests === undefined) return {}
   if (requests === undefined) {
-    const result = decodeClientCache(client)
-    if (result.ok) return { client_cache: result.value }
-    // A future reason must not hide the independently measured counts.
-    // Drop just that field and validate the entire remaining reading.
-    if (isRecord(client) && client.position === 'fresh' && 'codex_start' in client) {
-      const counts = decodeClientCache({ ...client, codex_start: undefined })
+    // A start, a resume and an older row with no position are distinct.
+    // Discard conflicting or unknown receipts without relaxing count validation.
+    const hasReceipt = isRecord(client) && ('codex_start' in client || 'codex_resume' in client)
+    const conflict = hasReceipt && 'codex_resume' in client
+      && (client.position !== 'resumed' || 'codex_start' in client)
+    if (!conflict) {
+      const result = decodeClientCache(client)
+      if (result.ok) return { client_cache: result.value }
+    }
+    if (hasReceipt) {
+      const counts = decodeClientCache({ ...client, codex_start: undefined, codex_resume: undefined })
       if (counts.ok) return { client_cache: counts.value }
     }
   } else if (client === undefined) {

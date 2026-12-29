@@ -396,7 +396,17 @@ let test_keeper_context_lifecycle_three_settled_turns () =
         ~official_client_composed_context:(fun () -> Some issued)
         ~cli_path ~model:"gpt-fixture" () with
       | Error error -> fail (Agent_core.Error.to_string error)
-      | Ok result -> check int "actual session advances through settled turns" ordinal result.turns);
+      | Ok result ->
+        check int "actual session advances through settled turns" ordinal result.turns;
+        (match ordinal, (Option.get result.runtime_observation).codex_session with
+         | 1, Some (Codex_start _) -> ()
+         | (2 | 3), Some (Codex_resume receipt) ->
+           check bool "only the changed memory goes out on the third wire" true
+             (List.assoc_opt Prompt_block_id.Memory_os_recall receipt.blocks =
+              Some (if ordinal = 3 then Runtime_prompt_delivery.Whole else Held));
+           check bool "the identical World State stays off both resume wires" true
+             (List.assoc_opt Prompt_block_id.Dynamic_context receipt.blocks = Some Runtime_prompt_delivery.Held)
+         | _ -> fail "missing or mismatched Codex session decision"));
     let stored = match Store.load ~base_path ~keeper_name |> Result.map_error Store.read_error_to_string with
       | Ok (Some stored) -> stored | Ok None -> fail "settled session missing"
       | Error detail -> fail detail in
@@ -606,8 +616,8 @@ let test_keeper_starts_fresh_on_changed_tool_surface ~description_only () =
              | Error error -> fail (Agent_core.Error.to_string error)
              | Ok result ->
                check bool "a first turn has no saved session" true
-                 ((Option.get result.runtime_observation).codex_start
-                  = Some Runtime_observation.No_saved_thread));
+                 ((Option.get result.runtime_observation).codex_session
+                  = Some (Runtime_observation.Codex_start No_saved_thread)));
             (* Equal tool counts, names and byte lengths cannot decide
                whether the stored session still has the right definitions. *)
             let tool = fixture_tool ~name:"probe" ~description:"new description" () in
@@ -625,8 +635,8 @@ let test_keeper_starts_fresh_on_changed_tool_surface ~description_only () =
                   ^ Agent_core.Error.to_string error)
              | Ok result ->
                check bool "the original plan would have resumed before the binding check" true
-                 ((Option.get result.runtime_observation).codex_start
-                  = Some Runtime_observation.Binding_changed));
+                 ((Option.get result.runtime_observation).codex_session
+                  = Some (Runtime_observation.Codex_start Binding_changed)));
             (* The store is where resume-versus-fresh is visible: a resumed
                session would carry ordinal 2 and the previous settlement. *)
             match

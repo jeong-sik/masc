@@ -67,6 +67,10 @@ type codex_start =
 val codex_start_to_string : codex_start -> string
 val codex_start_of_string : string -> codex_start option
 
+type codex_session =
+  | Codex_start of codex_start
+  | Codex_resume of Runtime_prompt_delivery.t
+
 type host_acceptance =
   | Accepted
   | Rejected of string
@@ -103,9 +107,9 @@ type runtime_observation = {
           response usage. *)
   opening_request : opening_request option;
       (** Independent of the newest context and of billable spend. *)
-  codex_start : codex_start option;
-      (** Recorded only on a completed Codex start. A resume has no start
-          reason, even when its first request reads zero cached tokens. *)
+  codex_session : codex_session option;
+      (** Only a completed Codex turn records its host decision. A resume
+          carries its own projection and cannot inherit a start reason. *)
   reported_context_window : int option;
       (** The model window the official client reported beside
           [request_context], separate from MASC's effective context ceiling.
@@ -205,7 +209,7 @@ val runtime_observation_of_capture :
   ?usage_scope:Runtime_usage_scope.t ->
   ?request_context:request_context ->
   ?opening_request:opening_request ->
-  ?codex_start:codex_start ->
+  ?codex_session:codex_session ->
   ?reported_context_window:int ->
   unit ->
   runtime_observation

@@ -1465,6 +1465,17 @@ absolute turn together — rather than joining nearby timestamps.
   format. A changed binding does not identify which component changed.
   A new session can still read cached input. Resumed sessions and older
   records without a recorded decision show no start reason.
+- On a measured **resumed Codex session**, expand the delivery details to
+  see how the host built the input on the completed attempt. The System row
+  describes any additional Developer packet for System updates. It separates
+  a complete refresh, a snapshot of standing observations and no refresh.
+  The other rows describe individual current-turn blocks in the User input.
+  The host can send a whole block, send selected facts or sections with a
+  notice, or omit a block already delivered to the session. Some blocks go
+  out every turn even when their contents match. Opaque carriers and World
+  State containing private connector memory have no individual delivery
+  label. These choices describe host delivery only. They cannot establish
+  model-side retention or a cache hit for any block.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

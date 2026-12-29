@@ -26,6 +26,7 @@ type composed_context = Keeper_official_client_context_projection.composed_conte
 
 type resume_delivery = Keeper_official_client_context_projection.resume_delivery =
   { prompt : string
+  ; block_actions : (Prompt_block_id.t * Runtime_prompt_delivery.action) list
   ; held_context : Keeper_official_client_session_store.held_context list
   ; unchanged_sections : Keeper_context_layers.source list
   ; partly_held_sections : Keeper_context_layers.source list

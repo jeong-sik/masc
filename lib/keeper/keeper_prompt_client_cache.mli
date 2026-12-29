@@ -24,8 +24,9 @@ val cacheable : t -> bool
 
 val to_json : t -> Yojson.Safe.t
 (** Carries a reason when unresolved. When measured, conveys the scope,
-    counts, optional first reported request and excluded attempts. Only a
-    fresh conversation can include the recorded Codex start reason. *)
+    counts, optional first reported request and excluded attempts. A new
+    Codex session can include its start reason, a resume its host decisions.
+    An unknown decision never invalidates the separately measured counts. *)
 
 val response_field : t -> string * Yojson.Safe.t
 (** Direct response sums use [request_cache]. [client_cache] is reserved

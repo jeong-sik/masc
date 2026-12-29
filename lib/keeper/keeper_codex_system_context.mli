@@ -2,9 +2,13 @@
     unchanged; an acknowledged Developer packet can refresh just the issued
     standing observations when the exact base is already held. A plan is not
     an acknowledgement or settlement. *)
+type refresh = No_packet | Full of string | Observations of string
+(** The System portion of the additional Developer input, before any
+    independent retained tool results are appended. *)
+
 type t = private {
   full_receipt : Keeper_official_client_session_store.held_context;
-  developer_context : string list;
+  refresh : refresh;
   observations_in_developer : Keeper_context_assembly.system_observation list;
   persistent_context : Keeper_official_client_session_store.held_context list;
   replaced_context : Keeper_official_client_session_store.carried_context list;

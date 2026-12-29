@@ -23,6 +23,8 @@ let test_issued_prefix_delivery_preserves_held_semantics () =
     let first = issued prefix in
     let initial = Host.resume_prompt ~turn_observation:None ~goal:"GOAL" ~held:[] ~composed_context:first [message first] in
     check string "unattributed prefix is delivered with whole carrier" (rendered first) initial.prompt;
+    check bool "a whole carrier gives no individual delivery evidence" true
+      (initial.block_actions = []);
     let repeated = Host.resume_prompt ~turn_observation:None ~goal:"GOAL" ~held:initial.held_context
       ~composed_context:first [message first] in
     check string "unchanged whole carrier follows existing held policy" "GOAL" repeated.prompt;
@@ -75,6 +77,9 @@ let test_the_recall_blocks_resume_by_their_resend_classes () =
     ~composed_context:first [message first] in
   check bool "the same status line is sent again" true (has repeated.prompt "STATUS-ONE");
   check bool "the same body is not" false (has repeated.prompt "BODY-ONE");
+  check bool "equal bytes can mean resend or skip depending on the block" true
+    (List.assoc_opt Prompt_block_id.Recalled_memory repeated.block_actions = Some Runtime_prompt_delivery.Held
+     && List.assoc_opt Prompt_block_id.Recalled_memory_status repeated.block_actions = Some Runtime_prompt_delivery.Whole);
   let next = issued ~body:"BODY-TWO" ~status:"STATUS-ONE" in
   let replaced = Host.resume_prompt ~turn_observation:None ~goal:"GOAL" ~held:initial.held_context
     ~composed_context:next [message next] in
@@ -219,6 +224,16 @@ let test_a_resume_sends_only_the_changed_world_state_sections () =
   let first = world_state_turn (world_state ~board_posts:"POSTS-ONE" ()) in
   let second = world_state_turn (world_state ~fleet:"FLEET-TWO" ~board_posts:"POSTS-ONE" ()) in
   let delivery = resume ~held:(start_holding first) second in
+  check bool "only part of World State is in this prompt" true
+    (List.assoc_opt Prompt_block_id.Dynamic_context delivery.block_actions = Some Runtime_prompt_delivery.Partial);
+  let private_world =
+    world_state () |> Layers.prepend_unattributed Connector_personal_memory "personal fixture"
+    |> world_state_turn |> resume ~held:[]
+  in
+  check bool "a projection with omitted connector sections has no public World State decision" false
+    (List.mem_assoc Prompt_block_id.Dynamic_context private_world.block_actions);
+  check bool "unrelated blocks still have a decision" true
+    (List.mem_assoc Prompt_block_id.Temporal_summary private_world.block_actions);
   check (list string) "the unchanged standing sections are left out"
     [ "workspace_memory"; "wiki"; "own_board_posts" ]
     (section_names delivery.unchanged_sections);
@@ -667,6 +682,8 @@ let test_held_memory_prefixes_preserve_identity () =
   check bool "only the new fact needs its full row" true
     (lists delivery added && not (List.exists (lists delivery) ids)
      && contains delivery.prompt (String.concat " " values));
+  check bool "the resumed recall sends only some of its rows" true
+    (List.assoc_opt Prompt_block_id.Memory_os_recall delivery.block_actions = Some Runtime_prompt_delivery.Partial);
   check bool "holding a short name does not replace the full row identity" true
     (delivery.held_context = start_holding second);
   let after_retirement = resume
@@ -691,6 +708,8 @@ let test_held_memory_prefixes_preserve_identity () =
       (List.for_all (fun id -> names legacy (Types.short_memory_id id)) ids
        && lists legacy added && not (List.exists (lists legacy) ids));
     let missing = override "The session holds earlier facts" in
+    check bool "the fallback that sends the whole recall reports it whole" true
+      (List.assoc_opt Prompt_block_id.Memory_os_recall missing.block_actions = Some Runtime_prompt_delivery.Whole);
     check bool "without the names every row is sent again" true
       (List.for_all (lists missing) (added :: ids)))
 ;;

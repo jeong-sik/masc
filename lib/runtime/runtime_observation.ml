@@ -47,6 +47,10 @@ let codex_start_of_string name =
   List.find_opt (fun v -> String.equal name (codex_start_to_string v)) all_of_codex_start
 ;;
 
+type codex_session =
+  | Codex_start of codex_start
+  | Codex_resume of Runtime_prompt_delivery.t
+
 type host_acceptance = Accepted | Rejected of string
 type execution_evidence = Captured_execution | Uncaptured_failure of string
 
@@ -66,7 +70,7 @@ type runtime_observation = {
   usage_scope : Runtime_usage_scope.t;
   request_context : request_context option;
   opening_request : opening_request option;
-  codex_start : codex_start option;
+  codex_session : codex_session option;
   reported_context_window : int option;
 }
 
@@ -95,7 +99,7 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
     ?opening_request
-    ?codex_start
+    ?codex_session
     ?reported_context_window
     () : runtime_observation =
   (* Without [selected_model], success rows lose model attribution at
@@ -120,7 +124,7 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
     usage_scope;
     request_context;
     opening_request;
-    codex_start;
+    codex_session;
     reported_context_window;
   }
 
@@ -355,7 +359,7 @@ let runtime_observation_of_capture
     ?(usage_scope = Runtime_usage_scope.Usage_scope_unavailable)
     ?request_context
     ?opening_request
-    ?codex_start
+    ?codex_session
     ?reported_context_window
     () =
   runtime_observation_of_candidates ~observation_id:capture.observation_id
@@ -367,6 +371,6 @@ let runtime_observation_of_capture
     ~usage_scope
     ?request_context
     ?opening_request
-    ?codex_start
+    ?codex_session
     ?reported_context_window
     ()

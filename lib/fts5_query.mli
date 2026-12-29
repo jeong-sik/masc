@@ -27,7 +27,19 @@ val full_text_score : Sqlite3.stmt -> int -> (float option, string) result
 (** A column that holds a bm25 score, or NULL for a row the expression did not
     match. *)
 
-val score : words -> full_text:float option -> string -> float option
-(** The score of a row with this text: its bm25 score, 0 without one, less one
-    for each short word the text holds. The lower the better. [None] when
-    neither found the row. *)
+val add_short_scores : words -> postings:(string -> int array) -> float option array -> unit
+(** Extend the FTS5 scores in place. One cell per document, [None] for
+    no full-text hit. [postings] supplies the distinct ordinals holding a
+    short word. Each matching query term contributes its FTS5 inverse
+    document frequency once. Lower is better. *)
+
+type 'a scan
+val scan : words -> 'a scan
+val observe : 'a scan -> full_text:float option -> text:string -> (unit -> 'a) -> unit
+(** Supply one row of the search corpus, including non-matches when
+    short words are present. The callback extracts a match while the
+    SQLite statement still points at the row. *)
+
+val scored : 'a scan -> make:('a -> score:float -> 'b) -> 'b list
+(** Finish the scan using the same short-term weights as
+    {!add_short_scores}. Hits are returned in input order. *)

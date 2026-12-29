@@ -50,7 +50,9 @@ val find
   -> limit:int
   -> (page, World_memory_db.error) result
 (** Hits containing every literal term in their title, body or facets come
-    before partial hits. Each group keeps the FTS order. World search has
+    before partial hits. Within a group, short terms contribute their
+    FTS5 inverse document frequency among rows visible to this reader,
+    alongside the trigram scores. World search has
     no separate whole-phrase tier. The best [limit]
     hits among what this reader gets: the shared facts
     ({!World_memory_snapshot.shared_facts}) and the index entries

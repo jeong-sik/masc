@@ -54,6 +54,29 @@ let test_owner_filter_and_index_cost () =
        Alcotest.(check int) "zero neighbors build no table" 0 empty_stats.index_builds
      | Error error -> Alcotest.fail (Index.error_to_string error))
 
+(* At one occurrence and average length, the score of a single phrase
+   is its negative IDF. Let SQLite itself supply that reference, including
+   its treatment of a phrase in exactly half the documents or more. *)
+let test_short_term_document_frequency () =
+  let rank query rows =
+    match Index.rank ~query rows with
+    | Ok hits -> hits
+    | Error error -> Alcotest.fail (Index.error_to_string error)
+  in
+  List.iter (fun holding ->
+    let rows yes no = List.init 4 (fun i -> if i < holding then yes else no) in
+    let reference = rank "hit" (rows "hit" "off") in
+    Alcotest.(check int) "one SQLite hit per matching document" holding (List.length reference);
+    Alcotest.(check (list (pair int (float Float.epsilon))))
+      "the short word uses SQLite's weight, even when repeated in a document"
+      reference (rank "rc" (rows "RC rc" "NO")))
+    [0; 1; 2; 3; 4];
+  let order query rows = List.map fst (rank query rows) in
+  Alcotest.(check (list int)) "rare first, ties in source order"
+    [3; 0; 1; 2] (order "오늘 야간" ["오늘 기록"; "오늘 준비"; "오늘 공유"; "야간 작업"]);
+  Alcotest.(check (list int)) "the same words exchange ranks when the corpus changes"
+    [0; 1; 2; 3] (order "오늘 야간" ["오늘 기록"; "야간 준비"; "야간 공유"; "야간 작업"])
+
 (* A workspace-sized batch: enough rows and queries that building and
    querying the table takes a measurable time. *)
 let workspace_batch () =
@@ -323,7 +346,7 @@ let test_short_terms_looked_up_together_rank_the_same () =
    index only the claim, so for the same facts they give the same claims in
    the same order with the same scores. A query with more short terms than a
    SQLite expression could hold answers on both, since neither runs LIKE. *)
-let test_transient_ranks_like_the_persistent_like_path () =
+let test_transient_ranks_like_the_persistent_index () =
   let dir = Filename.temp_dir "keeper-memory-search-index-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let fact claim =
@@ -360,9 +383,12 @@ let test_transient_ranks_like_the_persistent_like_path () =
   List.iter
     (fun query ->
        Alcotest.(check (list (pair string (float 0.0))))
-         ("the LIKE path and the memo agree on " ^ query)
+         ("the persistent scan and the memo agree on " ^ query)
          (persistent query) (transient query))
-    [ "db"; "c"; "가"; "50%"; "RC"; "CI"; "no"; "schema db"; "db c c"; "migration RC db"; "release 가 CI" ];
+    [ "db"; "c"; "가"; "50%"; "RC"; "CI"; "no"; "schema db"; "DB rc"; "db c C";
+      "migration RC db"; "release 가 CI" ];
+  Alcotest.(check (list string)) "both terms, the rarer term, then the common one"
+    (List.map (List.nth claims) [5; 3; 0; 2]) (List.map fst (persistent "DB rc"));
   let many_short = String.concat " " (List.init 1001 (fun _ -> "db")) in
   Alcotest.(check (list int)) "1001 short terms rank without a LIKE expression" [ 0; 2; 5 ]
     (match Index.rank ~query:many_short claims with
@@ -430,6 +456,8 @@ let () =
       test_many_queries_share_one_snapshot;
       Alcotest.test_case "owner filter precedes limit and reports build cost" `Quick
       test_owner_filter_and_index_cost;
+      Alcotest.test_case "short words use the document frequency of this corpus" `Quick
+        test_short_term_document_frequency;
       Alcotest.test_case "one table serves several rankings" `Quick
       test_one_table_serves_several_rankings;
       Alcotest.test_case "short (<3-char) and mixed queries match under owner filter and pooled close" `Quick
@@ -439,7 +467,7 @@ let () =
       Alcotest.test_case "short terms looked up together rank the same" `Quick
       test_short_terms_looked_up_together_rank_the_same;
       Alcotest.test_case "the transient and persistent indexes judge short terms alike" `Quick
-      test_transient_ranks_like_the_persistent_like_path;
+        test_transient_ranks_like_the_persistent_index;
       Alcotest.test_case "persistent index uses mode 0600 and incremental auto_vacuum" `Quick
       test_persistent_db_private_mode_and_incremental_auto_vacuum];
      "domain pool", [Alcotest.test_case "pooled and inline rankings agree" `Quick

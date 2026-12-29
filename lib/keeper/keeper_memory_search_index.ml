@@ -236,10 +236,9 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
          ; Sqlite3.Data.INT (Int64.of_int selected)
          ; Sqlite3.Data.INT (Int64.of_int limit)
          ])
-  | matching, (_ :: _ as short_terms) ->
-    (* A row stays when the trigram terms match it or a short term hits it.
-       Its score is the BM25 score (0 without a match) minus the short hits;
-       a term the query holds twice counts twice. *)
+  | matching, _ :: _ ->
+    (* As with the indexed terms, the corpus determines the scores.
+       Narrowing a batch changes eligibility, never document frequency. *)
     let* matched =
       match matching with
       | None -> Ok []
@@ -248,13 +247,9 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
           "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1"
           [ Sqlite3.Data.TEXT expression ]
     in
-    let short_hits = Array.make count 0 in
-    List.iter
-      (fun term ->
-         Array.iter (fun ordinal -> short_hits.(ordinal) <- short_hits.(ordinal) + 1) (rows_holding memo term))
-      short_terms;
-    let trigram_score = Array.make count None in
-    List.iter (fun (ordinal, score) -> trigram_score.(ordinal) <- Some score) matched;
+    let scores = Array.make count None in
+    List.iter (fun (ordinal, score) -> scores.(ordinal) <- Some score) matched;
+    Fts5_query.add_short_scores words ~postings:(rows_holding memo) scores;
     let kept ordinal =
       match filter with
       | All_rows -> true
@@ -266,10 +261,9 @@ let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
     for ordinal = count - 1 downto 0 do
       if kept ordinal
       then (
-        match trigram_score.(ordinal), short_hits.(ordinal) with
-        | None, 0 -> ()
-        | Some score, hits_here -> hits := (ordinal, score -. float_of_int hits_here) :: !hits
-        | None, hits_here -> hits := (ordinal, -.float_of_int hits_here) :: !hits)
+        match scores.(ordinal) with
+        | None -> ()
+        | Some score -> hits := (ordinal, score) :: !hits)
     done;
     let sorted = List.sort compare_hit !hits in
     Ok
@@ -651,26 +645,23 @@ let query_persistent_db db ~query ~limit =
               (Fts5_query.matched_once ~table:"keeper_memory_fts" ~match_param:1)
           , [ Sqlite3.Data.TEXT expr ] )
     in
-    let+ hits =
-      Sql.fold db ~operation:"search persistent memory" sql values ~init:[] (fun hits stmt ->
+    let scan = Fts5_query.scan words in
+    let+ () =
+      Sql.fold db ~operation:"search persistent memory" sql values ~init:() (fun () stmt ->
         let claim = Sqlite3.column_text stmt 3 in
         let+ full_text =
           Fts5_query.full_text_score stmt 4
           |> Result.map_error (fun detail -> Index_unavailable detail)
         in
-        match Fts5_query.score words ~full_text claim with
-        | None -> hits
-        | Some score ->
-          ( Sqlite3.column_int stmt 0
-          , { memory_id = Sqlite3.column_text stmt 1
-            ; claim
-            ; category = Sqlite3.column_text stmt 2
-            ; score
-            } )
-          :: hits)
+        Fts5_query.observe scan ~full_text ~text:claim (fun () ->
+          Sqlite3.column_int stmt 0, Sqlite3.column_text stmt 1, Sqlite3.column_text stmt 2, claim))
+    in
+    let hits =
+      Fts5_query.scored scan ~make:(fun (ordinal, memory_id, category, claim) ~score ->
+        ordinal, { memory_id; category; claim; score })
     in
     (match words.short with
-     | [] -> List.rev hits
+     | [] -> hits
      | _ :: _ ->
        List.sort (fun (a, hit_a) (b, hit_b) -> compare_hit (a, hit_a.score) (b, hit_b.score)) hits
        |> List.take limit)

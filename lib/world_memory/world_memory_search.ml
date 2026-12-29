@@ -67,18 +67,23 @@ let statement (words : Fts5_query.words) =
     , [ Sqlite3.Data.TEXT expression ] )
 ;;
 
-let hit_of_row ~terms words stmt =
+let observe_row ~terms ~visible scan stmt =
   let text = Sqlite3.column_text stmt in
   let* entry_type =
     text 0 |> World_memory_rows.known ~what:"search row kind" fts_entry_kind_of_string
   in
-  let title = text 2 and body = text 3 in
-  let+ full_text = Fts5_query.full_text_score stmt 5 |> World_memory_db.invalid in
-  let searchable = title ^ " " ^ body ^ " " ^ text 4 in
-  Fts5_query.score words ~full_text searchable
-  |> Option.map (fun score ->
-    let covers = List.for_all (String_util.contains_query_term_ci searchable) terms in
-    covers, { entry_type; target_id = text 1; title; body; score })
+  let target_id = text 1 in
+  (* The short-term document frequencies and result counts belong to this
+     reader's view. Neither a hidden match nor a hidden miss contributes. *)
+  match visible entry_type target_id with
+  | None -> Ok ()
+  | Some attach ->
+    let title = text 2 and body = text 3 in
+    let+ full_text = Fts5_query.full_text_score stmt 5 |> World_memory_db.invalid in
+    let searchable = title ^ " " ^ body ^ " " ^ text 4 in
+    Fts5_query.observe scan ~full_text ~text:searchable (fun () ->
+      let covers = List.for_all (String_util.contains_query_term_ci searchable) terms in
+      fun ~score -> covers, attach { entry_type; target_id; title; body; score })
 ;;
 
 let compare_hits (a : search_hit) (b : search_hit) =
@@ -105,12 +110,12 @@ let visible_hit ~reads_keeper db =
       Facts.empty visible_facts
   and entries = List.fold_left (fun acc (e : index_entry) -> Entries.add e.entry_id acc)
       Entries.empty visible_entries in
-  fun (hit : search_hit) ->
-    match hit.entry_type with
+  fun entry_type target_id ->
+    match entry_type with
     | Fts_world_fact ->
-      Facts.find_opt hit.target_id facts |> Option.map (fun fact -> Fact_hit (hit, fact))
+      Facts.find_opt target_id facts |> Option.map (fun fact hit -> Fact_hit (hit, fact))
     | Fts_indexed _ ->
-      if Entries.mem hit.target_id entries then Some (Resource_hit hit) else None
+      if Entries.mem target_id entries then Some (fun hit -> Resource_hit hit) else None
 ;;
 
 type page =
@@ -132,14 +137,12 @@ let find ~reads_keeper ~base_path ~query ~limit =
       let+ hits =
         World_memory_db.read ~base_path (fun db ->
           let* visible = visible_hit ~reads_keeper db in
-          Sql.fold db ~operation:"search" sql values ~init:[] (fun hits stmt ->
-            let+ hit = hit_of_row ~terms words stmt in
-            match hit with
-            | None -> hits
-            | Some (covers, hit) ->
-              (match visible hit with
-               | Some result -> (covers, result) :: hits
-               | None -> hits)))
+          let scan = Fts5_query.scan words in
+          let+ () =
+            Sql.fold db ~operation:"search" sql values ~init:()
+              (fun () stmt -> observe_row ~terms ~visible scan stmt)
+          in
+          Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score))
       in
       let hits = Option.value hits ~default:[] in
       let complete, partial = List.partition fst hits in

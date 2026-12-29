@@ -45,5 +45,5 @@ val reply_delivery_key :
 (** Only terminal assistant messages for this delivery in an exact turn. *)
 val terminal_replies :
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
-  Keeper_chat_store.turn_transcript ->
+  Keeper_chat_store.chat_message list ->
   Keeper_chat_store.chat_message list

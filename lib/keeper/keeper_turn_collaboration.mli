@@ -37,10 +37,12 @@ val read :
   turn_ref:Ids.Turn_ref.t ->
   t option
 
+type reply = Text of string | Missing | Ambiguous | Unreadable
+
 (** On explicit selection, read one redacted terminal reply for an exact
-    successful dispatch. Denied, stale or ambiguous evidence has no text. *)
-val reply_text :
+    successful dispatch. Denied or stale selections disclose no status. *)
+val reply :
   config:Workspace.config ->
   reads_keeper:(string -> bool) ->
   t -> peer:string -> operation_ref:string -> execution_turn_ref:string ->
-  string option
+  reply option

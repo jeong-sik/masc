@@ -233,9 +233,11 @@ let read ~config ~reads_keeper ~keeper_name ~turn_ref =
     let partial, branches = List.fold_left_map resolve (incomplete || cut) requests in
     Some { branches; partial }
 
+type reply = Text of string | Missing | Ambiguous | Unreadable
+
 (* Resolve only an address issued by [read] for this caller. A peer's
    turn can include other messages, even other terminal replies. *)
-let reply_text ~config ~reads_keeper view ~peer ~operation_ref ~execution_turn_ref =
+let reply ~config ~reads_keeper view ~peer ~operation_ref ~execution_turn_ref =
   let open Option.Syntax in
   let* branch =
     List.find_opt (fun b ->
@@ -247,11 +249,12 @@ let reply_text ~config ~reads_keeper view ~peer ~operation_ref ~execution_turn_r
   if not (String.equal (Ids.Turn_ref.to_string execution.turn_ref) execution_turn_ref
           && readable reads_keeper caller && readable reads_keeper peer) then None
   else
-    let* transcript =
-      Keeper_chat_store.load_turn_transcript_result ~base_dir:config.Workspace.base_path
-        ~keeper_name:peer ~turn_ref:execution.turn_ref |> Result.to_option
-    in
-    match Keeper_delegate_own_operation.terminal_replies ~delivery_key transcript with
-    | [reply] -> Some reply.content
-    | [] | _ :: _ :: _ -> None
+    match Keeper_chat_store.load_turn_replies_result ~base_dir:config.Workspace.base_path
+            ~keeper_name:peer ~turn_ref:execution.turn_ref with
+    | Error _ -> Some Unreadable
+    | Ok messages ->
+      match Keeper_delegate_own_operation.terminal_replies ~delivery_key messages with
+      | [reply] when String.trim reply.content <> "" -> Some (Text reply.content)
+      | [] | [_] -> Some Missing
+      | _ :: _ :: _ -> Some Ambiguous
 ;;

@@ -1147,7 +1147,7 @@ let completed_delegate_reply ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
   | Some turn_ref ->
     let replies_of_messages messages =
       let transcript = Keeper_chat_store.transcript_of_messages messages ~turn_ref in
-      Keeper_delegate_own_operation.terminal_replies ~delivery_key transcript
+      Keeper_delegate_own_operation.terminal_replies ~delivery_key transcript.assistant
       |> List.map (fun (message : Keeper_chat_store.chat_message) ->
         `Assoc [ "message_id", `String message.id
                ; "text", `String message.content

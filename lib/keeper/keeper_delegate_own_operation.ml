@@ -67,7 +67,7 @@ let reply_delivery_key (operation : Keeper_chat_operation.t) =
   |> Option.map (fun id -> Keeper_chat_delivery_identity.Operation id)
 ;;
 
-let terminal_replies ~delivery_key (transcript : Keeper_chat_store.turn_transcript) =
+let terminal_replies ~delivery_key messages =
   List.filter_map
     (fun (message : Keeper_chat_store.chat_message) ->
       match message.role, message.delivery_provenance with
@@ -97,5 +97,5 @@ let terminal_replies ~delivery_key (transcript : Keeper_chat_store.turn_transcri
                 | Keeper_chat_delivery_identity.Autonomous_input_binding _ )
             ; _
             } ) -> None)
-    transcript.assistant
+    messages
 ;;

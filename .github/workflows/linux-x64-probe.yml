@@ -20,6 +20,7 @@ on:
           - radio-output
           - radio-packets
           - radio-cuts
+          - radio-endurance
 
       radio_base:
         description: Base commit for the radio comparison
@@ -64,6 +65,57 @@ permissions:
   contents: read
 
 jobs:
+  radio-endurance:
+    if: inputs.target == 'radio-endurance'
+    name: Five minute dual studio and failure rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Set up one hosted Chromium and the station's pinned Python packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir -p "$RUNNER_TEMP/proof"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/proof/source.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          { node --version; "$RUNNER_TEMP/radio/bin/python" --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
+      - name: Exercise two channels, a stalled viewer, a lost encoder and a withdrawn grant
+        run: |
+          set -euo pipefail
+          umask 077
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/measure.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Save independent receipts and received streams
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: endurance-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
   radio-cuts:
     if: inputs.target == 'radio-cuts'
     name: Identify the time and image of the two transmitted cuts

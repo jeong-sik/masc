@@ -34,9 +34,6 @@ let summary (turn : Log_turn.t) =
    agent prose, a prefix of a request, or a tool status lookup as a launch. *)
 let dispatched row =
   let open Option.Syntax in
-  let* input = Safe_ops.json_member_opt "input" row in
-  let* target = Safe_ops.json_member_opt "target" input in
-  let* target = Keeper_invocation_contract.target_of_json target |> Result.to_option in
   let* raw = Safe_ops.json_string_opt "output" row in
   let* output =
     match Yojson.Safe.from_string raw with
@@ -50,12 +47,22 @@ let dispatched row =
           Safe_ops.json_member_opt "queued_count" output with
     | None, Some (`Bool false),
       Some state, Some (`Int n)
-      when n >= 0 && Result.is_ok (Operation.State_name.of_wire state) -> Some ()
+      when n >= 0 && Result.is_ok (Operation.State_name.of_label state) -> Some ()
     | _ -> None
   in
   let* id = Safe_ops.json_string_opt "operation_id" output in
   let* _ = Operation.Operation_id.of_string id |> Result.to_option in
-  Some (Keeper_invocation_contract.target_name_of_target target, id)
+  let* peer =
+    match Safe_ops.json_member_opt "target_keeper" output with
+    | Some (`String peer) -> Some peer
+    | Some _ -> None
+    | None ->
+        let* input = Safe_ops.json_member_opt "input" row in
+        let* target = Safe_ops.json_member_opt "target" input in
+        let* target = Keeper_invocation_contract.target_of_json target |> Result.to_option in
+        Some (Keeper_invocation_contract.target_name_of_target target)
+  in
+  Some (peer, id)
 ;;
 
 let readable reads_keeper name =

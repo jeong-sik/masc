@@ -1136,23 +1136,23 @@ let test_approval_continuations () =
      |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
 ;;
 
-let test_turn_collaboration () =
+let test_turn_collaboration ~long () =
   with_workspace @@ fun ws ->
   List.iter (attach ws) ["alpha"; "beta"; "private"];
   let returned keeper operation = Turn_log.Delegate { operation; keeper } in
   let open_selected = open_turn ws "alpha" ~stimuli:[returned "beta" "previous"] 1 in
-  let accepted operation existing =
-    Yojson.Safe.to_string (`Assoc ["operation_id", `String operation;
-      "state", `String "queued"; "queued_count", `Int 1; "existing", `Bool existing])
-  in
-  let submit ?(existing = false) name target operation =
+  let submit ?(existing = false) ?(long = false) name target operation =
+    let fields = ["operation_id", `String operation; "state", `String "queued";
+      "queued_count", `Int 1; "existing", `Bool existing] in
+    let fields = if long then ("target_keeper", `String target) :: fields else fields in
+    let prompt = if long then String.make 5000 'x' else "private" in
     Ledger.log_call ~keeper_name:"alpha" ~tool_name:name
-      ~input:(`Assoc ["target", `String target; "prompt", `String "private"])
-      ~output_text:(accepted operation existing)
+      ~input:(`Assoc ["target", `String target; "prompt", `String prompt])
+      ~output_text:(Yojson.Safe.to_string (`Assoc fields))
       ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok ~disposition:(Tool_result.Completed ())
       ~trace_id:(trace "alpha") ~keeper_turn_id:1 ()
   in
-  submit "masc_keeper_delegate" "beta" "delegated";
+  submit ~long "masc_keeper_delegate" "beta" "delegated";
   submit "masc_keeper_delegate" "private" "hidden";
   submit "masc_keeper_delegate_status" "beta" "unrelated";
   submit ~existing:true "masc_keeper_delegate" "beta" "previous";
@@ -1173,8 +1173,10 @@ let test_turn_collaboration () =
   in
   Alcotest.(check int) "the selected turn has four real ledger calls" 4 (List.length rows);
   let first = List.hd rows in
-  Alcotest.(check string) "the original target is a Keeper name" "beta"
-    (path ["input"; "target"] first |> Yojson.Safe.Util.to_string);
+  (match long, member "input" first with
+   | true, `String _ -> ()
+   | false, `Assoc fields when List.assoc_opt "target" fields = Some (`String "beta") -> ()
+   | _ -> Alcotest.fail "expected a bounded input preview or the original Keeper target");
   let observed = member "output" first |> Yojson.Safe.Util.to_string |> Yojson.Safe.from_string in
   Alcotest.(check string) "the accepted operation survived ledger serialization"
     "delegated" (member "operation_id" observed |> Yojson.Safe.Util.to_string);
@@ -1933,7 +1935,8 @@ let () =
             test_a_record_that_does_not_read_holds_the_place
         ] )
     ; ( "GraphQL"
-      , [ case "delegations join only their peer and operation" test_turn_collaboration
+      , [ case "delegations join only their peer and operation" (test_turn_collaboration ~long:false)
+        ; case "a long delegation still joins its peer and operation" (test_turn_collaboration ~long:true)
         ; case "a cable joins only its recipient's exact event" test_cable_event_turn
         ; case "intersect only this recipient's wait" test_cable_wait_overlap
         ; case "a decision can wake a later turn" test_approval_continuations

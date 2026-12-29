@@ -112,6 +112,14 @@ module State_name = struct
     | "Cancelled" -> Ok Cancelled
     | value -> Error (Printf.sprintf "unknown Keeper chat operation state %S" value)
   ;;
+
+  let to_label name = String.lowercase_ascii (to_wire name)
+
+  let of_label label =
+    match of_wire (String.capitalize_ascii label) with
+    | Ok name when String.equal label (to_label name) -> Ok name
+    | Ok _ | Error _ -> Error (Printf.sprintf "unknown Keeper chat operation label %S" label)
+  ;;
 end
 
 let state_name = function
@@ -136,13 +144,7 @@ type t =
   ; created_at : float
   }
 
-let state_to_string = function
-  | Queued -> "queued"
-  | Running _ -> "running"
-  | Succeeded _ -> "succeeded"
-  | Failed _ -> "failed"
-  | Cancelled _ -> "cancelled"
-;;
+let state_to_string state = State_name.to_label (state_name state)
 
 let state_to_laws = function
   | Queued -> Laws.St_queued

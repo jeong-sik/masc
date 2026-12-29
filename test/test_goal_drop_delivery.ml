@@ -252,6 +252,7 @@ let test_reopen_keeps_its_audit_event () = with_workspace @@ fun config abandone
   let goal = create ~phase:Goal_phase.Dropped config in
   obstruct_audit config;
   let response = transition config goal.id "reopen" |> success in
+  check bool "first reopening changed the Goal" false (member "noop" response |> Yojson.Safe.Util.to_bool);
   check string "commit reported separately from delivery" "deferred"
     (member "effect_delivery" response |> text "status");
   let event_id = committed_phase_pending config goal "executing" in
@@ -278,6 +279,7 @@ let test_reopen_with_a_proof_keeps_its_archive_event () = with_workspace @@ fun 
   let version_after_request = (saved config).version in
   let requested = committed_phase_pending config goal "verifying" in
   let reopened = transition config goal.id "reopen" |> success in
+  check bool "reopening the proof changed the Goal" false (member "noop" reopened |> Yojson.Safe.Util.to_bool);
   check string "commit reported separately from delivery" "deferred"
     (member "effect_delivery" reopened |> text "status");
   let after_reopen = saved config in

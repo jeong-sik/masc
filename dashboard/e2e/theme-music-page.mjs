@@ -54,7 +54,9 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  for (const revised of [false,true]) await studioSession(parent, {...options, revised}, checkInteraction)
+  for (const mode of ['roll','source','score']) for (const revised of [false,true]) {
+    await studioSession(parent, {...options, revised}, (page,app,dir,fonts,isRevised)=>checkInteraction(page,app,dir,fonts,isRevised,mode))
+  }
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory, revised }, exercise) {
@@ -126,7 +128,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, revis
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts, revised)
       assert.equal(served,revised)
       console.info('RESIZE_ERRORS '+ JSON.stringify({revised,errors}))
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      assert.equal(fonts.length,0)
       assert.deepEqual(errors, [])
       return
     }

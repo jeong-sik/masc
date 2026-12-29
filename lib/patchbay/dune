@@ -12,6 +12,7 @@
   keeper_group_check
   keeper_group_config
   patchbay_panel
+  patchbay_slack_mentions
   patchbay_signal
   patchbay_cable_changes
   patchbay_producer

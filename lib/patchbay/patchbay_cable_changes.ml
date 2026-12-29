@@ -29,6 +29,8 @@ let route (cable : Signal.cable) =
     match cable.filter with
     | Filter_effects items -> Filter_effects (List.sort Stdlib.compare items)
     | Filter_writers items -> Filter_writers (List.sort Stdlib.compare items)
+    | Filter_slack_mentions { writers; allow } ->
+        Filter_slack_mentions { writers = Option.map (List.sort Stdlib.compare) writers; allow }
     | Filter_channels (These_channels ids) ->
         Filter_channels (These_channels (List.sort String.compare ids))
     | (Filter_channels Every_channel | Filter_any | Filter_verdict _

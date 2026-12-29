@@ -15,8 +15,8 @@
     The gateway reads the sender's workspace from the event; the workspace
     the app was installed in is not the sender's in a Slack Connect channel.
 
-    An account with no owner authority needs a personal, redeemed
-    invitation. No public-channel membership can grant access. An inactive
+    A guest needs a personal invitation or an explicit Patchbay selection
+    of the writer and the channel on a direct mention. An inactive
     principal, a held revocation or loss of turn permission remains a refusal.
 
     One judgment reads the zone once and judges the link, the Keeper and the
@@ -40,11 +40,15 @@ type refusal =
       (** The person acts, and may not send this Keeper a turn: a member on
           an Operator Keeper, or another person's Person Keeper. *)
 
+type grant =
+  | Invitation of Authz_types.Slack_guest_grant_id.t
+  | Channel_mention  (** Reply only. No invitation is issued or redeemed. *)
+
 type decision =
   | Linked_and_allowed of Authz_types.User_id.t
       (** The Keeper answers, for this person. *)
   | Guest of
-      { grant : Authz_types.Slack_guest_grant_id.t
+      { grant : grant
       ; linked : bool
             (** A live link names the account, of a person the Keeper
                 refuses. *)
@@ -122,11 +126,13 @@ val decide
   -> place:place
   -> decision
 
-(** Read the decision and private authorization together. An owner route
-    identifies the registration. A guest route also identifies the specific
-    code grant. Neither may be replayed under another role or grant. *)
+(** Read the decision and private authorization together. Only a direct
+    mention of the receiving app in a channel may consult the operator's
+    mention list. A saved reference binds that decision to its owner,
+    writer, channel and cable. *)
 val decide_with_registration
-  :  Runtime_account_access.keeper_access_environment
+  :  ?direct_mention:bool
+  -> Runtime_account_access.keeper_access_environment
   -> keeper:string
   -> sender_team_id:string option
   -> sender_user_id:string
@@ -252,7 +258,7 @@ val may_post_guest_reply
   -> app_workspace:string option
   -> Keeper_continuation_channel.t
   -> bool
-(** Only the answer approved for an invited writer uses this check. *)
+(** Only the answer approved for a guest uses this check. *)
 
 val may_post_notice
   :  Runtime_account_access.keeper_access_environment

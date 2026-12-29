@@ -127,7 +127,7 @@ type slack_event =
               id it was given. A turn the gateway rebuilds from stored
               attention carries the stored fact instead, which also counts
               an [app_mention] for the same message. *)
-      ; bot_id : string option  (** Set when the author is a bot/app — suppresses loop-prone turns. *)
+      ; bot_id : string option  (** App-authored messages never start turns on the message path. *)
       ; files : inbound_file list
       ; conversation : conversation_kind option
           (** [None] when the event carries no [channel_type], or one of no

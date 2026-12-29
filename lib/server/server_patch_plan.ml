@@ -143,7 +143,7 @@ let offered catalog (c : Signal.cable) =
       | Filter_goal_id id -> Result.map ignore (require_module catalog (FC.Mod_goal (Specific_goal id)))
       | Filter_tool_name name -> Result.map ignore (require_module catalog (FC.Mod_tool name))
       | Filter_any | Filter_has_ref _ | Filter_verdict _ | Filter_channels _
-      | Filter_writers _ | Filter_effects _ -> Ok ()
+      | Filter_writers _ | Filter_slack_mentions _ | Filter_effects _ -> Ok ()
     in
     match c.gate with
     | None -> Ok ()

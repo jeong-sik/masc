@@ -15,7 +15,7 @@ type sender =
   | Unverified of Registry.verification
   | Refused
   | Manager of Person.t
-  | Guest of Grant.t * Person.t option
+  | Guest of Slack_sender_access.grant * Person.t option
 
 type t =
   { config : Workspace.config
@@ -135,6 +135,13 @@ let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta) ~stim
   { config; config_root; meta; continuation; principal; asked_for; sender; scheduled_results; chat_writer }
 ;;
 
+let reply_only turn =
+  match turn.sender with
+  | Guest (Channel_mention, _) -> true
+  | Guest (Invitation _, _) | Manager _ | Other_channel | Observation -> false
+  | Refused | Unverified _ -> Lazy.force turn.chat_writer = Slack_turn_admission_laws.Guest
+;;
+
 type sender_status = Current of t | Changed | Pending of Registry.verification
 
 let sender_status turn facts =
@@ -153,7 +160,7 @@ let sender_status turn facts =
     | _, Unverified why -> Pending why
     | Observation, Observation -> Current turn
     | Manager expected, Manager person when Person.equal expected person -> Current turn
-    | Guest (grant, linked), Guest (now, person)
+    | Guest (Invitation grant, linked), Guest (Invitation now, person)
       when Grant.equal grant now && Option.equal Person.equal linked person -> Current turn
     | (Manager _ | Guest _ | Other_channel | Observation | Refused | Unverified _),
       (Manager _ | Guest _ | Other_channel | Observation | Refused) -> Changed
@@ -278,6 +285,9 @@ let answers_past_unread_rules turn ~rules (kind : Law.effect_kind) =
 
 let rec check ?before_review ?(approval_requested = false) turn
     ~identity_tool_index ~tool_name ~input =
+  if reply_only turn then
+    Reject "This Slack guest may receive an answer only. The tool did not run."
+  else
   (* The ordinary tool policy may already have asked. Bind that question
      to this Slack request without introducing any new prompts. *)
   let bind_slack =
@@ -395,7 +405,8 @@ let private_sender review : Yojson.Safe.t option =
   match review.turn.sender with
   | Other_channel | Refused | Unverified _ | Observation -> None
   | Manager id -> Some (`Assoc ["manager", person id])
-  | Guest (grant, linked) ->
+  | Guest (Channel_mention, _) -> None
+  | Guest (Invitation grant, linked) ->
     Some (`Assoc [ "guest", `String (Grant.to_string grant)
                  ; "linked", Option.fold ~none:`Null ~some:person linked ])
 ;;

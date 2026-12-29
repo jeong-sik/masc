@@ -69,7 +69,7 @@ let registered_route (fx : F.t) ~user_id ~expected =
   in
   let reference =
     match expected, decision, registration with
-    | Some id, Slack_sender_access.Guest { grant; _ }, Some reference
+    | Some id, Slack_sender_access.Guest { grant = Invitation grant; _ }, Some reference
       when Authz_types.Slack_guest_grant_id.equal id grant -> reference
     | None, Linked_and_allowed person, Some reference
       when Authz_types.User_id.equal fx.admin_user_id person -> reference
@@ -1510,7 +1510,7 @@ let read_path_state keeper =
 
 let path_state keeper =
   match read_path_state keeper with
-  | Slack_guest_routes.Path_open { asks = (_ : Slack_guest_routes.guest_asks); reviewed = (_ : bool) }
+  | Slack_guest_routes.Path_open _
     -> "open"
   | Path_not_wired -> "not wired"
   | Path_off { patch_id } -> patch_id ^ " is off"
@@ -1577,9 +1577,9 @@ let the_card_reads_how_the_path_stands () =
    and whether the answers are reviewed. *)
 let holds keeper =
   match read_path_state keeper with
-  | Slack_guest_routes.Path_open { asks = Asks kinds; reviewed } ->
+  | Slack_guest_routes.Path_open { asks = Asks kinds; reviewed; _ } ->
     Some (List.map Outside_text_vocabulary.effect_name kinds), reviewed
-  | Path_open { asks = Asks_unread; reviewed } -> None, reviewed
+  | Path_open { asks = Asks_unread; reviewed; _ } -> None, reviewed
   | Path_not_wired | Path_off _ | Path_writer_filtered _ | Path_not_vouched _
   | Path_unreadable _ -> fail "the guest path is not open"
 ;;

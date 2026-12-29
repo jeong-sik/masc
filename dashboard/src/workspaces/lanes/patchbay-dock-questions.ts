@@ -12,7 +12,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { NO_CHANNEL_YET, parseChannelFilter } from '../../patchbay/patchbay-channel-filter'
 import type { DockAnswer, DockQuestion, DockRejected } from '../../patchbay/patchbay-dock'
-import { OwnerMentionChannels } from './patchbay-owner-mention'
+import { SlackChannelPicker } from './patchbay-channel-picker'
 import { useSlackChannelsForDrop } from './patchbay-slack-channels'
 
 export interface PatchbayDockQuestionsProps {
@@ -236,7 +236,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
         if (asksChannels(question)) {
           return html`
             <div key=${question.fieldId} className="pb-dockq-row">
-              <${OwnerMentionChannels} value=${value} disabled=${props.busy} channels=${channels}
+              <${SlackChannelPicker} value=${value} disabled=${props.busy} channels=${channels}
                 onChange=${(text: string) => type(question, { kind: 'text', text })} />
               ${needsChannels && html`<p className="pb-dockq-note" role="status">
                 ${choice.kind === 'unreadable' ? '채널 ID와 중복 여부를 확인하세요.' : '글을 받을 채널을 선택하세요.'}

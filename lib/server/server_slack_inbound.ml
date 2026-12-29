@@ -39,7 +39,7 @@ let slack_file_refs (original : Keeper_external_attention.item) =
   |> snd
   |> List.rev
 
-let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~writer ~registration ~context_cache ~clock
+let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~bot_mention ~writer ~registration ~context_cache ~clock
     ~base_dir ~channel_id
     ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
@@ -82,7 +82,7 @@ let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~writer ~regist
   let channel_name =
     Server_slack_original_messages.resolve_channel_name ~writer ~conversation ~clock ~base_dir ~app ~channel_id
   in
-  Server_slack_original_messages.record_external_attention ~app ~admission ~base_dir ~channel_id
+  Server_slack_original_messages.record_external_attention ~bot_mention ~app ~admission ~base_dir ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files
     ~mentions_bot:(mentions_bot || is_app_mention)
     ~route:(Slack_message_admission.route_name Server_slack_original_messages.Triggered_route) ~urgency
@@ -185,29 +185,36 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       Some
-        (record_inbound ~app ~writer ~registration ~context_cache ~clock
+        (record_inbound ~app ~bot_mention:false ~writer ~registration ~context_cache ~clock
            ~base_dir ~channel_id
            ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
            ~mentions_bot ~is_app_mention:false ~conversation ~context_entities))
-  | Gw.App_mention { bot_id = Some _; _ } ->
-    (* The same loop guard: an app's answer may mention whoever asked, so two
-       apps could otherwise go on answering each other. *)
+  | Gw.App_mention { bot_id = Some _; _ }
+    when writer <> Server_slack_keeper_queue_entry.Guest_message || Option.is_none registration ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Ignored;
     None
   | Gw.App_mention
-      { channel_id; thread_ts; user_id; user_name; text; blocks; ts; bot_id = None; files; team_id = _
+      { channel_id; thread_ts; user_id; user_name; text; blocks; ts; bot_id; files; team_id = _
       ; sender_team_id } ->
     let reading = read ~blocks ~files text in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
-    Some
-      (record_inbound ~app ~writer ~registration ~context_cache ~clock
+    let bot_mention = Option.is_some bot_id in
+    let result =
+      record_inbound ~app ~bot_mention ~writer ~registration ~context_cache ~clock
          ~base_dir ~channel_id
          ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
          ~mentions_bot:true
          ~is_app_mention:true
-         ~conversation:None ~context_entities:[])
+         ~conversation:None ~context_entities:[]
+    in
+    (match result with
+     | Ok original when bot_mention &&
+         not (String.equal original.dedupe_key
+                (Server_slack_original_messages.slack_attention_key ~channel_id ~ts)) ->
+         None
+     | Ok _ | Error _ -> Some result)
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
   | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ ->

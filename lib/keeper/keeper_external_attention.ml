@@ -723,28 +723,51 @@ let path_key path = Agent_core_sha256.(to_raw_string (digest_string path))
 
 type location = { start : int; stop : int; number : int }
 
+(* The original and its optional one-shot admission are a single durable
+   fact. A second writer of the same group cannot race the append. *)
+let once_key = "admission_once"
+
+type locations =
+  { events : location String_map.t
+  ; groups : location String_map.t
+  }
+
 (* Only offsets of the first occurrence survive a lookup, never file
    contents, private text or links. Keep one hot log. Readers racing to
    publish different snapshots can only cause the next scan to do more work. *)
-let last_locations : (string * (validated_prefix * location String_map.t)) option Atomic.t =
+let last_locations : (string * (validated_prefix * locations)) option Atomic.t =
   Atomic.make None
 
-let first_items ~path ~event_ids rows =
+let first_items ?once ~path ~event_ids rows =
   let key = path_key path in
   let known = match Atomic.get last_locations with
     | Some (previous, index) when String.equal previous key -> Some index
     | Some _ | None -> None in
   let remember locations ~start ~stop ~line_no (Recorded item) =
-    if String_map.mem item.event_id locations then locations
-    else String_map.add item.event_id { start; stop; number = line_no } locations in
+    let here = { start; stop; number = line_no } in
+    let add key index =
+      if String_map.mem key index then index else String_map.add key here index
+    in
+    let events = add item.event_id locations.events in
+    let groups = match List.assoc_opt once_key item.metadata with
+      | None -> locations.groups
+      | Some group -> add group locations.groups
+    in
+    { events; groups }
+  in
+  let empty = { events = String_map.empty; groups = String_map.empty } in
   let* ((_, locations) as index) =
-    scan_prefix ~known ~check:ignore ~path ~empty:String_map.empty ~f:remember rows in
+    scan_prefix ~known ~check:ignore ~path ~empty ~f:remember rows in
   Atomic.set last_locations (Some (key, index));
   let pick result id =
     let* found = result in
     if String_map.mem id found then Ok found
     else
-      match String_map.find_opt id locations with
+      let location = match String_map.find_opt id locations.events with
+        | Some _ as original -> original
+        | None -> Option.bind once (fun key -> String_map.find_opt key locations.groups)
+      in
+      match location with
       | None -> Ok found
       | Some { start; stop; number } ->
         let line = String.trim (String.sub rows start (stop - start)) in
@@ -772,7 +795,7 @@ let discord_message_dedupe_key ~conversation_id ~message_id =
 (* Strict snapshots use the same path mutex and descriptor lock. The timestamp
    describes admission, but is not an ordering key: the Librarian consumes
    external evidence by its durable admission-row cursor even after rollback. *)
-let access ~base_path ~keeper_name ~event_id ~when_missing =
+let access ~base_path ~keeper_name ~event_id ~once ~when_missing =
   try
     ensure_attention_dir ~base_path;
     let path = attention_path ~base_path ~keeper_name in
@@ -780,7 +803,7 @@ let access ~base_path ~keeper_name ~event_id ~when_missing =
       if bytes <> "" && bytes.[String.length bytes - 1] <> '\n'
       then Error "external admission log has an incomplete final row"
       else
-        first_items ~path ~event_ids:[event_id] bytes
+        first_items ?once ~path ~event_ids:[event_id] bytes
         |> Result.map (List.assoc_opt event_id)
         |> Result.map_error read_error_to_string
     in
@@ -809,20 +832,25 @@ let access ~base_path ~keeper_name ~event_id ~when_missing =
 ;;
 
 let confirm_original ~base_path ~keeper_name ~event_id =
-  match access ~base_path ~keeper_name ~event_id
+  match access ~base_path ~keeper_name ~event_id ~once:None
           ~when_missing:(fun () -> Fs_compat.Refuse_update `Missing) with
   | `Duplicate item -> Ok (Some item)
   | `Missing -> Ok None
   | `Error detail -> Error detail
 ;;
 
-let admit_with_clock ~now ~base_path item =
+let admit_with_clock ?once ~now ~base_path item =
   match check_actor_account ~surface:item.conversation.surface
           ~external_message:item.external_message item.actor with
   | Ok () ->
-    access ~base_path ~keeper_name:item.keeper_name ~event_id:item.event_id
+    access ~base_path ~keeper_name:item.keeper_name ~event_id:item.event_id ~once
       ~when_missing:(fun () ->
-        let item = { item with received_at = now () } in
+        let metadata = List.remove_assoc once_key item.metadata in
+        let metadata = match once with
+          | None -> metadata
+          | Some key -> (once_key, key) :: metadata
+        in
+        let item = { item with received_at = now (); metadata } in
         let row = Yojson.Safe.to_string (event_to_json (Recorded item)) ^ "\n" in
         (* The first delivery must see the same optional fields and
            admission time as a reader of the persisted bytes. *)
@@ -889,7 +917,7 @@ let with_activity_facts ?activity_text ?authored_text ~base_path item =
   let metadata = List.filter (fun (key, _) -> key <> authored_mentions_key) item.metadata in
   { item with metadata = metadata @ masked @ mentions; attachments }
 
-let observe ?activity_text ?authored_text ~base_path item =
+let observe ?once ?activity_text ?authored_text ~base_path item =
   match with_activity_facts ?activity_text ?authored_text ~base_path item with
   | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
   (* Without the masked text the item would read as holding no secret, so it
@@ -903,7 +931,7 @@ let observe ?activity_text ?authored_text ~base_path item =
     let notify = match activity_channel item with
       | Some channel -> capture channel
       | None -> ignore in
-    let result = admit_with_clock ~now:Time_compat.now ~base_path item in
+    let result = admit_with_clock ?once ~now:Time_compat.now ~base_path item in
     (match result with
      | `Added original ->
          notify (match original.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
@@ -916,8 +944,8 @@ let original_result = function
   | `Duplicate original -> Ok (`Duplicate original)
   | `Error detail -> Error detail
 
-let record_original ?activity_text ?authored_text ~base_path item =
-  observe ?activity_text ?authored_text ~base_path item
+let record_original ?once ?activity_text ?authored_text ~base_path item =
+  observe ?once ?activity_text ?authored_text ~base_path item
   |> original_result
 ;;
 

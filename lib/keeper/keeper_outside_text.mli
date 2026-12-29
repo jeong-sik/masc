@@ -21,6 +21,11 @@ val create :
 
 type decision = Run | Reject of string | Ask of review
 
+val reply_only : t -> bool
+(** An explicit channel mention opens only the guest answer path. A
+    guest whose original invitation cannot be verified gets no tools
+    either. Check before building MASC and native tool surfaces. *)
+
 val tool_name : review -> string
 (** The tool of the call, by the name the model called. *)
 

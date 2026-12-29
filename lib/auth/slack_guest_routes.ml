@@ -25,7 +25,9 @@ type guest_asks =
 
 type path_state =
   | Path_open of
-      { asks : guest_asks
+      { patch_id : string
+      ; mention_list : bool
+      ; asks : guest_asks
       ; reviewed : bool
       }
   | Path_not_wired
@@ -347,14 +349,15 @@ let path_state_fields state =
   let named name patch_id = [ state_member, `String name; "patch_id", `String patch_id ] in
   `Assoc
     (match state with
-     | Path_open { asks; reviewed } ->
+     | Path_open { patch_id; mention_list; asks; reviewed } ->
        let asks =
          match asks with
          | Asks kinds ->
            `List (List.map (fun kind -> `String (Outside_text_vocabulary.effect_name kind)) kinds)
          | Asks_unread -> `Null
        in
-       [ state_member, `String "open"; "asks", asks; "reviewed", `Bool reviewed ]
+       named "open" patch_id
+       @ [ "mention_list", `Bool mention_list; "asks", asks; "reviewed", `Bool reviewed ]
      | Path_not_wired -> [ state_member, `String "not_wired" ]
      | Path_off { patch_id } -> named "off" patch_id
      | Path_writer_filtered { patch_id } -> named "writer_filtered" patch_id

@@ -44,7 +44,12 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
     | Server_slack_sender_gate.Turned_away { receipt; notice = _ } ->
       Result.map (fun _ -> None) receipt
   in
-  let submit ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
+  let ignore_bot () =
+    Slack_observability.record_gateway_event ~route:Slack_observability.Control
+      Slack_observability.Ignored;
+    Ok (Gw.Intentionally_ignored Gw.Bot_echo)
+  in
+  let submit ~trigger ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
       ~sender_team_id ~text =
     let admit writer registration =
       let ev =
@@ -84,34 +89,53 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
     let place =
       Server_slack_original_dispatch.guest_place ~app ~conversation ~event_team_id ~channel_id
     in
-    match
-      Server_slack_sender_gate.gate ~base_path:base_dir ~path:Server_slack_sender_gate.Turn ~tell ~keeper_name
-        ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text:(Some text)
-    with
-    | (Admitted | Guest_admitted _), registration
-      when Option.exists (fun previous -> not (Option.equal String.equal previous registration)) prior_join ->
-      Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
-    | Admitted, registration -> admit Server_slack_keeper_queue_entry.Owner_message registration
-    | Guest_admitted _, (Some _ as registration) -> admit Server_slack_keeper_queue_entry.Guest_message registration
-    | Guest_admitted _, None -> Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
-    | Server_slack_sender_gate.Turned_away { receipt; notice = _ }, _ -> receipt
+    match trigger with
+    | `Bot_mention ->
+      (* Only Slack's app_mention event may start a bot handoff. Never
+         redeem codes, send access notices, or let a bot speak as a linked
+         owner or using a person's invitation. *)
+      (match Slack_sender_access.decide_with_registration ~direct_mention:true
+               (Runtime_account_access.keeper_access_environment ())
+               ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place with
+       | Guest { grant = Channel_mention; _ }, (Some _ as registration)
+         when Option.is_none prior_join && Server_slack_gateway_app.installation_current app () ->
+           admit Server_slack_keeper_queue_entry.Guest_message registration
+       | Zone_uncertain reason, _ ->
+           Server_slack_gateway_app.ingress_refusal (Authz_zone.uncertain_to_string reason)
+       | _ -> ignore_bot ())
+    | `Human direct_mention ->
+      match
+        Server_slack_sender_gate.gate ~direct_mention ~base_path:base_dir
+          ~path:Server_slack_sender_gate.Turn ~tell ~keeper_name
+          ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text:(Some text)
+      with
+      | (Admitted | Guest_admitted _), registration
+        when Option.exists (fun previous -> not (Option.equal String.equal previous registration)) prior_join ->
+        Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+      | Admitted, registration -> admit Server_slack_keeper_queue_entry.Owner_message registration
+      | Guest_admitted _, (Some _ as registration) -> admit Server_slack_keeper_queue_entry.Guest_message registration
+      | Guest_admitted _, None -> Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+      | Server_slack_sender_gate.Turned_away { receipt; notice = _ }, _ -> receipt
   in
   match ev with
-  | Gw.Message_create { bot_id = Some _; _ } | Gw.App_mention { bot_id = Some _; _ } ->
-    Slack_observability.record_gateway_event ~route:Slack_observability.Control
-      Slack_observability.Ignored;
-    Ok (Gw.Intentionally_ignored Gw.Bot_echo)
+  | Gw.Message_create { bot_id = Some _; _ } -> ignore_bot ()
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
-      ; sender_team_id; text; _ } ->
-    submit ~channel_id ~conversation ~event_team_id ~event_id:ts ~user_id ~thread_ts
-      ~sender_team_id ~text
+      ; sender_team_id; text; mentions_bot; _ } ->
+    let direct_mention =
+      match conversation with
+      | Some (Gw.Public_channel | Gw.Private_channel) -> mentions_bot
+      | Some (Gw.Group_direct_message | Gw.Direct_message | Gw.App_home_messages) | None -> false
+    in
+    submit ~trigger:(`Human direct_mention) ~channel_id ~conversation ~event_team_id
+      ~event_id:ts ~user_id ~thread_ts ~sender_team_id ~text
   | Gw.App_mention
-      { channel_id; ts; bot_id = None; user_id; thread_ts; team_id = event_team_id; sender_team_id
+      { channel_id; ts; bot_id; user_id; thread_ts; team_id = event_team_id; sender_team_id
       ; text; _ } ->
     (* Slack sends app_mention only from conversations the app was invited
        to; a direct message arrives as message.im instead. *)
-    submit ~channel_id ~conversation:None ~event_team_id ~event_id:ts ~user_id ~thread_ts
+    let trigger = if Option.is_some bot_id then `Bot_mention else `Human true in
+    submit ~trigger ~channel_id ~conversation:None ~event_team_id ~event_id:ts ~user_id ~thread_ts
       ~sender_team_id ~text
   | Gw.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
@@ -464,7 +488,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
       let admission =
         { Server_slack_original_messages.conversation; registration; sender_team_id
         ; is_app_mention = false; viewing_context = None } in
-      let* original = Server_slack_original_messages.record_external_attention ~app ~admission ~base_dir ~channel_id
+      let* original = Server_slack_original_messages.record_external_attention ~bot_mention:false ~app ~admission ~base_dir ~channel_id
         ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files
         ~mentions_bot ~route:(Slack_message_admission.route_name route)
         ~urgency:Keeper_external_attention.Ambient
@@ -472,7 +496,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
       finish original
   in
   (match
-     Server_slack_sender_gate.gate ~base_path:base_dir ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:(Some text)
+     Server_slack_sender_gate.gate ~direct_mention:false ~base_path:base_dir ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:(Some text)
        ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
        ~place:(Server_slack_original_dispatch.guest_place ~app ~conversation ~event_team_id ~channel_id)
    with

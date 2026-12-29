@@ -38,7 +38,7 @@ type _ path =
 
 type _ verdict =
   | Admitted : _ verdict
-  | Guest_admitted : Authz_types.Slack_guest_grant_id.t -> takes_guests verdict
+  | Guest_admitted : Slack_sender_access.grant -> takes_guests verdict
       (** A guest of the Keeper, by this grant. The message enters the
           Keeper's chat queue as an admitted writer's does; no fork takes
           it. *)
@@ -166,6 +166,7 @@ val notice_current
     ambient observations. Neither the text nor a code is logged. *)
 val gate
   :  path:'paths path
+  -> direct_mention:bool
   -> base_path:string
   -> tell:(notice -> unit)
   -> keeper_name:string
@@ -178,7 +179,7 @@ val gate
   -> 'paths verdict * string option
 (** The registration belongs to the snapshot that admitted this writer.
     Only the test operator may be admitted without one. A guest registration
-    identifies both the current owner and the specific invitation. *)
+    identifies both the current owner and the specific guest admission. *)
 
 (** The presser of a tool approval button, judged like the writer of a
     message on the Keeper the button names. A guest settles no tool

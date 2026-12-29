@@ -41,3 +41,13 @@
 .pb-connector-filter .pb-channel-choices .pb-seg-item { border: 1px solid var(--pb-hairline-strong); }
 .pb-connector-filter .pb-channel-choices .pb-seg-item[aria-pressed="true"] { border-color: var(--pb-blue); }
 .pb-connector-filter p { margin: var(--sp-1) 0 0; color: var(--pb-muted); }
+.pb-slack-mentions {
+  display: grid;
+  gap: var(--sp-2);
+  max-width: 36rem;
+  line-height: 1.5;
+  white-space: normal;
+}
+.pb-slack-mentions > label { flex-wrap: wrap; border: none; padding: 0; cursor: text; }
+.pb-slack-mentions > label input { flex: 1 1 14rem; min-width: 0; max-width: 100%; }
+.pb-slack-mentions .pb-mention-error { color: var(--pb-ink); font-weight: 600; }

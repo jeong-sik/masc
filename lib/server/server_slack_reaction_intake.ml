@@ -82,7 +82,7 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
      | Slack_user_kind.Person { team_id = reactor_team_id } ->
        (* A guest can send messages. Reactions never grant a turn. *)
        (match
-          Server_slack_sender_gate.gate ~base_path:base_dir ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
+          Server_slack_sender_gate.gate ~direct_mention:false ~base_path:base_dir ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
             ~keeper_name ~channel_id ~event_id:event_ts ~user_id
             ~sender_team_id:(Some reactor_team_id)
             ~place:

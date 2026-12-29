@@ -269,11 +269,135 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
   check (list string) "nobody is told" [] !(rig.ephemerals)
 ;;
 
+let mention_patch (rig : Rig.t) ~enabled ~selection =
+  let base_path = rig.fixture.base_path in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"partner-requests" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let toml = Printf.sprintf {|[patch]
+name = "Partner requests"
+operator_authority = true
+enabled = %b
+[[cables]]
+id = "receive"
+from = "keeper:luna.out.connector_message"
+to = "keeper:luna.in.connector_turn"
+when = %S
+[[cables]]
+id = "reply"
+from = "keeper:luna.out.connector_answer"
+to = "keeper:luna.in.connector_reply"
+when = "writer:guest"
+review = ""
+|} enabled selection in
+  match Fs_compat.save_file_atomic path toml with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
+let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.team)
+    ?(profile = []) ?thread ts =
+  let payload =
+    `Assoc
+      ([ "type", `String "app_mention"; "user", `String user; "channel", `String channel
+       ; "text", `String "<@UOWNBOT> please review"; "ts", `String ts
+       ; "bot_id", `String "B0PARTNER"; "username", `String "Same Name"
+       ; "bot_profile", `Assoc [ "id", `String "B0PARTNER"; "team_id", `String workspace ] ]
+       @ profile @ Option.fold ~none:[] ~some:(fun root -> [ "thread_ts", `String root ]) thread)
+  in
+  match Gw.decode_event ~bot_user_id:(Some Rig.own_bot) ~team_id:(Some Rig.team)
+          ~event_type:"app_mention" ~payload with
+  | Ok event -> event
+  | Error detail -> fail detail
+;;
+
+let bot_handoff () =
+  Rig.with_rig @@ fun rig ->
+  let selection = "writer:guest;slack_mention:C123:U0ROBOT,UOWNBOT,U0SECOND" in
+  let submit event = Rig.receipt_label (rig.with_bot event) in
+  let root = "1710000000.000710" in
+  let first = bot_mention ~thread:root "1710000000.000711" in
+  mention_patch rig ~enabled:true ~selection:"writer:guest,bot";
+  check string "a bot writer filter is not an invitation" "bot_echo" (submit first);
+  mention_patch rig ~enabled:true ~selection;
+  List.iter (fun (what, event) -> check string what "bot_echo" (submit event))
+    [ "own bot even if listed", bot_mention ~user:Rig.own_bot "1710000000.000701"
+    ; "other user with same display name", bot_mention ~user:"U0THIRD" "1710000000.000702"
+    ; "other channel", bot_mention ~channel:Rig.other_channel "1710000000.000703"
+    ; "foreign workspace", bot_mention ~workspace:Rig.host_team "1710000000.000704"
+    ; "conflicting teams", bot_mention ~profile:[ "user_team", `String Rig.host_team ] "1710000000.000705"
+    ; "missing user", bot_mention ~user:"" "1710000000.000706"
+    ; "DM", bot_mention ~channel:"D0TEST" "1710000000.000707" ];
+  rig.drain ();
+  check (list string) "no bot notices" [] !(rig.ephemerals);
+  check int "no refused bot stored" 0 (fst (rig.kept ()));
+  check string "directly mentioned on the selected cable" "durable" (submit first);
+  check string "the first event can recover" "durable" (submit first);
+  check string "no ping-pong" "bot_echo" (submit (bot_mention ~thread:root "1710000000.000712"));
+  check string "one handoff even between bots" "bot_echo"
+    (submit (bot_mention ~user:"U0SECOND" ~thread:root "1710000000.000713"));
+  rig.drain ();
+  check int "one durable message" 1 (fst (rig.kept ()));
+  check int "one operation" 1
+    (List.length (List.sort_uniq String.compare
+       (List.map (fun (asked : Rig.asked) -> asked.operation_id) !(rig.asked))));
+  let route = (List.hd !(rig.asked)).delivery.continuation_channel in
+  let may post =
+    post (Runtime_account_access.keeper_access_environment ())
+      ~keeper:Rig.keeper ~app_workspace:(Some Rig.team) route
+  in
+  check bool "answer cable" true (may Slack_sender_access.may_post_guest_reply);
+  check bool "no ordinary post" false (may Slack_sender_access.may_post_reply);
+  check bool "no approval" false (may Slack_sender_access.may_post_approval);
+  check bool "no fork" false (List.exists Fun.id (offered_to_a_fork rig));
+  check string "new thread" "durable" (submit (bot_mention "1710000000.000714"));
+  check string "the root also reserves its thread" "bot_echo"
+    (submit (bot_mention ~thread:"1710000000.000714" "1710000000.000715"));
+  mention_patch rig ~enabled:false ~selection;
+  check bool "off before reply" false (may Slack_sender_access.may_post_guest_reply);
+  check string "off before admission" "bot_echo" (submit (bot_mention "1710000000.000716"));
+  mention_patch rig ~enabled:true ~selection:"writer:guest";
+  check bool "removed before the turn" true
+    (List.for_all (String.equal "refused") (judged_at_turn_start rig))
+;;
+
+let direct_mentions_do_not_change_invitations () =
+  Rig.with_rig @@ fun rig ->
+  let (_ : string) = Rig.grant_guest rig guest_subject in
+  let person = "U0NEW" in
+  let root = "1710000000.000720" in
+  let send ?(channel_id = Rig.channel) ?(mentions_bot = true)
+      ?(conversation = Gw.Public_channel) user_id ts =
+    Rig.receipt_label (rig.with_bot
+      (Rig.message ~channel_id ~thread_ts:None ~conversation:(Some conversation)
+         ~user_id ~ts ~mentions_bot ()))
+  in
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0NEW,U0ADMIN1";
+  check string "direct mention by a listed person" "durable" (send person root);
+  check string "no inherited join" "sender_not_linked"
+    (reply rig ~root ~user_id:person ~ts:"1710000000.000721" ());
+  check string "unmentioned" "sender_not_linked" (send ~mentions_bot:false person "1710000000.000722");
+  check string "another channel" "sender_not_linked"
+    (send ~channel_id:Rig.other_channel person "1710000000.000723");
+  check string "not a DM invitation" "sender_not_linked"
+    (send ~channel_id:"D0GUEST" ~conversation:Gw.Direct_message person "1710000000.000724");
+  check string "owner keeps their authority" "durable" (send "U0ADMIN1" "1710000000.000725");
+  check string "guest's own invitation still works elsewhere" "durable"
+    (send ~channel_id:Rig.other_channel guest "1710000000.000726");
+  rig.drain ();
+  check (list string) "roles" [ "guest"; "allowed"; "guest" ] (judged_at_turn_start rig);
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C456:U0NEW";
+  check (list string) "moving the channel affects only the channel grant"
+    [ "refused"; "allowed"; "guest" ] (judged_at_turn_start rig)
+;;
+
 let cases =
   [ test_case "a direct message" `Quick a_guest_s_direct_message_is_a_turn
   ; test_case "the Messages tab" `Quick the_messages_tab_is_a_guest_s_turn
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
   ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
+  ; test_case "one listed bot handoff in a Slack thread" `Quick bot_handoff
+  ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations
   ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join
   ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined

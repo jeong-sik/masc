@@ -6,6 +6,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import { recordSavedPatch } from './patchbay-cable-activity'
 import type { CableFocus } from './patchbay-cable-focus'
 import { parseChannelFilter } from '../../patchbay/patchbay-channel-filter'
+import { writerDraft } from '../../patchbay/patchbay-writer-filter'
 import { forgetUnwiredHidden, hiddenModulesByPatch, withoutPatch } from './patchbay-hidden-modules'
 import type { PatchbayPatch } from '../../patchbay/patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
@@ -102,6 +103,13 @@ export function usePatchSaves(input: {
 
   const save = async (move?: PendingMove): Promise<boolean> => {
     if (draft === null || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
+    for (const cable of draft.cables) {
+      const { error } = writerDraft(cable.whenFilter)
+      if (error === null) continue
+      focus.selectCable(cable.id)
+      setNotice(`저장하지 않았습니다. ${error}`)
+      return false
+    }
     const unchosen = draft.cables.find((cable) => parseChannelFilter(cable.whenFilter).kind === 'none_yet')
     if (unchosen !== undefined) {
       focus.selectCable(unchosen.id)

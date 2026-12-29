@@ -247,6 +247,10 @@ and gate_never_opens = function
 type cable_filter =
   | Filter_any
   | Filter_writers of Outside_text_laws.standing list
+  | Filter_slack_mentions of {
+      writers : Outside_text_laws.standing list option;
+      allow : Patchbay_slack_mentions.t;
+    }
   | Filter_channels of string Connector_laws.channel_choice
   | Filter_effects of Outside_text_laws.effect_kind list
   | Filter_verdict of verdict
@@ -255,10 +259,17 @@ type cable_filter =
   | Filter_has_ref of FC.payload_ref_kind
 
 let connector_selection = function
-  | Filter_any -> Outside_text_laws.All_channel_writers
-  | Filter_writers writers -> Outside_text_laws.Selected_writers writers
+  | Filter_any | Filter_slack_mentions { writers = None; _ } ->
+      Outside_text_laws.All_channel_writers
+  | Filter_writers writers | Filter_slack_mentions { writers = Some writers; _ } ->
+      Outside_text_laws.Selected_writers writers
   | Filter_channels _ | Filter_effects _ | Filter_verdict _ | Filter_tool_name _
   | Filter_goal_id _ | Filter_has_ref _ -> Outside_text_laws.No_connector_cable
+
+let slack_mentions = function
+  | Filter_slack_mentions { allow; _ } -> Some allow
+  | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+  | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ -> None
 
 let selects_writer filter writer =
   Outside_text_laws.choose_connector false (connector_selection filter) writer
@@ -267,7 +278,7 @@ let selects_writer filter writer =
 let tool_effects = function
   | Filter_any -> Outside_text_vocabulary.askable_effects
   | Filter_effects effects -> effects
-  | Filter_channels _ | Filter_writers _ | Filter_verdict _ | Filter_tool_name _
+  | Filter_channels _ | Filter_writers _ | Filter_slack_mentions _ | Filter_verdict _ | Filter_tool_name _
   | Filter_goal_id _ | Filter_has_ref _ -> []
 
 let selects_effect filter = Outside_text_laws.mem_effect (tool_effects filter)
@@ -540,7 +551,7 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
 let filter_matches_envelope filter (env : trigger_envelope) =
   match filter with
   | Filter_any -> true
-  | Filter_writers _ -> (
+  | Filter_writers _ | Filter_slack_mentions _ -> (
       match env.fact with
       | Connector_message writer | Connector_answer writer ->
           selects_writer filter writer
@@ -629,7 +640,7 @@ type filter_reading =
 let filter_asks_for_goal = function
   | Filter_goal_id _ -> true
   | Filter_has_ref kind -> FC.equal_payload_ref_kind kind FC.Goal_ref
-  | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+  | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
   | Filter_verdict _ | Filter_tool_name _ -> false
 
 let read_filter ~goal_links filter env =
@@ -759,7 +770,7 @@ let validate_utility (utility_id, (spec : utility_spec)) =
   | `Gate _ | `Fusion_seat _ -> []
   | `Switch branches -> (
       let reads_a_host_path = function
-        | _, (Filter_writers _ | Filter_channels _ | Filter_effects _) -> true
+        | _, (Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _) -> true
         | _, (Filter_any | Filter_verdict _ | Filter_tool_name _
              | Filter_goal_id _ | Filter_has_ref _) -> false
       in
@@ -778,7 +789,7 @@ let validate_filter_refs (cable : cable) =
     match cable.filter with
     | Filter_has_ref kind -> Some kind
     | Filter_goal_id _ -> Some FC.Goal_ref
-    | Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+    | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
     | Filter_verdict _ | Filter_tool_name _ -> None
   in
   match required with
@@ -798,13 +809,13 @@ let validate_tool_filter (cable : cable) =
       else
         [ Conflicting_tool_filter { cable_id = cable.id; source_tool; filter_tool } ]
   | ( FC.Mod_tool _,
-      (Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+      (Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
       | Filter_verdict _ | Filter_goal_id _ | Filter_has_ref _) )
   | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
  | FC.Mod_addon _
       | FC.Mod_utility _ | FC.Mod_walk _ ),
-      ( Filter_any | Filter_writers _ | Filter_channels _ | Filter_effects _
+      ( Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
       | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
       | Filter_has_ref _ ) ) ->
       []
@@ -816,13 +827,20 @@ let validate_connector_cable (cable : cable) =
     FC.is_connector_source cable.from_jack.port
     || FC.is_connector_target cable.to_jack.port
   in
+  let valid_writers writers =
+    List.for_all Outside_text_vocabulary.channel_writer writers
+    && Result.is_ok
+         (check_unique_non_blank (List.map Outside_text_vocabulary.standing writers))
+  in
   let valid =
     match cable.filter with
     | Filter_any -> true
-    | Filter_writers writers ->
-        channel && List.for_all Outside_text_vocabulary.channel_writer writers
-        && Result.is_ok
-             (check_unique_non_blank (List.map Outside_text_vocabulary.standing writers))
+    | Filter_writers writers -> channel && valid_writers writers
+    | Filter_slack_mentions { writers; _ } ->
+        FC.equal_out_port cable.from_jack.port FC.Out_connector_message
+        && FC.equal_in_port cable.to_jack.port FC.In_connector_turn
+        && Option.fold ~none:true ~some:valid_writers writers
+        && selects_writer cable.filter Outside_text_laws.Guest
     (* {!validate_owner_mention_cable} and {!validate_tool_input_cable} read
        these. *)
     | Filter_channels _ | Filter_effects _ -> true
@@ -843,7 +861,7 @@ let validate_owner_mention_cable (cable : cable) =
       []
   | Filter_channels _ when not from_owner_mention ->
       [ Channels_on_another_jack { cable_id = cable.id } ]
-  | Filter_channels _ | Filter_any | Filter_writers _ | Filter_effects _
+  | Filter_channels _ | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_effects _
   | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
       if from_owner_mention then
         [ Owner_mention_channels_missing { cable_id = cable.id } ]
@@ -866,14 +884,14 @@ let validate_tool_input_cable (cable : cable) =
     match cable.filter with
     | Filter_any -> now
     | Filter_effects kinds -> now && names_kinds kinds
-    | Filter_writers _ | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
+    | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
     | Filter_goal_id _ | Filter_has_ref _ ->
         false
   in
   let chooses_effects =
     match cable.filter with
     | Filter_effects _ -> true
-    | Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
+    | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_verdict _
     | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
         false
   in

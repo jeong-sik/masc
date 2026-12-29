@@ -37,6 +37,9 @@ export interface RefusedPatchFile {
 export type SlackGuestPath =
   | {
     readonly state: 'open'
+    /** Absent on a server predating channel mention lists. */
+    readonly patchId?: string
+    readonly mentionList?: boolean
     /** The kinds of call that wait for a person because of a guest. Null when the server could not read the rules. */
     readonly asks: readonly string[] | null
     /** Whether each answer to a guest is reviewed before it goes. */
@@ -132,9 +135,14 @@ function decodeAsks(raw: unknown): readonly string[] | null {
 function decodeGuestPath(raw: unknown): SlackGuestPath {
   if (!isRecord(raw)) throw new Error('Invalid guest path')
   switch (raw.state) {
-    case 'open':
+    case 'open': {
       if (typeof raw.reviewed !== 'boolean') throw new Error('Missing answer review of the guest path')
-      return { state: raw.state, asks: decodeAsks(raw.asks), reviewed: raw.reviewed }
+      const path = { state: 'open' as const, asks: decodeAsks(raw.asks), reviewed: raw.reviewed }
+      if (raw.patch_id === undefined && raw.mention_list === undefined) return path
+      const patchId = nonEmptyString(raw.patch_id)
+      if (!patchId || typeof raw.mention_list !== 'boolean') throw new Error('Invalid Slack mention list')
+      return { ...path, patchId, mentionList: raw.mention_list }
+    }
     case 'not_wired':
       return { state: raw.state }
     case 'off':

@@ -87,7 +87,7 @@ let read ~config_root ~keeper_name ~writer side =
   let concerns ~from_jack ~to_jack ~filter =
     let selected =
       match filter with
-      | Some (Patchbay_signal.Filter_writers _ as filter) ->
+      | Some ((Patchbay_signal.Filter_writers _ | Filter_slack_mentions _) as filter) ->
           Patchbay_signal.selects_writer filter writer
       | Some (Filter_any | Filter_channels _ | Filter_effects _ | Filter_verdict _
              | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
@@ -118,7 +118,7 @@ let takes_channel ~channel_id = function
       if Connector_laws.channel_chosen String.equal channels channel_id then
         Some channels
       else None
-  | Filter_any | Filter_writers _ | Filter_effects _ | Filter_verdict _
+  | Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_effects _ | Filter_verdict _
   | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
       None
 

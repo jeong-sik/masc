@@ -1,5 +1,5 @@
 /**
- * The channels each Keeper's own Slack app is in, for the cables that bring it the posts that call its owner.
+ * The channels each Keeper's own Slack app is in, for owner mentions and guest mention lists.
  *
  * The server keeps the names each app learned and answers them to the operator only
  * (`Query.gateSlackAppChannels`). Anyone else sends no request and reads the channel ids.
@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { fetchSlackAppChannelsGql, type GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
+import { writerDraft } from '../../patchbay/patchbay-writer-filter'
 import { parseOutJack, type PatchbayCable } from '../../patchbay/patchbay-model'
 
 export type SlackAppChannels =
@@ -21,14 +22,19 @@ type SlackChannelsByKeeper = ReadonlyMap<string, SlackAppChannels>
 const NOT_READ: SlackChannelsByKeeper = new Map()
 const BETWEEN_NAMES = '\n'
 
-/** The Keeper whose app's owner a cable's posts call. Null for every other cable. */
-export function ownerMentionKeeper(cable: Pick<PatchbayCable, 'fromJack'>): string | null {
+type ChannelCable = Pick<PatchbayCable, 'fromJack'> & Partial<Pick<PatchbayCable, 'whenFilter'>>
+
+/** Fetch only where the cable actually has a channel selection to edit or show. */
+export function slackChannelKeeper(cable: ChannelCable): string | null {
   const from = parseOutJack(cable.fromJack)
-  return from?.port.kind === 'owner_mention' && from.owner.kind === 'keeper' ? from.owner.name : null
+  if (from?.owner.kind !== 'keeper') return null
+  if (from.port.kind === 'owner_mention') return from.owner.name
+  return from.port.kind === 'connector_message' && writerDraft(cable.whenFilter ?? '').mentions !== null
+    ? from.owner.name : null
 }
 
-export function useSlackAppChannels(cables: readonly Pick<PatchbayCable, 'fromJack'>[]): SlackChannelsByKeeper {
-  return useChannelLists(cables.map(ownerMentionKeeper))
+export function useSlackAppChannels(cables: readonly ChannelCable[]): SlackChannelsByKeeper {
+  return useChannelLists(cables.map(slackChannelKeeper))
 }
 
 /** A drop asks for channels before there is a cable to read. */
@@ -66,7 +72,7 @@ function useChannelLists(names: readonly (string | null)[]): SlackChannelsByKeep
   return read?.request === request ? read.byKeeper : NOT_READ
 }
 
-export type ChannelNamesForCable = (cable: Pick<PatchbayCable, 'fromJack'>) => ChannelNames
+export type ChannelNamesForCable = (cable: ChannelCable) => ChannelNames
 
 const NO_NAMES: ChannelNames = new Map()
 
@@ -78,7 +84,7 @@ export function slackChannelNames(byKeeper: SlackChannelsByKeeper): ChannelNames
     if (list.kind === 'ready') names.set(keeper, new Map(list.channels.map(({ id, name }) => [id, name] as const)))
   }
   return (cable) => {
-    const keeper = ownerMentionKeeper(cable)
+    const keeper = slackChannelKeeper(cable)
     return keeper === null ? NO_NAMES : names.get(keeper) ?? NO_NAMES
   }
 }

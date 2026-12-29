@@ -97,7 +97,7 @@ let luna_app : Server_slack_gateway_app.gateway_app = { Server_slack_gateway_app
 (* A message without files, as luna's app records it from someone whose event
    named no workspace: the Keeper reads what was written. *)
 let record_external_attention ~content =
-  Server_slack_original_messages.record_external_attention ~app:luna_app
+  Server_slack_original_messages.record_external_attention ~bot_mention:false ~app:luna_app
     ~admission:
       { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
       ; viewing_context = None }

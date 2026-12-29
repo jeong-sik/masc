@@ -161,7 +161,7 @@ let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
   | Patchbay_signal.Filter_has_ref
       ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
       | FC.Schedule_occurrence_ref | FC.Check_ref )
-  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_channels _
+  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_slack_mentions _ | Patchbay_signal.Filter_channels _
   | Patchbay_signal.Filter_effects _ | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_goal_id _ ->
       Laws.FL_Other

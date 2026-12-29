@@ -252,6 +252,7 @@ describe('connector paths and walks on the rack', () => {
     expect(rack.getByTestId<HTMLFieldSetElement>('pb-cable-writers').disabled).toBe(true)
     await startEditing(container)
     const incoming = await selectCable('receive')
+    expect(rack.queryByTestId('pb-slack-mentions')).toBeNull()
     expect(incoming.getAllByRole('checkbox')).toHaveLength(5)
     expect(incoming.queryByText('외부 Add-on')).toBeNull()
     expect(incoming.getByRole('button', { name: '모든 작성자' }).getAttribute('aria-pressed')).toBe('true')
@@ -276,6 +277,84 @@ describe('connector paths and walks on the rack', () => {
     expect(reply).toContain('when = "any"')
     expect(reply).toContain('review = ""')
     expect(reply).not.toContain('gate =')
+  })
+
+  it('adds Slack members in selected channels on the request cable only, preserving the answer cable', async () => {
+    resetRelayEnvironmentForTest()
+    onTestFinished(resetAuthStateForTests)
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const asked: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const request = parseGraphqlRequest(String(input))
+      if (request?.op !== 'GateSlackAppChannelsReadQuery') return new Response('{}', { status: 503 })
+      asked.push(request.vars)
+      return new Response(JSON.stringify({
+        data: { gateSlackAppChannels: [{ mappingId: 'C123', name: 'partners' }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const saved: Array<{ id: string; toml: string }> = []
+    const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const rack = await mountConnectorPatch({
+      walks: [], cables: [
+        { ...request, whenFilter: 'writer:guest,linked_person' },
+        { ...answer, whenFilter: 'writer:guest' },
+      ],
+    }, { saved })
+    const select = async (id: string) => {
+      await act(async () => { fireEvent.click(rack.getByTestId(`patchbay-cable-${id}`).querySelector('.pb-cable-hit')!) })
+    }
+    const save = async () => { await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) }) }
+    await startEditing(container)
+    await select('reply')
+    expect(rack.queryByTestId('pb-slack-mentions')).toBeNull()
+    await select('receive')
+    expect(asked).toEqual([])
+    const panel = () => within(rack.getByTestId('pb-slack-mentions'))
+    await act(async () => { fireEvent.click(panel().getByRole('button', { name: '채널과 멤버 지정' })) })
+    await waitFor(() => expect(panel().getByRole('button', { name: '#partners' })).toBeTruthy())
+    expect(asked).toEqual([{ keeper: 'imp' }])
+    expect(panel().queryByRole('button', { name: '모든 채널' })).toBeNull()
+    await save()
+    expect(saved).toHaveLength(0)
+    await act(async () => { fireEvent.click(panel().getByRole('button', { name: '#partners' })) })
+    const enter = async (value: string) => {
+      await act(async () => { fireEvent.change(panel().getByLabelText('사람·봇의 Slack 멤버 ID'), { target: { value } }) })
+    }
+    await enter('U123,U123')
+    await save()
+    expect(saved).toHaveLength(0)
+    await enter('U123, W456')
+    await save()
+    expect(saved).toHaveLength(1)
+    const parsed = parseToml(saved[0]!.toml)
+    expect(parsed.patch).toMatchObject({ operator_authority: true })
+    expect(parsed.cables).toMatchObject([
+      { id: 'receive', when: 'writer:guest,linked_person;slack_mention:C123:U123,W456' },
+      { id: 'reply', when: 'writer:guest' },
+    ])
+  })
+
+  it('removes only the mention list from a stored request cable', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const rack = await mountConnectorPatch({
+      walks: [], cables: [
+        { ...request, whenFilter: 'writer:guest;slack_mention:C123:U123' },
+        { ...answer, whenFilter: 'writer:guest' },
+      ],
+    }, { saved })
+    await startEditing(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-cable-receive').querySelector('.pb-cable-hit')!) })
+    const panel = within(rack.getByTestId('pb-slack-mentions'))
+    expect(panel.getByLabelText<HTMLInputElement>('채널 ID').value).toBe('C123')
+    expect(panel.getByLabelText<HTMLInputElement>('사람·봇의 Slack 멤버 ID').value).toBe('U123')
+    await act(async () => { fireEvent.click(panel.getByRole('button', { name: '허용 목록 끄기' })) })
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(parseToml(saved[0]!.toml).cables).toMatchObject([
+      { id: 'receive', when: 'writer:guest' }, { id: 'reply', when: 'writer:guest' },
+    ])
   })
 
   it('picks the channels whose posts call the owner, and offers the jack to an operator only', async () => {

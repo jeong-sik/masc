@@ -31,7 +31,7 @@ import {
   type PatchbayUtility,
   type PatchbayWalk,
 } from '../../patchbay/patchbay-model'
-import { OwnerMentionChannels } from './patchbay-owner-mention'
+import { SlackChannelPicker } from './patchbay-channel-picker'
 import {
   FILTER_KIND_OPTIONS,
   isParsedFilterKind,
@@ -89,7 +89,8 @@ export interface CableStripProps {
   readonly writers: readonly string[]
   /** The kinds of tool call the approval rules name, for a tool cable's filter. */
   readonly effects: readonly string[]
-  /** The channels of the Slack app whose owner this cable's posts call; undefined while they are not read. */
+  readonly canListSlackGuests: boolean
+  /** The Keeper's Slack channels, undefined while they are not read. */
   readonly slackChannels: SlackAppChannels | undefined
   readonly channelNames: ChannelNames
   readonly gateChoices: GateBuilderContext
@@ -306,6 +307,8 @@ export function CableStrip(props: CableStripProps) {
       `}
       ${connector && html`
         <${ConnectorFilter}
+          allowMentions=${props.canListSlackGuests && parseOutJack(cable.fromJack)?.port.kind === 'connector_message'}
+          channels=${props.slackChannels}
           value=${cable.whenFilter}
           writers=${props.writers}
           disabled=${locked}
@@ -313,7 +316,7 @@ export function CableStrip(props: CableStripProps) {
         />
       `}
       ${ownerMentions && html`
-        <${OwnerMentionChannels}
+        <${SlackChannelPicker}
           value=${cable.whenFilter}
           disabled=${locked}
           channels=${props.slackChannels}

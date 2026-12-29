@@ -264,6 +264,7 @@ let deferred_names_absent_from ~declared_names ~actual_names =
 ;;
 
 let prepare_agent_setup
+      ~masc_tools
       ?preview
       ?observation_token
       ?(answer_source_ids = [])
@@ -402,7 +403,6 @@ let prepare_agent_setup
             (Skill_catalog_snapshot.identity_to_yojson diagnostic.identity))
          (Keeper_skill_catalog.error_to_string diagnostic.error))
     skill_diagnostics;
-  let masc_tools = Keeper_meta_contract.masc_tools meta in
   let capability_surface =
     Keeper_capability_surface.create_with_descriptors_policy
       ~masc_tools

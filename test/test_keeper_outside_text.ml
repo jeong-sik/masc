@@ -746,6 +746,50 @@ let test_owner_schedule () =
   check_delivery ()
 ;;
 
+let test_mention_guest_can_only_answer () =
+  with_slack @@ fun () ->
+  let source (installation : F.t) =
+    register_owner installation ~team ~owner;
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:installation.base_path in
+    let path = Patchbay_toml.patch_file_path ~config_root ~id:"slack" in
+    ok (Fs_compat.save_file_atomic path {|[patch]
+name = "list"
+operator_authority = true
+enabled = true
+[[cables]]
+id = "receive"
+from = "keeper:luna.out.connector_message"
+to = "keeper:luna.in.connector_turn"
+when = "writer:guest;slack_mention:C0CHAT:U0PARTNER"
+[[cables]]
+id = "reply"
+from = "keeper:luna.out.connector_answer"
+to = "keeper:luna.in.connector_reply"
+when = "writer:guest"
+review = ""
+|});
+    let user_id = "U0PARTNER" in
+    let environment = Runtime_account_access.Multi_account_zone installation.zone in
+    let place = Slack_sender_access.Channel { team_id = Some team; channel_id } in
+    let decision, registration = Slack_sender_access.decide_with_registration
+      ~direct_mention:true environment ~keeper:keeper_name ~sender_team_id:(Some team)
+      ~sender_user_id:user_id ~place in
+    match decision, registration with
+    | Guest { grant = Channel_mention; _ }, Some reference ->
+        let route = ok (Keeper_continuation_channel.slack ~sender_team_id:(Some team)
+          ~team_id:(Some team) ~channel_id ~thread_ts:(Some "100.000001") ~user_id) in
+        Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
+    | _ -> fail "a channel mention should reach the answer cable"
+  in
+  with_session ~source @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place:_ ~write:_ ->
+  check bool "the tool surface stays closed" true (Outside.reply_only turn);
+  List.iter (fun tool_name ->
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Reject _ -> ()
+    | Ask _ | Run -> failf "no tools for a mention-only guest: %s" tool_name)
+    [ "Execute"; "slack_slack_read_thread"; "masc_keeper_msg" ]
+;;
+
 let with_registered_invitation ?persist run =
   with_slack @@ fun () ->
   let user = "U0GUEST1" in
@@ -765,7 +809,7 @@ let with_registered_invitation ?persist run =
       match Slack_sender_access.decide_with_registration environment
               ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:user
               ~place:(Slack_sender_access.Direct_message (Some team)) with
-      | Guest { grant; _ }, Some reference
+      | Guest { grant = Invitation grant; _ }, Some reference
         when Authz_types.Slack_guest_grant_id.equal grant expected -> reference
       | _ -> fail "the admitted guest needs the current invitation"
     in
@@ -1956,6 +2000,7 @@ let () =
                 ; test_case "the app rechecks between admission and tool setup" `Quick
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "Slack mention list grants an answer only" `Quick test_mention_guest_can_only_answer
                 ; test_case "same last request after the window shrinks, different approvals"
                     `Quick test_same_last_request_different_approvals
                 ; test_case "an invitation changes while publishing the owner's approval"

@@ -271,6 +271,18 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(sent.filter(r => r.method === 'POST').map(r => r.url)).toEqual([SLACK_GUEST_CODES_PATH])
   })
 
+  it('takes an operator to the actual mention list without opening a new invitation', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const { sent } = guestServer({ list: () => jsonResp({
+      owner: OWNER, grants: [], invitations: [],
+      guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: true, asks: [], reviewed: false },
+    }) })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-guest-mentions')).toBeTruthy())
+    expect(view.getByRole('link').getAttribute('href')).toBe(`#${patchbayPath('partner-requests')}`)
+    expect(sent.map(r => r.method)).toEqual(['GET'])
+  })
+
   it('registers the owner only for the named Keeper and never sends a Slack ID', async () => {
     const { sent } = guestServer({ owner: { state: 'unregistered' } })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)

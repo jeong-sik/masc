@@ -280,12 +280,20 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
         ~reads_keeper:(String.equal "alpha") ~query () in
     Yojson.Safe.from_string response.body
   in
+  let common = strict
+      "{ keeperEfficiency { month fleet { turnsTotal } keepers { keeper turns calls } } }" in
+  let visible = common |> member "data" |> member "keeperEfficiency" |> member "keepers" in
+  Alcotest.(check int) "common query keeps all scoped calls" 3
+    (visible |> index 0 |> member "calls" |> to_int);
   List.iter
     (fun query ->
+      let response = strict query in
       Alcotest.(check bool) "a required measurement fails explicitly" true
-        (strict query |> member "errors" |> to_list <> []))
-    [ "{ keeperEfficiency { keepers { toolMs } } }"
-    ; "{ keeperEfficiency { fleet { toolSPerTurn } } }"
+        (response |> member "errors" |> to_list <> []);
+      Alcotest.(check bool) "a required measurement can invalidate the entire response" true
+        (member "data" response = `Null))
+    [ "{ keeperEfficiency { month keepers { keeper calls toolMs } } }"
+    ; "{ keeperEfficiency { keepers { keeper calls } fleet { turnsTotal toolSPerTurn } } }"
     ];
   let intact = strict
       "{ keeperEfficiency { fleet { callsPerTurn costUsdPerTurn inputTokensPerTurn outputTokensPerTurn } } }" in

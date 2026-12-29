@@ -8,6 +8,21 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 `keeper_artifact_publish(format="html")`로 게시한 문서는 대시보드에서 `sandbox=""` iframe으로 렌더링된다.
 평문을 길게 나열하기보다 표현 대상에 맞는 레이아웃·KPI 카드·인라인 `<svg>`·자동 차트 표로 구조를 드러낸다.
 
+## 0. 그리는 길 고르기
+
+| 문서 | 길 |
+|---|---|
+| 지표·표·기록을 읽고 찾는 보고서, 정기 보고 | 이 스킬의 부품으로 쓴다. 대시보드 테마를 따라간다 |
+| 첫인상·글꼴·그림이 내용만큼 중요한 페이지 (소개, 이야기, 발표, 포스터) | `design_*` 도구가 있으면 Design Studio에서 그린다. 그릴 때마다 그림과 잰 흠이 돌아와서, 게시하기 전에 보고 고친다 |
+
+Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
+
+1. `design_release`에 시안을 `draft`로 준다(`slow-bread/4`). 답에 발행한 판의 주소가 있다(`slow-bread@1.0.0`).
+2. `design_read`에 `"of": "slow-bread@1.0.0", "file": "page.html"`을 준다. 답에 저장된 파일의 `sha256`이 있다. 12,000바이트까지의 페이지는 파일 없이 글로 온다.
+3. `keeper_artifact_publish`에 `format="html"`과 함께 그 값을 `artifact`로 준다. 글로 온 페이지는 `content`로 준다.
+
+이 페이지는 글꼴과 그림을 안에 담고 있고 파운데이션을 끈 채 나간다. 그래서 대시보드와 공유 링크에서 그린 모습 그대로 보이고, 대시보드 테마를 따라가지 않는다. 아래 규칙은 이 스킬의 부품으로 쓰는 문서에 해당한다.
+
 ## 1. `sandbox=""` 실행 환경 규칙
 
 저장된 원본 HTML 바이트는 그대로 보존된다. 파운데이션 CSS는 보여 줄 때 덧붙는다.

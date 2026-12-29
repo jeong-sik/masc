@@ -85,7 +85,7 @@ let execute_keeper_probe (ctx : 'a context) ~keeper_caller keeper =
   let reply =
     if Keeper_access.check_in_process ~caller:keeper_caller ~keeper:resolved_name
          ~scope:Keeper_access_scope.Private_read
-    then Operator_keeper_reply.read ~base_dir:ctx.config.base_path ~keeper_name:resolved_name
+    then Operator_keeper_reply.read ~scope:Probe ~base_dir:ctx.config.base_path ~keeper_name:resolved_name
     else Keeper_status_runtime.Reply_not_read
   in
   let _, _, diagnostic = diagnostic ctx ~reply meta in
@@ -115,47 +115,94 @@ let execute_keeper_recover (ctx : 'a context) keeper =
   let* resolved_name, meta =
     resolve_keeper_meta_for_name ctx ~name:(Keeper_id.Keeper_name.to_string keeper)
   in
-  let before_health, _, before = diagnostic ctx ~reply:Reply_not_read meta in
+  let before_health, before_phase, before = diagnostic ctx ~reply:Reply_not_read meta in
   let answer outcome details =
     let status, state, recovered = recovery_fields outcome in
     Ok ( `Assoc ([ "recovery", `String state; "recovered", `Bool recovered; "before", before ]
                  @ details)
        , status )
   in
-  if not (Keeper_status_runtime.keeper_recoverable before_health) then
-    answer Not_required
-      [ "skipped_reason", `String "keeper is already healthy enough; recovery not required" ]
-  else
-    let invoke tool_name =
-      dispatch_keeper ctx ~tool_name ~args:(`Assoc [ "name", `String resolved_name ])
-    in
-    let* down = invoke "masc_keeper_down" in
-    let details = [ "down", Tool_result.data down ] in
-    match down with
-    | Tool_result.Failed err -> answer Stop_failed (("message", `String err.message) :: details)
-    | Tool_result.Deferred _ -> answer Stopping details
+  let invoke tool_name =
+    dispatch_keeper ctx ~tool_name ~args:(`Assoc [ "name", `String resolved_name ])
+  in
+  let start details =
+    let* up = invoke "masc_keeper_up" in
+    let details = ("up", Tool_result.data up) :: details in
+    match up with
+    | Tool_result.Failed err -> answer Start_failed (("message", `String err.message) :: details)
+    | Tool_result.Deferred _ -> answer Starting details
     | Tool_result.Completed _ ->
-      let* up = invoke "masc_keeper_up" in
-      let details = ("up", Tool_result.data up) :: details in
-      match up with
-      | Tool_result.Failed err -> answer Start_failed (("message", `String err.message) :: details)
-      | Tool_result.Deferred _ -> answer Starting details
-      | Tool_result.Completed _ ->
-        match resolve_keeper_meta_for_name ctx ~name:resolved_name with
-        | Error detail -> answer Unverified (("message", `String detail) :: details)
-        | Ok (_, meta) ->
-          let health, phase, after = diagnostic ctx ~reply:Reply_not_read meta in
-          let details = ("after", after) :: details in
-          match health with
-          | Keeper_types.KH_healthy | KH_idle -> answer Recovered details
-          | KH_offline when phase = Some Keeper_state_machine.Restarting ->
-            answer Starting details
-          | KH_offline | KH_failing ->
-            let message =
-              Printf.sprintf "keeper remained %s after recovery attempt"
-                (Keeper_status_runtime.keeper_health_to_string health)
-            in
-            answer Not_recovered (("message", `String message) :: details)
+      match resolve_keeper_meta_for_name ctx ~name:resolved_name with
+      | Error detail -> answer Unverified (("message", `String detail) :: details)
+      | Ok (_, after_meta) ->
+        let health, phase, after = diagnostic ctx ~reply:Reply_not_read after_meta in
+        let details = ("after", after) :: details in
+        match health with
+        | Keeper_types.KH_healthy | KH_idle -> answer Recovered details
+        | KH_offline when phase = Some Keeper_state_machine.Restarting ->
+          answer Starting details
+        | KH_offline | KH_failing ->
+          let message =
+            Printf.sprintf "keeper remained %s after recovery attempt"
+              (Keeper_status_runtime.keeper_health_to_string health)
+          in
+          answer Not_recovered (("message", `String message) :: details)
+  in
+  let stopping details =
+    answer Stopping (("next_action", `String "confirm_recovery_after_shutdown") :: details)
+  in
+  let with_shutdown details when_clear =
+    match Keeper_turn_lifecycle.active_operation ~config:ctx.config resolved_name with
+    | Error detail -> answer Unverified (("message", `String detail) :: details)
+    | Ok None -> when_clear ()
+    | Ok (Some operation) ->
+      let open Keeper_shutdown_types in
+      let details =
+        ("shutdown_operation_id", `String (Operation_id.to_string operation.operation_id)) ::
+        ("shutdown_phase", `String (phase_to_string operation.phase)) :: details
+      in
+      match operation.phase with
+      | Prepared | Joining_lanes | Joined_idle | Finalizing_tasks _ | Cleanup_ready _
+      | Finalized { completion = Completion_pending _; _ } -> stopping details
+      | Blocked _ | Reconciliation_required _
+      | Finalized { completion = Completion_delivery_failed _; _ } ->
+        answer Stop_failed (("next_action", `String "inspect_shutdown") :: details)
+      | Finalized { completion = (Completion_not_requested | Completion_delivered _); _ }
+      | Owner_absent _ | Operator_absence_acknowledged _ | Superseded _ ->
+        answer Unverified details
+  in
+  let registered () =
+    Keeper_registry.get ~base_path:ctx.config.base_path resolved_name
+  in
+  with_shutdown [] (fun () ->
+    if not (Keeper_status_runtime.keeper_recoverable before_health) then
+      answer Not_required
+        [ "skipped_reason", `String "keeper is already healthy enough; recovery not required" ]
+    else
+      match before_phase with
+      | Some Keeper_state_machine.Restarting -> answer Starting []
+      | Some Offline when Option.exists
+          (fun (entry : Keeper_registry.registry_entry) -> entry.conditions.launch_pending)
+          (registered ()) -> answer Starting []
+      | Some Draining -> stopping []
+      | None ->
+        (match registered () with
+         | None -> start []
+         | Some _ -> answer Unverified [])
+      | Some (Stopped | Crashed | Offline) -> start []
+      | Some (Paused | Running) ->
+        let* down = invoke "masc_keeper_down" in
+        let details = [ "down", Tool_result.data down ] in
+        match down with
+        | Tool_result.Failed err -> answer Stop_failed (("message", `String err.message) :: details)
+        | Tool_result.Deferred _ -> stopping details
+        | Tool_result.Completed _ ->
+          (* Submission can complete while the shutdown still owns admission.
+             Neither its acceptance nor a missing lane releases that fence. *)
+          with_shutdown details (fun () ->
+            match registered () with
+            | Some _ -> answer Unverified details
+            | None -> start details))
 
 let execute_keeper_message (ctx : 'a context) ~keeper ~message =
   let args =

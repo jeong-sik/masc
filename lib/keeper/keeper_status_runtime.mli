@@ -74,6 +74,8 @@ type reply_observation =
   | Reply_unavailable
   | Reply_never
   | Reply_unlinked
+  | Reply_outside_window
+  | Reply_without_answer of string
   | Reply_awaiting of string
   | Reply_failed of string
   | Reply_recorded of { request_row : string; reply_row : string; at : float }

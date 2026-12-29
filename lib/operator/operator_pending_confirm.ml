@@ -88,8 +88,8 @@ let target_of_entry (entry : pending_confirm) =
 (* The tool name each catalog action is recorded under, and how the action
    describes itself. Each function is total over the catalog: a new action
    stops the build here instead of going without a row in
-   [available_actions]. The name is a label. [keeper_recover] runs
-   [masc_keeper_down] and [masc_keeper_up]. *)
+   [available_actions]. The name is a label. [keeper_recover] stops a live failing lane
+   and starts only after the shutdown releases admission. *)
 let delegated_tool_name = function
   | Operator_action_catalog.Broadcast -> "masc_broadcast"
   | Operator_action_catalog.Task_inject -> "masc_add_task"
@@ -107,7 +107,7 @@ let action_description = function
     "Send a direct operator message to a keeper."
   | Operator_action_catalog.Keeper_probe -> "Immediate keeper diagnostic snapshot."
   | Operator_action_catalog.Keeper_recover ->
-    "Safe down/up recovery for stale/degraded keeper."
+    "Recover a degraded Keeper. If shutdown is pending, confirm recovery again once it finishes."
 ;;
 
 let available_action_of action : available_action =

@@ -1108,6 +1108,7 @@ let test_keeper_probe_and_recovery_evidence () =
   let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect ~finally:(fun () ->
     Keeper_registry.For_testing.clear ();
+    Keeper_shutdown_intake_fence.For_testing.reset ();
     Runtime_config_commit.For_testing.restore previous_runtime;
     cleanup_dir dir) @@ fun () ->
   init_runtime_default_for_snapshot dir;
@@ -1120,6 +1121,9 @@ let test_keeper_probe_and_recovery_evidence () =
   @@ fun _accounts ->
   let require = function Ok v -> v | Error e -> Alcotest.fail e in
   require (Keeper_meta_store.replace_snapshot config meta);
+  let (_ : unit) = Operator_tool.force_link in
+  ignore (Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config
+          |> Result.map_error Keeper_owner_registry.install_error_to_string |> require);
   let dispatches = ref [] in
   let command = ref (fun ~name ->
     Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ()) in
@@ -1192,6 +1196,19 @@ let test_keeper_probe_and_recovery_evidence () =
    | [ `Float _; `String user; `String reply ] ->
      Alcotest.(check (pair string string)) "evidence names both rows" (asked, replied) (user, reply)
    | _ -> Alcotest.fail "missing reply evidence");
+  ignore (ask (Key.Workspace_message (require (Key.Request_id.of_string "context"))));
+  ignore (ask (Key.Connector_message (require (Key.Request_id.of_string "conversation"))));
+  ignore (read "recorded");
+  let checkpoint = request "checkpoint" in
+  ignore (ask checkpoint);
+  ignore (require (Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:checkpoint
+    ~content:"interrupted" ~blocks:[Keeper_chat_blocks.Status { kind = Continuation_checkpoint }] ()));
+  ignore (read "no_visible_answer");
+  let empty = request "empty" in
+  ignore (ask empty);
+  ignore (require (Chat.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key:empty
+    ~content:"" ()));
+  ignore (read "no_visible_answer");
   let hidden =
     Operator_control.snapshot_json ~caller:Keeper_access.Unresolved_turn ~view:"keepers" config
     |> member "keepers" |> member "items" |> to_list
@@ -1216,11 +1233,12 @@ let test_keeper_probe_and_recovery_evidence () =
       (result |> member "recovered" |> to_bool)
   in
   recover "error" false;
+  Alcotest.(check (list string)) "no live lane to stop" ["masc_keeper_up"] !dispatches;
   command := (fun ~name ->
     Tool_result.make_deferred ~tool_name:name ~start_time:(Tool_timing.start ()) ());
   recover "deferred" false;
-  Alcotest.(check (list string)) "no start while stop is pending"
-    [ "masc_keeper_down" ] !dispatches;
+  Alcotest.(check (list string)) "start accepted and pending"
+    [ "masc_keeper_up" ] !dispatches;
   command := (fun ~name ->
     if String.equal name "masc_keeper_up" then (
       match Keeper_registry.register_restarting ~base_path:base_dir keeper_name meta with
@@ -1228,6 +1246,8 @@ let test_keeper_probe_and_recovery_evidence () =
       | Error _ -> Alcotest.fail "restart registration failed");
     Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ());
   recover "deferred" false;
+  recover "deferred" false;
+  Alcotest.(check (list string)) "an existing restart is not stopped" [] !dispatches;
   Keeper_registry.For_testing.unregister ~base_path:base_dir keeper_name;
   command := (fun ~name ->
     if String.equal name "masc_keeper_up" then
@@ -1235,7 +1255,67 @@ let test_keeper_probe_and_recovery_evidence () =
     Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ());
   recover "ok" true;
   recover "ok" false;
-  Alcotest.(check (list string)) "no restart for a running keeper" [] !dispatches
+  Alcotest.(check (list string)) "no restart for a running keeper" [] !dispatches;
+  let entry = Option.get (Keeper_registry.get ~base_path:base_dir keeper_name) in
+  Alcotest.(check bool) "running lane has a failure" true
+    (Keeper_registry.record_heartbeat_failure_exact entry ~consecutive:1);
+  command := (fun ~name ->
+    Alcotest.(check string) "accepted stop cannot start a new lane" "masc_keeper_down" name;
+    let operation =
+      Keeper_shutdown_prepare_join.prepare ~config ~entry
+        ~request:{ actor = "operator"; cleanup_intent =
+          { reason = Operator_stop_retain_meta; remove_session = false } }
+      |> Result.map_error Keeper_shutdown_prepare_join.error_to_string |> require
+    in
+    Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ())
+      ~data:(Keeper_turn_lifecycle.operation_json ~accepted:true operation) ());
+  recover "deferred" false;
+  Alcotest.(check (list string)) "one stop durably prepared, no start" ["masc_keeper_down"] !dispatches
+;;
+
+let test_reply_for_batched_member () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let base_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_dir) @@ fun () ->
+  let module Store = Keeper_chat_operation_store in
+  let module Queue = Keeper_chat_operation_queue in
+  let module Id = Keeper_chat_operation.Operation_id in
+  let module Key = Keeper_chat_delivery_identity in
+  let module Chat = Keeper_chat_store in
+  let require = function Ok value -> value | Error e -> Alcotest.fail e in
+  let checked result = require (Result.map_error Store.error_to_string result) in
+  let keeper_name = "batch-member" in
+  let path = Store.path_for_keeper
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:base_dir) ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let leader = require (Id.of_string "batch-leader") and member = require (Id.of_string "batch-member") in
+  let key id = Key.Operation (require (Key.Request_id.of_string (Id.to_string id))) in
+  let store = checked (Store.open_or_create ~path) in
+  let input text = `Assoc ["text", `String text] in
+  Fun.protect ~finally:(fun () -> checked (Store.close store)) (fun () ->
+    List.iter (fun operation_id ->
+      ignore (checked (Queue.submit store ~now:1. ~operation_id
+        ~source:(`Assoc ["kind", `String "dashboard"; "identity", `String "operator"])
+        ~input:(input (Id.to_string operation_id)))))
+      [leader; member];
+    let batch _ _ = Ok (Some {Queue.members = [leader; member]; input = input "combined"}) in
+    ignore (checked (Queue.claim_next ~batch store ~now:2.) |> Option.get));
+  let id = function Chat.Appended {row_id} | Chat.Already_present {row_id} -> row_id in
+  let ask operation =
+    require (Chat.append_user_message_once ~base_dir ~keeper_name ~delivery_key:(key operation)
+      ~content:(Id.to_string operation)
+      ~speaker:{ speaker_id=None; speaker_name=None; speaker_authority=Chat.Owner } ()) |> id
+  in
+  ignore (ask leader);
+  let expected_request = ask member in
+  let expected_reply = require (Chat.append_assistant_message_once ~base_dir ~keeper_name
+      ~delivery_key:(key leader) ~content:"one answer for the batch" ()) |> id in
+  match Operator_keeper_reply.read ~scope:Probe ~base_dir ~keeper_name with
+  | Keeper_status_runtime.Reply_recorded { request_row; reply_row; _ } ->
+    Alcotest.(check (pair string string)) "member links to its execution's reply"
+      (expected_request, expected_reply) (request_row, reply_row)
+  | _ -> Alcotest.fail "the accepted member did not find its batch reply"
 ;;
 
 let unread_keepers keepers =
@@ -1719,6 +1799,7 @@ let () =
             test_diagnostic_health_is_a_projection_of_phase_and_turns;
           Alcotest.test_case "probe and recovery use recorded evidence" `Quick
             test_keeper_probe_and_recovery_evidence;
+          Alcotest.test_case "a batched request shares the leader reply" `Quick test_reply_for_batched_member;
           Alcotest.test_case
             "a failing keeper is probed and stays recoverable"
             `Quick

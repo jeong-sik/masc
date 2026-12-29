@@ -92,6 +92,8 @@ type reply_observation =
   | Reply_unavailable
   | Reply_never
   | Reply_unlinked
+  | Reply_outside_window
+  | Reply_without_answer of string
   | Reply_awaiting of string
   | Reply_failed of string
   | Reply_recorded of { request_row : string; reply_row : string; at : float }
@@ -104,6 +106,8 @@ let reply_fields reply =
   | Reply_never -> [ status "never" ]
   | Reply_unavailable -> [ status "unavailable" ]
   | Reply_unlinked -> [ status "unlinked" ]
+  | Reply_outside_window -> [ status "outside_window" ]
+  | Reply_without_answer id -> [ status "no_visible_answer"; request id ]
   | Reply_awaiting id -> [ status "awaiting_reply"; request id ]
   | Reply_failed id -> [ status "failed"; request id ]
   | Reply_recorded { request_row; reply_row; at } ->

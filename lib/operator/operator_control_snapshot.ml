@@ -259,7 +259,7 @@ let keepers_json ~caller ~profile_snapshot ~keeper_names (config : Workspace.con
                   let now_ts = Time_compat.now () in
                   let reply =
                     if words then
-                      Operator_keeper_reply.read ~base_dir:config.base_path ~keeper_name:meta.name
+                      Operator_keeper_reply.read ~scope:Overview ~base_dir:config.base_path ~keeper_name:meta.name
                     else Keeper_status_runtime.Reply_not_read
                   in
                   let diagnostic =

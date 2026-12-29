@@ -34,9 +34,8 @@ private struct SequencerAddress: Equatable {
     }
 }
 
-// ALSA numbers clients as they appear, so an address does not name the same
-// device after a reconnection. Only a unique combination of names and port
-// number is selectable. Enumeration order cannot distinguish matching ports.
+// ALSA addresses identify current ports. The sequencer exposes no persistent
+// device identity suitable for restoring a saved selection.
 private struct SequencerPort {
     let client: Int32, port: Int32, capability: Int32
     let clientName: String, portName: String
@@ -45,11 +44,8 @@ private struct SequencerPort {
         let needed = kind == .source ? SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ : SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE
         return capability & needed == needed
     }
-    func isTwin(of other: Self) -> Bool { port == other.port && clientName == other.clientName && portName == other.portName }
-    func uid(_ kind: MidiEndpointKind) -> Int32 {
-        var digest = Digest()
-        digest.update(Data([kind == .source ? "source" : "destination", clientName, String(port), portName].joined(separator: "\0").utf8))
-        return Int32(bitPattern: digest.finish().prefix(4).reduce(0) { $0 << 8 | UInt32($1) })
+    func address(_ kind: MidiEndpointKind) -> SequencerAddress {
+        SequencerAddress(kind: kind, client: client, port: port)
     }
 }
 
@@ -91,39 +87,109 @@ enum MidiDriver {
     }
     private static func port(_ endpoint: MidiEndpoint) throws -> (port: SequencerPort, kind: MidiEndpointKind) {
         let address = try SequencerAddress(endpoint)
-        let available = try ports()
-        guard let found = available.first(where: { $0.client == address.client && $0.port == address.port }), found.serves(address.kind) else {
+        guard let found = try ports().first(where: { $0.client == address.client && $0.port == address.port }), found.serves(address.kind) else {
             throw MidiFailure("the MIDI \(address.kind) is no longer connected")
-        }
-        guard !hasTwin(found, in: available) else {
-            throw MidiFailure("the MIDI ports share a name and port number; leave just the intended device connected and select it again")
         }
         return (found, address.kind)
     }
-    private static func hasTwin(_ candidate: SequencerPort, in available: [SequencerPort]) -> Bool {
-        available.contains { $0.client != candidate.client && candidate.isTwin(of: $0) }
-    }
+
     static func endpoints(_ kind: MidiEndpointKind) throws -> [MidiEndpoint] {
         guard kind != .other else { throw MidiFailure("only MIDI sources and destinations can be listed") }
-        let available = try ports()
-        return available.filter { $0.serves(kind) && !hasTwin($0, in: available) }
-            .map { SequencerAddress(kind: kind, client: $0.client, port: $0.port).endpoint }
+        return try ports().filter { $0.serves(kind) }.map { $0.address(kind).endpoint }
     }
-    static func find(_ uid: Int32) throws -> (endpoint: MidiEndpoint, kind: MidiEndpointKind) {
-        let ports = try ports()
-        let found = [MidiEndpointKind.source, .destination].flatMap { kind in
-            ports.filter { $0.serves(kind) && $0.uid(kind) == uid }.map { (port: $0, kind: kind) }
+
+    static func catalog(_ kind: MidiEndpointKind) throws -> [[String: Any]] {
+        try ports().filter { $0.serves(kind) }.map {
+            ["name": $0.displayName, "address": "\($0.client):\($0.port)", "selection": "live"]
         }
-        guard let match = found.first else { throw MidiFailure("the selected MIDI endpoint is not connected") }
-        guard found.count == 1, !hasTwin(match.port, in: ports) else {
-            throw MidiFailure("the selected MIDI identity names several endpoints; leave just the intended device connected and select it again")
-        }
-        let address = SequencerAddress(kind: match.kind, client: match.port.client, port: match.port.port)
-        return (address.endpoint, address.kind)
     }
+
+    private static let selectionLock = NSLock()
+    nonisolated(unsafe) private static var monitor: SequencerReader?
+    nonisolated(unsafe) private static var revision: Int32 = 0
+    nonisolated(unsafe) private static var selections: [UInt32: (address: SequencerAddress, uid: Int32)] = [:]
+    nonisolated(unsafe) private static var invalidated = Set<MidiEndpoint>()
+
+    // Open the announcement subscription before showing the catalog. It stays
+    // open for the whole command, so a reused address cannot revive a pin.
+    static func enableLiveSelection() throws {
+        // Open the catalog's own client before observing changes.
+        _ = try ports()
+        selectionLock.lock(); defer { selectionLock.unlock() }
+        monitor = try SequencerReader(name: "MASC MIDI selection")
+    }
+
+    // Called with selectionLock held. Losing events invalidates every pin.
+    private static func refreshTopology() throws {
+        guard let monitor else { throw MidiFailure("MIDI devices must be selected in this running command") }
+        do {
+            try monitor.drain { event in
+                var client: Int32 = 0, port: Int32 = 0
+                guard masc_seq_topology(event, &client, &port) != 0 else { return }
+                revision &+= 1
+                for pin in selections.values where pin.address.client == client && (port < 0 || pin.address.port == port) {
+                    invalidated.insert(pin.address.endpoint)
+                }
+            }
+        } catch {
+            invalidated.formUnion(selections.values.map { $0.address.endpoint })
+            throw error
+        }
+    }
+
+    static func selected(_ text: String, kind: MidiEndpointKind) throws -> (endpoint: MidiEndpoint, uid: Int32) {
+        guard text == "choose" else {
+            throw MidiFailure("Linux MIDI does not restore saved device IDs; use choose in the running playback or recording command")
+        }
+        let key: UInt32 = kind == .source ? 1 : 2
+        let snapshot: (ports: [SequencerPort], revision: Int32)
+        selectionLock.lock()
+        do {
+            defer { selectionLock.unlock() }
+            try refreshTopology()
+            if let pin = selections[key] {
+                guard !invalidated.contains(pin.address.endpoint) else { throw MidiFailure("the selected MIDI port changed; start a fresh selection") }
+                return (pin.address.endpoint, pin.uid)
+            }
+            let available = try ports().filter { $0.serves(kind) && $0.capability & SND_SEQ_PORT_CAP_INACTIVE == 0 }
+            let observed = revision
+            try refreshTopology()
+            guard revision == observed else { throw MidiFailure("the MIDI catalog changed; start a fresh selection") }
+            guard !available.isEmpty else { throw MidiFailure("no connected MIDI \(kind) is available") }
+            snapshot = (available, observed)
+        }
+        let options: [[String: Any]] = snapshot.ports.enumerated().map { index, port in
+            ["choice": index + 1, "name": port.displayName, "address": "\(port.client):\(port.port)"]
+        }
+        try emit(["kind": "midi-select", "direction": kind == .source ? "source" : "destination", "ports": options])
+        for (index, port) in snapshot.ports.enumerated() {
+            report("\(index + 1)  \(port.displayName) [\(port.client):\(port.port)]")
+        }
+        report("Choose one MIDI port by number:")
+        guard let line = readLine(), let choice = Int(line), (1...options.count).contains(choice) else {
+            throw MidiFailure("choose a number from the current MIDI port list")
+        }
+        let address = snapshot.ports[choice - 1].address(kind)
+        selectionLock.lock(); defer { selectionLock.unlock() }
+        try refreshTopology()
+        guard revision == snapshot.revision else { throw MidiFailure("the MIDI catalog changed; start a fresh selection") }
+        let uid = Int32(key)
+        selections[key] = (address, uid)
+        return (address.endpoint, uid)
+    }
+
+    fileprivate static func pinnedUID(_ endpoint: MidiEndpoint) throws -> Int32 {
+        selectionLock.lock(); defer { selectionLock.unlock() }
+        try refreshTopology()
+        guard !invalidated.contains(endpoint), let pin = selections.values.first(where: { $0.address.endpoint == endpoint }) else {
+            throw MidiFailure("the selected MIDI port changed; start a fresh selection")
+        }
+        return pin.uid
+    }
+
     static func state(_ endpoint: MidiEndpoint) throws -> MidiEndpointState {
         let found = try port(endpoint)
-        return MidiEndpointState(uid: found.port.uid(found.kind), offline: found.port.capability & SND_SEQ_PORT_CAP_INACTIVE != 0)
+        return MidiEndpointState(uid: try pinnedUID(endpoint), offline: found.port.capability & SND_SEQ_PORT_CAP_INACTIVE != 0)
     }
     static func name(_ endpoint: MidiEndpoint) throws -> String { try port(endpoint).port.displayName }
     static func portName(_ endpoint: MidiEndpoint) throws -> String { try port(endpoint).port.portName }
@@ -157,13 +223,13 @@ enum MidiDriver {
 private final class SequencerOutput {
     // Applications expect SysEx in pieces of at most this size.
     private static let exclusivePiece = 256
-    private let lock = NSLock(), handle: OpaquePointer, port: Int32, coder: OpaquePointer
+    private let lock = NSLock(), handle: OpaquePointer, coder: OpaquePointer
+    private var outputPorts: [MidiEndpoint: Int32] = [:]
     private let announcements: SequencerReader
     init(_ changed: @escaping () -> Void) throws {
         announcements = try SequencerReader(name: "MASC MIDI output changes")
         let handle = try openSequencer("MASC MIDI output", SND_SEQ_OPEN_OUTPUT)
         do {
-            port = try openPort(handle, "MASC MIDI output", SND_SEQ_PORT_CAP_READ)
             var created: OpaquePointer?
             try checked(snd_midi_event_new(16, &created), "create the MIDI byte encoder")
             guard let created else { throw MidiFailure("the MIDI byte encoder is unavailable") }
@@ -177,16 +243,27 @@ private final class SequencerOutput {
     // The kernel opens a hardware port when something connects to it, and
     // drops what is sent to one that is not connected.
     func attach(_ address: SequencerAddress) throws {
-        let status = snd_seq_connect_to(handle, port, address.client, address.port)
-        guard status != -EBUSY else { return } // already connected
-        try checked(status, "connect the MIDI destination")
+        lock.lock(); defer { lock.unlock() }
+        _ = try MidiDriver.pinnedUID(address.endpoint)
+        if outputPorts[address.endpoint] != nil { return }
+        let port = try openPort(handle, "MASC MIDI output", SND_SEQ_PORT_CAP_READ)
+        do {
+            try checked(snd_seq_connect_to(handle, port, address.client, address.port), "connect the MIDI destination")
+            _ = try MidiDriver.pinnedUID(address.endpoint)
+            outputPorts[address.endpoint] = port
+        } catch {
+            snd_seq_delete_simple_port(handle, port)
+            throw error
+        }
     }
     func send(_ bytes: [UInt8], to address: SequencerAddress) throws {
         lock.lock(); defer { lock.unlock() }
         guard let status = bytes.first else { return }
+        _ = try MidiDriver.pinnedUID(address.endpoint)
+        guard let port = outputPorts[address.endpoint] else { throw MidiFailure("the MIDI destination has no subscription") }
         var event = snd_seq_event_t()
         func deliver() throws {
-            masc_seq_address(&event, port, address.client, address.port)
+            masc_seq_subscribers(&event, port)
             try checked(snd_seq_event_output_direct(handle, &event), "send a MIDI event")
         }
         // A message that does not start with a status continues a SysEx.
@@ -265,6 +342,16 @@ private final class SequencerReader {
             if let event { try receive(event) }
         }
     }
+    // A separate, non-threaded subscriber keeps selection in step with ALSA.
+    func drain(_ receive: (UnsafePointer<snd_seq_event_t>) -> Void) throws {
+        while true {
+            var event: UnsafeMutablePointer<snd_seq_event_t>?
+            let status = snd_seq_event_input(handle, &event)
+            if status == -EAGAIN { return }
+            try checked(status, "read ALSA topology")
+            if let event { receive(UnsafePointer(event)) }
+        }
+    }
     func close() { try? wake.fileHandleForWriting.close() }
 }
 
@@ -324,9 +411,12 @@ final class MidiInputPort {
     deinit { reader.close() }
     func connect(_ source: MidiEndpoint) throws {
         let address = try SequencerAddress(source)
-        input.open(source)
-        do { try checked(snd_seq_connect_from(reader.handle, reader.port, address.client, address.port), "connect the MIDI source") }
-        catch { input.forget(source); throw error }
+        _ = try MidiDriver.pinnedUID(source)
+        do {
+            try checked(snd_seq_connect_from(reader.handle, reader.port, address.client, address.port), "connect the MIDI source")
+            _ = try MidiDriver.pinnedUID(source)
+            input.open(source)
+        } catch { input.forget(source); throw error }
     }
     func disconnect(_ source: MidiEndpoint) {
         input.forget(source)

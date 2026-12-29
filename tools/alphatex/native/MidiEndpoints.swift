@@ -22,11 +22,30 @@ struct MidiDelivery {
     let packets: [MidiPacket]
 }
 
+enum MidiDeviceSelection {
+    case uniqueID(Int32)
+    case live
+
+    init?(_ text: String) {
+#if canImport(CAlsa)
+        guard text == "choose" else { return nil }
+        self = .live
+#else
+        guard let uid = Int32(text), String(uid) == text else { return nil }
+        self = .uniqueID(uid)
+#endif
+    }
+}
+
 private func selectedEndpoint(_ text: String, _ kind: MidiEndpointKind) throws -> (endpoint: MidiEndpoint, uid: Int32) {
+#if canImport(CAlsa)
+    return try MidiDriver.selected(text, kind: kind)
+#else
     guard let uid = Int32(text), String(uid) == text else { throw MidiFailure("choose a MIDI \(kind) by its exact unique ID") }
     let found = try MidiDriver.find(uid)
     guard found.endpoint != 0, found.kind == kind else { throw MidiFailure("selected MIDI object is not a \(kind)") }
     return (found.endpoint, uid)
+#endif
 }
 // A lookup or listing of unrelated endpoints may race their removal. Validate
 // only the selected reference, including reuse with a different identity.

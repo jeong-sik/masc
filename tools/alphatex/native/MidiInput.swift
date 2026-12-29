@@ -3,6 +3,9 @@ import Foundation
 // Discovery enumerates sources only. It creates no client, port, callback,
 // capture stream or destination; arming revalidates the selected exact UID.
 func inputSources() throws -> [[String: Any]] {
+#if canImport(CAlsa)
+    return try MidiDriver.catalog(.source)
+#else
     var identities = Set<Int32>()
     return try MidiDriver.endpoints(.source).map { endpoint in
         guard endpoint != 0 else { throw MidiFailure("MIDI source catalog changed; refresh it") }
@@ -11,6 +14,7 @@ func inputSources() throws -> [[String: Any]] {
         guard input.source.endpoint == endpoint, identities.insert(uid).inserted else { throw MidiFailure("MIDI source catalog identity changed; refresh it") }
         return ["id": String(uid), "name": input.name]
     }
+#endif
 }
 
 // The callback only reserves/copies input. One packet is exposed at a time;
@@ -149,6 +153,9 @@ final class MidiInput {
                 try emit(["kind": "midi-sources", "schemaVersion": 1, "sources": inputSources()]); return
             }
             guard args.count == 2, args[0] == "--source" else { throw MidiFailure("usage: music-midi-input --sources | --source MIDI_UID") }
+#if canImport(CAlsa)
+            if args[1] == "choose" { try MidiDriver.enableLiveSelection() }
+#endif
             let owner = try MidiInput(source: args[1])
             owner.onClosed = { error in exit(error == nil ? 0 : 1) }
             let signals = onStopSignals { owner.abort(MidiFailure("MIDI input interrupted by signal")) }

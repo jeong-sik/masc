@@ -2050,9 +2050,8 @@ let account_of (row : Runtime_model_services.t) =
   | Error detail -> failf "no account of %s: %s" (Runtime_service.name row.service) detail
 ;;
 
-(* A screen describes a model it offers with what it was told: the window, the
-   tools, and every level where nobody says which the model takes. What it
-   leaves out stays as it was known, the switch of a model without levels too. *)
+(* An explicit declaration can list every level. Facts it leaves out stay as
+   they were, including the switch of a model without levels. *)
 let test_a_model_is_described_as_it_is_offered () =
   let module Effort = Llm_provider.Reasoning_effort in
   let but_off names = List.filter (fun name -> name <> Effort.to_string None_) names in
@@ -2108,9 +2107,8 @@ let test_a_model_is_described_as_it_is_offered () =
     (List.mem true (List.map turning_on_and_off rows))
 ;;
 
-(* No list has a name that somebody types. A screen offers it the levels its
-   service says, or where nobody says any, all of them beside a table that lists
-   them. A save takes what the screen then sends, and nothing it left out. *)
+(* A typed model takes the levels the service or an explicit declaration
+   permits. Reopening the file must preserve the declared subset. *)
 let test_a_typed_model_takes_what_its_service_says () =
   Eio_main.run
   @@ fun _ ->
@@ -2120,7 +2118,7 @@ let test_a_typed_model_takes_what_its_service_says () =
   let answer_of (row : Runtime_model_services.t) =
     let service = Runtime_service.name row.service in
     let before = file ^ "\n" ^ account_of row in
-    with_file before (fun ~path ~write ~read:_ ->
+    with_file before (fun ~path ~write ~read ->
       let known efforts : Edit.change =
         Describe_model
           { service = row.service
@@ -2155,6 +2153,15 @@ let test_a_typed_model_takes_what_its_service_says () =
       with
       | Unasked reason -> failf "%s could not be asked: %s" service reason
       | Unsaid ->
+        check bool (service ^ " accepts high alone") true
+          (is_saved [ known (Some (Some [ High ])); asked [ High ] ]);
+        let reopened = read () in
+        check levels (service ^ " offers just high on reload") (Some [ "high" ])
+          (levels_of reopened row.service ~model);
+        (match save ~path ~on:reopened [ asked [ Max ] ] with
+         | Error (Models_refused _) -> ()
+         | Error error -> failf "%s: %s" service (failure error)
+         | Ok _ -> failf "%s admitted an undeclared effort" service);
         check bool (service ^ " takes any of them, once listed") true
           (is_saved [ known all_levels; asked but_off ]);
         `Nobody_says

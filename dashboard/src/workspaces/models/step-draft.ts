@@ -19,7 +19,7 @@ import {
 import { callersOf, callerSpot, type Part } from './parts'
 import { modelManner, NO_EFFORT, THINKING_ON, tokenWords } from './words'
 
-/** Every effort there is, for a model nobody has named the efforts of. What is chosen of them is sent as it is. */
+/** Names a person can choose, independent of a model's supported levels. */
 export const ALL_EFFORTS: readonly string[] = serverContract.efforts
 
 /** What a person says of a model its service does not describe. `null` is what nobody has said yet. */
@@ -226,11 +226,20 @@ export function alsoChanged(settings: ModelSettings, draft: StepDraft, here: Cal
   return callersOf(settings, draft.service, draft.model).filter((caller) => here === null || callerSpot(caller) !== callerSpot(here))
 }
 
-/**
- * What has to be written of the models before `steps` can call them. The first effort chosen for a model of an API
- * that nobody has named the efforts of comes with all of them: the server takes only one that is named. It does not
- * take the one of a step it refuses, so that one counts for nothing.
- */
+/** The server requires an explicit allowlist for some API models. An edit can
+ * declare the levels it asks for and keep levels used by already admitted steps.
+ * Refused steps elsewhere and unselected menu items provide no evidence. */
+function effortsToDeclare(before: ModelSettings, draft: StepDraft, calls: readonly ModelStep[]): readonly string[] | undefined {
+  if (serviceNamed(before, draft.service)?.kind !== 'API' || howItThinks(before, draft).efforts) return undefined
+  const levels = (steps: readonly ModelStep[]) =>
+    steps.flatMap((step) => (!step.refusal && typeof step.effort === 'string' ? [step.effort] : []))
+  const admitted = new Set(levels(everyStep(before).filter(callsOf(draft))))
+  const requested = levels(calls)
+  if (!requested.some((level) => !admitted.has(level))) return undefined
+  for (const level of requested) admitted.add(level)
+  return ALL_EFFORTS.filter((level) => admitted.has(level))
+}
+
 export function describeChanges(before: ModelSettings, steps: readonly ModelStep[], drafts: readonly StepDraft[]): readonly Change[] {
   return drafts.flatMap((draft, index): readonly Change[] => {
     if (drafts.findIndex(callsOf(draft)) !== index) return []
@@ -239,18 +248,17 @@ export function describeChanges(before: ModelSettings, steps: readonly ModelStep
     if (calls.length === 0) return []
     const isApi = serviceNamed(before, service)?.kind === 'API'
     const offer = offerOf(before, service, model)
-    const had = new Set(everyStep(before).filter((step) => callsOf(draft)(step) && !step.refusal).map((step) => step.effort ?? null))
-    const isNewEffort = isApi && !howItThinks(before, draft).efforts && calls.some((step) => typeof step.effort === 'string' && !had.has(step.effort))
+    const efforts = effortsToDeclare(before, draft, calls)
     const said = saidOf(draft)
     const readsImages = offer ? null : draft.listed?.takesImages
-    if (!said && !isNewEffort) return []
+    if (!said && !efforts) return []
     return [{
       change: 'describe_model',
       service,
       model,
       max_context: said?.window ?? (offer?.described ? offer.window ?? null : null),
       ...(isApi && { tools_support: said?.tools ?? offer?.takesTools ?? true }),
-      ...(isNewEffort && { efforts: ALL_EFFORTS }),
+      ...(efforts && { efforts }),
       ...(isApi && typeof readsImages === 'boolean' && { images_support: readsImages }),
     }]
   })

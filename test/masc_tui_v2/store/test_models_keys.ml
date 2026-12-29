@@ -295,7 +295,7 @@ let test_the_name_of_a_service_is_no_effort () =
            (Describe_model
               {
                 service = "minimax"; model = "minimax-m9"; max_context = 300_000;
-                tools_support = Some true; efforts = Some all_efforts; images_support = None;
+                tools_support = Some true; efforts = Some [ Effort_max ]; images_support = None;
               });
          put_in (plain_spec ~effort:Effort_max "minimax" "minimax-m9");
        ])

@@ -85,32 +85,22 @@ private enum SequencerChanges {
     }
 }
 
-// The serial number of a USB device, which tells two of one model apart. A
-// sound card hangs under one interface of its USB device.
-private func usbSerial(card: Int32) -> String {
-    guard card >= 0 else { return "" }
-    let device = URL(fileURLWithPath: "/sys/class/sound/card\(card)/device").resolvingSymlinksInPath().deletingLastPathComponent()
-    let serial = try? String(contentsOf: device.appendingPathComponent("serial"), encoding: .utf8)
-    return serial?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-}
-
 // ALSA numbers clients as they appear, so another program or a later run cannot
-// use an address. The identity is what stays: the names, the port
-// number and the serial number. Ports that share all of these at one time
-// cannot be selected. A device without a serial number that takes the place of
-// another of its model cannot be told from that one returning.
+// use an address. The identity is made from the names, the port number and what
+// tells USB devices of one model apart. Ports that share all of these at one
+// time cannot be selected.
 private struct SequencerPort {
     let client: Int32, port: Int32, capability: Int32
-    let clientName: String, portName: String, serial: String
+    let clientName: String, portName: String, usb: UsbIdentity
     var displayName: String { portName.hasPrefix(clientName) ? portName : "\(clientName) \(portName)" }
     func serves(_ kind: MidiEndpointKind) -> Bool {
         let needed = kind == .source ? SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ : SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE
         return capability & needed == needed
     }
-    func isTwin(of other: Self) -> Bool { port == other.port && clientName == other.clientName && portName == other.portName && serial == other.serial }
+    func isTwin(of other: Self) -> Bool { port == other.port && clientName == other.clientName && portName == other.portName && usb == other.usb }
     func uid(_ kind: MidiEndpointKind) -> Int32 {
         var digest = Digest()
-        digest.update(Data([kind == .source ? "source" : "destination", clientName, String(port), portName, serial].joined(separator: "\0").utf8))
+        digest.update(Data([kind == .source ? "source" : "destination", clientName, String(port), portName, usb.value].joined(separator: "\0").utf8))
         return Int32(bitPattern: digest.finish().prefix(4).reduce(0) { $0 << 8 | UInt32($1) })
     }
 }
@@ -139,12 +129,12 @@ enum MidiDriver {
         while try more(snd_seq_query_next_client(handle, client)) {
             let number = snd_seq_client_info_get_client(client)
             guard number != SND_SEQ_CLIENT_SYSTEM, snd_seq_client_info_get_pid(client) != getpid() else { continue }
-            let clientName = String(cString: snd_seq_client_info_get_name(client)), serial = usbSerial(card: snd_seq_client_info_get_card(client))
+            let clientName = String(cString: snd_seq_client_info_get_name(client)), usb = UsbIdentity(card: snd_seq_client_info_get_card(client))
             snd_seq_port_info_set_client(port, number); snd_seq_port_info_set_port(port, -1)
             while try more(snd_seq_query_next_port(handle, port)) {
                 let found = SequencerPort(client: number, port: snd_seq_port_info_get_port(port),
                     capability: Int32(bitPattern: snd_seq_port_info_get_capability(port)),
-                    clientName: clientName, portName: String(cString: snd_seq_port_info_get_name(port)), serial: serial)
+                    clientName: clientName, portName: String(cString: snd_seq_port_info_get_name(port)), usb: usb)
                 guard found.capability & SND_SEQ_PORT_CAP_NO_EXPORT == 0 else { continue }
                 ports.append(found)
             }
@@ -170,7 +160,7 @@ enum MidiDriver {
         guard kind != .other else { throw MidiFailure("only MIDI sources and destinations can be listed") }
         let available = try ports(), serving = available.filter { $0.serves(kind) }
         for name in Set(serving.filter { hasTwin($0, in: available) }.map(\.displayName)).sorted() {
-            report("several MIDI ports are named \(name) and have no serial number; connect one of them at a time to use it")
+            report("several MIDI ports are named \(name) and nothing tells them apart; connect one of them at a time to use it")
         }
         return try serving.filter { !hasTwin($0, in: available) }.map { try SequencerAddress(kind: kind, client: $0.client, port: $0.port).endpoint }
     }
@@ -193,7 +183,7 @@ enum MidiDriver {
     static func name(_ endpoint: MidiEndpoint) throws -> String {
         let found = try port(endpoint).port
         let shared = try ports().contains { $0.client != found.client && $0.displayName == found.displayName }
-        return shared && !found.serial.isEmpty ? "\(found.displayName) (\(found.serial))" : found.displayName
+        return shared && !found.usb.label.isEmpty ? "\(found.displayName) (\(found.usb.label))" : found.displayName
     }
     static func portName(_ endpoint: MidiEndpoint) throws -> String { try port(endpoint).port.portName }
     // This client speaks MIDI 1.0 and the kernel converts for the rest.

@@ -15,7 +15,7 @@ const linux = process.platform === 'linux'
 // One source holds the MIDI device calls of each system. CoreAudioDevice holds
 // the macOS audio calls.
 export const midiDriver = linux ? 'AlsaMidi' : 'CoreMidi'
-const midi = ['Program', 'MidiEndpoints', 'MidiWire', midiDriver, ...(linux ? ['Digest'] : [])]
+const midi = ['Program', 'MidiEndpoints', 'MidiWire', midiDriver, ...(linux ? ['Digest', 'UsbIdentity'] : [])]
 const ump = [...midi, 'MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpState']
 const sourceMidi = [...ump, 'UmpRegions', 'HybridMidiTransport', 'UmpLoopTransport']
 const audio = ['Program', 'AudioFailure', 'CoreAudioDevice']
@@ -24,7 +24,8 @@ const clocks = ['AudioFailure', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAud
 export const sourceGroups = { audio, midi, ump, sourceMidi, clocks }
 
 // `script` marks a program whose first source holds top-level code instead of
-// an `@main` type. The ones with a `macOnly` mark still call macOS directly.
+// an `@main` type. The ones with a `macOnly` mark still call macOS directly, or
+// need MIDI 2.0, which AlsaMidi does not speak.
 export const programs = {
   'music-native': { sources: [...audio, ...midi, 'MusicSession'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI', 'AudioToolbox'], infoPlist: true, macOnly: true },
@@ -32,12 +33,12 @@ export const programs = {
   'music-transport': { sources: [...audio, 'MusicTransport'], frameworks: ['AVFoundation', 'CoreAudio'], macOnly: true },
   'music-pcm-output': { sources: [...audio, 'PcmRing', 'PcmOutput'], frameworks: ['AVFoundation', 'CoreAudio'], macOnly: true },
   'music-midi': { sources: [...midi, 'MidiTransport', 'Digest', 'MidiRenderProjection'], frameworks: ['CoreMIDI'] },
-  'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
+  'music-midi-clip': { sources: [...ump, 'MidiClipTransport'], defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },
   'music-arrangement': { sources: [...audio, 'WaveArrangement', ...clocks, ...sourceMidi], defines: ['MIDI_LIBRARY'],
     frameworks: ['AVFoundation', 'CoreAudio', 'CoreMIDI'], macOnly: true },
   'music-midi-input': { sources: [...midi, 'MidiInput'], frameworks: ['CoreMIDI'] },
   'music-midi-live': { sources: [...sourceMidi, 'UmpLiveInput', ...clocks, 'LiveMidiReservations', 'LiveMidiMain'],
-    defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'] },
+    defines: ['MIDI_LIBRARY'], frameworks: ['CoreMIDI'], macOnly: true },
 }
 
 function program(name) {

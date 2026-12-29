@@ -13,7 +13,7 @@ const [installed] = process.argv.slice(2)
 assert.ok(installed, 'usage: check-alsa-midi.mjs DIRECTORY')
 giveUpAfter(120)
 const root = await mkdtemp(join(tmpdir(), 'masc-alsa-midi-'))
-const programs = Object.fromEntries(['music-midi', 'music-midi-clip', 'music-midi-input', 'music-midi-live'].map(name => [name, join(installed, name)]))
+const programs = Object.fromEntries(['music-midi', 'music-midi-input'].map(name => [name, join(installed, name)]))
 function list(name, args, key) {
   const result = spawnSync(programs[name], args, { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stdout + result.stderr)

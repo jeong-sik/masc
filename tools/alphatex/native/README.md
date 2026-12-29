@@ -11,13 +11,12 @@ all channels of the selected audio input and selected MIDI sources concurrently.
 The input is identified by its persistent CoreAudio UID, MIDI sources by their
 CoreMIDI unique IDs. It does not change the system default input or output.
 
-ALSA has no persistent MIDI IDs. On Linux an ID is made from what stays the same
-when a device returns: the client name, the port number and name, and the serial
-number of a USB device. Ports that share all of these are not offered while more
-than one is connected. Two devices of one model without serial numbers have the
-same ID, so one that is plugged in instead of the other is taken for it by the
-next command. A command that is already playing or recording stops when its
-device leaves, whatever takes its place.
+ALSA has no persistent MIDI IDs. On Linux an ID is made from the client name, the
+port number and name, and the serial number of a USB device. A USB device without
+a serial number has its connection in the ID instead, so it gets another ID each
+time that it is plugged in and has to be selected again. Ports that share all of
+these are not offered while more than one is connected. A command that is already
+playing or recording stops when its device leaves, whatever takes its place.
 
 Build the standalone helper with the Xcode command-line tools. The sources and
 frameworks of every helper are in `../native-programs.mjs`:

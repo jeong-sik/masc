@@ -28,6 +28,8 @@ type usage_coverage = {
     that turn by itself. Manual entries can supply totals but lack a turn
     identity. Input and output can be absent independently. *)
 
+type cost_observation = No_amount | Priced | Amount_overflow
+
 type keeper_totals = {
   keeper : string;
   turns : int;
@@ -39,6 +41,7 @@ type keeper_totals = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_observation : cost_observation;
   cost_complete : bool;
   usage_coverage : usage_coverage;
   calls : int;

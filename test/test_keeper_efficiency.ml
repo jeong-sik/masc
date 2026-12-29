@@ -246,6 +246,7 @@ let month_tests =
           let owner, fleet = read () in
           rate "token overflow cannot yield a rate" None fleet.output_tokens_per_turn;
           rate "cost overflow cannot yield a rate" None fleet.cost_usd_per_turn;
+          rate "no finite price subtotal after overflow" None (KE.cost_subtotal_usd owner);
           check bool "the known subtotal stays incomplete" false owner.cost_complete;
           check bool "turn count still known" true (fleet.turns_total = 3))) )
   ; ( "a rejected usage report cannot contribute positive token or cache counts"
@@ -700,6 +701,7 @@ let counted_once_tests =
           let owner = Option.get (keeper_row pending "settling") in
           check int "one raw-only turn after reload" 1 owner.usage_coverage.raw_only_turns;
           check bool "missing settlement is not free" false owner.cost_complete;
+          check (option (float 0.)) "no price observed" None (KE.cost_subtotal_usd owner);
           check int "the raw rows have a single denominator" 1 pending.fleet.turns_total;
           let rate = check (option (float 1e-9)) in
           rate "raw cost is not spend" None pending.fleet.cost_usd_per_turn;
@@ -715,6 +717,19 @@ let counted_once_tests =
           rate "late price" (Some 0.1) settled.fleet.cost_usd_per_turn;
           rate "settled input only" (Some 40.) settled.fleet.input_tokens_per_turn;
           rate "settled output only" (Some 2.) settled.fleet.output_tokens_per_turn;
+          Dated_jsonl.append after (CL.to_json (cost_row ~agent:"settling" ~turn:8
+              ~input_tokens:40 ~output_tokens:2 ~cost_usd:1. Raw_turn_total));
+          let mixed = read_settling () in
+          let owner = Option.get (keeper_row mixed "settling") in
+          rate "a new raw turn preserves the earlier subtotal" (Some 0.1)
+            (KE.cost_subtotal_usd owner);
+          rate "a new raw turn hides the price rate" None mixed.fleet.cost_usd_per_turn;
+          Dated_jsonl.append after
+            (CL.to_json ~extra_fields:["cost_usd_source", `String "reported_zero"]
+               (cost_row ~agent:"settling" ~turn:8 ~input_tokens:0 ~output_tokens:0
+                  ~cost_usd:0. Resolved));
+          rate "a zero charge settles the second turn" (Some 0.05)
+            (read_settling ()).fleet.cost_usd_per_turn;
           Dated_jsonl.append (tool_store restarted) (tool_row ());
           Dated_jsonl.append (costs_store restarted)
             (CL.to_json

@@ -13,6 +13,7 @@ type keeper_spend_row = {
   calls : int option;
   turns : int option;
   cost_linked_to_turns : bool;
+  partial_cost : bool;
   cache_paired_read_tokens : int option;
   cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
@@ -25,6 +26,7 @@ type company_spend_group = {
   calls : int option;
   turns : int option;
   cost_linked_to_turns : bool;
+  partial_cost : bool;
   members : keeper_spend_row list;
 }
 
@@ -360,8 +362,9 @@ let keeper_spend_rows t : keeper_spend_row list =
             ; cache_paired_read_tokens = k.cache_paired_read_tokens
             ; cache_paired_input_tokens = k.cache_paired_input_tokens
             ; cache_hit_pct = k.cache_hit_pct
-            ; cost_linked_to_turns = k.manual_rows = 0 && k.raw_only_turns = 0
-            ; cost_usd = if k.cost_complete then Some k.cost_usd else None })
+            ; cost_linked_to_turns = k.cost_complete && k.manual_rows = 0 && k.raw_only_turns = 0
+            ; partial_cost = not k.cost_complete && Option.is_some k.cost_subtotal_usd
+            ; cost_usd = k.cost_subtotal_usd })
           eff.keepers
         |> List.stable_sort compare_keeper_spend
     | None -> (
@@ -377,7 +380,10 @@ let keeper_spend_rows t : keeper_spend_row list =
                 ; company = company_of r.keeper_name
                 ; calls = None
                 ; turns = if r.rows_unread then None else Some r.sample_count
-                ; cost_linked_to_turns = true
+                ; cost_linked_to_turns = (match window_charge r with
+                    | Keeper_companies.No_turns | Measured _ -> true
+                    | Incomplete -> false)
+                ; partial_cost = false
                 ; cache_paired_read_tokens = None
                 ; cache_paired_input_tokens = None
                 ; cache_hit_pct = Observed.unreported
@@ -432,13 +438,24 @@ let grouped_keeper_spend_rows t : company_spend_group list =
       in
       let plus a b = if b > max_int - a then None else Some (a + b) in
       let amount a b = if Float.is_finite (a +. b) then Some (a +. b) else None in
-      let total_cost_usd = sum amount 0. (fun m -> m.cost_usd) in
+      let monthly = Observed.is_value t.Runtime_state.efficiency in
+      let complete = List.for_all (fun (m : keeper_spend_row) ->
+        if monthly then Option.is_some m.cost_usd && not m.partial_cost
+        else m.cost_linked_to_turns) members in
+      let total_cost_usd =
+        if not monthly && not complete then None
+        else
+          match List.filter_map (fun (m : keeper_spend_row) -> m.cost_usd) members with
+          | [] -> None
+          | costs -> List.fold_left (fun acc b -> Option.bind acc (fun a -> amount a b)) (Some 0.) costs
+      in
+      let partial_cost = Option.is_some total_cost_usd && not complete in
       let calls = sum plus 0 (fun m -> m.calls) in
       let turns = sum plus 0 (fun m -> m.turns) in
       let cost_linked_to_turns =
         List.for_all (fun (m : keeper_spend_row) -> m.cost_linked_to_turns) members
       in
-      { company; total_cost_usd; calls; turns; cost_linked_to_turns; members } :: acc)
+      { company; total_cost_usd; calls; turns; cost_linked_to_turns; partial_cost; members } :: acc)
     comp_tbl []
   |> List.sort (fun (a : company_spend_group) (b : company_spend_group) ->
          let c = Option.compare Float.compare b.total_cost_usd a.total_cost_usd in

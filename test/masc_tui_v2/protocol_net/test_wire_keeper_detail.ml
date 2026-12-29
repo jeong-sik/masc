@@ -9,7 +9,7 @@ let test_keeper_efficiency_wire () =
       {|{"keeper":"%s","turns":2,"inputTokens":10000,"outputTokens":200,
          "cacheReadTokens":%s,"cacheCreationTokens":null,
          "cachePairedReadTokens":400,"cachePairedInputTokens":1000,
-         "cacheHitPct":%s,"costUsd":0.2,"costComplete":true,"manualRows":1,"rawOnlyTurns":0,"calls":2,
+         "cacheHitPct":%s,"costSubtotalUsd":0.2,"costComplete":true,"manualRows":1,"rawOnlyTurns":0,"calls":2,
          "failed":1,"deferred":0,"toolTiming":{"measured":1,"missing":1,"invalid":0,
            "overflowed":false,"rowsComplete":true,"subtotalMs":0.0,"totalMs":%s}}|}
       keeper cache_read cache_hit total

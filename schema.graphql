@@ -2901,6 +2901,7 @@ type KeeperEfficiencyRow {
   cachePairedInputTokens: Int!
   cacheHitPct: Float
   costUsd: Float!
+  costSubtotalUsd: Float
   costComplete: Boolean!
   rawOnlyTurns: Int!
   manualRows: Int!

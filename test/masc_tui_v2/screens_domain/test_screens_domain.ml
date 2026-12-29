@@ -802,7 +802,7 @@ let make_rich_model ~lang ~cols ~rows =
             cache_creation_tokens = Observed.known ~observed_at:now_mono 900_000;
             output_tokens = 1_100_000;
             cache_hit_pct = Observed.known ~observed_at:now_mono 96.4;
-            cost_usd = 63.10;
+            cost_subtotal_usd = Some 63.10;
             cost_complete = true; raw_only_turns = 0; manual_rows = 0;
             calls = 2418;
             failed = 12;
@@ -821,7 +821,7 @@ let make_rich_model ~lang ~cols ~rows =
             cache_creation_tokens = Observed.known ~observed_at:now_mono 500_000;
             output_tokens = 720_000;
             cache_hit_pct = Observed.known ~observed_at:now_mono 95.1;
-            cost_usd = 21.40;
+            cost_subtotal_usd = Some 21.40;
             cost_complete = true; raw_only_turns = 0; manual_rows = 0;
             calls = 1142;
             failed = 4;
@@ -2189,7 +2189,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           cache_creation_tokens = Observed.unreported;
           output_tokens = 12_000;
           cache_hit_pct = Observed.unreported;
-          cost_usd = 16.0;
+          cost_subtotal_usd = Some 16.0;
           cost_complete = true; raw_only_turns = 0; manual_rows = 0;
           calls = 250;
           failed = 1;
@@ -2209,7 +2209,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           cache_creation_tokens = Observed.unreported;
           output_tokens = 4_000;
           cache_hit_pct = Observed.unreported;
-          cost_usd = 20.05;
+          cost_subtotal_usd = Some 20.05;
           cost_complete = true; raw_only_turns = 0; manual_rows = 0;
           calls = 120;
           failed = 0;

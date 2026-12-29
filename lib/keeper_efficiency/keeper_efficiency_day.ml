@@ -15,6 +15,8 @@ type usage_coverage = {
   output_complete : bool;
 }
 
+type cost_observation = No_amount | Priced | Amount_overflow
+
 type keeper_totals = {
   keeper : string;
   turns : int;
@@ -26,6 +28,7 @@ type keeper_totals = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_observation : cost_observation;
   cost_complete : bool;
   usage_coverage : usage_coverage;
   calls : int;
@@ -113,6 +116,7 @@ let zero keeper : keeper_totals =
   ; cache_paired_input_tokens = 0
   ; cache_hit_pct = None
   ; cost_usd = 0.0
+  ; cost_observation = No_amount
   ; cost_complete = true
   ; usage_coverage = intact
   ; calls = 0
@@ -159,6 +163,13 @@ let cache_hit_pct ~paired_read_tokens ~paired_input_tokens =
 ;;
 
 let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
+  let cost_observation =
+    match a.cost_observation, b.cost_observation with
+    | Amount_overflow, _ | _, Amount_overflow -> Amount_overflow
+    | No_amount, other | other, No_amount -> other
+    | Priced, Priced ->
+      if Float.is_finite (a.cost_usd +. b.cost_usd) then Priced else Amount_overflow
+  in
   let paired_read_tokens = add_int a.cache_paired_read_tokens b.cache_paired_read_tokens in
   let paired_input_tokens =
     add_int a.cache_paired_input_tokens b.cache_paired_input_tokens
@@ -173,7 +184,8 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; cache_paired_input_tokens = paired_input_tokens
   ; cache_hit_pct = cache_hit_pct ~paired_read_tokens ~paired_input_tokens
   ; cost_usd = add_float a.cost_usd b.cost_usd
-  ; cost_complete = a.cost_complete && b.cost_complete && Float.is_finite (a.cost_usd +. b.cost_usd)
+  ; cost_observation
+  ; cost_complete = a.cost_complete && b.cost_complete && cost_observation <> Amount_overflow
   ; usage_coverage =
       { raw_only_turns = add_int a.usage_coverage.raw_only_turns b.usage_coverage.raw_only_turns
       ; manual_rows = add_int a.usage_coverage.manual_rows b.usage_coverage.manual_rows
@@ -373,6 +385,7 @@ let add_cost_row day json =
             ; cache_paired_input_tokens = paired_input
             ; usage_coverage
             ; cost_usd = Option.value ~default:0. measured.price
+            ; cost_observation = (match measured.price with None -> No_amount | Some _ -> Priced)
             ; cost_complete = Option.is_some measured.price
             }))
 ;;
@@ -476,6 +489,8 @@ let keeper_to_json (_name, { by_turn; totals }) =
     ; "cache_paired_read_tokens", `Int totals.cache_paired_read_tokens
     ; "cache_paired_input_tokens", `Int totals.cache_paired_input_tokens
     ; "cost_usd", `Float totals.cost_usd
+    ; "cost_observation", `String (match totals.cost_observation with
+        | No_amount -> "none" | Priced -> "priced" | Amount_overflow -> "overflow")
     ; "cost_complete", `Bool totals.cost_complete
     ; "calls", `Int totals.calls
     ; "failed", `Int totals.failed
@@ -560,6 +575,14 @@ let keeper_of_json json =
   let* cache_paired_input_tokens = int "cache_paired_input_tokens" in
   let* cost_usd = required_amount json "cost_usd" in
   let* cost_complete = Decode.required_bool_field json "cost_complete" in
+  let* observation = Decode.required_string_field json "cost_observation" in
+  let* cost_observation =
+    match observation with
+    | "none" when cost_usd = 0. -> Ok No_amount
+    | "priced" -> Ok Priced
+    | "overflow" when not cost_complete && cost_usd = Float.max_float -> Ok Amount_overflow
+    | _ -> Error "invalid saved cost observation"
+  in
   let* calls = int "calls" in
   let* failed = int "failed" in
   let* deferred = int "deferred" in
@@ -601,6 +624,7 @@ let keeper_of_json json =
           ~paired_read_tokens:cache_paired_read_tokens
           ~paired_input_tokens:cache_paired_input_tokens
     ; cost_usd
+    ; cost_observation
     ; cost_complete
     ; calls
     ; failed

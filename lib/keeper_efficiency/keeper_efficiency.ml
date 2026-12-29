@@ -16,6 +16,7 @@ type keeper_month = Day.keeper_totals = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_observation : Keeper_efficiency_day.cost_observation;
   cost_complete : bool;
   usage_coverage : Keeper_efficiency_day.usage_coverage;
   calls : int;
@@ -66,6 +67,12 @@ let window_kind_of_view (view : month_view) =
 ;;
 
 let milliseconds_per_second = 1000.0
+
+let cost_subtotal_usd (row : keeper_month) =
+  match row.cost_observation with
+  | Day.Priced -> Some row.cost_usd
+  | Day.No_amount | Day.Amount_overflow -> None
+;;
 
 let tool_ms = Day.tool_ms
 

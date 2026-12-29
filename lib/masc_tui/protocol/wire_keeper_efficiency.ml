@@ -25,7 +25,7 @@ type keeper_efficiency_row = {
   cache_creation_tokens : int Observed.t;
   output_tokens : int;
   cache_hit_pct : float Observed.t;
-  cost_usd : float;
+  cost_subtotal_usd : float option;
   cost_complete : bool;
   raw_only_turns : int;
   manual_rows : int;
@@ -128,7 +128,15 @@ let decode_keeper_efficiency_row ~observed_at
     nonnegative ~what:"keeperEfficiency cachePairedInputTokens"
       r.cache_paired_input_tokens
   in
-  let* cost_usd = nonnegative_float ~what:"keeperEfficiency costUsd" r.cost_usd in
+  let* cost_subtotal_usd =
+    match r.cost_subtotal_usd with
+    | None when r.cost_complete -> Error "complete monthly charges require a measured amount"
+    | None -> Ok None
+    | Some _ when raw_only_turns = turns && manual_rows = 0 ->
+      Error "no settled or manual rows for this amount"
+    | Some amount ->
+      Result.map Option.some (nonnegative_float ~what:"keeperEfficiency costSubtotalUsd" amount)
+  in
   let* calls = nonnegative ~what:"keeperEfficiency calls" r.calls in
   let* failed = nonnegative ~what:"keeperEfficiency failed" r.failed in
   let* deferred = nonnegative ~what:"keeperEfficiency deferred" r.deferred in
@@ -144,7 +152,7 @@ let decode_keeper_efficiency_row ~observed_at
        cache_creation_tokens;
        output_tokens;
        cache_hit_pct = observed_of_nullable ~observed_at r.cache_hit_pct;
-       cost_usd;
+       cost_subtotal_usd;
        cost_complete = r.cost_complete;
        raw_only_turns;
        manual_rows;

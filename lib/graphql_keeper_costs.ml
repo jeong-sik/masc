@@ -85,6 +85,9 @@ let keeper_efficiency_row_typ =
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
           ~resolve:(fun _ (k : Keeper_efficiency.keeper_month) -> k.cost_usd)
+      ; Schema.field "costSubtotalUsd"
+          ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ k -> Keeper_efficiency.cost_subtotal_usd k)
       ; Schema.field "costComplete"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]

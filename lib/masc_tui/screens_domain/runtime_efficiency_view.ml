@@ -644,6 +644,10 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         | Some n -> Format_val.format_value Format_val.Usd n
         | None -> missing
       in
+      let spend ~partial value =
+        if partial then Say.resolve lang (Say.make ~ko:"부분 " ~en:"part ") ^ usd value
+        else usd value
+      in
       let per_turn ~linked cost_usd turns =
         Table.text_cell (usd (Runtime_spend_store.cost_per_turn ~linked ~cost_usd ~turns))
       in
@@ -690,7 +694,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                     ( "spend"
                     , Table.text_cell ~fg:(Color.of_rgb theme.text_bright)
                         ~attrs:Attr.bold
-                        (usd tot_usd) );
+                        (spend ~partial:grp.partial_cost tot_usd) );
                     ("calls", counts grp.calls grp.turns);
                     ("cache", comp_cache_cell);
                     ("efficiency", per_turn ~linked:grp.cost_linked_to_turns tot_usd grp.turns);
@@ -734,7 +738,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                     cells =
                       [
                         ("entity", entity_cell);
-                        ("spend", Table.text_cell (usd m.cost_usd));
+                        ("spend", Table.text_cell (spend ~partial:m.partial_cost m.cost_usd));
                         ("calls", counts m.calls m.turns);
                         ("cache", cache_cell);
                         ("efficiency", per_turn ~linked:m.cost_linked_to_turns m.cost_usd m.turns);

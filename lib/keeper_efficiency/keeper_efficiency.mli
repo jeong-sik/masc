@@ -41,6 +41,7 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
   cache_paired_input_tokens : int;
   cache_hit_pct : float option;
   cost_usd : float;
+  cost_observation : Keeper_efficiency_day.cost_observation;
   cost_complete : bool;
   usage_coverage : Keeper_efficiency_day.usage_coverage;
   calls : int;
@@ -64,6 +65,10 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
     tool rows has no evidence of either price or token totals. [usage_coverage]
     describes the input and output subtotals separately. A later settlement
     of that same daily turn fills the gap in either arrival order. *)
+
+val cost_subtotal_usd : keeper_month -> float option
+(** A representable subtotal of observed charges. It may be zero even
+    when the month is incomplete. No observations or overflow give [None]. *)
 
 val tool_ms : keeper_month -> float option
 (** Sum of tool durations only when the row set and durations are complete. *)

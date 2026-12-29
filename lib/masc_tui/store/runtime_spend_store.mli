@@ -19,6 +19,7 @@ type keeper_spend_row = {
   calls : int option;
   turns : int option;
   cost_linked_to_turns : bool;
+  partial_cost : bool;
   cache_paired_read_tokens : int option;
   cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
@@ -31,6 +32,7 @@ type company_spend_group = {
   calls : int option;
   turns : int option;
   cost_linked_to_turns : bool;
+  partial_cost : bool;
   members : keeper_spend_row list;
 }
 
@@ -139,7 +141,8 @@ val keeper_costs_window_label : Runtime_state.t -> string option
     response arrives. *)
 
 val keeper_spend_rows : Runtime_state.t -> keeper_spend_row list
-(** The monthly report takes precedence, including a reported empty month.
+(** [partial_cost] marks a known monthly subtotal. It can contribute to
+    another subtotal but never to a per-turn rate. The monthly report takes precedence, including a reported empty month.
     Only the rolling window is used when no monthly answer is available.
     A rolling turn sample carries no tool-call count. *)
 

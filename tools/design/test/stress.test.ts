@@ -101,6 +101,57 @@ test('what goes wrong only with other content is told, and what was changed', PA
     assert.ok(picture.width && picture.height)
   })
 
+  await t.test('numbers in a list or in another table do not make a month', async () => {
+    const numbered = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => `<tr><td>${from + i}</td><td>Order</td></tr>`).join('')
+    const weeks = (day: (i: number) => string) => Array.from({ length: 4 }, (_, w) =>
+      '<tr>' + Array.from({ length: 7 }, (_, i) => `<td>${day(w * 7 + i + 1)}</td>`).join('') + '</tr>').join('')
+    const dates = weeks(i => `<time datetime="2026-02-${String(i).padStart(2, '0')}">${i}</time>`)
+    const html = `<table><tbody id="orders">${numbered(1, 28)}</tbody></table>
+      <table><tbody id="one">${numbered(1, 14)}</tbody><tbody id="two">${numbered(15, 14)}</tbody></table>
+      <table><tbody id="seats">${weeks(String)}</tbody></table>
+      <table><tbody id="days">${dates}</tbody></table>
+      <table><tbody id="month">${MONTH}</tbody></table>`
+    const { idOf, markOf } = idsIn(html)
+    const many = (await changed(eyes, html, 'many')).done
+    assert.ok(many.stress === 'many')
+    assert.deepEqual(many.lists.map(list => [idOf(list.at), list.was]), [
+      ['orders', 28], ['one', 14], ['two', 14], ['seats', 4],
+    ])
+    assert.ok(many.lists.every(list => list.is > list.was))
+    const empty = (await changed(eyes, html, 'empty')).done
+    assert.ok(empty.stress === 'empty')
+    assert.deepEqual(empty.lists.map(l => [idOf(l.at), l.was]), [['orders', 28], ['one', 14], ['two', 14], ['seats', 4]])
+    const scoped = (await changed(eyes, html, 'empty', markOf('two'))).done
+    assert.ok(scoped.stress === 'empty')
+    assert.deepEqual(scoped.lists.map(l => idOf(l.at)), ['two'])
+  })
+
+  await t.test('only an associated message accounts for an emptied list', async () => {
+    const html = `<style>
+      #global, #specific, #common { display: none }
+      body:has(#left:empty) :is(#global, #specific, #common) { display: block }
+      #number:empty::after { content: "0" }
+    </style>
+    <ul id="left"><li>Rye</li></ul><ul id="right"><li>Oats</li></ul>
+    <ul id="number"><li>Spelt</li></ul>
+    <ul id="linked" aria-describedby="specific"><li>Beans</li></ul>
+    <ul id="both" aria-details="common"><li>Corn</li></ul>
+    <ul id="also" aria-describedby="common"><li>Rice</li></ul>
+    <p id="global">Order status changed</p><p id="specific">No beans</p><p id="common">No grain</p>`
+    const { idOf, markOf } = idsIn(html)
+    const all = (await changed(eyes, html, 'empty')).done
+    assert.ok(all.stress === 'empty')
+    const messages = all.lists.map(l => [idOf(l.at), l.says && idOf(l.says.at)])
+    assert.deepEqual(messages, [
+      ['left', undefined], ['right', undefined], ['number', undefined],
+      ['linked', 'specific'], ['both', 'common'], ['also', 'common'],
+    ])
+    const scoped = (await changed(eyes, html, 'empty', markOf('left'))).done
+    assert.ok(scoped.stress === 'empty')
+    assert.deepEqual(scoped.lists.map(l => l.says), [undefined])
+  })
+
   await t.test('one element, by its mark', async () => {
     const html = sheetOf(CASES.find(one => one.stress === 'long')!), { markOf } = idsIn(html), at = markOf('free')
     const { done, flaws, shown } = await changed(eyes, html, 'long', at)

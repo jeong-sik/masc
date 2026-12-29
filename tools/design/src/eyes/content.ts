@@ -16,7 +16,7 @@ export interface Group {
 }
 export interface Grown extends Group { readonly is: number }
 export interface Emptied extends Group {
-  /** The marks of all that stands around it and around no other of these lists. */
+  /** Marks belonging to the list, its linked descriptions or its own container. */
   readonly near: readonly string[]
 }
 
@@ -54,32 +54,53 @@ function filled({ kids, style, shown, isDrawn }: Inside, of: string): Element[][
 }
 
 /**
- * Tells days and months that go on from one to the next: the columns of a week,
- * the rows of its hours, the squares of a month. Its author has counted these
- * too: a week never has more days, and none is ever gone. What stands in a day
- * still comes from somewhere, and so do things on some days alone. `calendar`
- * has the names in their order.
+ * Inspect each group on its own. A sequence of row numbers is not evidence
+ * of a calendar. A numeric month needs a grid of full weeks and a month
+ * boundary, or dates supplied by the author. Lists inside a day stay mutable.
  */
-function tellDays(calendar: readonly (readonly string[])[]): (all: readonly Element[]) => boolean {
-  const SHORTEST = 28, FEWEST = 3    // Days of a month, and of a week that is not shown whole.
-  const textsIn = (e: Element): Text[] => {
-    const texts: Text[] = [], walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node instanceof Text) texts.push(node)
-    return texts
+function tellDays(calendar: readonly (readonly string[])[], { kids, shown }: Inside): (all: readonly Element[]) => boolean {
+  const WEEK = 7, MONTH_LENGTHS = [28, 29, 30, 31], UTC_DAY_MS = 24 * 60 * 60 * 1000
+  const MIN_NAMED_DAYS = 3 // Require a sequence, even in a partial week.
+  const isMonth = (rows: readonly Element[]) => {
+    if (!rows.every(row => row.matches('tr, [role="row"]'))) return false
+    const weeks = rows.map(row => [...kids(row)].filter(cell => shown(cell)))
+    if (!weeks.every(week => week.length === WEEK && week.every(cell => cell.matches('td, [role="gridcell"], [role="cell"]')))) return false
+    const cells = weeks.flat()
+    const dates = cells.map(cell => {
+      const time = cell.querySelector('time[datetime]')
+      return time && shown(time) ? time.getAttribute('datetime') : null
+    })
+    if (dates.every(date => date && /^\d{4}-\d\d-\d\d$/.test(date))) {
+      const stamps = dates.map(date => Date.parse(date!))
+      return stamps.every((stamp, i) => Number.isFinite(stamp) && new Date(stamp).toISOString().startsWith(dates[i]!)
+        && (i === 0 || stamp - stamps[i - 1]! === UTC_DAY_MS))
+    }
+    const days = cells.map(cell => cell.textContent?.trim() ?? '')
+    if (!days.every(day => /^\d{1,2}$/.test(day))) return false
+    const numbers = days.map(Number), first = numbers.indexOf(1)
+    if (first < 0 || first >= WEEK) return false
+    // A bare 1..28, even wrapped every seven numbers, is still ambiguous.
+    const next = numbers.indexOf(1, first + 1)
+    const end = next < 0 ? numbers.length : next
+    if ((first === 0 && next < 0) || !MONTH_LENGTHS.includes(end - first) || numbers.length - end >= WEEK) return false
+    return numbers.every((n, i) => n >= 1 && n <= 31 && (i === 0 || n === numbers[i - 1]! + 1
+      || (n === 1 && MONTH_LENGTHS.includes(numbers[i - 1]!))))
   }
-  // In a month each number is one more than the one before. Rows are numbered too, but seldom so far.
-  const months: Text[][] = []
-  let month: Text[] = []
-  for (const text of textsIn(document.body)) {
-    const day = Number(text.data)
-    if (day === 1 && month.length >= SHORTEST) month = []
-    if (day === month.length + 1 && month.push(text) === SHORTEST) months.push(month)
+  const wordsIn = (e: Element): string[] => {
+    const words: string[] = [], walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement
+      if (!parent || !shown(parent)) continue
+      const inner = parent.closest('li, tr, [role="listitem"], [role="row"]')
+      if (inner && inner !== e && e.contains(inner)) continue
+      words.push(...(node.textContent?.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) ?? []))
+    }
+    return words
   }
-  const numbers = months.flat()
   return all => {
-    if (all.filter(e => numbers.some(n => e.contains(n))).length * 2 > all.length) return true
-    const words = all.map(e => textsIn(e).flatMap(text => text.data.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) ?? []))
-    return all.length >= FEWEST && calendar.some(turn => {
+    if (isMonth(all)) return true
+    const words = all.map(wordsIn)
+    return all.length >= MIN_NAMED_DAYS && calendar.some(turn => {
       const days = words.map(said => said.find(word => turn.includes(word)))
       return turn.some((_, from) => days.every((day, i) => day === turn[(from + i) % turn.length]))
     })
@@ -117,7 +138,8 @@ texts.uses = [inside, filled, isIn]
 /** Puts more things after the last of each kind. In a list of lists only the first one grows, so that things of a kind come out unlike. */
 export async function grow(mark: string, of: string, at: string | null, calendar: readonly (readonly string[])[]): Promise<Grown[]> {
   const TIMES = 4, MOST_NEW = 1000   // Elements in all: a page takes the longer to be read the more it holds.
-  const groups = filled(inside(mark), of).filter(all => isIn(all[0]!.parentElement, mark, at)), areDays = tellDays(calendar)
+  const tools = inside(mark), areDays = tellDays(calendar, tools)
+  const groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at))
   const chosen = groups.filter(all => !areDays(all) && groups.every(g => g === all || !g.some(e => e.contains(all[0]!)) || g[0]!.contains(all[0]!)))
   const grown: Grown[] = [], pictures: HTMLImageElement[] = []
   // The innermost come first, and what is put after the outer ones is made of those whose own lists stayed.
@@ -145,17 +167,36 @@ grow.uses = [inside, filled, tellDays, isIn, markIn, nameIn]
 
 /** Takes all things out of every list, and the photographs from their places. `address` matches those of a photograph. */
 export async function empty(mark: string, of: string, at: string | null, calendar: readonly (readonly string[])[], address: string): Promise<{ readonly lists: readonly Emptied[]; readonly pictures: number }> {
-  const tools = inside(mark), areDays = tellDays(calendar), groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at) && !areDays(all))
+  const tools = inside(mark), areDays = tellDays(calendar, tools)
+  const candidates = filled(tools, of).filter(all => !areDays(all))
+  const holders = candidates.map(all => all[0]!.parentElement!)
+  const groups = candidates.filter(all => isIn(all[0]!.parentElement, mark, at))
   const outer = groups.filter(all => !groups.some(g => g !== all && g.some(e => e.contains(all[0]!))))
   const lists = outer.map(all => ({ holder: all[0]!.parentElement!, what: nameIn(all[0]!, of), was: all.length }))
   for (const e of outer.flat()) e.remove()
   // `:empty` holds only where not even a space is left.
   for (const { holder } of lists) if (!holder.childElementCount && !holder.textContent?.trim()) holder.replaceChildren()
   const near = (holder: Element): string[] => {
-    const isAlone = (e: Element) => !lists.some(l => l.holder !== holder && e.contains(l.holder))
-    let around = holder
-    while (around !== document.body && around.parentElement && isAlone(around.parentElement)) around = around.parentElement
-    return [around, ...around.querySelectorAll(`[${mark}]`)].flatMap(e => e.getAttribute(mark) ?? [])
+    const marks = new Set<string>()
+    const include = (root: Element) => {
+      for (const e of [root, ...root.querySelectorAll(`[${mark}]`)]) {
+        const name = e.getAttribute(mark)
+        if (name) marks.add(name)
+      }
+    }
+    include(holder)
+    // A message may be elsewhere, including one explicitly shared by two lists.
+    for (const attribute of ['aria-describedby', 'aria-details']) {
+      for (const id of holder.getAttribute(attribute)?.split(/\s+/) ?? []) {
+        const target = document.getElementById(id)
+        if (target) include(target)
+      }
+    }
+    // A sibling may explain this list only in its own container. A scoped
+    // stress still has to account for other lists that were left in place.
+    const parent = holder.parentElement
+    if (parent && parent !== document.body && !holders.some(other => other !== holder && parent.contains(other))) include(parent)
+    return [...marks]
   }
 
   const photograph = new RegExp(address), gone: HTMLImageElement[] = []

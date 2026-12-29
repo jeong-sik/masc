@@ -1,4 +1,5 @@
-(** [masc setup] and the steps its screens ask one at a time. *)
+(** [masc setup] and the steps its screens ask one at a time.
+    [--workspace-pool] manages a dedicated Linux worker independently. *)
 
 val cmd : int Cmdliner.Cmd.t
 (** [masc setup]: the screens on a terminal, or every step in one run

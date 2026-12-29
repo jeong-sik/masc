@@ -219,6 +219,55 @@ connects one model service with the login or key the computer has. On a terminal
 `masc setup` connects the logins and API keys of this computer. For a key in an
 environment variable it stores the variable's name, never its value.
 
+## Firecracker workspaces on Apple Silicon
+
+On a Mac with nested virtualization support and Lima 2 installed, the release
+installer prepares a Linux worker after publishing the matching Linux ARM64
+guest shim. The local build installer uses the same step when that shim is
+present. For a first local build, supply `--guest-shim-artifact DIR` with
+the clean ARM64 artifact and checksums for that commit. The worker setup
+uses no Docker daemon. It downloads a pinned Debian image, kernel and
+Firecracker release. Debian installs tools from its signed package sources
+inside the dedicated VM. No Mac directory or SSH agent is shared.
+
+`--workspace-pool auto` is the install default. A missing prerequisite or
+failed guest check leaves the existing selection alone and reports the
+problem. Use `--workspace-pool firecracker` to require success or
+`--workspace-pool off` to skip provisioning and turn off automatic assignment.
+`--no-seed` and `--no-guest-shim` skip automatic provisioning.
+
+```sh
+masc setup --base-path "$workspace" --workspace-pool status
+masc setup --base-path "$workspace" --workspace-pool firecracker
+masc keeper-create --base-path "$workspace" --name local-review --instructions 'Review local files.'
+masc setup --base-path "$workspace" --workspace-pool off
+```
+
+`status` reads the saved default without starting anything. `firecracker`
+starts or reuses the workspace's own Lima VM, verifies its pinned SSH host
+key and runs Git, ripgrep and Python in an isolated guest. The CLI saves the
+endpoint through the running workspace server or, when stopped, the locked
+runtime configuration writer. On an upgrade, an older running server can
+decline the new configuration. Restart with the installed version and repeat
+the setup command. The server resumes a previously installed Linux worker
+on startup without starting any Keeper VM.
+
+The default gives each new Keeper a persistent **offline** work disk. It
+cannot access the internet. Use an explicit sandbox for work requiring
+network access. The dashboard shows the default before creation. The CLI
+uses it only with all sandbox options omitted and refuses an existing name.
+`off` preserves existing routes, keys, the Linux worker and all disks. Later
+automatic installs respect the disabled endpoint. The workspace's data in
+Lima is external to `.masc`. Keep both the Lima instance and the files under
+`.masc/ssh/firecracker` when moving or backing up the workspace.
+
+The outer Linux VM uses 2 CPUs, 3 GiB of RAM and a 16 GiB virtual disk.
+Its two guest slots each have 1 vCPU, 512 MiB and a 2 GiB sparse disk per
+Keeper. An inactive slot is released after 30 seconds or earlier under
+pressure. **The Linux worker remains resident.** The direct `microvm`
+backend on macOS still defaults to Apple Container. See
+[Firecracker operations](guides/FIRECRACKER.md) for the two routes.
+
 ## First-install wizard
 
 Use **↑/↓ to move, Space to select several items, and Enter to continue**.

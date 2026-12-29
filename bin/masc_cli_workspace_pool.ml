@@ -1,0 +1,135 @@
+open Result.Syntax
+module Remote = Masc_cli_runtime_config_remote
+module Config = Runtime_config_text
+
+type mode = Auto | Firecracker | Off | Status
+
+let receipt text =
+  match Yojson.Safe.from_string text with
+  | `Assoc fields ->
+    (match List.assoc_opt "port" fields with
+     | Some (`Int port) when port >= 1024 && port <= 65535 -> Ok port
+     | _ -> Error "the worker installer returned no usable SSH port")
+  | _ -> Error "invalid worker setup receipt"
+  | exception Yojson.Json_error _ -> Error "the worker installer returned no receipt"
+;;
+
+(* Synchronous terminal entry point, before entering Eio. Every byte sent to
+   Linux comes from this executable, the matching guest shim or pinned assets. *)
+let prepare ~base_path ~expected_port ~resume =
+  let* python =
+    Masc_cli_onboarding.python (Unix.realpath Sys.executable_name)
+    |> Option.to_result ~none:"workspace setup needs Python 3"
+  in
+  let* source =
+    Source_identity.current
+    |> Option.map Source_identity.to_string
+    |> Option.to_result ~none:"workspace setup needs a build identity"
+  in
+  let path, out = Filename.open_temp_file ~temp_dir:(Runtime_process_folder.temp_dir ())
+      ~perms:0o600 "masc-workspace-" ".pyz" in
+  Fun.protect ~finally:(fun () ->
+    close_out_noerr out;
+    try Sys.remove path with Sys_error _ -> ()) (fun () ->
+    output_string out Embedded_workspace_pool.script;
+    close_out out;
+    let argv = Array.of_list
+        ([ python; "-I"; "-B"; path; "--base-path"; base_path; "--source"; source
+         ; "--expected-port"; string_of_int expected_port ]
+         @ (if resume then [ "--resume" ] else [])) in
+    let channel = Unix.open_process_args_in python argv in
+    let status = ref None in
+    let output = Fun.protect
+        ~finally:(fun () -> status := Some (Unix.close_process_in channel))
+        (fun () -> In_channel.input_all channel) in
+    match !status with
+    | Some (Unix.WEXITED 0) -> receipt output
+    | Some (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) | None ->
+      Error "worker verification did not finish. The sandbox selection was preserved.")
+;;
+
+let resume_installed ~base_path =
+  if Sys.file_exists (Filename.concat base_path ".masc/ssh/firecracker/worker.json")
+  then (
+    let resume () =
+      let* text = Runtime_config_file.load_file_result
+          (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path) in
+      let* pool = Config.workspace_pool text in
+      match pool with
+      | Managed_pool { port; _ } ->
+        let* actual = prepare ~base_path ~expected_port:port ~resume:true in
+        if actual = port then Ok () else Error "unexpected Linux worker port"
+      | No_pool | Operator_pool _ -> Ok ()
+    in
+    let warn detail = Printf.eprintf "MASC Linux worker did not resume. %s\n%!" detail in
+    match resume () with
+    | Ok () -> ()
+    | Error detail -> warn detail
+    | exception Sys_error detail -> warn detail
+    | exception Unix.Unix_error (code, _, _) -> warn (Unix.error_message code))
+;;
+
+let publish ~base_path ~port ~runtime_config_path ~expected ~worker_port ~selected =
+  let edit = Config.set_workspace_pool ~expected ~port:worker_port ~selected in
+  Remote.with_client (fun ~clock ->
+    let* target = Remote.find_to_save ~clock ~base_path ~port in
+    match target with
+    | Running_server server ->
+      Remote.save ~clock server ~edit |> Result.map (fun _ -> ())
+    | No_server ->
+      let* saved = Runtime_config_commit.edit_config_text_if_changed ~runtime_config_path edit in
+      match saved with
+      | Config_text_unchanged _ -> Ok ()
+      | Config_text_committed { durability = Durable; _ } -> Ok ()
+      | Config_text_committed { durability = Durability_unconfirmed { detail }; _ } ->
+        Error ("pool change is visible, durability unconfirmed. " ^ detail))
+;;
+
+let status pool =
+  let name, managed =
+    match pool with
+    | Config.Managed_pool { selected; _ } ->
+      (if selected then `String Config.workspace_pool_name else `Null), true
+    | Operator_pool name -> `String name, false
+    | No_pool -> `Null, false
+  in
+  print_endline (Yojson.Safe.to_string (`Assoc
+    [ "default_endpoint", name; "managed", `Bool managed; "guest_checked", `Bool false ]))
+;;
+
+let configure ~base_path ~port mode =
+  let runtime_config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  let* text = Runtime_config_file.load_file_result runtime_config_path in
+  let* expected = Config.workspace_pool text in
+  let save = publish ~base_path ~port ~runtime_config_path ~expected in
+  match mode, expected with
+  | Status, _ -> Ok (status expected)
+  | Auto, (Operator_pool _ | Managed_pool { selected = false; _ }) ->
+    Ok (print_endline "Preserved the configured workspace pool preference.")
+  | (Firecracker | Off), Operator_pool name ->
+    Error ("preserved the operator's default workspace pool " ^ name)
+  | Off, No_pool -> Ok (print_endline "No managed workspace pool is configured.")
+  | Off, Managed_pool { port = worker_port; _ } ->
+    let* () = save ~worker_port ~selected:false in
+    Ok (print_endline "New Keepers require an explicit sandbox. Existing workspaces are unchanged.")
+  | (Auto | Firecracker), (No_pool | Managed_pool _) ->
+    let expected_port =
+      match expected with Managed_pool pool -> pool.port | No_pool | Operator_pool _ -> 0
+    in
+    let* worker_port = prepare ~base_path ~expected_port ~resume:false in
+    let* () = save ~worker_port ~selected:true in
+    Ok (Printf.printf
+      "Verified Firecracker workspace pool %s on port %d. New Keepers get an offline guest on demand.\n"
+      Config.workspace_pool_name worker_port)
+;;
+
+let run ~base_path ~port mode =
+  let result =
+    try configure ~base_path ~port mode with
+    | Sys_error message -> Error message
+    | Unix.Unix_error (code, _, _) -> Error (Unix.error_message code)
+  in
+  match result with
+  | Ok () -> 0
+  | Error detail -> prerr_endline ("MASC workspace pool: " ^ detail); 1
+;;

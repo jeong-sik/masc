@@ -62,8 +62,10 @@ description = """
 Choose "docker" for a container, "microvm" for a guest VM or "remote_ssh" \
 for an SSH endpoint. Docker and microVM require a sandbox_image from the \
 selected runtime's image store. Choose the VM runtime with microvm_backend. \
-SSH requires remote_endpoint. Creation requires a profile. Omit it on an \
-update to keep the existing one."""
+SSH requires remote_endpoint. With create_only=true and a default Firecracker \
+workspace pool, omit all sandbox and network fields to use a persistent guest \
+without internet access. Otherwise creation requires a profile. Omit the \
+profile on update to keep the existing one."""
 
 [[params]]
 name = "network_mode"

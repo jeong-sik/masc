@@ -1469,7 +1469,8 @@ def select_setup_server(binary, base_path, port, require_new_owner=False, resume
 
 
 SANDBOX_STEP = '3 · Prepare a sandbox'
-SANDBOX_NAMES = {'docker': 'Docker', 'apple_container': 'Apple Container', 'nerdctl_kata': 'Kata (nerdctl)',
+SANDBOX_NAMES = {'workspace_pool': 'Firecracker workspace pool (offline, via Linux)',
+                 'docker': 'Docker', 'apple_container': 'Apple Container', 'nerdctl_kata': 'Kata (nerdctl)',
                  'firecracker': 'Firecracker', 'microsandbox': 'microsandbox', 'remote_ssh': 'Remote SSH'}
 
 
@@ -1544,12 +1545,28 @@ QUICK_APPLE_MISSING_ORDER = ('apple_container_build_without_rosetta', 'apple_con
                              'apple_container_start', 'apple_container_kernel_set')
 
 
-def quick_plan(binary):
+def configured_pool(binary, base):
+    if not base:
+        return False
+    try:
+        status = subprocess.run([str(binary), 'setup', '--base-path', str(base), '--workspace-pool', 'status'],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if status.returncode:
+            return False
+        result = json.loads(status.stdout)
+        return isinstance(result, dict) and isinstance(result.get('default_endpoint'), str) and bool(result['default_endpoint'])
+    except (OSError, ValueError):
+        return False
+
+
+def quick_plan(binary, base=None):
     """The sandbox quick setup would prepare here, or None when there is none to go straight to.
 
     Without one the journey opens at step 1. This only reads: `sandbox-catalog`
     changes nothing.
     """
+    if configured_pool(binary, base):
+        return dict(sandbox='workspace_pool', sandbox_ready=False)
     try:
         for backend in ('apple_container', 'docker'):
             catalog = sandbox_catalog(binary, backend=backend)
@@ -1567,7 +1584,9 @@ def quick_plan(binary):
 
 
 def quick_plan_text(plan, base_path):
-    if plan['sandbox_ready']:
+    if plan['sandbox'] == 'workspace_pool':
+        sandbox = SANDBOX_NAMES['workspace_pool'] + ' — configured, checked when a Keeper starts'
+    elif plan['sandbox_ready']:
         sandbox = SANDBOX_NAMES[plan['sandbox']]
     else:
         sandbox = ('Apple Container: installs Apple’s signed package and starts it as needed, and builds\n'
@@ -1583,6 +1602,8 @@ def quick_sandbox(binary, backend):
     None hands the choice back to the step 3 screen: the backend is not in the
     catalog, a step failed, or the actions ran out before the service was ready.
     """
+    if backend == 'workspace_pool':
+        return ['--sandbox-profile', 'remote_ssh']
     ran = set()
     while True:
         catalog = sandbox_catalog(binary, backend=backend)
@@ -1683,7 +1704,7 @@ def journey(binary, base_path, port, resume=False):
     print('\nWelcome. Setup makes a workspace, connects your models and prepares a sandbox.\n'
           'Then the Patchbay opens, where you create your first Keeper.\n'
           'Choose with arrows and Enter; Space marks a row.', file=sys.stderr)
-    plan = quick_plan(binary)
+    plan = quick_plan(binary, proposed)
     quick = False
     if plan is not None:
         print(quick_plan_text(plan, proposed), file=sys.stderr)

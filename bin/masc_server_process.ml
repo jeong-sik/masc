@@ -394,6 +394,7 @@ let run ?schema_observation ?(record_default = false)
   start_file_log ~base_path;
   Server_thread_priority.log_outcome thread_priority;
   let judged = judge_account_mode ~lease ~base_path in
+  Masc_cli_workspace_pool.resume_installed ~base_path;
   (* With fd 2 on a pty, a full pty buffer blocks write(2) outside the
      scheduler and halts every Keeper (#20684), so the console is written from
      its own thread before any Keeper boots. It starts after the judgment: the

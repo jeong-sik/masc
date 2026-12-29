@@ -27,6 +27,9 @@
 #   --no-guest-shim    Do not place the guest exec shim (masc-exec-shim) and its
 #                      sha256 sidecar under <base-path>/.masc/microvm/shim; a
 #                      host that boots no microvm keeper needs neither
+#   --workspace-pool MODE  auto (default) prepares an offline Firecracker worker
+#                      on a supported Apple Silicon Mac with Lima 2 installed.
+#                      firecracker requires success. off opts out and preserves disks.
 #   --provider SERVICE Connect this model service without a screen, with the
 #                      login or key this computer has, also in an existing
 #                      workspace (e.g. claude-code, deepseek; incompatible
@@ -76,6 +79,7 @@ PURGE_DATA=0
 BASE_PATH_EXPLICIT=0
 INSTALL_ACTION_FLAGS=()
 GUEST_SHIM=1
+WORKSPACE_POOL=auto
 ALLOW_UNVERIFIED="${MASC_ALLOW_UNVERIFIED:-0}"
 WIZARD="${MASC_WIZARD:-auto}"
 WIZARD_PROVIDER=""
@@ -423,6 +427,7 @@ while [ $# -gt 0 ]; do
       case "$2" in zsh|bash|none) SHELL_PATH_MODE="$2" ;; *) die "--shell-path must be zsh, bash, or none" ;; esac
       shift 2 ;;
     --no-guest-shim) GUEST_SHIM=0; shift ;;
+    --workspace-pool) require_flag_value "$1" "${2-}"; WORKSPACE_POOL="$2"; shift 2 ;;
     --provider)    require_flag_value "$1" "${2-}"; WIZARD_PROVIDER="$2"; shift 2 ;;
     --team)        require_flag_value "$1" "${2-}"; TEAM="$2"; shift 2 ;;
     --sandbox)     require_flag_value "$1" "${2-}"; WIZARD_SANDBOX="$2"; shift 2 ;;
@@ -674,6 +679,13 @@ case "$WIZARD" in
   *) die "MASC_WIZARD must be auto, 0, or 1" ;;
 esac
 
+case "$WORKSPACE_POOL" in
+  auto|off) ;;
+  firecracker)
+    [ "$GUEST_SHIM" -eq 1 ] && [ "$SEED_CONFIG" -eq 1 ] ||
+      die "--workspace-pool firecracker requires config seeding and the guest shim" ;;
+  *) die "--workspace-pool must be auto, firecracker or off" ;;
+esac
 # Only the three real per-keeper profiles can be written. "local" is a
 # flag-gated in-process lane, not a loadable sandbox_profile value, so it is
 # rejected here rather than seeded into a keeper that would then fail to load.
@@ -1393,6 +1405,22 @@ fi
 python3 "$BUNDLE_HELPER" commit --prefix "$PREFIX"
 BUNDLE_TRANSACTION_ACTIVE=0
 publish_guest_shim
+if [ "$SEED_CONFIG" -eq 1 ]; then
+  case "$WORKSPACE_POOL" in
+    auto)
+      if [ "$PLATFORM_SUFFIX" = macos-arm64 ] && [ "$GUEST_SHIM" -eq 1 ]; then
+        if command -v limactl >/dev/null 2>&1; then
+          "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool auto ||
+            warn "Linux worker setup incomplete. Retry with masc setup --workspace-pool firecracker --base-path \"$BASE_PATH\""
+        else
+          log "No Lima installation found. To use a Firecracker workspace pool, install Lima 2 and run masc setup --workspace-pool firecracker."
+        fi
+      fi ;;
+    firecracker|off)
+      "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL" ||
+        die "binary installed, workspace pool setup failed. Check the messages above before retrying." ;;
+  esac
+fi
 # --- committed builtin Skill refresh ----------------------------------------
 # A later package error must not restore an older executable underneath newer
 # instructions. The complete previous package remains in its own backup.

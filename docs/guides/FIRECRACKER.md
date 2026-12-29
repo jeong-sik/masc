@@ -12,6 +12,37 @@ Mac에서 Linux 워커에 작업 공간을 맡길 때는
 끝나면 워커가 유휴 설정과 다른 요청에 따라 VM을 반납한다. 기존 SSH 작업
 공간과 디스크는 서로 독립적이다.
 
+## Mac 설치와 새 Keeper
+
+중첩 가상화를 지원하는 Apple Silicon Mac에 Lima 2와 같은 빌드의 Linux ARM64
+실행 파일이 있으면 설치 프로그램이 전용 Linux 워커를 준비한다. 설치할 때
+`--workspace-pool off`로 생략할 수 있다. `--workspace-pool firecracker`를 지정하면
+실제 게스트 검증에 실패했을 때 설치 프로그램이 실패를 알린다. 이 단계는 MASC
+바이너리를 설치한 뒤에 실행한다. 자세한 조건은 [설치 안내](../INSTALL.md#firecracker-workspaces-on-apple-silicon)를 본다.
+
+```sh
+masc setup --base-path "$base" --workspace-pool status
+masc setup --base-path "$base" --workspace-pool firecracker
+masc keeper-create --base-path "$base" --name review-local --instructions '로컬 파일을 검토하세요.'
+```
+
+`status`는 저장된 기본 연결을 읽는다. `firecracker`는 Linux 서비스와 게스트를
+직접 확인한다. `.masc/ssh/firecracker/worker.json`에 해당 Lima 인스턴스 이름과
+포트가 있다. 호스트 키가 달라지면 설치를 중단한다. 작업 디스크가 있는
+인스턴스와 고정한 키가 맞는지 먼저 확인한다.
+
+이 모드에서 대시보드의 새 Keeper는 `remote_ssh`와 `masc-firecracker` 연결을
+제안받는다. `network_mode = "inherit"`은 이 연결의 네트워크를 따른다.
+게스트는 인터넷을 사용할 수 없다. 다른 환경이 필요한 Keeper는 생성할 때
+명시적으로 선택한다. `masc setup --base-path "$base" --workspace-pool off`는
+이후 자동 배정만 끄고 기존 선언과 디스크를 보존한다.
+
+서버가 시작되면 이미 설치된 Linux 워커를 다시 켠다. 내부 게스트는 작업이
+들어오면 시작하며 두 자리가 모두 사용 중이면 새 요청을 거절한다. 유휴
+게스트는 30초 뒤 또는 다른 요청을 처리해야 할 때 먼저 회수한다.
+Linux 워커 자체는 계속 켜져 있다. 아래 섹션들은 Linux에서 MASC가 직접
+Firecracker를 실행하는 경우에 해당한다.
+
 ## 호스트 준비
 
 - x86_64 또는 aarch64 Linux에서 KVM과 pidfd를 쓸 수 있어야 한다.

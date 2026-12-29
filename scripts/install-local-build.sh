@@ -128,6 +128,10 @@
 #   --guest-shim-artifact use a downloaded exec-shim CI bundle with SHA256SUMS.
 #                   The shim must match the server's source and guest CPU.
 #                   This can also provision a workspace's first shim.
+#   --workspace-pool auto (default), firecracker or off. On Apple Silicon with
+#                   Lima, auto prepares an offline worker with the installed
+#                   clean ARM64 shim. Supply --guest-shim-artifact for the first
+#                   installation. firecracker requires a successful guest check.
 #   --no-browser-addon do not build or install the browser Add-on programs, and
 #                   leave the workspace's browser Add-on package and declaration
 #                   as they are. Without the Add-on no browser route works.
@@ -171,6 +175,7 @@ base_path=""
 workspace_root=""
 workspace_kind=""
 guest_shim_artifact=""
+workspace_pool=auto
 install_args=("$@")
 case "$(uname -s)" in
   Darwin)
@@ -203,11 +208,16 @@ while [ $# -gt 0 ]; do
     --print-build-targets) print_build_targets=true; shift ;;
     --base-path) base_path=${2:?--base-path needs a directory}; shift 2 ;;
     --guest-shim-artifact) guest_shim_artifact=${2:?--guest-shim-artifact needs a directory}; shift 2 ;;
+    --workspace-pool) workspace_pool=${2:?--workspace-pool needs a mode}; shift 2 ;;
     -h|--help) sed -n '/^# Usage:/,/^set -euo pipefail/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "install-local-build: unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
+case "$workspace_pool" in
+  auto|firecracker|off) ;;
+  *) echo "install-local-build: --workspace-pool must be auto, firecracker or off" >&2; exit 2 ;;
+esac
 if [ -n "$guest_shim_artifact" ]; then
   if ! artifact_dir=$(cd -- "$guest_shim_artifact" >/dev/null && pwd -P) ||
      [ ! -f "$artifact_dir/SHA256SUMS" ] || [ ! -r "$artifact_dir/SHA256SUMS" ]; then
@@ -1419,6 +1429,24 @@ if [ "$addon_failed" = true ]; then
   echo "install-local-build: the browser Add-on of $workspace_root is not set up; the programs above are installed" >&2
   exit 1
 fi
+
+case "$workspace_pool" in
+  auto)
+    if [ "$workspace_kind" = directory ] && [ "$(uname -s)" = Darwin ] && command -v limactl >/dev/null 2>&1; then
+      if [ -x "$workspace_shim_dir/masc-exec-shim" ]; then
+        "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool auto ||
+          echo "install-local-build: WARN worker setup incomplete. Retry with masc setup --workspace-pool firecracker --base-path \"$workspace_root\"" >&2
+      else
+        echo "install-local-build: workspace pool skipped. Use --guest-shim-artifact with this build's clean Linux arm64 shim." >&2
+      fi
+    fi ;;
+  firecracker|off)
+    if [ "$workspace_kind" != directory ]; then
+      echo "install-local-build: workspace pool setup needs an initialized workspace" >&2
+      exit 1
+    fi
+    "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool "$workspace_pool" ;;
+esac
 
 # Keep this checkout's incremental output for the next build. Installation
 # already copied its executables; reclaiming build storage is an explicit

@@ -368,8 +368,9 @@ val submission_receipt :
   (Yojson.Safe.t, evidence_access_failure) result
 (** Capture the text file identities and diagnostics for one exact persisted
     submission. Verifies the request id, Task and producer. [text_files] gives
-    each captured text's reference, kind, byte count and full SHA-256 without
-    the body. Internal submission adapters call this before notifying the
+    each captured text's reference, kind and byte count without the body.
+    Inline text carries [content_sha256] for comparison. A stored text carries
+    [sha256], also its blob address. Internal adapters call this before notifying the
     verifier, then publish it only after commit.
     This does not reread the producer's files or decide submission acceptance.
     An unreadable item is listed with its reason, [Too_large] among them. A

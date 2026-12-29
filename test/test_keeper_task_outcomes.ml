@@ -1305,7 +1305,8 @@ let test_done_receipt_is_bound_to_the_captured_request () =
            U.(file |> member "reference" |> to_string);
          check int "size in bytes" (String.length expected) U.(file |> member "bytes" |> to_int);
          check string "the saved text of this submission" (Agent_core_sha256.hex expected)
-           U.(file |> member "sha256" |> to_string);
+           U.(file |> member "content_sha256" |> to_string);
+         check bool "inline content has no blob address" true (U.member "sha256" file = `Null);
          check bool "no text returned" true (U.member "content" file = `Null)
        | _ -> fail "expected only the captured text file");
       check int "only failed evidence enters diagnostics" 1 (List.length diagnostics);

@@ -106,6 +106,7 @@ let test_injected_artifact_read_answers_the_snapshot () =
   with_eio_temp_dir (fun base_path ->
       let content = "captured-by-backend" in
       let bytes = String.length content in
+      let large = String.make (VS.verification_evidence_max_bytes + 1) 'z' in
       let artifact_read =
         Some
           (fun ~worker ~relative ->
@@ -114,6 +115,8 @@ let test_injected_artifact_read_answers_the_snapshot () =
                && String.equal relative "evidence.txt"
              then
                Ok (VS.Text_payload { content; bytes })
+             else if String.equal relative "large.txt" then
+               Ok (VS.Text_payload { content = large; bytes = String.length large })
              else if String.equal relative "incomplete.txt" then
                Ok (VS.Text_payload { content; bytes = bytes + 1 })
              else Error (VS.Evidence_read_error "backend: not found"))
@@ -123,7 +126,8 @@ let test_injected_artifact_read_answers_the_snapshot () =
           ?artifact_read
           ~base_path
           ~worker:"endpoint-worker"
-          [ "artifact:evidence.txt"; "artifact:missing.txt"; "artifact:incomplete.txt" ]
+          [ "artifact:evidence.txt"; "artifact:missing.txt"; "artifact:incomplete.txt"
+          ; "artifact:large.txt" ]
       in
       let open Yojson.Safe.Util in
       let items = json |> to_list in
@@ -140,6 +144,25 @@ let test_injected_artifact_read_answers_the_snapshot () =
         (List.nth items 1 |> member "reason" |> member "code" |> to_string);
       Alcotest.(check string) "an incomplete capture cannot supply a text identity"
         "artifact_unreadable" (kind_of (List.nth items 2));
+      let request_id = "vrf-mixed-text" in
+      (match V.create_request ~base_path ~request_id ~task_id:"task-001" ~worker:"endpoint-worker"
+               ~output:(`Assoc ["submitted_evidence", json]) ~criteria:["compare both files"] () with
+       | Ok _ -> ()
+       | Error detail -> Alcotest.fail detail);
+      let receipt =
+        match VS.submission_receipt ~base_path ~request_id ~task_id:"task-001"
+                ~worker:"endpoint-worker" with
+        | Ok receipt -> receipt
+        | Error err -> Alcotest.fail (VS.evidence_access_failure_to_string ~request_id err) in
+      (match receipt |> member "text_files" |> to_list with
+       | [inline; stored] ->
+         Alcotest.(check string) "inline digest identifies the text"
+           (Agent_core_sha256.hex content) (inline |> member "content_sha256" |> to_string);
+         Alcotest.(check bool) "inline text names no blob" true (member "sha256" inline = `Null);
+         let address = stored |> member "sha256" |> to_string in
+         Alcotest.(check string) "stored text content address" (Agent_core_sha256.hex large) address;
+         Alcotest.(check bool) "receipt omits the large body" true (member "content" stored = `Null)
+       | _ -> Alcotest.fail "unreadable files must stay out of the captured text list");
       (* An older request may already contain the inconsistent count. Both
          its submission receipt and its operator read must reject it. *)
       let fields = to_assoc (List.hd items) in

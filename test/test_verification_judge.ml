@@ -118,7 +118,7 @@ let test_system_llm_review_notes_are_metadata_only () =
       |> member "submitted_evidence_metadata" |> member "items" |> to_list) in
   let digests = List.filter_map (fun item ->
     let open Yojson.Safe.Util in
-    item |> member "sha256" |> to_string_option
+    item |> member "content_sha256" |> to_string_option
     |> Option.map (fun sha -> (item |> member "reference" |> to_string), sha)) items in
   Alcotest.(check (list (pair string string))) "only captured files supply a content identity"
     [ "artifact:proof.txt", Agent_core_sha256.hex proof ] digests;

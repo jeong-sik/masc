@@ -70,13 +70,21 @@ export function useWorldReader(
   const period = timeWindow.value
   const key = scope === 'current' ? currentKey : historyKey(period)
   const observation = resourceCache.observe<Reading>(key).value
+  const [retry, setRetry] = useState<{ key: string } | null>(null)
   function read(reason: FetchReason) {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     if (reason === 'manual') {
       for (const other of keys) if (other !== key) resourceCache.clearKey(other)
     }
-    void resourceCache.fetch<Reading>(key, scope === 'current' ? current : signal => history(period, signal),
+    const request = resourceCache.fetch<Reading>(key, scope === 'current' ? current : signal => history(period, signal),
       { ttlMs: WORLD_MEMORY_TTL_MS, topics: WORLD_MEMORY_TOPICS, reason, retainOnRetryableError: true })
+    // Other views still need the last error. Indicate the retry locally and
+    // never let a superseded request clear the newer request's progress.
+    if (observation.kind === 'value' && observation.refreshError) {
+      const ticket = { key }
+      setRetry(ticket)
+      void request.finally(() => setRetry(active => active === ticket ? null : active))
+    }
   }
   useLayoutEffect(() => {
     const unsubscribe = subscribeObserverFrames(({ data }) => {
@@ -93,14 +101,15 @@ export function useWorldReader(
   }, [])
   useEffect(() => read('mount'), [key])
   useFollowedReads(WORLD_MEMORY_READS, () => read('sse'))
+  const failed = observation.kind === 'value' && !!observation.refreshError && retry?.key !== key
   const lastRead = observation.kind === 'value' && observation.stale && observation.onlyAdditions
-    ? { at: observation.updatedAt, failed: !!observation.refreshError } : null
+    ? { at: observation.updatedAt, failed } : null
   const value = observation.kind === 'value' && (!observation.stale || lastRead) ? observation.data : null
   useEffect(() => {
     if (observation.kind === 'value' && !observation.stale) markViewSynced()
   }, [observation])
   const pending = observation.kind === 'loading' ? 'loading'
-    : observation.kind === 'value' && !observation.refreshError ? 'stale' : 'unavailable'
+    : observation.kind === 'value' && !failed ? 'stale' : 'unavailable'
   return {
     scope, setScope, lastRead, limits: value?.limits ?? null,
     memory: value?.scope === 'changes' ? value.memory : pending,

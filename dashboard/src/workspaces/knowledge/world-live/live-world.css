@@ -35,7 +35,8 @@
 }
 .wl-live {
   font-size: var(--fs-12); color: var(--fg-2); font-variant-numeric: tabular-nums;
-  min-inline-size: min(100%, 15em); white-space: nowrap;
+  /* Reserve the long status in the header's intrinsic size, before flex wrapping. */
+  flex: none; inline-size: 18em; max-inline-size: 100%; overflow-wrap: anywhere;
 }
 .wl-live[data-connected="true"] { color: var(--ok-fg); }
 .wl-live::before, .wl-person > span:first-child::after {

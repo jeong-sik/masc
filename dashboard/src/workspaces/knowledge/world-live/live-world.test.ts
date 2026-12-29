@@ -66,6 +66,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     holdWorld: null as Promise<void> | null,
     holdCurator: null as Promise<void> | null,
     holdHistory: null as Promise<void> | null,
+    historyOffline: false,
     maps: [] as unknown[],
     ledger,
     balance: '9007199254740993000',
@@ -83,7 +84,7 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     if (log.asks(input, init)) {
       const response = log.answer(input, init)
       if (host.holdHistory) await host.holdHistory
-      return response
+      return host.historyOffline ? Response.json({ message: 'offline' }, { status: 503 }) : response
     }
     switch (graphqlOperation(input, init)) {
       case 'WorldProposalQuery':
@@ -562,6 +563,49 @@ it('keeps the same document and draft through a confirmed addition and blocks qu
     await waitFor(() => expect(heading.isConnected).toBe(false))
     expect(view.queryByText('사관의 답변')).toBeNull()
     expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
+it('reveals only confirmed additions during a retry and admits the new row when opened from the map', async () => {
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { host, view, log, click } = openWorld()
+    const room = /· 월드 메모리 · /
+    fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+    const heading = view.getByRole('heading', { name: '부두 개방' })
+    const add = (seq: number, claim: string) => {
+      log.changes = [...log.changes, claimChange({ seq, claim, kind: 'ADDED', claimId: 'new-' + seq,
+        at: `2026-12-02T09:0${seq}:00Z` })]
+      log.observedRev = seq
+      notify(seq - 2, { dataset: 'world_memory', impact: 'added_only' })
+    }
+    add(3, '북쪽 항구')
+    await view.findByRole('button', { name: '새 변경 1건 보기' })
+    host.historyOffline = true
+    add(4, '남쪽 항구')
+    await view.findByText(/마지막 조회 .*갱신 실패/)
+    host.historyOffline = false
+    host.holdHistory = new Promise<void>(resolve => { finish = resolve })
+    click('다시 읽기')
+    await view.findByText(/마지막 조회 .*갱신 중/)
+    click('새 변경 1건 보기')
+    const queue = within(view.getByRole('list', { name: '기록 목록' }))
+    expect(queue.getAllByRole('button')[0]?.textContent).toContain('북쪽 항구')
+    finish()
+    await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(heading)
+    expect(view.getByRole('button', { name: '새 변경 1건 보기' })).toBeTruthy()
+    expect(queue.queryByText('남쪽 항구')).toBeNull()
+    click(room)
+    expect(view.getByRole('heading', { name: '남쪽 항구' })).toBeTruthy()
+    expect(queue.getByRole('button', { name: /남쪽 항구/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(view.getByRole('button', { name: '← 이전 기록' })).toHaveProperty('disabled', false)
+    expect(host.requests).toEqual([])
   } finally {
     finish?.()
     await close()

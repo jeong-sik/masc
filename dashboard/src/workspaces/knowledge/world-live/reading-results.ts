@@ -45,6 +45,14 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     else if (district.onlyAdditions) setOrder(previous => previous ?? rows.map(row => row.key))
   }, [state, pinned, rows, district.onlyAdditions])
 
+  // A map pin or a link can deliberately open a deferred row. Admit just
+  // that row, without pulling unrelated arrivals into the list.
+  useLayoutEffect(() => {
+    if (term || !order || !focus || !pinned || order.includes(focus.key) || !rows.includes(focus)) return
+    const admitted = new Set([...order, focus.key])
+    setOrder(rows.filter(row => admitted.has(row.key)).map(row => row.key))
+  }, [term, order, focus, rows, pinned])
+
   const visible = useMemo(() => inOrder(rows, pinned && state === 'ready' ? order : null),
     [rows, pinned, state, order])
   const found = useMemo(() => search(visible, term, history), [visible, term, history])
@@ -96,7 +104,8 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     }
   }
   function reveal() {
-    setOrder(null)
+    // Another read may already be pending. Release only what we can show now.
+    setOrder(rows.map(row => row.key))
     searchRef.current?.focus({ preventScroll: true })
   }
   return {

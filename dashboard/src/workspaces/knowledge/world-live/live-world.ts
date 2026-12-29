@@ -90,11 +90,13 @@ export function LiveWorld(props: LiveWorldProps) {
       <div className="wl-actions">
         <a href=${`#${ROUTE.knowledgeMemory}`}>← 월드 메모리</a>
         <h1>세계 보기</h1>
-        <span className="wl-live" data-connected=${connected && !lastRead} role="status">
+        <span className="wl-live" data-connected=${connected && !lastRead}>
           ${lost ? '연결 끊김 · 마지막 관측' : lastRead
             ? `마지막 조회 ${new Date(lastRead.at).toLocaleTimeString('ko-KR', { hour12: false })} · ${lastRead.failed ? '갱신 실패' : '갱신 중'}`
             : connected ? '실시간' : '최근 조회'}
         </span>
+        <span className="sr-only" role="status">${lost ? '관측 연결이 끊겼습니다.'
+          : lastRead?.failed ? '기억을 다시 읽지 못했습니다.' : ''}</span>
       </div>
       <div className="wl-actions">
         <select aria-label="세계 테마" value=${picture}

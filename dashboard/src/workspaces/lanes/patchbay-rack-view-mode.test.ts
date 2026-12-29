@@ -20,8 +20,11 @@ import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import {
   blankRackSnapshot,
   container,
+  leavePage,
   makeMockTransport,
+  mountListening,
   mountRack,
+  patchbayChanged,
   setUpRack,
   startEditing,
 } from './patchbay-rack.test-fixture'
@@ -176,6 +179,7 @@ describe('보기 and 편집', () => {
     expect(mode()).toBe('edit')
     const save = settings.getByRole('button', { name: '패치 저장' })
     expect(save).toHaveProperty('disabled', true)
+    expect(onRack('pb-draft-bar')).toBeNull()
     await press('pb-wake-CARRY')
     await press('pb-cable-pulse')
     expect(settings.getByRole('status').dataset.result).toBe('open')
@@ -184,19 +188,103 @@ describe('보기 and 편집', () => {
     expect(panel.scrollTop).toBe(0)
     expect(settings.queryByRole('status')).toBeNull()
     await press('pb-wake-AT_TICK')
+    const bar = within(onRack('pb-draft-bar')!)
+    const review = bar.getByRole('button', { name: '변경 검토' })
+    await act(async () => { fireEvent.click(review) })
+    const sheet = within(container).getByRole('dialog', { name: '패치 버전 비교' })
+    const updates = within(sheet).getAllByRole('listitem')
+    expect(updates.map(row => row.dataset.change)).toEqual(['modify', 'modify'])
+    expect(updates[0]?.textContent).toContain('wkbl-data')
+    expect(updates[1]?.textContent).toContain('wkbl-front')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: '현재 내용 유지' })) })
     expect(transport.savePatch).not.toHaveBeenCalled()
     expect(save).toHaveProperty('disabled', false)
     await act(async () => { fireEvent.click(save) })
     await waitFor(() => expect(onRack('patchbay-error')).not.toBeNull())
     expect(settings.getByTestId('pb-wake-AT_TICK').getAttribute('aria-pressed')).toBe('true')
     expect(save).toHaveProperty('disabled', false)
-    await act(async () => { fireEvent.click(save) })
+    await act(async () => { fireEvent.click(bar.getByTestId('patchbay-save-btn')) })
     await waitFor(() => expect(saved).toHaveLength(1))
+    expect(onRack('pb-draft-bar')).toBeNull()
     expect(transport.savePatch).toHaveBeenLastCalledWith(patch.id, saved[0]!.toml, false, patch.revision)
     expect(parseToml(saved[0]!.toml).cables).toMatchObject([
       { id: 'c1', wake: 'carry' }, { id: 'c2', wake: 'at_tick' }, { id: 'c3', wake: 'now' },
     ])
     expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+  })
+
+  it('drops the save bar and the leave prompt when all edits have been undone', async () => {
+    const transport = makeMockTransport([])
+    await mountRack(handoffSnapshot(), { transport })
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-wake-CARRY')
+    await press('patchbay-toggle-enabled')
+    await press('pb-wake-NOW')
+    expect(onRack('pb-draft-bar')).not.toBeNull()
+    expect(leavePage()).toBe(true)
+    await press('patchbay-toggle-enabled')
+    expect(onRack('pb-draft-bar')).toBeNull()
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+    expect(leavePage()).toBe(false)
+    await choosePatch('blank-rack')
+    expect(onRack('patchbay-unsaved-ask')).toBeNull()
+    expect(onRack('patchbay-patch-select')).toHaveProperty('value', 'blank-rack')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
+  it('keeps a reversal made during a save and sends it against the accepted revision', async () => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    const transport = makeMockTransport([])
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    vi.mocked(transport.savePatch).mockImplementationOnce(async (_id, toml) => {
+      await held
+      return ok({ kind: 'saved', patch: {
+        ...patch, toml, revision: 'accepted',
+        cables: patch.cables.map(c => c.id === 'c1' ? { ...c, wake: 'CARRY' as const } : c),
+      } })
+    })
+    await mountRack(snapshot, { transport })
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-wake-CARRY')
+    await press('patchbay-save-btn')
+    expect(onRack('pb-cable-save-patch')).toHaveProperty('disabled', true)
+    await press('pb-wake-NOW')
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
+    await act(async () => { release() })
+    expect(within(onRack('pb-draft-bar')!).getByTestId('patchbay-save-btn')).toHaveProperty('disabled', false)
+    await press('patchbay-save-btn')
+    const writes = vi.mocked(transport.savePatch).mock.calls
+    expect(writes.map(call => call[3])).toEqual([patch.revision, 'accepted'])
+    expect(parseToml(writes[1]![1]).cables).toMatchObject([
+      { id: 'c1', wake: 'now' }, { id: 'c2', wake: 'now' }, { id: 'c3', wake: 'now' },
+    ])
+  })
+
+  it('withdraws the comparison after a concurrent save and retains the conditional write base', async () => {
+    const first = handoffSnapshot()
+    const patch = first.patches[0]!
+    const newer = { ...first, patches: [{ ...patch, revision: 'other-tab', cables: patch.cables.slice(1) }] }
+    const { send, transport } = await mountListening(first, { current: newer })
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-wake-CARRY')
+    const bar = within(onRack('pb-draft-bar')!)
+    await act(async () => { fireEvent.click(bar.getByRole('button', { name: '변경 검토' })) })
+    expect(bar.getByRole('button', { name: '기준을 초안으로 복원' })).toHaveProperty('disabled', false)
+    await send(patchbayChanged())
+    await waitFor(() => expect(bar.queryByRole('button', { name: '기준을 초안으로 복원' })).toBeNull())
+    await act(async () => { fireEvent.click(bar.getByRole('button', { name: '닫기' })) })
+    expect(bar.queryByRole('button', { name: '변경 검토' })).toBeNull()
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'validation_failure', reason: 'revision changed' }))
+    await press('patchbay-save-btn')
+    expect(transport.savePatch).toHaveBeenCalledExactlyOnceWith(patch.id, expect.any(String), false, patch.revision)
+    expect(leavePage()).toBe(true)
+    expect(onRack('pb-wake-CARRY')?.getAttribute('aria-pressed')).toBe('true')
   })
 
   it('keeps a saved goal outside the current list selected when editing just the timing', async () => {
@@ -625,12 +713,14 @@ describe('보기 and 편집', () => {
     await press('pb-preset-menu-btn')
     await press(`pb-preset-${PATCHBAY_PRESETS[0]!.id}`)
     expect(mode()).toBe('edit')
+    expect(onRack('pb-draft-bar')).toBeNull()
     await press('pb-preset-exit')
     expect(mode()).toBe('view')
 
     await press('pb-walkthrough-menu-btn')
     await press(`pb-walkthrough-${PATCHBAY_WALKTHROUGH_TRACKS[0]!.id}`)
     expect(mode()).toBe('edit')
+    expect(onRack('pb-draft-bar')).toBeNull()
     expect((onRack('pb-mode-toggle') as HTMLButtonElement).disabled).toBe(true)
     await press('pb-walkthrough-exit')
     expect(mode()).toBe('view')
@@ -638,6 +728,7 @@ describe('보기 and 편집', () => {
     // A template opened from 보기 is a new patch with cables: it opens in 편집, unsaved.
     await press('pb-preset-menu-btn')
     await press('pb-template-handoff-template')
+    expect(within(onRack('pb-draft-bar')!).getByTestId('patchbay-save-btn')).toHaveProperty('disabled', false)
     expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe('handoff-template')
     expect(onRack('patchbay-unsaved-tag')).not.toBeNull()
     expect(mode()).toBe('edit')
@@ -815,15 +906,15 @@ describe('보기 and 편집', () => {
     await press('patchbay-toggle-enabled')
     expect(onRack('patchbay-unsaved-tag')?.textContent?.trim()).toBe('저장 안 한 변경')
 
-    expect(onRack('pb-group-edit')?.contains(onRack('patchbay-save-btn'))).toBe(true)
+    const bar = within(container).getByRole('region', { name: '패치 변경 사항' })
+    const save = within(bar).getByTestId<HTMLButtonElement>('patchbay-save-btn')
+    expect(save.disabled).toBe(false)
 
     await press('pb-mode-toggle')
     expect(mode()).toBe('view')
     expect(onRack('patchbay-unsaved-tag')).not.toBeNull()
     expect(onRack('patchbay-power-state')?.textContent?.trim()).toBe('꺼짐')
-    const save = onRack('patchbay-save-btn') as HTMLButtonElement
-    // 보기 has no 편집 tools, so the save button waits in the 상태 row.
-    expect(onRack('pb-bar-state')?.contains(save)).toBe(true)
+    expect(onRack('patchbay-save-btn')).toBe(save)
     expect(save.disabled).toBe(false)
     expect(save.textContent?.trim()).toBe('저장 *')
 
@@ -835,6 +926,7 @@ describe('보기 and 편집', () => {
     await waitFor(() => {
       expect(onRack('patchbay-unsaved-tag')).toBeNull()
     })
+    expect(onRack('pb-draft-bar')).toBeNull()
     expect(onRack('patchbay-save-btn')).toBeNull()
     expect(mode()).toBe('view')
   })

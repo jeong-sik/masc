@@ -1,6 +1,7 @@
 import type { PlanLine } from '../../api/patchbay-plan-wire'
 import { html } from '../../lib/html'
 import { splitInJack, splitOutJack, type JackParts } from '../../lib/patchbay-address'
+import type { CableEdit } from './patchbay-revisions'
 import {
   describeCableFlow, humanFilterLabel, humanGateLabel, wakeModeText, type PatchbayCable, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
@@ -18,6 +19,7 @@ export function ConnectionChanges(props: {
   readonly groups: ReadonlyMap<string, string>
   readonly added: readonly PatchbayCable[]
   readonly removed: readonly PatchbayCable[]
+  readonly modified?: readonly CableEdit[]
   readonly pick?: {
     readonly selected: ReadonlySet<string>
     readonly sources: ReadonlyMap<string, readonly PlanLine[]>
@@ -64,6 +66,32 @@ export function ConnectionChanges(props: {
   return html`
     <ul className="pb-plan-diff" aria-label="연결 변경">
       ${rows('remove', props.removed)}
+      ${props.modified?.map(({ before, after }) => html`
+        <li key=${'edit' + after.id} data-change="modify">
+          <span className="pb-plan-operation">수정</span>
+          <div>
+            <strong>${describeCableFlow(after, props.groups, current)}</strong>
+            ${before.wake !== after.wake && html`
+              <div>전달 시점 · ${wakeModeText(before.wake)} → ${wakeModeText(after.wake)}</div>
+            `}
+            ${before.whenFilter !== after.whenFilter && html`
+              <div>필터 · ${humanFilterLabel(before.whenFilter)} → ${humanFilterLabel(after.whenFilter)}</div>
+            `}
+            ${before.gate !== after.gate && html`
+              <div>통과 조건 · ${humanGateLabel(before.gate, props.groups)} → ${humanGateLabel(after.gate, props.groups)}</div>
+            `}
+            ${before.excludeActor !== after.excludeActor && html`
+              <div>작성자 본인 제외 · ${after.excludeActor ? '꺼짐 → 켜짐' : '켜짐 → 꺼짐'}</div>
+            `}
+            ${(before.review ?? null) !== (after.review ?? null) && html`
+              <div>검토자 · ${before.review || '없음'} → ${after.review || '없음'}</div>
+            `}
+            ${(before.judge ?? null) !== (after.judge ?? null) && html`
+              <div>심판 · ${before.judge || '없음'} → ${after.judge || '없음'}</div>
+            `}
+          </div>
+        </li>
+      `)}
       ${rows('add', props.added)}
     </ul>
     ${props.added.some((cable) => cable.gate !== null) && html`

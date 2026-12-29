@@ -150,6 +150,31 @@ async function checkConnectedLayout(page, patch, size, capture) {
   assert.deepEqual(await measure(), initial, 'Restoring the viewport changed the wiring layout')
 }
 
+// Inspect actual hit targets before Playwright has a chance to scroll them
+// into view. The phone navigation and the sticky inspector each need space.
+async function checkDraftBar(bar, size, point) {
+  const result = await bar.evaluate(async el => {
+    await document.fonts.ready
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    const screen = el.closest('.pb-root[data-fullscreen="true"], .ap-main').getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    const controls = [...el.querySelectorAll('.pb-draft-actions > button')]
+    const obscured = controls.filter(button => {
+      const r = button.getBoundingClientRect()
+      return !r.width || !r.height || r.left < box.left || r.right > box.right
+        || r.top < box.top || r.bottom > box.bottom || button.scrollWidth > button.clientWidth + 1
+        || !button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    })
+    return { top: box.top, bottom: box.bottom, space: screen.bottom - box.bottom, height: box.height,
+      inside: box.top >= screen.top && box.bottom <= screen.bottom + 1,
+      overflow: el.scrollWidth - el.clientWidth, actions: controls.length, obscured: obscured.map(b => b.textContent) }
+  })
+  console.info('Patchbay draft bar', size, point, result)
+  assert.ok(result.inside && result.overflow <= 1 && result.actions === 2)
+  assert.deepEqual(result.obscured, [])
+  return result
+}
+
 // A real Add-on output has four choices. Check the panel's edges, not just the viewport:
 // the last choice used to extend over the margin without making the page itself scroll.
 async function checkOfficeSettings(page, size, capture) {
@@ -194,6 +219,36 @@ async function checkOfficeSettings(page, size, capture) {
     }), 'The connection settings scrolled behind the top bar')
   }
   await capture(page, size + '-rack-connection-settings')
+  const bar = page.getByTestId('pb-draft-bar')
+  assert.equal(await bar.count(), 0)
+  await timing.getByTestId('pb-wake-STEER').click()
+  await bar.waitFor()
+  const initial = await checkDraftBar(bar, size, 'edit')
+  const bank = page.getByTestId('pb-connected')
+  await bank.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  const scrolled = await checkDraftBar(bar, size, 'scroll')
+  assert.ok(Math.abs(initial.bottom - scrolled.bottom) <= 1, 'The draft actions scrolled away')
+  if (size === 'desktop') {
+    const panel = await inspector.boundingBox()
+    assert.ok(panel && panel.y + panel.height <= scrolled.top + 1, 'Draft actions overlap the sticky inspector')
+  }
+  await capture(page, size + '-rack-draft-bar')
+  const fullscreen = page.getByTestId('pb-fullscreen-toggle')
+  await fullscreen.click()
+  await bank.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await checkDraftBar(bar, size, 'fullscreen')
+  const review = bar.getByRole('button', { name: '변경 검토' })
+  await review.click()
+  const comparison = page.getByRole('dialog', { name: '패치 버전 비교' })
+  await comparison.locator('[data-change="modify"]').waitFor()
+  assert.equal(await comparison.locator('[data-change="add"], [data-change="remove"]').count(), 0)
+  await capture(page, size + '-rack-draft-review')
+  await page.keyboard.press('Escape')
+  await comparison.waitFor({ state: 'detached' })
+  assert.ok(await review.evaluate(el => document.activeElement === el))
+  assert.equal(await fullscreen.getAttribute('aria-pressed'), 'true')
+  assert.ok(await timing.getByTestId('pb-wake-STEER').isVisible())
+  await fullscreen.click()
   const scale = await page.evaluate(() => {
     const style = document.documentElement.style
     const prior = style.getPropertyValue('--ui-scale')
@@ -201,7 +256,7 @@ async function checkOfficeSettings(page, size, capture) {
     return prior
   })
   try {
-    for (const mode of ['STEER', 'AT_TICK', 'CARRY']) {
+    for (const mode of ['AT_TICK', 'CARRY']) {
       const option = timing.getByTestId('pb-wake-' + mode)
       await option.click()
       assert.equal(await option.getAttribute('aria-pressed'), 'true')
@@ -232,11 +287,14 @@ async function checkOfficeSettings(page, size, capture) {
     await checkFit()
     await save.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await save.click({ trial: true })
+    await checkDraftBar(bar, size, 'large')
     await capture(page, size + '-rack-connection-confirm')
     await gate.selectOption('always_open')
     await when.selectOption('any')
     assert.equal(await goals.count(), 0)
     await timing.getByTestId('pb-wake-NOW').click()
+    await bar.waitFor({ state: 'detached' })
+    assert.ok(await save.isDisabled(), 'Restoring all options must clear the pending save')
     await inspector.locator('[data-result="blocked"]').waitFor({ state: 'detached' })
   } finally {
     await page.evaluate(value => document.documentElement.style.setProperty('--ui-scale', value), scale)
@@ -419,6 +477,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   const wires = connected.locator('[data-pb-wire]')
   await wires.nth(office.cables.length).waitFor({ state: 'attached' })
   assert.equal(await wires.count(), office.cables.length + 1)
+  await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'added connection')
   assert(await page.getByTestId('patchbay-save-btn').isEnabled(), 'Connecting the receiver did not edit the draft')
 }
 

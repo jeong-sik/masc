@@ -1,7 +1,8 @@
 /** The patch on the rack: which one is picked, the copy being edited, and whether it differs from the stored one. */
 
-import { useCallback, useRef, useState, type RefObject } from 'react'
+import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { currentPatchEdit } from './patchbay-edit-rights'
 import { clonePatch } from './patchbay-rack-helpers'
 
 export interface PatchOnRack {
@@ -48,16 +49,27 @@ export interface RackDraft extends PatchOnRack {
 }
 
 /** `fixed` is a patch the rack always shows instead of its own copy; undefined on a rack that can be edited. */
-export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | null | undefined): RackDraft {
+export function useRackDraft(
+  initial: () => PatchOnRack, fixed: PatchbayPatch | null | undefined,
+  comparable: readonly PatchbayPatch[] | undefined,
+): RackDraft {
   const [first] = useState(initial)
   const [{ patchId, documentNumber }, setIdentity] = useState({ patchId: first.patchId, documentNumber: 0 })
   const [copy, setCopy] = useState(first.draft)
   const [startedNew, setStartedNew] = useState(first.isNew)
-  const [dirty, setDirty] = useState(first.dirty)
+  const [touched, setTouched] = useState(first.dirty)
   const [deleteTarget, setDeleteTarget] = useState<Pick<PatchbayPatch, 'id' | 'revision'> | null>(null)
   const laidOutRef = useRef<PatchbayPatch | null>(null)
   const draft = fixed === undefined ? copy : fixed
   const revision = draft?.editBase?.current?.revision
+  // Undoing the last change clears both the save bar and the leave prompt.
+  // Never dismiss a new draft or compare against another tab's newer version.
+  const dirty = useMemo(() => {
+    if (!touched || !draft || startedNew || !comparable) return touched
+    const stored = comparable.find(patch => patch.id === draft.id)
+    if (!stored || !currentPatchEdit(draft, false, stored)) return true
+    return renderPatchToml(draft) !== renderPatchToml(stored)
+  }, [touched, draft, startedNew, comparable, revision])
 
   const dropDelete = useCallback(() => setDeleteTarget(null), [])
   const put = useCallback((next: PatchOnRack) => {
@@ -65,7 +77,7 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
       : { patchId: next.patchId, documentNumber: current.documentNumber + 1 })
     setCopy(next.draft)
     setStartedNew(next.isNew)
-    setDirty(next.dirty)
+    setTouched(next.dirty)
     setDeleteTarget(null)
   }, [])
 
@@ -78,7 +90,7 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
     put,
     follow: (stored) => {
       setCopy(clonePatch(stored))
-      setDirty(false)
+      setTouched(false)
     },
     edit: (updater) => {
       setCopy((prev) => {
@@ -86,12 +98,12 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
         const next = updater(prev)
         return { ...next, toml: renderPatchToml(next) }
       })
-      setDirty(true)
+      setTouched(true)
       setDeleteTarget(null)
     },
     replace: (next) => {
       setCopy(next)
-      setDirty(true)
+      setTouched(true)
     },
     markStored: () => setStartedNew(false),
     takeId: (takenId, freeId) => {

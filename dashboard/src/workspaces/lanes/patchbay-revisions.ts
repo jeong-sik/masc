@@ -4,8 +4,8 @@ import { sessionEpoch } from '../../core/auth'
 import { cablesWithActivity } from './patchbay-cable-activity'
 import { currentPatchEdit, samePatchAuthority } from './patchbay-edit-rights'
 import {
-  cableSignature, createEmptyPatch, renderPatchToml,
-  type PatchbayPatch,
+  cableSignature, createEmptyPatch, patchRequiresOperatorAuthority, renderPatchToml,
+  type PatchbayCable, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 
 interface Previous {
@@ -105,12 +105,47 @@ export function asCurrentDraft(
   return { ...next, toml: renderPatchToml(next) }
 }
 
-/** Like saved activity, a comparison in the editor distinguishes cable ids.
- * Replacing a cable may affect its operation record even on the same route. */
+export interface CableEdit {
+  readonly before: PatchbayCable
+  readonly after: PatchbayCable
+}
+
+/** As in the passage log, a connection keeps its identity when its options
+ * change. A different id or pair of endpoints starts a different history. */
 export function connectionEdits(before: PatchbayPatch, after: PatchbayPatch) {
-  const absent = (left: PatchbayPatch, right: PatchbayPatch) => {
-    const others = new Set(right.cables.map(cableSignature))
-    return left.cables.filter((cable) => !others.has(cableSignature(cable)))
+  const remaining = new Map(before.cables.map(cable => [cable.id, cable]))
+  const added: PatchbayCable[] = []
+  const modified: CableEdit[] = []
+  for (const cable of after.cables) {
+    const prior = remaining.get(cable.id)
+    if (!prior || prior.fromJack !== cable.fromJack || prior.toJack !== cable.toJack) {
+      added.push(cable)
+      continue
+    }
+    remaining.delete(cable.id)
+    if (cableSignature(prior) !== cableSignature(cable)) modified.push({ before: prior, after: cable })
   }
-  return { added: absent(after, before), removed: absent(before, after) }
+  return { added, removed: [...remaining.values()], modified }
+}
+
+/** Only describe fields that belong to the patch document. A refresh can
+ * change its layout, latest deliveries and access without editing it. */
+export function changedSettings(before: PatchbayPatch, after: PatchbayPatch): string[] {
+  const labels: string[] = []
+  if ((before.name.trim() || before.id) !== (after.name.trim() || after.id)) labels.push('이름')
+  if (before.description !== after.description) labels.push('설명')
+  if (before.enabled !== after.enabled) labels.push('활성화')
+  if (patchRequiresOperatorAuthority(before) !== patchRequiresOperatorAuthority(after)) labels.push('운영자 권한')
+  if ((before.cover ?? null) !== (after.cover ?? null) || (before.archetype ?? null) !== (after.archetype ?? null)) {
+    labels.push('표지')
+  }
+  const sections = {
+    mounted: '모듈', bays: '단계 배치', utilities: '제어 모듈', walks: '작업 분리', judges: '심판', outsideText: '승인 규칙',
+  } as const
+  for (const key of Object.keys(sections) as (keyof typeof sections)[]) {
+    if (before[key] !== after[key] && JSON.stringify(before[key] ?? []) !== JSON.stringify(after[key] ?? [])) {
+      labels.push(sections[key])
+    }
+  }
+  return labels
 }

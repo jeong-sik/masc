@@ -275,7 +275,63 @@ export async function checkInteraction(page, app, directory, fonts) {
   }
   await page.evaluate(()=>document.fonts.ready.then(()=>true))
   console.info('LOADED_STYLES',JSON.stringify(files))
-  console.info('MUSIC_FOCUS', JSON.stringify(await paper.or(summary).evaluateAll(focusTransfers)))
+  const rendering=await page.evaluate(async files=>{
+    const raf=()=>new Promise(requestAnimationFrame)
+    const paper=document.querySelector('[data-el=paper]')
+    const summary=document.querySelector('.ms-composition>summary')
+    const extra=Array.from(document.styleSheets).filter(s=>files.some(name=>s.href?.endsWith('/'+name)))
+    const style=document.createElement('style')
+    document.head.append(style)
+    const twins=[0,1].map(i=>{
+      const b=document.createElement('button')
+      b.textContent='Probe '+i
+      b.style.cssText='position:fixed;bottom:0;left:'+(100+i*100)+'px;width:90px;height:22px;'
+      document.body.append(b)
+      return b
+    })
+    const choices={
+      base:'',baseIdle:'',all:'',idle:'',twins:'',noHandlers:'',
+      noFocusPaint:'.music-studio *:focus {outline:none!important;box-shadow:none!important}',
+      paperLayer:'.ms-score-surface {transform:translateZ(0)}',
+      notesLayer:'.ms-score-surface svg.ms-sheet {transform:translateZ(0)}',
+      paperContain:'.ms-score-surface {contain:strict}',
+      panelContain:'.ms-composition {contain:content}',
+    }
+    const reads=[]
+    const skip=ev=>{if(ev.target===paper||ev.target===summary)ev.stopImmediatePropagation()}
+    const handlers=['blur','focusin','focusout','focus']
+    const turns=Object.keys(choices)
+    for(let cycle=0;cycle<3;cycle++){
+      const order=cycle===0?turns:cycle===1?turns.slice().reverse():turns.slice(5).concat(turns.slice(0,5))
+      for(const mode of order){
+        for(const s of extra)s.disabled=mode.startsWith('base')
+        style.textContent=choices[mode]
+        const pair=mode==='twins'?twins:[summary,paper]
+        const idle=mode==='idle'||mode==='baseIdle'
+        pair[1].focus({preventScroll:true})
+        if(mode==='noHandlers')for(const name of handlers)window.addEventListener(name,skip,true)
+        await raf();await raf();await raf()
+        let last=await raf()
+        const samples=[]
+        for(let j=0;j<12;j++){
+          const target=pair[j%2]
+          const t=performance.now()
+          if(!idle)target.focus({preventScroll:true})
+          const elapsed=performance.now()-t
+          if(!idle&&document.activeElement!==target)throw Error('lost focus '+mode)
+          const now=await raf()
+          samples.push([elapsed,now-last])
+          last=now
+        }
+        if(mode==='noHandlers')for(const name of handlers)window.removeEventListener(name,skip,true)
+        reads.push({cycle,mode,samples,visible:pair[1].matches(':focus-visible'),outline:getComputedStyle(pair[1]).outlineStyle})
+      }
+    }
+    for(const s of extra)s.disabled=false
+    twins.forEach(b=>b.remove());style.remove()
+    return reads
+  },files)
+  for(const row of rendering)console.info('RENDER_FOCUS',JSON.stringify(row))
   await page.mouse.move(1,1)
   const outcomes=await page.evaluate(async()=>{
     const root=document.createElement('section')

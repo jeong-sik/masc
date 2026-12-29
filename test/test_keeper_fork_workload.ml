@@ -146,7 +146,8 @@ let evidence_case mode =
   let stalled_workspace = ref None in
   let worker question =
     incr waves;
-    if mode = Harness_failure && !waves = 2 then failwith "fixture setup failed";
+    if mode = Harness_failure && !waves = 3 then
+      Fun.protect ~finally:(fun () -> raise (Sys_error "fixture cleanup failed")) (fun () -> ());
     let stall_second_source = mode = Request_timeout && !waves = 2 in
     let compute ~base_path (row : S.row) =
       match row.input.source with
@@ -180,7 +181,7 @@ let evidence_case mode =
   let count, statuses, candidate_ids = match mode with
     | Healthy -> 7, List.init 3 (fun _ -> "awaiting-blind-score"), ["opaque-a"; "opaque-b"; "opaque-z"]
     | Refusal -> 5, ["awaiting-blind-score"; "failed"; "failed"], ["opaque-z"]
-    | Harness_failure -> 4, ["awaiting-blind-score"; "harness-error"; "awaiting-blind-score"],
+    | Harness_failure -> 6, ["awaiting-blind-score"; "harness-error"; "awaiting-blind-score"],
       ["opaque-a"; "opaque-z"]
     | Request_timeout -> 5, ["awaiting-blind-score"; "timed-out"; "awaiting-blind-score"],
       ["opaque-a"; "opaque-z"] in
@@ -199,6 +200,10 @@ let evidence_case mode =
     match !stalled_workspace with
     | None -> Alcotest.fail "the stalled request never started"
     | Some path -> Alcotest.(check bool) "the timed-out workspace is removed" false (Sys.file_exists path));
+  if mode = Harness_failure then (
+    let failed = List.find (fun row -> string row "status" = "harness-error") records in
+    sample "protected cleanup failure preserves earlier wave receipts" ["one"; "two"]
+      (List.map (fun row -> string row "call_id") (elements failed "deliveries")));
   List.iter (fun row ->
     text "the final answer alone is available for review" "13" (string row "text");
     sample "blind review exposes only case, candidate and content"

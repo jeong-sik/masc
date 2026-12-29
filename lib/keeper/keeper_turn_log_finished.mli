@@ -26,3 +26,10 @@ val fold :
   path:string -> keeper_name:string -> init:'a ->
   f:('a -> t -> ('a, 'a) Private_jsonl_scan.step) ->
   'a * string option
+
+(** Like {!fold}, stopping before the newest reset. A turn opened before
+    the reset and closed after it also stays outside this history. *)
+val fold_since_reset :
+  path:string -> keeper_name:string -> init:'a ->
+  f:('a -> t -> ('a, 'a) Private_jsonl_scan.step) ->
+  'a * string option

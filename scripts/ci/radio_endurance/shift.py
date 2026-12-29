@@ -52,8 +52,18 @@ async def distribution(name,station,children):
             "-map","0:v:0","-map","0:a:0","-c","copy",output,stderr=asyncio.subprocess.PIPE)
         procs.append(rx);children.append(rx)
         await asyncio.sleep(.3)
+        # The new SRT sender captures after interleaving, not in a
+        # second reader. Keep RTMP unrecorded as a control.
+        args=[]
+        if udp and Path("scripts/radio-check-receiver.py").is_file():
+            free=shutil.disk_usage(out.parent).free
+            print("SRT starting free bytes",free,flush=True)
+            row["free_at_start"]=free
+            if bridge_seconds<=120 or free>=12_000_000_000:
+                args=["--save-reference",str(out.parent/"source-srt")]
+        row["reference_requested"]=bool(args)
         tx=await asyncio.create_subprocess_exec(sys.executable,"-B","scripts/radio-aircheck.py","--port",str(station.port),
-            "--channel","main","--seconds",str(bridge_seconds),"--"+name+"-port",str(port),
+            "--channel","main","--seconds",str(bridge_seconds),"--"+name+"-port",str(port),*args,
             stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
         procs.append(tx);children.append(tx)
         async with asyncio.timeout(bridge_seconds+45):

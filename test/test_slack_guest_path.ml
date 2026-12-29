@@ -1503,12 +1503,15 @@ let approval_rules_follow_registration_and_enabled_patches () =
       check string "the same path after restart" "into the turn" (arrives ~at:other keeper)))
 ;;
 
+let read_path_state keeper =
+  Server_slack_guest_patch.path_state ~base_path:keeper.config.base_path
+    (get (Authz_types.Engine_name.of_string keeper_name))
+;;
+
 let path_state keeper =
-  match
-    Server_slack_guest_patch.path_state ~base_path:keeper.config.base_path
-      (get (Authz_types.Engine_name.of_string keeper_name))
-  with
-  | Slack_guest_routes.Path_open -> "open"
+  match read_path_state keeper with
+  | Slack_guest_routes.Path_open { asks = (_ : Slack_guest_routes.guest_asks); reviewed = (_ : bool) }
+    -> "open"
   | Path_not_wired -> "not wired"
   | Path_off { patch_id } -> patch_id ^ " is off"
   | Path_writer_filtered { patch_id } -> patch_id ^ " leaves guests out"
@@ -1568,6 +1571,45 @@ let the_card_reads_how_the_path_stands () =
       Out_channel.output_string out
         "[patch]\nname = \"guests\"\nenabled = true\n\n[[cables]]\nid = \"a\"\nfrom = \"keeper:luna.out.guest_message\"\nto = \"keeper:luna.in.guest_turn\"\n");
     check string "a file the server cannot read is named" "guests: invalid_schema" (path_state keeper))
+;;
+
+(* The calls that wait for a person, or [None] when the rules cannot be read,
+   and whether the answers are reviewed. *)
+let holds keeper =
+  match read_path_state keeper with
+  | Slack_guest_routes.Path_open { asks = Asks kinds; reviewed } ->
+    Some (List.map Outside_text_vocabulary.effect_name kinds), reviewed
+  | Path_open { asks = Asks_unread; reviewed } -> None, reviewed
+  | Path_not_wired | Path_off _ | Path_writer_filtered _ | Path_not_vouched _
+  | Path_unreadable _ -> fail "the guest path is not open"
+;;
+
+let the_card_reads_what_holds_a_guest () =
+  with_keeper (fun keeper ->
+    let held = check (pair (option (list string)) bool) in
+    let rules ?(enabled = true) rows =
+      Out_channel.with_open_bin (Filename.concat (patches_dir keeper) "guard.toml") (fun out ->
+        Printf.fprintf out
+          "[patch]\nname = \"Guard\"\nenabled = %b\noperator_authority = true\n%s" enabled
+          (String.concat "" rows))
+    in
+    let rule ?(of_keeper = keeper_name) writer ask =
+      Printf.sprintf "\n[[outside_text]]\nkeeper = %S\nwriters = [%S]\nask = [%S]\n" of_keeper
+        writer ask
+    in
+    save_patch keeper ~name:"guests" ();
+    held "nothing waits, and answers go unread" (Some [], false) (holds keeper);
+    save_patch keeper ~name:"guests" ~reviewed:true ();
+    held "the walk on the answer cable" (Some [], true) (holds keeper);
+    let rows =
+      [ rule "guest" "hands_off"; rule "bot" "runs_code"; rule ~of_keeper:"desk" "guest" "persists" ]
+    in
+    rules rows;
+    held "only this Keeper's rules that name guests" (Some [ "hands_off" ], true) (holds keeper);
+    rules ~enabled:false rows;
+    held "a patch that is off holds nothing" (Some [], true) (holds keeper);
+    rules [ Printf.sprintf "\n[[outside_text]]\nkeeper = %S\n" keeper_name ];
+    held "rules that cannot be read are not an empty list" (None, true) (holds keeper))
 ;;
 
 let a_path_turned_off_stays_off () =
@@ -1792,6 +1834,7 @@ let () =
         ; test_case "a registered Keeper keeps its rule when stopped" `Quick
             approval_rules_follow_registration_and_enabled_patches
         ; test_case "the card reads how the path stands" `Quick the_card_reads_how_the_path_stands
+        ; test_case "the card reads what holds a guest" `Quick the_card_reads_what_holds_a_guest
         ; test_case "one Keeper follows disjoint writer paths" `Quick disjoint_writers_share_a_keeper
         ; test_case "a path turned off stays off" `Quick a_path_turned_off_stays_off
         ; test_case "an id another patch holds keeps nobody out" `Quick

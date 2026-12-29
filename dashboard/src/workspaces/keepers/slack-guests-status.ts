@@ -35,6 +35,20 @@ function shutPath(path: SlackGuestPath | null): string | null {
   }
 }
 
+const invitedCount = (guests: SlackGuests) => guests.grants.filter(grant => !grant.revocationPending).length
+
+/** The status while `waiting` approvals hold this Keeper's work. Null when none does, or when no guest gets an
+ *  answer anyway. An approval does not say who asked, so this names no guest. */
+export function heldGuestStatus(guests: SlackGuests, waiting: number): SlackGuestStatus | null {
+  const invited = invitedCount(guests)
+  if (waiting === 0 || invited === 0 || guests.owner.state !== 'active' || guests.guestPath?.state !== 'open') return null
+  return {
+    tone: 'warn',
+    now: `승인을 기다리는 일이 ${waiting}건 있습니다.`,
+    next: `주인과 손님 ${invited}명에게 답하지만, 기다리는 일은 승인하거나 거절해야 이어집니다.`,
+  }
+}
+
 export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
   const { owner, formerGuestCount: former } = guests
   const nobody = '아무에게도 답하지 않습니다.'
@@ -52,7 +66,7 @@ export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
     case 'another':
       return { tone: 'ok', now: '다른 사람이 Slack 주인으로 등록되어 있습니다. 그 주인과 초대한 손님에게만 답합니다.', next: null }
     case 'active': {
-      const invited = guests.grants.filter(grant => !grant.revocationPending).length
+      const invited = invitedCount(guests)
       if (guests.guestPath?.state === 'not_wired' && invited > 0) {
         return {
           tone: 'warn',

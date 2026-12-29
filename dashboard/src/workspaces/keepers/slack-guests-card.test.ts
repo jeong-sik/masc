@@ -5,9 +5,10 @@ import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import * as observer from '../../core/observer'
-import { patchbayPath } from '../../routes/paths'
-import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { keeperPath, patchbayPath } from '../../routes/paths'
+import { pendingGateApprovals, resetShellStateForTests, shellToasts, type PendingGateItem } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { SlackGuestsCard } from './slack-guests-card'
@@ -143,7 +144,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
 
   it('lists the people to invite again and takes one off the list', async () => {
     const { sent } = guestServer({ list: () => jsonResp({
-      owner: OWNER, grants: [], invitations: [], guest_path: { state: 'open' }, former_guest_count: 1,
+      owner: OWNER, grants: [], invitations: [], guest_path: { state: 'open', asks: [], reviewed: true }, former_guest_count: 1,
       former_guests: [{ grant_id: 'old-a', team_id: 'T0AAA', slack_user_id: 'U0OLD' }],
     }) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -152,6 +153,55 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     fireEvent.click(button(view.container, 'revoke')!)
     fireEvent.click(button(view.container, 'confirm-revoke')!)
     await waitFor(() => expect(sent.some(r => r.method === 'DELETE' && r.url.includes('old-a'))).toBe(true))
+  })
+
+  it('says that work waits for a person, and stops when it is decided', async () => {
+    const wait = (id: string, more: Partial<PendingGateItem> = {}): PendingGateItem => ({
+      id, keeper: 'sangsu', toolName: 'outside_text', phase: 'human_required', waitsForPerson: true,
+      waitingSec: null, requestedAt: Date.now() / 1000 - 35 * 60, workspaceId: 'w', pushedToOperator: null, ...more,
+    })
+    guestServer({ list: () => jsonResp({
+      owner: OWNER, grants: [PERSON], invitations: [], guest_path: { state: 'open', asks: ['hands_off'], reviewed: false },
+    }) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    const status = () => view.getByTestId('slack-guest-status')
+    const link = () => view.container.querySelector('[data-action="open-approvals"]')
+    await waitFor(() => expect(status().dataset.tone).toBe('ok'))
+    // Another Keeper's wait, and one that the Auto Judge still reads, hold no work of this Keeper for a person.
+    act(() => { pendingGateApprovals.value = [wait('other', { keeper: 'desk' }), wait('judged', { phase: 'judging' })] })
+    expect(status().dataset.tone).toBe('ok')
+    expect(link()).toBeNull()
+
+    act(() => { pendingGateApprovals.value = [wait('later', { requestedAt: Date.now() / 1000 - 60 }), wait('first')] })
+    expect(status().dataset.tone).toBe('warn')
+    expect(status().textContent).toContain('2건')
+    expect(status().textContent).toContain('35분')
+    expect(link()?.getAttribute('href')).toBe(`#${keeperPath('sangsu', 'chat')}`)
+
+    act(() => { pendingGateApprovals.value = [] })
+    expect(status().dataset.tone).toBe('ok')
+    expect(link()).toBeNull()
+  })
+
+  it('shows which calls wait for a person and whether answers are reviewed', async () => {
+    let guest_path: unknown = { state: 'open', asks: ['hands_off'], reviewed: true }
+    guestServer({ list: () => jsonResp({ owner: OWNER, grants: [PERSON], invitations: [], guest_path }) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    const check = (key: string) => view.container.querySelector<HTMLElement>(`[data-guest-check="${key}"]`)
+    const tone = (key: string) => check(key)?.querySelector<HTMLElement>('.rack-wh-pill')?.dataset.tone
+    await waitFor(() => expect(check('asks')?.textContent).toContain(approvalRuleLabel('hands_off')))
+    expect(tone('review')).toBe('ok')
+
+    // Rules that cannot be read hold every call that leaves the conversation, so this is no "none".
+    guest_path = { state: 'open', asks: null, reviewed: false }
+    fireEvent.click(button(view.container, 'reload')!)
+    await waitFor(() => expect(tone('asks')).toBe('warn'))
+    expect(tone('review')).toBeUndefined()
+
+    guest_path = { state: 'off', patch_id: 'guests' }
+    fireEvent.click(button(view.container, 'reload')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-status').textContent).toContain('guests'))
+    expect(check('asks')).toBeNull()
   })
 
   it('copies a message a guest can follow, with the code on its own line', async () => {
@@ -896,6 +946,15 @@ describe('decodeSlackGuests', () => {
     expect(() => decode([pending], { state: 'another' })).toThrow()
     expect(() => decodeSlackGuestCode({ ...issued, code: issued.invitation_id })).toThrow()
     expect(() => decodeSlackGuests({ owner: OWNER, grants: [] })).toThrow()
+  })
+
+  it('refuses an open path that does not say what holds a guest', () => {
+    const read = (guest_path: unknown) => () => decodeSlackGuests({ owner: OWNER, grants: [], invitations: [], guest_path })
+    expect(read({ state: 'open', asks: null, reviewed: false })).not.toThrow()
+    expect(read({ state: 'open' })).toThrow()
+    expect(read({ state: 'open', reviewed: true })).toThrow()
+    expect(read({ state: 'open', asks: [], reviewed: null })).toThrow()
+    expect(read({ state: 'open', asks: [1], reviewed: true })).toThrow()
   })
 
   it('refuses unknown owners, duplicate grants and grants without an active owner', () => {

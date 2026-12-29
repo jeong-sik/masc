@@ -204,6 +204,12 @@ let list_and_revoke () =
     Alcotest.(check string) "the refused file is named"
       {|{"state":"unreadable","files":[{"patch":"slack-guests","reason":"invalid_schema"}]}|}
       (path_body (G.Path_unreadable [ { patch = "slack-guests"; reason = "invalid_schema" } ]));
+    Alcotest.(check string) "the calls that wait for a person are named"
+      {|{"state":"open","asks":["hands_off"],"reviewed":true}|}
+      (path_body (G.Path_open { asks = Asks [ Outside_text_laws.Hands_off ]; reviewed = true }));
+    Alcotest.(check string) "unread rules are not an empty list"
+      {|{"state":"open","asks":null,"reviewed":false}|}
+      (path_body (G.Path_open { asks = Asks_unread; reviewed = false }));
     Alcotest.(check int) "the owner takes a former guest off" 204
       (G.revoke routes (request (Some t.admin_session))
          ~grant_id:(Slack_guest_grant_id.to_string old_id) ~query |> code);

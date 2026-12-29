@@ -5,8 +5,13 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from 'rea
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
+import { formatDuration } from '../../lib/format-time'
+import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
+import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { patchbayPath, settingsConnectorsPath } from '../../routes/paths'
-import { pushShellToast } from '../../shell/shell-state'
+import { currentRoute, keeperTabAddress } from '../../routes/router'
+import { pendingApprovals, pendingGateApprovals, pushShellToast } from '../../shell/shell-state'
+import { chatApprovalsOf } from './keeper-chat-approvals'
 import {
   listSlackGuests,
   revokeSlackGuest,
@@ -16,10 +21,11 @@ import {
   type SlackInvitation,
   type SlackGuestCode,
   type SlackGuestGrant,
+  type SlackGuestPath,
   type SlackGuests,
 } from './slack-guests-wire'
 import './slack-guests-card.css'
-import { slackGuestStatus } from './slack-guests-status'
+import { heldGuestStatus, slackGuestStatus } from './slack-guests-status'
 import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure, type SlackGuestAct } from './slack-guests-words'
 import { isMoot } from '../../core/transport'
 
@@ -52,6 +58,43 @@ const account = ({ teamId, slackUserId }: { readonly teamId: string; readonly sl
   <code className="mono" title=${words.slackUser}>${slackUserId}</code>
   <code className="mono sg-team" title=${words.workspace}>${teamId}</code>
 `
+
+/** Its own component, so that the clock redraws this line and not the card. */
+function HeldFor({ since }: { readonly since: number }) {
+  useNowSecondsTicker()
+  return html`<p className="kp-wrap-text">${words.heldFor(formatDuration(Math.max(0, nowSecondsSignal.value - since)))}</p>`
+}
+
+/** The page's own id when there is one: a person's Keeper is addressed by it and by its roster. */
+function chatAddress(keeperName: string): string {
+  const { workspace, entityId, query } = currentRoute.value
+  return keeperTabAddress(workspace === 'keepers' && entityId ? entityId : keeperName, query, 'chat')
+}
+
+/** What a guest's request meets between the Keeper and the answer. */
+function GuestChecks({ path }: { readonly path: Extract<SlackGuestPath, { readonly state: 'open' }> }) {
+  const { asks, reviewed } = path
+  const approval = asks === null
+    ? { tone: 'warn', pill: words.asksUnread, hint: words.asksUnreadHint }
+    : asks.length === 0
+      ? { tone: undefined, pill: words.asksNone, hint: words.asksNoneHint }
+      : { tone: undefined, pill: words.asksSome, hint: words.asksSomeHint(asks.map(approvalRuleLabel).join(', ')) }
+  const review = reviewed
+    ? { tone: 'ok', pill: words.reviewOn, hint: words.reviewOnHint }
+    : { tone: undefined, pill: words.reviewOff, hint: words.reviewOffHint }
+  return html`
+    <h4>${words.checks}</h4>
+    <dl className="sg-checks">
+      ${[{ key: 'asks', name: words.asks, ...approval }, { key: 'review', name: words.review, ...review }].map(check => html`
+        <div key=${check.key} data-guest-check=${check.key}>
+          <dt>${check.name}</dt>
+          <dd><span className="rack-wh-pill" data-tone=${check.tone}>${check.pill}</span></dd>
+          <dd className="sg-check-hint kp-wrap-text">${check.hint}</dd>
+        </div>
+      `)}
+    </dl>
+  `
+}
 
 // A list never contains the secret. Only a still-pending reference from the
 // issuing response may keep it visible through an unrelated connector notice.
@@ -370,8 +413,12 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
   if (noBot && (read.kind === 'loading'
     || (guests !== null && guests.owner.state === 'unregistered' && guests.formerGuestCount === 0 && guests.invitations?.length === 0))) return null
 
-  const status = guests ? slackGuestStatus(guests) : null
-  const path = guests?.guestPath?.state
+  const waiting = chatApprovalsOf(keeperName, pendingApprovals.value, pendingGateApprovals.value)
+  const held = guests && heldGuestStatus(guests, waiting.length)
+  const heldSince = waiting[0]?.askedAt ?? null
+  const status = held ?? (guests && slackGuestStatus(guests))
+  const guestPath = guests?.guestPath
+  const path = guestPath?.state
   const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
   const patchbayLink = html`
     <a className="btn-ghost btn-sm" href=${`#${patchbayPath()}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
@@ -389,9 +436,14 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
         <div className="sg-status" role="status" data-testid="slack-guest-status" data-tone=${status.tone}>
           <strong className="sg-now kp-wrap-text">${status.now}</strong>
           ${status.next !== null && html`<p className="kp-wrap-text">${status.next}</p>`}
+          ${held && heldSince !== null && html`<${HeldFor} since=${heldSince} />`}
+          ${held && html`
+            <a className="btn-primary btn-sm" data-action="open-approvals" href=${`#${chatAddress(keeperName)}`}>${words.openApprovals}</a>
+          `}
           ${pathShut && patchbayLink}
         </div>
       `}
+      ${guestPath?.state === 'open' && html`<${GuestChecks} path=${guestPath} />`}
 
       ${banner !== null && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner.message}</div>

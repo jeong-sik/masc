@@ -43,8 +43,12 @@ const PassEndSchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('host_failed'), detail: Schema.String }),
 )
 
+const PhaseSchema = Schema.Struct({
+  phase: Schema.Literal('idle', 'queued', 'reading', 'preparing', 'asking', 'recording'),
+})
+
 const AnswerSchema = Schema.Struct({
-  owner: Schema.NullOr(Schema.Struct({
+  owner: Schema.NullOr(Schema.Union(PhaseSchema, Schema.Struct({
     pending: Schema.Boolean,
     set_aside: Schema.NonNegativeInt,
     activity: ActivitySchema,
@@ -56,11 +60,12 @@ const AnswerSchema = Schema.Struct({
         Schema.Struct({ kind: Schema.Literal('raised'), detail: Schema.String }),
       ),
     })),
-  })),
+  }))),
 })
 
 type Answer = Schema.Schema.Type<typeof AnswerSchema>
-type Owner = NonNullable<Answer['owner']>
+type Summary = Schema.Schema.Type<typeof PhaseSchema>
+type Owner = Exclude<NonNullable<Answer['owner']>, Summary>
 type LastPass = NonNullable<Owner['last_pass']>
 
 const decode = Schema.decodeUnknownSync(AnswerSchema)
@@ -120,6 +125,15 @@ function turnedOff(last: LastPass | null): boolean {
     && (classification.reason === 'off' || classification.reason === 'not_configured')
 }
 
+const phaseWords: Record<Summary['phase'], string> = {
+  idle: '지금은 공유 기억을 정리하고 있지 않습니다.',
+  queued: '곧 공유 기억 정리를 시작합니다.',
+  reading: '공유할 수 있는 기억을 읽고 있습니다.',
+  preparing: '공유 기억을 정리할 자료를 준비하고 있습니다.',
+  asking: '공유 기억을 정리하기 위해 모델에 묻고 있습니다.',
+  recording: '공유 기억 정리 결과를 기록하고 있습니다.',
+}
+
 /**
  * One line: what the job that sorts the shared memory is doing, and how its
  * last pass ended. It reads again with each reading of the shared memory, whose
@@ -127,20 +141,30 @@ function turnedOff(last: LastPass | null): boolean {
  */
 export function CuratorStatus({ readAt }: { readonly readAt: number }) {
   const { run } = useLatestRead()
-  const [reading, setReading] = useState<Result<Answer, ApiError> | null>(null)
+  const [snapshot, setSnapshot] = useState<{
+    readonly readAt: number
+    readonly answer: Result<Answer, ApiError>
+  } | null>(null)
   useEffect(() => {
     void run(async (signal, wanted) => {
       const answer = await apiGet(PATH, { signal, cache: 'no-store', decode })
-      if (wanted()) setReading(answer)
+      if (wanted()) setSnapshot({ readAt, answer })
     })
   }, [run, readAt])
 
-  if (reading === null) return null
+  if (snapshot === null) return null
+  // An earlier diagnostic may no longer belong to the reader. Withdraw
+  // it in the render that requests a fresh observation, before the effect.
+  if (snapshot.readAt !== readAt) {
+    return html`<p className="kn-row-meta" aria-busy="true">공유 기억 정리 상태를 확인하고 있습니다.</p>`
+  }
+  const reading = snapshot.answer
   const line = (words: unknown, well = true) =>
     html`<p className=${well ? 'kn-row-meta' : 'kn-notice kn-notice--warn'}><span>${words}</span></p>`
   if (!reading.ok) return line(`공유 기억 정리의 상태를 읽지 못했습니다: ${reading.error.message}`, false)
   const { owner } = reading.value
   if (owner === null) return line('이 서버에는 지금 공유 기억을 정리하는 작업이 없습니다.')
+  if ('phase' in owner) return line(html`<span role="status">${phaseWords[owner.phase]}</span>`)
   const off = turnedOff(owner.last_pass)
   if (off && owner.activity.kind === 'waiting') return line('공유 기억 정리가 꺼져 있습니다.')
   const last = off ? null : owner.last_pass

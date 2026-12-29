@@ -9,6 +9,22 @@ module Http = Http_server_eio
 module Handlers = Server_routes_http_dashboard_handlers
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
+(* The Curator works across Keepers. Its counts and failures can describe
+   sources this dashboard session cannot read. Start the member response
+   from the activity variant, without serializing the operator snapshot. *)
+let curator_status ~caller (status : Server_workspace_memory_curator.Status.t) =
+  if Keeper_access.operates_in_process ~caller then
+    Server_workspace_memory_curator.Status.to_json status
+  else
+    let phase = match status.activity with
+      | Server_workspace_memory_curator.Waiting -> if status.pending then "queued" else "idle"
+      | Reading_stores _ -> "reading"
+      | Preparing_request _ -> "preparing"
+      | Walking_lane _ -> "asking"
+      | Recording_answer _ -> "recording"
+    in
+    `Assoc [ "phase", `String phase ]
+;;
 
 let execute_output_keeper ~prefix path =
   match Server_utils.extract_path_param ~prefix path with
@@ -242,14 +258,15 @@ let add_routes ~sw ~clock router =
               [owner: null] means this server runs no owner for the workspace
               (no memory lanes here, setup unfinished, or shutting down). *)
            let base_path = (Mcp_server.workspace_config state).base_path in
+           let respond ?status value = respond_no_store_json_value ~cors:[] ?status req reqd value in
            match Server_workspace_memory_curator.Status.read ~base_path with
            | Error detail ->
-             Http.Response.json_value ~status:`Service_unavailable ~request:req
-               (`Assoc [ "error", `String detail ]) reqd
-           | Ok None -> Http.Response.json_value ~request:req (`Assoc [ "owner", `Null ]) reqd
+             Log.Server.warn "curator status unavailable: %s" detail;
+             respond ~status:`Service_unavailable (`Assoc [ "error", `String "curator status unavailable" ])
+           | Ok None -> respond (`Assoc [ "owner", `Null ])
            | Ok (Some status) ->
-             Http.Response.json_value ~request:req
-               (`Assoc [ "owner", Server_workspace_memory_curator.Status.to_json status ]) reqd)
+             let owner = curator_status ~caller:(Server_auth_context.keeper_caller ()) status in
+             respond (`Assoc [ "owner", owner ]))
   |> Server_routes_http_routes_keeper_gate.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/schedule/prune" (fun state operator_name request reqd ->
            let config = Mcp_server.workspace_config state in

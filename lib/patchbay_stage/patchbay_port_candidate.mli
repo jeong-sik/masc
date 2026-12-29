@@ -45,6 +45,7 @@ val duplicate_at_jacks :
     tool cable can still receive its own filter before the patch is enabled.
     Only the save check can decide if two such cables take the same input. *)
 
+val group_in_options : Patchbay_drop_intake.intake_option list
 val group_out_options : Patchbay_drop_intake.intake_option list
 
 val legacy_output : Patchbay_first_class.out_jack -> bool

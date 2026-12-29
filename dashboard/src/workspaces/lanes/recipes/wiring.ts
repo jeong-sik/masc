@@ -113,13 +113,22 @@ export function canSplit(routes: readonly Route[], ports: Ports) {
   return ports.verdictSource !== null && branches.has(verdictBranch.approved) && branches.has(verdictBranch.rejected)
 }
 
-type Field = 'id' | 'goal' | 'panel' | 'failure' | 'split' | `${'include' | 'from' | 'to' | 'count' | 'guard' | 'watch' | 'otherwise'}-${number}`
+type RecipientTarget = 'failure' | `${'to' | 'otherwise'}-${number}`
+type RecipientCount = `count-${number}`
+interface RecipientControls {
+  readonly target: RecipientTarget
+  readonly count: RecipientCount | null
+}
+export type RecipientField = RecipientTarget | RecipientCount
+export type Field = RecipientField | 'id' | 'goal' | 'panel' | 'split' | `${'include' | 'from' | 'guard' | 'watch'}-${number}`
 export interface Composition {
   readonly ok: true
   readonly patch: PatchbayPatch
   readonly added: readonly PatchbayCable[]
   /** Only for the open sheet. A role is neither a grant nor persisted patch metadata. */
   readonly labels: ReadonlyMap<string, string>
+  /** Only cables created here can take a trial back to a recipient field. */
+  readonly recipientFields: ReadonlyMap<string, RecipientControls>
   /** Only the Switch built here has these two known branches. */
   readonly verdictSplit: { readonly id: string; readonly input: PatchbayCable } | null
 }
@@ -166,7 +175,9 @@ export function compose(options: {
   const utilities = split ? [...start.utilities, split] : start.utilities
   const cables = [...start.cables]
   const labels = new Map<string, string>()
-  const add = (label: string, from: string, to: string, rule: Route | null, goal?: string, gate?: Gate | null): string | null => {
+  const recipientFields = new Map<string, RecipientControls>()
+  const add = (label: string, from: string, to: string, rule: Route | null, goal?: string, gate?: Gate | null,
+    recipient?: RecipientTarget): string | null => {
     const allowed = canConnectJacks(from, to, utilities, cables, { isAdmin, owned: !!base?.access?.owner })
     if (!allowed.ok) return rejectReasonCode(allowed.reason)
     const fresh = {
@@ -180,6 +191,13 @@ export function compose(options: {
       return null
     }
     if (!wakeOptionsFor(fresh).some(opt => opt.mode === rule.wake)) return '이 경로에 맞는 전달 시점을 고르세요.'
+    const input = parseInJack(to)
+    if (input?.target.kind === 'group') {
+      recipientFields.set(fresh.id, {
+        target: recipient ?? `to-${rule.key}`,
+        count: input.port.kind === 'group_quorum' && input.port.required > 1 ? `count-${rule.key}` : null,
+      })
+    }
     cables.push({ ...fresh, wake: rule.wake, excludeActor: rule.excludeActor ?? fresh.excludeActor })
     return null
   }
@@ -219,7 +237,8 @@ export function compose(options: {
       if (!failure || selected.failureTarget === row.target) return refuse('심의 실패를 받을 곳을 다시 고르세요.', 'failure')
       error = add(`${row.role} · 심의 요청`, source, panel.input, null, goal, gate)
         ?? add(`${row.role} · 종합 답`, panel.settled, to, row)
-        ?? add(`${row.role} · 심의 실패`, panel.degraded, failure, row)
+        ?? add(`${row.role} · 심의 실패`, panel.degraded, failure, row, undefined, null,
+          selected.failureTarget === null ? undefined : 'failure')
     } else {
       error = add(row.role, source, to, row, goal, gate)
     }
@@ -231,11 +250,11 @@ export function compose(options: {
       }
       // Both arms use the same event scope. Negating the Gate cannot
       // route an unrelated Goal or turn an unread condition into a pass.
-      const issue = add(`${row.role} · 대체`, source, fallback, row, goal, { kind: 'not', gate })
+      const issue = add(`${row.role} · 대체`, source, fallback, row, goal, { kind: 'not', gate }, `otherwise-${row.key}`)
       if (issue) return refuse(`${row.role} · ${issue}`, `otherwise-${row.key}`)
     }
   }
   const patch = { ...start, layout: undefined, selfRunningLoop: undefined, utilities, cables }
   return { ok: true, patch: { ...patch, toml: renderPatchToml(patch) },
-    added: cables.slice(base?.cables.length ?? 0), labels, verdictSplit }
+    added: cables.slice(base?.cables.length ?? 0), labels, recipientFields, verdictSplit }
 }

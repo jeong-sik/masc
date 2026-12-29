@@ -332,7 +332,19 @@ let test_a_group_card_asks_which_input () =
       (from_jack "group:ga.out.task_submitted")
       (on_card (group "reviewers"))
   in
-  check_asks "the jack and the quorum" [ "in_port"; "quorum_k" ] (drop ());
+  let questions = asked "group inputs" (drop ()) in
+  Alcotest.(check (list string)) "the jack and the quorum" [ "in_port"; "quorum_k" ]
+    (question_ids questions);
+  let owner = FC.in_port_to_string FC.In_group_route_owner in
+  if not (List.mem owner (option_keys questions "in_port")) then
+    Alcotest.fail "the owner should be offered for a Task submission";
+  let routed = committed "choose the owner" (drop ~answers:[ ("in_port", text owner) ] ()) in
+  (match routed.cables with
+   | [wire] ->
+       Alcotest.(check bool) "route the task to its owner in the chosen group" true
+         (FC.equal_module_addr wire.to_jack.target (group "reviewers")
+          && FC.equal_in_port wire.to_jack.port FC.In_group_route_owner)
+   | _ -> Alcotest.fail "expected one owner route");
   let commit =
     committed "a quorum of three"
       (drop ~answers:[ ("in_port", text "quorum"); ("quorum_k", Intake.Ans_int 3) ] ())

@@ -121,6 +121,8 @@ def installation(evidence, number, record, source):
         observation('다시 연 배선', preset, 'reopened-drawing-matches-saved',
                     'reopened-cables-match-saved', 'reopened-patch-disabled'),
         observation('그룹 유휴 조건과 대체 수신자', preset, 'recipe-closed'),
+        observation('빈 그룹에 3명을 요청하거나 대체 경로에 수신자가 없으면 받는 곳을 열고 이전 판정 지우기', preset,
+                    'recipe-empty-quorum', 'recipe-repair-fallback', 'recipe-repair-target'),
         observation('승인·반려·진척 없는 반려의 분기와 저장본 유지', preset,
                     'recipe-approved', 'recipe-rejected', 'recipe-stopped', 'recipe-no-save'),
         observation('저장본을 보기로 다시 열고 시험 뒤에도 보기 유지', preset,

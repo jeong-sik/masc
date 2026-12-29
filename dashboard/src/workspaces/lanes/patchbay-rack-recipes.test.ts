@@ -10,12 +10,12 @@ import { parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay
 import { ROUTE } from '../../routes/paths'
 import { shippedPatchTemplates } from './patchbay-server-presets.test-fixture'
 import {
-  blankRackSnapshot, container, makeMockTransport, mountListening, mountRack,
+  container, makeMockTransport, mountListening, mountRack,
   patchbayChanged, patchSelect, q, saveButton, setUpRack, storedWithCable,
 } from './patchbay-rack.test-fixture'
 import { traceSignalFlow } from './patchbay-signal-flow'
 import { recipes } from './recipes/catalog'
-import { indexPorts } from './recipes/ports'
+import { exampleOutput, recipePorts } from './patchbay-recipes.test-fixture'
 import { compose, newRoute } from './recipes/wiring'
 
 const submit = outJack('domain:tasks', 'task_submitted')
@@ -121,6 +121,62 @@ describe('choosing work recipes in the rack', () => {
         gate: 'not(all(goal_phase:pilot=executing,group_has_idle:builders))', exclude_actor: true, when: 'goal:pilot' }),
       expect.objectContaining({ from: submit, to: inJack('group:reviewers', 'dispatch_one') }),
     ])
+  })
+
+  it.each([3, 1])('repairs a shortage for %i seats and retries the same event only on request', async required => {
+    authSession.value = makeSignedInSession()
+    const stalled = outJack('domain:verifier', 'verdict_stopped')
+    const before = inJack('group:builders', `quorum:${required}`)
+    const after = required > 1 ? inJack('group:builders', 'quorum:2') : inJack('keeper:coordinator', 'inbox')
+    const destinations: string[] = []
+    const rehearse = vi.fn<Rehearse>(async (_, request) => {
+      const packet = parse(request.draftToml)
+      const cable = (packet.cables as Array<{ id: string; from: string; to: string }>).find(c => c.from === stalled)!
+      destinations.push(cable.to)
+      const kind = cable.to === before ? 'quorum_short' : 'wake'
+      const sample = { from: stalled, actor: null, producer: 'coordinator', effects: [{ kind, cables: [cable.id] }] }
+      return ok(readRehearsal({
+        kind: 'rehearsed', sample: { ...sample, goal_id: 'pilot' }, without_goal: { ...sample, goal_id: null },
+      }, request))
+    })
+    const transport = { ...makeMockTransport([]), rehearse }
+    const initial = available()
+    await mountRack({ ...initial, outJacks: [...initial.outJacks, { jack: stalled, produced: true }] }, { transport })
+    const sheet = await configure('55')
+    select('recipe-to-0', 'keeper:auditor')
+    click('recipe-include-2')
+    click('recipe-include-3')
+    select('recipe-to-1', 'group:builders')
+    const last = within(q('recipe-to-1')!.closest('section')!)
+    fireEvent.change(last.getByLabelText('수신 방식'), { target: { value: 'quorum' } })
+    fireEvent.change(last.getByLabelText('받을 인원'), { target: { value: String(required) } })
+    click('recipe-trial')
+    select('recipe-trial-from', stalled)
+    select('recipe-trial-producer', 'coordinator')
+    select('recipe-trial-goal', 'pilot')
+    await act(async () => { click('recipe-trial-run') })
+    if (required > 1) {
+      fireEvent.click(sheet.getByRole('button', { name: '기술 책임 배정 인원 조정' }))
+      const count = sheet.getByLabelText('받을 인원')
+      expect(count.closest('details')?.open).toBe(true)
+      expect(document.activeElement).toBe(count)
+      fireEvent.change(count, { target: { value: '2' } })
+    } else {
+      fireEvent.click(sheet.getByRole('button', { name: '기술 책임 받는 곳 변경' }))
+      expect(document.activeElement).toBe(q('recipe-to-1'))
+      select('recipe-to-1', 'keeper:coordinator')
+    }
+    expect(q('recipe-to-0')).toHaveProperty('value', 'keeper:auditor')
+    click('recipe-trial')
+    expect(q('recipe-trial-from')).toHaveProperty('value', stalled)
+    expect(q('recipe-trial-producer')).toHaveProperty('value', 'coordinator')
+    expect(q('recipe-trial-goal')).toHaveProperty('value', 'pilot')
+    expect(q('recipe-trial-results')).toBeNull()
+    expect(rehearse).toHaveBeenCalledTimes(1)
+    await act(async () => { click('recipe-trial-run') })
+    expect(destinations).toEqual([before, after])
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
+    expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
   it('fills only unbound parallel inputs and keeps independent choices in the document', async () => {
@@ -382,18 +438,37 @@ describe('choosing work recipes in the rack', () => {
     fireEvent.change(filter, { target: { value: '그룹 검사' } })
     expect(q('recipe-25')).toBeTruthy()
     fireEvent.change(filter, { target: { value: '' } })
-    const basis = within(sheet).getByLabelText('참고 자료와 준비 범위')
-    fireEvent.change(basis, { target: { value: '1' } })
+    const basis = within(sheet).getByLabelText('참고 자료')
+    const availableOnly = within(sheet).getByLabelText('추천 출력 모두 있음')
+    const noExtension = within(sheet).getByLabelText('확장 제안 없음')
+    fireEvent.change(basis, { target: { value: 'company' } })
     expect(q('recipe-64')).toBeNull()
+    expect(q('recipe-37')).toBeNull()
+    expect(q('recipe-38')).toBeTruthy()
     click('recipe-55')
     expect(within(sheet).getByRole('link', { name: /GitLab/ }).getAttribute('href'))
       .toBe('https://handbook.gitlab.com/handbook/engineering/workflow/code-review/')
-    fireEvent.change(basis, { target: { value: '2' } })
+    fireEvent.click(noExtension)
+    expect(q('recipe-01')).toBeNull()
+    expect(q('recipe-55')).toBeTruthy()
+    expect(q('recipe-64')).toBeNull()
+    fireEvent.click(availableOnly)
+    expect(q('recipe-55')).toBeNull()
+    fireEvent.click(availableOnly)
+    fireEvent.change(basis, { target: { value: 'research' } })
     expect(q('recipe-64')).toBeTruthy()
     expect(q('recipe-55')).toBeNull()
-    fireEvent.change(basis, { target: { value: '3' } })
+    fireEvent.change(basis, { target: { value: '' } })
     expect(q('recipe-55')).toBeTruthy()
     expect(q('recipe-01')).toBeNull()
+    fireEvent.click(noExtension)
+    fireEvent.change(basis, { target: { value: 'product' } })
+    click('recipe-37')
+    expect(within(sheet).getByRole('link', { name: /Microsoft Learn/ }).getAttribute('href'))
+      .toBe('https://learn.microsoft.com/en-us/dynamics365/finance/accounts-payable/three-way-matching-policies')
+    fireEvent.change(basis, { target: { value: 'none' } })
+    expect(q('recipe-37')).toBeNull()
+    expect(q('recipe-02')).toBeTruthy()
     fireEvent.click(within(sheet).getByRole('button', { name: '초기화' }))
     click('recipe-99')
     expect(q('recipe-99')?.getAttribute('aria-current')).toBe('true')
@@ -406,24 +481,7 @@ describe('choosing work recipes in the rack', () => {
 
 // Check the selectable routes as graphs. Disabled or unbound input is covered by the live-rack cases.
 it('can wire and trace every suggested route with a populated inventory', () => {
-  const inventory = available()
-  const qa = { ...inventory.groups[0]!, checks: [{ name: 'qa', runner: null, harnessSha256: null,
-    timeoutSec: null, argv: ['check'], steps: ['page'] }] }
-  const offer = (address: string, ...names: string[]) => names.map(port => ({ jack: outJack(address, port), produced: true }))
-  const ports = indexPorts({
-    ...blankRackSnapshot(), groups: [qa], configuredKeeperNames: inventory.configuredKeeperNames,
-    outJacks: [
-      ...inventory.outJacks,
-      ...offer('board:requests', 'upvoted'),
-      ...offer('domain:tasks', 'task_created', 'task_done', 'task_cancelled'),
-      ...offer('domain:verifier', 'verdict_approved', 'verdict_rejected', 'verdict_stopped'),
-      ...offer('goal:pilot', 'blocked', 'completed', 'criterion_reviewed', 'awaiting_confirmation'),
-      ...offer('group:builders', 'all_idle', 'check_passed', 'check_failed', 'check_stopped', 'check_invalid',
-        'approval_requested', 'approval_approved', 'approval_rejected'),
-      ...offer('tool:masc_transition', 'succeeded'),
-      ...offer('addon:work/export', 'received', 'action_completed:report'),
-    ],
-  })
+  const ports = recipePorts(['coordinator', 'auditor'])
   for (const recipe of recipes) {
     const routes = recipe.wires.map(([signal, role], key) => ({
       ...newRoute(key, role, signal, ports), target: ['group:builders', 'keeper:auditor', 'keeper:coordinator'][key % 3]!,
@@ -434,7 +492,7 @@ it('can wire and trace every suggested route with a populated inventory', () => 
     const { patch } = result
     expect(patch.enabled).toBe(false)
     for (const row of routes) {
-      const wave = traceSignalFlow(row.source, patch.cables, patch.utilities, { crossAsyncBoundaries: false })
+      const wave = traceSignalFlow(exampleOutput[row.signal], patch.cables, patch.utilities, { crossAsyncBoundaries: false })
       expect(parseOutJack(row.source)).not.toBeNull()
       const cable = patch.cables.find(c => c.fromJack === row.source && wave.reachedJacks.includes(c.toJack)
         && c.toJack === inJack(row.target, ports.targets.get(row.target)?.group ? 'dispatch_one' : 'inbox'))

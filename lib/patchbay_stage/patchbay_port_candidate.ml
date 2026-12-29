@@ -162,6 +162,15 @@ let check_out_options : Patchbay_drop_intake.intake_option list =
     opt FC.Out_check_invalid "검사 판정 없음 (check_invalid)";
   ]
 
+let group_in_options : Patchbay_drop_intake.intake_option list =
+  let choice port = named_port (FC.in_port_to_string port) in
+  [
+    choice FC.In_group_dispatch_one "구성원 1명에게 배정";
+    choice FC.In_group_route_owner "담당자 우선";
+    choice FC.In_group_broadcast "그룹 전체";
+    { Patchbay_drop_intake.key = "quorum"; label = "지정한 인원에게 배정 (quorum:k)" };
+  ]
+
 let group_out_options : Patchbay_drop_intake.intake_option list =
   let opt p label = { Patchbay_drop_intake.key = FC.out_port_to_string p; label } in
   [
@@ -381,13 +390,7 @@ let candidate_in_options ~(place : cable_place) (ctx : Patchbay_drop_board.patch
   | FC.Mod_group _ ->
       In_available
         {
-          options =
-            [
-              { Patchbay_drop_intake.key = "dispatch_one"; label = "구성원 1명 (dispatch_one)" };
-              { Patchbay_drop_intake.key = "route_owner"; label = "원 작성자 (route_owner)" };
-              { Patchbay_drop_intake.key = "broadcast"; label = "그룹 전체 (broadcast)" };
-              { Patchbay_drop_intake.key = "quorum"; label = "k명 합동 (quorum:k)" };
-            ];
+          options = group_in_options;
           default_key = Some "dispatch_one";
           has_operator_option = false;
           is_group = true;

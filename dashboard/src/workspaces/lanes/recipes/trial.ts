@@ -8,7 +8,7 @@ import { ExampleEvent } from './example-event'
 import type { Ports } from './ports'
 import { Endpoint } from './route-editor'
 import { TrialReport } from './trial-results'
-import { type Composition, type Route } from './wiring'
+import { type Composition, type RecipientField, type Route } from './wiring'
 
 interface ServerTrial {
   readonly kind: 'server'
@@ -19,6 +19,16 @@ interface ServerTrial {
 
 export type TrialContext = ServerTrial | { readonly kind: 'example' }
 
+/** Keep only the operator's inputs for a retry. Permission checks and
+ * decisions come from the next request against the edited draft. */
+export interface TrialInputs {
+  readonly account: string
+  readonly from: string
+  readonly scope: string
+  readonly keeper: string
+  readonly goal: string
+}
+
 interface TrialProps {
   readonly trial: TrialContext
   readonly composition: Composition
@@ -26,9 +36,13 @@ interface TrialProps {
   readonly ports: Ports
   readonly append: boolean
   readonly scope: string
+  readonly retry: TrialInputs | null
+  readonly revise: (field: RecipientField, inputs: TrialInputs) => void
 }
 
 interface Selected {
+  readonly retry: TrialInputs | null
+  readonly revise: TrialProps['revise']
   readonly from: string
   readonly composition: Composition
   readonly ports: Ports
@@ -57,7 +71,7 @@ function contextOf(source: string): PlanExample['context'] | null {
   }
 }
 
-function ServerEvent({ trial, from, scope, ports, composition, revision, context }: Selected & {
+function ServerEvent({ trial, from, scope, ports, composition, revision, context, retry, revise }: Selected & {
   readonly trial: ServerTrial
   readonly context: PlanExample['context']
   readonly revision: string | null
@@ -68,8 +82,8 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
   const canScope = context === 'task' || context === 'check' || context === 'work'
   const requiredActor = context === 'check' || context === 'member' || context === 'work'
   const fixedWorker = context === 'work' && owner?.kind === 'keeper' ? owner.name : null
-  const [keeper, setKeeper] = useState(fixedWorker ?? '')
-  const [goal, setGoal] = useState(canScope ? scope : '')
+  const [keeper, setKeeper] = useState(fixedWorker ?? retry?.keeper ?? '')
+  const [goal, setGoal] = useState(retry && retry.scope === scope ? retry.goal : canScope ? scope : '')
   const [answer, setAnswer] = useState<Rehearsal | null>(null)
   const [error, report] = useState<string | null>(null)
   const { patch } = composition
@@ -126,7 +140,8 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
     </button>
     ${error && html`<p role="alert" className="pb-recipe-warn">${error}</p>`}
     <div aria-live="polite" aria-busy=${loading}>
-      ${answer && complete && html`<${TrialReport} answer=${answer} ports=${ports} composition=${composition} />`}
+      ${answer && complete && html`<${TrialReport} answer=${answer} ports=${ports} composition=${composition}
+        revise=${(field: RecipientField) => revise(field, { account: trial.account, from, scope, keeper, goal })} />`}
     </div>
     <p>이 초안만 켰다고 가정합니다. 지금의 그룹과 권한으로 전달 이력이 없는 새 사건을 판정합니다. 패치 저장, 실제 전달과 모델·도구 실행은 없습니다.</p>
   `
@@ -135,7 +150,8 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
 export function Trial(props: TrialProps) {
   const { trial, ports, routes, composition, scope } = props
   const sources = [...new Set(routes.map(row => row.source))]
-  const [from, choose] = useState(sources[0]!)
+  const retry = trial.kind === 'server' && props.retry?.account === trial.account ? props.retry : null
+  const [from, choose] = useState(retry && sources.includes(retry.from) ? retry.from : sources[0]!)
   const header = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => { header.current?.focus() }, [])
   const context = contextOf(from)
@@ -161,7 +177,8 @@ export function Trial(props: TrialProps) {
           : context ? html`
             <${ServerEvent} key=${JSON.stringify([trial.account, revision, composition.patch.toml, from,
               [...ports.keepers].sort(), roster, [...ports.goals].sort()])}
-              trial=${trial} from=${from} composition=${composition} scope=${scope} ports=${ports} context=${context} revision=${revision} />
+              trial=${trial} from=${from} composition=${composition} scope=${scope} ports=${ports} context=${context}
+              revision=${revision} retry=${retry?.from === from ? retry : null} revise=${props.revise} />
           ` : html`<p className="pb-recipe-warn">이 출력만으로는 검사를 시작한 그룹을 알 수 없습니다. 검사 그룹의 출력을 고르세요.</p>`}
       </div>
     </div>

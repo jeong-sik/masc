@@ -126,6 +126,12 @@ async function checkRecipeRoutes(baseline, readback) {
   await first.locator('summary').click()
   await first.getByLabel('쉬는 멤버가 있을 때만').check()
   await id('otherwise-0').selectOption(release)
+  // An empty group has no one to receive an event, even with a smaller count.
+  check = 'recipe-set-quorum'
+  const lead = page.getByRole('region', { name: '기술 책임', exact: true })
+  await lead.locator('summary').click()
+  await lead.getByLabel('수신 방식').selectOption('quorum')
+  await lead.getByLabel('받을 인원').fill('3')
   await id('trial').click()
   async function exercise(key, source, expected) {
     check = key
@@ -147,6 +153,14 @@ async function checkRecipeRoutes(baseline, readback) {
     const reply = await response.json()
     assert.equal(reply.kind, 'rehearsed')
     assert.equal(reply.sample.from, source)
+    if (source === sources[1]) {
+      const route = patch.cables.find(c => c.from === source)
+      verify('recipe-empty-quorum', () => {
+        assert.equal(route?.to, review + '.in.quorum:3')
+        assert.ok(reply.sample.effects.some(e => e.kind === 'no_member' && e.cables.includes(route.id)))
+      })
+      check = key
+    }
     if (verdict) {
       assert.equal(body.sample.actor, null)
       assert.equal(reply.sample.actor, null)
@@ -165,13 +179,29 @@ async function checkRecipeRoutes(baseline, readback) {
     verify(key, () => assert.deepEqual(got.sort(), expected.sort()))
   }
   await exercise('recipe-closed', sources[0], [['gate_shut', review], ['no_member', release]])
+  check = 'recipe-repair-fallback'
+  await id('trial-results').getByRole('button', { name: '동료 검토 · 대체 받는 곳 변경', exact: true }).click()
+  const fallback = await id('otherwise-0').evaluate(node => document.activeElement === node && node.closest('details')?.open)
+  verify(check, () => assert.ok(fallback))
+  await id('trial').click()
   await exercise('recipe-approved', sources[2], [['forward', 'switch'], ['no_member', release]])
   await exercise('recipe-rejected', sources[3], [['forward', 'switch'], ['no_member', fix]])
   await exercise('recipe-stopped', sources[1], [['forward', 'switch'], ['no_member', fix], ['no_member', review]])
   await id('trial-results').evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture('recipe-verdict')
+  check = 'recipe-repair-target'
+  await id('trial-results').getByRole('button', { name: '기술 책임 받는 곳 변경', exact: true }).click()
+  const focused = await id('to-1').evaluate(node => document.activeElement === node)
+  await id('trial').click()
+  const retry = await id('trial-from').inputValue()
+  const stale = await id('trial-results').count()
+  verify(check, () => {
+    assert.ok(focused)
+    assert.equal(retry, sources[1])
+    assert.equal(stale, 0)
+  })
   await page.keyboard.press('Escape')
-  await id('trial-results').waitFor({ state: 'detached' })
+  await id('trial-from').waitFor({ state: 'detached' })
   const after = await readback()
   verify('recipe-no-save', () => assert.deepEqual(after.patches, baseline.patches))
   const mode = await page.getByTestId('pb-mode-toggle').getAttribute('data-mode')

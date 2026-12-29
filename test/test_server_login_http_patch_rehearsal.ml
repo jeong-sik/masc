@@ -40,6 +40,37 @@ let add_team ~base_path router writer keeper =
   | [peer] -> peer
   | [] | _ :: _ :: _ -> Alcotest.fail "expected the two registered Keepers"
 
+(* Feed the same Task changes to the real outbox preparer and to rehearsal.
+   Reading the owner from the prepared row keeps this test independent of
+   the rule in the sample builder. We never commit the row or dispatch it. *)
+let task_changes agent_name =
+  let open Masc_domain in
+  let at = "2026-12-01T00:00:00Z" in
+  let task_id = "trial" and verification_id = "trial-review" in
+  let authority = Human_operator {operator_id = "operator"} in
+  let created : task = {
+    id = task_id; title = "Trial"; description = ""; task_status = Todo;
+    priority = 1; files = []; created_at = at; created_by = Some agent_name;
+    predecessor_task_id = None; contract = None; execution_links = no_execution_links;
+    handoff_context = None; cycle_count = 0; flaw_rejections = [] } in
+  let claimed = Claimed {assignee = agent_name; claimed_at = at} in
+  let running = InProgress {assignee = agent_name; started_at = at} in
+  let submitted = AwaitingVerification {assignee = agent_name; started_at = at;
+                                        submitted_at = at; verification_id} in
+  let finished = Done {assignee = agent_name; completed_at = at; notes = None} in
+  let cancelled = Cancelled {cancelled_by = agent_name; cancelled_at = at; reason = None} in
+  let move ?authority action from_status to_status =
+    Workspace_hooks.Transition (Task_moved {task_id; agent_name; action; from_status; to_status;
+      notes = None; reason = None; handoff = None; duration_ms = None; authority})
+  in
+  let verdict outcome = Workspace_hooks.Decision {
+    task_id; verification_id; authority; producer = agent_name; outcome; details = [] } in
+  [ Workspace_hooks.Creation {task = created; goal_id = None};
+    move Claim Todo claimed; move Start claimed running;
+    move Submit_for_verification running submitted; move ~authority Done_action submitted finished;
+    move Cancel running cancelled; move Release claimed Todo;
+    verdict Decided_approval; verdict Decided_rejection ]
+
 let editor_rehearsal () =
   Plan.with_person ~model:false (fun t router me csrf ->
     with_zone_published t @@ fun () ->
@@ -178,18 +209,45 @@ exclude_actor = false
       paths primary
     in
     let one = ["wake", ["direct"; "owner"]] and two = ["wake", ["direct"]; "wake", ["owner"]] in
-    check_paths "the verdict goes to the submitter" one (by_owner ~producer:keeper approved);
-    check_paths "another submitter changes the recipient" two (by_owner ~producer:peer approved);
-    check_paths "the move carries its new owner" one (by_owner ~actor:(`String keeper) task);
-    check_paths "a different mover" two (by_owner ~actor:(`String peer) task);
-    let creation name = by_owner ~actor:(`String name) "domain:tasks.out.task_created" in
-    check_paths "a creator does not own the Task" (creation keeper) (creation peer);
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+    let compare agent_name change =
+      let row = match Masc.Patchbay_kept_sources.prepare_patchbay_task_source config change with
+        | Some (input, _) -> input
+        | None -> Alcotest.fail "missing observed Task change"
+      in
+      let event = Patchbay_producer.of_task_work ~event_id:row.event_id ~task_id:row.task_id
+        ~work:row.work ~actor:row.actor ~revision_digest:row.revision_digest
+        ~submission_verification_id:row.submission_verification_id ~goals:(Goals_linked [goal]) in
+      let envelope = Patchbay_producer.envelope event in
+      let verify port =
+        let from = Patchbay_first_class.out_jack_to_string {owner = envelope.source; port} in
+        let expected = match row.owner with
+          | Some owner when String.equal keeper owner -> one
+          | Some owner when String.equal peer owner -> two
+          | Some _ -> Alcotest.fail "a third Keeper owns this Task"
+          | None -> by_owner from
+        in
+        let actual = match change with
+          | Workspace_hooks.Decision _ -> by_owner ~producer:agent_name from
+          | Creation _ | Transition _ -> by_owner ~actor:(`String agent_name) from
+        in
+        check_paths ("owner at commit and in rehearsal for " ^ from) expected actual
+      in
+      match Patchbay_signal.out_ports_of_fact envelope.fact with
+      | [] ->
+          (* Release has no dedicated output to rehearse. *)
+          Alcotest.(check bool) "only release has no output" true
+            (envelope.fact = Patchbay_signal.Task_transitioned Task_released);
+          Alcotest.(check (option string)) "release clears ownership" None row.owner
+      | ports -> List.iter verify ports
+    in
+    List.iter (fun name -> List.iter (compare name) (task_changes name)) [keeper; peer];
     let masc_root = Common.masc_dir_from_base_path ~base_path:t.base in
     let recorded () = get_ok (Passages.read ~masc_root ~now:(Unix.gettimeofday ())) in
     Alcotest.(check bool) "no passage was recorded" true ((recorded ()).oldest_at = None);
     Alcotest.(check bool) "no queued work" false (get_ok
       (Keeper_event_queue_persistence.durable_state_exists_result ~base_path:t.base ~keeper_name:keeper));
-    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
     Alcotest.(check bool) "no publication" false
       (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:Plan.patch_id));
     let saved = Plan.save_patch router writer (document true) in

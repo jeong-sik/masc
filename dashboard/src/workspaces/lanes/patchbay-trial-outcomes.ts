@@ -11,7 +11,7 @@ export const outcomes: Record<PlanEffect['kind'], string> = {
   gate_unread: '통과 조건을 확인할 수 없음',
   links_unread: 'Goal 연결을 확인할 수 없음',
   no_member: '받을 그룹 구성원 없음',
-  quorum_short: '정족수 부족',
+  quorum_short: '배정할 수 있는 인원 부족',
   unread: '전달에 필요한 정보 확인 불가',
   withheld: '수신 권한으로 전달 보류',
   loop: '순환 방지를 위해 멈춤',

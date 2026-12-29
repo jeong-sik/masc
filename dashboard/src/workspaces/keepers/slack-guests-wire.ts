@@ -187,6 +187,11 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
   const owner = decodeOwner(raw.owner)
   const invitations = decodeInvitations(raw.invitations)
   if (!('teamId' in owner) && (raw.grants.length || invitations?.length !== 0)) throw new Error('Missing owner link')
+  // A different MASC account may learn that a registration exists, but
+  // nothing about its guests or routing. Ignore extra fields on that row.
+  if (owner.state === 'another') {
+    return { owner, guestPath: null, formerGuests: [], formerGuestCount: 0, grants: [], invitations: [] }
+  }
   const seen = new Set<string>()
   const grants = raw.grants.map((row: unknown) => {
     if (!isRecord(row)) throw new Error('Invalid Slack invitation')
@@ -200,7 +205,6 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
       : null
     return { grantId, ...account(row), displayName, revocationPending: row.revocation_pending }
   })
-  // Another person's registration sends none of the three.
   const formerGuests = raw.former_guests === undefined ? [] : decodeFormerGuests(raw.former_guests)
   const formerGuestCount = raw.former_guest_count ?? 0
   if (typeof formerGuestCount !== 'number' || !Number.isSafeInteger(formerGuestCount) || formerGuestCount < 0) {

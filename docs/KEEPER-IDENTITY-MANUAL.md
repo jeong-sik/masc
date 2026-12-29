@@ -276,7 +276,10 @@ Use the official [Slack MCP server](https://docs.slack.dev/ai/slack-mcp-server/)
 at `https://mcp.slack.com/mcp` via Streamable HTTP. Slack requires a fixed
 app identity and confidential OAuth. It does not support dynamic client
 registration. The user's MCP login and the Keeper's bot installation grant
-separate access, even when they use the same Slack app.
+separate access, even when they use the same Slack app. Connecting MCP leaves
+the bot's owner and guests in place. If the guest list is hidden, check the
+MASC account used to register the owner in **내 프로필**. Compare account IDs
+across local and public dashboards. Two admins can both appear as Operator.
 
 Use a registered operator Keeper with MASC tools enabled. The turn builder
 offers attached MCP tools only in that mode. Personal Keepers have Board
@@ -935,8 +938,10 @@ In the dashboard this is under **서비스 로그인** in a Keeper's settings.
 
 - Press **같이 쓰기** and choose the Keepers. A group's name chooses all of its
   Keepers. A Keeper with its own login says that this one replaces it.
-- For a service that is not connected yet, press **여러 Keeper로 로그인**. To add
-  an account, turn on **다른 Keeper와 같이 쓰기** under **계정 추가**.
+- For a service that is not connected yet, press **여러 Keeper로 로그인**.
+  If named apps are ready, open **다른 계정·공유**, enter the intended account
+  name (`default` for the default app) and turn on **다른 Keeper와 같이 쓰기**.
+  To add an account to a connected service, use the same option under **계정 추가**.
 - **같이 쓰는 로그인** lists who uses a login. There you can let this Keeper use
   it (**이 Keeper도 쓰기**), add others (**Keeper 더하기**) or delete it
   (**지우기**). **해제** takes only the Keeper you are looking at off.

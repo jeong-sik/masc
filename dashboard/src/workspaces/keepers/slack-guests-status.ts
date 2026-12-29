@@ -2,7 +2,7 @@ import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
 import type { SlackGuestPath, SlackGuests } from './slack-guests-wire'
 
 export interface SlackGuestStatus {
-  readonly tone: 'ok' | 'warn'
+  readonly tone: 'ok' | 'warn' | 'neutral'
   /** Whom the app answers now. */
   readonly now: string
   /** The one thing to do next, or null when nothing is left to do. */
@@ -64,7 +64,13 @@ export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
     case 'disconnected':
       return { tone: 'warn', now: nobody, next: 'Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로고침을 누르세요. 기존 초대와 손님은 취소할 수 있습니다.' }
     case 'another':
-      return { tone: 'ok', now: '다른 사람이 Slack 주인으로 등록되어 있습니다. 그 주인과 초대한 손님에게만 답합니다.', next: null }
+      // The server compares MASC account IDs before checking whether
+      // the bot can reply. It withholds the guest list for this viewer.
+      return {
+        tone: 'neutral',
+        now: '지금 로그인한 MASC 계정과 Slack 주인을 등록한 계정이 다릅니다.',
+        next: '손님 목록은 처음 주인을 등록한 MASC 계정으로 로그인하면 보입니다. Slack MCP를 연결해도 주인과 손님 등록은 그대로 유지됩니다.',
+      }
     case 'active': {
       const invited = invitedCount(guests)
       if (guests.guestPath?.state === 'not_wired' && invited > 0) {

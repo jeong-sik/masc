@@ -17,14 +17,18 @@ try {
     'serial A': { boot: 'one', serial: 'A' },
     'serial A, connected again': { boot: 'two', serial: 'A' },
     'serial B': { boot: 'one', serial: 'B' },
-    'not on USB': { boot: 'one', usb: false },
+    'not on USB': { boot: 'one', bus: 'platform', numbers: false },
+    'on USB, without its numbers': { boot: 'one', numbers: false },
+    'on USB, without a boot ID': { boot: '' },
+    'on a bus that cannot be read': { boot: 'one', bus: null, numbers: false },
   }
   // The folder of a device, as the kernel makes it when one is connected.
-  async function connect(folder, { serial, usb = true }) {
+  async function connect(folder, { serial, bus = 'usb', numbers = true }) {
     const device = join(folder, 'devices/1-2')
     await mkdir(join(device, '1-2:1.0/sound/card3'), { recursive: true })
     await symlink('../..', join(device, '1-2:1.0/sound/card3/device'))
-    for (const [name, value] of Object.entries({ ...(usb && { busnum: 1, devnum: 7 }), ...(serial && { serial }) })) {
+    if (bus) await symlink(`../../../bus/${bus}`, join(device, '1-2:1.0/subsystem'))
+    for (const [name, value] of Object.entries({ ...(numbers && { busnum: 1, devnum: 7 }), ...(serial && { serial }) })) {
       await writeFile(join(device, name), `${value}\n`)
     }
   }
@@ -46,7 +50,7 @@ for folder in CommandLine.arguments.dropFirst() {
   const parse = output => output.trim().split('\n').map(line => JSON.parse(line))
   const found = Object.fromEntries(parse(runSwift([main, ...sourcePaths(['UsbIdentity'])], program, folders)).map((line, index) => [Object.keys(cases)[index], line]))
   const value = name => found[name][0], [plain] = folders
-  const read = () => parse(spawnSync(program, [plain], { encoding: 'utf8' }).stdout)[0][0]
+  const read = (folder = plain) => parse(spawnSync(program, [folder], { encoding: 'utf8' }).stdout)[0][0]
   assert.equal(read(), value('no serial'), 'a new process finds the same connection')
   // The next device takes the place and the numbers of the one that left.
   await rename(join(plain, 'devices'), join(plain, 'left'))
@@ -56,6 +60,12 @@ for folder in CommandLine.arguments.dropFirst() {
   assert.equal(value('serial A'), value('serial A, connected again'))
   assert.notEqual(value('serial A'), value('serial B'))
   assert.deepEqual(found['not on USB'], ['', ''])
+  // What cannot be told from the next device is never found again.
+  for (const [index, name] of Object.keys(cases).entries()) {
+    if (!/without|cannot/.test(name)) continue
+    assert.notEqual(value(name), '', name)
+    assert.notEqual(read(folders[index]), value(name), name)
+  }
   assert.equal(found['no serial'][1], 'USB 1:7')
   console.log('USB_IDENTITY_PASS')
 } finally { await rm(root, { recursive: true, force: true }) }

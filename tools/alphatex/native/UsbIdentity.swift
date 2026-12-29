@@ -13,21 +13,28 @@ struct UsbIdentity: Equatable {
 }
 
 extension UsbIdentity {
-    // Stands for a boot that cannot be read: such an ID ends with its process.
-    private static let unknownBoot = UUID().uuidString
+    // Stands for a connection that cannot be told from the next one: such an
+    // ID ends with its process.
+    private static let unknown = UUID().uuidString
     init(card: Int32, sound: String = "/sys/class/sound", boot: String = "/proc/sys/kernel/random/boot_id") {
         func text(_ path: String) -> String? {
             let found = try? String(contentsOfFile: path, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
             return found?.isEmpty == false ? found : nil
         }
-        // A sound card hangs under one interface of its USB device.
-        let device = card < 0 ? nil : URL(fileURLWithPath: "\(sound)/card\(card)/device").resolvingSymlinksInPath().deletingLastPathComponent().path
-        var folder = stat()
-        if let device, let serial = text("\(device)/serial") {
+        let files = FileManager.default, entry = "\(sound)/card\(card)"
+        let device = URL(fileURLWithPath: "\(entry)/device").resolvingSymlinksInPath()
+        let bus = try? files.destinationOfSymbolicLink(atPath: "\(device.path)/subsystem")
+        // A card without a device of its own is made by software.
+        let elsewhere = bus.map { !$0.hasSuffix("/usb") } ?? (files.fileExists(atPath: entry) && !files.fileExists(atPath: "\(entry)/device"))
+        guard card >= 0, !elsewhere else { self.init(value: "", label: ""); return }
+        // The card hangs under its USB device or under one interface of it.
+        let folder = [device, device.deletingLastPathComponent()].map(\.path).first { text("\($0)/busnum") != nil }
+        var place = stat()
+        if let folder, let serial = text("\(folder)/serial") {
             self.init(value: serial, label: serial)
-        } else if let device, let bus = text("\(device)/busnum"), let number = text("\(device)/devnum") {
-            let label = "USB \(bus):\(number)", connection = stat(device, &folder) == 0 ? String(folder.st_ino) : UUID().uuidString
-            self.init(value: "\(label) \(connection) \(text(boot) ?? Self.unknownBoot)", label: label)
-        } else { self.init(value: "", label: "") }
+        } else if let folder, let hub = text("\(folder)/busnum"), let number = text("\(folder)/devnum"), stat(folder, &place) == 0, let started = text(boot) {
+            let label = "USB \(hub):\(number)"
+            self.init(value: "\(label) \(place.st_ino) \(started)", label: label)
+        } else { self.init(value: "\(Self.unknown) \(card)", label: "card \(card)") }
     }
 }

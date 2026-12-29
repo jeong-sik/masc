@@ -180,7 +180,7 @@ export async function readCheckedSelection(
   const matches = sample === null
     ? requested === null || checked.activationBlocked !== null
     : checked.activationBlocked === null && requested !== null && sample.from === requested.from
-      && sample.actor === requested.actor && sample.goalId === requested.goalId
+      && sample.actor === requested.actor && sample.producer === requested.producer && sample.goalId === requested.goalId
       && sample.effects.every(effect => effect.cables.length > 0 && effect.cables.every(id => expected.has(id)))
   if (!matches) return err('시험한 사건이나 연결이 다릅니다. 다시 검사해 주세요.')
   return ok({ ...edit.value, sample })

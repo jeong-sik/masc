@@ -4,7 +4,23 @@ module Engine = Patchbay_engine
 module Plan = Server_patch_plan
 open Result.Syntax
 
-type t = { source : FC.out_jack; actor : string option; goal : string option }
+type t = {
+  source : FC.out_jack;
+  actor : string option;
+  goal : string option;
+  (* Only the workspace verdict stream accepts this optional Keeper.
+     The same verdict can also ring the producer's narrower outputs. *)
+  producer : string option;
+}
+
+let uses_source (draft : Patchbay_toml.patch_doc) input =
+  List.exists (fun (c : Patchbay_signal.cable) ->
+    FC.equal_module_addr c.from_jack.owner input.source.owner
+    && (FC.equal_out_port c.from_jack.port input.source.port
+        (* A verdict Switch listens to all verdicts, but an example has
+           to specify the concrete decision. Never synthesize Out_all. *)
+        || (FC.equal_out_port c.from_jack.port FC.Out_all
+            && FC.equal_module_addr input.source.owner FC.Mod_verifier))) draft.cables
 
 let read (value : Yojson.Safe.t) =
   let bad = Error "Supply an example source, actor and Goal." in
@@ -15,12 +31,18 @@ let read (value : Yojson.Safe.t) =
   in
   match value with
   | `Assoc fields ->
+      let work, fields = List.partition (fun (name, _) -> String.equal name "producer") fields in
       (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
        | ["actor", actor; "from", `String address; "goal_id", goal] ->
            let* source = FC.parse_out_jack address in
            let* actor = name actor in
            let* goal = name goal in
-           Ok {source; actor; goal}
+           let* producer = match work with
+             | [] -> Ok None
+             | [_, (`String _ as who)] when FC.equal_module_addr source.owner FC.Mod_verifier -> name who
+             | _ -> Error "Only a workspace verdict accepts the Keeper whose work was judged."
+           in
+           Ok {source; actor; goal; producer}
        | _ -> bad)
   | _ -> bad
 
@@ -51,12 +73,25 @@ let choice (catalog : Plan.catalog) (source : FC.out_jack) =
        | _ -> Error "The schedule has no available recipient.")
   | Some (For_task make) ->
       Ok {context = "task"; build = fun {actor; goal; _} -> Ok (make ~actor ~goal)}
+  | Some (For_verdict make) ->
+      Ok {context = "task"; build = function
+        | {actor = None; producer; goal; _} -> Ok (make ~producer ~goal)
+        | {actor = Some _; _} ->
+            Error "An operator or a verification run decides the verdict. Choose only the producer."}
+  | Some (For_work make) ->
+      Ok {context = "work"; build = function
+        | {actor = Some keeper_name; goal; _} -> Ok (make ~keeper_name ~goal)
+        | _ -> invalid}
   | Some (For_goal make) ->
       Ok {context = "goal"; build = function
         | {actor = None; goal = Some goal_id; _} -> Ok (make ~goal_id)
         | _ -> invalid}
   | Some (For_check make) ->
       Ok {context = "check"; build = function
+        | {actor = Some keeper_name; goal; _} -> Ok (make ~keeper_name ~goal)
+        | _ -> invalid}
+  | Some (For_member make) ->
+      Ok {context = "member"; build = function
         | {actor = Some keeper_name; goal = None; _} -> Ok (make ~keeper_name)
         | _ -> invalid}
 
@@ -84,6 +119,7 @@ let event (catalog : Plan.catalog) input =
     | Some _ -> Error "Choose an available Keeper or Goal."
   in
   let* () = visible (Option.map (fun name -> FC.Mod_keeper name) input.actor) in
+  let* () = visible (Option.map (fun name -> FC.Mod_keeper name) input.producer) in
   let* () = visible (Option.map (fun id -> FC.Mod_goal (Specific_goal id)) input.goal) in
   example.build input
 
@@ -108,13 +144,59 @@ let projected (decision : Engine.dispatched_effect) =
   let ids = Engine.effect_cables decision in
   `Assoc ["kind", `String kind; "cables", `List (List.map (fun id -> `String id) ids)]
 
-let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft input =
-  let* event = event catalog input in
-  let reading = Runtime_account_access.reading_of_trusted caller.trusted in
-  let effects = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Patchbay_routing.preview_draft ~config ~reading ~caller:caller.who ~patch:draft event)
-  in
+let report input effects =
   let optional = function None -> `Null | Some value -> `String value in
-  Ok (`Assoc ["from", `String (FC.out_jack_to_string input.source);
-              "actor", optional input.actor; "goal_id", optional input.goal;
-              "effects", `List (List.map projected effects)])
+  let producer = match input.producer with
+    | None -> []
+    | Some name -> ["producer", `String name]
+  in
+  `Assoc (producer @ ["from", `String (FC.out_jack_to_string input.source);
+          "actor", optional input.actor; "goal_id", optional input.goal;
+          "effects", `List (List.map projected effects)])
+
+type trial = Selection | Rehearsal
+
+(* Mirror the owner committed by Patchbay_kept_sources for these examples.
+   In a fresh example the performer of the move is the Keeper supplied.
+   A check starter or a Task creator makes no claim of ownership. *)
+let example_owner : Producer.t -> string option = function
+  | Verdict_given {producer; _} -> producer
+  | Task_moved {move = (Submitted _ | Transitioned (Task_claimed | Task_started | Task_done));
+                actor; _} -> actor
+  | Task_moved {move = (Created | Transitioned (Task_cancelled | Task_released)); _}
+  | Check_finished _ | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _
+  | Schedule_due _ | Addon_output_committed _ | Addon_action_completed _
+  | Group_all_idle _ | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Walk_finished _ -> None
+
+(* Keep every other field, including the producer of the work. The Goal
+   of a Goal event is its subject and cannot be removed. *)
+let without_goal : Producer.t -> Producer.t option = function
+  | Task_moved move -> Some (Task_moved {move with goals = Goals_linked []})
+  | Verdict_given verdict -> Some (Verdict_given {verdict with goals = Goals_linked []})
+  | Check_finished check -> Some (Check_finished {check with goals = Goals_linked []})
+  | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _ | Schedule_due _
+  | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
+  | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Walk_finished _ -> None
+
+let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft ~trial input =
+  let* first = event catalog input in
+  let contrast =
+    match trial, input.goal with
+    | Rehearsal, Some _ -> without_goal first
+    | Selection, _ | Rehearsal, None -> None
+  in
+  let reading = Runtime_account_access.reading_of_trusted caller.trusted in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let decide = Patchbay_routing.preview_draft ~config ~reading ~caller:caller.who
+      ~patch:draft ~source:input.source.owner ~owner:(example_owner first) in
+    let run sample producer =
+      match decide producer with
+      | None -> Error "The example does not originate at this source. Check its group membership."
+      | Some effects -> Ok (report sample effects)
+    in
+    let* primary = run input first in
+    let* other = match contrast with
+      | None -> Ok `Null
+      | Some second -> run {input with goal = None} second
+    in
+    Ok (primary, other))

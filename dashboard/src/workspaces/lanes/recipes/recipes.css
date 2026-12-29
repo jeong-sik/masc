@@ -175,6 +175,7 @@
 .pb-recipes .pb-recipe-warn, .pb-recipe-guide .pb-recipe-exception strong { color: var(--pb-ochre); }
 .pb-recipe-section, .pb-recipe-exception { padding-top: var(--sp-3); border-top: 1px solid var(--pb-hairline); }
 .pb-recipe-section, .pb-recipe-route { gap: var(--sp-2); }
+.pb-recipe-section a { display: flex; align-items: center; color: var(--pb-blue); text-decoration: underline; }
 .pb-recipe-wires { padding-inline-start: var(--sp-4); }
 .pb-recipe-wires li::marker { color: var(--pb-blue); }
 .pb-recipe-wires li small { margin-inline-start: var(--sp-2); }
@@ -191,8 +192,39 @@
 .pb-recipe-editor { grid-template-rows: minmax(0, 1fr); }
 .pb-recipe-compose { grid-template-rows: auto minmax(0, 1fr) auto; }
 .pb-recipe-nav { justify-content: start; }
-.pb-recipe-column { max-width: 56rem; margin-inline: auto; }
+.pb-recipe-column { grid-auto-columns: minmax(0, 1fr); max-width: 56rem; margin-inline: auto; }
 .pb-recipe-column > button { justify-self: start; }
+.pb-recipe-trial h4:focus { outline: none; }
+.pb-trial-results, .pb-trial-row, .pb-trial-route, .pb-trial-decision {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.pb-trial-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: var(--radius-sm);
+}
+.pb-trial-route, .pb-trial-decision { gap: var(--sp-1); }
+.pb-trial-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--sp-2);
+}
+.pb-trial-decision {
+  align-content: start;
+  border-inline-start: 3px solid var(--pb-hairline-strong);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--pb-surface-subtle);
+}
+.pb-trial-decision:has(.pb-trial-next) { border-inline-start-color: var(--pb-green); }
+.pb-trial-next { color: var(--pb-green); }
+.pb-trial-decision + .pb-trial-decision { border-inline-start-style: dashed; }
 .pb-recipe-controls {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
@@ -232,6 +264,7 @@
 .pb-recipe-empty { align-self: center; text-align: center; padding: var(--pad); }
 
 @container pb-recipes (width < 45rem) {
+  .pb-trial-row { grid-template-columns: minmax(0, 1fr); }
   .pb-recipe-browse { grid-template-columns: minmax(0, 1fr); }
   .pb-recipes[data-detail="true"] .pb-recipe-library,
   .pb-recipes[data-detail="false"] :is(.pb-recipe-detail, .pb-recipe-empty) { display: none; }
@@ -245,7 +278,7 @@
 }
 
 @container pb-recipes (width < 25rem) {
-  .pb-recipe-pair { grid-template-columns: minmax(0, 1fr); }
+  .pb-recipe-pair:not(.pb-recipe-scope) { grid-template-columns: minmax(0, 1fr); }
   .pb-recipe-actions .pb-btn { padding-inline: var(--sp-2); }
 }
 

@@ -20,9 +20,16 @@ const methods = [
   { label: '모델 검토 포함', accepts: (r: Recipe) => r.steps.some(([kind]) => kind === 'M') },
   { label: '사람 결정 포함', accepts: (r: Recipe) => r.steps.some(([kind]) => kind === 'H') },
 ]
+const references = [
+  { label: '전체 조합', accepts: (_r: Recipe) => true },
+  { label: '기업 공개 자료', accepts: (r: Recipe) => r.reference?.kind === 'company' },
+  { label: '관련 연구', accepts: (r: Recipe) => r.reference?.kind === 'research' },
+  { label: '확장 제안 없음', accepts: (r: Recipe) => r.parts.every(key => modules[key][1] !== '확장 제안') },
+]
 const index = recipes.map(recipe => ({
   recipe, text: [
     recipe.id, recipe.area, recipe.title, recipe.when, recipe.stop, recipe.proof,
+    recipe.reference?.source, recipe.reference?.observed, recipe.reference?.experiment,
     ...recipe.parts.flatMap(key => {
       const [axis, status] = modules[key]
       return [key, axis, status, axisTerms.get(axis) ?? '']
@@ -32,7 +39,7 @@ const index = recipes.map(recipe => ({
   ].join(' ').normalize().toLowerCase(),
 }))
 
-const empty = { query: '', area: '', part: '', method: 0, offered: false }
+const empty = { query: '', area: '', part: '', method: 0, reference: 0, offered: false }
 type Input = ChangeEvent<HTMLInputElement>
 type Select = ChangeEvent<HTMLSelectElement>
 
@@ -46,6 +53,8 @@ export interface BrowserProps extends DraftOptions {
 export function RecipeBrowser(props: BrowserProps) {
   const { inventory } = props
   const ports = useMemo(() => indexPorts(inventory), [inventory])
+  const matches = useMemo(() => new Map(recipes.map(recipe =>
+    [recipe, recipe.wires.filter(([kind]) => ports.from.has(kind)).length])), [ports])
   const panels = useMemo(() => panelsOf(inventory.templates), [inventory.templates])
   const [filter, setFilter] = useState(empty)
   const [picked, pick] = useState<string | null>(null)
@@ -62,9 +71,10 @@ export function RecipeBrowser(props: BrowserProps) {
       (!filter.area || recipe.area === filter.area)
       && (!filter.part || recipe.parts.some(key => filter.part === `axis/${modules[key][0]}` || filter.part === key))
       && methods[filter.method]?.accepts(recipe)
-      && (!filter.offered || recipe.wires.every(([kind]) => ports.from.has(kind)))
+      && references[filter.reference]?.accepts(recipe)
+      && (!filter.offered || matches.get(recipe) === recipe.wires.length)
       && terms.every(word => text.includes(word))).map(item => item.recipe)
-  }, [filter, ports])
+  }, [filter, matches])
   const selected = visible.find(item => item.id === picked) ?? visible[0]
 
   useLayoutEffect(() => {
@@ -127,9 +137,14 @@ export function RecipeBrowser(props: BrowserProps) {
                 `)}
               </select>
             </div>
-            <select aria-label="판단 방식" value=${filter.method} onChange=${(e: Select) => change({ method: e.currentTarget.selectedIndex })}>
-              ${methods.map(({ label }, i) => html`<option key=${label} value=${i}>${label}</option>`)}
-            </select>
+            <div className="pb-recipe-pair pb-recipe-scope">
+              <select aria-label="판단 방식" value=${filter.method} onChange=${(e: Select) => change({ method: e.currentTarget.selectedIndex })}>
+                ${methods.map(({ label }, i) => html`<option key=${label} value=${i}>${label}</option>`)}
+              </select>
+              <select aria-label="참고 자료와 준비 범위" value=${filter.reference} onChange=${(e: Select) => change({ reference: e.currentTarget.selectedIndex })}>
+                ${references.map(({ label }, i) => html`<option key=${label} value=${i}>${label}</option>`)}
+              </select>
+            </div>
             <label className="pb-recipe-check">
               <input type="checkbox" checked=${filter.offered} onChange=${(e: Input) => change({ offered: e.currentTarget.checked })} />
               추천 출력이 모두 있는 조합
@@ -145,7 +160,10 @@ export function RecipeBrowser(props: BrowserProps) {
                 aria-current=${item === selected ? 'true' : undefined} tabIndex=${item === selected ? 0 : -1}
                 onKeyDown=${(e: KeyboardEvent<HTMLButtonElement>) => navigate(e, i)} onClick=${() => choose(item)}>
                 <span>${item.id}</span>
-                <span><b>${item.title}</b><small>${item.area} · ${item.wires.length}개 알림${selections.has(item.id) && ' · 편집 중'}</small></span>
+                <span><b>${item.title}</b><small>${item.area} ·
+                  <span className=${matches.get(item) !== item.wires.length ? 'pb-recipe-warn' : ''}>
+                    ${`출력 있음 ${matches.get(item)}/${item.wires.length}`}
+                  </span>${selections.has(item.id) && ' · 편집 중'}</small></span>
               </button>
             `)}
             ${!visible.length && html`<p>맞는 조합이 없습니다. 검색어나 필터를 줄여 보세요.</p>`}

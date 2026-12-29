@@ -23,10 +23,13 @@ export function instructions(recipe: Recipe) {
     ...recipe.parts.map(key => `${key} · ${modules[key][1]}`),
     '가능한 알림 연결만 제안하고, 필요한 모듈이나 실제 수신자를 찾지 못하면 물어보세요.',
     ...recipe.wires.map(([key, role]) => `${events[key]} → ${role}`),
+    ...(recipe.reference ? [`[참고] ${recipe.reference.source} ${recipe.reference.url}`,
+      `[확인할 조건] ${recipe.reference.experiment}`] : []),
   ].join('\n')
 }
 
 export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly ports: Ports }) {
+  const ref = recipe.reference
   return html`
     <div className="pb-recipe-guide">
       <div className="pb-recipe-start"><strong>시작</strong><span>${recipe.when}</span></div>
@@ -43,12 +46,22 @@ export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly por
           ${recipe.wires.map(([signal, role], i) => html`
             <li key=${i}>
               <span>${events[signal]} → <b>${role}</b></span>
-              ${!ports.from.has(signal) && html`<small className="pb-recipe-warn">보이는 출력 없음</small>`}
+              ${ports.from.has(signal) ? html`<small>출력 후보 ${ports.from.get(signal)?.length}개</small>`
+                : html`<small className="pb-recipe-warn">보이는 출력 없음</small>`}
             </li>
           `)}
         </ul>
-        <p>역할마다 실제 수신자를 고릅니다. 알림을 보내도 업무가 자동 승인되거나 집행되지는 않습니다.</p>
+        <p>출력 있음은 현재 목록에서 같은 종류의 신호를 찾았다는 뜻입니다. 업무에 맞는 출력과 수신자를 고르세요. 알림이 업무를 자동 승인하거나 집행하지 않습니다.</p>
       </div>
+      ${ref && html`
+        <div className="pb-recipe-section">
+          <h4>${ref.kind === 'company' ? '기업 공개 자료와 비교' : '관련 연구'}</h4>
+          <a href=${ref.url} target="_blank" rel="noreferrer noopener">${ref.source} ↗</a>
+          <p>${ref.observed}</p>
+          <p><b>확인할 조건</b> · ${ref.experiment}</p>
+          <small>이 조합은 업무 설계 예시입니다. 해당 조직의 MASC 도입 사례를 뜻하지 않습니다.</small>
+        </div>
+      `}
       <div className="pb-recipe-section">
         <h4>필요한 기능</h4>
         <p>기본 기능, 별도 설정과 추가 개발이 필요한 부분을 구분했습니다.</p>

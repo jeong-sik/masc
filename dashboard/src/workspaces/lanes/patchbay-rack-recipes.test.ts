@@ -1,7 +1,10 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { parse } from 'smol-toml'
-import { describe, expect, it, vi } from 'vitest'
-import { bumpSessionEpoch } from '../../core/auth'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { readRehearsal, type DraftTrial, type Rehearse, type Rehearsal } from '../../api/patchbay-plan-wire'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { ok } from '../../lib/result'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { ROUTE } from '../../routes/paths'
@@ -49,6 +52,7 @@ async function configure(id: string) {
 
 describe('choosing work recipes in the rack', () => {
   setUpRack()
+  afterEach(() => { act(() => resetAuthStateForTests()) })
 
   it('finds a contract, binds parallel reviews, explicitly omits an unavailable result and saves only on command', async () => {
     const transport = makeMockTransport([])
@@ -61,7 +65,7 @@ describe('choosing work recipes in the rack', () => {
     click('recipe-configure')
     expect(q('recipe-panel')).toBeNull()
     expect(q('recipe-from-2')).toHaveProperty('disabled', true)
-    expect(within(q('recipe-apply')!.closest('dialog')!).queryByRole('link')).toBeNull()
+    expect(within(q('recipe-apply')!.closest('dialog')!).queryByRole('link', { name: /Add-on/ })).toBeNull()
     select('recipe-goal', 'pilot')
     click('recipe-fix')
     expect(document.activeElement).toBe(q('recipe-to-0'))
@@ -87,7 +91,12 @@ describe('choosing work recipes in the rack', () => {
     expect(document.activeElement).toBe(count)
     fireEvent.change(count, { target: { value: '2' } })
     fireEvent.change(first.getByLabelText('전달 시점'), { target: { value: 'CARRY' } })
-    fireEvent.click(first.getByLabelText('쉬는 멤버가 없으면 건너뛰기'))
+    fireEvent.click(first.getByLabelText('쉬는 멤버가 있을 때만'))
+    select('recipe-guard-0', 'goal_phase')
+    click('recipe-fix')
+    expect(document.activeElement).toBe(q('recipe-watch-0'))
+    select('recipe-watch-0', 'pilot')
+    select('recipe-otherwise-0', 'keeper:auditor')
     click('recipe-back')
     fireEvent.change(search, { target: { value: '장비' } })
     expect(q('recipe-01')).toBeNull()
@@ -107,9 +116,38 @@ describe('choosing work recipes in the rack', () => {
     expect(packet.patch).toMatchObject({ enabled: false, operator_authority: false })
     expect(packet.cables).toEqual([
       expect.objectContaining({ from: submit, to: inJack('group:builders', 'quorum:2'), wake: 'carry',
-        gate: 'group_has_idle:builders', exclude_actor: true, when: 'goal:pilot' }),
+        gate: 'all(goal_phase:pilot=executing,group_has_idle:builders)', exclude_actor: true, when: 'goal:pilot' }),
+      expect.objectContaining({ from: submit, to: inJack('keeper:auditor', 'inbox'), wake: 'carry',
+        gate: 'not(all(goal_phase:pilot=executing,group_has_idle:builders))', exclude_actor: true, when: 'goal:pilot' }),
       expect.objectContaining({ from: submit, to: inJack('group:reviewers', 'dispatch_one') }),
     ])
+  })
+
+  it('fills only unbound parallel inputs and keeps independent choices in the document', async () => {
+    const inventory = available()
+    const team = outJack('group:builders', 'task_submitted')
+    const verifying = outJack('goal:pilot', 'verifying')
+    const transport = makeMockTransport([])
+    await mountRack({ ...inventory, outJacks: [...inventory.outJacks,
+      { jack: team, produced: true }, { jack: verifying, produced: true }] }, { transport })
+    const sheet = await configure('46')
+    select('recipe-from-0', team)
+    select('recipe-from-1', submit)
+    fireEvent.click(within(q('recipe-from-0')!.closest('section')!).getByRole('button', { name: '같은 사건의 비어 있는 출력 채우기' }))
+    expect(q('recipe-from-1')).toHaveProperty('value', submit)
+    expect(q('recipe-from-2')).toHaveProperty('value', team)
+    expect(q('recipe-from-3')).toHaveProperty('value', change)
+    fireEvent.click(sheet.getByRole('button', { name: /알림 추가/ }))
+    select('recipe-event-4', 'verifying')
+    select('recipe-goal', 'pilot')
+    for (const [i, to] of ['keeper:coordinator', 'group:builders', 'keeper:auditor', 'group:reviewers', 'keeper:auditor'].entries()) {
+      select(`recipe-to-${i}`, to)
+    }
+    click('recipe-apply')
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
+    expect(packet.cables).toMatchObject([team, submit, team, change, verifying].map((from, i) =>
+      ({ from, when: i < 3 ? 'goal:pilot' : 'any' })))
   })
 
   it('rejects duplicate routes, preserves existing cables and the optimistic write base when appending', async () => {
@@ -142,6 +180,8 @@ describe('choosing work recipes in the rack', () => {
     await configure('64')
     select('recipe-panel', 'fusion-trio')
     select('recipe-to-0', 'keeper:coordinator')
+    select('recipe-failure', 'keeper:auditor')
+    select('recipe-guard-0', 'approval_clear')
     click('recipe-include-1')
     click('recipe-apply')
     expect(patchSelect().value).toBe('recipe-64')
@@ -158,12 +198,146 @@ describe('choosing work recipes in the rack', () => {
     const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
     expect(packet.patch).toMatchObject({ enabled: false, operator_authority: true })
     expect(packet.cables).toEqual(expect.arrayContaining([
-      expect.objectContaining({ from: board, to: inJack('fusion:trio', 'deliberate') }),
-      ...['settled', 'degraded'].map(port => expect.objectContaining({
-        from: outJack('fusion:trio', port), to: inJack('keeper:coordinator', 'inbox'),
-      })),
+      expect.objectContaining({ from: board, to: inJack('fusion:trio', 'deliberate'), gate: 'approval_clear' }),
+      expect.objectContaining({ from: outJack('fusion:trio', 'settled'), to: inJack('keeper:coordinator', 'inbox') }),
+      expect.objectContaining({ from: outJack('fusion:trio', 'degraded'), to: inJack('keeper:auditor', 'inbox') }),
     ]))
     expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'fusion_final', preset: 'trio' }))
+  })
+
+  it('compares the entire edited revision and abandons a stale response, without applying it', async () => {
+    const session = makeSignedInSession({ role: 'worker' })
+    authSession.value = session
+    let answer!: (value: Awaited<ReturnType<Rehearse>>) => void
+    const pending = new Promise<Awaited<ReturnType<Rehearse>>>(resolve => { answer = resolve })
+    const rehearse = vi.fn<Rehearse>().mockReturnValueOnce(pending)
+    const transport = { ...makeMockTransport([]), rehearse }
+    await mountRack(available(), { isAdmin: false, transport })
+    await configure('01')
+    select('recipe-mode', 'append')
+    select('recipe-goal', 'pilot')
+    select('recipe-to-0', 'keeper:auditor')
+    select('recipe-guard-0', 'goal_phase')
+    select('recipe-watch-0', 'pilot')
+    click('recipe-include-1')
+    click('recipe-include-2')
+    click('recipe-trial')
+    click('recipe-trial-run')
+    const [account, request, signal] = rehearse.mock.calls[0]!
+    expect(account).toBe(session.accountId)
+    expect(request.expectedRevision).toBe('blank-original')
+    const packet = parse(request.draftToml)
+    expect(packet.patch).toMatchObject({ enabled: true })
+    expect(packet.cables).toMatchObject([{ id: 'stored-cable' }, { from: submit, when: 'goal:pilot' }])
+    expect(request.sample).toEqual({ from: submit, actor: null, goalId: 'pilot' })
+    const changed = [...request.cableIds].find(id => id !== 'stored-cable')!
+    const decision = (ask: DraftTrial): Rehearsal => readRehearsal({
+      kind: 'rehearsed',
+      sample: { from: submit, actor: ask.sample.actor, goal_id: 'pilot',
+        effects: [{ kind: 'wake', cables: ['stored-cable'] }, { kind: 'gate_unread', cables: [changed] }] },
+      without_goal: { from: submit, actor: ask.sample.actor, goal_id: null,
+        effects: [{ kind: 'wake', cables: ['stored-cable'] }] },
+    }, ask)
+    select('recipe-trial-actor', 'coordinator')
+    expect(signal.aborted).toBe(true)
+    rehearse.mockImplementationOnce(async (_, ask) => ok(decision(ask)))
+    await act(async () => { click('recipe-trial-run') })
+    const report = q('recipe-trial-results')!
+    expect(report.querySelector(`[data-cable="${changed}"] [data-effect="outside"]`)).toBeTruthy()
+    expect(report.querySelector(`[data-cable="${changed}"] [data-effect="gate_unread"]`)).toBeTruthy()
+    select('recipe-trial-actor', '')
+    await act(async () => { answer(ok(decision(request))) })
+    expect(q('recipe-trial-results')).toBeNull()
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    click('recipe-trial')
+    expect(q('recipe-to-0')).toHaveProperty('value', 'keeper:auditor')
+    expect(q('patchbay-unsaved-tag')).toBeNull()
+  })
+
+  it('keeps the verdict producer and result across live status updates without inventing a reviewer', async () => {
+    authSession.value = makeSignedInSession()
+    const first = available()
+    const verdict = outJack('domain:verifier', 'verdict_approved')
+    const initial = { ...first, outJacks: [...first.outJacks, { jack: verdict, produced: true }] }
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    let finish!: (value: Awaited<ReturnType<Rehearse>>) => void
+    const rehearse = vi.fn<Rehearse>().mockImplementation(() => new Promise<Awaited<ReturnType<Rehearse>>>(resolve => { finish = resolve }))
+    const listener = await mountListening(initial, next, undefined, { rehearse })
+    const sheet = await configure('55')
+    for (const i of [0, 1, 3]) click(`recipe-include-${i}`)
+    select('recipe-to-2', 'keeper:coordinator')
+    click('recipe-trial')
+    select('recipe-trial-goal', 'pilot')
+    expect(q('recipe-trial-actor')).toBeNull()
+    fireEvent.change(sheet.getByLabelText('작업한 Keeper'), { target: { value: 'coordinator' } })
+    click('recipe-trial-run')
+    const [, request, signal] = rehearse.mock.calls[0]!
+    expect(request.sample).toEqual({ from: verdict, actor: null, producer: 'coordinator', goalId: 'pilot' })
+    next.current = { ...initial, groups: initial.groups.map(group => ({
+      ...group, members: group.members.map(member => ({ ...member, status: 'BUSY' as const })),
+    })) }
+    await listener.send(patchbayChanged())
+    expect(signal.aborted).toBe(false)
+    const sample = { from: verdict, actor: null, producer: 'coordinator', effects: [{ kind: 'wake', cables: [...request.cableIds] }] }
+    await act(async () => finish(ok(readRehearsal({
+      kind: 'rehearsed', sample: { ...sample, goal_id: 'pilot' }, without_goal: { ...sample, goal_id: null },
+    }, request))))
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
+    next.current = initial
+    await listener.send(patchbayChanged())
+    expect(q('recipe-trial-actor')).toBeNull()
+    expect(q('recipe-trial-producer')).toHaveProperty('value', 'coordinator')
+    expect(q('recipe-trial-goal')).toHaveProperty('value', 'pilot')
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
+    expect(rehearse).toHaveBeenCalledTimes(1)
+    select('recipe-trial-producer', '')
+    expect(q('recipe-trial-results')).toBeNull()
+  })
+
+  it('wires the actual verdict Switch and keeps stalled rejections visible on both paths', async () => {
+    const first = available()
+    const verifier = (event: string) => outJack('domain:verifier', event)
+    const verdicts = ['all', 'verdict_approved', 'verdict_rejected', 'verdict_stopped']
+      .map(event => ({ jack: verifier(event), produced: true }))
+    const transport = makeMockTransport([])
+    await mountRack({ ...first, outJacks: [...first.outJacks, ...verdicts] }, { transport })
+    await configure('55')
+    select('recipe-goal', 'pilot')
+    select('recipe-to-0', 'group:reviewers')
+    select('recipe-to-1', 'keeper:coordinator')
+    select('recipe-to-2', 'group:builders')
+    select('recipe-to-3', 'keeper:auditor')
+    click('recipe-split')
+    click('recipe-include-3')
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    click('recipe-include-3')
+    click('recipe-apply')
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
+    expect(packet.utilities).toMatchObject([{ kind: 'switch', branches: ['ok=verdict:approved', 'fix=verdict:rejected'] }])
+    const [utility] = packet.utilities as Array<{ id: string }>
+    const address = `utility:${utility!.id}`
+    expect(packet.cables).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: verifier('all'), when: 'goal:pilot', to: inJack(address, 'trigger') }),
+      expect.objectContaining({ from: verifier('verdict_stopped'), when: 'goal:pilot', to: inJack('keeper:coordinator', 'inbox') }),
+      expect.objectContaining({ from: outJack(address, 'branch:ok'), when: 'any', to: inJack('group:builders', 'dispatch_one') }),
+      expect.objectContaining({ from: outJack(address, 'branch:fix'), when: 'any', to: inJack('keeper:auditor', 'inbox') }),
+    ]))
+    expect(packet.cables).not.toContainEqual(expect.objectContaining({ from: verifier('verdict_approved') }))
+  })
+
+  it('refuses a missing control run, swapped inputs and a result from another draft', () => {
+    const ask: DraftTrial = {
+      patchId: 'example', draftToml: '', expectedRevision: null, context: 'check',
+      cableIds: new Set(['valid']), sample: { from: submit, actor: 'tester', goalId: 'rollout' },
+    }
+    const sample = { from: submit, actor: 'tester', goal_id: 'rollout', effects: [] }
+    const other = { ...sample, goal_id: null }
+    for (const comparison of [null, sample, { ...other, actor: 'changed' }, { ...other, producer: 'different' },
+      { ...other, effects: [{ kind: 'wake', cables: ['someone-else'] }] },
+      { ...other, effects: [{ kind: 'wake', cables: [] }] }]) {
+      expect(() => readRehearsal({ kind: 'rehearsed', sample, without_goal: comparison }, ask)).toThrow()
+    }
   })
 
   it('never uses a lost jack, a changed original or choices made in an earlier session', async () => {
@@ -179,7 +353,7 @@ describe('choosing work recipes in the rack', () => {
     next.current = available(false)
     await listener.send(patchbayChanged())
     await waitFor(() => expect(q('recipe-apply')).toHaveProperty('disabled', true))
-    const setup = sheet.getByRole('link')
+    const setup = sheet.getByRole('link', { name: /Add-on/ })
     expect(setup.getAttribute('href')).toBe('#' + ROUTE.lanesAddons)
     expect(setup.getAttribute('target')).toBe('_blank')
     next.current = { ...initial, patches: [{ ...initial.patches[0]!, revision: 'another' }] }
@@ -208,6 +382,19 @@ describe('choosing work recipes in the rack', () => {
     fireEvent.change(filter, { target: { value: '그룹 검사' } })
     expect(q('recipe-25')).toBeTruthy()
     fireEvent.change(filter, { target: { value: '' } })
+    const basis = within(sheet).getByLabelText('참고 자료와 준비 범위')
+    fireEvent.change(basis, { target: { value: '1' } })
+    expect(q('recipe-64')).toBeNull()
+    click('recipe-55')
+    expect(within(sheet).getByRole('link', { name: /GitLab/ }).getAttribute('href'))
+      .toBe('https://handbook.gitlab.com/handbook/engineering/workflow/code-review/')
+    fireEvent.change(basis, { target: { value: '2' } })
+    expect(q('recipe-64')).toBeTruthy()
+    expect(q('recipe-55')).toBeNull()
+    fireEvent.change(basis, { target: { value: '3' } })
+    expect(q('recipe-55')).toBeTruthy()
+    expect(q('recipe-01')).toBeNull()
+    fireEvent.click(within(sheet).getByRole('button', { name: '초기화' }))
     click('recipe-99')
     expect(q('recipe-99')?.getAttribute('aria-current')).toBe('true')
     expect(q('recipe-configure')).toBeNull()

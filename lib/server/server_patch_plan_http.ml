@@ -11,6 +11,7 @@ open Result.Syntax
 let path = "/api/v1/auth/patch-plans"
 let choices_path = path ^ "/runtimes"
 let review_path = path ^ "/review"
+let rehearse_path = path ^ "/rehearse"
 
 let error status message = R.json status ["error", `String message]
 
@@ -47,17 +48,16 @@ let follow_up fields =
        | _ -> Error bad)
   | _ -> Error bad
 
-let request body =
-  let bad = error R.Bad_request_400 "Provide a runtime_id, patch_id, draft_toml and expected_revision." in
+let draft_request body =
+  let bad = error R.Bad_request_400 "Provide a patch_id, draft_toml and expected_revision." in
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error _ -> Error bad
   | `Assoc fields ->
       let common, action = List.partition (fun (key, _) ->
-        List.mem key ["draft_toml"; "expected_revision"; "patch_id"; "runtime_id"]) fields in
+        List.mem key ["draft_toml"; "expected_revision"; "patch_id"]) fields in
       (match sorted common with
        | ["draft_toml", `String draft_toml; "expected_revision", revision;
-          "patch_id", `String patch_id; "runtime_id", `String runtime] ->
-           let* runtime_id = Authz_types.Runtime_id.of_string runtime |> Result.map_error (fun _ -> bad) in
+          "patch_id", `String patch_id] ->
            let* expected_revision = match revision with
              | `Null -> Ok None
              | `String text ->
@@ -68,8 +68,17 @@ let request body =
                         "expected_revision must be a saved patch revision or null for a new patch.")
              | _ -> Error bad
            in
-           Ok (runtime_id, patch_id, draft_toml, expected_revision, sorted action)
+           Ok (patch_id, draft_toml, expected_revision, sorted action)
        | _ -> Error bad)
+  | _ -> Error bad
+
+let request body =
+  let* patch_id, draft_toml, revision, fields = draft_request body in
+  let bad = error R.Bad_request_400 "Provide a runtime_id for the patch plan." in
+  match List.partition (fun (key, _) -> String.equal key "runtime_id") fields with
+  | [_, `String runtime], action ->
+      let* runtime_id = Authz_types.Runtime_id.of_string runtime |> Result.map_error (fun _ -> bad) in
+      Ok (runtime_id, patch_id, draft_toml, revision, action)
   | _ -> Error bad
 
 let check ~config ~replaces ~id (caller : Runtime.caller) toml =
@@ -189,6 +198,13 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
       let blocked = match activation with `Allowed _ -> `Null | `Blocked why -> `String why in
       Ok (activation, ["toml", `String (submit draft); "activation_blocked", blocked] @ change_ids changes)
     in
+    let trial ~mode candidate input =
+      let* catalog = read () |> Result.map_error (fun e -> R.Bad_request_400, e) in
+      let preview = Sample.preview ~config ~caller ~catalog ~draft:candidate ~trial:mode input in
+      let* caller = recheck () in
+      let* _ = checked caller (submit candidate) in
+      preview |> Result.map_error (fun e -> R.Bad_request_400, e)
+    in
     match answer with
     | `Turn (Plan.Replied message) -> Ok ["kind", `String "reply"; "message", `String message]
     | `Turn (Plan.Restored message) -> Ok ["kind", `String "restored"; "message", `String message]
@@ -208,13 +224,16 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
         let* result = match activation, sample with
           | `Blocked _, _ | `Allowed _, None -> Ok `Null
           | `Allowed candidate, Some input ->
-              let* catalog = read () |> Result.map_error (fun e -> R.Bad_request_400, e) in
-              let preview = Sample.preview ~config ~caller ~catalog ~draft:candidate input in
-              let* caller = recheck () in
-              let* _ = checked caller (submit candidate) in
-              preview |> Result.map_error (fun e -> R.Bad_request_400, e)
+              Result.map fst (trial ~mode:Sample.Selection candidate input)
         in
         Ok (["kind", `String "checked"; "sample", result] @ fields)
+    | `Rehearsal input ->
+        let* activation, _ = checked_fields base Patchbay_cable_changes.empty in
+        (match activation with
+         | `Blocked why -> Ok ["kind", `String "blocked"; "reason", `String why]
+         | `Allowed candidate ->
+             let* sample, other = trial ~mode:Sample.Rehearsal candidate input in
+             Ok ["kind", `String "rehearsed"; "sample", sample; "without_goal", other])
   in
   match answer with Ok fields -> R.json R.Ok_200 fields | Error (status, reason) -> error status reason
 
@@ -275,3 +294,37 @@ let review ~base_path ~current ~body =
               |> Result.map_error (fun message -> R.Bad_request_400, message) in
             Ok (`Selection (draft, changes, sample)))
     | _ -> error R.Bad_request_400 "Provide only the connections to review.")
+
+(* Rehearse an editor's whole draft, including its utilities and existing
+   routes. No Runtime, model grant, invocation or publication is involved. *)
+let rehearse ~base_path ~current ~body =
+  let editor () =
+    let* (caller : Runtime.caller) = current () in
+    match Auth_gate.holds caller.who Masc_domain.CanBroadcast with
+    | Ok _ -> Ok caller
+    | Error _ -> Error (error R.Forbidden_403 "Patch editing permission is required.")
+  in
+  let as_admin (caller : Runtime.caller) =
+    Result.is_ok (Auth_gate.holds caller.who Masc_domain.CanAdmin)
+  in
+  let request =
+    let* initial = editor () in
+    let* fields = draft_request body in
+    Ok (initial, fields)
+  in
+  match request with
+  | Error answer -> answer
+  | Ok (initial, (patch_id, draft_toml, expected_revision, ["sample", value])) ->
+      let current () =
+        match editor () with
+        | Ok caller when Authz_types.User_id.equal caller.person.user_id initial.person.user_id
+                         && Bool.equal (as_admin initial) (as_admin caller) ->
+            Ok caller
+        | Ok _ | Error _ -> Error "The original editor is no longer authorized."
+      in
+      with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml
+        (fun ~base ~parse:_ ~read:_ ~check:_ ->
+           let* sample = Sample.read value |> Result.map_error (fun e -> R.Bad_request_400, e) in
+           if Sample.uses_source base sample then Ok (`Rehearsal sample)
+           else Error (R.Bad_request_400, "Choose an event wired in this draft."))
+  | Ok _ -> error R.Bad_request_400 "Provide one example event for the draft."

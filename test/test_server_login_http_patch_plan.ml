@@ -10,7 +10,7 @@ module U = Yojson.Safe.Util
 let claude_id = String.make 64 'c'
 let runtime = claude_id ^ ".claude-sonnet-5"
 
-let with_person ?toml f =
+let with_person ?toml ?(model = true) f =
   with_installation (fun t ->
     M.make_keepers_folder t;
     declare_providers ?toml t;
@@ -19,8 +19,8 @@ let with_person ?toml f =
     let me = fresh_browser () in
     Alcotest.(check int) "join" 200
       (sign_in t me ~fields:["invite", admin_token] ~user_id:583231).status;
-    let user_id = user_of t me in
-    connect t ~user_id ~login_id:claude_id ~integration:"claude_code" ["claude-sonnet-5"];
+    if model then
+      connect t ~user_id:(user_of t me) ~login_id:claude_id ~integration:"claude_code" ["claude-sonnet-5"];
     f t router me (csrf_of t me))
 
 let patch_id = "planned"

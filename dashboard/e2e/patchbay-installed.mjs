@@ -3,6 +3,7 @@ import { chromium } from 'playwright'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
+import { parse } from 'smol-toml'
 let input = ''
 for await (const chunk of process.stdin) input += chunk
 const { origin, workspace, output, phase, sourceSha, controls, invalidSources } = JSON.parse(input)
@@ -96,6 +97,85 @@ async function measureFields(editor, phase, width) {
       if (field.choiceWidth !== undefined) assert.ok(field.width >= field.choiceWidth)
     }
   })
+}
+
+// Reuse the groups that applying the IT studio actually created. They have
+// no members in this workspace, so a chosen branch must report a shortage.
+async function checkRecipeRoutes(baseline, readback) {
+  stage = 'recipe-rehearsal'
+  check = 'recipe-open'
+  const id = name => page.getByTestId('recipe-' + name)
+  await page.getByTestId('pb-recipes-open').click()
+  await id('search').fill('독립 검수')
+  await id('55').click()
+  await id('configure').click()
+  const review = 'group:code-review', fix = 'group:app-builders', release = 'group:sre-release'
+  const sources = []
+  for (const [index, to] of [review, review, release, fix].entries()) {
+    check = 'recipe-bind-' + index
+    const from = id('from-' + index)
+    const domain = await from.evaluate(select => [...select.options].find(option => option.value.startsWith('domain:'))?.value)
+    assert.ok(domain)
+    sources.push(domain)
+    await from.selectOption(domain)
+    await id('to-' + index).selectOption(to)
+  }
+  check = 'recipe-switch'
+  await id('split').check()
+  const first = page.getByRole('region', { name: '동료 검토', exact: true })
+  await first.locator('summary').click()
+  await first.getByLabel('쉬는 멤버가 있을 때만').check()
+  await id('otherwise-0').selectOption(release)
+  await id('trial').click()
+  async function exercise(key, source, expected) {
+    check = key
+    await id('trial-from').selectOption(source)
+    const verdict = source.startsWith('domain:verifier.')
+    if (verdict) {
+      await id('trial-producer').waitFor()
+      assert.equal(await id('trial-actor').count(), 0)
+    }
+    const [response] = await Promise.all([
+      page.waitForResponse(row => row.url() === origin + '/api/v1/auth/patch-plans/rehearse'
+        && row.request().method() === 'POST'),
+      id('trial-run').click(),
+    ])
+    receipt.httpReadbacks.push({ stage: key, status: response.status() })
+    assert.equal(response.status(), 200)
+    const body = response.request().postDataJSON()
+    const patch = parse(body.draft_toml)
+    const reply = await response.json()
+    assert.equal(reply.kind, 'rehearsed')
+    assert.equal(reply.sample.from, source)
+    if (verdict) {
+      assert.equal(body.sample.actor, null)
+      assert.equal(reply.sample.actor, null)
+      assert.equal(reply.sample.producer, undefined)
+    }
+    assert.equal(patch.patch.enabled, false)
+    const got = []
+    for (const { kind, cables } of reply.sample.effects) {
+      for (const cableId of cables) {
+        const cable = patch.cables.find(row => row.id === cableId)
+        const target = [review, release, fix, 'utility:' + patch.utilities[0].id].find(name => cable.to.startsWith(name + '.'))
+        got.push([kind, target?.startsWith('utility:') ? 'switch' : target])
+        await id('trial-results').locator(`[data-cable="${cableId}"] [data-effect="${kind}"]`).waitFor()
+      }
+    }
+    verify(key, () => assert.deepEqual(got.sort(), expected.sort()))
+  }
+  await exercise('recipe-closed', sources[0], [['gate_shut', review], ['no_member', release]])
+  await exercise('recipe-approved', sources[2], [['forward', 'switch'], ['no_member', release]])
+  await exercise('recipe-rejected', sources[3], [['forward', 'switch'], ['no_member', fix]])
+  await exercise('recipe-stopped', sources[1], [['forward', 'switch'], ['no_member', fix], ['no_member', review]])
+  await id('trial-results').evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture('recipe-verdict')
+  await page.keyboard.press('Escape')
+  await id('trial-results').waitFor({ state: 'detached' })
+  const after = await readback()
+  verify('recipe-no-save', () => assert.deepEqual(after.patches, baseline.patches))
+  const mode = await page.getByTestId('pb-mode-toggle').getAttribute('data-mode')
+  verify('recipe-kept-view', () => assert.equal(mode, 'view'))
 }
 
 async function checkPanels(baseline, readback) {
@@ -275,11 +355,14 @@ try {
     const reopenedPatch = reopened.patches.find(patch => patch.id === stored.id)
     verify('reopened-cables-match-saved', () => assert.deepEqual(reopenedPatch?.cables, stored.cables))
     verify('reopened-patch-disabled', () => assert.equal(reopenedPatch?.enabled, false))
+    const openedMode = await page.getByTestId('pb-mode-toggle').getAttribute('data-mode')
+    verify('reopened-stored-view', () => assert.equal(openedMode, 'view'))
     await capture('reopened', true)
     check = 'write-preset-readback'
     writeFileSync(`${output}/preset-readback.json`, JSON.stringify({ saved, reopened }, null, 2))
     Object.assign(receipt, { savedId: stored.id, enabled: stored.enabled,
       cableCount: stored.cables.length, reopened: true })
+    await checkRecipeRoutes(reopened, readback)
     // An open menu can still put the first or last action off screen. Measure
     // before Playwright has a chance to scroll any of its items into view.
     stage = 'narrow-patchbay-menus'

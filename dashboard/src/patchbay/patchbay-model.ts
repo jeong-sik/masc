@@ -216,6 +216,13 @@ type FusionSeatBinding =
 
 export type PatchbayUtility = PatchbayUtilityFields & ({ readonly kind: PatchbayControlKind } | FusionSeatBinding)
 
+export const verdictBranch = { approved: 'ok', rejected: 'fix' } as const
+
+export function verdictSwitch(id: string): PatchbayUtility {
+  return { id, kind: 'SWITCH', gate: null,
+    branches: [`${verdictBranch.approved}=verdict:approved`, `${verdictBranch.rejected}=verdict:rejected`] }
+}
+
 export type ModelUtility = Extract<PatchbayUtility, { readonly modelSeat: PatchbayModelSeat }>
 
 // The server reads these counts back through GraphQL Int.

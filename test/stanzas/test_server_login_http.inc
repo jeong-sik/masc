@@ -20,6 +20,7 @@
    test_server_login_http_keys
    test_server_login_http_mcp
    test_server_login_http_patch_plan
+   test_server_login_http_patch_rehearsal
    test_server_login_http_patch_samples
    test_server_login_http_observers)
  (deps (source_tree %{workspace_root}/config/prompts)

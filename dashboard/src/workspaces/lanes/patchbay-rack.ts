@@ -305,7 +305,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const target = savedPatchId === null ? null : storedTarget(wiring.savedPatch)
   const viewOnly = target?.block != null
   const shown = useRackMode({
-    shownKey: documentKey,
+    // An address can name the patch before the first read. Its arrival
+    // keeps the same document number, but must choose its own opening mode.
+    shownKey: draft === null ? null : documentKey,
     patch: {
       isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length,
       unsaved: dirty || ruleEntry.pending !== undefined || judgeEntry.pending !== undefined,
@@ -1564,6 +1566,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${ShellPart} name="업무 조합" onFail=${closeRecipes}>
           <${recipes.Component}
             epoch=${epoch} snapshot=${snapshot} draft=${draft} isNew=${desk.isNew}
+            account=${isSignedInAccountMember(session) ? session.accountId : null}
+            rehearse=${transport.rehearse}
             canAppend=${canPlan} canWrite=${canWrite} isAdmin=${isAdmin} taken=${takenPatchIds}
             blocked=${loadError ?? (paused || store.lastRead.epoch !== epoch ? '현재 작업과 목록을 확인하고 있습니다.' : null)}
             close=${closeRecipes} focusAfter=${() => recipeTrigger.current}

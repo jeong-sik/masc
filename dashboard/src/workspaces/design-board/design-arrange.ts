@@ -6,7 +6,7 @@ import { isAtMostShifted, isDismissEscape } from '../../lib/keyboard'
 import type { MeasuredElement, Shot } from './design-answers'
 import { edgesFrom, openPull, type Pointer, type Pull } from './design-edge'
 import type { Point } from './design-elements'
-import { boxOn, nameOf, type Inspection } from './design-inspect'
+import { boxOn, nameOf, shiftedPixel, type Inspection } from './design-inspect'
 import { received } from './design-leaf'
 import { pointOn } from './design-pin-handle'
 import type { Shelf } from './design-pictures'
@@ -136,9 +136,14 @@ function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement,
 export function InTheAir({ shelf, item, shot, by, scale }: {
   shelf: Shelf; item: MeasuredElement; shot: Shot; by: Point; scale: number
 }) {
+  const x = shiftedPixel(item.x, by.x), y = shiftedPixel(item.y, by.y)
   return html`
     <span className="db-move-preview db-in-the-air" aria-hidden="true">
       <span className="db-move-box" data-lifted="true" style=${pieceOf(shelf, shot, scale, item, by)}></span>
+      <span className="db-drag-at" style=${{
+        left: `clamp(0px, ${x * scale}px, 100% - 12em)`,
+        top: `clamp(0px, ${y * scale}px - 2.4em, 100% - 2em)`,
+      }}>X ${x}　Y ${y}</span>
     </span>`
 }
 

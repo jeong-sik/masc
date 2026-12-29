@@ -2244,6 +2244,28 @@ let oversized_slack_selection (c : Patchbay_signal.cable) =
   | Filter_any | Filter_writers _ | Filter_effects _ | Filter_verdict _ | Filter_tool_name _
   | Filter_goal_id _ | Filter_has_ref _ -> false
 
+(* An operator can always stop a previously accepted oversized selection
+   without editing it. Do not let that exception admit a new selection,
+   an authority change, a different route or a subsequent reactivation. *)
+let only_switching_off ~existing (doc : patch_doc) =
+  match existing with
+  | Some (before : patch_doc) when before.enabled && not doc.enabled ->
+      let same (left : Patchbay_signal.cable) (right : Patchbay_signal.cable) =
+        String.equal left.id right.id && Patchbay_cable_changes.same_route left right
+      in
+      { before with enabled = false; cables = [] } = { doc with cables = [] }
+      && List.equal same before.cables doc.cables
+  | Some _ | None -> false
+
+let check_slack_selections ~existing (doc : patch_doc) =
+  match List.find_opt oversized_slack_selection doc.cables with
+  | None -> Ok ()
+  | Some _ when only_switching_off ~existing doc -> Ok ()
+  | Some cable ->
+      Error (Save_rejected
+        (Printf.sprintf "cable %S limits Slack channel and member IDs to %d bytes each"
+           cable.id Slack_identifier.max_length))
+
 let checked_for_save ~render ~config_root ~caller ~existing ~group_members
     ~is_operator_keeper ~receiver (doc : patch_doc) =
   match validate_patch_id doc.id with
@@ -2255,12 +2277,9 @@ let checked_for_save ~render ~config_root ~caller ~existing ~group_members
       else
         match authorize_write ~receiver ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
-        | Ok doc when List.exists oversized_slack_selection doc.cables ->
-            Error
-              (Save_rejected
-                 (Printf.sprintf "Slack channel and member IDs may be at most %d bytes each"
-                    Slack_identifier.max_length))
         | Ok doc -> (
+            let open Result.Syntax in
+            let* () = check_slack_selections ~existing doc in
             match owner_mention_of_a_person ~is_operator_keeper doc with
             | Some name ->
                 Error

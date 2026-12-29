@@ -3,7 +3,7 @@ import { channelWriterLabels, isChannelWriter } from '../../lib/patchbay-channel
 import { SLACK_GUEST_MEMORY_NOTICE } from '../../lib/slack-guest-access'
 import { NO_CHANNEL_YET } from '../../patchbay/patchbay-channel-filter'
 import type { PatchbayCable } from '../../patchbay/patchbay-model'
-import { joinWriterFilter, writerDraft, writerFilterLabel } from '../../patchbay/patchbay-writer-filter'
+import { joinWriterFilter, parseWriterFilter, selectsGuests, writerDraft, writerFilterLabel } from '../../patchbay/patchbay-writer-filter'
 import { SlackChannelPicker, SlackIdListInput } from './patchbay-channel-picker'
 import { connectorReplies } from './patchbay-guest-path'
 import type { SlackAppChannels } from './patchbay-slack-channels'
@@ -18,9 +18,13 @@ export interface ReplySettings {
 
 function ReplyLinks({ keeper, cables, inspect, inspectBotScope }: ReplySettings) {
   const replies = connectorReplies(cables, [keeper])
+  const excludesGuests = replies.length > 0
+    && replies.every(({ cable }) => selectsGuests(parseWriterFilter(cable.whenFilter)) === false)
   return html`
     <div className="pb-connector-filter pb-slack-mentions">
-      <p>답장 케이블에서 손님 포함 여부와 통과 조건, 검토자를 확인하세요.</p>
+      ${excludesGuests
+        ? html`<p className="pb-mention-error" role="status">이 패치에서 ${keeper}의 답장 케이블이 모두 손님을 제외합니다. 답장 설정에서 ‘초대받은 손님’을 선택하세요.</p>`
+        : html`<p>답장 케이블에서 손님 포함 여부와 통과 조건, 검토자를 확인하세요.</p>`}
       ${replies.length === 0 ? html`<p>이 패치에는 ${keeper}의 답장 케이블이 없습니다.</p>` : html`
         <div>${replies.map(({ cable }) => html`
           <button type="button" key=${cable.id} className="pb-btn" onClick=${() => inspect(cable.id)}>
@@ -51,7 +55,7 @@ interface Props {
 export function ConnectorFilter({ value, writers, disabled, onChange, allowMentions, channels, replySettings }: Props) {
   const choices = [...new Set(writers.filter(isChannelWriter))]
   const { selection, filter, mentions, error, invalidMembers } = writerDraft(value)
-  const guests = filter.kind === 'any' || (filter.kind === 'writer' && filter.writers.includes('guest'))
+  const guests = selectsGuests(filter) === true
   const selected = filter.kind === 'writer' ? filter.writers : []
   if (choices.length === 0 || filter.kind === 'unsupported' || selected.some((name) => !choices.includes(name))) {
     return html`<span className="pb-field" data-testid="pb-cable-writers">

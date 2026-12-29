@@ -9,6 +9,15 @@ type WriterFilter =
   | { readonly kind: 'writer'; readonly writers: readonly ChannelWriter[] }
   | { readonly kind: 'unsupported' }
 
+/** A newer server can send conditions this editor cannot classify. */
+export function selectsGuests(filter: WriterFilter): boolean | null {
+  switch (filter.kind) {
+    case 'any': return true
+    case 'writer': return filter.writers.includes('guest')
+    case 'unsupported': return null
+  }
+}
+
 /** An unrecognized or empty selection must never become an unrestricted cable. */
 function parseSelection(raw: string): WriterFilter {
   const value = raw.trim()
@@ -49,7 +58,7 @@ export function writerDraft(raw: string) {
     : null
   const error = parts.length > 1 || extra.length > 0
     ? 'Slack 멘션 허용 목록 형식을 확인하세요.'
-    : filter.kind === 'unsupported' || (filter.kind === 'writer' && !filter.writers.includes('guest'))
+    : selectsGuests(filter) !== true
       ? '작성자 조건에 손님을 포함하세요.'
       : channelSelectionError(mentions.channelFilter, 'guest') ?? memberError
   return { selection, filter, mentions, error, invalidMembers }

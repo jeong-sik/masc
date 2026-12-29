@@ -65,8 +65,15 @@ export function routeQuery(request) {
     case 'DashboardShellPathsQuery':
       return data({ dashboardShell: { paths: { effectiveBasePath: '/preview', effectiveMascRoot: '/preview/.masc' } } })
     case 'DashboardGateQuery': return data(gqlDashboardGateData())
-    case 'KeeperCandleLedgerQuery':
-    case 'CandleTabLedgerQuery': return data(gqlCandleLedgerReady())
+    case 'KeeperCandleLedgerQuery': return data(gqlCandleLedgerReady())
+    case 'CandleTabLedgerQuery': return data(gqlCandleLedgerReady({
+      supply: { issuedMilli: '3000', burnedMilli: '0', circulatingMilli: '3000', totalSupplyMilli: '3000', activeKeepers: 2 },
+      balances: ['dawn', 'mist'].map((keeper, i) => ({
+        keeper, balanceMilli: String((i + 1) * 1000), decayedMilli: String((i + 1) * 1000),
+        lastEventUnix: 1798000000, ownedItems: [],
+        equipped: { face: null, neck: null, head: null, hand: null, base: null, back: null },
+      })),
+    }))
     case 'MemoryTabWorldMemoryQuery':
       return Response.json(worldMemoryGraphqlBody({
         claims: [{ claimId: 'c-1', claim: '오늘 일정', supportingKeepers: ['dawn'] }],

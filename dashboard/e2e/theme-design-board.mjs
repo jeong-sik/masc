@@ -7,7 +7,7 @@ import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
-import { observeGesture } from './studio-gesture.mjs'
+import { focusTransfers, observeGesture } from './studio-gesture.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -197,6 +197,10 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
     const short = await table.evaluate(scroll, step)
     assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1)
     console.info('DESIGN_SCROLL', JSON.stringify({ step, gaps: short }))
+    const focus = await table.locator('.db-drawn > a').evaluateAll(focusTransfers)
+    assert(Math.abs(await table.evaluate(root => root.scrollTop) - step * short.length) < 1,
+      'Inspecting focus without scrolling must leave the same drafts in view')
+    console.info('DESIGN_FOCUS', JSON.stringify(focus))
     // Chromium includes links in the default tab order on this desktop.
     // Keep the mouse over the same picture when returning by keyboard.
     if (page.context().browser().browserType().name() === 'chromium') {

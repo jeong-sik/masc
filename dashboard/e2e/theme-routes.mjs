@@ -474,6 +474,23 @@ async function checkCalendarChoice(page, main, screenshot) {
   await drawer.waitFor({ ...wait, state: 'hidden' })
 }
 
+// Follow a real selection as focus moves between the row, another control
+// in its pane and the dashboard header. Each theme supplies its own colours.
+async function checkSelectionFocus(page, row, neighbour) {
+  const fill = async () => {
+    await waitForColours(row)
+    return row.evaluate(node => getComputedStyle(node).backgroundColor)
+  }
+  await row.focus(wait)
+  const active = await fill()
+  await neighbour.focus(wait)
+  assert.equal(await fill(), active, 'Focus inside the pane keeps its active selection')
+  await page.locator('.dl-trigger').focus(wait)
+  assert.notEqual(await fill(), active, 'The selected row must dim when focus leaves its pane')
+  await row.focus(wait)
+  assert.equal(await fill(), active, 'Returning to the row must restore its highlight')
+}
+
 async function checkView(page, choose, view, result, index, screenshot) {
   const { workspace, path, selector } = view
   assert(selector, 'A manifest entry needs a content selector for ' + path)
@@ -521,6 +538,18 @@ async function checkView(page, choose, view, result, index, screenshot) {
     }
   })
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
+  if (path === ROUTE.workCandle) {
+    const table = main.getByTestId('work-candle-tab').locator('.dtable tbody')
+    await table.locator('tr[tabindex]').first().press('ArrowDown', wait)
+    await checkSelectionFocus(page, table.locator('tr[data-selected=true]'),
+      table.locator('tr[tabindex]:not([data-selected=true])').first())
+  }
+  // On a phone a selection opens the detail pane in place of the list.
+  if ((board || path === ROUTE.keepers) && await page.locator('.ap-shell').getAttribute('data-mobile') !== 'true') {
+    if (board) await checkSelectionFocus(page, main.locator('.kn-board-row[data-selected=true]'), target)
+    else await checkSelectionFocus(page, main.locator('.kp-roster-row[data-selected=true]'),
+      main.locator('.kp-roster-find input[type=search]'))
+  }
   if (view.id === 'document') await copyDocumentLink(page, main, screenshot)
   if (path === ROUTE.workTasks) {
     await checkHarness(page, main, screenshot)

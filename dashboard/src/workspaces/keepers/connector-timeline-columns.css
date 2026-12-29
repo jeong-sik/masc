@@ -117,9 +117,10 @@
   width: 6px; height: 6px; background: var(--line-2);
   border-radius: 50%; box-shadow: 0 0 0 3px var(--bg-1);
 }
-.ct-grid-events:is(:hover,:focus-within) .ct-axis::after { background: var(--info-fg); }
-.ct-grid-events .ct-axis[data-marked] { color: var(--info-fg); }
+.ct-grid-events:focus-within > .ct-axis::after,
+.ct-grid-events:hover > .ct-axis::after,
 .ct-grid-events .ct-axis[data-marked]::after { background: currentColor; }
+.ct-grid-events .ct-axis[data-marked] { color: var(--info-fg); }
 .ct-grid-events .ct-axis i {
   position: absolute; inset-inline-end: -3px; top: 25px;
   width: 6px; height: 6px; border-radius: 50%;

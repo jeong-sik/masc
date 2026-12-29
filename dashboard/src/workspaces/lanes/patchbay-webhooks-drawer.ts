@@ -2,8 +2,9 @@
  * and the delivery history for the selected installation. */
 
 import { html } from '../../lib/html'
+import { focusNavigationControl } from '../../lib/keyboard'
 import { connectorTimelinePath } from '../../routes/paths'
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -510,11 +511,17 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         </div>
       </div>
 
-      <div className="pb-wh-mode-tabs" role="tablist" aria-label="트리거 유형 전환">
+      <div
+        className="pb-wh-mode-tabs"
+        role="tablist"
+        aria-label="트리거 유형 전환"
+        onKeyDown=${(e: ReactKeyboardEvent) => focusNavigationControl(e, '[role="tab"]:not(:disabled)', 'horizontal', true)}
+      >
         <button
           type="button"
           role="tab"
           aria-selected=${drawerTab === 'wizard'}
+          tabIndex=${drawerTab === 'wizard' ? 0 : -1}
           className="pb-wh-tab"
           data-active=${drawerTab === 'wizard' ? 'true' : 'false'}
           data-testid="pb-wh-mode-wizard"
@@ -527,6 +534,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           type="button"
           role="tab"
           aria-selected=${drawerTab === 'webhooks'}
+          tabIndex=${drawerTab === 'webhooks' ? 0 : -1}
           className="pb-wh-tab"
           data-active=${drawerTab === 'webhooks' ? 'true' : 'false'}
           data-testid="pb-wh-mode-webhooks"
@@ -539,6 +547,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           type="button"
           role="tab"
           aria-selected=${drawerTab === 'signals'}
+          tabIndex=${drawerTab === 'signals' ? 0 : -1}
           className="pb-wh-tab"
           data-active=${drawerTab === 'signals' ? 'true' : 'false'}
           data-testid="pb-wh-mode-signals"
@@ -556,6 +565,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           type="button"
           role="tab"
           aria-selected=${drawerTab === 'logs'}
+          tabIndex=${drawerTab === 'logs' ? 0 : -1}
           className="pb-wh-tab"
           data-active=${drawerTab === 'logs' ? 'true' : 'false'}
           data-testid="pb-wh-mode-logs"
@@ -629,35 +639,46 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
       ${drawerTab !== 'wizard' && drawerTab !== 'logs' && html`
       <div className="pb-wh-tabs-bar">
-        <div className="pb-wh-tabs" role="tablist" aria-label="설치된 트리거/Webhook 모듈">
-          ${visibleDecls.map((decl) => {
-            const active = picked?.installationId === decl.installationId
-            const unready = decl.bindings.filter((b) => b.credentialStatus !== 'ready').length
-            const tone = !decl.operatorAuthority ? 'warn' : unready > 0 ? 'err' : decl.bindings.length > 0 ? 'ok' : 'idle'
-            return html`
-              <button
-                key=${decl.installationId}
-                type="button"
-                role="tab"
-                aria-selected=${active}
-                className="pb-wh-tab"
-                data-active=${active ? 'true' : 'false'}
-                data-testid=${`pb-wh-tab-${decl.installationId}`}
-                onClick=${() => {
-                  setCreateOpen(false)
-                  chooseInstallation(decl.installationId)
-                }}
-              >
-                <span className="pb-wh-tab-dot" data-tone=${tone} aria-hidden="true"></span>
-                <span className="mono">${decl.installationId}</span>
-                <small>${decl.runId} · ${decl.bindings.length}개</small>
-              </button>
-            `
-          })}
+        <div
+          className="pb-wh-tabs"
+          role="tablist"
+          aria-label="설치된 트리거/Webhook 모듈"
+          onKeyDown=${(e: ReactKeyboardEvent) => focusNavigationControl(e, '[role="tab"]:not(:disabled)', 'horizontal', true)}
+        >
+          ${(() => {
+            const hasActiveDecl = visibleDecls.some((d) => picked?.installationId === d.installationId)
+            return visibleDecls.map((decl, idx) => {
+              const active = picked?.installationId === decl.installationId
+              const tabbable = active || (!hasActiveDecl && idx === 0)
+              const unready = decl.bindings.filter((b) => b.credentialStatus !== 'ready').length
+              const tone = !decl.operatorAuthority ? 'warn' : unready > 0 ? 'err' : decl.bindings.length > 0 ? 'ok' : 'idle'
+              return html`
+                <button
+                  key=${decl.installationId}
+                  type="button"
+                  role="tab"
+                  aria-selected=${active}
+                  tabIndex=${tabbable ? 0 : -1}
+                  className="pb-wh-tab"
+                  data-active=${active ? 'true' : 'false'}
+                  data-testid=${`pb-wh-tab-${decl.installationId}`}
+                  onClick=${() => {
+                    setCreateOpen(false)
+                    chooseInstallation(decl.installationId)
+                  }}
+                >
+                  <span className="pb-wh-tab-dot" data-tone=${tone} aria-hidden="true"></span>
+                  <span className="mono">${decl.installationId}</span>
+                  <small>${decl.runId} · ${decl.bindings.length}개</small>
+                </button>
+              `
+            })
+          })()}
         </div>
         <button
           type="button"
           className="pb-btn pb-btn--sm pb-btn--quiet"
+          aria-expanded=${createOpen}
           data-testid="pb-wh-create-open"
           onClick=${() => {
             setCreateOpen(!createOpen)
@@ -684,6 +705,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                 className="mono"
                 value=${createId}
                 placeholder="예: signal-hub"
+                spellCheck=${false}
+                autoCapitalize="off"
                 disabled=${createBusy}
                 onInput=${(event: SyntheticEvent) => setCreateId((event.currentTarget as HTMLInputElement).value)}
               />
@@ -695,6 +718,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                 className="mono"
                 value=${createRunId}
                 placeholder="예: default"
+                spellCheck=${false}
+                autoCapitalize="off"
                 disabled=${createBusy}
                 onInput=${(event: SyntheticEvent) => setCreateRunId((event.currentTarget as HTMLInputElement).value)}
               />
@@ -805,11 +830,17 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             ${invalidBundle && html`<span role="alert">연결별 설정과 수신 주소를 확인하세요.</span>`}
             ${routes.length !== bundled.length && html`<span>로그 파이프는 개별 실행 명령을 사용하세요.</span>`}
           </div>
-          <div className="pb-sig-filters" role="tablist" aria-label="시그널 트리거 카테고리 필터">
+          <div
+            className="pb-sig-filters"
+            role="tablist"
+            aria-label="시그널 트리거 카테고리 필터"
+            onKeyDown=${(e: ReactKeyboardEvent) => focusNavigationControl(e, '[role="tab"]:not(:disabled)', 'horizontal', true)}
+          >
             <button
               type="button"
               role="tab"
               aria-selected=${signalCategory === 'all'}
+              tabIndex=${signalCategory === 'all' ? 0 : -1}
               className="pb-wh-tab"
               data-active=${signalCategory === 'all' ? 'true' : 'false'}
               data-testid="pb-sig-filter-all"
@@ -826,6 +857,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                   type="button"
                   role="tab"
                   aria-selected=${active}
+                  tabIndex=${active ? 0 : -1}
                   className="pb-wh-tab"
                   data-active=${active ? 'true' : 'false'}
                   data-testid=${`pb-sig-filter-${cat}`}
@@ -835,7 +867,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                 </button>
               `
             })}
-            <span className="pb-sig-filter-count">
+            <span className="pb-sig-filter-count" aria-live="polite" aria-atomic="true">
               연결 ${boundCards.length}개 · ${new Set(boundCards.map(({ tr }) => tr.id)).size} / ${SIGNAL_TRIGGER_TRANSPORTS.length}종
             </span>
           </div>
@@ -903,6 +935,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                             value=${argVal}
                             aria-invalid=${error !== null}
                             placeholder=${tr.defaultArgValue || '비워 두면 전체 감지'}
+                            spellCheck=${false}
+                            autoCapitalize="off"
                             onInput=${(e: SyntheticEvent) => {
                               const next = (e.currentTarget as HTMLInputElement).value
                               rememberSignal(picked, bound.id, bound.port, next)

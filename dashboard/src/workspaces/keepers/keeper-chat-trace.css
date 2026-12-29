@@ -94,6 +94,10 @@
   .kp-live-dot { animation: none; }
 }
 
+:root[data-reduce-motion="on"] .kp-live-dot {
+  animation: none;
+}
+
 .ap-shell[data-window-focused="false"] .kp-live-dot {
   animation-play-state: paused;
 }

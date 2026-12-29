@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
+import { createRef } from 'react'
 import { html } from '../../lib/html'
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ConfigPatchResult } from '../../api/config-schema'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -10,6 +12,7 @@ import { ROUTE, RUNTIME_TOML_PATH } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { SettingsWorkspace } from './index'
 import { SETTINGS_PAGES } from './settings-catalog'
+import { SaveDock } from './settings-save-dock'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -272,5 +275,60 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
     expect(patchBodies[0]?.changes).toEqual([
       { op: 'set_int', table: 'server', key: 'port', full_key: 'server.port', value: 9002 },
     ])
+  })
+
+  it('keeps SaveDock empty when idle without previewWarnings, updates the pre-mounted status sibling on save, and leaves one exact saved label', () => {
+    const errorRef = createRef<HTMLElement>()
+    const resultRef = createRef<HTMLElement>()
+    const view = render(
+      html`<${SaveDock}
+        isStale=${false}
+        onReadAgain=${vi.fn()}
+        error=${null}
+        saved=${null}
+        onCloseSaved=${vi.fn()}
+        errorRef=${errorRef}
+        resultRef=${resultRef}
+      >${null}<//>`,
+      { container },
+    )
+
+    const dock = container.querySelector('.set-save-dock')!
+    const statusNode = container.querySelector('[role="status"]')!
+    expect(dock.childNodes).toHaveLength(0)
+    expect(dock.contains(statusNode)).toBe(false)
+    expect(statusNode.textContent).toBe('')
+
+    const saved: ConfigPatchResult = {
+      applied: true,
+      dry_run: false,
+      target: 'runtime',
+      changed: true,
+      before_sha256: 'sha256-before',
+      new_sha256: 'sha256-after',
+      snapshot_id: 'snap-1',
+      reload_scope: 'hot_reload',
+      unified_diff: '+port = 9002\n',
+      diff_hunks: [],
+      validation_warnings: ['경고 확인 필요'],
+    }
+    view.rerender(
+      html`<${SaveDock}
+        isStale=${false}
+        onReadAgain=${vi.fn()}
+        error=${null}
+        saved=${saved}
+        onCloseSaved=${vi.fn()}
+        errorRef=${errorRef}
+        resultRef=${resultRef}
+      >${null}<//>`,
+    )
+
+    expect(container.querySelector('[role="status"]')).toBe(statusNode)
+    expect(statusNode.textContent).toContain('저장했습니다.')
+    expect(statusNode.textContent).toContain('경고 확인 필요')
+    const receipt = container.querySelector('[data-testid="settings-apply-receipt"]')!
+    expect(receipt.querySelector('[role="status"]')).toBeNull()
+    expect(view.getAllByText('저장했습니다.')).toHaveLength(1)
   })
 })

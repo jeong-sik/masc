@@ -298,9 +298,9 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
     const progress = withdrawing ? words.withdrawing : words.revoking
     return active
       ? html`
-          <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid=${`slack-guest-${kind}-confirm`}>
+          <div className="ap-inline-panel ap-inline-panel--err" data-testid=${`slack-guest-${kind}-confirm`}>
             ${withdrawing && invitationReference(id)}
-            <span>${withdrawing ? words.withdrawWarning : words.revokeWarning}</span>
+            <span role="alert">${withdrawing ? words.withdrawWarning : words.revokeWarning}</span>
             <div className="ap-acct-actions">
               <button type="button" className="btn-primary ap-danger-solid" data-action=${`confirm-${kind}`}
                 disabled=${busy !== null} onClick=${() => { void remove({ kind, id }) }}>

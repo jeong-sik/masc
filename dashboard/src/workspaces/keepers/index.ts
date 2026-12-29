@@ -751,6 +751,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                     type="button"
                     className="btn-ghost btn-sm kp-roster-expand-btn"
                     data-testid="keeper-roster-expand-btn"
+                    aria-expanded=${false}
                     aria-label="목록 펼치기 · Keeper 전환 (Alt+B)"
                     title="목록 펼치기 (Alt+B)"
                     onClick=${toggleRosterCollapsed}

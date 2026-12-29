@@ -1341,6 +1341,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const searchField = html`
     <input
       type="search"
+      enterKeyHint="search"
       data-shortcut-search="true"
       data-testid="inbox-search"
       className="wk-input wk-filter-search"
@@ -1352,7 +1353,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       onKeyDown=${handleSearchKeyDown}
     />
     ${normalizedSearch !== '' && html`
-      <span className="mono tnum" data-testid="inbox-filter-count" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
+      <span className="mono tnum" data-testid="inbox-filter-count" aria-live="polite" aria-atomic="true" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
         ${filterCountLabel}
       </span>
     `}

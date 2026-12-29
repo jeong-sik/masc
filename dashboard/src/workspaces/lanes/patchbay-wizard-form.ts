@@ -27,7 +27,7 @@ import {
   type WizardInventory,
   type WizardTarget,
 } from './patchbay-wizard-draft'
-import { RadioChip, ToggleChip, useForgetOnPageHide, WizardSteps, WizardWireStage } from './patchbay-wizard-parts'
+import { handleRadioGroupKeyDown, RadioChip, ToggleChip, useForgetOnPageHide, WizardSteps, WizardWireStage } from './patchbay-wizard-parts'
 import { wiringLabel, type WizardPatchTarget } from './patchbay-wizard-wire'
 
 const NEW_INSTALLATION = '__create_new__'
@@ -148,7 +148,7 @@ export function WizardForm(props: WizardFormProps) {
       ${choice.bidirectional && html`
         <div className="pb-wiz-section">
           <span className="pb-wiz-label">방향 선택</span>
-          <div className="pb-wiz-chips" role="radiogroup" aria-label="웹훅 방향">
+          <div className="pb-wiz-chips" role="radiogroup" aria-label="웹훅 방향" onKeyDown=${handleRadioGroupKeyDown}>
             <${RadioChip} active=${direction === 'inbound'} testId="pb-wiz-dir-inbound" disabled=${busy} onPick=${() => turnTo('inbound')}>
               수신 · 외부 → MASC
             <//>
@@ -332,6 +332,10 @@ function TargetSection(props: Section & {
   const wanted = search.trim().toLowerCase()
   const shownKeepers = keepers.filter((k) => k.toLowerCase().includes(wanted))
   const shownGroups = groups.filter((g) => g.id.toLowerCase().includes(wanted) || g.name.toLowerCase().includes(wanted))
+  const selectedVisible =
+    target.kind === 'none'
+    || (target.kind === 'keeper' && shownKeepers.includes(target.name))
+    || (target.kind === 'group' && shownGroups.some((group) => group.id === target.id))
   const many = keepers.length + groups.length > TARGETS_WITHOUT_FILTER
   const pick = (next: WizardTarget) => {
     reroute((held) => held)
@@ -353,6 +357,7 @@ function TargetSection(props: Section & {
       ${many && html`
         <input
           type="search"
+          enterKeyHint="search"
           className="pb-wiz-target-filter"
           data-testid="pb-wiz-target-search"
           aria-label="Keeper 또는 그룹 검색"
@@ -372,8 +377,19 @@ function TargetSection(props: Section & {
         />
       `}
     </div>
-    <div className=${many ? 'pb-wiz-chips pb-wiz-chips--scroll' : 'pb-wiz-chips'} role="radiogroup" aria-label="연결 대상 선택">
-      <${RadioChip} active=${target.kind === 'none'} testId="pb-wiz-target-none" disabled=${busy} onPick=${() => pick({ kind: 'none' })}>
+    <div
+      className=${many ? 'pb-wiz-chips pb-wiz-chips--scroll' : 'pb-wiz-chips'}
+      role="radiogroup"
+      aria-label="연결 대상 선택"
+      onKeyDown=${handleRadioGroupKeyDown}
+    >
+      <${RadioChip}
+        active=${target.kind === 'none'}
+        tabbable=${target.kind === 'none' || !selectedVisible}
+        testId="pb-wiz-target-none"
+        disabled=${busy}
+        onPick=${() => pick({ kind: 'none' })}
+      >
         나중에 직접 연결
       <//>
       ${shownKeepers.map((name) => html`

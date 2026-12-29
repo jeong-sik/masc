@@ -453,3 +453,9 @@
   flex-shrink: 0;
   max-width: 104px;
 }
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .kp-mode-btn {
+    min-height: var(--mobile-touch-target-min);
+  }
+}

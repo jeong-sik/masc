@@ -37,6 +37,7 @@ import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } f
 import { pushShellToast } from '../../shell/shell-state'
 import { useBackdropPress } from '../../lib/backdrop-press'
 import { isDismissEscape } from '../../lib/keyboard'
+import { useFocusScope } from '../../lib/use-focus-scope'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
 
 export type HwpEditFormat = 'hwp' | 'hwpx'
@@ -207,16 +208,8 @@ export function HwpEditorModal({
     }
   }, [destroyEditorInstance])
 
-  // Focus dialog on mount and restore focus on close.
-  useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialogRef.current?.focus()
-    return () => {
-      if (previousFocus && previousFocus.isConnected) {
-        previousFocus.focus()
-      }
-    }
-  }, [])
+  // Trap Tab focus inside dialog on mount and restore focus on close.
+  useFocusScope({ containerRef: dialogRef, active: canEdit, initialFocus: 'container' })
 
   // Close on Escape (ignored while a save is in progress).
   useEffect(() => {

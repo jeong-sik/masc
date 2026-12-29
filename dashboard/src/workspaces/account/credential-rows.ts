@@ -59,7 +59,7 @@ export function ConfirmEnd({ question, client, onConfirm, onCancel }: {
   return html`
     <li className="ap-inline-panel ap-inline-panel--err" data-testid="confirm-end">
       <div className="ap-credential">
-        <span>${question}</span>
+        <span role="alert">${question}</span>
         ${client && html`
           <div className="ap-last-use mono"><span className="ap-last-use-client" title=${client}>${client}</span></div>
         `}

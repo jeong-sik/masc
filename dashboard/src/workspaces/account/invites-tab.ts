@@ -32,7 +32,7 @@ import {
 export function InvitesTab(): ReactElement {
   const epoch = sessionEpoch.value
   const [invites, setInvites] = useState<readonly InviteRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [role, setRole] = useState<InviteRole>('member')
   const [permissionSetId, setPermissionSetId] = useState<string | null>(null)
@@ -190,8 +190,11 @@ export function InvitesTab(): ReactElement {
         </header>
 
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
+        <div role="status">
+          ${loading && html`<p className="ap-muted">초대 목록을 불러오는 중…</p>`}
+        </div>
         ${loading
-          ? html`<p className="ap-muted">초대 목록을 불러오는 중…</p>`
+          ? null
           : invites.length === 0
             ? (error || !loadedOnce ? null : html`<p className="ap-muted">발급된 초대가 없습니다.</p>`)
             : html`

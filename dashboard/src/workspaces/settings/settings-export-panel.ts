@@ -118,7 +118,7 @@ export function SettingsExportPanel() {
     }
   }, [])
 
-  if (listing.kind === 'loading') return html`<div className="dtable-absent">불러오는 중…</div>`
+  if (listing.kind === 'loading') return html`<div className="dtable-absent" role="status">불러오는 중…</div>`
   if (listing.kind === 'failed') {
     return html`<div role="alert" className="ap-error" data-testid="settings-export-failed">설정 항목을 읽지 못했습니다: ${listing.message}</div>`
   }
@@ -190,7 +190,7 @@ export function SettingsExportPanel() {
           onInput=${setPassphrase} testId="settings-export-passphrase" />
         <${Passphrase} label="암호 다시" value=${again} disabled=${busy} onInput=${setAgain}
           testId="settings-export-passphrase-again" />
-        ${again !== '' && again !== passphrase && html`<div className="ap-error">두 암호가 다릅니다.</div>`}
+        ${again !== '' && again !== passphrase && html`<div role="alert" className="ap-error">두 암호가 다릅니다.</div>`}
         <p className="set-export-note">암호는 어디에도 저장하지 않습니다. 잊으면 파일을 다시 만들어야 합니다.</p>
       `}
       ${items.size > 0 && html`

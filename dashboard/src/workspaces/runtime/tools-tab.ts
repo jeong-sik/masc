@@ -222,7 +222,7 @@ function ToolsTabMcpClientsBody(props: {
               <table className="dtable" aria-label="MCP 클라이언트 목록" data-testid="mcp-clients-table">
                 <thead>
                   <tr>
-                    <th scope="col">
+                    <th scope="col" aria-sort=${sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none'}>
                       <button type="button" className="dtable-sort-btn" onClick=${toggleSort}>
                         <span className="dtable-sort-label">클라이언트</span>
                         <span aria-hidden="true">${sortDir === 'asc' ? '▴' : sortDir === 'desc' ? '▾' : ''}</span>
@@ -676,6 +676,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'center' }}>
             <input
               type="search"
+              enterKeyHint="search"
               data-shortcut-search="true"
               aria-label="도구 검색"
               placeholder="도구 이름, 실행 도구, 설명 검색…"

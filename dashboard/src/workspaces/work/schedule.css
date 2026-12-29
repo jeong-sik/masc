@@ -342,6 +342,7 @@
 .wk-schedule-hero .wk-schedule-clock-value {
   font-size: clamp(2rem, 7.2cqw, 4rem);
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -.065em;
   line-height: 1.05;
 }

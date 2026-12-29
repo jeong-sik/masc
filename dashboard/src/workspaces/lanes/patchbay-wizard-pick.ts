@@ -3,7 +3,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent, SyntheticEvent } from 'react'
 import { Search, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
-import { isImeComposing } from '../../lib/keyboard'
+import { focusNavigationControl, isImeComposing } from '../../lib/keyboard'
 import { needsWebhookKey, WEBHOOK_PROTOCOL_INFO } from '../runtime/addon-webhooks'
 import {
   countWizardTriggers,
@@ -13,7 +13,7 @@ import {
   type WizardTriggerChoice,
 } from '../runtime/addon-trigger-choices'
 import { groupLabel, type WizardGroupOption, type WizardTarget } from './patchbay-wizard-draft'
-import { RadioChip, WizardSteps } from './patchbay-wizard-parts'
+import { handleRadioGroupKeyDown, RadioChip, WizardSteps } from './patchbay-wizard-parts'
 
 const KEEPERS_SHOWN = 8
 const GROUPS_SHOWN = 4
@@ -56,6 +56,7 @@ export function WizardPick(props: WizardPickProps) {
           <${Search} size=${15} aria-hidden="true" />
           <input
             type="search"
+            enterKeyHint="search"
             className="pb-wiz-search"
             data-testid="pb-wiz-search"
             aria-label="트리거 검색"
@@ -72,7 +73,12 @@ export function WizardPick(props: WizardPickProps) {
             }}
           />
         </div>
-        <div className="pb-wiz-cats" role="tablist" aria-label="트리거 분류">
+        <div
+          className="pb-wiz-cats"
+          role="tablist"
+          aria-label="트리거 분류"
+          onKeyDown=${(e: ReactKeyboardEvent) => focusNavigationControl(e, '[role="tab"]:not(:disabled)', 'horizontal', true)}
+        >
           ${WIZARD_CATEGORIES.map((category) => {
             const active = props.category === category.id
             return html`
@@ -81,6 +87,7 @@ export function WizardPick(props: WizardPickProps) {
                 type="button"
                 role="tab"
                 aria-selected=${active}
+                tabIndex=${active ? 0 : -1}
                 className="pb-wh-tab"
                 data-active=${active ? 'true' : 'false'}
                 data-testid=${`pb-wiz-cat-${category.id}`}
@@ -123,11 +130,17 @@ function QuickTarget(props: Pick<WizardPickProps, 'keepers' | 'groups' | 'target
   const { target, busy, onTarget } = props
   const isKeeper = (name: string) => target.kind === 'keeper' && target.name === name
   const isGroup = (group: WizardGroupOption) => target.kind === 'group' && target.id === group.id
+  const shownKeepers = shortList(props.keepers, KEEPERS_SHOWN, isKeeper)
+  const shownGroups = shortList(props.groups, GROUPS_SHOWN, isGroup)
+  const selectedVisible =
+    target.kind === 'none'
+    || (target.kind === 'keeper' && shownKeepers.includes(target.name))
+    || (target.kind === 'group' && shownGroups.some((group) => group.id === target.id))
   return html`
     <div className="pb-wiz-quick-target" data-testid="pb-wiz-quick-target">
       <span className="pb-wiz-label">바로 연결할 대상</span>
-      <div className="pb-wiz-chips" role="radiogroup" aria-label="바로 연결 대상 선택">
-        ${shortList(props.keepers, KEEPERS_SHOWN, isKeeper).map((name) => html`
+      <div className="pb-wiz-chips" role="radiogroup" aria-label="바로 연결 대상 선택" onKeyDown=${handleRadioGroupKeyDown}>
+        ${shownKeepers.map((name) => html`
           <${RadioChip}
             key=${`quick-keeper:${name}`}
             active=${isKeeper(name)}
@@ -136,7 +149,7 @@ function QuickTarget(props: Pick<WizardPickProps, 'keepers' | 'groups' | 'target
             onPick=${() => onTarget({ kind: 'keeper', name })}
           >Keeper @${name}<//>
         `)}
-        ${shortList(props.groups, GROUPS_SHOWN, isGroup).map((group) => html`
+        ${shownGroups.map((group) => html`
           <${RadioChip}
             key=${`quick-group:${group.id}`}
             active=${isGroup(group)}
@@ -147,6 +160,7 @@ function QuickTarget(props: Pick<WizardPickProps, 'keepers' | 'groups' | 'target
         `)}
         <${RadioChip}
           active=${target.kind === 'none'}
+          tabbable=${target.kind === 'none' || !selectedVisible}
           testId="pb-wiz-quick-target-none"
           disabled=${busy}
           onPick=${() => onTarget({ kind: 'none' })}

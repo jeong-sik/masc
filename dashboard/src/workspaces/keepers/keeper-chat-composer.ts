@@ -155,6 +155,7 @@ export function KeeperChatComposer(props: {
         ref=${inputRef}
         className="kp-textarea"
         rows=${mobile ? 1 : 3}
+        enterKeyHint="send"
         placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력…`}
         aria-label=${KEEPER_CHAT_INPUT_LABEL}
         value=${text}

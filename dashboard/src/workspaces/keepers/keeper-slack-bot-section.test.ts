@@ -226,6 +226,21 @@ describe('KeeperSlackBotSection', () => {
     }])
   })
 
+  it('places role="alert" strictly on the remove-confirm warning span outside action buttons', async () => {
+    answerConnector(slackRow([keeperApp('sangsu')]))
+    const view = render(html`<${KeeperSlackBotSection} keeperName="sangsu" />`)
+
+    await view.findByTestId('keeper-slack-bot-app')
+    fireEvent.click(action(view, 'remove'))
+
+    const panel = view.getByTestId('keeper-slack-bot-remove-confirm')
+    expect(panel.getAttribute('role')).toBeNull()
+    const alert = within(panel).getByRole('alert')
+    expect(alert.tagName).toBe('SPAN')
+    expect(alert.contains(action(view, 'confirm-remove'))).toBe(false)
+    expect(alert.contains(action(view, 'cancel-remove'))).toBe(false)
+  })
+
   it('reads the connector again when the section goes away mid-removal', async () => {
     answerConnector(slackRow([keeperApp('luna')]))
     const pending: { resolve?: (res: Response) => void } = {}

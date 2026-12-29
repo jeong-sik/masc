@@ -140,6 +140,7 @@ export function ToolPayloadSection({ sectionKey, label, text, keeperName, expans
           type="button"
           className="spv-collapsed-preview mono"
           data-testid="tool-section-preview"
+          aria-expanded=${false}
           onClick=${() => expansion.setSection(sectionKey, { folded: false })}
           title="클릭하여 전체 내용 펼치기"
         >

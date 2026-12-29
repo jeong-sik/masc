@@ -1456,7 +1456,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }, [])
 
   const handleCanvasKey = (event: ReactKeyboardEvent) => {
-    if (event.key === 'Escape' && selectedNodeId !== null) {
+    if (isDismissEscape(event) && selectedNodeId !== null) {
       event.preventDefault()
       selectNode(null)
       return
@@ -1770,6 +1770,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             ${!isAtlas && html`<div className="mg-node-search">
               <input
                 type="search"
+                enterKeyHint="search"
                 className="mg-search-input"
                 data-testid="mg-node-search"
                 placeholder="노드 찾기…"
@@ -1792,16 +1793,20 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   }
                 }}
               />
-              ${nodeQuery.trim() !== '' && html`
-                <span className="mg-seg-count" data-testid="mg-search-count">
-                  ${searchMatches.length > 0
-                    ? (matchCursor === null ? `${searchMatches.length}건` : `${Math.min(matchCursor + 1, searchMatches.length)}/${searchMatches.length}`)
-                    : '0'}
-                </span>
-                ${searchMatches.length > 0 && html`
-                  <button type="button" className="mg-zoom-btn" aria-label="이전 일치 노드" onClick=${() => stepSearchMatch(-1)}>‹</button>
-                  <button type="button" className="mg-zoom-btn" aria-label="다음 일치 노드" onClick=${() => stepSearchMatch(1)}>›</button>
-                `}
+              <span
+                className=${nodeQuery.trim() ? 'mg-seg-count' : 'sr-only'}
+                data-testid=${nodeQuery.trim() ? 'mg-search-count' : undefined}
+                role="status"
+              >
+                ${nodeQuery.trim() && (searchMatches.length === 0
+                  ? '0'
+                  : matchCursor === null
+                    ? `${searchMatches.length}건`
+                    : `${Math.min(matchCursor + 1, searchMatches.length)}/${searchMatches.length}`)}
+              </span>
+              ${nodeQuery.trim() !== '' && searchMatches.length > 0 && html`
+                <button type="button" className="mg-zoom-btn" aria-label="이전 일치 노드" onClick=${() => stepSearchMatch(-1)}>‹</button>
+                <button type="button" className="mg-zoom-btn" aria-label="다음 일치 노드" onClick=${() => stepSearchMatch(1)}>›</button>
               `}
             </div>`}
             ${isAtlas && html`

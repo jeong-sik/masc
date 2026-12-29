@@ -902,6 +902,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
         <div className="spv-tree-controls">
           <input
             type="search"
+            enterKeyHint="search"
             className="spv-search-input mono"
             data-testid="spv-search-input"
             value=${searchQuery}
@@ -926,6 +927,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
             <button
               type="button"
               className="spv-collapsed-preview mono"
+              aria-expanded=${false}
               data-testid=${bodyTestId ? `${bodyTestId}-preview` : 'spv-collapsed-preview'}
               onClick=${() => setPickedCollapsed(false)}
               title="클릭하여 전체 내용 펼치기"

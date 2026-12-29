@@ -1,8 +1,9 @@
 /** 「볼 것」: the questions that wait for a person, and below them every design there is. */
 
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
+import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { designBoardPath, designQuestionLink, designStoryLink, entityPath, ROUTE } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import type { Card, Round } from './design-answers'
@@ -133,15 +134,26 @@ export function DesignWaiting({ board }: { board: Board }) {
       ${hasItems && html`
         <div className="db-waiting-controls">
           <input
-            type="search" className="db-search" aria-label="디자인 검색"
+            type="search" enterKeyHint="search" className="db-search" aria-label="디자인 검색"
             placeholder="디자인 이름, 설명, 담당 Keeper 검색" value=${query}
             onChange=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => setQuery(currentTarget.value)}
+            onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (isDismissEscape(e) && query !== '') {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+              }
+            }}
           />
-          <div className="db-filter-tabs" role="tablist" aria-label="상태 필터">
+          <div
+            className="db-filter-tabs" role="tablist" aria-label="상태 필터"
+            onKeyDown=${(e: ReactKeyboardEvent) => focusNavigationControl(e, '[role="tab"]:not(:disabled)', 'horizontal', true)}
+          >
             ${FILTER_TABS.map(({ id, label }) => html`
               <button
                 key=${id} type="button" role="tab" className="db-filter-tab"
-                aria-label=${label} aria-selected=${filter === id} onClick=${() => setFilter(id)}
+                aria-label=${label} aria-selected=${filter === id} tabIndex=${filter === id ? 0 : -1}
+                onClick=${() => setFilter(id)}
               >
                 ${label}
                 ${counts[id] > 0 && html`<span className="db-filter-count" aria-hidden="true">${counts[id]}</span>`}

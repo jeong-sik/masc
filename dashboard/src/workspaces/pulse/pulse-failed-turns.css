@@ -64,6 +64,10 @@
   white-space: nowrap;
 }
 
+.pulse-failed-turn-time {
+  font-variant-numeric: tabular-nums;
+}
+
 .pulse-failed-turn-keeper {
   white-space: nowrap;
 }
@@ -72,6 +76,7 @@
 .pulse-failed-turn-count {
   color: var(--fg-2);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The turns of a repeated failure, set in under the line that counts them. */

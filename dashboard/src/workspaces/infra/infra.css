@@ -282,6 +282,10 @@
   padding: var(--sp-4);
 }
 
+.rp-body :is(h3, h4, summary, button, a, input, select) {
+  scroll-margin-top: calc(var(--ctrl-h-lg) + var(--sp-6));
+}
+
 /* ── Sections ── */
 .rp-section {
   display: flex;

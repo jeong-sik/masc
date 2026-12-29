@@ -163,14 +163,16 @@ export async function checkInteraction(page, app, directory, fonts, revised,mode
   const el = key => app.locator('[data-el="' + key + '"]')
   const rows=el('tracks'), lanes=rows.locator('.ms-track-lane canvas'), grip=el('trackSize')
   const afterLayout=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
-  if(revised)await page.addStyleTag({content:'.wk-music > div:last-child{flex:1}'})
+  await app.waitFor()
+  if(revised==='bounded')await page.addStyleTag({content:'.wk-music > div:last-child{flex:1!important}'})
+  if(revised==='contain')await page.addStyleTag({content:'.ms-document{contain:size!important}'})
   await el('file').setInputFiles(project('Track growth'))
   await lanes.nth(tracks-1).waitFor({state:'attached'})
   await el('score').locator('svg').first().waitFor()
   const showTracks=()=>el('toggleTracks').click()
   if(mode!=='source') await el(mode+'View').click()
   const geometry=async stage=>{
-    const dims=await rows.evaluate(node=>({screen:[innerWidth,innerHeight],area:node.closest('[data-el=document]').clientHeight,studio:node.closest('.music-studio').clientHeight,height:node.clientHeight, scroll:node.scrollHeight,top:node.scrollTop,css:node.style.maxHeight,grip:node.closest('section').querySelector('[data-el=trackSize]')?.getAttribute('aria-valuemax')}))
+    const dims=await rows.evaluate(node=>({screen:[innerWidth,innerHeight],shell:node.closest('.wk-music').clientHeight,host:getComputedStyle(node.closest('.music-studio').parentNode).flex,area:node.closest('[data-el=document]').clientHeight,studio:node.closest('.music-studio').clientHeight,height:node.clientHeight, scroll:node.scrollHeight,top:node.scrollTop,css:node.style.maxHeight,grip:node.closest('section').querySelector('[data-el=trackSize]')?.getAttribute('aria-valuemax')}))
     console.info('RESIZE_GEOMETRY '+JSON.stringify({mode,revised,stage,...dims}))
   }
   await page.setViewportSize({ width: 1440, height: 1800 })

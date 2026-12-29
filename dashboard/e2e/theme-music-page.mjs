@@ -55,7 +55,7 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
   const incidents=[]
-  for (const mode of ['roll','source','score']) for (const revised of [false,true]) {
+  for (const mode of ['roll','source','score']) for (const revised of ['bounded','viewport','reset','contain']) {
     try {
     await studioSession(parent, {...options, revised}, (page,app,dir,fonts,isRevised)=>checkInteraction(page,app,dir,fonts,isRevised,mode))
     }catch(error){console.info('RESIZE_FAILURE '+JSON.stringify({mode,revised,problem:error.message.slice(0,250)}));incidents.push(error.message)}
@@ -84,7 +84,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory, revis
     await page.route(prefix + '**', serveScore)
     let served = false
     if (revised) {
-      const replacement=await readFile(new URL('./resize-alternative.mjs',import.meta.url))
+      let replacement=await readFile(new URL('./resize-alternative.mjs',import.meta.url),'utf8')
+      if (revised==='viewport')replacement=replacement.replace('area.clientHeight / 2','Math.min(area.clientHeight, window.innerHeight) / 2')
+      if (revised==='reset')replacement=replacement.replace('observer.unobserve(tracks)',"observer.unobserve(tracks); if (requested!==undefined) tracks.style.removeProperty('max-height')")
       await page.route(url+'studio-web/track-panel.mjs', route => {served=true;return route.fulfill({body:replacement,contentType:'text/javascript'})})
     }
     await page.route(url => url.pathname === '/graphql', route => {
@@ -130,7 +132,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, revis
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts, revised)
-      assert.equal(served,revised)
+      assert.equal(served,Boolean(revised))
       console.info('RESIZE_ERRORS '+ JSON.stringify({revised,errors}))
       assert.equal(fonts.length,0)
       assert.deepEqual(errors, [])

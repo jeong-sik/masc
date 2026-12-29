@@ -17,6 +17,7 @@ import { allOf, type Drawing, type Frame, type Region, type Seen, TALLEST } from
 import { readNodes } from './eyes/nodes.ts'
 import { type Noticed, noticed } from './eyes/noticed.ts'
 import type { Pixels } from './eyes/png.ts'
+import { UNTAKEN } from './eyes/prints.ts'
 import { BEGINS, readWorn } from './eyes/worn.ts'
 import { MARK, OF, OURS } from './expand.ts'
 import type { Keep } from './foundation.ts'
@@ -183,7 +184,7 @@ const NO_NAMES: ReadonlySet<string> = new Set()
 type Changes = Pick<Framed, 'laid' | 'findings'>
 
 /** The page at rest, to hold it in a state against. Where its lines break is not read again there, and its points are compared only where something changes. */
-export const restOf = ({ seen, values, built }: Stage): Remembered => ({ ...remember({ seen }, values, built), lined: {} })
+export const restOf = ({ seen, values, built }: Stage): Remembered => ({ ...remember({ seen, prints: UNTAKEN }, values, built), lined: {} })
 /** What came out otherwise in the second of two drawings of one page. */
 export function compared(before: Remembered, after: Remembered): Framed {
   const framed = inFrame(before, after, { to: new Map(Object.keys(before.worn.looks).map(m => [m, m])) }, NO_NAMES)

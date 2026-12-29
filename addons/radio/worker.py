@@ -832,7 +832,7 @@ class RadioWorker:
             if operator:
                 result = {"status": "confirmed", "result": result}
                 if (args["tool"] in READ_TOOLS
-                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "preview_result"))
+                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "health", "preview_result"))
                         or (args["tool"] == "radio_settings" and args["arguments"]["action"] == "status")):
                     result["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
                 if args["tool"] == "radio_voices":
@@ -1007,7 +1007,7 @@ async def run_station(args, sock):
         )
         voice = VoiceSynthesizer(**voice_options, config=config)
         dialogue_model = getattr(args, "dialogue_model", None)
-        dialogue_voice = DialogueVoices(config, dialogue_model, **voice_options)
+        dialogue_voice = DialogueVoices(config, dialogue_model, health=voice.health, **voice_options)
         dialogue_chime = None
         if getattr(args, "dialogue_chime", False):
             dialogue_chime = await asyncio.to_thread(DialogueChime.prepare, voice.ffmpeg)

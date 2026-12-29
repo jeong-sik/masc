@@ -1,8 +1,9 @@
-import { AudioLines, Check, ChevronDown, RotateCw, Save, Settings2, X } from 'lucide-react'
+import { Activity, AudioLines, Check, ChevronDown, RotateCw, Save, Settings2, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { StationSettingsDesk } from './addon-radio-station-settings'
+import { VoiceHealthDesk } from './radio-voice-health'
 import { RadioVoicePlan } from './radio-voice-plan'
 import {
   bindRadioVoices, canUse, radioVoiceCandidate, RadioVoiceRetryable, type RadioVoiceModel, type RadioVoiceProfile,
@@ -53,7 +54,7 @@ function Player({ audio }: { audio: Blob }) {
   return html`<audio controls preload="metadata" aria-label="미리듣기 재생" ref=${ref} />`
 }
 
-type Room = 'voices' | 'settings'
+type Room = 'voices' | 'settings' | 'health'
 
 function Desk({ session, shown, suspended }: { session: RadioVoiceSession; shown: boolean; suspended: boolean }) {
   const [catalog, setCatalog] = useState<RadioVoices | null>(null)
@@ -276,7 +277,8 @@ function RadioConnection({ instance, epoch, unavailable, room, opened }:
   if (!connection) return html`<p role="status">같은 작업 공간의 관리자 화면에서 열어 주세요.</p>`
   // Each desk mounts when its room first opens and then stays, hidden, so a draft survives a switch.
   return html`
-    ${opened.has('voices') && html`<div hidden=${room === 'settings'}>
+    ${room === 'health' && !unavailable && html`<${VoiceHealthDesk} session=${connection} />`}
+    ${opened.has('voices') && html`<div hidden=${room !== 'voices'}>
       <${Desk} session=${connection} shown=${room === 'voices'} suspended=${!!unavailable} />
     </div>`}
     ${opened.has('settings') && html`<div hidden=${room !== 'settings'}>
@@ -305,6 +307,11 @@ export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
       <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'settings'} disabled=${unavailable}
         onClick=${() => toggle('settings')}>
         <${Settings2} size=${19} /><strong>방송국 설정</strong><span>station.toml · 켜고 끄기 · 숫자 · 글자</span>
+        <${ChevronDown} size=${17} />
+      </button>
+      <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'health'} disabled=${unavailable}
+        onClick=${() => toggle('health')}>
+        <${Activity} size=${19} /><strong>음성 합성 상태</strong><span>인증 · 마지막 성공과 실패 · 대체 음성</span>
         <${ChevronDown} size=${17} />
       </button>
       ${expanded !== null && html`

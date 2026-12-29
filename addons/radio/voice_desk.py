@@ -165,10 +165,21 @@ class VoiceDesk:
         return self._preview.result()
 
     async def invoke(self, args, mark_effect):
-        action = require_enum(args["action"], "action", {"status", "save", "preview", "preview_result"})
+        action = require_enum(args["action"], "action", {"status", "health", "save", "preview", "preview_result"})
         if action == "status":
             fields(args, ("action",))
             return self._status(self._read())
+        if action == "health":
+            fields(args, ("action",))
+            if not isinstance(self.voices, DialogueVoices):
+                raise ValueError("Configure a station speaker first")
+            # Use the current key only to recognize a change. No upstream
+            # request, script, alias, credential identifier or audio is needed.
+            key = VoiceSynthesizer(**self.voices.options)._elevenlabs_key()
+            result = self.voices.health.snapshot(key)
+            if len(encode_output(result).encode("utf-8")) > self.payload_limit:
+                raise ValueError("Voice health exceeds the station operator reply limit")
+            return result
         if action == "preview_result":
             return self._poll(args)
 

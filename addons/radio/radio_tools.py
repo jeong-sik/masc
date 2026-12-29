@@ -622,9 +622,9 @@ TOOL_SPECS = {
         }, ()),
     ),
     "radio_voices": (
-        "Operator-only speech profiles and private single-voice auditions.",
+        "Operator-only speech profiles, synthesis health and private single-voice auditions.",
         closed({
-            "action": {"type": "string", "enum": ["status", "save", "preview", "preview_result"]},
+            "action": {"type": "string", "enum": ["status", "health", "save", "preview", "preview_result"]},
             "speaker": STR, "profile": SPEECH_PROFILE, "revision": STR, "route": VOICE_ROUTE,
             "text": {**STR, "maxLength": 80},
             "allow_paid": BOOL, "backchannel": BOOL, "preview_id": STR,

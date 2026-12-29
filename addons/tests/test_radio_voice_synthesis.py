@@ -5,8 +5,12 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
+from pathlib import Path
+import sys
 import threading
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 from radio_broadcast_case import BroadcastCase

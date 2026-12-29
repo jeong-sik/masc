@@ -115,6 +115,23 @@ participating Keepers through Patchbay cables.
   `last_unvoiced_line_at` once a line went unread. The worker begins every log
   line with its syslog priority (`<4>` for a warning), so MASC keeps the level.
 
+  In the administrator dashboard, open **음성 합성 상태** in Radio to read
+  `radio_voices` with `{"action":"health"}`. It reports the current ElevenLabs
+  key status, each observed engine's last success and failure, and which
+  engine produced the latest new recording. A fallback can use a second
+  voice of the same engine. The report covers this worker's lifetime.
+  Auditions and cache hits leave it unchanged. A recording does not establish
+  that the listener heard it. Reading this report makes no provider request.
+  It contains no script, voice number, credential or upstream response text.
+
+  An HTTP 401 alone leaves the key unconfirmed. When the service explicitly
+  [reports an invalid key](https://elevenlabs.io/docs/help-center/technical/api-error-code-400-or-401)
+  with HTTP 401 and `detail.status=invalid_api_key`, all automatic renderers
+  in this station skip that key. The next uncached line can use a replacement
+  key without a restart. Other failures keep the existing per-voice retry
+  behavior. The normal speaker plan still controls which alternative voices
+  the station may use.
+
   When you confirm an upload cannot play in the embedded player, list its
   exact 11-character video ID in the `[station]` array `unavailable_youtube_embeds`.
   The default is `[]`. The station removes this upload from `auto_sources`, linked

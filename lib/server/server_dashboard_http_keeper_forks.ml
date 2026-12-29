@@ -12,6 +12,8 @@ let route path =
     | _ -> None
 ;;
 
+type selection = Inventory of Report.view | Parent of Ids.Turn_ref.t
+
 let query uri =
   let open Result.Syntax in
   let unique key = match List.filter (fun (k,_) -> String.equal k key) (Uri.query uri) with
@@ -19,10 +21,16 @@ let query uri =
     | [_,[v]] -> Ok (Some v)
     | _ -> Error "ambiguous_fork_query" in
   let* requested = unique "view" in
-  let* view = match requested with
-    | None | Some "recent" -> Ok Report.Recent
-    | Some "outstanding" -> Ok Report.Outstanding
-    | Some _ -> Error "invalid_fork_view" in
+  let* turn = unique "turn_ref" in
+  let* view = match requested,turn with
+    | (None | Some "recent"), None -> Ok (Inventory Report.Recent)
+    | Some "outstanding", None -> Ok (Inventory Report.Outstanding)
+    | Some "parent", Some raw ->
+        (match Ids.Turn_ref.of_string raw with
+         | Some turn when String.equal raw (Ids.Turn_ref.to_string turn) -> Ok (Parent turn)
+         | Some _ | None -> Error "invalid_fork_origin")
+    | Some "parent", None | _, Some _ -> Error "invalid_fork_origin"
+    | Some _, None -> Error "invalid_fork_view" in
   let* before = unique "before" in
   match before with
   | None -> Ok (view,None)
@@ -53,7 +61,9 @@ let handle_get ~reauthorize state ~keeper request reqd =
         respond status body
       | Ok _ ->
       let result = Eio_guard.run_in_systhread ~label:"keeper-fork-observation" (fun () ->
-        Keeper_fork_observation.read ~config ~name ~view ~before ~limit:32) in
+        match view with
+        | Inventory view -> Keeper_fork_observation.read ~config ~name ~view ~before ~limit:32
+        | Parent turn_ref -> Keeper_fork_observation.read_parent ~config ~name ~turn_ref ~before ~limit:32) in
       match reauthorize () with
       | Error refusal -> Auth.respond_keeper_access_refusal reqd refusal
       | Ok _ ->

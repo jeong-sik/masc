@@ -355,6 +355,20 @@ let test_raw_io_routes_require_admin () =
         Alcotest.(check (list (list string))) "only summary fields"
           [ [ "duration_ms"; "outcome"; "task_id"; "tool"; "ts" ] ]
           (member "entries" summary |> to_list |> List.map (fun entry -> List.sort String.compare (keys entry)));
+        let fork headers keeper query =
+          get ~router ~headers state ("/api/v1/keepers/" ^ keeper ^ "/forks?" ^ query) in
+        let parent = "view=parent&turn_ref=trace-a%231" in
+        let status, body = fork admin "editor" parent in
+        Alcotest.(check int) "admin may inspect a parent" 200 status;
+        Alcotest.(check bool) "report is bound to the requested turn"
+          true (member "turn_ref" body = `String "trace-a#1" && member "rows" body = `List []);
+        Alcotest.(check int) "worker cannot inspect parent" 403 (fst (fork worker "editor" parent));
+        Alcotest.(check int) "no anonymous fork reads" 401 (fst (fork [] "editor" parent));
+        List.iter (fun q ->
+          Alcotest.(check int) "bad origin cannot fall through to Keeper history" 400
+            (fst (fork admin "editor" q)))
+          ["view=parent"; "view=recent&turn_ref=trace-a%231"; "turn_ref=trace-a%231";
+           parent ^ "&turn_ref=trace-b%232"; "view=parent&turn_ref=missing"; parent ^ "&before=0"];
         let secret = "operator-only retained Read or Shell output" in
         append store (row ~keeper:"editor" ~execution_id:"protected"
           ~ts:(Unix.gettimeofday ()) ~output:secret);

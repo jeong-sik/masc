@@ -871,7 +871,7 @@ type call_page =
 (* The same Keeper can log calls of distinct turns at the same instant.
    A caller supplies no scan bounds. Only the span of a closed turn in
    this Keeper's log is read. Never retain the whole span's payloads. *)
-let read_calls ~config ~keeper_name ~turn_ref ~limit =
+let select_calls ~config ~keeper_name ~turn_ref ~limit ~wants =
   let* found = find_finished ~config ~keeper_name ~turn_ref in
   match found with
   | None -> Ok None
@@ -888,7 +888,8 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
       let* (n, front, back) = state in
       let* row = View.row_of_json json in
       match row.record_kind, row.turn_ref with
-      | Keeper_tool_call_row.Tool_call, Some key when Ids.Turn_ref.equal key turn_ref ->
+      | Keeper_tool_call_row.Tool_call, Some key
+        when Ids.Turn_ref.equal key turn_ref && wants row.tool ->
         let back = json :: back in
         if n < limit then Ok (n + 1, front, back)
         else
@@ -900,7 +901,7 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
     let* result =
       Keeper_tool_call_index.fold_spans ~store
         ~start:(fun ~ledger_from:_ -> [ span ], Ok (0, [], []))
-        ~wants:(fun ~keeper_name:_ ~tool:_ -> true)
+        ~wants:(fun ~keeper_name:_ ~tool -> wants tool)
         ~f:keep
     in
     let* (n, front, back) = result in
@@ -913,6 +914,14 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
          ; truncated = n > limit
          ; clock_reversed = clock_reversed turn
          })
+;;
+
+let read_calls ~config ~keeper_name ~turn_ref ~limit =
+  select_calls ~config ~keeper_name ~turn_ref ~limit ~wants:(Fun.const true)
+;;
+
+let read_calls_for_tool ~config ~keeper_name ~turn_ref ~limit ~tool =
+  select_calls ~config ~keeper_name ~turn_ref ~limit ~wants:(String.equal tool)
 ;;
 
 let find ~(config : Workspace.config) ~keeper_name ~turn_ref =

@@ -60,6 +60,9 @@ module State_name : sig
   val of_wire : string -> (t, string) result
   (** Inverse of {!to_wire}. Any other text, including another case of the
       same word, is an [Error] that names it. *)
+
+  val of_label : string -> (t, string) result
+  (** Reads the lowercase label written in a submission receipt. *)
 end
 
 val state_name : state -> State_name.t

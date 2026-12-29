@@ -162,6 +162,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
   ; ("Query", "mergedActivityConnection", Holds Masc_domain.CanReadState)
   ; ("Query", "connectorTurns", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperTurnCollaboration", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperForksFleet", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)

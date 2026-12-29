@@ -1,4 +1,4 @@
-(** [Query.connectorTurns] and the [KeeperTurn] Node: the finished turns in
+(** [Query.connectorTurns], [Query.keeperTurnCollaboration] and the [KeeperTurn] Node: the finished turns in
     which a Keeper used a connected service, newest first
     (RFC connector-activity-is-read-as-posts-and-threads §3.5).
 
@@ -14,7 +14,7 @@ type authorized =
 type 'ctx bundle =
   { turn_typ : ('ctx, Keeper_connector_turns.turn option) Gql_field_error.Schema.typ
   ; query_fields : ('ctx, unit) Gql_field_error.Schema.field list
-        (** [[connectorTurns]]. Executes on a pool domain
+        (** [[connectorTurns; keeperTurnCollaboration]]. Executes on a pool domain
             ([Graphql_execution.create]'s [pool_fields]), so [keeper], [task]
             and [board_post] of {!make_bundle} read nothing that belongs to the
             main domain. *)

@@ -323,6 +323,67 @@ let make_outcome_typ () =
   enum "KeeperTurnOutcome" ~name_of:outcome_name Keeper_turn_log.all_of_outcome
 
 let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post =
+  let module Coop = Keeper_turn_collaboration in
+  let execution_typ =
+    Schema.obj "KeeperTurnCollaborationExecution"
+      ~fields:
+        [ Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (e : Coop.execution) -> Ids.Turn_ref.to_string e.turn_ref)
+        ; Schema.field "openedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (e : Coop.execution) -> e.opened_at)
+        ; Schema.field "closedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (e : Coop.execution) -> e.closed_at)
+        ]
+  in
+  let relation_typ =
+    Schema.enum "KeeperTurnCollaborationRelation"
+      ~values:[Schema.enum_value "DISPATCHED" ~value:Coop.Dispatched;
+               Schema.enum_value "RECEIVED" ~value:Coop.Received]
+  in
+  let state_typ =
+    Schema.enum "KeeperTurnCollaborationState"
+      ~values:
+        [ Schema.enum_value "QUEUED" ~value:Coop.Queued
+        ; Schema.enum_value "RUNNING" ~value:Coop.Running
+        ; Schema.enum_value "SUCCEEDED" ~value:Coop.Succeeded
+        ; Schema.enum_value "FAILED" ~value:Coop.Failed
+        ; Schema.enum_value "CANCELLED" ~value:Coop.Cancelled
+        ; Schema.enum_value "UNKNOWN" ~value:Coop.Unknown ]
+  in
+  let branch_typ =
+    Schema.obj "KeeperTurnCollaborationBranch"
+      ~fields:
+        [ Schema.field "relation" ~typ:(Schema.non_null relation_typ) ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.relation)
+        ; Schema.field "peer" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.peer)
+        ; Schema.field "operationRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.operation_ref)
+        ; Schema.field "state" ~typ:(Schema.non_null state_typ) ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.state)
+        ; Schema.field "createdAt" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.created_at)
+        ; Schema.field "startedAt" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.started_at)
+        ; Schema.field "settledAt" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.settled_at)
+        ; Schema.field "execution" ~typ:execution_typ ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.execution)
+        ; Schema.field "returns"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null execution_typ))) ~args:Arg.[]
+            ~resolve:(fun _ (b : Coop.branch) -> b.returns)
+        ]
+  in
+  let collaboration_typ =
+    Schema.obj "KeeperTurnCollaboration"
+      ~fields:
+        [ Schema.field "branches"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null branch_typ))) ~args:Arg.[]
+            ~resolve:(fun _ (c : Coop.t) -> c.branches)
+        ; Schema.field "partial" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+            ~resolve:(fun _ (c : Coop.t) -> c.partial)
+        ]
+  in
   let service_typ =
     Schema.obj "KeeperTurnService"
       ~fields:
@@ -514,5 +575,18 @@ let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post
             let* auth = authorize info.ctx ~parent:"Query" ~field:"connectorTurns" in
             let* direction = direction_of ~first ~after ~last ~before in
             read auth ~direction ~keepers)
+      ; Schema.io_field "keeperTurnCollaboration"
+          ~doc:"Delegations and returns for one exact closed turn. A null result is not an empty history."
+          ~typ:collaboration_typ
+          ~args:Arg.[arg "keeperName" ~typ:(non_null string); arg "turnRef" ~typ:(non_null string)]
+          ~resolve:(fun info () keeper_name reference ->
+            let* auth = authorize info.ctx ~parent:"Query" ~field:"keeperTurnCollaboration" in
+            match Ids.Turn_ref.of_string reference with
+            | None -> Error (Gql_field_error.Failed "invalid turnRef")
+            | Some turn_ref when not (String.equal (Ids.Turn_ref.to_string turn_ref) reference) ->
+                Error (Gql_field_error.Failed "noncanonical turnRef")
+            | Some turn_ref ->
+                Ok (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Coop.read ~config:auth.config ~reads_keeper:auth.reads_keeper ~keeper_name ~turn_ref)))
       ]
   }

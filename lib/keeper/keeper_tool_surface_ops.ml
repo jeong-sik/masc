@@ -968,14 +968,15 @@ let handle_keeper_delegate ?invocation_ref ?judged_keeper ~submitter ctx args =
         ~attachments:[]
         ctx
     in
-    Ok (acceptance, target_turn_age, blobs)
+    let receipt_fields = ("target_keeper", `String keeper_name) :: target_turn_age in
+    Ok (acceptance, receipt_fields, blobs)
   with
-  | Ok (acceptance, target_turn_age, blobs) ->
+  | Ok (acceptance, receipt_fields, blobs) ->
     (* The message names each artifact by sha256 alone, which the blob GC does
        not count as a reference. This call's ledger row keeps the blobs alive
        for as long as the ledger keeps the row (the operator retention
        window), not until the receiver materializes them. *)
-    tool_result_of_operation_acceptance ~extra:target_turn_age acceptance
+    tool_result_of_operation_acceptance ~extra:receipt_fields acceptance
     |> Tool_result.with_retained_artifacts blobs
   | Error error -> tool_result_of_handler_error error
 ;;

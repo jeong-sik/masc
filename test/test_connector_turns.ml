@@ -87,6 +87,7 @@ type workspace =
   { config : Workspace.config
   ; now : float
   ; domain_mgr : Eio.Domain_manager.ty Eio.Resource.t
+  ; clock : float Eio.Time.clock_ty Eio.Resource.t
   }
 
 let with_workspace f =
@@ -118,7 +119,8 @@ let with_workspace f =
       let config = Workspace.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
       Ledger.init ~base_path ();
-      f { config; now = Unix.gettimeofday (); domain_mgr = Eio.Stdenv.domain_mgr env })
+      f { config; now = Unix.gettimeofday (); domain_mgr = Eio.Stdenv.domain_mgr env;
+          clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) })
 ;;
 
 (* {1 Records} *)
@@ -1134,6 +1136,131 @@ let test_approval_continuations () =
      |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
 ;;
 
+let test_turn_collaboration ~long () =
+  with_workspace @@ fun ws ->
+  List.iter (attach ws) ["alpha"; "beta"; "private"];
+  let returned keeper operation = Turn_log.Delegate { operation; keeper } in
+  let open_selected = open_turn ws "alpha" ~stimuli:[returned "beta" "previous"] 1 in
+  let submit ?(existing = false) ?(long = false) ?acknowledged name target operation =
+    let state = Keeper_chat_operation.state_to_string Queued in
+    let fields = ["operation_id", `String operation; "state", `String state;
+      "queued_count", `Int 1; "existing", `Bool existing] in
+    let fields = match acknowledged with
+      | Some peer -> ("target_keeper", `String peer) :: fields
+      | None -> fields
+    in
+    let prompt = if long then String.concat "" (List.init 600 (Fun.const "위임 요청 ")) else "private" in
+    Ledger.log_call ~keeper_name:"alpha" ~tool_name:name
+      ~input:(`Assoc ["target", `String target; "prompt", `String prompt])
+      ~output_text:(Yojson.Safe.to_string (`Assoc fields))
+      ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok ~disposition:(Tool_result.Completed ())
+      ~trace_id:(trace "alpha") ~keeper_turn_id:1 ()
+  in
+  submit ~long ?acknowledged:(if long then Some "beta" else None)
+    "masc_keeper_delegate" "beta" "delegated";
+  submit "masc_keeper_delegate" "private" "hidden";
+  submit "masc_keeper_delegate_status" "beta" "unrelated";
+  submit ~existing:true "masc_keeper_delegate" "beta" "previous";
+  submit ~acknowledged:"beta" "masc_keeper_delegate" "private" "mismatched";
+  if long then (
+    for _index = 1 to Keeper_tool_call_view.default_limit + 1 do
+      submit "masc_keeper_delegate_status" "beta" "lookup"
+    done);
+  Ledger.flush_now ();
+  close_turn ws "alpha" ~opened:open_selected ~closes:1 ();
+  let finish number stimuli =
+    let opened = open_turn ws "alpha" ~stimuli number in
+    close_turn ws "alpha" ~opened ~closes:number ()
+  in
+  finish 2 [returned "beta" "another"; returned "private" "delegated"];
+  finish 3 [returned "beta" "delegated"; returned "beta" "delegated"];
+  finish 4 [Turn_log.Hitl {approval = "delegated"}];
+  let rows =
+    match Turns.read_calls_for_tool ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" 1)
+            ~tool:"masc_keeper_delegate" ~limit:Keeper_tool_call_view.default_limit |> ok "call window" with
+    | None -> Alcotest.fail "the dispatching turn must exist"
+    | Some page -> page.entries
+  in
+  Alcotest.(check int) "later lookups never displace the four delegation calls" 4 (List.length rows);
+  let first = List.hd rows in
+  (match long, member "input" first with
+   | true, `String _ -> ()
+   | false, `Assoc fields when List.assoc_opt "target" fields = Some (`String "beta") -> ()
+   | _ -> Alcotest.fail "expected a bounded input preview or the original Keeper target");
+  let observed = member "output" first |> Yojson.Safe.Util.to_string |> Yojson.Safe.from_string in
+  Alcotest.(check string) "the accepted operation survived ledger serialization"
+    "delegated" (member "operation_id" observed |> Yojson.Safe.Util.to_string);
+  Alcotest.(check bool) "a fresh acceptance" false (member "existing" observed |> Yojson.Safe.Util.to_bool);
+  let read reads_keeper =
+    query ws ~reads_keeper
+      {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {
+        partial branches { relation peer operationRef state execution { turnRef }
+          returns { turnRef } }
+      } }|} |> answered "collaboration" |> member "keeperTurnCollaboration"
+  in
+  Alcotest.(check bool) "no inspection of a hidden source" true (read (String.equal "beta") = `Null);
+  let data = read (fun keeper -> not (String.equal keeper "private")) in
+  let picked = Yojson.Safe.Util.to_list (member "branches" data) in
+  Alcotest.(check (list string)) "one visible dispatch and one earlier return"
+    ["DISPATCHED"; "RECEIVED"]
+    (List.map (fun row -> member "relation" row |> Yojson.Safe.Util.to_string) picked);
+  let by_relation name = List.find (fun row -> member "relation" row = `String name) picked in
+  let sent = by_relation "DISPATCHED" in
+  let received = by_relation "RECEIVED" in
+  Alcotest.(check bool) "same operation, caller, peer and stimulus class" true
+    (member "peer" sent = `String "beta"
+     && member "operationRef" sent = `String (Agent_core_sha256.hex "delegated")
+     && member "returns" sent = `List [`Assoc ["turnRef", `String "trace-alpha#3"]]
+     && member "operationRef" received = `String (Agent_core_sha256.hex "previous"));
+  Alcotest.(check bool) "a return does not prove a successful execution" true
+    (member "partial" data = `Bool true && member "execution" sent = `Null
+     && member "state" sent = `String "UNKNOWN");
+  (* Run one real Owner with an isolated executor. Its committed operation
+     identifies a specific finished turn, even when a later one exists. *)
+  Eio.Switch.run @@ fun sw ->
+  let module Owner = Keeper_owner_registry in
+  let settled, resolve = Eio.Promise.create () in
+  let runner : Keeper_operation_runner.operation_runner =
+    { ready = (fun ~keeper_name:_ -> true)
+    ; execute = (fun ~sw:_ ~keeper_name:_ ~claim ->
+        match claim () with
+        | Ok (Some _) -> Keeper_operation_runner.Operation_succeeded { outcome_ref = "trace-beta#8" }
+        | Ok None | Error _ -> Alcotest.fail "the isolated peer did not receive the operation")
+    ; on_execution_settled = (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ ->
+        Eio.Promise.resolve resolve ())
+    ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+    ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
+    }
+  in
+  let command result = Result.map_error Owner.command_error_to_string result |> ok "operation" in
+  let base_path = ws.config.base_path in
+  Owner.install_from_store ~sw ~operation_runner:(Some runner) ws.config
+  |> Result.map_error Owner.install_error_to_string |> ok "install" |> ignore;
+  let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String "beta"]) |> ok "meta" in
+  Owner.create_meta ~base_path meta |> command |> ignore;
+  List.iter (fun n ->
+      let opened = open_turn ws "beta" n in
+      close_turn ws "beta" ~opened ~closes:n ()) [8; 9];
+  let continuation_channel = Keeper_continuation_channel.keeper ~keeper_name:"alpha" |> ok "return" in
+  let source = Keeper_chat_operation_payload.source_to_json ~submitted_by:"alpha"
+      ~thread_id:"thread-beta" ~continuation_channel ~surface:Surface_ref.Agent ~channel:"agent"
+      ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:"" ~conversation_id:None
+      ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+      ~sender_keeper:(Keeper_identity.Keeper_id.of_string "alpha")
+      ~user_row_origin:Keeper_chat_store.Needs_append |> ok "source" in
+  let input = Keeper_chat_operation_payload.input_to_json ~message:"request"
+      ~user_blocks:[] ~turn_instructions:None ~surface_context:None ~attachments:[] in
+  let operation_id = Keeper_chat_operation.Operation_id.of_string "delegated" |> ok "operation" in
+  Owner.submit_operation ~base_path ~keeper_name:"beta" ~operation_id ~input ~source |> command |> ignore;
+  Eio.Time.with_timeout_exn ws.clock 5. (fun () -> Eio.Promise.await settled);
+  let result = read (fun keeper -> not (String.equal keeper "private")) in
+  let dispatch = Yojson.Safe.Util.to_list (member "branches" result)
+    |> List.find (fun row -> member "relation" row = `String "DISPATCHED") in
+  Alcotest.(check bool) "the settled peer operation names the turn that actually did the work" true
+    (member "state" dispatch = `String "SUCCEEDED"
+     && path ["execution"; "turnRef"] dispatch = `String "trace-beta#8")
+;;
+
 let test_cable_event_turn () =
   with_workspace @@ fun ws ->
   let module F = Patchbay_first_class in
@@ -1818,7 +1945,9 @@ let () =
             test_a_record_that_does_not_read_holds_the_place
         ] )
     ; ( "GraphQL"
-      , [ case "a cable joins only its recipient's exact event" test_cable_event_turn
+      , [ case "delegations join only their peer and operation" (test_turn_collaboration ~long:false)
+        ; case "a long delegation still joins its peer and operation" (test_turn_collaboration ~long:true)
+        ; case "a cable joins only its recipient's exact event" test_cable_event_turn
         ; case "intersect only this recipient's wait" test_cable_wait_overlap
         ; case "a decision can wake a later turn" test_approval_continuations
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn

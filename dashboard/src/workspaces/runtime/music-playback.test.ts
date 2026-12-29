@@ -1218,7 +1218,17 @@ it('keeps a stationary entry at its pressed key but cancels an actual drag when 
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60], [720, 60]]]))
 })
 
-it('takes a selected note to the inspector, rejects invalid edits and returns to the same editor', async () => {
+it('takes a selected note to the inspector, rejects invalid edits and returns to the same editor', async ({ onTestFinished }) => {
+  // Dashboard subscribes before the add-on. I opens its incidents drawer
+  // only when a focused editor has left the key to the page.
+  const incidents = vi.fn()
+  const shell = (event: KeyboardEvent) => {
+    if (event.key !== 'i' || event.defaultPrevented) return
+    event.preventDefault()
+    incidents()
+  }
+  document.addEventListener('keydown', shell)
+  onTestFinished(() => document.removeEventListener('keydown', shell))
   const kept = savedSong(midiSourceFromTracks([[
     ...track(0, 'Keys', 60).slice(0, 3),
     { kind: 'channel', tick: 480, bytes: [0x90, 62, 80] },
@@ -1236,7 +1246,8 @@ it('takes a selected note to the inspector, rejects invalid edits and returns to
   const save = () => command.mock.calls.filter(([request]) => request.op === 'save')
   const properties = host.querySelector<HTMLButtonElement>('.ms-roll-properties')!
   expect(properties.hidden).toBe(true)
-  expect(key(roll, 'i')).toBe(true)
+  expect(key(roll, 'i')).toBe(false)
+  expect(incidents).not.toHaveBeenCalled()
   pointer('pointerdown', 80, 150)
   pointer('pointerup', 80, 150)
   expect(properties.hidden).toBe(false)
@@ -1253,6 +1264,7 @@ it('takes a selected note to the inspector, rejects invalid edits and returns to
   expect(save()).toHaveLength(0)
   expect(field('undo').disabled).toBe(true)
   expect(key(field('tick'), 'Escape')).toBe(false)
+  expect(field('message').textContent).not.toContain('겹칩니다')
   expect([field('pitch').value, field('tick').value]).toEqual(['60', '0'])
   expect(field('save').disabled).toBe(true)
   expect(document.activeElement).toBe(roll)
@@ -1271,7 +1283,10 @@ it('takes a selected note to the inspector, rejects invalid edits and returns to
   key(field('velocity'), 'Enter')
   expect(document.activeElement).toBe(field('paper'))
   key(field('paper'), 'i')
+  expect(incidents).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(field('pitch'))
+  key(document.body, 'i')
+  expect(incidents).toHaveBeenCalledOnce()
   type('velocity', '0')
   expect(key(field('velocity'), 's', { metaKey: true })).toBe(false)
   expect(save()).toHaveLength(0)

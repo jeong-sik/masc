@@ -1210,13 +1210,17 @@ export function mountStudio(host, bridge) {
     return changeNotes((n) => ({ ...move(n), ...typed }))
   }
   function inspectNote() {
-    if (busy || ui.apply.disabled || !lead()) return
+    if (busy) return
+    if (!lead()) return message(notices('속성을 편집할 음표를 먼저 선택하세요.'))
+    if (ui.apply.disabled) return message(notices('원본 트랙의 음표는 읽기 전용입니다.'))
     ui.pitch.focus({ preventScroll: true })
     ui.pitch.select()
     ui.properties.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
+  let propertyError
   function commitProperties() {
     const result = editFromRoll(applyValues)
+    propertyError = result === 'invalid_edit' ? ui.message.textContent : undefined
     if (result === 'unchanged') drawRoll()
     return result === 'draft_changed' || result === 'unchanged'
   }
@@ -1224,8 +1228,11 @@ export function mountStudio(host, bridge) {
     return !pendingValues() || commitProperties()
   }
   function finishProperties(cancel) {
-    if (cancel) drawRoll()
-    else if (!commitProperties()) return
+    if (cancel) {
+      if (ui.message.textContent === propertyError) message(notices())
+      propertyError = undefined
+      drawRoll()
+    } else if (!commitProperties()) return
     if (view === 'score') ui.paper.focus()
     else {
       roll.focus()
@@ -2532,7 +2539,7 @@ export function mountStudio(host, bridge) {
   listen(ui.tie, tieNotes)
   listen(ui.setLength, () => changeNotes((n) => ({ ...n, duration: step() })))
   listen(ui.quantize, quantizeNotes)
-  listen(ui.apply, applyValues)
+  listen(ui.apply, commitProperties)
   listen(ui.delete, removeNotes)
   listen(ui.copyNotes, copyNotes)
   listen(ui.pasteNotes, pasteNotes)
@@ -2566,9 +2573,7 @@ export function mountStudio(host, bridge) {
         host.contains(target)) target.focus({ preventScroll: true })
   }
   function keys(e) {
-    // After most clicks nothing here holds the focus. Then something around the Studio gets the keys:
-    // the part of the page that it is in, or the page itself.
-    if (e.defaultPrevented || !(host.contains(e.target) || e.target.contains(host))) return
+    if (e.defaultPrevented || !e.target?.matches) return
     if (e.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
     if (!song || inspecting) return
     const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
@@ -2589,7 +2594,7 @@ export function mountStudio(host, bridge) {
     }
     // Fields that take text keep these keys for it. A slider does not.
     if (typing) return
-    if (editor && alone && keyName(e) === 'i' && !ui.apply.disabled) {
+    if (editor && alone && keyName(e) === 'i') {
       e.preventDefault()
       if (free) inspectNote()
       return
@@ -2621,7 +2626,12 @@ export function mountStudio(host, bridge) {
       e.shiftKey ? undo(future, past) : undo(past, future)
     }
   }
-  document.addEventListener('keydown', keys)
+  // Handle focused controls after the canvas, before document shortcuts
+  // such as Dashboard's I for incidents. A click can also leave the page
+  // itself focused, in which case the transport still needs Space.
+  const around = e => { if (e.target !== host && e.target.contains?.(host)) keys(e) }
+  host.addEventListener('keydown', keys)
+  document.addEventListener('keydown', around)
   const stopWatchingWidth = watchScoreWidth(ui.score, () => written?.width, () => {
     written = undefined
     drawScore()
@@ -2701,7 +2711,8 @@ export function mountStudio(host, bridge) {
     cubaseView?.close()
     roll.close()
     host.removeEventListener('focusin', focused)
-    document.removeEventListener('keydown', keys)
+    host.removeEventListener('keydown', keys)
+    document.removeEventListener('keydown', around)
     host.replaceChildren()
   }
 }

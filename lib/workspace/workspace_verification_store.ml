@@ -623,7 +623,13 @@ let submission_receipt ~base_path ~request_id ~task_id ~worker =
       | Evidence_artifact_body _
       | Evidence_artifact_binary _ | Evidence_note _ | Evidence_collaboration _ -> None)
       items in
-    Ok (`Assoc ["verification_id", `String request_id;
+    let text_files = List.filter_map (function
+      | (Evidence_artifact _ | Evidence_artifact_body _) as item ->
+        Some (submitted_evidence_item_metadata_to_yojson item)
+      | Evidence_artifact_binary _ | Evidence_check _ | Evidence_note _
+      | Evidence_collaboration _ | Evidence_artifact_unreadable _ | Evidence_invalid_reference ->
+        None) items in
+    Ok (`Assoc ["verification_id", `String request_id; "text_files", `List text_files;
       "diagnostics", `List diagnostics])
 ;;
 

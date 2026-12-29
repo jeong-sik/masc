@@ -592,7 +592,7 @@ let test_check_harness_and_cancel_mutations () =
       (fun (task : Masc_domain.task) -> String.equal task.id id)
       (Workspace.get_tasks_safe config)
   in
-  let submitted verification_id artifacts =
+  let submitted ?(after_capture = ignore) verification_id artifacts =
     written
       (Result.bind
          (Masc.Verification_protocol.prepare_submit_request ~config ~task_id:task.id
@@ -600,11 +600,13 @@ let test_check_harness_and_cancel_mutations () =
             ~claim:
               (Masc_domain.Completion_evidence { evidence_refs = ("check:" ^ ended) :: artifacts }))
          (fun write_request -> write_request ~task));
+    after_capture ();
     let query = Printf.sprintf
       {|{ verificationEvidence(taskId: "%s", verificationId: "%s") { access {
            __typename
            ... on VerificationEvidenceAvailable { items {
              __typename
+             ... on VerificationEvidenceArtifact { reference bytes sha256 }
              ... on VerificationEvidenceCheck {
                reference run submittedFiles uncheckedFiles
                uncomparedFile { reference reason } } } } } } }|}
@@ -627,11 +629,15 @@ let test_check_harness_and_cancel_mutations () =
           String.equal (gql_string (gql_member "__typename" item)) "VerificationEvidenceCheck")
         items
     with
-    | [ item ] -> item
+    | [ item ] -> item, List.filter_map (fun file ->
+        if gql_string (gql_member "__typename" file) = "VerificationEvidenceArtifact"
+        then Some (gql_string (gql_member "reference" file), gql_string (gql_member "sha256" file))
+        else None) items
     | found -> Alcotest.failf "expected one check run, got %d" (List.length found)
   in
   let unchecked item = List.map gql_string (gql_list (gql_member "uncheckedFiles" item)) in
-  let without_the_file = submitted "vrf-1" [ "artifact:index.html" ] in
+  let without_the_file, missing = submitted "vrf-1" [ "artifact:index.html" ] in
+  Alcotest.(check (list (pair string string))) "missing files have no digest" [] missing;
   Alcotest.(check string) "the run the submission names" ("check:" ^ ended)
     (gql_string (gql_member "reference" without_the_file));
   Alcotest.(check string) "its record, as a JSON object" ended
@@ -657,7 +663,17 @@ let test_check_harness_and_cancel_mutations () =
   List.iter
     (fun (name, content) -> Fs_compat.save_file (Filename.concat producer_root name) content)
     [ "index.html", page; "notes.txt", "what changed" ];
-  let with_another = submitted "vrf-2" [ "artifact:index.html"; "artifact:notes.txt" ] in
+  let after_capture () =
+    Fs_compat.save_file (Filename.concat producer_root "index.html") "<h1>v2</h1>";
+    Unix.unlink (Filename.concat producer_root "notes.txt")
+  in
+  let with_another, captured =
+    submitted ~after_capture "vrf-2" [ "artifact:index.html"; "artifact:notes.txt" ]
+  in
+  Alcotest.(check (list (pair string string))) "digests identify the submitted bytes after edits"
+    [ "artifact:index.html", Agent_core_sha256.hex page
+    ; "artifact:notes.txt", Agent_core_sha256.hex "what changed" ]
+    (List.sort Stdlib.compare captured);
   Alcotest.(check string) "the file the run saw, and one it did not" "PARTLY_CHECKED"
     (gql_string (gql_member "submittedFiles" with_another));
   Alcotest.(check (list string)) "the file it did not see" [ "artifact:notes.txt" ]

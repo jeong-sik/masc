@@ -335,6 +335,11 @@ let verification_evidence_artifact_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (_reference, _content, bytes) -> bytes)
+      ; Schema.field "sha256"
+          ~doc:"SHA-256 of the text captured at submission, before subsequent edits."
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_reference, content, _bytes) -> Agent_core_sha256.hex content)
       ]
 
 let verification_evidence_stored_body_typ =

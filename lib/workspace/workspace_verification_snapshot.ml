@@ -643,11 +643,14 @@ let submitted_evidence_item_metadata_to_yojson = function
       ]
   | Evidence_note note ->
     `Assoc [ "kind", `String "note"; "bytes", `Int (String.length note) ]
-  | Evidence_artifact { reference; bytes; _ } ->
+  | Evidence_artifact { reference; bytes; content } ->
+    (* The same path may be corrected after submission. Hash the captured
+       text so a handoff can identify that revision without the body. *)
     `Assoc
       [ "kind", `String "artifact"
       ; "reference", `String reference
       ; "bytes", `Int bytes
+      ; "sha256", `String (Agent_core_sha256.hex content)
       ]
   | Evidence_artifact_body { reference; blob } ->
     `Assoc

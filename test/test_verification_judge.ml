@@ -42,6 +42,7 @@ let with_eio_temp_dir_and_clock f =
     (fun () -> with_temp_dir (f ~clock:(Eio.Stdenv.clock env)))
 
 let test_system_llm_review_notes_are_metadata_only () =
+  let proof = "secret artifact content must not be duplicated" in
   let request : V.verification_request =
     { id = "vrf-metadata-only"
     ; task_id = "task-metadata-only"
@@ -64,8 +65,8 @@ let test_system_llm_review_notes_are_metadata_only () =
           [ VS.Evidence_note "secret narrative must not be duplicated"
           ; VS.Evidence_artifact
               { reference = "artifact:proof.txt"
-              ; content = "secret artifact content must not be duplicated"
-              ; bytes = 42
+              ; content = proof
+              ; bytes = String.length proof
               }
           ; VS.Evidence_artifact_unreadable
               { reference = "artifact:missing.txt"; reason = VS.Evidence_missing }
@@ -113,10 +114,14 @@ let test_system_llm_review_notes_are_metadata_only () =
     "verification criteria are not duplicated into task notes"
     false
     (String_util.contains_substring notes "secret criterion should stay in the audit store");
-  Alcotest.(check bool)
-    "artifact reference remains observable"
-    true
-    (String_util.contains_substring notes "artifact:proof.txt");
+  let items = Yojson.Safe.Util.(Yojson.Safe.from_string notes
+      |> member "submitted_evidence_metadata" |> member "items" |> to_list) in
+  let digests = List.filter_map (fun item ->
+    let open Yojson.Safe.Util in
+    item |> member "sha256" |> to_string_option
+    |> Option.map (fun sha -> (item |> member "reference" |> to_string), sha)) items in
+  Alcotest.(check (list (pair string string))) "only captured files supply a content identity"
+    [ "artifact:proof.txt", Agent_core_sha256.hex proof ] digests;
   Alcotest.(check bool)
     "verification creation time remains observable"
     true

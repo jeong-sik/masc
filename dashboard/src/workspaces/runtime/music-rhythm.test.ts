@@ -551,7 +551,7 @@ const shiftClickOn = (roll: Element) => (x: number, y: number) =>
 it('lets go of a chord note by note where all its handles are in one place', async () => {
   const { roll, field, key } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord.map(note => ({ ...note, velocity: 80 })) }] })
   key('a', { metaKey: true })
-  for (const left of ['2개 음', 'G♯4', 'Note']) {
+  for (const left of ['2개 음', 'G♯4', '새 음']) {
     shiftClickOn(roll)(65, barAt(80))
     expect(field('noteName').textContent).toBe(left)
   }
@@ -657,7 +657,7 @@ it('lets go of several notes with a click beside them, and one undo takes back t
   expect(field('save').disabled).toBe(true)
   expect(field('noteName').textContent).toBe('2개 음')
   drag(roll, [400, 60], [400, 60])
-  expect(field('noteName').textContent).toBe('Note')
+  expect(field('noteName').textContent).toBe('새 음')
   expect(field('save').disabled).toBe(true)
   drag(roll, [400, 60], [400, 60])
   expect(field('save').disabled).toBe(false)

@@ -1,5 +1,65 @@
 import { updateControl, writeLabel } from './studio-labels.mjs'
 
+function position(state, tick) {
+  const pos = state.meter(tick)
+  const offset = tick - pos.barStart - (pos.beat - 1) * pos.beatTicks
+  return pos.bar + '마디 ' + pos.beat + '박' + (offset ? ' +' + offset + '틱' : '')
+}
+
+// A bar's beats use its time signature, while the numeric beat field has
+// always counted quarter notes from zero. Ticks are absolute in both views.
+export function noteTime(ui, clock) {
+  let unit = 'beat'
+  ui.notePosition.id = 'ms-note-position-' + crypto.randomUUID()
+  ui.tick.setAttribute('aria-describedby', ui.notePosition.id)
+  function ticks(value) {
+    return unit === 'tick' ? value : Math.round(value * clock.ppq)
+  }
+  const read = box => ticks(box.valueAsNumber)
+  const format = value => String(unit === 'tick' ? value : value / clock.ppq)
+  function set(next) {
+    unit = next === 'tick' ? 'tick' : 'beat'
+    ui.timeUnit.value = unit
+    const name = unit === 'tick' ? '틱' : '박'
+    for (const [field, label] of [[ui.tick, '시작'], [ui.duration, '길이']]) {
+      field.step = unit === 'tick' ? '1' : 'any'
+      field.setAttribute('aria-label', label + '(' + name + ')')
+    }
+  }
+  function describe(pending) {
+    const at = read(ui.tick)
+    const label = pending ? '입력 중 · ' : ''
+    const summary = Number.isSafeInteger(at) && at >= 0
+      ? label + position(clock, at) + ' · 시작 ' + at + '틱 · 4분음표 ' + clock.ppq + '틱'
+      : '시작 위치를 확인하세요. 곡 처음은 0입니다.'
+    writeLabel(ui.notePosition, summary)
+  }
+  function switchUnit(drawn, mixed) {
+    const next = ui.timeUnit.value
+    const converted = []
+    for (const key of ['tick', 'duration']) {
+      const box = ui[key]
+      const blank = key === 'duration' && mixed.includes(key) && !box.value && !box.validity.badInput
+      const value = blank ? null : read(box)
+      if (value !== null && (!Number.isSafeInteger(value) || value < 0)) {
+        ui.timeUnit.value = unit
+        box.focus()
+        return false
+      }
+      converted.push({ key, value, before: drawn[key] === '' ? null : ticks(Number(drawn[key])) })
+    }
+    // Convert the draft and the values the editor originally displayed
+    // together. A display preference must not create an undo or save entry.
+    set(next)
+    for (const { key, value, before } of converted) {
+      ui[key].value = value === null ? '' : format(value)
+      drawn[key] = before === null ? '' : format(before)
+    }
+    return true
+  }
+  return { read, format, set, describe, switchUnit, unit: () => unit }
+}
+
 // The transport follows playback. This line follows the notes being edited.
 // Never write a drag preview into the numeric inputs or the saved draft.
 export function rollReadout(container, pitchName, drumNames, inspect) {
@@ -25,11 +85,6 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
   strip.append(row)
   container.after(strip)
 
-  function position(state, tick) {
-    const pos = state.meter(tick)
-    const offset = tick - pos.barStart - (pos.beat - 1) * pos.beatTicks
-    return pos.bar + '마디 ' + pos.beat + '박' + (offset ? ' +' + offset + '틱' : '')
-  }
   function label(action, edit = false) {
     updateControl(properties, { hidden: !edit })
     updateControl(mode, { hidden: edit })
@@ -56,7 +111,7 @@ export function rollReadout(container, pitchName, drumNames, inspect) {
     const at = state.lead ?? (state.entry && { ...state.entry, duration: state.step })
     const name = !state.writable ? '읽기 전용' : state.lead ? '속성 I' + count(state) : at ? '입력' : '피아노 롤'
     const help = !state.writable ? '원본 트랙 · 새 파트에서 편집할 수 있습니다'
-      : at ? '시작 박은 0부터 · 4분음표 = ' + state.ppq + '틱' : '빈 곳을 누르면 입력 · 끌면 여러 음 선택'
+      : at ? '시작 ' + at.tick + '틱 · 4분음표 ' + state.ppq + '틱 · 곡 처음은 0' : '빈 곳을 누르면 입력 · 끌면 여러 음 선택'
     show(state, name, at, help, state.writable && !!state.lead)
   }
   return {

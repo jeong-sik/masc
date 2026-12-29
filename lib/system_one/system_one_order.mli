@@ -14,11 +14,12 @@ type target =
 
 val targets : t -> target * target list
 
+type slot_refusal = string Exact_lane_slot_outcome.unanswered
 type refusal =
   | Before_dispatch of string
-  | Slot of string Exact_lane_slot_outcome.unanswered
+  | Slot of slot_refusal
 
-val refusal_detail : refusal -> string
+val slot_detail : slot_refusal -> string
 
 type answer =
   { target : target
@@ -28,11 +29,14 @@ type answer =
   }
 
 val ask :
+  is_current:(unit -> bool) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   state:Yojson.Safe.t ->
   questions:(string * System_one_types.question) list ->
   t ->
   (answer, (target * refusal) * (target * refusal) list) result
-(** A malformed answer advances to the next admitted slot. An HTTP receipt
+(** A change of the decision policy ends a wait for an account and stops
+    dispatch, including token measurement, on any remaining slot.
+    A malformed answer advances to the next admitted slot. An HTTP receipt
     identifies its wire body. A client receipt identifies its submitted
     prompt including the schema. An order accepts choice questions only. *)

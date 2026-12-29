@@ -49,11 +49,12 @@ let target = function
 
 let targets t = target t.first, List.map target t.rest
 
+type slot_refusal = string Outcome.unanswered
 type refusal =
   | Before_dispatch of string
-  | Slot of string Outcome.unanswered
+  | Slot of slot_refusal
 
-let slot_detail : string Outcome.unanswered -> string = function
+let slot_detail : slot_refusal -> string = function
   | Refused (Sized Input_too_large) -> "input too large"
   | Refused (Sized Output_over_reserve) -> "output too large"
   | Refused (Sized Window_reached) -> "context window reached"
@@ -66,9 +67,26 @@ let slot_detail : string Outcome.unanswered -> string = function
   | Silent (Unusable detail) -> detail
 ;;
 
-let refusal_detail = function
-  | Before_dispatch detail -> "not dispatched: " ^ detail
-  | Slot reason -> slot_detail reason
+type stop = Policy_changed
+
+let stop_detail Policy_changed = "the decision settings changed before dispatch"
+
+let flow_detail cause =
+  Exact.flow_execution_error_to_string
+    ~callback_error_to_string:stop_detail
+    ~raw_response_to_string:(fun _ -> "response omitted") cause
+  |> Observability_redact.redact_text
+;;
+
+(* A stop belongs to the host or a withdrawn job. It is not a refusal
+   from the server the walk was about to ask. *)
+let stopped_detail : (string, stop, stop) Slots.stop -> string = function
+  | Record_failed cause | Wait_ended cause -> stop_detail cause
+  | Http_unstartable { reason; _ } -> "could not start a decision flow: " ^ reason
+  | Http_stopped { error = Exact.Flow_execution_terminal { cause; _ }; _ } ->
+    flow_detail cause
+  | Http_stopped { error = Exact.Flow_semantic_candidates_exhausted { rejections; _ }; _ } ->
+    rejections.first.rejection
 ;;
 
 type answer =
@@ -137,11 +155,11 @@ let rejected slot =
   in
   let refusal =
     match Visit.of_passed slot with
-    | Error _ -> Outcome.Silent Unavailable
-    | Ok (Visit.Http_visit (_, visit)) -> Visit.classify_unanswered bodies (Http visit)
-    | Ok (Visit.Cli_visit (_, visit)) -> Visit.classify_unanswered bodies (Cli visit)
+    | Error cause -> Before_dispatch (flow_detail cause)
+    | Ok (Visit.Http_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Http visit))
+    | Ok (Visit.Cli_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Cli visit))
   in
-  destination, Slot refusal
+  destination, refusal
 ;;
 
 let passed = function
@@ -149,10 +167,15 @@ let passed = function
   | Walk.Seats_full slot -> target slot, Slot (Outcome.Silent Not_called)
 ;;
 
-type no_record_error = |
-let proceed (_ : 'a) : (unit, no_record_error) result = Ok ()
-
-let ask ~clock ~state ~questions t =
+let ask ~is_current ~clock ~state ~questions t =
+  let before_send _ = if is_current () then Ok () else Error Policy_changed in
+  let rec await_stop () =
+    let after = Runtime.catalogue_revision () in
+    if is_current () then (
+      ignore (Runtime.await_catalogue_change ~after : int);
+      await_stop ())
+    else Policy_changed
+  in
   let fail reason = Error ((target t.first, reason), []) in
   match Eio_context.get_net_opt (), request ~state ~questions with
   | None, _ -> fail (Before_dispatch "network context is unavailable")
@@ -163,15 +186,15 @@ let ask ~clock ~state ~questions t =
       | Ok answers -> Exact.Accept answers
       | Error reason -> Exact.Reject_and_advance reason
     in
-    match Slots.walk ~net ~clock ~base_dir:t.base_path ~codex_tools:`None
+    match Slots.walk ~net ~clock ~await_stop ~base_dir:t.base_path ~codex_tools:`None
             ~admission_class:(Standalone_lane.admission_class_of_caller Keeper_work)
             ~messages:[ Llm_provider.Types.user_msg prompt ] ~requirement
             ~cli_request:(Some { Slots.system_prompt = ""; prompt })
-            ~before_measurement_dispatch:proceed ~on_measurement_terminal:proceed
-            ~before_dispatch:proceed ~validate_http ~validate_cli:decode
-            ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
-            ~on_failed:(fun ~failed:_ -> proceed ())
-            ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
+            ~before_measurement_dispatch:before_send ~on_measurement_terminal:(fun _ -> Ok ())
+            ~before_dispatch:before_send ~validate_http ~validate_cli:decode
+            ~before_cli_visit:(fun ~runtime_id:_ -> before_send ())
+            ~on_failed:(fun ~failed:_ -> Ok ())
+            ~on_advance:(fun ~failed:_ ~next:_ -> before_send ())
             (t.first :: t.rest)
     with
     | Walk.Answered { slot; value; passed = earlier } ->
@@ -194,8 +217,8 @@ let ask ~clock ~state ~questions t =
     | Walk.Exhausted { passed = first :: rest; _ } ->
       Error (rejected first, List.map rejected rest)
     | Walk.Exhausted { passed = []; _ } -> fail (Slot (Outcome.Silent Not_called))
-    | Walk.Stopped { slot; passed = earlier; _ } ->
-      let stopped = target slot, Slot (Outcome.Silent Unavailable) in
+    | Walk.Stopped { slot; passed = earlier; stop } ->
+      let stopped = target slot, Before_dispatch (stopped_detail stop) in
       match List.map passed earlier with
       | [] -> Error (stopped, [])
       | first :: rest -> Error (first, rest @ [ stopped ])

@@ -110,6 +110,11 @@ let unarmed_destinations () =
 ;;
 
 let lane_destinations ~account_request (policy : t) job =
+  let armed route =
+    if is_current policy
+    then Ok { System_one_client.route; is_current = (fun () -> is_current policy) }
+    else Error Policy_changed
+  in
   if not policy.lane_enabled
   then Error Lane_disabled
   else if not (is_current policy)
@@ -123,14 +128,11 @@ let lane_destinations ~account_request (policy : t) job =
       | Model_order name ->
         (match System_one_order.resolve host ~name with
          | Error detail -> Error (Order_unavailable detail)
-         | Ok _ when not (is_current policy) ->
-           (* Resolution can wait for a concurrent configuration save. *)
-           Error Policy_changed
-         | Ok order -> Ok (System_one_client.Order order))
+         | Ok order -> armed (System_one_client.Order order))
       | Decision_servers (first, rest) ->
         (match List.filter_map (arm host) (first :: rest) with
          | [] -> Error No_armed_destination
-         | first :: rest -> Ok (System_one_client.Servers (first, rest))))
+         | first :: rest -> armed (System_one_client.Servers (first, rest))))
 ;;
 
 let is_excluded (policy : t) ~keeper_id = List.mem keeper_id policy.excluded_keepers

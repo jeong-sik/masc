@@ -1155,7 +1155,7 @@ let test_jev_adapter_sends_the_decisions_and_reads_not_relevant () =
         match
           System_one_board_attention.judge_candidate
             ~clock
-            ~destinations:(System_one_client.Servers
+            ~destinations:(Masc_test_deps.direct_decision_servers
               ( { System_one_client.endpoint = jev.base_url
                  ; model = "requested-model"
                  ; api_key = "test-system_one-key"
@@ -1261,7 +1261,7 @@ let test_missing_board_policy_never_dispatches () =
     Prompt_registry.clear ();
     Prompt_registry.set_markdown_dir dir;
     let destinations =
-      System_one_client.Servers ({ endpoint = jev.base_url; model = "fixture"; api_key = "fixture" }, []) in
+      Masc_test_deps.direct_decision_servers ({ endpoint = jev.base_url; model = "fixture"; api_key = "fixture" }, []) in
     Alcotest.(check bool) "missing shared policy rejects one Jev question" true
       (Result.is_error (System_one_board_attention.judge_candidate ~clock ~destinations ~candidate ()));
     Alcotest.(check bool) "missing shared policy rejects a Jev batch" true
@@ -1270,6 +1270,45 @@ let test_missing_board_policy_never_dispatches () =
     match prepare_exact ~net:(Some net) candidate with
     | Error (Exact_flow.Prompt_contract_unavailable _) -> ()
     | Error _ | Ok _ -> Alcotest.fail "full lane did not expose its unavailable prompt contract")))
+;;
+
+(* The client never starts: another request is holding its sole permit.
+   A policy publication must end the wait without needing that permit. *)
+let check_exclusion_while_queued ~sw ~clock ~keeper_id ~http_route =
+  let module Seats = Llm_provider.Slot_scheduler in
+  let client_route =
+    match System_one_config.for_keeper (System_one_config.current ()) Context_review ~keeper_id with
+    | Ok route -> route
+    | Error reason -> Alcotest.fail (System_one_config.unavailable_reason_to_string reason)
+  in
+  let seats = match Runtime_official_client_seats.scheduler ~provider_id:"decision_client" with
+    | Some scheduler -> scheduler
+    | None -> Alcotest.fail "no seats for the decision client"
+  in
+  let evaluate destinations =
+    let question = System_one_types.Choice
+        { instructions = "Choose"; criteria = [ "yes", None; "no", None ] } in
+    System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[ "q", question ] ()
+  in
+  let withdrawn = function
+    | Error { System_one_client.first_attempt = { refusal = Not_dispatched _; _ }
+            ; later_attempts = [] } -> ()
+    | _ -> Alcotest.fail "the superseded route did not stop before dispatch"
+  in
+  Eio.Time.with_timeout_exn clock Fixture.fixture_wait_seconds @@ fun () ->
+  Seats.with_permit ~admission_class:Standard seats @@ fun () ->
+  let pending = Eio.Fiber.fork_promise ~sw (fun () -> evaluate client_route) in
+  let rec await_queue () =
+    if (Seats.snapshot seats).queue_length > 0 then ()
+    else if Eio.Promise.is_resolved pending then Alcotest.fail "the question bypassed its busy account"
+    else (Eio.Fiber.yield (); await_queue ())
+  in
+  await_queue ();
+  let policy = (Option.get (Runtime.source_config ())).system_one in
+  Masc_test_deps.with_system_one_policy { policy with excluded_keepers = [ keeper_id ] } @@ fun () ->
+  withdrawn (Eio.Promise.await_exn pending);
+  Alcotest.(check int) "the cancelled question left the client queue" 0 (Seats.snapshot seats).queue_length;
+  withdrawn (evaluate http_route)
 ;;
 
 (* Use actual runtime orders and the exact walk. The first model answers
@@ -1314,6 +1353,14 @@ exact-body-timeout-s = 60.0
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
+[providers.decision_client]
+protocol = "claude-code"
+command = "/usr/bin/true"
+max-concurrent = 1
+[runtime.services.claude-code]
+accounts = ["decision_client"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 200000
 [runtime.services.openrouter.models.first]
 max-context = 128000
 tools-support = true
@@ -1327,11 +1374,15 @@ steps = [
   { service = "openrouter", model = "first" },
   { service = "openrouter", model = "reserve" },
 ]
+[runtime.orders.review]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 [system_one]
 order = "main"
+context_review = true
 board_attention_confidence_floor = 1.0
 [system_one.routes]
 board_attention = "triage"
+context_review = "review"
 |} reserve.base_url in
   Fs_compat.save_file config_path text;
   (match Runtime.init_default ~config_path with
@@ -1390,7 +1441,7 @@ board_attention = "triage"
   in
   let outcomes = System_one_client.destination_outcomes () in
   (match System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[] () with
-   | Error { first_attempt = { refusal = Order_refusal (Before_dispatch _); _ }; later_attempts = [] } ->
+   | Error { first_attempt = { refusal = Not_dispatched _; _ }; later_attempts = [] } ->
      Alcotest.(check bool) "an invalid local request does not mark a model as refusing" true
        (System_one_client.destination_outcomes () = outcomes)
    | _ -> Alcotest.fail "an empty question set was dispatched");
@@ -1403,12 +1454,16 @@ board_attention = "triage"
   in
   response := Fixture.openai_response
       (`Assoc [ peer.candidate_id, `String "uncertain"; item.candidate_id, `String "relevant" ]);
-  match System_one_board_attention.judge_candidates ~clock ~destinations
+  (match System_one_board_attention.judge_candidates ~clock ~destinations
           ~candidates:[ item; peer ] () with
   | Ok [ (_, Ok { assessment = Decided { decision = Relevant; _ }; _ })
        ; (_, Ok { assessment = Needs_review _; _ }) ] -> ()
   | Error detail -> Alcotest.fail detail
-  | Ok _ -> Alcotest.fail "the batch did not match the two decisions by candidate ID"
+  | Ok _ -> Alcotest.fail "the batch did not match the two decisions by candidate ID");
+  let counts () = Fixture.post_count rejected, Fixture.post_count reserve in
+  let before = counts () in
+  check_exclusion_while_queued ~sw ~clock ~keeper_id:item.keeper_name ~http_route:destinations;
+  Alcotest.(check (pair int int)) "a withdrawn HTTP route dispatches nothing" before (counts ())
 ;;
 
 let suites =

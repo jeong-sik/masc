@@ -496,8 +496,8 @@ let test_only_destinations_with_a_key_are_armed () =
   let armed () =
     match C.lane_destinations ~account_request:Runtime_account_access.Operator_call (C.current ()) Board_attention with
     | Error reason -> [ C.unavailable_reason_to_string reason ]
-    | Ok (Order _) -> Alcotest.fail "expected decision servers"
-    | Ok (Servers (first, rest)) ->
+    | Ok { Masc.System_one_client.route = Order _; _ } -> Alcotest.fail "expected decision servers"
+    | Ok { Masc.System_one_client.route = Servers (first, rest); _ } ->
       List.map
         (fun (armed : Masc.System_one_client.destination) ->
            String.concat "|" [ armed.endpoint; armed.model; armed.api_key ])
@@ -593,8 +593,8 @@ let test_each_gate_has_its_own_switch () =
 let test_an_excluded_keeper_keeps_its_content_home () =
   let state = function
     | Error reason -> C.unavailable_reason_to_string reason
-    | Ok (Masc.System_one_client.Order _) -> Alcotest.fail "expected decision servers"
-    | Ok (Masc.System_one_client.Servers (first, _)) -> "on:" ^ first.api_key
+    | Ok { Masc.System_one_client.route = Order _; _ } -> Alcotest.fail "expected decision servers"
+    | Ok { Masc.System_one_client.route = Servers (first, _); _ } -> "on:" ^ first.api_key
   in
   let excluded = "workplace-chat-context-collector" in
   with_key (Some "synthetic-jev-key") (fun () ->

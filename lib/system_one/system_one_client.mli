@@ -17,11 +17,16 @@ type destination =
   ; api_key : string  (** the bearer key this server takes *)
   }
 
-type destinations =
+type route =
   | Servers of (destination * destination list)
   | Order of System_one_order.t
 
-type destination_id =
+type destinations =
+  { route : route
+  ; is_current : unit -> bool
+  }
+
+type destination_id = System_one_order.target =
   { destination_uri : string
   ; model : string
   }
@@ -38,7 +43,8 @@ val identify_all : destinations -> destination_id * destination_id list
 val destination_id_to_yojson : destination_id -> Yojson.Safe.t
 
 type refusal =
-  | Order_refusal of System_one_order.refusal
+  | Not_dispatched of string
+  | Order_refusal of System_one_order.slot_refusal
   | Transport_failure of string
   | Http_response_failure of
       { status : int
@@ -141,22 +147,13 @@ val evaluate :
   questions:(string * System_one_types.question) list ->
   unit ->
   (evaluated, failure) result
-(** For an order, use the registered models with the exact-output walk.
-    For servers, ask the destinations in order until one answers. Every refusal moves the
-    walk to the next destination, whatever it says: the destinations share the
-    state and the questions but not the body, since each is asked for its own
-    model id, and their limits differ, so one server calling a request wrong
-    or too large says nothing about the next. A request that really is wrong
-    costs one refused call per destination and ends with all of them in the
-    {!failure}. Cancellation is not a refusal: it propagates and nothing more
-    is asked.
-
-    Each destination's request/response exchange is bounded separately on
-    [clock] by {!Masc_http_client.default_request_timeout_sec}, the
-    deadline the other outbound clients share. The clock is required
-    because the HTTP client applies the deadline only when it has one:
-    without it a server that accepts the connection and never answers is
-    waited on for good. *)
+(** Check [is_current] at dispatch, also after a wait or a refused slot.
+    A superseded route cannot send the request on to a reserve.
+    For an order, use the registered models with the exact-output walk.
+    For direct servers, ask each one using its own model and credentials
+    until one answers. Each server request has its own deadline on [clock],
+    given by {!Masc_http_client.default_request_timeout_sec}. On exhaustion,
+    {!failure} records all refusals. Cancellation propagates immediately. *)
 
 module For_testing : sig
   val transport_failure : endpoint:string -> api_key:string -> string -> refusal

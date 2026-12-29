@@ -100,7 +100,7 @@ let with_adapter f =
     let destination : Masc.System_one_client.destination =
       {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="private-fixture-key"} in
     let adapter = Masc.Keeper_workspace_memory_selection_io.create
-      ~config ~keeper_id:"fixture" ~destinations:(Masc.System_one_client.Servers (destination, [])) in
+      ~config ~keeper_id:"fixture" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
     f adapter destination)
 
 let test_missing_clock_does_not_start_an_assessment () = with_adapter (fun adapter _ ->

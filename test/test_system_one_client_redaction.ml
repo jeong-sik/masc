@@ -77,7 +77,7 @@ let test_failure_bodies_omit_configured_credentials () =
     reply := status, "gateway echo " ^ api_key ^ " url=" ^ endpoint ^ suffix;
     let destination = { Client.endpoint; model = "gateway-echo-model"; api_key } in
     let failure =
-      match Client.evaluate ~clock ~destinations:(Client.Servers (destination, [])) ~state:`Null ~questions:[] () with
+      match Client.evaluate ~clock ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) ~state:`Null ~questions:[] () with
       | Error failure ->
         (only_one ~what:"attempts" ~to_json:Client.attempt_to_yojson
            (Client.attempts failure)).refusal
@@ -87,6 +87,7 @@ let test_failure_bodies_omit_configured_credentials () =
      | Client.Http_response_failure { body; destination_uri; _ } ->
        Alcotest.(check string) "the typed observation already omits known credentials" expected body;
        Alcotest.(check string) "the typed destination is safe" displayed destination_uri
+     | Client.Not_dispatched detail -> Alcotest.fail detail
      | Client.Order_refusal _ -> Alcotest.fail "unexpected model order"
      | Client.Transport_failure detail -> Alcotest.fail detail);
     let json = Client.refusal_to_yojson failure in

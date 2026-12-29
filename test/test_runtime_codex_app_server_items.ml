@@ -205,7 +205,7 @@ let test_keeper_reprojects_memory_after_actual_codex_capacity_refusal () =
     let destination : System_one_client.destination =
       {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="fixture"} in
     let adapter = IO.create ~config:(Workspace.default_config base_path)
-      ~keeper_id:"codex-memory-capacity" ~destinations:(Masc.System_one_client.Servers (destination, [])) in
+      ~keeper_id:"codex-memory-capacity" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
     let receipt_path = IO.journal_path adapter in
     let row id = `Assoc
       [ "id", `String id; "use", `String "comparison"

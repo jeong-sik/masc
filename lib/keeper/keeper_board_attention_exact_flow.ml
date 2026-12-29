@@ -533,9 +533,9 @@ let ask_system_one ~clock prepared =
       | System_one_config.Context_review_disabled | System_one_config.Skill_applicability_disabled
       | System_one_config.Workspace_memory_selection_disabled ) ->
     System_one_off
-  | Ok (System_one_client.Servers _) when not (declares_http_slot prepared.slots) ->
+  | Ok { System_one_client.route = Servers _; _ } when not (declares_http_slot prepared.slots) ->
     System_one_cli_only
-  | Ok ((System_one_client.Servers _ | System_one_client.Order _) as destinations) ->
+  | Ok ({ System_one_client.route = (Servers _ | Order _); _ } as destinations) ->
       (* [prepare] admits only a pending candidate; System One is asked for the
          same one. *)
       (match prepared.candidate.Keeper_board_attention_candidate.status with

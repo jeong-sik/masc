@@ -359,7 +359,7 @@ let report_unarmed_system_one_destinations () =
   List.iter
     (fun (destination : Runtime_schema.system_one_destination) ->
        Log.Server.warn
-         "[system_one].destinations names %s (%s), but its api_key_env %S holds no key: it is \
+         "[system_one] names %s (%s), but its api_key_env %S holds no key: it is \
           left out of the walk"
          (System_one_client.endpoint_for_observation destination.endpoint)
          destination.model

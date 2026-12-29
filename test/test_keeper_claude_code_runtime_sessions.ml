@@ -1167,7 +1167,7 @@ let test_memory_capacity_reprojection_reaches_cli_input () =
     let config = Workspace.default_config base_path in
     let destination : System_one_client.destination =
       {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="fixture"} in
-    let adapter = IO.create ~config ~keeper_id:"claude-pre-dispatch" ~destinations:(Masc.System_one_client.Servers (destination, [])) in
+    let adapter = IO.create ~config ~keeper_id:"claude-pre-dispatch" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
     let row id = `Assoc ["id",`String id;"use",`String "comparison";
       "sources",`String ("MEMORY-" ^ id ^ "-" ^ String.make 2000 'x')] in
     let payload = `Assoc ["selection_id",`String (IO.selection_id adapter);

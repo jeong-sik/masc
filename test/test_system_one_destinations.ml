@@ -93,7 +93,7 @@ let contains haystack needle =
 ;;
 
 let evaluate ~clock destinations =
-  Client.evaluate ~clock ~destinations:(Client.Servers destinations) ~state ~questions ()
+  Client.evaluate ~clock ~destinations:(Masc_test_deps.direct_decision_servers destinations) ~state ~questions ()
 ;;
 
 (* RFC-0484 §3.2: each destination keeps its latest outcome for the health
@@ -174,6 +174,7 @@ let test_a_request_refusal_still_asks_the_next_destination () =
         (fun (attempt : Client.attempt) ->
            match attempt.refusal with
            | Client.Http_response_failure { status; _ } -> status
+           | Client.Not_dispatched detail -> Alcotest.fail detail
            | Client.Order_refusal _ -> Alcotest.fail "unexpected model order"
            | Client.Transport_failure detail -> Alcotest.fail detail)
         evaluated.passed_over
@@ -255,7 +256,10 @@ let test_toml_routes_keep_each_jobs_data_on_its_own_servers () =
   let module Config = Masc.System_one_config in
   with_env @@ fun ~sw ~net ~clock ->
   let shared = serve ~sw ~net ~respond:(answers ~model:"shared-v2") in
-  let primary = serve ~sw ~net ~respond:(refuses `Service_unavailable) in
+  let before_refusal = ref (fun () -> ()) in
+  let primary = serve ~sw ~net ~respond:(fun request ->
+    !before_refusal ();
+    refuses `Service_unavailable request) in
   let reserve = serve ~sw ~net ~respond:(answers ~model:"private-v3") in
   let text = Printf.sprintf {|
 [providers.probe]
@@ -332,6 +336,19 @@ api_key_env = "TEST_MEMORY_KEY"
   check_requests "exhaustion did not cross the route boundary" [] (requests shared);
   ignore (ask Board_attention : Client.evaluated);
   check_requests "an unoverridden job uses the common list"
+    [ "shared", Some "Bearer shared-key" ] (requests shared);
+  let previously_armed = match route Context_review with
+    | Ok route -> route
+    | Error _ -> Alcotest.fail "the primary and its reserve should be callable"
+  in
+  before_refusal := (fun () ->
+    Masc_test_deps.publish_system_one_policy { policy with excluded_keepers = [ "polisher" ] });
+  (match evaluate ~clock previously_armed with
+   | Error { later_attempts = [ { refusal = Client.Not_dispatched _; _ } ]; _ } -> ()
+   | _ -> Alcotest.fail "a save before failover did not withdraw the request");
+  check_requests "a newly excluded Keeper never reaches the reserve"
+    [ "private", Some "Bearer private-key" ] (requests reserve);
+  check_requests "an exclusion cannot fall back to the common route"
     [ "shared", Some "Bearer shared-key" ] (requests shared)
 ;;
 

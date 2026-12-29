@@ -1,7 +1,9 @@
 (** Gate-specific direct continuation. Original ownership is checked against a
     retained exact snapshot; newer canonical history is preserved. *)
 type admission
-val checkpoint : admission -> Agent_core.Checkpoint.t option
+val installed : admission -> Keeper_turn_history.installed option
+(** The history the turn goes on from, as {!load} stored it. [None] for an
+    official client, which keeps its own, and for a {!reload}. *)
 val official_client : admission -> Keeper_semantic_execution.official_client_checkpoint option
 val resolution : admission -> Keeper_event_queue.hitl_resolution
 
@@ -25,10 +27,12 @@ type not_resumed =
           ends without a failure *)
 
 val load : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> session_dir:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> session_dir:string -> from:(unit -> int) ->
   (admission option, not_resumed) result
 (** Where a claimed request goes on once its approval is decided. [Error] ends
-    the request. *)
+    the request. [from] is the message to read the current history back to
+    ({!Keeper_continued_history.read}). It is asked only when an Agent Core
+    checkpoint waits for the decision. *)
 val reload : config:Workspace.config -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
   (admission option, string) result

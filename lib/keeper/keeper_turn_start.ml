@@ -14,12 +14,7 @@ type admitted =
       { history : Keeper_turn_history.t
       ; system : recorded_system
       }
-  | Saved_checkpoint of Agent_core.Checkpoint.t
-
-let admitted_history = function
-  | Cut_call { history; system = _ } -> history
-  | Saved_checkpoint checkpoint -> Keeper_turn_history.Full checkpoint
-;;
+  | Saved_checkpoint of Keeper_turn_history.installed
 
 type system_source =
   | Recorded of recorded_system
@@ -289,17 +284,59 @@ let judge_cut_call_tail ~config ~keeper_name ~trace_id ~session_dir ~reach ~runt
         | Error reason -> Needs_whole_history reason))
 ;;
 
+(* The history a continuation stored, or more of it when the end it was read
+   from does not give what the whole history gives. It was read back before the
+   turn's runtime was known, so the first request's lane is judged here, as
+   {!read} judges it. Each reading starts earlier than the one before, and the
+   one from message 0 is whole. *)
+let on_installed ~config ~keeper_name ~trace_id ~composer ~session_dir installed =
+  let open Result.Syntax in
+  let reach = lazy (Keeper_history_reach.read ~config ~keeper_name ~trace_id) in
+  let rec place installed =
+    match installed with
+    | Keeper_turn_history.Installed_whole checkpoint ->
+      Ok
+        ( Keeper_turn_history.Full checkpoint
+        , lane_on_whole ~config ~keeper_name ~trace_id ~composer checkpoint.messages )
+    | Keeper_turn_history.Installed_end { tail; reference } ->
+      let read_back from =
+        let* installed =
+          Keeper_turn_history.reread_installed ~session_dir ~reference ~from
+          |> Result.map_error (fun error ->
+            Store.Store_error
+              ("the history this request goes on from was not read back: "
+               ^ Keeper_turn_history.reread_error_to_string error))
+        in
+        place installed
+      in
+      let first_message = tail.base.base_messages in
+      let messages = tail.checkpoint.messages in
+      (match Keeper_history_reach.further_back (Lazy.force reach) ~first_message messages with
+       | Some earlier -> read_back earlier
+       | None ->
+         (match lane_on_tail ~config ~keeper_name ~trace_id ~composer ~first_message messages with
+          | Ok lane -> Ok (Keeper_turn_history.Tail tail, lane)
+          | Error reason ->
+            Log.Keeper.info ~keeper_name "the request goes on from its whole history: %s"
+              (whole_history_required_to_string reason);
+            read_back 0))
+  in
+  place installed
+;;
+
 let of_admitted ~config ~(meta : keeper_meta) ~base_dir ~runtime_id ~model_choice admitted =
+  let open Result.Syntax in
   let keeper_name = meta.name in
   let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-  { session = Keeper_context_runtime.create_session ~session_id:trace_id ~base_dir
-  ; saved = Loaded (admitted_history admitted)
-  ; unsaved = []
-  ; system_source =
-      (match admitted with
-       | Cut_call { history = _; system } -> Recorded system
-       | Saved_checkpoint checkpoint ->
-         let composer = first_composer ~keeper_name ~runtime_id ~model_choice in
-         Rendered_on (lane_on_whole ~config ~keeper_name ~trace_id ~composer checkpoint.messages))
-  }
+  let session = Keeper_context_runtime.create_session ~session_id:trace_id ~base_dir in
+  let+ history, system_source =
+    match admitted with
+    | Cut_call { history; system } -> Ok (history, Recorded system)
+    | Saved_checkpoint installed ->
+      let composer = first_composer ~keeper_name ~runtime_id ~model_choice in
+      on_installed ~config ~keeper_name ~trace_id ~composer ~session_dir:session.session_dir
+        installed
+      |> Result.map (fun (history, lane) -> history, Rendered_on lane)
+  in
+  { session; saved = Loaded history; unsaved = []; system_source }
 ;;

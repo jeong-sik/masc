@@ -21,6 +21,7 @@ type run_context =
   ; session_dir : string
   ; session : Keeper_types.session_context
   ; saved_history : saved_history
+  ; loaded_history : Keeper_turn_history.t option
   ; system : Keeper_turn_system.t
   ; workspace_root : string
   ; ctx_work : working_context
@@ -143,13 +144,11 @@ let prepare_run_context
   let (_ : string) = Keeper_fs.ensure_dir session_dir in
   (* 2. Read what the turn starts from *)
   let* start =
-    match admitted with
-    | Some admitted ->
-      Ok
-        (Keeper_turn_start.of_admitted ~config ~meta ~base_dir ~runtime_id ~model_choice admitted)
-    | None ->
-      Keeper_turn_start.read ~config ~meta ~base_dir ~runtime_id ~model_choice
-      |> Result.map_error (fun error -> Checkpoint_unread error)
+    (match admitted with
+     | Some admitted ->
+       Keeper_turn_start.of_admitted ~config ~meta ~base_dir ~runtime_id ~model_choice admitted
+     | None -> Keeper_turn_start.read ~config ~meta ~base_dir ~runtime_id ~model_choice)
+    |> Result.map_error (fun error -> Checkpoint_unread error)
   in
   let saved_history, loaded_history =
     match start.saved with
@@ -226,6 +225,7 @@ let prepare_run_context
   ; session_dir
   ; session = start.session
   ; saved_history
+  ; loaded_history
   ; system
   ; workspace_root
   ; ctx_work

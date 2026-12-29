@@ -21,10 +21,9 @@ type admitted =
               ({!judge_cut_call_tail}). *)
       ; system : recorded_system
       }  (** An Agent Core call that a server stop cut. *)
-  | Saved_checkpoint of Agent_core.Checkpoint.t
-      (** The whole history a turn saved before it stopped. *)
-
-val admitted_history : admitted -> Keeper_turn_history.t
+  | Saved_checkpoint of Keeper_turn_history.installed
+      (** The Keeper's history, which goes on from what a turn saved before it
+          stopped, whole or its end ({!Keeper_continued_history}). *)
 
 type system_source =
   | Recorded of recorded_system
@@ -90,7 +89,10 @@ val judge_cut_call_tail :
     with. *)
 
 (** A direct continuation goes on from [admitted]'s history, and no turn goes
-    after it. Nothing is loaded. *)
+    after it. The end of a {!Saved_checkpoint} is judged as {!read} judges the
+    end it reads. When it does not give what the whole history gives, more of
+    the same stored history is read, and [Error] means that this reading
+    failed. Nothing else is loaded. *)
 val of_admitted :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -98,4 +100,4 @@ val of_admitted :
   runtime_id:string ->
   model_choice:Keeper_model_choice.t option ->
   admitted ->
-  t
+  (t, Keeper_checkpoint_store.checkpoint_load_error) result

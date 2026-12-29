@@ -4,6 +4,7 @@ module Owner = Keeper_owner_registry
 module Checkpoint = Keeper_checkpoint_store
 module Snapshot = Keeper_repetition_snapshot
 module Approvals = Keeper_receipt_wait_state_laws.Approvals
+module Continued = Keeper_continued_history
 
 module Native = Keeper_official_client_session_store
 type yield_source =
@@ -11,7 +12,7 @@ type yield_source =
   | Returned_agent_core of Keeper_turn_history.t
   | Returned_official_client of { settled_session : Native.t; frame : Snapshot.t }
 type authority =
-  | Agent_core of Agent_core.Checkpoint.t
+  | Agent_core of Keeper_turn_history.installed
   | Official_client of Semantic.official_client_checkpoint
   | Told
       (* An earlier run of the request has the decision in its history. This
@@ -23,7 +24,7 @@ type admission =
   ; runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   ; resolution : Keeper_event_queue.hitl_resolution
   }
-let checkpoint value = match value.authority with Agent_core checkpoint -> Some checkpoint | Official_client _ | Told -> None
+let installed value = match value.authority with Agent_core installed -> Some installed | Official_client _ | Told -> None
 let official_client value = match value.authority with Official_client value -> Some value | Agent_core _ | Told -> None
 let runtime_lane value = value.runtime_lane
 let resolution value = value.resolution
@@ -81,29 +82,23 @@ type left_to_next_turn =
 
 let could_not_go_on result = Result.map_error (fun why -> Could_not_go_on why) result
 
-let current_with_original ~config ~operation_id ~session_dir ~session_id (waiting : Semantic.gate_wait) =
+let left_of_refusal = function
+  | Continued.Current_unavailable _ -> Could_not_go_on "current Keeper checkpoint is unavailable"
+  | Continued.Stopped_at_unavailable _ -> Could_not_go_on not_retained
+  | Continued.Not_continued ->
+    Conversation_elsewhere
+      "the Keeper's history no longer begins with the messages this request stopped at"
+  | Continued.Scope_unrestored error -> Could_not_go_on (Snapshot.error_to_string error)
+
+let current_with_original ~config ~operation_id ~session_dir ~session_id ~from (waiting : Semantic.gate_wait) =
   let* () = check_session_dir ~config ~session_dir ~session_id |> could_not_go_on in
   let* reference = match waiting.checkpoint with Semantic.Agent_core value -> Ok value
     | Semantic.Official_client _ ->
       Error (Could_not_go_on "official-client Gate has no Agent Core checkpoint") in
-  let* retained_session_dir, original, source =
+  let* stopped_in, stopped_at, scope =
     retained ~config ~operation_id ~reference |> could_not_go_on in
-  let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
-    |> Result.map_error (fun _ -> Could_not_go_on "current Keeper checkpoint is unavailable") in
-  let current_checkpoint = Checkpoint.exact_snapshot_checkpoint current in
-  let* continues = Checkpoint.continues_retained ~session_dir current ~retained_session_dir original
-    |> Result.map_error (fun _ -> Could_not_go_on not_retained) in
-  if not continues then
-    Error (Conversation_elsewhere
-      "the Keeper's history no longer begins with the messages this request stopped at")
-  else
-    let frame_error result = Result.map_error Snapshot.error_to_string result |> could_not_go_on in
-    let* target = Keeper_repetition_scope.load current_checkpoint.context |> frame_error in
-    let* frame = Snapshot.restore_scope ~scope:(Keeper_execution_scope_id.direct_operation operation_id) ~source ~target
-      |> frame_error in
-    let context = Agent_core.Context.copy current_checkpoint.context ~eio:true in
-    Keeper_repetition_scope.save context frame;
-    Ok (current, {current_checkpoint with context})
+  Continued.read ~session_dir ~session_id ~from ~operation_id ~stopped_in ~stopped_at ~scope
+  |> Result.map_error left_of_refusal
 
 let resolution_of_observation obligation = function
   | Keeper_approval_queue_rules_types.Decision.Approve ->
@@ -444,7 +439,7 @@ let save_refused = function
   | Checkpoint.Installed _ ->
     Could_not_go_on "current-history Gate admission is not durably confirmed"
 
-let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir
+let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir ~from
     ~(waiting : Semantic.gate_wait) (selected : Semantic.gate_resolution) =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
   let obligation = selected.obligation in
@@ -458,30 +453,31 @@ let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~ses
       let* () = validate_native ~base_path ~keeper_name checkpoint |> left in
       Ok (Official_client checkpoint, None)
     | Semantic.Agent_core _ ->
-      let* source, checkpoint =
-        current_with_original ~config ~operation_id ~session_dir ~session_id waiting |> left in
+      let* continued =
+        current_with_original ~config ~operation_id ~session_dir ~session_id ~from waiting |> left in
       let* runtime_lane = match waiting.runtime_retry with
         | None -> Ok None
         | Some retry ->
           resume_runtime_lane ~keeper_name retry |> Result.map Option.some |> could_not_go_on |> left in
-      let* () = Checkpoint.save_agent_core_over_snapshot ~keeper_name ~session_dir ~source
-          ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
-        |> Checkpoint.require_confirmed_installation
-        |> Result.map ignore
+      let* installed = Continued.install ~keeper_name ~session_dir ~adds:[] continued
         |> Result.map_error save_refused
         |> left in
       let* told = told_input ~base_path ~obligation resolution |> unusable in
-      let* checkpoint = match told with
-        | None -> Ok checkpoint
+      let* installed = match told with
+        | None -> Ok installed
         | Some (identity, message) ->
+          (* Admission looks for the same approval in the whole history, and
+             gives the whole checkpoint it saved. *)
           Keeper_approval_input_checkpoint.admit ~keeper_name ~session_dir ~identity ~message
-            (Keeper_turn_history.Full checkpoint) |> could_not_go_on |> left in
-      Ok (Agent_core checkpoint, runtime_lane) in
+            (Keeper_turn_history.installed_history installed)
+          |> Result.map (fun checkpoint -> Keeper_turn_history.Installed_whole checkpoint)
+          |> could_not_go_on |> left in
+      Ok (Agent_core installed, runtime_lane) in
   let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected
     |> owner |> could_not_go_on |> left in
   Ok {authority; transmitted=false; obligation; resolution; runtime_lane}
 
-let load ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir =
+let load ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir ~from =
   let* state = Owner.direct_gate_state ~base_path:config.Workspace.base_path ~keeper_name:meta.name
       ~operation_id |> owner |> Result.map_error (fun why -> Wait_unreadable why) in
   match state with
@@ -489,7 +485,7 @@ let load ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~sessi
   | Some {resolution=None; _} ->
     Error (Next_turn_goes_on (Could_not_go_on "unresolved Gate operation was claimed"))
   | Some {waiting; resolution=Some selected} ->
-    resume ~config ~meta ~operation_id ~session_dir ~waiting selected
+    resume ~config ~meta ~operation_id ~session_dir ~from ~waiting selected
     |> Result.map Option.some
 
 (* Only the approval of a call that the Keeper makes itself is still owed once

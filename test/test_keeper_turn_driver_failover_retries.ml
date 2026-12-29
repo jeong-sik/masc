@@ -572,20 +572,40 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         (Operation.Operation_id.equal operation_id actual && now () < old_deadline)))) [false; true]
 ;;
 
-let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
+let require label = function Ok v -> v | Error _ -> Alcotest.fail label
+
+(* A direct operation whose turn stopped, and the Keeper's history once another
+   operation's turn closed after it. *)
+type stopped_operation =
+  { owner : Masc.Keeper_owner.t
+  ; base_path : string
+  ; session_dir : string
+  ; original : Agent_core.Types.message list
+  ; newer : Agent_core.Types.message list
+  }
+
+let stopped_keeper = "direct-history"
+let stopped_session = "direct-history-trace"
+let stopped_request = "Continue the original operation"
+let stopped_operation_id =
+  Keeper_chat_operation.Operation_id.of_string "original-operation" |> Result.get_ok
+
+let stopped_config candidates =
+  runtime_toml_quota_lane_of candidates
+  ^ Printf.sprintf "\n[runtime.assignments]\n%S = \"quota_lane\"\n" stopped_keeper
+
+let stopped_candidates = ["shared_a.test_model"; "other.test_model"]
+
+(* [defer] stops the operation at the history its turn saved. [body] runs with
+   the operation claimed again. *)
+let with_stopped_operation ~defer body =
   let open Masc in
   let module Registry = Keeper_owner_registry in
   let module Store = Keeper_checkpoint_store in
-  let module Retry = Keeper_direct_runtime_continuation in
   let module Scope = Keeper_repetition_snapshot in
-  let require label = function Ok v -> v | Error _ -> Alcotest.fail label in
-  let keeper_name = "direct-history" and session_id = "direct-history-trace" in
-  let config candidates =
-    runtime_toml_quota_lane_of candidates
-    ^ Printf.sprintf "\n[runtime.assignments]\n%S = \"quota_lane\"\n" keeper_name
-  in
-  let candidates = ["shared_a.test_model"; "other.test_model"] in
-  with_runtime_config (config candidates) @@ fun () ->
+  let keeper_name = stopped_keeper and session_id = stopped_session in
+  let message = stopped_request and operation_id = stopped_operation_id in
+  with_runtime_config (stopped_config stopped_candidates) @@ fun () ->
   reset_quota_lane_rests ();
   Masc_test_deps.with_server_state_ready @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -604,9 +624,6 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   Registry.install_from_store ~sw ~operation_runner:None workspace
   |> require "install retry owner" |> ignore;
   let owner = Registry.get ~base_path ~keeper_name |> require "get owner" in
-  let id name = Keeper_chat_operation.Operation_id.of_string name |> require "operation id" in
-  let operation_id = id "original-operation" in
-  let message = "Continue the original operation" in
   let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
       ~turn_instructions:None ~surface_context:None ~attachments:[]
     |> Keeper_chat_operation.canonical_json |> require "canonical input" in
@@ -630,18 +647,63 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
       { checkpoint with agent_name = keeper_name; turn_count; messages }
     |> require "save checkpoint" |> ignore
   in
-  let original = Agent_core.Types.[user_msg message; assistant_msg "Saved result"] in
+  let asks turn text =
+    { (Agent_core.Types.user_msg text) with
+      Agent_core.Types.metadata =
+        [ Keeper_turn_ref_metadata.canonical_key
+        , `String (Printf.sprintf "%s#%d" session_id turn) ] } in
+  let original = [asks 1 message; Agent_core.Types.assistant_msg "Saved result"] in
   save 1 operation_id original;
-  let lane = Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
-      ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"other.test_model"
-      ~later_runtime_ids:[] ~failure:(Agent_core.Error.Internal "hand off saved work") in
-  Retry.defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id
-    ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name) lane
-  |> require "defer retry";
-  let newer = original @ Agent_core.Types.[user_msg "Another request"; assistant_msg "Answered"] in
-  save 2 (id "another-operation") newer;
+  defer ~base_path ~session_dir;
+  let newer =
+    original @ [asks 2 "Another request"; Agent_core.Types.assistant_msg "Answered"] in
+  let another =
+    Keeper_chat_operation.Operation_id.of_string "another-operation" |> require "operation id" in
+  save 2 another newer;
   claim ();
-  let load () = Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
+  body { owner; base_path; session_dir; original; newer }
+;;
+
+let stored_messages ~session_dir =
+  let module Store = Masc.Keeper_checkpoint_store in
+  Store.load_agent_core_exact_snapshot ~session_dir ~session_id:stopped_session
+  |> require "read the stored history" |> Store.exact_snapshot_messages
+;;
+
+(* What a continuation that read the history back to message [from] holds. *)
+let check_holds_the_end ~session_dir ~from installed =
+  let open Masc in
+  let history = Keeper_turn_history.installed_history installed in
+  let checkpoint = Keeper_turn_history.checkpoint history in
+  Alcotest.(check int) "the turn holds its history from there on" from
+    (Keeper_turn_history.first_message history);
+  Keeper_direct_runtime_continuation.For_testing.validate_scope
+    ~operation_id:stopped_operation_id checkpoint
+  |> require "restore original scope";
+  Alcotest.(check bool) "what the turn holds is the end of what is stored" true
+    (List.drop from (stored_messages ~session_dir) = checkpoint.messages)
+;;
+
+(* [from] is the message the retry reads the Keeper's history back to: 0 for
+   the whole, or the end of the turn the retry stopped at. *)
+let test_direct_retry_resumes_after_another_operation ~remove_candidate ~from () =
+  let open Masc in
+  let module Store = Keeper_checkpoint_store in
+  let module Retry = Keeper_direct_runtime_continuation in
+  let keeper_name = stopped_keeper and session_id = stopped_session in
+  let operation_id = stopped_operation_id in
+  let config = stopped_config and candidates = stopped_candidates in
+  let defer ~base_path ~session_dir =
+    let lane = Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
+        ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"other.test_model"
+        ~later_runtime_ids:[] ~failure:(Agent_core.Error.Internal "hand off saved work") in
+    Retry.defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id
+      ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name) lane
+    |> require "defer retry" in
+  with_stopped_operation ~defer @@ fun { owner; base_path; session_dir; original; newer } ->
+  let load () =
+    Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id
+      ~from:(fun () -> from) in
   if remove_candidate then (
     let pending () = Keeper_owner.direct_runtime_retry owner ~operation_id
       |> require "read pending retry" |> Option.get in
@@ -669,19 +731,50 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
       (Store.exact_snapshot_messages retained = original);
     reload_runtime_config (config candidates));
   let resumed = load () |> require "resume the original operation" |> Option.get in
-  let checkpoint = Retry.checkpoint resumed in
-  Retry.For_testing.validate_scope ~operation_id checkpoint |> require "restore original scope";
+  check_holds_the_end ~session_dir ~from (Retry.installed resumed);
+  let stored = stored_messages ~session_dir in
   Alcotest.(check bool) "newer history survives" true
-    (List.take (List.length newer) checkpoint.messages = newer);
-  (match List.drop (List.length newer) checkpoint.messages with
+    (List.take (List.length newer) stored = newer);
+  (match List.drop (List.length newer) stored with
    | [resume] when resume.origin = Agent_core.Types.Recovery_instruction
                    && resume.role = Agent_core.Types.User ->
      Alcotest.(check bool) "the instruction carries the original input" true
-       (contains ~needle:message (Agent_core.Types.text_of_message resume))
+       (contains ~needle:stopped_request (Agent_core.Types.text_of_message resume))
    | _ -> Alcotest.fail "expected one recovery instruction after the newer history");
   Retry.consume ~base_path ~keeper_name ~operation_id resumed |> require "consume once";
   Alcotest.(check bool) "no pending retry after consumption" true
     (load () |> require "read consumed retry" = None);
+  Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
+  |> require "complete resumed operation" |> ignore
+;;
+
+(* A turn that handed over at its input limit goes on the same way, and adds
+   nothing to the history. *)
+let test_a_handed_over_turn_goes_on_after_another_operation ~from () =
+  let open Masc in
+  let module Store = Keeper_checkpoint_store in
+  let module Saved = Keeper_direct_checkpoint_continuation in
+  let keeper_name = stopped_keeper and session_id = stopped_session in
+  let operation_id = stopped_operation_id in
+  let defer ~base_path ~session_dir =
+    let returned = Store.load_agent_core_exact_snapshot ~session_dir ~session_id
+      |> require "the turn's checkpoint" |> Store.exact_snapshot_checkpoint in
+    Saved.defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id
+      ~history:(Keeper_turn_history.Full returned) ~receipt_waits:[]
+    |> require "defer the handed-over turn" in
+  with_stopped_operation ~defer @@ fun { owner; base_path; session_dir; original = _; newer } ->
+  let load () =
+    Saved.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id
+      ~from:(fun () -> from) in
+  let resumed = load () |> require "go on with the operation" |> Option.get in
+  (match Saved.installed resumed with
+   | Some installed -> check_holds_the_end ~session_dir ~from installed
+   | None -> Alcotest.fail "an Agent Core turn goes on from the Keeper's history");
+  Alcotest.(check bool) "the stored history is the newer one" true
+    (stored_messages ~session_dir = newer);
+  Saved.consume ~base_path ~keeper_name ~operation_id resumed |> require "consume once";
+  Alcotest.(check bool) "nothing is pending after consumption" true
+    (Option.is_none (load () |> require "read the consumed checkpoint"));
   Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
   |> require "complete resumed operation" |> ignore
 ;;
@@ -1328,9 +1421,15 @@ let suites =
       ; Alcotest.test_case "direct retry retains in-flight dispatch witness" `Quick
             test_direct_retry_retains_turn_entry_dispatch_witness
       ; Alcotest.test_case "direct retry preserves another operation's newer history" `Quick
-            (test_direct_retry_resumes_after_another_operation ~remove_candidate:false)
+            (test_direct_retry_resumes_after_another_operation ~remove_candidate:false ~from:0)
+      ; Alcotest.test_case "direct retry goes on from the end of the newer history" `Quick
+            (test_direct_retry_resumes_after_another_operation ~remove_candidate:false ~from:2)
+      ; Alcotest.test_case "a handed-over turn goes on from the whole newer history" `Quick
+            (test_a_handed_over_turn_goes_on_after_another_operation ~from:0)
+      ; Alcotest.test_case "a handed-over turn goes on from the end of the newer history" `Quick
+            (test_a_handed_over_turn_goes_on_after_another_operation ~from:2)
       ; Alcotest.test_case "removed retry candidate leaves the newer checkpoint alone" `Quick
-            (test_direct_retry_resumes_after_another_operation ~remove_candidate:true)
+            (test_direct_retry_resumes_after_another_operation ~remove_candidate:true ~from:2)
       ; Alcotest.test_case "direct retry owner follows recovery and reassignment" `Quick
             test_direct_retry_owner_revalidates_recovery_and_reassignment
       ; Alcotest.test_case "provider wait follows dispatch changes and recovery" `Quick

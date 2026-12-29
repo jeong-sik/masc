@@ -300,7 +300,7 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
         Gate.reconcile ~config ~meta |> require "reconcile after the replacement";
         check bool "the decision releases the request although its conversation is replaced" true
           (Option.is_some (Masc.Keeper_owner.claim_next_operation owner |> require "claim the decided request"));
-        (match Gate.load ~config ~meta ~operation_id ~session_dir with
+        (match Gate.load ~config ~meta ~operation_id ~session_dir ~from:(fun () -> 0) with
          | Error (Gate.Next_turn_goes_on (Gate.Conversation_elsewhere _)) -> ()
          | Error (Gate.Next_turn_goes_on (Gate.Could_not_go_on why) | Gate.Wait_unreadable why) -> fail why
          | Error (Gate.Decision_unusable _) -> fail "the replaced conversation cost the request its decision"
@@ -418,7 +418,7 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
       check bool "same operation and complete original input" true
         (Keeper_chat_operation.Operation_id.equal operation_id claimed.operation_id && claimed.input=Some canonical);
       let load_admission () =
-        match Gate.load ~config ~meta ~operation_id ~session_dir with
+        match Gate.load ~config ~meta ~operation_id ~session_dir ~from:(fun () -> 0) with
         | Ok (Some value) -> value
         | Ok None -> fail "missing Gate admission"
         | Error
@@ -487,7 +487,10 @@ tools-support = false
          check bool "frozen candidate suffix survives approval" true
            (expected.next_runtime_id :: expected.later_runtime_ids = actual.next_runtime_id :: actual.later_runtime_ids)
        | None, Some _ | Some _, None -> fail "simultaneous Gate/runtime obligation lost");
-      let checkpoint = match Gate.checkpoint admission with Some value -> value | None -> original in
+      let checkpoint = match Gate.installed admission with
+        | Some installed ->
+          Masc.Keeper_turn_history.(checkpoint (installed_history installed))
+        | None -> original in
       if not native then check bool "newer history survives" true
         (List.mem (Agent_core.Types.user_msg "Independent newer user context") checkpoint.messages);
       let native_replay_delivery = ref None in

@@ -7,10 +7,14 @@
     current history alone. Dispatch is checked again after the write.
     Missing original bytes never authorize reconstruction or replay. *)
 type admission
-val checkpoint : admission -> Agent_core.Checkpoint.t
+val installed : admission -> Keeper_turn_history.installed
+(** The history the turn goes on from, as {!load} stored it. *)
 val lane : admission -> Keeper_walk_order.deferred_runtime_lane
 val load : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  session_dir:string -> session_id:string -> (admission option, string) result
+  session_dir:string -> session_id:string -> from:(unit -> int) -> (admission option, string) result
+(** [from] is the message to read the current history back to
+    ({!Keeper_continued_history.read}). It is asked only when a retry is
+    pending. *)
 val consume : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   admission -> (unit, string) result
 val defer : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->

@@ -87,9 +87,8 @@ let save_evidence
     (Keeper_turn_history.with_checkpoint input.history checkpoint)
 ;;
 
-(* A saved checkpoint is whole, whatever part of its history the turn read. A
-   cut call's history starts where the turn's does: the turn read it from
-   there. *)
+(* A checkpoint saved with answers is whole, whatever part of its history the
+   turn read. Otherwise the turn goes on from the history it holds. *)
 let go_on_from history input =
   let checkpoint = Keeper_turn_history.checkpoint history in
   { input with
@@ -151,8 +150,13 @@ let admit_answers
   in
   let goes_on_from =
     match resume, saved with
-    (* A native call goes on from the checkpoint its journal is bound to. *)
-    | Native_call _, _ | _, None -> Keeper_turn_resume.history resume
+    (* A native call goes on from the checkpoint its journal is bound to. The
+       turn holds what it goes on from, which may be more of the history than
+       was read when the continuation was admitted. *)
+    | Native_call _, _ | _, None ->
+      Option.map
+        (fun (_ : Keeper_turn_start.admitted) -> input.history)
+        (Keeper_turn_resume.admitted resume)
     | (Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), Some checkpoint ->
       Some (Keeper_turn_history.Full checkpoint)
   in

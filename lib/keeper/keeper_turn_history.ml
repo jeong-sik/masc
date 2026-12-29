@@ -34,31 +34,42 @@ let reads_as_the_end_of_the_whole (tail : Store.tail) =
 
 (* A boundary that cannot start a tail gives way to an earlier one. Each step
    back doubles, so a run of such boundaries costs a few reads and ends at
-   message 0, the whole history. *)
-let read_back ~whole ~(tail : from:int -> (Store.tail, _) result) ~from =
+   message 0, the whole history. [read_tail] reads from a boundary, [tail_of]
+   is the tail in what it read, and [of_read] is that as the history it is,
+   which is whole when the tail starts at message 0. *)
+let read_back ~whole ~read_tail ~tail_of ~of_read ~from =
   let rec read_from ~step from =
     if from <= 0
-    then whole () |> Result.map (fun checkpoint -> Full checkpoint)
+    then whole ()
     else (
-      match tail ~from with
+      match read_tail ~from with
       | Error error -> Error error
-      | Ok tail when tail.base.base_messages = 0 -> Ok (Full tail.checkpoint)
-      | Ok tail when reads_as_the_end_of_the_whole tail -> Ok (Tail tail)
-      | Ok tail -> read_from ~step:(2 * step) (tail.base.base_messages - step))
+      | Ok read ->
+        let tail : Store.tail = tail_of read in
+        if tail.base.base_messages = 0 || reads_as_the_end_of_the_whole tail
+        then Ok (of_read read)
+        else read_from ~step:(2 * step) (tail.base.base_messages - step))
   in
   read_from ~step:1 from
 
+let of_tail (tail : Store.tail) =
+  if tail.base.base_messages = 0 then Full tail.checkpoint else Tail tail
+
 let load ~keeper_name ~session_dir ~session_id ~from =
   read_back ~from
-    ~whole:(fun () -> Store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id)
-    ~tail:(Store.load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id)
+    ~whole:(fun () ->
+      Store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
+      |> Result.map (fun checkpoint -> Full checkpoint))
+    ~read_tail:(Store.load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id)
+    ~tail_of:Fun.id ~of_read:of_tail
 
 let load_retained ~session_dir ~reference ~from =
   read_back ~from
     ~whole:(fun () ->
       Store.load_retained_exact_snapshot ~session_dir ~reference
-      |> Result.map Store.exact_snapshot_checkpoint)
-    ~tail:(Store.load_retained_tail ~session_dir ~reference)
+      |> Result.map (fun snapshot -> Full (Store.exact_snapshot_checkpoint snapshot)))
+    ~read_tail:(Store.load_retained_tail ~session_dir ~reference)
+    ~tail_of:Fun.id ~of_read:of_tail
 
 let with_checkpoint t checkpoint =
   match t with
@@ -196,6 +207,24 @@ let exact_snapshot ~expected_session_id = function
       | Store.Tail_not_proven -> Tail_not_proven
       | Store.Tail_reference_failed error -> Reference_failed error)
 
+let load_snapshot ~session_dir ~session_id ~from =
+  read_back ~from
+    ~whole:(fun () ->
+      Store.load_agent_core_exact_snapshot ~session_dir ~session_id
+      |> Result.map (fun snapshot -> Full_snapshot snapshot))
+    ~read_tail:(Store.load_agent_core_exact_tail_snapshot ~session_dir ~session_id)
+    ~tail_of:Store.exact_tail_snapshot_tail
+    ~of_read:(fun snapshot ->
+      match Store.whole_of_exact_tail_snapshot snapshot with
+      | Some whole -> Full_snapshot whole
+      | None -> Tail_snapshot snapshot)
+
+(* Every boundary lies before it, so the first tail read is the shortest. *)
+let past_every_message = Int.max_int
+
+let load_last_turn_snapshot ~session_dir ~session_id =
+  load_snapshot ~session_dir ~session_id ~from:past_every_message
+
 let snapshot_reference = function
   | Full_snapshot snapshot -> Store.exact_snapshot_reference snapshot
   | Tail_snapshot snapshot -> Store.exact_tail_snapshot_reference snapshot
@@ -210,6 +239,49 @@ let save_over_snapshot ~keeper_name ~session_dir ~boundary snapshot checkpoint =
     Store.save_agent_core_over_snapshot ~keeper_name ~session_dir ~source ~boundary checkpoint
   | Tail_snapshot source ->
     Store.save_agent_core_tail_over_snapshot ~keeper_name ~session_dir ~source ~boundary checkpoint
+
+type installed =
+  | Installed_whole of Agent_core.Checkpoint.t
+  | Installed_end of
+      { tail : Store.tail
+      ; reference : Keeper_checkpoint_ref.t
+      }
+
+let installed_history = function
+  | Installed_whole checkpoint -> Full checkpoint
+  | Installed_end { tail; reference = _ } -> Tail tail
+
+let install_over_snapshot ~keeper_name ~session_dir ~boundary snapshot checkpoint =
+  save_over_snapshot ~keeper_name ~session_dir ~boundary snapshot checkpoint
+  |> Store.require_confirmed_installation
+  |> Result.map (fun reference ->
+    match with_checkpoint (snapshot_history snapshot) checkpoint with
+    | Full checkpoint -> Installed_whole checkpoint
+    | Tail tail -> Installed_end { tail; reference })
+
+type reread_error =
+  | Installed_unread of Store.checkpoint_ref_load_error
+  | Installed_replaced of Keeper_checkpoint_ref.t
+
+let reread_error_to_string = function
+  | Installed_unread error -> Store.checkpoint_ref_load_error_to_string error
+  | Installed_replaced (actual : Keeper_checkpoint_ref.t) ->
+    Printf.sprintf "another checkpoint is stored in its place (turn=%d sha256=%s)" actual.turn_count
+      (Agent_core_sha256.to_hex actual.sha256)
+
+let reread_installed ~session_dir ~(reference : Keeper_checkpoint_ref.t) ~from =
+  match
+    load_snapshot ~session_dir ~session_id:(Keeper_id.Trace_id.to_string reference.trace_id) ~from
+  with
+  | Error error -> Error (Installed_unread error)
+  | Ok snapshot ->
+    let actual = snapshot_reference snapshot in
+    if not (Keeper_checkpoint_ref.equal actual reference)
+    then Error (Installed_replaced actual)
+    else (
+      match snapshot_history snapshot with
+      | Full checkpoint -> Ok (Installed_whole checkpoint)
+      | Tail tail -> Ok (Installed_end { tail; reference }))
 
 let retain ~session_dir = function
   | Full_snapshot snapshot -> Store.retain_exact_snapshot ~session_dir snapshot

@@ -707,8 +707,28 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/proof"
-          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
-          sudo timeout 600 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip pulseaudio
+          # Separate downloading from unpacking. Reuse partial packages, and try
+          # Ubuntu's official archive with its signed indices if the runner's
+          # default mirror does not finish. Keep apt errors in the artifact.
+          export DEBIAN_FRONTEND=noninteractive
+          apt_opts=(-o Acquire::Retries=1 -o Acquire::http::Timeout=12 -o Acquire::https::Timeout=12 -o Acquire::ForceIPv4=true)
+          packages=(ffmpeg fonts-noto-cjk zip pulseaudio)
+          download(){
+            sudo timeout 90 apt-get -q "${apt_opts[@]}" update &&
+            sudo timeout 160 apt-get -q "${apt_opts[@]}" --download-only -y --no-install-recommends install "${packages[@]}"
+          }
+          {
+            if ! download; then
+              mirror="$RUNNER_TEMP/station.list"
+              printf '%s\n' 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe restricted multiverse' \
+                'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe restricted multiverse' \
+                'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe restricted multiverse' > "$mirror"
+              chmod 644 "$mirror"
+              apt_opts+=(-o "Dir::Etc::sourcelist=$mirror" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
+              download
+            fi
+            sudo env DEBIAN_FRONTEND=noninteractive timeout 180 apt-get -q "${apt_opts[@]}" --no-download -y --no-install-recommends install "${packages[@]}"
+          } 2>&1 | tee "$RUNNER_TEMP/proof/packages.log"
           view="$RUNNER_TEMP/proof/masc-radio"
           python3 -B driver/scripts/ci/radio_endurance/replay.py "$RUNNER_TEMP/original" "$view"
           cd dashboard

@@ -31,8 +31,8 @@ function textOf(diagram: PatchDiagram): string {
   return diagram.text
 }
 
-const EDGE = /^ {2}(n\d+) (c\d+)@(--|-\.|==) "([^"]*)" (-->|\.->|==>) (n\d+)$/u
-const NODE = /^ {4}(n\d+)(.*)$/u
+const EDGE = /^ {2}(n\d+) (c\d+)@(--|-\.|==) "([^"]*)" (-->|\.->|==>) (i?n\d+)$/u
+const NODE = /^ {4}(i?n\d+)(.*)$/u
 const BOX = /^ {2}subgraph (b\d+)\["([^"]*)"\]$/u
 
 interface Parsed {
@@ -236,6 +236,23 @@ describe('patchDiagram', () => {
     for (const label of ['채널 메시지 → 채널 턴', '채널 답변 → 채널로 답장', '초대받은 손님 또는 연결된 사람', '검토 check']) {
       expect(words).toContain(squeeze(label))
     }
+    if (diagram.kind !== 'text' || !diagram.drawing) throw new Error('Missing return jacks')
+    // A state is painted by edge id. Swapping two ids must fail even when
+    // both arrowheads and both port names still appear in the picture.
+    const picture = parse(diagram.drawing)
+    const terminalOf = (id: string) => picture.nodes.get(picture.edges.find(edge => edge.id === id)!.to)
+    expect(terminalOf('c0')).toContain('채널 턴')
+    expect(terminalOf('c1')).toContain('채널로 답장')
+    const expanded = render(diagram.drawing).svg
+    const visible = squeeze(drawnText(expanded))
+    for (const label of ['채널 메시지', '↩ imp · 채널 턴', '채널 답변', '↩ imp · 채널로 답장',
+      '초대받은 손님 또는 연결된 사람', '검토 check']) {
+      expect(visible).toContain(squeeze(label))
+    }
+    const doc = new DOMParser().parseFromString(expanded, 'image/svg+xml')
+    expect([...doc.querySelectorAll('g.pele-edge')].map(edge => edge.getAttribute('data-id')).sort())
+      .toEqual(['c0', 'c1'])
+    for (const edge of parse(diagram.text).edges) expect(edge.to).toEqual(edge.from)
   })
 
   it('keeps the complete source and the order and membership of the folded lines', () => {

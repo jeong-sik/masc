@@ -7,6 +7,7 @@ import { patchbayPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
+import { checkRackThemes, wireContrast } from './theme-rack.mjs'
 
 const keeper = 'dawn'
 const channel = { mappingId: 'C0123456789', name: 'sandbox' }
@@ -26,31 +27,39 @@ function prompt(key, effective, templateVariables = []) {
   }
 }
 
-export async function checkApprovalRoute({ page, origin, size, capture }) {
+export async function checkApprovalRoute({ page, origin, size, capture, choose }) {
   const phone = size === 'phone'
   let invalidMode = phone
   let readCatalog = false
   const passageReads = []
   const eventRef = 'a'.repeat(64)
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
+  const passage = { waiting: null, undelivered: [], recentDeliveries: [] }
   const patch = {
     ...createEmptyPatch('channel-approval', '채널에서 부르면 답하기'),
     enabled: true, operatorAuthority: true, outsideText: [rule], judges: [own], walks: [],
-    mounted: [], bays: [], layout: null, selfRunningLoop: null, revision: 'a'.repeat(64),
+    mounted: [], bays: [], selfRunningLoop: null, revision: 'a'.repeat(64),
     authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
     cables: [{
       id: 'called', fromJack: outJack(address, 'owner_mention'), toJack: inJack(address, 'inbox'),
       fromJackProduced: true, wake: 'NOW', whenFilter: 'channel:' + channel.mappingId, excludeActor: false,
-      gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
+      gate: null, judge: null, review: null, lastSubjectKey: 'channel-review-sample', lastFiredAt: 1782522101, passage,
     }, {
       id: 'last-reply', fromJack: outJack(address, 'connector_answer'), toJack: inJack(address, 'connector_reply'),
-      fromJackProduced: true, wake: 'NOW', whenFilter: 'writer:guest', excludeActor: false,
-      gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
+      // Put a silent jack beside a working one in the same themed bay.
+      fromJackProduced: false, wake: 'NOW', whenFilter: 'writer:guest', excludeActor: false,
+      gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage,
     }, {
       id: 'check-post', fromJack: outJack(address, 'tool_input'), toJack: inJack(address, 'tool_run'),
       fromJackProduced: true, wake: 'NOW', whenFilter: 'effect:posts_elsewhere', excludeActor: false,
-      gate: null, judge: own.id, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
+      gate: null, judge: own.id, review: null, lastSubjectKey: null, lastFiredAt: null, passage,
     }],
+  }
+  const layout = {
+    bays: [{ index: 0, bayId: 'auto-0', title: '1단', pinned: false, modules: [{ address, kind: 'KEEPER', slotIndex: 0 }] }],
+    cables: patch.cables.map(({ id }) => ({
+      cableId: id, geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0,
+    })),
   }
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/config/schema'
     && url.searchParams.get('target') === 'runtime', async route => {
@@ -74,7 +83,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
       const response = await route.fetch()
       const json = await response.json()
       Object.assign(json.data.patchbay, {
-        patches: [{ ...patch, toml: renderPatchToml(patch) }],
+        patches: [{ ...patch, layout, toml: renderPatchToml(patch) }],
         outsideTextWriters: rule.writers, outsideTextEffects: rule.ask,
       })
       return route.fulfill({ response, json })
@@ -149,6 +158,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
     await retry.tap()
   }
   await trigger.getByText(laneId, { exact: true }).waitFor()
+  await choose('glass')
   if (phone) await reveal(surface)
   await capture(page, size + '-approval-route')
   await surface.getByRole('button', { name: /도구 호출/ }).click()
@@ -216,7 +226,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await page.evaluate(path => { location.hash = path }, patchbayPath(patch.id))
   await page.getByRole('button', { name: '신호 추적', exact: true }).click()
   await page.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' }).selectOption('called')
-  await page.getByRole('button', { name: 'channel-review-sample' }).click()
+  await page.getByTestId('pb-cable-passages').getByRole('button', { name: 'channel-review-sample' }).click()
   await page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link', { name: /^오류 기록/ }).waitFor()
   const fromJack = patch.cables[0].fromJack
   const toJack = patch.cables[0].toJack
@@ -232,6 +242,7 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await wire.press('Enter')
   assert.equal(await wire.getAttribute('aria-pressed'), 'true')
   assert.ok(await wire.evaluate(el => el === document.activeElement), 'Picking a wire keeps focus on the rack')
+  await checkRackThemes({ page, size, choose, capture, wire, fromJack, toJack })
   const openSettings = page.getByRole('button', { name: '선택한 연결 보기' })
   await openSettings.click()
   const inspector = page.getByRole('complementary', { name: '선택한 연결' })
@@ -251,6 +262,76 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await focusedWire.waitFor()
   await capture(page, size + '-wire-settings-closed')
 
+  await choose('metro')
+  await reveal(page.getByTestId('patchbay-chassis'))
+  if (phone) {
+    const labels = page.getByTestId('patchbay-chassis').locator('.pb-port[data-wired="true"] .pb-port-label')
+    const readable = await labels.evaluateAll(labels => labels.filter(label => {
+      const r = label.getBoundingClientRect()
+      return label.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    }).length)
+    assert.equal(readable, patch.cables.length * 2, 'A crossing wire covered a wrapped jack name')
+  }
+  await capture(page, size + '-rack-jacks')
+  if (phone) {
+    const deepWire = page.getByTestId('patchbay-cable-check-post').getByRole('button')
+    await deepWire.press('Enter')
+    const label = page.locator('[data-caption-for="check-post"]')
+    const visible = await label.evaluate(tag => {
+      const frame = tag.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
+      const box = tag.getBoundingClientRect()
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      return box.top >= frame.top && box.bottom <= frame.bottom && hit?.dataset.pbWire === 'check-post'
+    })
+    assert(visible, 'The last jack row hid the cable name or moved it off the wire')
+    await deepWire.press('Enter')
+  }
+  await page.getByTestId('pb-view-stage').click()
+  const stageWire = page.getByTestId('pb-stage-wire-called')
+  await stageWire.press('Enter')
+  await choose('city')
+  assert.equal(await stageWire.getAttribute('aria-pressed'), 'true')
+  await reveal(page.getByTestId('pb-stage'))
+  // All six jacks of the single Keeper must fit without panning. The
+  // measured paths catch up to the new card layout on the next frame.
+  await page.waitForFunction(cables => {
+    const stage = document.querySelector('.pb-stage-scroll')
+    const bounds = stage.getBoundingClientRect()
+    const jacks = [...stage.querySelectorAll('[data-pb-stage-jack]')]
+    return cables.every(({ id, fromJack, toJack }) => {
+      const line = stage.querySelector('[data-testid="pb-stage-wire-' + id + '"] .pb-stage-wire-line')
+      const fits = (jack, length) => {
+        const dot = jacks.find(node => node.dataset.pbStageJack === jack)?.getBoundingClientRect()
+        const pt = line.getPointAtLength(length).matrixTransform(line.getScreenCTM())
+        return dot && dot.left >= bounds.left && dot.right <= bounds.right
+          && pt.x >= dot.left && pt.x <= dot.right && pt.y >= dot.top && pt.y <= dot.bottom
+      }
+      return line && fits(fromJack, 0) && fits(toJack, line.getTotalLength())
+    })
+  }, patch.cables)
+  await capture(page, size + '-rack-stages')
+  await page.getByTestId('pb-view-diagram').click()
+  const picture = page.getByTestId('pb-diagram').locator('img.pc-img')
+  const previous = await picture.evaluate(async img => {
+    await img.decode()
+    return img.currentSrc
+  })
+  await choose('najeon')
+  await page.waitForFunction(previous => {
+    const img = document.querySelector('[data-testid="pb-diagram"] img.pc-img')
+    return img?.complete && img.naturalWidth > 0 && img.currentSrc !== previous
+  }, previous)
+  const jacks = await picture.evaluate(async img => {
+    await img.decode()
+    const svg = decodeURIComponent(img.currentSrc.slice(img.currentSrc.indexOf(',') + 1))
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    return [...doc.querySelectorAll('text')].filter(node => node.textContent.includes('↩')).length
+  })
+  assert.equal(jacks, patch.cables.length, 'Each local return has its own receiving jack')
+  await reveal(page.getByTestId('pb-diagram'))
+  await capture(page, size + '-rack-diagram')
+  await page.getByTestId('pb-view-shelf').click()
+  await choose('machine')
   await page.getByRole('button', { name: '한 가닥 잇기' }).click()
   const start = page.getByTestId('pb-jack-domain:tasks.out.task_submitted')
   const end = page.getByTestId('pb-jack-' + toJack)
@@ -293,6 +374,8 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await cable.getByTestId('pb-cable-gate-kind').selectOption('always_closed')
   await cable.getByTestId('pb-cable-pulse').click()
   await cable.locator('[data-result="blocked"]').waitFor()
+  const rack = page.getByTestId('patchbay-chassis')
+  await wireContrast(rack, 'machine', 'closed')
   await reveal(cable)
   await capture(page, size + '-guided-cable-blocked')
   await cable.getByTestId('pb-cable-gate-kind').selectOption('always_open')
@@ -303,15 +386,16 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
 
   await cable.getByTestId('pb-cable-gate-kind').selectOption('approval_clear')
   await start.click({ modifiers: ['Shift'] })
-  const rack = page.getByTestId('patchbay-chassis')
   const stopped = rack.locator('[data-cable-id][data-preview-stop="dynamic"][data-pulsing="false"]')
-  const stopLabel = stopped.locator('.pb-preview-stop')
+  await stopped.waitFor()
+  const stopLabel = rack.locator('[data-preview-for] .pb-preview-stop')
   await stopLabel.waitFor()
   await reveal(rack)
   assert.ok(await stopLabel.evaluate(element => {
-    const box = element.getBoundingClientRect()
-    return box.left >= 0 && box.right <= innerWidth
-  }), 'The stopped wire label must fit the viewport')
+    const frame = element.closest('.pb-chassis').querySelector('[data-pb-corridor]').getBoundingClientRect()
+    const box = element.querySelector('.pb-cable-label').getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth && box.top >= frame.top && box.bottom <= frame.bottom
+  }), 'The stopped wire label must fit between the shelves and inside the viewport')
   await capture(page, size + '-rack-preview-stop')
   await page.getByRole('button', { name: '미리보기 표시 지우기' }).press('Enter')
   await stopped.waitFor({ state: 'detached' })

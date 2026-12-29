@@ -84,6 +84,10 @@ export function FlowBar(props: FlowBarProps) {
   const { chips, cables, states, status, focus, showsAll, record, preset } = props
   const visible = showsAll ? chips : chips.slice(0, VISIBLE_FLOW_CHIPS_DEFAULT)
   const hiddenCount = Math.max(0, chips.length - visible.length)
+  // Picking either half of a gated route identifies the same summary.
+  // Only a press on the summary itself pins the complete route.
+  const { selectedCableId, hoveredCableId } = focus
+  const current = selectedCableId === null ? undefined : chips.find(chip => chip.cableIds.includes(selectedCableId))
   return html`
     <div
       className=${`pb-bar2 pb-bar2--flows ${showsAll ? 'pb-bar2--expanded' : ''}`}
@@ -98,6 +102,7 @@ export function FlowBar(props: FlowBarProps) {
           : visible.map((chip) => {
               const isPinned = focus.pinnedFlowId === chip.id
               const isHovered = focus.hoveredFlowId === chip.id
+                || (hoveredCableId !== null && chip.cableIds.includes(hoveredCableId))
               const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
               const actTip = primaryCable ? formatCableRecordKo(primaryCable, props.nowSec) : null
               const chipState = chipFlowState(chip.cableIds, states)
@@ -119,7 +124,8 @@ export function FlowBar(props: FlowBarProps) {
                   data-testid=${`pb-flow-chip-${chip.index}`}
                   data-signal=${chip.signal}
                   data-state=${chipState}
-                  data-active=${isPinned || isHovered ? 'true' : 'false'}
+                  data-active=${isPinned || isHovered || current === chip ? 'true' : 'false'}
+                  aria-current=${current === chip ? 'true' : undefined}
                   aria-pressed=${isPinned}
                   title=${chipTip}
                   onMouseEnter=${() => focus.hoverFlow(chip.id)}
@@ -147,7 +153,7 @@ export function FlowBar(props: FlowBarProps) {
             data-testid="pb-flows-more"
             onClick=${() => props.onShowAll(true)}
           >
-            +${hiddenCount} 더보기
+            +${hiddenCount} 더보기${current && !visible.includes(current) ? ' · 선택한 연결 포함' : ''}
           </button>
         `}
         ${showsAll && chips.length > VISIBLE_FLOW_CHIPS_DEFAULT && html`

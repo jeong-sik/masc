@@ -49,9 +49,11 @@ function downloadSvg(svgMarkup: string, filename: string): void {
   }, 1200)
 }
 
-export function PeleCanvas({ source, filename, label, edgeColors }: {
-  /** The Mermaid text to draw. */
+export function PeleCanvas({ source, drawing = source, filename, label, edgeColors }: {
+  /** The original Mermaid text to show and copy. */
   readonly source: string
+  /** A visual expansion of the same edges, e.g. return paths drawn out to named jacks. */
+  readonly drawing?: string
   /**
    * Lines to colour, by the `data-id` Pele gives each line, to the name of a CSS colour variable read where the
    * canvas sits, as the theme colours are. A colour change repaints the drawn picture; Pele does not run again.
@@ -134,7 +136,7 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
     void import('pele/lazy')
       .then(async (pele) => {
         if (!active) return
-        const res = await pele.renderAsync(source)
+        const res = await pele.renderAsync(drawing)
         if (!active) return
         const candidate = res?.svg?.trim() ?? ''
         if (!isValidSvgDocument(candidate)) {
@@ -152,7 +154,7 @@ export function PeleCanvas({ source, filename, label, edgeColors }: {
       })
 
     return () => { active = false }
-  }, [source])
+  }, [drawing])
 
   // The map is new on every render of the caller; its entries decide whether the picture is painted again.
   const edgeColorsRef = useRef(edgeColors)

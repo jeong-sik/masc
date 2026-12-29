@@ -1,0 +1,209 @@
+/* Only the rack header has room for a picture. The cable bed gets the
+   theme's paper, so there are no illustrated lines behind the signal paths. */
+:root[data-dashboard-look] .pb-deck-head {
+  background: var(--look-rule) left bottom / 100% 3px no-repeat,
+    var(--look-panel), var(--pb-surface);
+  border-radius: var(--card-radius);
+  padding-block: var(--sp-1) var(--sp-2);
+}
+
+.pb-deck-picture { display: none; }
+
+@media screen and (not (prefers-reduced-transparency: reduce)) {
+  :root[data-dashboard-look] .pb-deck-picture {
+    display: block;
+    flex: 1 1 0;
+    max-inline-size: 22rem;
+    min-block-size: 3rem;
+    align-self: stretch;
+    background: var(--look-panorama) center / cover no-repeat;
+    mask-image: linear-gradient(to right, transparent, black 18% 82%, transparent);
+    pointer-events: none;
+  }
+
+  /* On a wrapping toolbar, use the leftover space beside the actions. */
+  @container (width < 44rem) {
+    :root[data-dashboard-look] .pb-deck-picture {
+      order: 1;
+      min-block-size: 0;
+      max-inline-size: 8rem;
+    }
+  }
+}
+
+:root[data-dashboard-look] :is(.pb-deck-head h2, .pb-path-title > strong, .pb-inspector-title > strong) {
+  color: var(--pb-ink);
+  font-family: var(--look-heading);
+  font-size: var(--fs-16);
+}
+
+:root[data-dashboard-look] :is(.pb-deck-rack, .pb-header, .pb-wiring-guide,
+  .pb-trace-picker, .pb-bar2, .pb-route-detail, .pb-approval, .pb-diagram-legend) {
+  border-radius: var(--card-radius);
+  background-image: var(--look-panel);
+}
+
+:root[data-dashboard-look] :is(.pb-chassis, .pb-stage, .pb-route, .pb-local-judge-paths, .pb-diagram) {
+  border-radius: var(--card-radius);
+  background-color: var(--pb-chassis-bg);
+  background-image: var(--look-paper);
+  box-shadow: var(--look-shadow);
+}
+
+:root[data-dashboard-look] :is(.pb-btn, .pb-seg-item, .pb-flow-btn, .pb-stage-link,
+  .pb-select-wrap, .pb-approval button, .pb-approval-options label) {
+  border-radius: var(--button-radius);
+}
+
+:root[data-dashboard-look] :is(.pb-deck-head .pb-btn[aria-expanded="true"], .pb-flow-btn[data-active="true"],
+  .pb-node-path .pb-approval-node[aria-expanded="true"]) {
+  background-image: var(--look-active);
+  color: var(--pb-ink);
+}
+
+:root[data-dashboard-look] .pb-deck-head .pb-btn[aria-expanded="true"] {
+  border-color: var(--brass-1);
+  box-shadow: inset 0 -2px var(--brass-1);
+}
+
+:root[data-dashboard-look] .pb-approval-node[aria-expanded="true"] {
+  box-shadow: inset 3px 0 var(--node-accent);
+}
+
+/* Put the trim on the face opposite the sockets. Keep module borders
+   available for drag, pulse and refusal, and the socket outline for focus. */
+:root[data-dashboard-look] :is(.pb-strip-card:where(:not(.pb-strip-card--empty)), .pb-stage-card, .pb-approval-node) {
+  border-radius: var(--card-radius);
+  background-image: var(--look-panel);
+}
+
+:where(:root[data-dashboard-look]) :is(.pb-strip-card:where(:not(.pb-strip-card--empty)), .pb-stage-card, .pb-approval-node) {
+  box-shadow: var(--pb-relief, var(--look-shadow));
+}
+
+:root[data-dashboard-look] .pb-zone--bot { --pb-rail-side: bottom; }
+
+:root[data-dashboard-look] :is(.pb-strip-card:not(.pb-strip-card--empty) .pb-strip-body, .pb-stage-bay-head) {
+  background: var(--pb-rail, var(--look-rule)) center var(--pb-rail-side, top) / 100% var(--pb-rail-size, 3px) no-repeat;
+  border-radius: inherit;
+}
+
+:root[data-dashboard-look] .pb-stage-bay-head { --pb-rail-side: bottom; }
+
+/* Leave silent outputs with a broken ring and receiving jacks open toward
+   the cable corridor, including on themes with a thick inner rim. */
+:root[data-dashboard-look] .pb-sock:not([data-silent="true"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: var(--pb-collar, inset 0 0 0 2px var(--pb-hairline));
+}
+
+:root[data-dashboard-look] .pb-sock--in::before {
+  mask-image: linear-gradient(to var(--pb-rail-side, top), transparent 24%, black 40%);
+}
+
+:root[data-dashboard-look] .pb-cable-trial {
+  border-inline-start: 3px solid var(--pb-muted);
+  background-color: var(--pb-surface-subtle);
+}
+
+:root[data-dashboard-look] .pb-cable-trial:is([data-result="blocked"], [data-result="dynamic"]) {
+  border-inline-start-color: var(--pb-ochre);
+}
+
+:root[data-dashboard-look] .pb-cable-trial[data-result="open"] { border-inline-start-color: var(--pb-green); }
+
+/* The same material follows a cable between shelves and stages. Dashed
+   strokes, stop marks, plug shape and activity stay tied to the connection. */
+:root[data-dashboard-look="glass"] .pb-root {
+  --pb-relief: inset 0 0 0 2px var(--bg-1), inset 0 0 0 3px var(--brass-border);
+  --pb-collar: inset 0 0 0 2px var(--bg-0), inset 0 0 0 3px var(--brass-1);
+  --pb-sheen: var(--fg-1);
+}
+
+:root[data-dashboard-look="cult"] .pb-root {
+  --pb-relief: inset 0 -4px var(--bg-0), inset 0 1px var(--brass-border);
+  --pb-collar: inset 0 0 6px var(--brass-1);
+  --pb-rail: radial-gradient(ellipse at center, var(--warn-fg), var(--err) 35%, transparent 70%);
+}
+
+:root[data-dashboard-look="btop"] .pb-root {
+  --pb-rail: repeating-linear-gradient(90deg, var(--ok) 0 4px, transparent 4px 7px);
+  --pb-rail-size: 2px;
+  --pb-relief: inset 2px 0 var(--line-3);
+  --pb-collar: inset 0 0 0 2px var(--bg-0);
+  --pb-sheen: var(--fg-1);
+}
+
+:root[data-dashboard-look="machine"] .pb-root {
+  --pb-relief: inset 0 2px var(--bg-1), inset 0 -3px var(--line-1), 0 2px var(--line-2);
+  --pb-collar: inset 0 2px 2px var(--line-2), inset 0 -2px var(--bg-1);
+  --pb-wire-extra: 1px;
+  --pb-shadow-cord: color-mix(in srgb, var(--fg-1) 46%, transparent);
+}
+
+:root:is([data-dashboard-look="ink"], [data-dashboard-look="news"]) .pb-root {
+  --pb-sheen: transparent;
+  --pb-shadow-cord: transparent;
+  --pb-collar: none;
+  --pb-relief: inset 0 1px var(--line-2);
+}
+
+:root[data-dashboard-look="ink"] .pb-root {
+  --pb-rail: linear-gradient(95deg, var(--fg-1), transparent 56% 94%, var(--brass-1) 94%);
+}
+
+:root[data-dashboard-look="news"] .pb-root {
+  --pb-rail: linear-gradient(var(--fg-1) 0 2px, transparent 2px 4px, var(--fg-2) 4px);
+  --pb-rail-size: 5px;
+}
+
+:root[data-dashboard-look="metro"] .pb-root {
+  --pb-wire-extra: 1.5px;
+  --pb-sheen: transparent;
+  --pb-collar: inset 0 0 0 2px var(--bg-1), inset 0 0 0 4px var(--fg-1);
+  --pb-relief: inset 0 -2px var(--line-2);
+}
+
+:root[data-dashboard-look="stitch"] .pb-root {
+  --pb-rail-size: 5px;
+  --pb-relief: inset 0 0 0 2px var(--bg-1), inset 0 0 0 3px var(--line-2);
+  --pb-collar: inset 0 0 0 2px var(--brass-border);
+}
+
+:root[data-dashboard-look="stitch"] .pb-zone:not(.pb-zone--fault) { border-color: var(--brass-1); }
+
+:root[data-dashboard-look="najeon"] .pb-root {
+  --pb-relief: inset 0 0 0 2px var(--bg-0), inset 0 0 0 3px var(--brass-border);
+  --pb-collar: inset 0 0 0 1px var(--brass-1), inset 0 0 4px var(--info);
+  --pb-sheen: var(--info-fg);
+}
+
+:root[data-dashboard-look="city"] .pb-root {
+  --pb-relief: inset 2px 0 var(--info), inset 0 -2px var(--brass-border);
+  --pb-collar: inset 0 0 5px var(--info);
+  --pb-sheen: var(--fg-1);
+}
+
+:root[data-dashboard-look="samguk"] .pb-root {
+  --pb-rail-size: 4px;
+  --pb-relief: inset -3px -3px var(--bg-0), inset 2px 2px var(--line-2);
+  --pb-collar: inset -2px -2px var(--bg-0), inset 2px 2px var(--line-2);
+  --pb-sheen: transparent;
+}
+
+:root[data-dashboard-look="lodge"] .pb-root {
+  --pb-rail: repeating-linear-gradient(90deg, var(--brass-1) 0 1px, transparent 1px 6px);
+  --pb-rail-size: 4px;
+  --pb-relief: inset 0 0 0 2px var(--bg-0), inset 0 0 0 3px var(--line-2);
+  --pb-collar: inset 0 0 0 2px var(--bg-0), inset 0 0 0 3px var(--brass-1);
+}
+
+:root:is([data-dashboard-look="quiet"], [data-dashboard-look="dusk"]) .pb-root {
+  --pb-rail-size: 1px;
+  --pb-collar: none;
+  --pb-sheen: transparent;
+}

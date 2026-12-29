@@ -21,6 +21,8 @@
 }
 
 .pb-stage-scroll {
+  --pb-stage-padding: calc(var(--pb-stage-gutter) + 16px);
+  container-type: inline-size;
   overflow-x: auto;
 }
 
@@ -33,7 +35,7 @@
   box-sizing: border-box;
   width: max-content;
   min-width: 100%;
-  padding: 14px calc(var(--pb-stage-gutter) + 16px) var(--pb-stage-floor);
+  padding: 14px var(--pb-stage-padding) var(--pb-stage-floor);
 }
 
 .pb-stage[data-behind="true"] .pb-stage-content {
@@ -131,6 +133,22 @@
   flex-direction: row-reverse;
 }
 
+/* A single stage should fit across the rack. Keep the side gutters for
+   return wires and drop targets, placing the title above the two jack banks. */
+@container (width < 400px) {
+  .pb-stage-bay {
+    width: calc(100cqi - 2 * var(--pb-stage-padding));
+    min-width: 154px;
+  }
+  .pb-stage-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pb-stage-face { grid-column: 1 / -1; grid-row: 1; }
+  .pb-stage-sockets { grid-row: 2; align-self: start; margin-top: var(--sp-2); }
+  .pb-stage-sockets--out { grid-column: 2; }
+  .pb-stage-port { overflow-wrap: anywhere; word-break: keep-all; }
+  .pb-stage-socket--out .pb-stage-port { text-align: end; }
+  .pb-stage-bay-title { overflow-wrap: anywhere; }
+}
+
 /* A dot is 10px wide and the card pads 12px, so its centre sits on the edge
  * of the card: that is where a wire meets it. */
 .pb-stage-dot {
@@ -221,13 +239,13 @@
 
 .pb-stage-wire-line {
   stroke: var(--stage-wire-color);
-  stroke-width: 2.75px;
+  stroke-width: calc(2.75px + var(--pb-wire-extra, 0px));
   pointer-events: none;
   transition: stroke-width 140ms ease, stroke 140ms ease;
 }
 
 .pb-stage-wire-sheen {
-  stroke: #ffffff;
+  stroke: var(--pb-sheen, white);
   stroke-width: 0.9px;
   opacity: 0.28;
   pointer-events: none;
@@ -239,6 +257,7 @@
 
 .pb-stage-wire[data-geometry="FEEDBACK"] .pb-stage-wire-line {
   stroke: var(--stage-wire-color);
+  stroke-linecap: butt;
   stroke-dasharray: 7 4;
 }
 
@@ -259,11 +278,11 @@
 .pb-stage-wire[data-hovered="true"] .pb-stage-wire-line,
 .pb-stage-wire[data-selected="true"] .pb-stage-wire-line,
 .pb-stage-wire[data-pulsing="true"] .pb-stage-wire-line {
-  stroke-width: 3.5px;
+  stroke-width: calc(3.5px + var(--pb-wire-extra, 0px));
 }
 
 .pb-stage-wire:focus-visible .pb-stage-wire-line {
-  stroke-width: 4px;
+  stroke-width: calc(4px + var(--pb-wire-extra, 0px));
 }
 
 .pb-stage-wire:focus-visible .pb-stage-wire-glow {
@@ -272,6 +291,7 @@
 }
 
 .pb-stage-wire[data-activity="preview"] .pb-stage-wire-sheen {
+  stroke: white;
   stroke-dasharray: 6 4;
 }
 

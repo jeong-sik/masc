@@ -3,10 +3,8 @@
  * inside the Central Open Patch Corridor between Row 1 (top shelf) and
  * Row 2 (bottom shelf).
  *
- * Because every cubic Bezier lies inside the convex hull of its four control
- * points and every control point `y` is clamped within `[from.y / to.y]` and
- * the open corridor bounds, cords can never intersect Row 1 upper control
- * zones, Row 2 lower voice zones, or port text labels.
+ * Jacks can wrap onto several rows. Wires pass behind their labels and
+ * meet in the open corridor where captions and stop marks can be read.
  */
 
 import { html } from '../../lib/html'
@@ -79,6 +77,10 @@ function fmt(n: number): string {
   return (Math.round(n * 10) / 10).toString()
 }
 
+function xy(point: Point2D): string {
+  return `${fmt(point.x)} ${fmt(point.y)}`
+}
+
 function cubicPointAndAngle(
   p0: Point2D,
   p1: Point2D,
@@ -124,8 +126,28 @@ export function computeCableGeometry(
 
   const pack = (c1: Point2D, c2: Point2D, isFeedback: boolean) => {
     const midPt = cubicPointAndAngle(from, c1, c2, to, 0.5)
+    // On deep jack banks even the midpoint of a loop can land behind a
+    // port name. Join two smooth cubics in the open space instead. Keep
+    // enough room for the 20px label, its border and staggered neighbours.
+    const inset = Math.min(12 + (laneIndex % 5) * 3, (corridor.bottom - corridor.top) / 2)
+    const y = clamp(midPt.y, corridor.top + inset, corridor.bottom - inset)
+    if (y !== midPt.y) {
+      const mid = { x: midPt.x, y }
+      const before = { x: mid.x - dx / 4, y }
+      const after = { x: mid.x + dx / 4, y }
+      const exit = { x: from.x, y }
+      const entry = { x: to.x, y }
+      // SVG's S mirrors the handle before the join. At t = 0.68 the
+      // arrow is 36% of the way through the second cubic.
+      return {
+        pathD: `M ${xy(from)} C ${xy(exit)}, ${xy(before)}, ${xy(mid)} S ${xy(entry)}, ${xy(to)}`,
+        mid,
+        arrow: cubicPointAndAngle(mid, after, entry, to, 0.36),
+        isFeedback,
+      }
+    }
     return {
-      pathD: `M ${fmt(from.x)} ${fmt(from.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(to.x)} ${fmt(to.y)}`,
+      pathD: `M ${xy(from)} C ${xy(c1)}, ${xy(c2)}, ${xy(to)}`,
       mid: { x: midPt.x, y: midPt.y },
       arrow: cubicPointAndAngle(from, c1, c2, to, 0.68),
       isFeedback,
@@ -350,7 +372,22 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     }]
   })
 
-  // Transient activity must not change the Tab order of the cable buttons.
+  // Paint captions after the cords without reordering their keyboard targets.
+  // If two tags would touch, keep the explicit selection. A preview and a
+  // closed gate have their own marks in the same spot as a delivery label.
+  const caption = (item: typeof drawn[number] | undefined) => {
+    if (!item || item.flowState === 'blocked' || props.previewStops.has(item.cable.id)) return null
+    const delivery = cableDelivery(item.cable)
+    const text = delivery?.kind === 'port' ? delivery.label
+      : delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : '잘못된 연결'
+    const width = Math.max(54, text.replace(/\s+/g, '').length * 11 + 20)
+    const x = clamp(item.mid.x, width / 2, layout.width - width / 2)
+    return { id: item.cable.id, text, tone: item.tone, x, y: item.mid.y, width }
+  }
+  const picked = caption(drawn.find(item => item.isSelected))
+  const hover = caption(drawn.find(item => item.isHovered && !item.isSelected))
+  const overlap = picked && hover && Math.abs(picked.y - hover.y) < 22
+    && Math.abs(picked.x - hover.x) < (picked.width + hover.width) / 2 + 2
   const hasFocus = drawn.some((item) => item.isSelected || item.isHovered || item.isChipFocused)
 
   // Live rubber-band ghost cord when click-to-patch is armed.
@@ -425,8 +462,6 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const humanLabel = describeCableFlow(item.cable, props.groupNameById, utilById)
         const delivery = cableDelivery(item.cable)
         const wake = delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : null
-        const tagText = delivery?.kind === 'port' ? delivery.label : wake ?? '잘못된 연결'
-        const tagW = Math.max(54, tagText.replace(/\s+/g, '').length * 11 + 20)
         const silentReason = flowState === 'silent' ? SILENT_JACK_REASON : null
         const work = props.workByCable.get(item.cable.id) ?? null
         const previewReason = previewStop === undefined ? null : previewStopLabel[previewStop]
@@ -468,9 +503,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
               />
             `)}
 
-            ${previewStop !== undefined
-              ? html`<${PatchbayPreviewStop} path=${item.pathD} stop=${previewStop} shelf=${{ mid: item.mid, width: layout.width }} />`
-              : isClosedGate
+            ${previewStop === undefined && (isClosedGate
               ? html`
                   <g
                     className="pb-stop-mark"
@@ -490,7 +523,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
                   >
                     <polygon points="-4.4,-3.8 5.2,0 -4.4,3.8 -2.1,0" />
                   </g>
-                `}
+                `)}
 
             <circle className="pb-plug-ring" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="5.2" />
             <circle className="pb-plug-dot" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="3.2" />
@@ -498,13 +531,6 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
             <circle className="pb-plug-dot" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="3.2" />
             ${work !== null && html`
               <circle className="pb-wire-work-end" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="8.5" />
-            `}
-
-            ${previewStop === undefined && (item.isSelected || item.isHovered) && html`
-              <g className="pb-cable-label" transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}>
-                <rect x=${fmt(-tagW / 2)} y="-10" width=${fmt(tagW)} height="20" rx="4" />
-                <text textAnchor="middle" dominantBaseline="central">${tagText}</text>
-              </g>
             `}
 
             <path
@@ -545,6 +571,21 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
           <circle className="pb-ghost-dot" cx=${fmt(ghostEnd.x)} cy=${fmt(ghostEnd.y)} r="4" />
         </g>
       `}
+      ${[picked, overlap ? null : hover].map(tag => tag && html`
+        <g key=${tag.id} className=${`pb-cable-label pb-cable--${tag.tone}`}
+          data-caption-for=${tag.id} aria-hidden="true" transform=${`translate(${fmt(tag.x)}, ${fmt(tag.y)})`}>
+          <rect x=${fmt(-tag.width / 2)} y="-10" width=${fmt(tag.width)} height="20" rx="4" />
+          <text textAnchor="middle" dominantBaseline="central">${tag.text}</text>
+        </g>
+      `)}
+      ${props.previewStops.size > 0 && drawn.map(item => {
+        const stop = props.previewStops.get(item.cable.id)
+        return stop && html`
+          <g key=${item.cable.id} data-preview-for=${item.cable.id}>
+            <${PatchbayPreviewStop} path=${item.pathD} stop=${stop} shelf=${{ mid: item.mid, width: layout.width }} />
+          </g>
+        `
+      })}
     </svg>
   `
 }

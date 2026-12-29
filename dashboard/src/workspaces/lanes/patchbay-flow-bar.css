@@ -153,6 +153,10 @@
   color: var(--pb-ink);
 }
 
+.pb-flow-btn[aria-current="true"] {
+  box-shadow: inset 3px 0 var(--pb-flow-color);
+}
+
 .pb-flows-toggle {
   height: 26px;
   padding: 0 var(--sp-2);

@@ -6,6 +6,7 @@ import { resizeDashboard } from './theme-inspection.mjs'
 // Conversations, turns, decisions and receipts share the selection gutter.
 // No webhook here belongs to a Keeper.
 async function withRecords(page, origin) {
+  const github = { state: 'ON' }
   const at = Date.parse('2026-12-09T16:45:59+09:00') / 1000
   const message = (id, age, channel, text) => ({
     id: id.repeat(64), ts: at - age, keeper: 'dawn', service: 'slack', kind: 'message',
@@ -60,8 +61,10 @@ async function withRecords(page, origin) {
       entries: entries.filter(row => row.service !== 'webhook' || row === refused) } }))
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity/gate'
     && url.searchParams.get('resolution') === 'reject', route => route.fulfill({ json: {
-      identity_operations: [], approval_queue: [], resolution_scope: 'reject',
+      identity_operations: [{ keeper: 'dawn', approval_id: 'refusal-1', provider_id: 'github', remote_name: 'get_pr_info' }],
+      approval_queue: [], resolution_scope: 'reject',
       recent_resolved: [1, 2, 3].map(n => ({ ...resolved[0], id: 'refusal-' + n, decision: 'reject',
+        tool_name: n === 1 ? 'identity_call' : resolved[0].tool_name,
         decision_kind: 'reject', decision_reason: '전송 취소', resolved_at: at - 3600 * n })),
       recent_resolved_page: { returned: 3, matched: 3, limit: 20, window_minutes: 1440,
         truncated: false, scan_exhausted: false },
@@ -72,9 +75,10 @@ async function withRecords(page, origin) {
     const data = value => route.fulfill({ json: { data: value } })
     switch (query?.op) {
       case 'KeeperIdentityConnectionsQuery':
+        if (github.state === null) return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })
         return data({ keeperIdentityConnections: query.vars.keepers.map(keeper => ({
           keeper, connections: keeper === 'dawn'
-            ? [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] : [],
+            ? [{ providerId: 'github', providerLabel: 'GitHub', state: github.state, detail: null }] : [],
         })) })
       case 'ConnectorQuestionsQuery': {
         const all = query.vars.resolvedWithinMinutes === null
@@ -92,6 +96,7 @@ async function withRecords(page, origin) {
       default: return route.fallback()
     }
   })
+  return github
 }
 
 async function checkTargetColumns(page) {
@@ -114,7 +119,7 @@ async function checkTargetColumns(page) {
 }
 
 export async function checkConnectorRecords({ page, origin, size, capture, choose }) {
-  await withRecords(page, origin)
+  const github = await withRecords(page, origin)
   await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'records' }))
   const list = page.locator('.ct-list')
   const thread = list.getByRole('region', { name: '스레드 2건' })
@@ -316,4 +321,39 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await capture(page, size + '-connector-cable-history')
   await press(open)
   await log.waitFor({ state: 'detached' })
+
+  // A failed read must preserve the saved service. A deep link would keep
+  // its own choice even after a confirmed detach and mask this regression.
+  await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'records' }))
+  await list.locator('.ct-turn-head').waitFor()
+  if (await expand.isVisible()) await press(expand)
+  await press(page.getByRole('button', { name: '전체 활동', exact: true }))
+  await group.waitFor()
+  const provider = services.locator('button[data-provider="github"]')
+  await press(provider)
+  const selected = page.getByRole('button', { name: /^github 필터 해제$/i })
+  await selected.waitFor()
+  github.state = null
+  await page.reload()
+  const retry = page.locator('.ct-notice').getByRole('button', { name: '다시 불러오기', exact: true })
+  await retry.waitFor()
+  await selected.waitFor()
+  await page.getByRole('status').filter({ hasText: '조회가 불완전합니다' }).waitFor()
+  assert.equal(await refusals.count(), 0)
+  await capture(page, size + '-connector-service-unavailable')
+
+  github.state = 'OFF'
+  await press(retry)
+  await retry.waitFor({ state: 'detached' })
+  await list.locator('.ct-turn-head').waitFor()
+  assert.equal(await provider.getAttribute('aria-pressed'), 'true')
+  await press(refusals)
+  const rejected = list.locator('article[data-outcome="rejected"]')
+  await rejected.getByRole('button', { name: 'GitHub만 보기' }).waitFor()
+  assert.equal(await rejected.count(), 1, 'Other Gate refusals leaked into the restored service')
+  await capture(page, size + '-connector-service-restored')
+  await press(refusals)
+  await list.locator('.ct-turn-head').waitFor()
+  await press(selected)
+  await group.waitFor()
 }

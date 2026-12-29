@@ -162,7 +162,7 @@
 
 .pb-sock--in[data-wired="true"] .pb-sock-cup {
   border-color: var(--sock-accent);
-  background: color-mix(in srgb, var(--sock-accent) 28%, transparent);
+  background: var(--sock-accent);
 }
 
 /* A2 Emitter (`↑ 내보냄` / OUT): filled-core circular signal dot */
@@ -180,6 +180,13 @@
   border-radius: 50%;
   background: var(--pb-ring-idle);
   transition: background 120ms ease, transform 120ms ease;
+}
+
+/* A free output has a small centre. The full dot belongs to a connection
+   or a cable in hand, and the hollow ring to a silent output. */
+.pb-sock--out[data-wired="false"]:not([data-armed="true"], [data-flashing="true"], [data-silent="true"]) .pb-sock-emitter {
+  width: 4px;
+  height: 4px;
 }
 
 .pb-sock--out[data-wired="true"] {

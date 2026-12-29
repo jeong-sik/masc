@@ -26,7 +26,7 @@ import {
   type PatchbayRackLayout,
   type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
-import { diagramLinks, type DiagramCable } from './patchbay-diagram-links'
+import { diagramLinks, type DiagramCable, type DiagramLink } from './patchbay-diagram-links'
 import { cableGateExpr } from './patchbay-rack-status'
 import { slotKey, stageCardName } from './patchbay-stage-model'
 
@@ -86,23 +86,28 @@ function utilityOf(module: PatchbayPlacedModule, utilities: readonly PatchbayUti
 }
 
 /** What an edge says: the port it leaves, the port it reaches, and the filter and gate the cable holds. */
-function edgeLabel(
+function edgeLabels(
   cable: PatchbayCable,
   count: number,
   groupNameById: ReadonlyMap<string, string>,
   channelNames: ChannelNames | undefined,
-): string {
+) {
   const out = splitOutJack(cable.fromJack)
   const inp = splitInJack(cable.toJack)
   const from = out === null ? cable.fromJack : portLabelOn(parseModuleAddr(out.module)?.kind ?? null, out.port)
   const to = inp === null ? cable.toJack : portLabelOn(parseModuleAddr(inp.module)?.kind ?? null, inp.port)
   const filter = cable.whenFilter.trim()
-  const parts = [count === 1 ? `${from} → ${to}` : `케이블 ${count}개`]
+  const parts: string[] = []
   if (filter !== '' && filter !== 'any') parts.push(humanFilterLabel(filter, channelNames))
   if (hasGate(cable.gate)) parts.push(humanGateLabel(cable.gate, groupNameById))
   if (cable.review) parts.push(`검토 ${cable.review}`)
   if (cable.excludeActor) parts.push('행위자 제외')
-  return parts.join(' · ')
+  const describe = (ports: string) => [count === 1 ? ports : `케이블 ${count}개`, ...parts].join(' · ')
+  return {
+    full: describe(`${from} → ${to}`),
+    outgoing: describe(from),
+    incoming: count === 1 ? to : '받음',
+  }
 }
 
 type EdgeLine = 'solid' | 'dotted' | 'thick'
@@ -138,16 +143,21 @@ export function diagramEdgeIds(layout: Pick<PatchbayRackLayout, 'cables'>): Read
   return new Map(layout.cables.map((routed, index) => [routed.cableId, diagramEdgeId(index)]))
 }
 
-/** In a compact view the k-th arrow belongs to the k-th set of cables. */
-export interface PatchDiagramOverview {
+interface DiagramSource {
   readonly text: string
+  /** Expanded return jacks for the picture only. The text keeps the true graph. */
+  readonly drawing?: string
+}
+
+/** In a compact view the k-th arrow belongs to the k-th set of cables. */
+export interface PatchDiagramOverview extends DiagramSource {
   readonly cableIds: readonly (readonly string[])[]
 }
 
 /** The text, or the first cable the layout and the patch disagree on: a layout made from another document than
  *  the cables, such as the server's layout of a patch edited since. */
 export type PatchDiagram =
-  | { readonly kind: 'text'; readonly text: string; readonly overview: PatchDiagramOverview | null }
+  | (DiagramSource & { readonly kind: 'text'; readonly overview: PatchDiagramOverview | null })
   | { readonly kind: 'layout_mismatch'; readonly cableId: string }
 
 export function patchDiagram(
@@ -158,6 +168,7 @@ export function patchDiagram(
 ): PatchDiagram {
   const lines = ['flowchart LR']
   const nodeAt = new Map<string, { readonly id: string; readonly address: string }>()
+  const cards = new Map<string, { readonly row: number; readonly title: string }>()
   layout.bays.forEach((bay, bayOrder) => {
     lines.push(`  subgraph b${bayOrder}["${mermaidLabel(bay.title)}"]`)
     for (const module of [...bay.modules].sort((a, b) => a.slotIndex - b.slotIndex)) {
@@ -169,6 +180,7 @@ export function patchDiagram(
       const title = utility?.kind === 'GATE' && hasGate(utility.gate)
         ? `${label} · ${humanGateLabel(utility.gate, groupNameById)}`
         : label
+      cards.set(id, { row: lines.length, title: name.title })
       lines.push(`    ${id}${nodeShape(module.kind, utility, title)}`)
     }
     lines.push('  end')
@@ -196,16 +208,36 @@ export function patchDiagram(
     edges.push({ from: from.id, to: to.id, geometry: routed.geometry, cable })
   }
 
-  const draw = (wire: DiagramCable, index: number, count: number) => {
-    const label = edgeLabel(wire.cable, count, groupNameById, channelNamesFor?.(wire.cable))
-    const line = edgeLine(wire, patch.utilities)
-    return `  ${edgeText(diagramEdgeId(index), wire.from, wire.to, line, label)}`
+  // Pele stacks the captions of self-loops on top of each other and may
+  // clip even one long label. Show each return at a separate receiving jack
+  // in the same bay. Preserve cable order, edge ids and the exported loops.
+  const draw = (links: readonly DiagramLink[]): DiagramSource => {
+    const expanded = links.some(({ first }) => first.from === first.to) ? [...lines] : null
+    const original = [...lines]
+    links.forEach(({ first: wire, cableIds }, index) => {
+      const labels = edgeLabels(wire.cable, cableIds.length, groupNameById, channelNamesFor?.(wire.cable))
+      const line = edgeLine(wire, patch.utilities)
+      const edge = (to: string, label: string) =>
+        `  ${edgeText(diagramEdgeId(index), wire.from, to, line, label)}`
+      const full = edge(wire.to, labels.full)
+      original.push(full)
+      if (expanded === null) return
+      if (wire.from !== wire.to) {
+        expanded.push(full)
+        return
+      }
+      const card = cards.get(wire.to)!
+      const jack = `in${index}`
+      expanded[card.row] += `\n    ${jack}["${mermaidLabel(`↩ ${card.title} · ${labels.incoming}`)}"]`
+      expanded.push(edge(jack, labels.outgoing))
+    })
+    return { text: original.join('\n'), drawing: expanded?.join('\n') }
   }
-  const text = lines.concat(edges.map((edge, k) => draw(edge, k, 1))).join('\n')
   const links = diagramLinks(edges)
   const overview = links.length === edges.length ? null : {
-    text: lines.concat(links.map(({ first, cableIds }, k) => draw(first, k, cableIds.length))).join('\n'),
+    ...draw(links),
     cableIds: links.map(link => link.cableIds),
   }
-  return { kind: 'text', text, overview }
+  const full = overview === null ? links : edges.map(first => ({ first, cableIds: [first.cable.id] }))
+  return { kind: 'text', ...draw(full), overview }
 }

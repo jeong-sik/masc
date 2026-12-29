@@ -109,7 +109,7 @@ describe('the panel and judges of a patch', () => {
     expect(minimum().getAttribute('aria-invalid')).toBe('false')
     const fusionHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
     await click(fusionHit)
-    expect(container.querySelector('.pb-cable--selected .pb-cable-label')?.textContent).toBe('심의 요청')
+    expect(container.querySelector('[data-caption-for="question-posted"]')?.textContent).toBe('심의 요청')
     expect(container.querySelector(fusionHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')
     expect(container.querySelector('[data-testid="pb-wake-NOW"]')).toBeNull()
     await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')

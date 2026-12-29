@@ -130,12 +130,13 @@ export function PatchDiagram(props: {
     case 'text': {
       const { overview } = diagram
       const grouped = overview !== null && !individual
-      const source = grouped ? overview.text : diagram.text
+      const { text: source, drawing } = grouped ? overview : diagram
       const ink = props.states === undefined ? null : diagramInk(layout, props.states, grouped ? overview : undefined)
       const filename = `masc-patch-${patch.id}${grouped ? '-overview' : ''}`
       return html`
         <div className="pb-diagram-figure">
           <div className="pb-diagram-options">
+            ${drawing && html`<span className="pb-diagram-note">↩ 같은 모듈로 돌아오는 받음 잭</span>`}
             ${overview && html`
               <div className="pb-diagram-modes" role="group" aria-label="선 표시 방식">
                 <button type="button" className="pc-btn" aria-pressed=${grouped} onClick=${() => setIndividual(false)}>
@@ -155,6 +156,7 @@ export function PatchDiagram(props: {
           <${PeleCanvas}
             key=${filename}
             source=${source}
+            drawing=${drawing}
             edgeColors=${ink?.edgeColors}
             filename=${`${filename}.svg`}
             label=${`${patch.name || patch.id} 흐름 그림 · ${grouped ? '연결 묶음' : '개별 케이블'}`}

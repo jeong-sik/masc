@@ -236,6 +236,17 @@ describe('patchDiagram', () => {
     for (const label of ['채널 메시지 → 채널 턴', '채널 답변 → 채널로 답장', '초대받은 손님 또는 연결된 사람', '검토 check']) {
       expect(words).toContain(squeeze(label))
     }
+    if (diagram.kind !== 'text' || !diagram.drawing) throw new Error('Missing return jacks')
+    const expanded = render(diagram.drawing).svg
+    const visible = squeeze(drawnText(expanded))
+    for (const label of ['채널 메시지', '↩ imp · 채널 턴', '채널 답변', '↩ imp · 채널로 답장',
+      '초대받은 손님 또는 연결된 사람', '검토 check']) {
+      expect(visible).toContain(squeeze(label))
+    }
+    const doc = new DOMParser().parseFromString(expanded, 'image/svg+xml')
+    expect([...doc.querySelectorAll('g.pele-edge')].map(edge => edge.getAttribute('data-id')).sort())
+      .toEqual(['c0', 'c1'])
+    for (const edge of parse(diagram.text).edges) expect(edge.to).toEqual(edge.from)
   })
 
   it('keeps the complete source and the order and membership of the folded lines', () => {

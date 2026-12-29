@@ -7,12 +7,11 @@
   padding-block: var(--sp-1) var(--sp-2);
 }
 
-:root[data-dashboard-look] .pb-deck-head > .pb-deck-actions { order: 2; }
+.pb-deck-picture { display: none; }
 
 @media screen and (not (prefers-reduced-transparency: reduce)) {
-  :root[data-dashboard-look] .pb-deck-head::before {
-    content: "";
-    order: 1;
+  :root[data-dashboard-look] .pb-deck-picture {
+    display: block;
     flex: 1 1 0;
     max-inline-size: 22rem;
     min-block-size: 3rem;
@@ -24,8 +23,8 @@
 
   /* On a wrapping toolbar, use the leftover space beside the actions. */
   @container (width < 44rem) {
-    :root[data-dashboard-look] .pb-deck-head::before {
-      order: 3;
+    :root[data-dashboard-look] .pb-deck-picture {
+      order: 1;
       min-block-size: 0;
       max-inline-size: 8rem;
     }
@@ -91,13 +90,19 @@
 
 :root[data-dashboard-look] .pb-stage-bay-head { --pb-rail-side: bottom; }
 
-:root[data-dashboard-look] .pb-sock::before {
+/* Leave silent outputs with a broken ring and receiving jacks open toward
+   the cable corridor, including on themes with a thick inner rim. */
+:root[data-dashboard-look] .pb-sock:not([data-silent="true"])::before {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
   border-radius: inherit;
   box-shadow: var(--pb-collar, inset 0 0 0 2px var(--pb-hairline));
+}
+
+:root[data-dashboard-look] .pb-sock--in::before {
+  mask-image: linear-gradient(to var(--pb-rail-side, top), transparent 24%, black 40%);
 }
 
 :root[data-dashboard-look] .pb-cable-trial {

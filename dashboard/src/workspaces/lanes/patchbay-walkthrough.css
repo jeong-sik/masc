@@ -243,8 +243,26 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
-  .pb-flow-btn { min-height: 36px; height: auto; padding-block: var(--sp-2); }
-  .pb-flow-text { flex: 1 1 auto; text-align: start; white-space: normal; }
-  .pb-flow-end { overflow-wrap: anywhere; word-break: keep-all; }
+  /* Give the route its own row. A channel name and a state on the same
+     line as both endpoints would leave each end only a few characters. */
+  .pb-flow-btn {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    text-align: start;
+    min-height: var(--mobile-touch-target-min, 44px);
+    height: auto;
+    padding-block: var(--sp-2);
+  }
+  .pb-flow-num { align-self: start; }
+  .pb-flow-text { grid-column: 2 / -1; white-space: normal; }
+  .pb-flow-end { flex: 1 1 auto; overflow-wrap: anywhere; word-break: keep-all; }
+  .pb-flow-channels {
+    grid-column: 2;
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+  .pb-flow-state { grid-column: 3; }
   .pb-cable-strip .pb-seg-item { min-height: 36px; }
 }

@@ -42,7 +42,9 @@
   fill: none;
   stroke: var(--cord-color);
   stroke-width: calc(3.3px + var(--pb-wire-extra, 0px));
-  stroke-linecap: round;
+  /* A round end extends half a stroke past each dash. On a thick selected
+     cable the two caps would meet and hide a draft or closed connection. */
+  stroke-linecap: butt;
   pointer-events: none;
   transition: stroke-width 120ms ease, opacity 120ms ease;
 }
@@ -51,7 +53,7 @@
   fill: none;
   stroke: var(--pb-sheen, white);
   stroke-width: 0.95;
-  stroke-linecap: round;
+  stroke-linecap: butt;
   opacity: 0.34;
   pointer-events: none;
   transition: opacity 120ms ease;
@@ -156,7 +158,7 @@
 .pb-cable--standby .pb-cable-core,
 .pb-cable--unknown .pb-cable-core {
   stroke-width: calc(2.35px + var(--pb-wire-extra, 0px));
-  opacity: 0.9;
+  opacity: 0.74;
 }
 
 .pb-cable--standby .pb-cable-sheen,
@@ -184,8 +186,7 @@
 .pb-cable--silent .pb-cable-core {
   stroke-width: 1.6;
   stroke-dasharray: 2 6;
-  stroke-linecap: round;
-  opacity: 0.55;
+  opacity: 0.74;
 }
 
 .pb-cable--silent .pb-cable-shadow {
@@ -199,8 +200,11 @@
 /* `undelivered` (전하지 않음): the cord did not make a delivery and has made none since, so it is drawn cut. */
 .pb-cable--undelivered .pb-cable-core {
   stroke-width: 2.2;
-  stroke-dasharray: 12 7;
   opacity: 0.88;
+}
+
+.pb-cable--undelivered :is(.pb-cable-core, .pb-cable-sheen) {
+  stroke-dasharray: 12 7;
 }
 
 /* State 4: `blocked` (차단됨) — muted dashed line + circular (×) */
@@ -215,7 +219,7 @@
 }
 
 /* Unsaved draft long-dash */
-.pb-cable--unsaved .pb-cable-core {
+.pb-cable--unsaved :is(.pb-cable-core, .pb-cable-sheen) {
   stroke-dasharray: 8 4;
 }
 
@@ -293,7 +297,7 @@
 .pb-dir-arrow--warm polygon { opacity: 0.95; }
 .pb-dir-arrow--standby polygon,
 .pb-dir-arrow--unknown polygon { opacity: 0.82; }
-.pb-dir-arrow--silent polygon { opacity: 0.48; }
+.pb-dir-arrow--silent polygon { opacity: 0.82; }
 .pb-dir-arrow--undelivered polygon { opacity: 0.95; }
 
 .pb-stop-mark circle {

@@ -9,6 +9,7 @@ import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { contrastOn } from './theme-legibility.mjs'
+import { useGalleryPalette } from './theme-palette-check.mjs'
 
 const keeper = 'dawn'
 const channel = { mappingId: 'C0123456789', name: 'sandbox' }
@@ -28,13 +29,20 @@ function prompt(key, effective, templateVariables = []) {
   }
 }
 
+async function wireContrast(rack, name, state) {
+  const ink = await contrastOn(rack, { selector: '.pb-cable--' + state + ' .pb-cable-core', property: 'stroke' })
+  assert(ink.opaque && ink.ratio >= 3, name + ' ' + state + ' wire contrast ' + ink.ratio)
+  return ink.ratio
+}
+
 // Switch themes with a connection selected. Its two ends have to land inside
 // the actual jack buttons after the heading font and the rack frame change.
 async function checkRackThemes({ page, size, choose, capture, wire, fromJack, toJack }) {
   const rack = page.getByTestId('patchbay-chassis')
   const head = page.locator('.pb-deck-head')
   const selected = await wire.elementHandle()
-  const check = async name => {
+  const check = async (name, shot) => {
+    await page.mouse.move(0, 0)
     await page.evaluate(() => document.fonts.ready)
     await head.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }))
     await waitForColours(rack)
@@ -51,24 +59,42 @@ async function checkRackThemes({ page, size, choose, capture, wire, fromJack, to
       return meets(fromJack, 0) && meets(toJack, path.getTotalLength())
     }, { selected, fromJack, toJack })
     assert(plugged, name + ' lost the selected connection or moved its ends off the jacks')
-    const controls = await head.getByRole('button').evaluateAll(buttons => buttons.every(button => {
-      const box = button.getBoundingClientRect()
-      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
-    }))
-    assert(controls, name + ' covered a rack action')
-    const wireInk = await contrastOn(rack, { selector: '.pb-cable--selected .pb-cable-core', property: 'stroke' })
-    assert(wireInk.opaque && wireInk.ratio >= 3, name + ' selected wire contrast ' + wireInk.ratio)
-    console.info('Patchbay connection', size, name, 'stroke contrast on rack base', wireInk.ratio)
+    for (const action of ['한 가닥 잇기', '신호 추적']) {
+      const reachable = await head.getByRole('button', { name: action, exact: true }).evaluate(button => {
+        const box = button.getBoundingClientRect()
+        const picture = button.closest('.pb-deck-head').querySelector('.pb-deck-picture').getBoundingClientRect()
+        const overlaps = box.left < picture.right && box.right > picture.left
+          && box.top < picture.bottom && box.bottom > picture.top
+        return !overlaps && button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+      })
+      assert(reachable, name + ' covered ' + action)
+    }
+    const picked = await wireContrast(rack, name, 'selected')
+    if (size === 'phone') {
+      const channelFits = await page.getByTestId('pb-flow-chip-1').locator('.pb-flow-channels').evaluate(node =>
+        node.clientWidth > 0 && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)
+      assert(channelFits, name + ' clipped the selected channel')
+    }
+    if (shot) await capture(page, size + '-rack-' + shot)
+    // Release the selection so the other lines return to their normal opacity.
+    await wire.press('Enter')
+    await waitForColours(rack.locator('.pb-cable--silent'))
+    const waiting = await wireContrast(rack, name, 'standby')
+    const silent = await wireContrast(rack, name, 'silent')
+    console.info('Patchbay connection', size, name, JSON.stringify({ picked, waiting, silent }))
+    await wire.press('Enter')
   }
+  await useGalleryPalette(page)
+  await check('local palette', 'palette')
   for (const theme of THEME_PRESETS) {
     await choose(theme)
-    await check(theme)
-    if (isPictureTheme(theme)) await capture(page, size + '-rack-' + theme)
+    await check(theme, isPictureTheme(theme) ? theme : null)
   }
   await setContrast(page, 'more')
-  await check('high contrast')
-  await capture(page, size + '-rack-contrast')
+  await page.locator('html[data-dashboard-look]').waitFor({ state: 'detached' })
+  await check('high contrast', 'contrast')
   await setContrast(page, 'no-preference')
+  await page.locator('html[data-dashboard-look]').waitFor({ state: 'attached' })
   await selected.dispose()
 }
 
@@ -79,6 +105,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   const passageReads = []
   const eventRef = 'a'.repeat(64)
   const rule = { keeper, writers: ['stranger', 'linked_person'], ask: ['answers_here', 'posts_elsewhere'] }
+  const passage = { waiting: null, undelivered: [], recentDeliveries: [] }
   const patch = {
     ...createEmptyPatch('channel-approval', '채널에서 부르면 답하기'),
     enabled: true, operatorAuthority: true, outsideText: [rule], judges: [own], walks: [],
@@ -87,15 +114,16 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     cables: [{
       id: 'called', fromJack: outJack(address, 'owner_mention'), toJack: inJack(address, 'inbox'),
       fromJackProduced: true, wake: 'NOW', whenFilter: 'channel:' + channel.mappingId, excludeActor: false,
-      gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
+      gate: null, judge: null, review: null, lastSubjectKey: 'channel-review-sample', lastFiredAt: 1782522101, passage,
     }, {
       id: 'last-reply', fromJack: outJack(address, 'connector_answer'), toJack: inJack(address, 'connector_reply'),
-      fromJackProduced: true, wake: 'NOW', whenFilter: 'writer:guest', excludeActor: false,
-      gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
+      // Put a silent jack beside a working one in the same themed bay.
+      fromJackProduced: false, wake: 'NOW', whenFilter: 'writer:guest', excludeActor: false,
+      gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage,
     }, {
       id: 'check-post', fromJack: outJack(address, 'tool_input'), toJack: inJack(address, 'tool_run'),
       fromJackProduced: true, wake: 'NOW', whenFilter: 'effect:posts_elsewhere', excludeActor: false,
-      gate: null, judge: own.id, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
+      gate: null, judge: own.id, review: null, lastSubjectKey: null, lastFiredAt: null, passage,
     }],
   }
   const layout = {
@@ -269,7 +297,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await page.evaluate(path => { location.hash = path }, patchbayPath(patch.id))
   await page.getByRole('button', { name: '신호 추적', exact: true }).click()
   await page.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' }).selectOption('called')
-  await page.getByRole('button', { name: 'channel-review-sample' }).click()
+  await page.getByTestId('pb-cable-passages').getByRole('button', { name: 'channel-review-sample' }).click()
   await page.getByRole('list', { name: '신호를 받은 턴' }).getByRole('link', { name: /^오류 기록/ }).waitFor()
   const fromJack = patch.cables[0].fromJack
   const toJack = patch.cables[0].toJack
@@ -286,6 +314,33 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   assert.equal(await wire.getAttribute('aria-pressed'), 'true')
   assert.ok(await wire.evaluate(el => el === document.activeElement), 'Picking a wire keeps focus on the rack')
   await checkRackThemes({ page, size, choose, capture, wire, fromJack, toJack })
+  if (!phone) {
+    // Hover a different cord crossing the picked one's caption. Inspect
+    // actual paint order without making the label intercept clicks.
+    const rack = page.getByTestId('patchbay-chassis')
+    await reveal(rack)
+    const other = page.getByTestId('patchbay-cable-last-reply').getByRole('button')
+    const point = await other.evaluate(path => {
+      for (const fraction of [0.06, 0.94, 0.12, 0.88, 0.5]) {
+        const pt = path.getPointAtLength(path.getTotalLength() * fraction).matrixTransform(path.getScreenCTM())
+        if (document.elementFromPoint(pt.x, pt.y) === path) return { x: pt.x, y: pt.y }
+      }
+      throw new Error('The reply cable is unreachable')
+    })
+    await page.mouse.move(point.x, point.y)
+    await rack.locator('[data-cable-id="last-reply"].pb-cable--hovered').waitFor()
+    const caption = rack.locator('[data-caption-for="called"]')
+    assert.ok(await caption.evaluate(tag => {
+      const box = tag.getBoundingClientRect()
+      const x = box.left + box.width / 2
+      const y = box.top + box.height / 2
+      const cords = [...tag.ownerSVGElement.querySelectorAll('.pb-cable-core')]
+      return document.elementFromPoint(x, y)?.matches('.pb-cable-hit')
+        && cords.every(cord => cord.compareDocumentPosition(tag) & Node.DOCUMENT_POSITION_FOLLOWING)
+    }), 'A crossing cable painted over the picked caption or the caption intercepted clicks')
+    await capture(page, size + '-rack-hover')
+    await page.mouse.move(0, 0)
+  }
   const openSettings = page.getByRole('button', { name: '선택한 연결 보기' })
   await openSettings.click()
   const inspector = page.getByRole('complementary', { name: '선택한 연결' })
@@ -305,18 +360,34 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await focusedWire.waitFor()
   await capture(page, size + '-wire-settings-closed')
 
+  await choose('metro')
+  await reveal(page.getByTestId('patchbay-chassis'))
+  await capture(page, size + '-rack-jacks')
   await page.getByTestId('pb-view-stage').click()
   const stageWire = page.getByTestId('pb-stage-wire-called')
   await stageWire.press('Enter')
-  await choose('metro')
+  await choose('city')
   assert.equal(await stageWire.getAttribute('aria-pressed'), 'true')
   await reveal(page.getByTestId('pb-stage'))
   await capture(page, size + '-rack-stages')
   await page.getByTestId('pb-view-diagram').click()
-  const picture = page.getByTestId('pb-diagram').getByRole('img')
-  await picture.evaluate(img => img.decode())
+  const picture = page.getByTestId('pb-diagram').locator('img.pc-img')
+  const previous = await picture.evaluate(async img => {
+    await img.decode()
+    return img.currentSrc
+  })
   await choose('najeon')
-  await picture.evaluate(img => img.decode())
+  await page.waitForFunction(previous => {
+    const img = document.querySelector('[data-testid="pb-diagram"] img.pc-img')
+    return img?.complete && img.naturalWidth > 0 && img.currentSrc !== previous
+  }, previous)
+  const jacks = await picture.evaluate(async img => {
+    await img.decode()
+    const svg = decodeURIComponent(img.currentSrc.slice(img.currentSrc.indexOf(',') + 1))
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    return [...doc.querySelectorAll('text')].filter(node => node.textContent.includes('↩')).length
+  })
+  assert.equal(jacks, patch.cables.length, 'Each local return has its own receiving jack')
   await reveal(page.getByTestId('pb-diagram'))
   await capture(page, size + '-rack-diagram')
   await page.getByTestId('pb-view-shelf').click()
@@ -363,6 +434,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await cable.getByTestId('pb-cable-gate-kind').selectOption('always_closed')
   await cable.getByTestId('pb-cable-pulse').click()
   await cable.locator('[data-result="blocked"]').waitFor()
+  const rack = page.getByTestId('patchbay-chassis')
+  await wireContrast(rack, 'machine', 'closed')
   await reveal(cable)
   await capture(page, size + '-guided-cable-blocked')
   await cable.getByTestId('pb-cable-gate-kind').selectOption('always_open')
@@ -373,9 +446,9 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
 
   await cable.getByTestId('pb-cable-gate-kind').selectOption('approval_clear')
   await start.click({ modifiers: ['Shift'] })
-  const rack = page.getByTestId('patchbay-chassis')
   const stopped = rack.locator('[data-cable-id][data-preview-stop="dynamic"][data-pulsing="false"]')
-  const stopLabel = stopped.locator('.pb-preview-stop')
+  await stopped.waitFor()
+  const stopLabel = rack.locator('[data-preview-for] .pb-preview-stop')
   await stopLabel.waitFor()
   await reveal(rack)
   assert.ok(await stopLabel.evaluate(element => {

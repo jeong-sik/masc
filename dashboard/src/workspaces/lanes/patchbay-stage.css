@@ -239,6 +239,7 @@
 
 .pb-stage-wire[data-geometry="FEEDBACK"] .pb-stage-wire-line {
   stroke: var(--stage-wire-color);
+  stroke-linecap: butt;
   stroke-dasharray: 7 4;
 }
 

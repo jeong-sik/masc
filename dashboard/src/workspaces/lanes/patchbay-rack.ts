@@ -1375,6 +1375,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 <span>패치 케이블</span>
                 ${onLivePatch && approvalPath && transport.approvalRoute && html`<span>서버 공용 승인</span>`}
               </div>
+              <span className="pb-deck-picture" aria-hidden="true"></span>
               <div className="pb-deck-actions">
                 ${offersGuide && html`
                   <button type="button" className="pb-btn" aria-expanded=${guiding}

@@ -140,15 +140,42 @@ let test_checkpoint_header_and_io_gates () =
    | Checkpoint_header.Header_body_mismatch_rescan_required _ -> ()
    | Checkpoint_header.Header_verified_against_body ->
        Alcotest.fail "expected Header_body_mismatch_rescan_required on torn write");
-  let forecast =
-    Checkpoint_header.forecast_next_request
-      ~compaction_threshold_bps:8000
-      decoded
+  let predict ?(compaction_threshold_bps = 8000) h =
+    Checkpoint_header.forecast_next_request ~compaction_threshold_bps h
   in
+  let forecast = unwrap_wire "forecast" (predict decoded) in
   Alcotest.(check bool)
     "86% context utilization triggers pre-turn compaction"
     true
     forecast.should_compact_before_turn;
+  Alcotest.(check int) "estimated utilization in basis points" 8600 forecast.utilization_bps;
+  Alcotest.(check int) "available tokens" 28_000 forecast.headroom_tokens;
+  let another_storage = body_blob ^ String.make 200_000 ' ' in
+  let padded =
+    { decoded with checkpoint_bytes = String.length another_storage;
+                   checkpoint_sha256 = Checkpoint_header.sha256_hex another_storage }
+    |> Checkpoint_header.encode_head_summary_wire |> unwrap_wire "encode padded head"
+    |> Checkpoint_header.decode_head_summary_wire |> unwrap_wire "decode padded head"
+  in
+  Alcotest.(check bool) "same prompt, different storage envelope" true
+    (predict padded = Ok forecast);
+  Alcotest.(check bool) "caller can set a higher threshold" false
+    (unwrap_wire "threshold" (predict ~compaction_threshold_bps:8601 padded)).should_compact_before_turn;
+  Alcotest.(check bool) "negative threshold cannot force compaction" true
+    (Result.is_error (predict ~compaction_threshold_bps:(-1) decoded));
+  let equal = { decoded with estimated_prompt_tokens = max_int; context_window_tokens = max_int } in
+  Alcotest.(check int) "no intermediate wrap" 10_000
+    (unwrap_wire "full" (predict equal)).utilization_bps;
+  List.iter
+    (fun bad ->
+      match predict bad with
+      | Error (Checkpoint_header.Invalid_summary_field _) -> ()
+      | Error err -> Alcotest.fail (Checkpoint_header.wire_error_to_string err)
+      | Ok _ -> Alcotest.fail "invalid context was forecast")
+    [ { decoded with context_window_tokens = 0 }
+    ; { decoded with estimated_prompt_tokens = -1 }
+    ; { equal with context_window_tokens = 1 }
+    ];
   let f1 =
     Checkpoint_header.make_turn_frame
       ~seq:1

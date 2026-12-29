@@ -46,15 +46,8 @@ val reconcile_head_with_body :
   body_blob:string ->
   body_reconciliation
 
-type pressure_source =
-  | Tool_schema_pressure
-  | Memory_recall_pressure
-  | Transcript_history_pressure
-  | Balanced_budget
-
 type request_forecast = {
   utilization_bps : int;
-  dominant_pressure : pressure_source;
   should_compact_before_turn : bool;
   headroom_tokens : int;
 }
@@ -80,7 +73,13 @@ val decode_head_summary_wire : string -> (turn_head_summary, wire_error) result
 val forecast_next_request :
   compaction_threshold_bps:int ->
   turn_head_summary ->
-  request_forecast
+  (request_forecast, wire_error) result
+(** Estimate utilization from [estimated_prompt_tokens] and
+    [context_window_tokens] only. The checkpoint is a storage representation.
+    Its length cannot attribute model input to history, tools, or memory.
+    The supplied threshold is compared to utilization rounded down to basis
+    points. Negative thresholds, invalid token budgets, and unrepresentable
+    results are errors. *)
 
 type turn_frame = {
   seq : int;

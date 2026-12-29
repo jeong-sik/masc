@@ -8,4 +8,4 @@
  (name checkpoint_header)
  (public_name masc.checkpoint_header)
  (wrapped true)
- (libraries yojson))
+ (libraries yojson zarith))

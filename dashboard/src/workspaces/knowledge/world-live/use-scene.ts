@@ -19,6 +19,8 @@ import { readSquare } from './world-board'
 const LEDGER = ['candle_ledger'] as const
 
 export interface LiveWorldProps {
+  readonly scope: MemoryScope
+  readonly setScope: (scope: MemoryScope) => void
   readonly limits: MemoryTabWorldMemoryQuery$data['worldMemory']['observerLimits'] | null
   readonly memory: WorldMemoryChronology | 'loading' | 'unavailable' | 'stale'
   readonly current: WorldMemoryNow | 'loading' | 'unavailable' | 'stale'

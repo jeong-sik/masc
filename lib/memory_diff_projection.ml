@@ -197,16 +197,7 @@ module World_balance = struct
         Ids.empty
         snapshot.facts
     in
-    let current =
-      List.fold_left
-        (fun n (fact : T.world_fact) ->
-           if T.is_active_lifecycle fact.lifecycle
-              && not (T.is_private_scope fact.scope || Ids.mem fact.fact_id hidden)
-           then n + 1
-           else n)
-        0
-        snapshot.facts
-    in
+    let current = List.length history.active_facts in
     let checked =
       let* () = require verified in
       let* first, future, selected = cut range history in
@@ -715,6 +706,12 @@ let claim_change_kind_name = function
   | Retracted -> "retracted"
 ;;
 
+type world_current_ref =
+  { current_id : string
+  ; current_revision : int
+  ; current_category : string
+  }
+
 type world_claim_change =
   { seq : int
   ; recorded_at : float option
@@ -725,6 +722,7 @@ type world_claim_change =
   ; summary : string
   ; claim : string
   ; previous_claim : string option
+  ; current_ref : world_current_ref option
   }
 
 type world_added_edge =
@@ -732,6 +730,7 @@ type world_added_edge =
   ; recorded_at : float option
   ; from_fact_id : string
   ; relation : World_memory_changes.relation option
+  ; current_ref : world_current_ref option
   }
 
 type world_updated_index =
@@ -746,7 +745,8 @@ type world_change =
   | World_index of world_updated_index
 
 type world_diff =
-  { observed_rev : int
+  { store_state : World_memory_changes.store_state
+  ; observed_rev : int
   ; range : diff_range_view
   ; total_claims_now : int
   ; retrieval_heat : unit -> heat_counts option
@@ -756,7 +756,7 @@ type world_diff =
   }
 
 (* [None] for a change that may not be shown. *)
-let world_change (event : World_memory_types.change_event)
+let project_change ~current_ref (event : World_memory_types.change_event)
       (change : World_memory_changes.shared_change) =
   let seq = event.seq in
   let recorded_at =
@@ -769,6 +769,7 @@ let world_change (event : World_memory_types.change_event)
          ; recorded_at
          ; kind
          ; fact_id = event.target_id
+         ; current_ref = current_ref event.target_id
          ; revision = current.version_revision
          ; actor = event.actor
          ; summary = event.summary
@@ -784,10 +785,16 @@ let world_change (event : World_memory_types.change_event)
   | Claim_updated { previous; current } -> claim Updated ~previous current
   | Claim_retracted { previous; current } -> claim Retracted ~previous current
   | Shared_edge relation ->
-    Some (World_edge { seq; recorded_at; from_fact_id = event.target_id; relation })
+    Some
+      (World_edge
+         { seq; recorded_at; from_fact_id = event.target_id; relation
+         ; current_ref = current_ref event.target_id
+         })
   | Shared_index -> Some (World_index { seq; recorded_at; target_id = event.target_id })
   | Private_change | Missing_change_evidence -> None
 ;;
+
+let world_change = project_change ~current_ref:(Fun.const None)
 
 let lacks_evidence : World_memory_changes.shared_change -> bool = function
   | Missing_change_evidence -> true
@@ -795,7 +802,7 @@ let lacks_evidence : World_memory_changes.shared_change -> bool = function
   | Shared_edge _ | Shared_index | Private_change -> false
 ;;
 
-let world_changes filter (history : World_memory_changes.balance_snapshot) =
+let world_changes ?(current_ref = Fun.const None) filter (history : World_memory_changes.balance_snapshot) =
   let in_range =
     List.filter
       (fun ((event : World_memory_types.change_event), _) ->
@@ -804,7 +811,7 @@ let world_changes filter (history : World_memory_changes.balance_snapshot) =
       history.changes
   in
   let missing = List.length (List.filter (fun (_, change) -> lacks_evidence change) in_range) in
-  List.filter_map (fun (event, change) -> world_change event change) in_range, missing
+  List.filter_map (fun (event, change) -> project_change ~current_ref event change) in_range, missing
 ;;
 
 let world_changes_in_period ~from_unix ~to_unix =
@@ -822,9 +829,10 @@ let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
       Error
         ("world memory db unavailable: " ^ World_memory_db.error_to_string (Db_unavailable detail))
   in
-  let reads_fact = World_memory_types.fact_readable ~reads_keeper in
+  let permitted = Workspace_memory_visibility.for_projection ~reads_keeper in
+  let reads_fact = World_memory_types.fact_readable ~reads_keeper:permitted in
   let* ({ Changes.retained_from_seq; observed_rev; _ } as history) =
-    Changes.read_balance_snapshot ~reads_keeper ~base_path
+    Changes.read_balance_snapshot ~reads_keeper:permitted ~base_path
     |> Result.map_error (fun error ->
          "world memory history unavailable: " ^ World_memory_db.error_to_string error)
   in
@@ -837,10 +845,19 @@ let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
       Librarian_history_window.Revisions (from_rev, to_rev), Some from_rev, to_rev
   in
   let from_unix, to_unix = window_bounds filter in
-  let changes, missing_evidence = world_changes filter history in
+  let active = history.active_facts in
+  let references = Hashtbl.create (List.length active) in
+  List.iter (fun (fact : World_memory_types.world_fact) ->
+    Hashtbl.replace references fact.fact_id
+      { current_id = fact.fact_id
+      ; current_revision = fact.revision
+      ; current_category = Keeper_memory_os_types.category_to_string fact.category
+      }) active;
+  let changes, missing_evidence = world_changes ~current_ref:(Hashtbl.find_opt references) filter history in
   let total_claims_now, end_total = World_balance.counts ~reads_fact ~range:filter history in
   Ok
-    { observed_rev
+    { store_state = history.store_state
+    ; observed_rev
     ; range = { end_total; from_rev; to_rev = Some to_rev; from_unix; to_unix }
     ; total_claims_now
     ; retrieval_heat =

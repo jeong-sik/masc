@@ -15,10 +15,9 @@ val make_fields :
     parent:string ->
     field:string ->
     (authorized, Gql_field_error.t) result) ->
-  writer_typ:
-    ('ctx, (string * Keeper_memory_writer_health.row) option) Gql_field_error.Schema.typ ->
+  world:'ctx Graphql_world_memory_and_skills.fields ->
   ('ctx, unit) Gql_field_error.Schema.field list
-(** [[ keeperMemoryDiff; worldMemoryDiff ]]. [writer_typ] is the graph's type of
+(** [[ keeperMemoryDiff; worldMemoryDiff ]]. [world] shares the graph's store state, edge kind, observer limits and type of
     a Keeper's Memory writer, named by its Keeper.
 
     [keeperMemoryDiff] answers only for a Keeper that [reads_keeper] lets the

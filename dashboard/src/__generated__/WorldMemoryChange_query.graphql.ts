@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c2e8788ad3d3fcc8e13392ddb07e542b>>
+ * @generated SignedSource<<2ee69149f0bb4f1f6eec82748b7164d0>>
  * @lightSyntaxTransform
  */
 
@@ -35,6 +35,47 @@ v1 = {
   "args": null,
   "kind": "ScalarField",
   "name": "recordedAt",
+  "storageKey": null
+},
+v2 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "kind",
+  "storageKey": null
+},
+v3 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "claimId",
+  "storageKey": null
+},
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "revision",
+  "storageKey": null
+},
+v5 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "WorldMemoryDiffCurrentRef",
+  "kind": "LinkedField",
+  "name": "currentRef",
+  "plural": false,
+  "selections": [
+    (v3/*:: as any*/),
+    (v4/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "category",
+      "storageKey": null
+    }
+  ],
   "storageKey": null
 };
 return {
@@ -141,27 +182,9 @@ return {
                         "selections": [
                           (v0/*:: as any*/),
                           (v1/*:: as any*/),
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "kind",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "claimId",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "revision",
-                            "storageKey": null
-                          },
+                          (v2/*:: as any*/),
+                          (v3/*:: as any*/),
+                          (v4/*:: as any*/),
                           {
                             "alias": null,
                             "args": null,
@@ -189,7 +212,8 @@ return {
                             "kind": "ScalarField",
                             "name": "previousClaim",
                             "storageKey": null
-                          }
+                          },
+                          (v5/*:: as any*/)
                         ],
                         "type": "WorldMemoryDiffClaimChange",
                         "abstractKey": null
@@ -206,6 +230,7 @@ return {
                             "name": "fromFactId",
                             "storageKey": null
                           },
+                          (v5/*:: as any*/),
                           {
                             "alias": null,
                             "args": null,
@@ -265,6 +290,14 @@ return {
                                 "args": null,
                                 "kind": "ScalarField",
                                 "name": "toClaim",
+                                "storageKey": null
+                              },
+                              (v2/*:: as any*/),
+                              {
+                                "alias": null,
+                                "args": null,
+                                "kind": "ScalarField",
+                                "name": "reason",
                                 "storageKey": null
                               }
                             ],

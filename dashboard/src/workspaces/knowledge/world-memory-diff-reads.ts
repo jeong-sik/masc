@@ -109,6 +109,13 @@ export function worldMemoryChangeRead(seq: number): WorldMemoryChangeRead {
   return read
 }
 
+/** The standalone reader does not publish to the analysis store. A later
+ * return to the graph must check both the period and any link anew. */
+export function forgetWorldAnalysis() {
+  for (const read of Object.values(worldMemoryDiffReads)) read.forget()
+  for (const read of changeReads.values()) read.forget()
+}
+
 /** What a view can say of the changes it asked for. */
 export type WorldMemoryHistoryStatus = 'loading' | 'failed' | 'unavailable' | 'ready'
 

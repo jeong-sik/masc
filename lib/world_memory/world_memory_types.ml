@@ -58,6 +58,7 @@ type edge_kind =
   | Supersedes
   | Refines
   | Contradicts
+[@@deriving enumerate]
 
 let edge_kind_to_string = function
   | Supersedes -> "supersedes"

@@ -64,9 +64,16 @@ val reader_head
     or zero when there is none. Use the same projection as the digest.
     This does not resolve any edge texts. *)
 
+type store_state = Missing | Available
+[@@deriving enumerate]
+
 type balance_snapshot =
-  { inventory : World_memory_snapshot.t
+  { store_state : store_state
+        (** From the same read as the inventory. An existing, empty store is [Available]. *)
+  ; inventory : World_memory_snapshot.t
         (** Every fact: the comparison needs them all. *)
+  ; active_facts : world_fact list
+        (** Only the active, shared facts visible to this reader at this same read. *)
   ; changes : (change_event * shared_change) list
   ; retained_from_seq : int option
         (** The first retained change that this reader gets. *)

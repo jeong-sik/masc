@@ -29,7 +29,7 @@ export function worldMemoryGraphqlBody({ claims = [], edges = [], ...said }: Wor
     ...said,
     claims: claims.map((claim) => ({
       stage: 'CANONICAL', supportingKeepers: [], supportCount: claim.supportingKeepers?.length ?? 0,
-      category: 'fact', scope: 'workspace', facets: [], revision: 1, ...claim,
+      category: 'fact', scope: 'workspace', facets: [], revision: 1, updatedSeq: 1, ...claim,
     })),
     edges: edges.map((edge) => ({ reason: '', createdSeq: 0, ...edge })),
   }

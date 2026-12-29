@@ -9344,9 +9344,12 @@ type WorldMemoryClaim {
   scope: String!
   facets: [String!]!
   revision: Int!
+  updatedSeq: Int!
 }
 
 type WorldMemoryDiff {
+  storeState: WorldMemoryState!
+  observerLimits: WorldObserverLimits!
   observedRev: Int!
   range: MemoryDiffRange!
   totalClaimsNow: Int!
@@ -9360,6 +9363,7 @@ type WorldMemoryDiffAddedEdge {
   seq: Int!
   recordedAt: Float
   fromFactId: String!
+  currentRef: WorldMemoryDiffCurrentRef
   replacement: WorldMemoryDiffReplacement
   endpoints: WorldMemoryDiffEndpoints
 }
@@ -9376,6 +9380,7 @@ type WorldMemoryDiffClaimChange {
   summary: String!
   claim: String!
   previousClaim: String
+  currentRef: WorldMemoryDiffCurrentRef
 }
 
 enum WorldMemoryDiffClaimChangeKind {
@@ -9384,10 +9389,18 @@ enum WorldMemoryDiffClaimChangeKind {
   RETRACTED
 }
 
+type WorldMemoryDiffCurrentRef {
+  claimId: String!
+  revision: Int!
+  category: String!
+}
+
 type WorldMemoryDiffEndpoints {
   toFactId: String!
   fromClaim: String!
   toClaim: String!
+  kind: WorldMemoryEdgeKind!
+  reason: String!
 }
 
 type WorldMemoryDiffReplacement {

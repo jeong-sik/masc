@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7d18f924a219b23836b80558bc38b392>>
+ * @generated SignedSource<<985745268330bfae1b0751fd9f168e70>>
  * @lightSyntaxTransform
  */
 
@@ -9,12 +9,20 @@
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
 export type WorldMemoryDiffClaimChangeKind = "ADDED" | "RETRACTED" | "UPDATED" | "%future added value";
+export type WorldMemoryEdgeKind = "CONTRADICTS" | "REFINES" | "SUPERSEDES" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type WorldMemoryChronologyModel_diff$data = {
   readonly changes: ReadonlyArray<{
     readonly __typename: "WorldMemoryDiffAddedEdge";
+    readonly currentRef: {
+      readonly category: string;
+      readonly claimId: string;
+      readonly revision: number;
+    } | null | undefined;
     readonly endpoints: {
       readonly fromClaim: string;
+      readonly kind: WorldMemoryEdgeKind;
+      readonly reason: string;
       readonly toClaim: string;
       readonly toFactId: string;
     } | null | undefined;
@@ -31,6 +39,11 @@ export type WorldMemoryChronologyModel_diff$data = {
     readonly actor: string;
     readonly claim: string;
     readonly claimId: string;
+    readonly currentRef: {
+      readonly category: string;
+      readonly claimId: string;
+      readonly revision: number;
+    } | null | undefined;
     readonly kind: WorldMemoryDiffClaimChangeKind;
     readonly previousClaim: string | null | undefined;
     readonly recordedAt: number | null | undefined;
@@ -66,6 +79,6 @@ const node: ReaderInlineDataFragment = {
   "name": "WorldMemoryChronologyModel_diff"
 };
 
-(node as any).hash = "7472cc3c2c1c76fc41b1fee72adb6b91";
+(node as any).hash = "a395f4f255e2100d7f15f974c7e674cc";
 
 export default node;

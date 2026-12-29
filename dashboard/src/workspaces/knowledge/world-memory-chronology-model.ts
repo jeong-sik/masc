@@ -32,11 +32,13 @@ const diffFragment = graphql`
         summary
         claim
         previousClaim
+        currentRef { claimId revision category }
       }
       ... on WorldMemoryDiffAddedEdge {
         seq
         recordedAt
         fromFactId
+        currentRef { claimId revision category }
         replacement {
           predecessorFactId
           predecessorClaim
@@ -46,6 +48,8 @@ const diffFragment = graphql`
           toFactId
           fromClaim
           toClaim
+          kind
+          reason
         }
       }
       ... on WorldMemoryDiffUpdatedIndex {
@@ -94,6 +98,7 @@ export interface WorldMemoryChronicleEvent {
   readonly category: string | null
   /** The memory the change touched, when it is on the map now. */
   readonly currentClaimId: string | null
+  readonly currentRevision?: number | null
   readonly relation?: WorldMemoryChronicleRelation
   /** The map and log could not yet establish one reader-visible revision. */
   readonly relationReadMismatch?: boolean
@@ -158,8 +163,14 @@ export function visibleRelation(edge: WorldMemoryEdge, claims: WorldMemoryNow['c
   return claims.has(edge.fromFactId) && claims.has(edge.toFactId)
 }
 
-function claimEvent(change: ClaimChange, timestampSec: number, now: WorldMemoryNow): WorldMemoryChronicleEvent | null {
-  const current = now.claims.get(change.claimId)
+function currentAtRead(id: string, ref: ClaimChange['currentRef'], map?: WorldMemoryNow) {
+  // An explicit map belongs to the graph overlay. The reader uses the
+  // server's active, shared reference from the history transaction itself.
+  return map ? map.claims.get(id) : ref?.claimId === id ? ref : undefined
+}
+
+function claimEvent(change: ClaimChange, timestampSec: number, now?: WorldMemoryNow): WorldMemoryChronicleEvent | null {
+  const current = currentAtRead(change.claimId, change.currentRef, now)
   const event = {
     seq: change.seq,
     timestampSec,
@@ -168,7 +179,7 @@ function claimEvent(change: ClaimChange, timestampSec: number, now: WorldMemoryN
     summary: change.summary,
     authorKeeper: change.actor,
     category: current?.category ?? null,
-    currentClaimId: current?.claimId ?? null,
+    currentClaimId: current?.claimId ?? null, currentRevision: current?.revision ?? null,
   }
   const before = change.previousClaim ?? null
   switch (change.kind) {
@@ -191,9 +202,21 @@ function claimEvent(change: ClaimChange, timestampSec: number, now: WorldMemoryN
   }
 }
 
-function relationOf(change: AddedEdge, now: WorldMemoryNow, readsAgree: boolean): WorldMemoryChronicleRelation | undefined {
-  // The sentence of a replaced memory comes with the log alone. It is shown only while the log and the map are of the
-  // same moment: a memory that is private by now would still be in the older of the two.
+export function readEdgeKind(kind: NonNullable<AddedEdge['endpoints']>['kind']): WorldEdgeKind | null {
+  switch (kind) {
+    case 'SUPERSEDES': return 'supersedes'
+    case 'REFINES': return 'refines'
+    case 'CONTRADICTS': return 'contradicts'
+    default: {
+      const unnamed: '%future added value' = kind
+      void unnamed
+      return null
+    }
+  }
+}
+
+function relationOf(change: AddedEdge, now: WorldMemoryNow | undefined, readsAgree: boolean): WorldMemoryChronicleRelation | undefined {
+  // A graph overlay must also confirm it has the corresponding map.
   if (!readsAgree) return undefined
   if (change.replacement) {
     return {
@@ -203,15 +226,16 @@ function relationOf(change: AddedEdge, now: WorldMemoryNow, readsAgree: boolean)
       retiredPredecessorId: change.replacement.predecessorFactId,
     }
   }
-  // The live map confirms access and the direction of this very edge.
-  // Its claim texts may have changed since the relation was recorded.
-  const edge = now.edges.get(change.seq)
   const pair = change.endpoints
-  if (!edge || !pair || edge.fromFactId !== change.fromFactId || edge.toFactId !== pair.toFactId
-    || !visibleRelation(edge, now.claims)) return undefined
-  const [sourceTitle, resultTitle] = edge.kind === 'contradicts'
+  if (!pair || pair.toFactId === change.fromFactId) return undefined
+  const edge = now?.edges.get(change.seq)
+  if (now && (!edge || edge.fromFactId !== change.fromFactId || edge.toFactId !== pair.toFactId
+    || !visibleRelation(edge, now.claims))) return undefined
+  const kind = edge?.kind ?? readEdgeKind(pair.kind)
+  if (!kind) return undefined
+  const [sourceTitle, resultTitle] = kind === 'contradicts'
     ? [pair.fromClaim, pair.toClaim] : [pair.toClaim, pair.fromClaim]
-  return { kind: edge.kind, sourceTitle, resultTitle, reason: edge.reason }
+  return { kind, sourceTitle, resultTitle, reason: edge?.reason ?? pair.reason }
 }
 
 const NO_CLAIM = {
@@ -219,13 +243,13 @@ const NO_CLAIM = {
   currentClaimId: null,
 } as const
 
-function chronicleEvent(change: Change, now: WorldMemoryNow, readsAgree: boolean): WorldMemoryChronicleEvent | null {
+function chronicleEvent(change: Change, now: WorldMemoryNow | undefined, readsAgree: boolean): WorldMemoryChronicleEvent | null {
   switch (change.__typename) {
     case 'WorldMemoryDiffClaimChange':
       return change.recordedAt == null ? null : claimEvent(change, change.recordedAt, now)
     case 'WorldMemoryDiffAddedEdge': {
       if (change.recordedAt == null) return null
-      const current = now.claims.get(change.fromFactId)
+      const current = currentAtRead(change.fromFactId, change.currentRef, now)
       return {
         ...NO_CLAIM,
         seq: change.seq,
@@ -233,7 +257,7 @@ function chronicleEvent(change: Change, now: WorldMemoryNow, readsAgree: boolean
         timestampSec: change.recordedAt,
         factId: change.fromFactId,
         category: current?.category ?? null,
-        currentClaimId: current?.claimId ?? null,
+        currentClaimId: current?.claimId ?? null, currentRevision: current?.revision ?? null,
         relationReadMismatch: !readsAgree,
         relation: relationOf(change, now, readsAgree),
       }
@@ -252,10 +276,10 @@ function chronicleEvent(change: Change, now: WorldMemoryNow, readsAgree: boolean
 /** A change without a date has no place in a chronology. No period brings one, only a change asked for by its number. */
 export function buildWorldMemoryChronology(
   diff: WorldMemoryChronologyModel_diff$key,
-  now: WorldMemoryNow,
+  now?: WorldMemoryNow,
 ): WorldMemoryChronology {
   const { observedRev, missingEvidence, retainedFromSeq, range, changes } = readInlineData(diffFragment, diff)
-  const events = changes.flatMap((change) => chronicleEvent(change, now, observedRev === now.observedRev) ?? [])
+  const events = changes.flatMap((change) => chronicleEvent(change, now, !now || observedRev === now.observedRev) ?? [])
   events.sort((left, right) => right.timestampSec - left.timestampSec || right.seq - left.seq)
   return {
     events,

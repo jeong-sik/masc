@@ -15,6 +15,7 @@ import { recycleNodesInto } from 'relay-runtime'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { MemoryTabDiff_query$key } from '../../__generated__/MemoryTabDiff_query.graphql'
 import type { LiveWorldProps } from './world-live/use-scene'
+import { useWorldReader, type CurrentReading } from './world-reader'
 import type {
   MemoryTabWorldMemoryQuery,
   MemoryTabWorldMemoryQuery$data,
@@ -52,7 +53,7 @@ import { useLateRead } from '../../core/late-read'
 import { observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
 import { TIME_WINDOW_PARAM, TIME_WINDOWS, timeWindow, type TimeWindow } from '../../core/time-window'
 import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
-import { fetchRelayQuery } from '../../core/relay-environment'
+import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
 import { answerRoot, type StoreReadReceipt, useStoreRead } from '../../core/relay-store-read'
 import { type ApiError, decodeFailed } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -79,12 +80,12 @@ import {
   type WorldMemoryChronologySelection, type WorldMemoryChronologyView,
 } from './world-memory-chronology'
 import {
-  buildWorldMemoryChronology, indexWorldMemoryNow, visibleRelation,
+  buildWorldMemoryChronology, indexWorldMemoryNow, readEdgeKind, visibleRelation,
   type WorldMemoryChronicleEvent, type WorldMemoryRelationRevisionRef,
 } from './world-memory-chronology-model'
 import { WorldMemoryDiffChanges, WorldMemoryDiffFlow, WorldMemoryDiffTotals, type ClaimChangeKind } from './world-memory-diff'
 import {
-  WORLD_MEMORY_READS, WORLD_MEMORY_TOPICS, WORLD_MEMORY_TTL_MS, worldMemoryDiffReads, worldMemoryHistoryStatus,
+  WORLD_MEMORY_READS, WORLD_MEMORY_TOPICS, WORLD_MEMORY_TTL_MS, forgetWorldAnalysis, worldMemoryDiffReads, worldMemoryHistoryStatus,
   type WorldMemoryChangeRead,
 } from './world-memory-diff-reads'
 import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './world-memory-relation-matrix'
@@ -129,11 +130,10 @@ const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, change: nu
 
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
-// A cache entry collects its topics over its lifetime. The live reader uses
-// the map without the job panel, so a writer wakeup must not stale that map.
+// The analytical view includes the writer status. The separate reader
+// subscribes only to changes of the shared store.
 const WRITER_READS: readonly ServerRead[] = ['world_writers']
 const WITH_WRITERS = { key: 'kn:memory:world', topics: [...WORLD_MEMORY_TOPICS, ...noticeNamesFor(WRITER_READS)] }
-const LIVE_MAP = { key: 'kn:memory:live', topics: WORLD_MEMORY_TOPICS }
 const liveWorld = createPreloadableLazy<LiveWorldProps>(async () => (await import('./world-live/live-world')).LiveWorld)
 
 const diffFragment = graphql`
@@ -165,7 +165,7 @@ interface WorldMemoryBundle {
 }
 
 const memoryTabWorldMemoryQuery = graphql`
-  query MemoryTabWorldMemoryQuery {
+  query MemoryTabWorldMemoryQuery($includeWriters: Boolean!) {
     worldMemory {
       state
       observerLimits { questionChars excerptChars }
@@ -184,6 +184,7 @@ const memoryTabWorldMemoryQuery = graphql`
         scope
         facets
         revision
+        updatedSeq
       }
       edges {
         fromFactId
@@ -192,7 +193,7 @@ const memoryTabWorldMemoryQuery = graphql`
         reason
         createdSeq
       }
-      writers {
+      writers @include(if: $includeWriters) {
         errorCount
         warnCount
         keepers {
@@ -222,7 +223,6 @@ const memoryTabWorldMemoryQuery = graphql`
 
 type RelayWorldMemory = MemoryTabWorldMemoryQuery$data['worldMemory']
 type RelayWorldClaim = RelayWorldMemory['claims'][number]
-type RelayWorldEdge = RelayWorldMemory['edges'][number]
 type RelayWorldWriter = NonNullable<RelayWorldMemory['writers']>['keepers'][number]
 
 function worldMemoryDecodeError(detail: string): ApiError {
@@ -259,24 +259,6 @@ function mapWorldMemoryStage(
       return 'superseded'
     case 'MOLTED':
       return 'molted'
-    default: {
-      const _: '%future added value' = raw
-      void _
-      return null
-    }
-  }
-}
-
-function mapWorldMemoryEdgeKind(
-  raw: RelayWorldEdge['kind'],
-): WorldMemoryEdge['kind'] | null {
-  switch (raw) {
-    case 'SUPERSEDES':
-      return 'supersedes'
-    case 'REFINES':
-      return 'refines'
-    case 'CONTRADICTS':
-      return 'contradicts'
     default: {
       const _: '%future added value' = raw
       void _
@@ -388,6 +370,7 @@ function mapWorldMemoryData(
       scope: asNonEmptyString(c.scope),
       facets: c.facets.filter((fc) => fc.trim().length > 0),
       revision: Number.isSafeInteger(c.revision) ? c.revision : null,
+      updatedSeq: Number.isSafeInteger(c.updatedSeq) ? c.updatedSeq : null,
     })
   }
 
@@ -395,7 +378,7 @@ function mapWorldMemoryData(
   for (const e of data.edges) {
     const fromFactId = asNonEmptyString(e.fromFactId)
     const toFactId = asNonEmptyString(e.toFactId)
-    const kind = mapWorldMemoryEdgeKind(e.kind)
+    const kind = readEdgeKind(e.kind)
     if (kind === null) {
       return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryEdgeKind: ${String(e.kind)}`))
     }
@@ -484,24 +467,24 @@ function mapWorldMemoryData(
   })
 }
 
-function loadWorld(reading: typeof LIVE_MAP, reason: FetchReason) {
+function loadWorld(reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldMemoryBundle>(
-    reading.key,
+    WITH_WRITERS.key,
     async (signal) => {
       const res = await fetchRelayQuery<MemoryTabWorldMemoryQuery>(
         memoryTabWorldMemoryQuery,
-        {},
+        { includeWriters: true },
         { signal },
       )
       if (!res.ok) return res
       const read = mapWorldMemoryData(res.value.worldMemory)
       // Every Keeper that saves a memory names this read, and most leave the shared ones as they were. What did not
       // change stays the same object, so the map of it is not laid out again.
-      const last = resourceCache.peek<WorldMemoryBundle>(reading.key)
+      const last = resourceCache.peek<WorldMemoryBundle>(WITH_WRITERS.key)
       return read.ok && last?.kind === 'value' ? ok(recycleNodesInto(last.data, read.value)) : read
     },
-    { ttlMs: WORLD_MEMORY_TTL_MS, topics: reading.topics, reason },
+    { ttlMs: WORLD_MEMORY_TTL_MS, topics: WITH_WRITERS.topics, reason },
   )
 }
 
@@ -521,7 +504,47 @@ function readHistory(picks: readonly (WorldMemoryChangeRead | null)[], reason: F
   return [...new Set([worldMemoryDiffReads[timeWindow.peek()], ...picks])].map((read) => read?.refresh(reason))
 }
 
+async function readCurrent(signal: AbortSignal): Promise<Result<CurrentReading, ApiError>> {
+  const res = await fetchRelaySnapshot<MemoryTabWorldMemoryQuery>(
+    memoryTabWorldMemoryQuery, { includeWriters: false }, { signal, noStore: true },
+  )
+  if (!res.ok) return res
+  const read = mapWorldMemoryData(res.value.worldMemory)
+  if (!read.ok) return read
+  const { world, edges, observerLimits } = read.value
+  if (world.ledgerState !== 'available') return err(worldMemoryDecodeError('월드 메모리를 확인할 수 없습니다.'))
+  return ok({
+    scope: 'current', limits: observerLimits,
+    current: indexWorldMemoryNow(world.claims, edges, world.observedRev),
+  })
+}
+
+function LiveMemoryTab() {
+  const root = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(root)
+  const reader = useWorldReader(readCurrent)
+  useLayoutEffect(() => {
+    // A later refusal or removal in this reader supersedes the closed
+    // analysis view, even on a quick return within its TTL.
+    resourceCache.clearKey(WITH_WRITERS.key)
+    forgetWorldAnalysis()
+  }, [])
+  return html`<div ref=${root} className="kn-scroll-body">
+    <${Suspense} fallback=${html`<p role="status">세계 지도를 펼치는 중…</p>`}>
+      <${liveWorld.Component} ...${reader} />
+    <//>
+  </div>`
+}
+
 export function MemoryTab(props: WorkspaceViewProps) {
+  const { route } = props
+  const query = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
+  if (canAccessMemberWorkspace(authSession.value) && query?.[MEMORY_SECTION_QUERY] === 'live'
+    && !query.claim && !query.keeper) return html`<${LiveMemoryTab} key=${sessionEpoch.value} />`
+  return html`<${MemoryAnalysis} ...${props} />`
+}
+
+function MemoryAnalysis(props: WorkspaceViewProps) {
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const directRequestAccess = isSharedWorkspaceReadOnly(session) ? 'shared' : canReadMember ? 'available' : 'unavailable'
@@ -530,10 +553,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const { route } = props
   const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
-  const showsLive = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'live'
-    && !memoryQuery.claim && !memoryQuery.keeper
-  const reading = showsLive ? LIVE_MAP : WITH_WRITERS
-  const worldObs = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(reading.key).value
+  const worldObs = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(WITH_WRITERS.key).value
   const worldLate = useLateRead(worldObs)
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
   const worldClaims = world?.claims
@@ -560,7 +580,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
   const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
   const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
-  const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob && !showsLive
+  const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob
   const opener = useRef<HTMLButtonElement | null>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
   const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
@@ -629,24 +649,19 @@ export function MemoryTab(props: WorkspaceViewProps) {
   }, [epoch, canReadMember])
   useEffect(() => {
     if (!canReadMember) return
-    // The two subscriptions must not give the same reader two competing
-    // maps. A manual read or a refusal here supersedes the previous view,
-    // including a request that is still in flight on a fast return.
-    resourceCache.clearKey(reading === LIVE_MAP ? WITH_WRITERS.key : LIVE_MAP.key)
-    void loadWorld(reading, 'mount')
-  }, [epoch, canReadMember, reading])
+    void loadWorld('mount')
+  }, [epoch, canReadMember])
   useEffect(() => {
     setBrushRange(null)
   }, [activeWin, epoch, canReadMember])
   useEffect(() => {
-    if (canReadMember && (routeLink || linkedId)) void loadWorld(reading, 'mount')
-  }, [canReadMember, routeLink, linkedKind, linkedId, epoch, reading])
+    if (canReadMember && (routeLink || linkedId)) void loadWorld('mount')
+  }, [canReadMember, routeLink, linkedKind, linkedId, epoch])
   useEffect(() => {
-    if (worldObs.kind === 'value' && !worldObs.stale
-        && diffObs.kind === 'value' && !diffObs.stale) markViewSynced()
-  }, [worldObs, diffObs])
+    if (hasFreshWorld && hasFreshDiff) markViewSynced()
+  }, [hasFreshWorld, hasFreshDiff, worldObs, diffObs])
 
-  const reread = (reason: FetchReason) => Promise.all([loadWorld(reading, reason), ...readHistory([picked.read, linked.read], reason)])
+  const reread = (reason: FetchReason) => Promise.all([loadWorld(reason), ...readHistory([picked.read, linked.read], reason)])
   // The notice of a changed memory says nothing of what two Keepers asked each other.
   const rereadWithRequests = (reason: FetchReason) => {
     setDirectRequestRefreshVersion((version) => version + 1)
@@ -656,7 +671,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     void (cause === 'changed' ? reread('sse') : rereadWithRequests('sse'))
   })
   useFollowedReads(WRITER_READS, (cause) => {
-    if (!showsLive && cause === 'changed') void loadWorld(WITH_WRITERS, 'sse')
+    if (cause === 'changed') void loadWorld('sse')
   })
 
   const worldCategories = useMemo(() => {
@@ -1047,26 +1062,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
     const firstSearch = root.querySelector<HTMLInputElement>('input[type="search"]')
     firstSearch?.setAttribute('data-shortcut-search', 'true')
   }, [diving, visibleSection])
-
-  if (showsLive) {
-    const log = diffRoot?.worldMemoryDiff
-    // An older log can still name a memory which is now private.
-    const memory: LiveWorldProps['memory'] = historyStatus === 'loading' || worldObs.kind === 'loading' ? 'loading'
-      : world?.ledgerState !== 'available' || !chronology || log?.__typename !== 'WorldMemoryDiff'
-        || worldObs.kind !== 'value' || diffObs.kind !== 'value' || worldObs.refreshError || diffObs.refreshError ? 'unavailable'
-      : !hasFreshDiff || !hasFreshWorld
-        || log.observedRev !== freshWorldRevision ? 'stale' : chronology
-    const current: LiveWorldProps['current'] = worldObs.kind === 'loading' ? 'loading'
-      : world?.ledgerState !== 'available' || worldObs.kind !== 'value' || worldObs.refreshError ? 'unavailable'
-      : !hasFreshWorld ? 'stale' : worldNow
-    return html`<div ref=${memoryRootRef} className="kn-scroll-body">
-      <${Suspense} fallback=${html`<p role="status">세계 지도를 펼치는 중…</p>`}>
-        <${liveWorld.Component} key=${epoch} memory=${memory} current=${current}
-          limits=${worldObs.kind === 'value' ? worldObs.data.observerLimits : null}
-          onRefresh=${() => void reread('manual')} />
-      <//>
-    </div>`
-  }
 
   const failingJobs = world?.writers?.errorCount ?? 0
   // On the way down: a press on the linked change itself comes after this, and is waited for. The map tells of

@@ -11,7 +11,7 @@ import { Guide, memoryRange, retarget, type Citation, type Draft } from './guide
 import { Inspector } from './inspector'
 import { choose, legendFor, openPlace, VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
-import { readingScene, type MemoryScope } from './scene'
+import { readingScene } from './scene'
 import { useScene, type LiveWorldProps } from './use-scene'
 import './live-world.css'
 
@@ -23,7 +23,7 @@ function sameSelection(a: Selection | null, b: Selection | null) {
 }
 
 export function LiveWorld(props: LiveWorldProps) {
-  const [memoryScope, setMemoryScope] = useState<MemoryScope>('changes')
+  const { scope: memoryScope, setScope: setMemoryScope } = props
   const { scene, refresh } = useScene(props, memoryScope)
   const [pick, setPick] = useState<Selection | null>(null)
   const [draft, compose] = useState<Draft | null>(null)

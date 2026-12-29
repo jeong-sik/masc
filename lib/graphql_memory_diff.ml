@@ -137,7 +137,16 @@ let unavailable_typ () =
 
 (* ---- World Memory ---- *)
 
-let world_change_typ () =
+let world_change_typ ~edge_kind_typ =
+  let current_ref =
+    let required name typ (read : Mdp.world_current_ref -> _) = required name typ read in
+    Schema.obj "WorldMemoryDiffCurrentRef"
+      ~fields:
+        [ required "claimId" Schema.string (fun ref -> ref.current_id)
+        ; required "revision" Schema.int (fun ref -> ref.current_revision)
+        ; required "category" Schema.string (fun ref -> ref.current_category)
+        ]
+  in
   let change = Schema.union "WorldMemoryDiffChange" in
   let claim_change =
     let kind =
@@ -157,6 +166,7 @@ let world_change_typ () =
         ; required "summary" Schema.string (fun change -> change.summary)
         ; required "claim" Schema.string (fun change -> change.claim)
         ; field "previousClaim" Schema.string (fun change -> change.previous_claim)
+        ; field "currentRef" current_ref (fun change -> change.current_ref)
         ]
   in
   let added_edge =
@@ -169,6 +179,8 @@ let world_change_typ () =
           [ required "toFactId" (fun r -> r.edge.to_fact_id)
           ; required "fromClaim" (fun r -> r.from_claim)
           ; required "toClaim" (fun r -> r.to_claim)
+          ; field "kind" (Schema.non_null edge_kind_typ) (fun (r : World_memory_changes.relation) -> r.edge.kind)
+          ; required "reason" (fun r -> r.edge.reason)
           ]
     in
     let replacement =
@@ -190,6 +202,7 @@ let world_change_typ () =
         [ required "seq" Schema.int (fun edge -> edge.seq)
         ; field "recordedAt" Schema.float (fun edge -> edge.recorded_at)
         ; required "fromFactId" Schema.string (fun edge -> edge.from_fact_id)
+        ; field "currentRef" current_ref (fun edge -> edge.current_ref)
         ; field "replacement" replacement (fun edge ->
             Option.bind edge.relation World_memory_changes.replacement)
         ; field "endpoints" endpoints (fun edge ->
@@ -219,13 +232,15 @@ let world_change_typ () =
   change, as_change
 ;;
 
-let world_diff_typ ~range ~retrieval_heat =
-  let change, as_change = world_change_typ () in
+let world_diff_typ ~range ~retrieval_heat ~(world : _ Graphql_world_memory_and_skills.fields) =
+  let change, as_change = world_change_typ ~edge_kind_typ:world.edge_kind_typ in
   let field name typ (read : Mdp.world_diff -> _) = field name typ read in
   let required name typ read = field name (Schema.non_null typ) read in
   Schema.obj "WorldMemoryDiff"
     ~fields:
-      [ required "observedRev" Schema.int (fun diff -> diff.observed_rev)
+      [ required "storeState" world.store_state_typ (fun diff -> diff.store_state)
+      ; required "observerLimits" world.observer_limits_typ (fun _ -> ())
+      ; required "observedRev" Schema.int (fun diff -> diff.observed_rev)
       ; required "range" range (fun diff -> diff.range)
       ; required "totalClaimsNow" Schema.int (fun diff -> diff.total_claims_now)
       ; Schema.io_field "retrievalHeat" ~typ:retrieval_heat ~args:Arg.[]
@@ -407,17 +422,17 @@ let keeper_diff_typ ~range ~retrieval_heat ~writer_typ =
 let make_fields
     ~(authorize :
        _ -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
-    ~writer_typ =
+    ~(world : _ Graphql_world_memory_and_skills.fields) =
   let range = range_typ () in
   let retrieval_heat = retrieval_heat_typ () in
   let unavailable = unavailable_typ () in
   let keeper_result = Schema.union "KeeperMemoryDiffResult" in
   let keeper_as_diff =
-    Schema.add_type keeper_result (keeper_diff_typ ~range ~retrieval_heat ~writer_typ)
+    Schema.add_type keeper_result (keeper_diff_typ ~range ~retrieval_heat ~writer_typ:world.writer_typ)
   in
   let keeper_as_unavailable = Schema.add_type keeper_result unavailable in
   let world_result = Schema.union "WorldMemoryDiffResult" in
-  let world_as_diff = Schema.add_type world_result (world_diff_typ ~range ~retrieval_heat) in
+  let world_as_diff = Schema.add_type world_result (world_diff_typ ~range ~retrieval_heat ~world) in
   let world_as_unavailable = Schema.add_type world_result unavailable in
   let open Result.Syntax in
   [ Schema.io_field "keeperMemoryDiff"

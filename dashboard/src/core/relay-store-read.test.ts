@@ -107,6 +107,24 @@ describe('core/relay-store-read', () => {
     expect(reads.count()).toBe(2)
   })
 
+  it('requires a fresh answer after closing a view even inside the same session and TTL', async () => {
+    const read = newRead()
+    let finish!: (response: Response) => void
+    const requests = stubReads(nth => nth === 1
+      ? jsonResponse(answer([clientRow('c1', 'original')]))
+      : new Promise(resolve => { finish = resolve }))
+    await read.refresh('mount')
+    expect(storeReadOpening(read).kind).toBe('readable')
+    read.forget()
+    expect(storeReadOpening(read).kind).toBe('reading')
+    const next = read.refresh('mount')
+    await vi.waitFor(() => expect(requests.count()).toBe(2))
+    expect(storeReadOpening(read).kind).toBe('reading')
+    finish(jsonResponse(answer()))
+    await next
+    expect(storeReadOpening(read).kind).toBe('readable')
+  })
+
   it('lets the query reference go when the session epoch moves on', async () => {
     const read = newRead()
     stubReads(() => jsonResponse(answer()))

@@ -14,7 +14,7 @@ import { providerUsageHistoryReadyGqlBody } from '../src/test-support/runtime-ac
 import { sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.ts'
 import { modelWindow, toolSeriesGqlBody } from '../src/test-support/tool-series-graphql.ts'
 import { normalizeWikiGraphqlFixture } from '../src/test-support/wiki-graphql.ts'
-import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
+import { exampleObserverLimits, worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
 import { scheduleFailuresPath } from '../src/workspaces/work/schedule-observation.ts'
 
 export const documentId = 'artifact-' + 'b'.repeat(32)
@@ -78,14 +78,17 @@ export function routeQuery(request) {
       return Response.json(worldMemoryGraphqlBody({
         claims: [{ claimId: 'c-1', claim: '오늘 일정', supportingKeepers: ['dawn'] }],
       }))
+    case 'WorldReaderQuery':
     case 'WorldMemoryDiffReadsQuery': {
       const toUnix = Date.parse(iso) / 1000
       return data({ worldMemoryDiff: {
+        storeState: 'AVAILABLE', observerLimits: exampleObserverLimits,
         __typename: 'WorldMemoryDiff', observedRev: 1, missingEvidence: 0, retainedFromSeq: 1,
         range: { endTotal: 1, fromUnix: toUnix - 86_400, toUnix },
         retrievalHeat: { hot: 1, warm: 0, cold: 0, neverRetrieved: 0 },
         changes: [{
           __typename: 'WorldMemoryDiffClaimChange', seq: 1, recordedAt: toUnix - 3_600, kind: 'ADDED', claimId: 'c-1',
+          currentRef: { claimId: 'c-1', revision: 1, category: 'fact' },
           revision: 1, actor: 'dawn', summary: '일정', claim: '오늘 일정', previousClaim: null,
         }],
       } })

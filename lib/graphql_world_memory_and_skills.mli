@@ -19,6 +19,9 @@ type 'ctx fields =
   { verification_requests_field : ('ctx, unit) Gql_field_error.Schema.field
   ; skills_field : ('ctx, unit) Gql_field_error.Schema.field
   ; world_memory_field : ('ctx, unit) Gql_field_error.Schema.field
+  ; store_state_typ : ('ctx, World_memory_changes.store_state option) Gql_field_error.Schema.typ
+  ; edge_kind_typ : ('ctx, World_memory_types.edge_kind option) Gql_field_error.Schema.typ
+  ; observer_limits_typ : ('ctx, unit option) Gql_field_error.Schema.typ
   ; writer_typ :
       ('ctx, (string * Keeper_memory_writer_health.row) option)
       Gql_field_error.Schema.typ

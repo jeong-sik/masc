@@ -97,6 +97,9 @@ export interface StoreRead<Q extends OperationType> extends StoreReadAnswers {
   refresh(reason: FetchReason, fetchImpl?: typeof fetch): Promise<Observed<StoreReadReceipt>>
   /** A change has made the answer stale: the next read is not kept by the TTL, and one asked for while a read is out starts when that read ends. */
   invalidate(): void
+  /** Release a closed view's answer. A later opening must obtain a new
+   * receipt, even when this session still owns the normalized records. */
+  forget(): void
 }
 
 export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>): StoreRead<Q> {
@@ -142,7 +145,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     })
     if (!res.ok) return res
     const current = preparation.peek()
-    if (current.kind === 'awaiting_answer' && current.environment === environment) {
+    if (!abort.aborted && current.kind === 'awaiting_answer' && current.environment === environment) {
       preparation.value = { kind: 'answered', environment, queryRef: current.queryRef }
     }
     answers.value += 1
@@ -172,7 +175,15 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     if (!resourceCache.isFetching(spec.key)) resourceCache.invalidateKey(spec.key)
   }
 
-  return { key: spec.key, operation, preparation, answers, refresh, invalidate, refuse }
+  function forget(): void {
+    const current = preparation.peek()
+    if (current.kind === 'unprepared') return
+    resourceCache.clearKey(spec.key)
+    current.queryRef.dispose()
+    preparation.value = { kind: 'unprepared' }
+  }
+
+  return { key: spec.key, operation, preparation, answers, refresh, invalidate, refuse, forget }
 }
 
 /** A read that did not answer, as `resourceCache` records it. */

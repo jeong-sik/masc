@@ -12,6 +12,9 @@ type 'ctx fields =
   { verification_requests_field : ('ctx, unit) Schema.field
   ; skills_field : ('ctx, unit) Schema.field
   ; world_memory_field : ('ctx, unit) Schema.field
+  ; store_state_typ : ('ctx, World_memory_changes.store_state option) Schema.typ
+  ; edge_kind_typ : ('ctx, World_memory_types.edge_kind option) Schema.typ
+  ; observer_limits_typ : ('ctx, unit option) Schema.typ
   ; writer_typ :
       ('ctx, (string * Keeper_memory_writer_health.row) option) Schema.typ
   }
@@ -27,6 +30,9 @@ let make_fields (type ctx)
     val verification_requests_field : (ctx, unit) Schema.field
     val skills_field : (ctx, unit) Schema.field
     val world_memory_field : (ctx, unit) Schema.field
+    val world_memory_state_typ : (ctx, World_memory_changes.store_state option) Schema.typ
+    val world_memory_edge_kind_typ : (ctx, World_memory_types.edge_kind option) Schema.typ
+    val observer_limits_typ : (ctx, unit option) Schema.typ
     val world_memory_writer_typ :
       (ctx, (string * Keeper_memory_writer_health.row) option) Schema.typ
   end = struct
@@ -200,21 +206,16 @@ let make_fields (type ctx)
     (* their edges, the digest, and each Librarian writer.                       *)
     (* ------------------------------------------------------------------------- *)
 
-    type world_memory_state =
-      | World_memory_missing
-      | World_memory_available
-    [@@deriving enumerate]
-
     let world_memory_state_name = function
-      | World_memory_missing -> "MISSING"
-      | World_memory_available -> "AVAILABLE"
+      | World_memory_changes.Missing -> "MISSING"
+      | World_memory_changes.Available -> "AVAILABLE"
 
     let world_memory_state_typ =
       Schema.enum "WorldMemoryState"
         ~values:
           (List.map
              (fun v -> Schema.enum_value (world_memory_state_name v) ~value:v)
-             all_of_world_memory_state)
+             World_memory_changes.all_of_store_state)
 
     type world_memory_stage =
       | World_memory_stage_working
@@ -245,28 +246,17 @@ let make_fields (type ctx)
              (fun v -> Schema.enum_value (world_memory_stage_name v) ~value:v)
              all_of_world_memory_stage)
 
-    type world_memory_edge_kind =
-      | World_memory_edge_supersedes
-      | World_memory_edge_refines
-      | World_memory_edge_contradicts
-    [@@deriving enumerate]
-
-    let world_memory_edge_kind = function
-      | World_memory_types.Supersedes -> World_memory_edge_supersedes
-      | World_memory_types.Refines -> World_memory_edge_refines
-      | World_memory_types.Contradicts -> World_memory_edge_contradicts
-
     let world_memory_edge_kind_name = function
-      | World_memory_edge_supersedes -> "SUPERSEDES"
-      | World_memory_edge_refines -> "REFINES"
-      | World_memory_edge_contradicts -> "CONTRADICTS"
+      | World_memory_types.Supersedes -> "SUPERSEDES"
+      | World_memory_types.Refines -> "REFINES"
+      | World_memory_types.Contradicts -> "CONTRADICTS"
 
     let world_memory_edge_kind_typ =
       Schema.enum "WorldMemoryEdgeKind"
         ~values:
           (List.map
              (fun v -> Schema.enum_value (world_memory_edge_kind_name v) ~value:v)
-             all_of_world_memory_edge_kind)
+             World_memory_types.all_of_edge_kind)
 
     type world_memory_writer_state =
       | World_memory_writer_booting
@@ -486,6 +476,10 @@ let make_fields (type ctx)
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]
               ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.revision)
+          ; Schema.field "updatedSeq"
+              ~typ:(Schema.non_null Schema.int)
+              ~args:Arg.[]
+              ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.updated_seq)
           ]
 
     let world_memory_edge_typ =
@@ -503,7 +497,7 @@ let make_fields (type ctx)
               ~typ:(Schema.non_null world_memory_edge_kind_typ)
               ~args:Arg.[]
               ~resolve:(fun _ (e : World_memory_types.world_edge) ->
-                world_memory_edge_kind e.kind)
+                e.kind)
           ; Schema.field "reason"
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
@@ -572,7 +566,7 @@ let make_fields (type ctx)
 
     type world_memory_read =
       { wm_view : World_memory_view.t
-      ; wm_writers : Keeper_memory_writer_health.section
+      ; wm_writers : Keeper_memory_writer_health.section Lazy.t
       }
 
     let world_memory_available (r : world_memory_read) =
@@ -597,8 +591,8 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ (r : world_memory_read) ->
                 match r.wm_view with
-                | World_memory_view.Missing -> World_memory_missing
-                | World_memory_view.Available _ -> World_memory_available)
+                | World_memory_view.Missing -> World_memory_changes.Missing
+                | World_memory_view.Available _ -> World_memory_changes.Available)
           ; Schema.field "observerLimits" ~typ:(Schema.non_null observer_limits_typ) ~args:Arg.[]
               ~doc:"Question and excerpt limits in Unicode scalar values, including any ellipsis."
               ~resolve:(fun _ _ -> ())
@@ -626,18 +620,22 @@ let make_fields (type ctx)
                 match world_memory_available r with
                 | None -> []
                 | Some a -> a.edges)
-          ; Schema.field "writers"
+          ; Schema.io_field "writers"
               ~typ:world_memory_writers_typ
               ~args:Arg.[]
               ~resolve:(fun _ (r : world_memory_read) ->
-                match r.wm_writers with
-                | Keeper_memory_writer_health.Section_none_in_process -> None
+                let section =
+                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                    Lazy.force r.wm_writers)
+                in
+                match section with
+                | Keeper_memory_writer_health.Section_none_in_process -> Ok None
                 | Section_running { error_count; warn_count; keepers } ->
-                    Some
+                    Ok (Some
                       { wm_error_count = error_count
                       ; wm_warn_count = warn_count
                       ; wm_keepers = keepers
-                    })
+                      }))
           ; Schema.field "log"
               ~typ:world_memory_log_typ
               ~args:Arg.[]
@@ -922,9 +920,8 @@ let make_fields (type ctx)
                         ~base_path:auth.config.base_path)))
 
     (* Executes on a pool domain ([Graphql_execution.create]'s [pool_fields]):
-       the root reads the store and the writers' logs there, and every field
-       below it takes its value from what the root read. A field added below it
-       that reaches state of the main domain breaks that. *)
+       the root reads the store. Only the writers field reads turn logs.
+       Neither may reach state of the main domain. *)
     let world_memory_field =
       Schema.io_field "worldMemory"
         ~typ:(Schema.non_null world_memory_typ)
@@ -933,16 +930,15 @@ let make_fields (type ctx)
           match authorize info.ctx ~parent:"Query" ~field:"worldMemory" with
           | Error msg -> Error msg
           | Ok { config; reads_keeper; verification_page = _ } ->
-              (* Reads world_memory.db, and each writer's turn log. A fact comes
-                 from Keepers and a writer row names one, so both are judged by
-                 the caller's per-Keeper read right. *)
+              (* A fact comes from Keepers and a writer row names one, so
+                 both are judged by the caller's per-Keeper read right. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                   Result.map
                     (fun wm_view ->
                        { wm_view
                        ; wm_writers =
-                           Keeper_memory_writer_health.section
-                             ~visible:reads_keeper ~config
+                           lazy (Keeper_memory_writer_health.section
+                               ~visible:reads_keeper ~config)
                        })
                     (World_memory_view.read ~reads_keeper ~base_path:config.base_path))
               |> Result.map_error (fun err ->
@@ -953,5 +949,8 @@ let make_fields (type ctx)
   { verification_requests_field = M.verification_requests_field
   ; skills_field = M.skills_field
   ; world_memory_field = M.world_memory_field
+  ; store_state_typ = M.world_memory_state_typ
+  ; edge_kind_typ = M.world_memory_edge_kind_typ
+  ; observer_limits_typ = M.observer_limits_typ
   ; writer_typ = M.world_memory_writer_typ
   }

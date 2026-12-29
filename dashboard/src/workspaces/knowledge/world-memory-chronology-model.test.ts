@@ -65,6 +65,29 @@ describe('World Memory chronology', () => {
     expect(event(9)).toMatchObject({ currentClaimId: null, category: null, authorKeeper: null })
   })
 
+  it('uses the reader-visible references and dated relationship from the log without joining another read', () => {
+    const at = '2026-12-02T10:00:00Z'
+    const currentRef = { claimId: 'port', revision: 4, category: 'fact' }
+    const endpoints = { toFactId: 'tide', fromClaim: 'Port open', toClaim: 'Low tide', reason: 'Exception' }
+    const diff = answered({ changes: [
+      claimChange({ seq: 2, at, claimId: 'port', revision: 1, claim: 'Under repair', currentRef }),
+      addedEdge({ seq: 3, at, fromFactId: 'port', currentRef, endpoints: { ...endpoints, kind: 'REFINES' } }),
+      addedEdge({ seq: 4, at, fromFactId: 'port', currentRef, endpoints: { ...endpoints, kind: 'CONTRADICTS' } }),
+      claimChange({ seq: 5, at, claimId: 'another', claim: 'Also open', currentRef }),
+      addedEdge({ seq: 6, at, fromFactId: 'old', endpoints: null, currentRef: null }),
+    ] })
+    const { events } = buildWorldMemoryChronology(diff)
+    expect(events.map(row => row.seq)).toEqual([6, 5, 4, 3, 2])
+    expect(events[4]).toMatchObject({ revision: 1, claimLabel: 'Under repair', currentClaimId: 'port', currentRevision: 4 })
+    expect(events[3]?.relation).toEqual({
+      kind: 'refines', sourceTitle: 'Low tide', resultTitle: 'Port open', reason: 'Exception',
+    })
+    expect(events[2]?.relation).toMatchObject({ kind: 'contradicts', sourceTitle: 'Port open', resultTitle: 'Low tide' })
+    expect(events[1]?.currentClaimId).toBeNull()
+    expect(events[0]?.relation).toBeUndefined()
+    expect(events[0]?.currentClaimId).toBeNull()
+  })
+
   it('orders changes of one moment by their numbers', () => {
     const at = '2026-12-02T10:00:00.124567Z'
     const chronology = buildWorldMemoryChronology(answered({

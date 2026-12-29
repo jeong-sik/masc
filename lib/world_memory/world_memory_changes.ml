@@ -184,8 +184,13 @@ let reader_head shown events =
   |> World_memory_change_log.head
 ;;
 
+type store_state = Missing | Available
+[@@deriving enumerate]
+
 type balance_snapshot =
-  { inventory : World_memory_snapshot.t
+  { store_state : store_state
+  ; inventory : World_memory_snapshot.t
+  ; active_facts : world_fact list
   ; changes : (change_event * shared_change) list
   ; retained_from_seq : int option
   ; observed_rev : int
@@ -194,7 +199,9 @@ type balance_snapshot =
   }
 
 let nothing =
-  { inventory = World_memory_snapshot.empty
+  { store_state = Missing
+  ; inventory = World_memory_snapshot.empty
+  ; active_facts = []
   ; changes = []
   ; retained_from_seq = None
   ; observed_rev = 0
@@ -236,7 +243,9 @@ let balance ~reads_keeper (inventory, events, report) =
       (fun ((event : change_event), change) -> if advances_reader change then Some event else None)
       changes
   in
-  { inventory
+  { store_state = Available
+  ; inventory
+  ; active_facts = shown.current.visible_facts
   ; changes
   ; retained_from_seq =
       (match told with

@@ -61,6 +61,14 @@ type claim_change_kind =
 
 val claim_change_kind_name : claim_change_kind -> string
 
+(** The active, shared version at the time the history was read.
+    Never substitutes today's sentence for a recorded one. *)
+type world_current_ref =
+  { current_id : string
+  ; current_revision : int
+  ; current_category : string
+  }
+
 (** In every change, [recorded_at] is [None] when the stored time is not a
     date. *)
 type world_claim_change =
@@ -73,6 +81,7 @@ type world_claim_change =
   ; summary : string
   ; claim : string
   ; previous_claim : string option
+  ; current_ref : world_current_ref option
   }
 
 type world_added_edge =
@@ -80,6 +89,7 @@ type world_added_edge =
   ; recorded_at : float option
   ; from_fact_id : string
   ; relation : World_memory_changes.relation option
+  ; current_ref : world_current_ref option
   }
 
 type world_updated_index =
@@ -96,7 +106,8 @@ type world_change =
 val world_change
   : World_memory_types.change_event -> World_memory_changes.shared_change -> world_change option
 (** One entry from [World_memory_changes.read_balance_snapshot], as shown in
-    the World diff. [None] for private or unproven changes. *)
+    the World diff. [None] for private or unproven changes.
+    Only [read_world] also resolves [current_ref] against the active facts. *)
 
 val world_changes_in_period :
   from_unix:float -> to_unix:float -> World_memory_changes.balance_snapshot ->
@@ -105,7 +116,8 @@ val world_changes_in_period :
     bounds of an earlier World diff. Both endpoints are included. *)
 
 type world_diff =
-  { observed_rev : int  (** The newest change this reader gets, [0] for none. *)
+  { store_state : World_memory_changes.store_state
+  ; observed_rev : int  (** The newest change this reader gets, [0] for none. *)
   ; range : diff_range_view
   ; total_claims_now : int
   ; retrieval_heat : unit -> heat_counts option

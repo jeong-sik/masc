@@ -65,6 +65,8 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
     world: { claims: [{ claimId: 'wf-1', claim: '부두 개방' }] } as WorldMemorySaid,
     holdWorld: null as Promise<void> | null,
     holdCurator: null as Promise<void> | null,
+    holdHistory: null as Promise<void> | null,
+    maps: [] as unknown[],
     ledger,
     balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
@@ -78,12 +80,17 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
       host.requests.push(JSON.parse(String(init?.body)))
       return host.answer()
     }
-    if (log.asks(input, init)) return log.answer(input, init)
+    if (log.asks(input, init)) {
+      const response = log.answer(input, init)
+      if (host.holdHistory) await host.holdHistory
+      return response
+    }
     switch (graphqlOperation(input, init)) {
       case 'WorldProposalQuery':
         host.comparisons.push(graphqlVariables(input, init))
         return host.compare()
       case 'MemoryTabWorldMemoryQuery':
+        host.maps.push(graphqlVariables(input, init))
         if (host.holdWorld) await host.holdWorld
         return Response.json(worldMemoryGraphqlBody({
           ...host.world,
@@ -155,9 +162,9 @@ afterEach(() => {
 })
 
 it('uses the received scalar limit, keeps the full overlong draft, then sends the corrected question', async () => {
-  const { host, view, click } = openWorld()
+  const { host, view, click, log } = openWorld()
   await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
-  host.world = { ...host.world, observerLimits: { questionChars: 3, excerptChars: 17 } }
+  log.observerLimits = { questionChars: 3, excerptChars: 17 }
   click('다시 읽기')
   await view.findByText(/최대 17자까지 발췌/)
   const question = view.getByRole('textbox')
@@ -417,13 +424,13 @@ it('rereads writer health without interrupting a live search and revalidates rea
     await waitFor(() => expect(observerLastEventId.value).toBe('2'))
     expect(source()).toBe(original)
     expect(document.activeElement).toBe(search)
-    expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
+    expect(log.operations).toEqual(['WorldMemoryDiffReadsQuery', 'WorldReaderQuery'])
 
-    host.holdWorld = new Promise<void>(resolve => { release = resolve })
+    host.holdHistory = new Promise<void>(resolve => { release = resolve })
     log.changes = [...log.changes, change(3, '항로 변경')]
     host.revision = log.observedRev = 3
     notify(3, { dataset: 'world_memory' })
-    await waitFor(() => expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_24H']))
+    await waitFor(() => expect(log.operations).toEqual(['WorldMemoryDiffReadsQuery', 'WorldReaderQuery', 'WorldReaderQuery']))
     expect(source()).toBeNull()
     expect(view.queryByText('부두 개방')).toBeNull()
     expect(document.activeElement).toBe(search)
@@ -473,7 +480,9 @@ it.each([
     await view.findByText('사관의 답변')
     const search = view.getByRole('searchbox')
     search.focus()
-    host.holdWorld = new Promise<void>(resolve => { release = resolve })
+    const pending = new Promise<void>(resolve => { release = resolve })
+    if (kind === 'personal') host.holdHistory = pending
+    else host.holdWorld = pending
     host.world = { claims: [] }
     log.changes = []
     notify(1, notice)
@@ -485,7 +494,13 @@ it.each([
     expect(document.activeElement).toBe(search)
     fireEvent.submit(view.getByRole('textbox').closest('form')!)
     expect(host.requests).toHaveLength(1)
-    await waitFor(() => expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_24H']))
+    if (kind === 'personal') {
+      await waitFor(() => expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_24H']))
+      expect(host.maps).toEqual([])
+    } else {
+      await waitFor(() => expect(host.maps).toEqual([{ includeWriters: false }, { includeWriters: false }]))
+      expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
+    }
     release()
     await view.findByRole('button', { name: /· 월드 메모리 · 0건/ })
     expect(view.getByRole('button', { name: '분류 읽기' })).toBeTruthy()
@@ -579,11 +594,10 @@ it('cannot reopen a withdrawn claim by going back to a different memory view wit
   host.world = { claims: [{ claimId: 'wf-west', claim: '서쪽 정박지' }] }
   click('다시 읽기')
   await view.findByRole('button', { name: /서쪽 정박지/ })
-  await waitFor(() => expect(resourceCache.observe('kn:memory:diff:24h').value).toMatchObject({
-    kind: 'value', stale: false,
-  }))
+  expect(log.operations).toEqual(['WorldMemoryDiffReadsQuery', 'WorldReaderQuery'])
+  expect(host.maps).toEqual([{ includeWriters: true }, { includeWriters: false }, { includeWriters: false }])
   let release!: () => void
-  host.holdWorld = new Promise<void>(resolve => { release = resolve })
+  host.holdHistory = host.holdWorld = new Promise<void>(resolve => { release = resolve })
   try {
     act(() => { navigate(ROUTE.knowledgeMemory) })
     await view.findByRole('link', { name: '세계 보기' })
@@ -740,7 +754,8 @@ it('reads long-standing claims and their actual conflicts outside the period wit
   question.focus()
   fireEvent.change(question, { target: { value: '' } })
   expect(document.activeElement).toBe(question)
-  expect(view.getByRole('heading', { name: '부두 개방' })).toBeTruthy()
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(document.activeElement).toBe(question)
   expect(view.getByRole('button', { name: '최신 기록 따라가기' })).toBeTruthy()
   expect(host.requests).toHaveLength(1)
 })
@@ -1028,10 +1043,59 @@ it('marks missing relation texts as a gap even with a current map and a successf
   expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 3 }])
 })
 
-it('excludes mismatched memory revisions, never turns a failed ledger into a zero and rejects invented sources', async () => {
-  const { view, host, click } = openWorld({ revision: 3, ledger: false })
+it('reads only the requested memory scope and accepts a history while the map is still in flight', async () => {
+  const { view, host, log, click } = openWorld({ revision: 3 })
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  expect(host.maps).toEqual([])
+  click('기억 찾기')
+  await view.findByRole('heading', { name: '부두 개방' })
+  const scope = view.getByRole('combobox', { name: '기억 범위' })
+  let release!: () => void
+  host.holdWorld = new Promise<void>(resolve => { release = resolve })
+  host.world = { claims: [{ claimId: 'wf-1', revision: 3, claim: '현재 항구' }] }
+  try {
+    fireEvent.change(scope, { target: { value: 'current' } })
+    await waitFor(() => expect(host.maps).toEqual([{ includeWriters: false }]))
+    fireEvent.change(scope, { target: { value: 'changes' } })
+    const selected = await view.findByRole('heading', { name: '부두 개방' })
+    await act(async () => release())
+    expect(view.getByRole('heading', { name: '부두 개방' })).toBe(selected)
+    expect(view.queryByText('현재 항구')).toBeNull()
+    click('지금 해설')
+    await view.findByText('사관의 답변')
+    expect(host.requests[0]?.evidence).toEqual([{ kind: 'memory', seq: 2 }])
+    expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
+  } finally { release() }
+})
+
+it('can still read current claims when the log fails, and a missing log does not report zero', async () => {
+  const { view, host, log, click } = openWorld()
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  log.unavailable = 'log unavailable'
+  host.world = { claims: [
+    { claimId: 'old', claim: '이전 항구', revision: 12, updatedSeq: 8 },
+    { claimId: 'wf-1', claim: '부두 개방', revision: 1, updatedSeq: 18 },
+  ] }
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 확인 불가/ })
+  expect(view.queryByText('부두 개방')).toBeNull()
+  fireEvent.change(view.getByRole('combobox', { name: '기억 범위' }), { target: { value: 'current' } })
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  click('기억 찾기')
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(host.maps).toEqual([{ includeWriters: false }])
+  expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_24H'])
+  expect(log.faults).toEqual([])
+})
+
+it('never turns a missing store or failed ledger into a zero and rejects invented sources', async () => {
+  const { view, host, log, click } = openWorld({ ledger: false })
+  await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
+  log.storeState = 'MISSING'
+  log.changes = []
+  click('다시 읽기')
   host.answer = async () => reply('지어낸 답', [90], [1], ['selector'])
-  await view.findByRole('button', { name: /· 월드 메모리 · 갱신 대기/ })
+  await view.findByRole('button', { name: /· 월드 메모리 · 확인 불가/ })
   await view.findByRole('button', { name: /· Candle · 확인 불가/ })
   await view.findByRole('button', { name: /· Board · 1건/ })
   click('지금 해설')

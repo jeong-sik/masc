@@ -20,4 +20,4 @@
 (** [/dashboard/page-frame], the only address the dashboard page may frame. *)
 val path : string
 
-val respond : Httpun.Reqd.t -> unit
+val respond : Http_reqd.t -> unit

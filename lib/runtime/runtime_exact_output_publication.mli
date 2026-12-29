@@ -119,8 +119,12 @@ val exact_output_report_view :
   unit ->
   ((string * string) list * string list) option * (string * string * string) list * string list * Runtime_exact_output_registry.publication_error option
 
-val record_exact_output_commit :
+val record_registry_freshness : Runtime_config_projection.config_commit_receipt -> unit
+(** Mark a retained resolver as stale or a rebuilt one as current while
+    the replacement still excludes readers. Does not read the registry. *)
+
+val report_registry_change :
   path:string -> turned_off_ids:string list ->
   previous_view:((string * string) list * string list) option * (string * string * string) list * string list * Runtime_exact_output_registry.publication_error option ->
-  Runtime_config_projection.config_commit_receipt ->
-  Runtime_config_projection.config_commit_receipt
+  Runtime_config_projection.exact_output_registry_application -> unit
+(** Report the resulting views only after the replacement releases readers. *)

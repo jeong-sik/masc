@@ -48,12 +48,14 @@ type connector_bindings =
   }
 
 val user_line_writer : Keeper_chat_store.chat_message -> Outside_text_writer.identity
-val user_line_writers : Keeper_chat_store.chat_message -> Outside_text_writer.identity list
 (** Who wrote one user line, from what the row kept: the identity
     {!row_writer} judges. A dashboard line without a [dashboard_sender] is
     [Unknown_writer], whether or not the installation runs with accounts (RFC
     a-turn-that-read-others-text-asks-before-acting-outward §3.1): the row
     does not say who sent it. *)
+
+val user_line_writers : Keeper_chat_store.chat_message -> Outside_text_writer.identity list
+(** The sender and any unverified secondary writers on the row. *)
 
 val row_writer :
   facts:Outside_text_writer.facts ->

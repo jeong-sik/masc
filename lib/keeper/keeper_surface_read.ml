@@ -66,10 +66,7 @@ let row_writer ~facts ~principal (m : Store.chat_message) =
   | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure | Store.Role.Tool ->
     None
   | Store.Role.User ->
-    let identity = match user_line_writers m with
-      | [ writer ] -> writer
-      | _ -> Outside_text_laws.Unknown_writer in
-    Some (Outside_text_writer.writer facts principal identity)
+    Some (Outside_text_writer.writer facts principal (user_line_writer m))
 ;;
 
 let coordinates = function
@@ -125,7 +122,11 @@ let message_json ~writer (m : Store.chat_message) : Yojson.Safe.t =
        | Store.Conversation | Store.Fork_exchange | Store.Passive_row -> [])
     @ opt_string_field "tool_call_name" m.tool_call_name
     @ speaker_fields
-    @ writer_field)
+    @ writer_field
+    @ (match m.role, m.surface, m.slack_secondary_content with
+       | Store.Role.User, Some (Surface_ref.Slack _), (Some true | None) ->
+         [ "secondary_writer", `String "unknown" ]
+       | _ -> []))
 
 let participant_json (p : participant) : Yojson.Safe.t =
   `Assoc

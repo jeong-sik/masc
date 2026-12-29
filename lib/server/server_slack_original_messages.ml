@@ -249,6 +249,7 @@ let recorded_secondary_content ~base_path ~keeper_name ~surface ~external_messag
     (match recorded_message_context ~base_path ~keeper_name ~channel_id ~ts with
      | Ok (_, present) -> present
      | Error _ -> None)
+  | Surface_ref.Slack _, None -> Some false
   | _ -> None
 
 (* A person's emoji on a message of this app's bot. It is no message, so

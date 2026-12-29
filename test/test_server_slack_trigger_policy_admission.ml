@@ -483,6 +483,11 @@ let test_people_named_in_a_message_keep_their_ids () =
     (snd (context "1710000030.000004"));
   check (option bool) "a preview remains attributed separately" (Some true)
     (snd (context "1710000030.000005"));
+  let surface = Surface_ref.Slack
+      { team_id = None; channel_id = "C123"; channel_name = None; thread_ts = None } in
+  check (option bool) "a reaction has no secondary content" (Some false)
+    (Server_slack_original_messages.recorded_secondary_content
+       ~base_path:base ~keeper_name:"luna" ~surface ~external_message_id:None);
   let people ts =
     fst (context ts)
     |> List.map (fun (mention : Keeper_external_attention.named_mention) -> mention.user_id, mention.name)

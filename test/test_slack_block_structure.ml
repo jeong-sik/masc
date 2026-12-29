@@ -530,6 +530,12 @@ let test_invalid_rich_text_and_message_fields () =
       [{"type":"raw_text","text":"b"}]]}|});
   invalid "a repeated task identifier" (json {|{"type":"plan","title":"Review","tasks":[
     {"task_id":"run","title":"One","status":"complete"},{"task_id":"run","title":"Two","status":"error"}]}|});
+  invalid "a plan task rejects a different block type"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":"section","task_id":"run","title":"Prepare","status":"pending"}]}|});
+  invalid "a plan task rejects a non-string type"
+    (json {|{"type":"plan","title":"Review","tasks":[
+      {"type":42,"task_id":"run","title":"Prepare","status":"pending"}]}|});
   let pending = json {|{"type":"plan","title":"Review","tasks":[
     {"task_id":"run","title":"Prepare","status":"pending"},
     {"type":"task_card","task_id":"next","title":"Check","status":"pending"}]}|} in

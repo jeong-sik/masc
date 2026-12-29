@@ -1588,7 +1588,7 @@ let a_slack_message_names_its_writer () =
 
 (* ---- who wrote a stored line: Keeper_surface_read.row_writer ---- *)
 
-let append_row (t : F.t) ~id ?sender_workspace_id ?dashboard_sender ~surface ~speaker () =
+let append_row (t : F.t) ~id ?sender_workspace_id ?slack_secondary_content ?dashboard_sender ~surface ~speaker () =
   let delivery_key =
     match Keeper_chat_delivery_identity.Request_id.of_string id with
     | Ok request -> Keeper_chat_delivery_identity.Operation request
@@ -1596,7 +1596,7 @@ let append_row (t : F.t) ~id ?sender_workspace_id ?dashboard_sender ~surface ~sp
   in
   match
     Keeper_chat_store.append_user_message_once ~base_dir:t.base_path ~keeper_name:operator_keeper
-      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ?dashboard_sender ()
+      ~delivery_key ~content:id ~surface ~speaker ?sender_workspace_id ?slack_secondary_content ?dashboard_sender ()
   with
   | Ok (_ : Keeper_chat_store.append_once_result) -> ()
   | Error detail -> failf "the row %s was not written: %s" id detail
@@ -1624,12 +1624,14 @@ let in_slack channel_id =
 let a_stored_line_names_its_writer () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
-    let slack ~id ?(channel = general) ?(sender = Some team) account =
-      append_row t ~id ?sender_workspace_id:sender ~surface:(in_slack channel)
+    let slack ~id ?(channel = general) ?(sender = Some team) ?slack_secondary_content account =
+      append_row t ~id ?sender_workspace_id:sender ?slack_secondary_content ~surface:(in_slack channel)
         ~speaker:(connector_speaker account) ()
     in
     slack ~id:"admin" "U0ADMIN1";
     slack ~id:"member" "U0MEMBER1";
+    slack ~id:"preview" ~slack_secondary_content:true "U0ADMIN1";
+    slack ~id:"reaction" ~slack_secondary_content:false "U0ADMIN1";
     slack ~id:"guest-here" "U0STRANGER";
     slack ~id:"guest-elsewhere" ~channel:"C0OTHER" "U0STRANGER";
     slack ~id:"admin-no-workspace" ~sender:None "U0ADMIN1";
@@ -1670,11 +1672,21 @@ let a_stored_line_names_its_writer () =
       | None -> m.content ^ "=-"
     in
     check (list string) "each line"
-      [ "admin=principal"; "member=linked_person"; "guest-here=guest"
+      [ "admin=principal"; "member=linked_person"; "preview=principal"; "reaction=principal"
+      ; "guest-here=guest"
       ; "guest-elsewhere=guest"; "admin-no-workspace=unknown"; "admin-connect=stranger"
       ; "discord=stranger"; "dashboard=unknown"; "dashboard-admin=principal"
       ; "dashboard-member=linked_person" ]
       (List.map writer rows);
+    let writers id =
+      List.find (fun (row : Keeper_chat_store.chat_message) -> String.equal row.content id) rows
+      |> Keeper_surface_read.user_line_writers
+    in
+    let admin = L.Slack_account (Some team, "U0ADMIN1") in
+    check bool "a saved preview adds an unknown writer" true
+      (writers "preview" = [ admin; L.Unknown_writer ]);
+    check bool "a saved reaction only names the reacting account" true
+      (writers "reaction" = [ admin ]);
     match rows with
     | first :: _ ->
       check string "the Keeper's own line" "admin=-"

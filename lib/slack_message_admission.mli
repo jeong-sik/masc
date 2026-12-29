@@ -31,13 +31,14 @@ val fields :
     establish a registered app's thread. *)
 
 val writer : Keeper_external_attention.item -> Outside_text_writer.identity
+(** The Slack account that wrote the message, by the writer's own workspace as
+    the event named it. [Unknown_writer] for a row that is no Slack message or
+    whose admission record cannot be read. *)
+
 val secondary_content_key : string
 val secondary_content : (string * string) list -> bool option
 val secondary_writers : bool option -> Outside_text_writer.identity list
 val writers : Keeper_external_attention.item -> Outside_text_writer.identity list
-(** The Slack account that wrote the message, by the writer's own workspace as
-    the event named it. [Unknown_writer] for a row that is no Slack message or
-    whose admission record cannot be read. *)
 
 val owner_mention_channel : Keeper_external_attention.item -> string option
 (** The channel of an {!Owner_mention_route} message. [None] for every other

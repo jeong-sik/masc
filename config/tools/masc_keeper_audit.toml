@@ -10,15 +10,15 @@ defer_loading = true
 name = "name"
 type = "string"
 description = """
-Optional keeper handle to audit. When omitted, all known keepers in the \
-current base path/config root are audited."""
+Audit this keeper together with any names in names. Omit both to discover \
+keepers in the current workspace."""
 
 [[params]]
 name = "names"
 type = "array"
 items = { type = "string" }
 description = """
-Optional keeper handles to audit. Combined with name when both are provided."""
+Audit every distinct handle supplied in name or names, regardless of limit."""
 
 [[params]]
 name = "limit"
@@ -26,7 +26,13 @@ type = "integer"
 default = 100
 description = """
 Maximum number of keepers to audit when name/names are omitted. Clamped to \
-500."""
+500. remaining_count counts uninspected names after this page. Pass next_after \
+as after to continue, even if include_ok hides every inspected row."""
+
+[[params]]
+name = "after"
+type = "string"
+description = "Discover keepers sorted after this handle. Omit name and names."
 
 [[params]]
 name = "include_ok"

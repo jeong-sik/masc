@@ -26,6 +26,7 @@ on:
           - radio-paths
           - radio-reserve
           - radio-programme
+          - radio-credit
           - radio-audio
           - radio-latecut
           - radio-codec
@@ -121,7 +122,7 @@ jobs:
           if-no-files-found: error
 
   radio-paths:
-    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme'
+    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme' || inputs.target == 'radio-credit'
     name: Measure the public receiver and fallback at playback
     runs-on: ubuntu-24.04
     timeout-minutes: 16
@@ -186,6 +187,7 @@ jobs:
           driver_name=paths
           if [[ "$PROBE" == "radio-reserve" ]]; then driver_name=reserve; fi
           if [[ "$PROBE" == "radio-programme" ]]; then driver_name=programme; fi
+          if [[ "$PROBE" == "radio-credit" ]]; then driver_name=credit; fi
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
       - name: Save independent receipts and received streams
         if: ${{ !cancelled() }}

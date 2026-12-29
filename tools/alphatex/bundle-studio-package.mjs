@@ -15,7 +15,7 @@ const common = { absWorkingDir: here, bundle: true, minify: true, format: 'esm',
 
 const page = build({
   ...common, platform: 'browser', target: 'es2022',
-  entryPoints: { studio: './studio-web/studio.mjs' },
+  entryPoints: { studio: './studio-web/studio.mjs', 'playback-worker': './studio-web/playback-worker.mjs' },
 })
 const style = build({ ...common, entryPoints: { studio: './studio-web/studio.css' } })
 const programs = build({

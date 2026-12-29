@@ -162,6 +162,7 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
 
 interface Props extends Pointer {
   readonly limits: LiveWorldProps['limits']
+  readonly lastRead: LiveWorldProps['lastRead']
   readonly anchor?: Ref<HTMLElement>
   readonly scene: Scene
   readonly pick: Selection | null
@@ -173,7 +174,7 @@ interface Props extends Pointer {
   readonly lost: boolean
 }
 
-export function Guide({ scene, pick: requested, draft, compose, theme, speaker, connected, lost, point, anchor, limits }: Props) {
+export function Guide({ scene, pick: requested, draft, compose, theme, speaker, connected, lost, point, anchor, limits, lastRead }: Props) {
   const [reader] = useState(currentSessionEpoch)
   const [mode, setMode] = useState<Mode>('observe')
   const words = draft?.words ?? ''
@@ -193,7 +194,8 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
     : target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i])) ?? false
   const fresh = target ? alternative(scene, requested, rows, moved) : []
   const rebind = fresh[0] && (moved || fresh[0].key !== rows[0]?.key)
-  const ready = !lost && !moved && rows.length > 0
+  const checkingMemory = lastRead && (!pick || pick.place === 'memory')
+  const ready = !lost && !checkingMemory && !moved && rows.length > 0
   const settling = PLACES_IN_ORDER.some(place => ['loading', 'stale'].includes(scene[place].state))
   const canFollow = connected && ready && !settling && visible
   const pending = automatic && canFollow && !loading && (!last?.reported || !sameScene(last.reported, scene))
@@ -285,7 +287,10 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
             setProblem(null)
           }} /> 가정해 보기</label>
       </div>
-      ${checking ? html`<small className="wl-subject" id="wl-subject">질문할 기록을 다시 확인하고 있습니다.</small>`
+      ${checkingMemory ? html`<small className="wl-subject" id="wl-subject">${lastRead.failed
+        ? '갱신하지 못했습니다. 다시 읽은 뒤 질문할 수 있습니다.'
+        : '새 기억을 확인한 뒤 질문할 수 있습니다.'}</small>`
+        : checking ? html`<small className="wl-subject" id="wl-subject">질문할 기록을 다시 확인하고 있습니다.</small>`
         : moved ? html`<small className="wl-subject wl-warning" id="wl-subject" role="status">
         작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.
       </small>` : pick?.collection && rows.length > 0 ? html`<small className="wl-subject" id="wl-subject">

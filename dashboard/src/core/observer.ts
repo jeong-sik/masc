@@ -25,6 +25,7 @@ import {
   type AuthSession,
 } from './auth'
 import { transientReadStatus } from '../lib/http-read'
+import { isRecord } from '../lib/type-guards'
 import { isSseResponse, readSse, scheduleSseRetry } from '../lib/sse-reader'
 import {
   OBSERVER_INSTANCE_HEADER,
@@ -332,6 +333,16 @@ export function extractObserverTopics(frame: ObserverFrame): readonly string[] {
   return topics
 }
 
+// This is an annotation on the existing account observer frame. A
+// compound, unrecognized or unannotated change must withdraw old material.
+function worldOnlyGrew(frame: ObserverFrame): boolean {
+  if (!extractObserverTopics(frame).includes('world_memory')) return true
+  const data = frame.data
+  return isRecord(data) && data.type === 'workspace_dataset_changed'
+    && data.dataset === 'world_memory' && data.impact === 'added_only'
+    && Object.keys(data).every(key => key === 'type' || key === 'dataset' || key === 'impact' || key === 'ts_unix')
+}
+
 function dispatchNormalSegment(
   frames: readonly ObserverFrame[],
   topics: ReadonlySet<string>,
@@ -341,7 +352,11 @@ function dispatchNormalSegment(
     // Invalidate all topics across the chunk segment ONCE before listeners run
     // so repeated same-topic frames in one SSE burst cannot abort and supersede
     // the refresh started by an earlier frame in the same chunk.
-    resourceCache.invalidateTopics(topics)
+    if (topics.has('world_memory') && frames.every(worldOnlyGrew)) {
+      resourceCache.invalidateTopics(topics, 'world_memory')
+    } else {
+      resourceCache.invalidateTopics(topics)
+    }
   }
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i]!

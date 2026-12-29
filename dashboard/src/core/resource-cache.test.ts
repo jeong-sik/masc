@@ -29,6 +29,71 @@ describe('core/resource-cache & Observed<T>', () => {
     resetAuthStateForTests()
   })
 
+  it('keeps an addition readable but a revocation in either order wins until a new answer', async () => {
+    const key = 'reader'
+    const topics = ['entries', 'rights']
+    const read = () => cache.fetch<string>(key, async () => ok('shown'), { topics })
+    const approved = () => {
+      const state = cache.peek<string>(key)
+      return state?.kind === 'value' && (!state.stale || !!state.onlyAdditions)
+    }
+    await read()
+    cache.invalidateTopics(['entries', 'entries'], 'entries')
+    expect(cache.peek(key)).toMatchObject({ kind: 'value', stale: true, onlyAdditions: true })
+    cache.invalidateTopic('rights')
+    expect(approved()).toBe(false)
+    cache.invalidateTopics(['entries'], 'entries')
+    expect(approved()).toBe(false)
+    for (const mixed of [['rights', 'entries'], ['entries', 'rights']]) {
+      await read()
+      cache.invalidateTopics(mixed, 'entries')
+      expect(approved()).toBe(false)
+    }
+    await read()
+    cache.invalidateTopics(['entries'], 'entries')
+    expect(approved()).toBe(true)
+    cache.invalidateAll()
+    expect(approved()).toBe(false)
+  })
+
+  it('can display a late initial read after additions but never across a recheck or denial', async () => {
+    const key = 'journal'
+    const topics = ['entries']
+    let finish!: (result: Result<string, ApiError>) => void
+    const start = () => cache.fetch<string>(key, () => new Promise(resolve => { finish = resolve }),
+      { topics, retainOnRetryableError: true })
+    const insert = () => cache.invalidateTopics(topics, 'entries')
+    const initial = start()
+    insert()
+    finish(ok('first'))
+    await initial
+    expect(cache.peek(key)).toMatchObject({ kind: 'value', data: 'first', stale: true, onlyAdditions: true })
+    const lagging = start()
+    insert()
+    cache.invalidateKey(key)
+    insert()
+    finish(ok('late'))
+    await lagging
+    const hidden = cache.peek<string>(key)
+    expect(hidden).toMatchObject({ kind: 'value', stale: true })
+    expect(hidden?.kind === 'value' && hidden.onlyAdditions).toBeFalsy()
+    const allowed = start()
+    finish(ok('now'))
+    await allowed
+    insert()
+    const transient = start()
+    finish(err({ kind: 'network', code: null, message: 'offline', retryable: true, status: null }))
+    await transient
+    expect(cache.peek(key)).toMatchObject({ kind: 'value', data: 'now', onlyAdditions: true,
+      refreshError: { kind: 'network' } })
+    const denied = start()
+    insert()
+    finish(err({ kind: 'forbidden', code: null, message: 'denied', retryable: false, status: 403 }))
+    await denied
+    insert()
+    expect(cache.peek(key)).toMatchObject({ kind: 'failed', retryable: false })
+  })
+
   it('orders checked frames and reads by the source observation and leaves a queued refresh intact', async () => {
     const epoch = currentSessionEpoch()
     const observedAt = (value: number) => value

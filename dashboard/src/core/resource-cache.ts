@@ -29,7 +29,16 @@ import type { ApiError } from './transport'
 
 export type Observed<T> =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'value'; readonly data: T; readonly stale: boolean; readonly updatedAt: number; readonly refreshError?: ApiError }
+  | {
+    readonly kind: 'value'
+    readonly data: T
+    readonly stale: boolean
+    readonly updatedAt: number
+    readonly refreshError?: ApiError
+    /** All invalidations since this snapshot were confirmed additions.
+     * It may be displayed as a prior observation, never submitted as current. */
+    readonly onlyAdditions?: boolean
+  }
   | { readonly kind: 'absent'; readonly reason?: string }
   | { readonly kind: 'unreported'; readonly reason?: string }
   | { readonly kind: 'failed'; readonly error: ApiError; readonly retryable: boolean }
@@ -177,6 +186,8 @@ interface CacheEntry<T> {
   updatedAt: number
   invalidated: boolean
   invalidationGen: number
+  /** The last invalidation which can withdraw previously visible content. */
+  recheckGen: number
   inFlightGen: number
   /** A new or cleared entry has no reader until a fetch starts. */
   epoch: number | null
@@ -218,12 +229,17 @@ export class ResourceCache {
     bucket.add(entry)
   }
 
-  private markEntryInvalidated(entry: CacheEntry<unknown>): void {
+  private markEntryInvalidated(entry: CacheEntry<unknown>, extension = false): void {
     entry.invalidated = true
     entry.invalidationGen += 1
+    if (!extension) entry.recheckGen = entry.invalidationGen
     const cur = entry.state.peek()
-    if (cur.kind === 'value' && !cur.stale) {
-      entry.state.value = { ...cur, stale: true }
+    if (cur.kind !== 'value') return
+    if (!cur.stale) {
+      entry.state.value = extension ? { ...cur, stale: true, onlyAdditions: true } : { ...cur, stale: true }
+    } else if (cur.onlyAdditions && !extension) {
+      // A later addition cannot restore what a general notice withdrew.
+      entry.state.value = { ...cur, onlyAdditions: false }
     }
   }
 
@@ -240,6 +256,7 @@ export class ResourceCache {
         updatedAt: 0,
         invalidated: false,
         invalidationGen: 0,
+        recheckGen: 0,
         inFlightGen: -1,
         epoch: null,
         observedAt: null,
@@ -340,6 +357,7 @@ export class ResourceCache {
         && error.status !== 401 && error.status !== 403) return null
     // A response to a read already in flight cannot restore access.
     entry.invalidationGen++
+    entry.recheckGen = entry.invalidationGen
     entry.invalidated = true
     entry.denied = { ...error, retryable: false }
     const next = observedFailed<T>(entry.denied)
@@ -353,6 +371,7 @@ export class ResourceCache {
   private publish<T>(
     entry: CacheEntry<T>, value: T | null, current: boolean, source: 'frame' | 'read',
     observedAt?: (value: T) => number,
+    onlyAdditions = false,
   ): Observed<T> | null {
     const prior = entry.state.peek()
     if (observedAt && value !== null) {
@@ -374,7 +393,8 @@ export class ResourceCache {
       entry.invalidated = false
     }
     if (value === null && prior.kind === 'absent' && prior.reason === undefined) return prior
-    const next = value === null ? observedAbsent<T>() : observedValue<T>(value, ts, !current)
+    const published = value === null ? observedAbsent<T>() : observedValue<T>(value, ts, !current)
+    const next = onlyAdditions && published.kind === 'value' ? { ...published, onlyAdditions: true } : published
     batch(() => {
       entry.kept.value = next.kind === 'value' ? { last: next, failure: null } : null
       entry.state.value = next
@@ -522,7 +542,11 @@ export class ResourceCache {
           return entry.state.peek()
         }
         if (result.ok) {
-          return this.publish(entry, result.value, stillCurrentGen, 'read', opts.observedAt) ?? entry.state.peek()
+          // A slower connection can receive another addition during
+          // every read. Let even the first answer be seen in that case.
+          const onlyAdditions = !stillCurrentGen && fetchGen >= entry.recheckGen
+          return this.publish(entry, result.value, stillCurrentGen, 'read', opts.observedAt, onlyAdditions)
+            ?? entry.state.peek()
         }
         if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') {
           return entry.state.peek()
@@ -637,12 +661,15 @@ export class ResourceCache {
    * subscribed to overlapping topics so each entry bumps `invalidationGen` once and
    * all stale transitions flush inside a single Preact `batch()`.
    */
-  invalidateTopics(topics: Iterable<string>): number {
+  invalidateTopics(topics: Iterable<string>, onlyAddedTo?: string): number {
+    // Most bursts have no extension. Avoid another set or pass on that path.
+    const recheck = onlyAddedTo === undefined ? null : new Set<CacheEntry<unknown>>()
     let singleBucket: Set<CacheEntry<unknown>> | null = null
     let matched: Set<CacheEntry<unknown>> | null = null
     for (const topic of topics) {
       const bucket = this.entriesByTopic.get(topic)
       if (!bucket || bucket.size === 0) continue
+      if (recheck && topic !== onlyAddedTo) for (const entry of bucket) recheck.add(entry)
       if (singleBucket === null && matched === null) {
         singleBucket = bucket
       } else {
@@ -659,7 +686,7 @@ export class ResourceCache {
     if (!target || target.size === 0) return 0
     batch(() => {
       for (const entry of target) {
-        this.markEntryInvalidated(entry)
+        this.markEntryInvalidated(entry, recheck !== null && !recheck.has(entry))
       }
     })
     return target.size
@@ -703,6 +730,7 @@ export class ResourceCache {
     entry.frameRevision = 0
     entry.invalidated = true
     entry.invalidationGen += 1
+    entry.recheckGen = entry.invalidationGen
     try {
       batch(() => {
         entry.kept.value = null

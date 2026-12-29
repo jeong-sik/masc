@@ -3,7 +3,8 @@ import { graphql } from 'relay-runtime'
 import type { WorldReaderQuery } from '../../__generated__/WorldReaderQuery.graphql'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { useFollowedReads } from '../../core/followed-reads'
-import { markViewSynced } from '../../core/observer'
+import { markViewSynced, subscribeObserverFrames } from '../../core/observer'
+import { readNotice } from '../../core/observer-notice'
 import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { TIME_WINDOWS, timeWindow, type TimeWindow } from '../../core/time-window'
@@ -75,18 +76,33 @@ export function useWorldReader(
       for (const other of keys) if (other !== key) resourceCache.clearKey(other)
     }
     void resourceCache.fetch<Reading>(key, scope === 'current' ? current : signal => history(period, signal),
-      { ttlMs: WORLD_MEMORY_TTL_MS, topics: WORLD_MEMORY_TOPICS, reason })
+      { ttlMs: WORLD_MEMORY_TTL_MS, topics: WORLD_MEMORY_TOPICS, reason, retainOnRetryableError: true })
   }
-  useLayoutEffect(() => () => {
-    for (const entry of keys) resourceCache.clearKey(entry)
+  useLayoutEffect(() => {
+    const unsubscribe = subscribeObserverFrames(({ data }) => {
+      // followReads schedules a fetch even for a name this client does not
+      // know. Such a name cannot match any cached topic on its own.
+      if (readNotice(data).kind === 'unknown_name') {
+        for (const entry of keys) resourceCache.invalidateKey(entry)
+      }
+    })
+    return () => {
+      unsubscribe()
+      for (const entry of keys) resourceCache.clearKey(entry)
+    }
   }, [])
   useEffect(() => read('mount'), [key])
   useFollowedReads(WORLD_MEMORY_READS, () => read('sse'))
-  const value = observation.kind === 'value' && !observation.stale ? observation.data : null
-  useEffect(() => { if (value) markViewSynced() }, [value])
-  const pending = observation.kind === 'loading' ? 'loading' : observation.kind === 'value' ? 'stale' : 'unavailable'
+  const lastRead = observation.kind === 'value' && observation.stale && observation.onlyAdditions
+    ? { at: observation.updatedAt, failed: !!observation.refreshError } : null
+  const value = observation.kind === 'value' && (!observation.stale || lastRead) ? observation.data : null
+  useEffect(() => {
+    if (observation.kind === 'value' && !observation.stale) markViewSynced()
+  }, [observation])
+  const pending = observation.kind === 'loading' ? 'loading'
+    : observation.kind === 'value' && !observation.refreshError ? 'stale' : 'unavailable'
   return {
-    scope, setScope, limits: value?.limits ?? null,
+    scope, setScope, lastRead, limits: value?.limits ?? null,
     memory: value?.scope === 'changes' ? value.memory : pending,
     current: value?.scope === 'current' ? value.current : pending,
     onRefresh: () => read('manual'),

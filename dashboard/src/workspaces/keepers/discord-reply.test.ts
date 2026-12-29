@@ -565,4 +565,33 @@ describe('Dashboard Discord reply', () => {
     resetAuthStateForTests()
     resourceCache.clearAll()
   })
+
+  it('marks the reply textarea aria-invalid and links aria-describedby to the live alert when text exceeds 2000 characters', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({}, 404)))
+    await mount()
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Discord 답장 내용"]')!
+    expect(textarea).not.toBeNull()
+    expect(textarea.getAttribute('aria-invalid')).toBeNull()
+    expect(textarea.getAttribute('aria-describedby')).toBeNull()
+
+    await act(async () => {
+      textarea.value = '가'.repeat(2001)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(textarea.getAttribute('aria-invalid')).toBe('true')
+    const describedBy = textarea.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    const ids = describedBy!.split(/\s+/).filter(Boolean)
+    expect(ids.length).toBeGreaterThan(0)
+    const alerts = ids.map((id) => document.getElementById(id))
+    expect(alerts.every((el) => el !== null && el.getAttribute('role') === 'alert')).toBe(true)
+    expect(alerts.some((el) => el?.textContent?.includes('2,000자까지'))).toBe(true)
+
+    await act(async () => {
+      textarea.value = '짧은 답장'
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(textarea.getAttribute('aria-invalid')).toBeNull()
+    expect(textarea.getAttribute('aria-describedby')).toBeNull()
+  })
 })

@@ -197,10 +197,11 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
                   key=${invite.name + '\0' + invite.expiresAt + '\0' + index}
                   style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', fontSize: 'var(--fs-12)' }}
                   onKeyDown=${confirming === invite.name ? (e: ReactKeyboardEvent) => {
-                    if (!isDismissEscape(e) || busy) return
+                    if (!isDismissEscape(e)) return
                     e.preventDefault()
                     e.stopPropagation()
                     e.nativeEvent.stopPropagation()
+                    if (busy) return
                     setConfirming(null)
                   } : undefined}
                 >

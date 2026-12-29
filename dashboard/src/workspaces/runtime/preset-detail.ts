@@ -22,6 +22,7 @@
  */
 
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { Fragment, useEffect, useState } from 'react'
 import { createTwoFilesPatch } from 'diff'
 import { graphql, useFragment } from 'react-relay'
@@ -545,10 +546,10 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           </div>
         `}
         ${pending === 'delete' && html`
-          <div className="ap-inline-panel ap-inline-panel--err" data-testid="preset-delete-confirm" role="alert">
-            <span style=${{ ...noteStyle, color: 'var(--err-fg)' }}><span className="mono">${name}</span> 프리셋 디렉터리를 삭제합니다. 되돌릴 수 없습니다.</span>
+          <div className="ap-inline-panel ap-inline-panel--err" data-testid="preset-delete-confirm">
+            <span role="alert" style=${{ ...noteStyle, color: 'var(--err-fg)' }}><span className="mono">${name}</span> 프리셋 디렉터리를 삭제합니다. 되돌릴 수 없습니다.</span>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-delete-go" disabled=${busy} onClick=${() => void run('delete')}>삭제</button>
+              <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-delete-go" disabled=${busy} onKeyDown=${preventRepeatedEnter} onClick=${() => void run('delete')}>삭제</button>
               <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setPending(null)}>취소</button>
             </div>
           </div>

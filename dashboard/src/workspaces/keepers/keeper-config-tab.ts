@@ -24,7 +24,7 @@ import { appSetupNeeded } from '../../lib/oauth-provider-apps'
 import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
   refreshKeeperIdentityTools,
@@ -176,6 +176,7 @@ interface ConfigFailure {
 
 function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const { keeperName, ownership } = props
+  const epoch = sessionEpoch.value
   const ownershipKey = keeperOwnershipKey(ownership)
   const session = authSession.value
   const adminLocked = !canAdminOperatorKeeper(ownership, session)
@@ -215,8 +216,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setProviderBusy(new Set(providerBusyRef.current))
     return true
   }
-  const endProviderBusy = (provider: string, targetKeeper: string) => {
-    if (activeKeeperRef.current !== targetKeeper) return
+  const endProviderBusy = (provider: string, targetKeeper: string, startEpoch: number) => {
+    if (activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
     providerBusyRef.current.delete(provider)
     if (mountedRef.current) setProviderBusy(new Set(providerBusyRef.current))
   }
@@ -252,7 +253,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   useEffect(() => {
     providerBusyRef.current.clear()
     setProviderBusy(new Set())
-  }, [keeperName])
+  }, [keeperName, epoch])
 
   useEffect(() => {
     mountedRef.current = true
@@ -383,8 +384,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       }
       void loadProviders()
     } finally {
-      if (account === undefined) endProviderBusy(prov.provider, targetKeeper)
-      else if (mountedRef.current && activeKeeperRef.current === targetKeeper) setAccountBusy(null)
+      if (account === undefined) endProviderBusy(prov.provider, targetKeeper, startEpoch)
+      else if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) setAccountBusy(null)
     }
   }
 
@@ -420,8 +421,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       }
       void loadProviders()
     } finally {
-      if (account === undefined) endProviderBusy(prov.provider, targetKeeper)
-      else if (mountedRef.current && activeKeeperRef.current === targetKeeper) setAccountBusy(null)
+      if (account === undefined) endProviderBusy(prov.provider, targetKeeper, startEpoch)
+      else if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) setAccountBusy(null)
     }
   }
 
@@ -934,7 +935,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                     }
                                     void loadProviders()
                                   } finally {
-                                    endProviderBusy(prov.provider, targetKeeper)
+                                    endProviderBusy(prov.provider, targetKeeper, startEpoch)
                                   }
                                 }}
                               >

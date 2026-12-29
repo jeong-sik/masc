@@ -866,6 +866,45 @@ describe('an open post', () => {
     expect(list().queryByText('Title of p-1')).toBeNull()
     await release()
   })
+
+  it('restores focus to cancel after a refused delete so Escape dismisses without stealing external focus', async () => {
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+
+    // Refused delete keeps alertdialog open and moves focus back to 취소 so Escape closes it
+    press(post().getByRole('button', { name: '삭제' }))
+    const dialog1 = post().getByRole('alertdialog')
+    const cancel1 = within(dialog1).getByRole<HTMLButtonElement>('button', { name: '취소' })
+    const confirm1 = within(dialog1).getByRole<HTMLButtonElement>('button', { name: '삭제 확인' })
+    board.refusal = 'locked by policy'
+    const release1 = hold('BoardPostModerationDeleteMutation')
+    confirm1.focus()
+    press(confirm1)
+    await waitFor(() => expect(cancel1.disabled).toBe(true))
+    await release1()
+    await waitFor(() => expect(cancel1.disabled).toBe(false))
+    expect(post().getByRole('alertdialog')).toBeTruthy()
+    expect(document.activeElement).toBe(cancel1)
+    fireEvent.keyDown(cancel1, { key: 'Escape' })
+    expect(post().queryByRole('alertdialog')).toBeNull()
+
+    // Does NOT steal focus when the operator moved focus elsewhere while delete was pending
+    press(post().getByRole('button', { name: '삭제' }))
+    const dialog2 = post().getByRole('alertdialog')
+    const cancel2 = within(dialog2).getByRole<HTMLButtonElement>('button', { name: '취소' })
+    const confirm2 = within(dialog2).getByRole<HTMLButtonElement>('button', { name: '삭제 확인' })
+    const release2 = hold('BoardPostModerationDeleteMutation')
+    press(confirm2)
+    await waitFor(() => expect(cancel2.disabled).toBe(true))
+    const commentBox = post().getByRole('textbox')
+    commentBox.focus()
+    expect(document.activeElement).toBe(commentBox)
+    await release2()
+    await waitFor(() => expect(cancel2.disabled).toBe(false))
+    expect(post().getByRole('alertdialog')).toBeTruthy()
+    expect(document.activeElement).toBe(commentBox)
+    board.refusal = null
+  })
 })
 
 describe('editing a post as its author', () => {

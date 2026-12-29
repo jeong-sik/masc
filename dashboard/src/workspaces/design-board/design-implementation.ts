@@ -1,6 +1,6 @@
 /** An operator shares a link with this draft's readers. The board never
  *  fetches the destination or includes it in a request to a Keeper. */
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { isHttpUrl } from '../../api/link-previews'
 import { html } from '../../lib/html'
 import { parseUrl } from '../../lib/parse-url'
@@ -33,10 +33,14 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
   const [input, setInput] = useState(previous ?? '')
   const [error, setError] = useState<{ target: string | null; say: string } | null>(null)
   const [saving, setSaving] = useState(false)
+  const invalidId = useId()
+  const errId = useId()
   const form = useRef<HTMLFormElement>(null)
   const pending = useRef(false)
   const changed = previous !== draft.implementation
   const link = publicLink(input.trim())
+  const invalidUrl = !changed && input.trim() !== '' && !link
+  const describedBy = [invalidUrl ? invalidId : null, !changed && error ? errId : null].filter(Boolean).join(' ') || undefined
   const disabled = saving || changed
   const canSave = !disabled && link !== null && link.href !== previous
 
@@ -81,15 +85,17 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
       <p>보드와 이 시안을 읽을 수 있는 Keeper에게 공유됩니다. 공개해도 되는 주소만 입력하세요.</p>
       <input type="url" aria-label="구현 화면 주소" placeholder="https://" autoFocus autoComplete="off"
         spellCheck=${false} autoCapitalize="off"
+        aria-invalid=${invalidUrl || (!changed && error !== null)}
+        aria-describedby=${describedBy}
         value=${input} disabled=${disabled} onInput=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => {
           setInput(currentTarget.value)
           setError(null)
         }} />
       ${!saving && changed && html`<p role="alert">구현 링크가 바뀌었습니다. 편집을 닫고 최신 주소를 확인해 주세요.</p>`}
-      ${!changed && input.trim() && !link && html`
-        <p role="alert">사용자 정보가 없는 HTTP 또는 HTTPS 주소를 입력하세요. 최대 ${MAX_LINK}자입니다.</p>`}
-      ${!changed && error && html`<p role="alert">${error.say}
-        <button type="button" disabled=${saving} onClick=${() => { void update(error.target, 'reread') }}>다시 읽기</button>
+      ${invalidUrl && html`
+        <p id=${invalidId} role="alert">사용자 정보가 없는 HTTP 또는 HTTPS 주소를 입력하세요. 최대 ${MAX_LINK}자입니다.</p>`}
+      ${!changed && error && html`<p><span id=${errId} role="alert">${error.say}</span>
+        ${' '}<button type="button" disabled=${saving} onClick=${() => { void update(error.target, 'reread') }}>다시 읽기</button>
       </p>`}
       <div className="db-reference-row">
         <button type="submit" className="db-key" disabled=${!canSave}>${saving ? '확인 중' : '링크 저장'}</button>

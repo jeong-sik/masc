@@ -528,6 +528,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.kpt-pre:focus-visible,
+.kpt-diff-hunks:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .kpt-hunk-head {
   padding: var(--sp-1) var(--sp-2);
   background: color-mix(in oklch, var(--info-soft) 55%, var(--bg-1));

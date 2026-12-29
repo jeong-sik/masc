@@ -11,6 +11,7 @@ import {
   resolveCssColorToRgba,
 } from './alphatab-score'
 import {
+  HighlightedCodeBlock,
   PELE_FENCE_TAGS,
   RichCodePreviewCard,
   enhanceRichCode,
@@ -438,5 +439,84 @@ describe('Structured charts (line / bar / area / pie) & markdown-blocks fence pa
     expect(pieEl.querySelectorAll('path').length).toBe(3)
     expect(pieEl.textContent).toContain('Compute')
     expect(pieEl.textContent).toContain('50%')
+  })
+
+  it('exposes keyboard-scrollable region on HighlightedCodeBlock, resets copy timer on double-copy, and cancels timer on unmount', async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    let pendingWrite: (() => void) | null = null
+    let deferWrite = false
+    const writeText = vi.fn(async () => {
+      if (deferWrite) {
+        await new Promise<void>((resolve) => { pendingWrite = resolve })
+      }
+    })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    vi.useFakeTimers()
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+    const setSpy = vi.spyOn(globalThis, 'setTimeout')
+    const flushMicrotasks = async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    }
+    try {
+      const view = render(html`<${HighlightedCodeBlock} source=${'const a = 1\nconst b = 2'} rawLang="ts" />`)
+      const pre = view.container.querySelector<HTMLPreElement>('pre.rich-code-pre')!
+      expect(pre.tabIndex).toBe(0)
+      expect(pre.getAttribute('role')).toBe('region')
+      expect(pre.getAttribute('aria-label')).toContain('TS')
+
+      const copyBtn = view.getByTestId('rich-code-copy-btn')
+      expect(copyBtn.textContent?.trim()).toBe('복사')
+
+      // First copy starts a 1500ms feedback timer.
+      await act(async () => {
+        fireEvent.click(copyBtn)
+        await flushMicrotasks()
+      })
+      expect(copyBtn.textContent?.trim()).toBe('복사됨')
+
+      // Second copy at 1000ms cancels the earlier timer so feedback does not clear at 1500ms.
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(copyBtn.textContent?.trim()).toBe('복사됨')
+      await act(async () => {
+        fireEvent.click(copyBtn)
+        await flushMicrotasks()
+      })
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(copyBtn.textContent?.trim()).toBe('복사됨')
+      act(() => { vi.advanceTimersByTime(600) })
+      expect(copyBtn.textContent?.trim()).toBe('복사')
+
+      // Unmount while a copy feedback timer is active cancels the timer cleanly.
+      await act(async () => {
+        fireEvent.click(copyBtn)
+        await flushMicrotasks()
+      })
+      expect(copyBtn.textContent?.trim()).toBe('복사됨')
+      const clearsBeforeUnmount = clearSpy.mock.calls.length
+      view.unmount()
+      expect(clearSpy.mock.calls.length).toBeGreaterThan(clearsBeforeUnmount)
+      act(() => { vi.advanceTimersByTime(2000) })
+
+      // Unmount while clipboard write is still pending schedules no post-unmount timer.
+      deferWrite = true
+      const view2 = render(html`<${HighlightedCodeBlock} source=${'let x = 1'} rawLang="ts" />`)
+      fireEvent.click(view2.getByTestId('rich-code-copy-btn'))
+      expect(pendingWrite).not.toBeNull()
+      view2.unmount()
+      const setsBeforeResolve = setSpy.mock.calls.length
+      await act(async () => {
+        pendingWrite!()
+        await flushMicrotasks()
+      })
+      expect(setSpy.mock.calls.length).toBe(setsBeforeResolve)
+    } finally {
+      clearSpy.mockRestore()
+      setSpy.mockRestore()
+      vi.useRealTimers()
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import type { PaletteOfferProps } from '../../components/theme-choices'
 import { describePaletteError, downloadPalette } from '../../components/palette-files'
 import { PaletteSample } from '../../components/palette-maker'
@@ -34,6 +34,7 @@ function Offer({ palette, epoch, onChoose }: PaletteOfferProps & { palette: Loca
   const { palettes, theme } = userPrefs.value
   const [rename, setRename] = useState('')
   const [error, setError] = useState('')
+  const issueId = useId()
   const files = [...palettes, ...unreadablePalettes.value]
   const conflict = files.some(file => file.id === palette.id && !samePaletteFile(file, palette))
   const candidate = conflict ? { ...palette, id: rename } : palette
@@ -43,6 +44,7 @@ function Offer({ palette, epoch, onChoose }: PaletteOfferProps & { palette: Loca
   const selected = saved && theme === paletteKey(candidate)
   const issue = !parsed.ok ? describePaletteError(parsed.error)
     : existing && !saved ? describePaletteError('duplicate') : ''
+  const showIssue = Boolean(rename && issue)
   const apply = () => {
     if (!currentAdmin(epoch) || issue || selected) return
     if (saved) updateUserPrefs({ theme: paletteKey(candidate) })
@@ -64,10 +66,11 @@ function Offer({ palette, epoch, onChoose }: PaletteOfferProps & { palette: Loca
         <label>
           ${resolveCopy({ ko: '같은 ID가 있습니다. 다른 ID로 저장하세요.', en: 'This ID is taken. Save under a new ID.' })}
           <input type="text" className="ap-input" dir="ltr" spellCheck=${false} value=${rename}
-            aria-invalid=${!!issue && !!rename}
+            aria-invalid=${showIssue ? 'true' : undefined}
+            aria-describedby=${showIssue ? issueId : undefined}
             onInput=${(event: SyntheticEvent<HTMLInputElement>) => { setError(''); setRename(event.currentTarget.value) }} />
         </label>
-        ${rename && issue && html`<span role="alert" className="ap-error">${issue}</span>`}
+        ${showIssue && html`<span id=${issueId} role="alert" className="ap-error">${issue}</span>`}
       `}
       <div className="ts-actions">
         <button type="button" className="btn-primary" disabled=${!!issue || selected} onClick=${apply}>

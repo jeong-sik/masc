@@ -283,7 +283,14 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 
   return html`
     <div className=${`dtable-wrap ${props.className ?? ''}`.trim()}>
-      <div ref=${scrollRef} className="dtable-scroll ap-scroll-shadow" style=${scrollStyle}>
+      <div
+        ref=${scrollRef}
+        className="dtable-scroll ap-scroll-shadow"
+        style=${scrollStyle}
+        tabIndex=${0}
+        role="group"
+        aria-label=${props.caption ?? '데이터 표'}
+      >
         <table className="dtable" data-sized=${sized ? 'true' : undefined}>
           ${props.caption && html`<caption className="sr-only">${props.caption}</caption>`}
           ${sized && html`

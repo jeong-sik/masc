@@ -70,6 +70,7 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
 }) {
   const heading = useId()
   const hint = useId()
+  const errId = useId()
   const field = useRef<HTMLTextAreaElement>(null)
   const mounted = useRef(false)
   const [planId] = useState(() => `dashboard-correct-${randomUuid()}`)
@@ -124,6 +125,8 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
       onClose=${dismiss} overlayClass="kp-modal-backdrop" panelClass="kp-modal">
       <h2 id=${heading}>기억 고치기</h2>
       <textarea ref=${field} className="kp-textarea" aria-label="기억 내용" rows=${TEXT_ROWS}
+        aria-invalid=${problem ? 'true' : undefined}
+        aria-describedby=${problem ? `${hint} ${errId}` : hint}
         value=${text} readOnly=${saving}
         onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}
         onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -140,7 +143,7 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
           <ul className="list-disc pl-4">${resting.map(({ memory_id, claim: lost }) => html`<li key=${memory_id} className="kp-wrap-text">${lost}</li>`)}</ul>
         </div>
       `}
-      ${problem && html`<div className="ap-error" role="alert">${problem}</div>`}
+      ${problem && html`<div id=${errId} className="ap-error" role="alert">${problem}</div>`}
       <div className="kp-lifecycle-bar">
         <button type="button" className="btn-primary" disabled=${!canSave} onClick=${() => void save()}>
           ${saving ? html`<${InlineSpinner} size="xs" /> 저장 중…` : '저장'}

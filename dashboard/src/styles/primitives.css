@@ -177,7 +177,11 @@
 }
 
 .dtable-wrap :focus-visible,
-.dtable-scroll :focus-visible {
+.dtable-scroll :focus-visible,
+.dtable-scroll:focus-visible,
+.markdown-content .markdown-table-scroll:focus-visible,
+.spv-pre:focus-visible,
+.rack-wh-curl-pre:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }

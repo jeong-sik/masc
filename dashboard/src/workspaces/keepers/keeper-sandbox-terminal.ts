@@ -889,11 +889,11 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
               ${inst.error && html`<div className="kst-host-logs-msg">${inst.error}</div>`}
               ${inst.stdout && html`
                 <div className="kst-host-stream-label">stdout</div>
-                <pre className="kst-host-pre mono">${stripAnsi(inst.stdout)}</pre>
+                <pre className="kst-host-pre mono" tabIndex=${0} role="region" aria-label="표준 출력">${stripAnsi(inst.stdout)}</pre>
               `}
               ${inst.stderr && html`
                 <div className="kst-host-stream-label kst-host-stream-label--err">stderr</div>
-                <pre className="kst-host-pre kst-host-pre--err mono">${stripAnsi(inst.stderr)}</pre>
+                <pre className="kst-host-pre kst-host-pre--err mono" tabIndex=${0} role="region" aria-label="표준 오류">${stripAnsi(inst.stderr)}</pre>
               `}
               ${!inst.stdout && !inst.stderr && !inst.error && html`
                 <div className="kp-roster-sub">출력 없음</div>

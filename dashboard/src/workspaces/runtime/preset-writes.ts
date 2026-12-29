@@ -111,8 +111,8 @@ export function PresetFeedback() {
       </div>
     `}
     ${state.refusal !== null && html`
-      <div role="alert" className="ap-error" data-testid="preset-refusal" style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
-        <span style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${state.refusal}</span>
+      <div className="ap-error" data-testid="preset-refusal" style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
+        <span role="alert" style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${state.refusal}</span>
         <button type="button" className="btn-ghost btn-compact" data-testid="preset-refusal-dismiss" onClick=${() => dismiss('refusal', epoch)}>닫기</button>
       </div>
     `}

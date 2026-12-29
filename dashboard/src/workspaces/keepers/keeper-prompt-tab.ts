@@ -675,7 +675,7 @@ function Blocks({
                       </summary>
                       ${b.text === ''
                         ? html`<div className="kp-empty">비어 있습니다.</div>`
-                        : html`<pre className="mono kpt-pre">${b.text}</pre>`}
+                        : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label=${`${BLOCK_NAMES[b.id].label} 본문`}>${b.text}</pre>`}
                     </details>
                   </li>
                 `
@@ -816,7 +816,7 @@ function TurnRecordBlocks({
 function HunksView({ hunks }: { readonly hunks: readonly DiffHunk[] }) {
   if (hunks.length === 0) return html`<div className="kp-empty">본문 줄 차이가 없습니다.</div>`
   return html`
-    <div className="kpt-diff-hunks mono">
+    <div className="kpt-diff-hunks mono" tabIndex=${0} role="region" aria-label="프롬프트 본문 비교">
       ${hunks.map((hunk, hIdx) => html`
         <div key=${hIdx}>
           <div className="kpt-hunk-head">
@@ -1176,7 +1176,7 @@ function ProviderSystemPromptFallback({
           </div>
           ${state.text === ''
             ? html`<div className="kp-empty">이 턴의 system prompt가 비어 있습니다.</div>`
-            : html`<pre className="mono kpt-pre" data-testid="keeper-prompt-system-fallback">${state.text}</pre>`}
+            : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label="시스템 프롬프트 원문" data-testid="keeper-prompt-system-fallback">${state.text}</pre>`}
         </div>
       `
     }
@@ -1508,7 +1508,7 @@ export function KeeperPromptView({
           `}
           ${view === 'assembled' && capture !== null && (capture.assembled === null
             ? html`<div className="kp-empty">이 턴은 추가 맥락을 남기지 않았습니다.</div>`
-            : html`<pre className="mono kpt-pre" data-testid="keeper-prompt-assembled">${capture.assembled}</pre>`)}
+            : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label="조립된 추가 맥락 원문" data-testid="keeper-prompt-assembled">${capture.assembled}</pre>`)}
           ${view === 'assembled' && activeTurn.indexEntry === null && html`
             <div className="kp-empty" data-testid="keeper-prompt-assembled-uncaptured">
               <p>프롬프트 캡처 이전 턴이라 별도 추가 맥락(assembled) 본문은 저장되지 않았습니다.</p>
@@ -1526,7 +1526,7 @@ export function KeeperPromptView({
           `}
           ${view === 'system' && capture !== null && (capture.system_prompt === null
             ? html`<div className="kp-empty">이 턴은 system prompt를 남기지 않았습니다.</div>`
-            : html`<pre className="mono kpt-pre" data-testid="keeper-prompt-system">${capture.system_prompt}</pre>`)}
+            : html`<pre className="mono kpt-pre" tabIndex=${0} role="region" aria-label="시스템 프롬프트 원문" data-testid="keeper-prompt-system">${capture.system_prompt}</pre>`)}
           ${view === 'system' && activeTurn.indexEntry === null && activeTurnRef !== null && html`
             <${ProviderSystemPromptFallback}
               keeper=${keeperName}

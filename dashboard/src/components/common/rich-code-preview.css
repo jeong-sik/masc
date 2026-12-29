@@ -951,6 +951,13 @@
   color: var(--fg-2);
 }
 
+.rich-code-pre:focus-visible,
+.rich-code-source-fallback:focus-visible,
+.udiff-pre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .udiff-empty {
   margin: 0;
   padding: var(--sp-3);

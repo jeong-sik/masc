@@ -1,6 +1,6 @@
 /** The signing key of a trigger that is saved: shown once, replaced, or registered again. */
 
-import { useState, type SyntheticEvent } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
 import { Copy, Eye, EyeOff, KeyRound, Trash2 } from 'lucide-react'
 import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -82,6 +82,7 @@ export function WizardKeyBox(props: KeyActions & {
 }) {
   const { completion, secret, writes } = props
   const { protocol, providerKeyPending } = completion
+  const replaceErrId = useId()
   const [form, setForm] = useState<{
     readonly open: boolean
     readonly input: string
@@ -170,6 +171,8 @@ export function WizardKeyBox(props: KeyActions & {
               className="pb-wiz-input mono"
               data-testid="pb-wiz-replace-secret-input"
               aria-label="외부 서비스 서명 시크릿"
+              aria-invalid=${form.error !== null}
+              aria-describedby=${form.error !== null ? replaceErrId : undefined}
               value=${form.input}
               placeholder=${WEBHOOK_PROTOCOL_INFO[protocol].keyPlaceholder}
               spellCheck=${false}
@@ -198,7 +201,7 @@ export function WizardKeyBox(props: KeyActions & {
             >${writes.running === 'replace_key' ? '교체 중...' : '키 저장'}</button>
           </div>
           ${form.error !== null && html`
-            <div className="ap-error" role="alert" data-testid="pb-wiz-replace-secret-error">${form.error}</div>
+            <div id=${replaceErrId} className="ap-error" role="alert" data-testid="pb-wiz-replace-secret-error">${form.error}</div>
           `}
         </form>
       `}

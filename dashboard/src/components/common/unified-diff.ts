@@ -135,10 +135,13 @@ export function UnifiedDiffView(props: {
 }) {
   const { split, setSplit, wrapped, setWrapped } = useDiffLayout()
   const [copied, setCopied] = useState(false)
+  const mountedRef = useRef(true)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
@@ -210,11 +213,12 @@ export function UnifiedDiffView(props: {
               data-testid="udiff-copy-btn"
               onClick=${async () => {
                 if (await copyToClipboard(props.diffText)) {
+                  if (!mountedRef.current) return
                   setCopied(true)
                   if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
                   copyTimerRef.current = setTimeout(() => {
                     copyTimerRef.current = null
-                    setCopied(false)
+                    if (mountedRef.current) setCopied(false)
                   }, 1500)
                 }
               }}
@@ -227,6 +231,9 @@ export function UnifiedDiffView(props: {
       <pre
         className="udiff-pre mono"
         data-testid=${props.testId}
+        tabIndex=${0}
+        role="region"
+        aria-label="변경 내역"
       >
         ${props.allowSplit && split ? html`<span className="udiff-pairing">
           <span className="udiff-pair udiff-pair-label"><span>변경 전</span><span>변경 후</span></span>

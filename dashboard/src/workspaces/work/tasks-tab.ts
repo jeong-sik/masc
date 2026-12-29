@@ -384,6 +384,7 @@ export function TasksTab(props: TasksTabProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const deleteConfirmRef = useRef<HTMLDivElement>(null)
+  const pendingDeleteFocusRef = useRef<string | null>(null)
   const deleteBusyRef = useRef(false)
   useShortcutSearchTarget(rootRef)
   const routeViewParam = props.route.query.view
@@ -440,6 +441,19 @@ export function TasksTab(props: TasksTabProps) {
   // question belongs to the Task it was asked about and goes with it.
   const [deleteAskedFor, setDeleteAskedFor] = useState<string | null>(null)
   const deleteButtonRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const targetId = pendingDeleteFocusRef.current
+    if (targetId === null) return
+    if (deleteAskedFor !== null || busyAction !== null) return
+    pendingDeleteFocusRef.current = null
+    if (selectedTaskId !== targetId) return
+    const btn = deleteButtonRef.current
+    if (!btn?.isConnected || btn.disabled) return
+    const detailPane = btn.closest('.md-detail')
+    if (canRestoreFocus(btn) || (detailPane !== null && deepestActiveElement() === detailPane)) {
+      btn.focus()
+    }
+  }, [deleteAskedFor, busyAction, selectedTaskId])
   // The Task whose deletion has not answered yet, as the detail showed it. The
   // list drops it before the answer, and the detail keeps showing this one.
   const [deletingTask, setDeletingTask] = useState<TaskItem | null>(null)
@@ -806,6 +820,16 @@ export function TasksTab(props: TasksTabProps) {
       }
     }
     if (!isEpochCurrent(epoch)) return
+    const active = deepestActiveElement()
+    const dialog = deleteConfirmRef.current
+    const shouldRestoreOnFail =
+      !res.ok
+      && dialog !== null
+      && (
+        (active !== null && dialog.contains(active))
+        || canRestoreFocus(deleteButtonRef.current)
+      )
+    if (shouldRestoreOnFail) pendingDeleteFocusRef.current = taskId
     setDeleteAskedFor(null)
     if (!res.ok) {
       setFeedback({ kind: 'err', message: `${failure}: ${res.error.message}` })

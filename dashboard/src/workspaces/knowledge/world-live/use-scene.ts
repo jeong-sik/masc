@@ -44,6 +44,12 @@ export function useScene({ memory, onRefresh }: LiveWorldProps) {
   const planning = resourceCache.observe<PlanningTasks>(planningKey).value
   const [posts, readPosts] = useSnapshot(readSquare)
   const [digest, readDigest] = useSnapshot(fetchPulseCandleDigest)
+  const [opening, setOpening] = useState<string | null>(null)
+  useEffect(() => {
+    if (digest.kind !== 'value') return
+    if (digest.data.ledger_state === 'missing') setOpening(null)
+    else setOpening(previous => previous ?? digest.data.circulating_milli)
+  }, [digest])
   useBoardNotices(readPosts)
   useEffect(() => subscribeObserverResync(readPosts), [readPosts])
   useFollowedReads(LEDGER, readDigest)
@@ -53,7 +59,7 @@ export function useScene({ memory, onRefresh }: LiveWorldProps) {
     goal: useMemo(() => goals(planning), [planning]),
     memory: useMemo<District>(() => typeof memory === 'string' ? unread(memory) : archive(memory), [memory]),
     board: useMemo(() => board(posts), [posts]),
-    candle: useMemo(() => candle(digest), [digest]),
+    candle: useMemo(() => candle(digest, opening), [digest, opening]),
   }
   function refresh() {
     onRefresh()

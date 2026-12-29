@@ -1,6 +1,6 @@
 import { apiMutate } from '../../../core/transport'
 import { asNonEmptyString, asRecord, asSafeInt } from '../../../lib/json-coerce'
-import { excerpt, PLACES_IN_ORDER, trail, type Place, type RecordView, type Scene } from './scene'
+import { excerpt, participants, PLACES_IN_ORDER, trail, type Place, type RecordView, type Scene } from './scene'
 
 export type Mode = 'observe' | 'imagine'
 export interface Selection {
@@ -21,12 +21,7 @@ export function evidence(scene: Scene, pick: Selection | null): RecordView[] {
   if (pick) {
     const focus = findFocus(scene, pick)
     if (!focus) return []
-    const links = trail(scene, focus)
-    if (focus.place === 'task' || focus.place === 'goal') {
-      const other = focus.place === 'task' ? scene.turn : scene.task
-      links.push(...other.records.filter(row => row.next === focus.key).slice(0, 3))
-    }
-    return links
+    return [...trail(scene, focus), ...participants(scene, focus).slice(0, 3)]
   }
   const rows = new Map<string, RecordView>()
   for (const place of PLACES_IN_ORDER) {
@@ -40,10 +35,12 @@ export function evidence(scene: Scene, pick: Selection | null): RecordView[] {
 }
 
 export function description(row: RecordView) {
+  const when = row.at === null ? null : new Date(row.at).toJSON()
   return [
-    row.at === null ? null : new Date(row.at).toISOString(),
+    when,
     row.line,
     row.before && `앞 문장 «${excerpt(row.before)}»`,
+    row.opposing && `충돌하는 주장 «${excerpt(row.opposing)}»`,
     excerpt(row.title),
     row.detail && excerpt(row.detail),
   ].filter(Boolean).join(' · ')
@@ -58,6 +55,7 @@ export function newsKey(scene: Scene) {
     scene.board.records[0]?.key, scene.board.records[0]?.at,
     scene.task.records[0]?.key, scene.task.records[0]?.line,
     scene.goal.records[0]?.key, scene.goal.records[0]?.line,
+    scene.candle.records[0]?.line,
   ])
 }
 

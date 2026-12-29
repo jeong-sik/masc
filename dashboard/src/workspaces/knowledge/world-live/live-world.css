@@ -95,6 +95,11 @@
 }
 .wl-place[data-lit="true"]::after { background: var(--wl-beacon); box-shadow: 0 0 0 .28rem oklch(85% .18 84 / .36); }
 .wl-place span, .wl-person span { min-width: 0; }
+.wl-place .wl-pin {
+  position: absolute; inset-block-end: calc(100% + .35rem); inset-inline-start: 50%; transform: translateX(-50%);
+  padding: .12rem .45rem; border-radius: 1rem; background: var(--wl-beacon); color: oklch(19% .04 261);
+  font-size: var(--fs-12); font-weight: 700; white-space: nowrap; box-shadow: var(--shadow-1);
+}
 .wl-place :is(b,small), .wl-person :is(b,small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wl-world[data-illustration] .wl-place {
   background: oklch(19% .04 261 / .92);
@@ -123,7 +128,7 @@
 }
 .wl-person > span:first-child { position: relative; flex: none; }
 .wl-person > span:first-child::after { position: absolute; right: -.5rem; bottom: 0; background: var(--ok); border: 2px solid var(--bg-1); }
-.wl-person:is(:hover,[aria-pressed="true"]) { border-color: var(--focus); background: var(--selection-bg); }
+.wl-person:is(:hover,[aria-pressed="true"],[data-linked="true"]) { border-color: var(--focus); background: var(--selection-bg); }
 
 .wl-reading {
   display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
@@ -151,6 +156,8 @@
 .wl-guide textarea { display: block; width: 100%; margin-block: .65rem; box-sizing: border-box; resize: vertical; }
 .wl-guide details[open] { width: 100%; }
 .wl-guide ol { padding-inline-start: 1.35rem; font-size: var(--fs-13); }
+.wl-report ol { list-style: decimal; }
+.wl-report li button { margin-inline-start: .25rem; }
 .wl-guide li { margin-block-start: .35rem; }
 .wl-guide summary { color: var(--fg-2); font-size: var(--fs-13); }
 .wl-report { padding-block: .7rem; border-block: var(--wl-rule); }
@@ -167,6 +174,7 @@
   .wl-place svg { width: 1.25rem; }
   .wl-place[data-place="task"] { --x: 16%; }
   .wl-place[data-place="candle"] { --x: 84%; }
+  .wl-routes { display: none; }
   .wl-reading :is(.wl-queue,.wl-digest) button { grid-template-columns: 1fr; gap: .1rem; }
   .wl-queue { max-height: 12rem; }
 }

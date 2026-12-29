@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+import { useCallback, useRef, useState, type ChangeEvent } from 'react'
 import { authSession, canManageWorkspaceContent } from '../../../core/auth'
 import { observerConnected, observerStreamLost, viewProvenance } from '../../../core/observer'
 import { html } from '../../../lib/html'
@@ -6,7 +6,7 @@ import { PICTURE_IDS, PICTURE_NAMES, pictureId, type PictureId } from '../../../
 import { pictureChoice, reducedMotion, userPrefs } from '../../../lib/user-prefs'
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
-import { Guide } from './guide'
+import { Guide, type Citation } from './guide'
 import { Inspector } from './inspector'
 import { VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
@@ -16,6 +16,12 @@ import './live-world.css'
 export function LiveWorld(props: LiveWorldProps) {
   const { scene, refresh } = useScene(props)
   const [pick, select] = useState<Selection | null>(null)
+  const map = useRef<HTMLDivElement>(null)
+  const [citation, setCitation] = useState<Citation | null>(null)
+  const point = useCallback((value: Citation | null, reveal = false) => {
+    setCitation(value)
+    if (reveal) map.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [])
   const [override, setOverride] = useState<PictureId | null>(null)
   const picture = override ?? pictureId(userPrefs.value.lanesLook) ?? pictureChoice().selected ?? 'city'
   const { artwork } = pictureChoice(picture)
@@ -43,11 +49,11 @@ export function LiveWorld(props: LiveWorldProps) {
         <button type="button" className="btn-ghost btn-sm" onClick=${refresh}>다시 읽기</button>
       </div>
     </header>
-    <${WorldMap} ...${view} />
+    <div ref=${map}><${WorldMap} ...${view} citation=${citation} /></div>
     <div className="wl-reading">
       <${Inspector} key=${pick?.place ?? 'all'} ...${view} />
       ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick])} scene=${scene} pick=${pick}
-          theme=${title} speaker=${VOICES[picture]} connected=${connected} lost=${lost} />`
+          theme=${title} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>
             <p>장소와 Keeper를 누르면 기록과 원문을 볼 수 있습니다. 모델 해설은 쓰기 권한이 있는 관리자에게 열립니다.</p>
           </aside>`}

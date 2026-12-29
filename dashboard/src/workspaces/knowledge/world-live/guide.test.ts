@@ -16,7 +16,7 @@ function page(seq: number, connected = true, preview = '기다리는 중') {
       place: 'memory', key: `memory:${seq}`, title: `기록 ${seq}`, line: '추가', at: seq, href: '#memory',
     }] },
   }
-  return html`<${Guide} scene=${scene} pick=${null} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} />`
+  return html`<${Guide} scene=${scene} pick=${null} theme="촛불지" speaker="사관" connected=${connected} lost=${!connected} point=${vi.fn()} />`
 }
 
 afterEach(() => {
@@ -58,8 +58,18 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   await advance()
   expect(sent).toHaveLength(3)
   await act(async () => { release(Response.json({ text: '누락', sources: [], runtime_id: 'one' })) })
-  view.rerender(page(5))
   await advance()
   expect(sent).toHaveLength(3)
-  expect(view.getByRole('button', { name: '실시간 해설 켜기' }).getAttribute('aria-pressed')).toBe('false')
+  const restart = view.getByRole('button', { name: '실시간 해설 켜기' })
+  expect(restart.getAttribute('aria-pressed')).toBe('false')
+  fireEvent.click(restart)
+  await advance()
+  expect(sent).toHaveLength(4)
+  expect(sent[3]).toContain('기록 4')
+  fireEvent.click(view.getByRole('button', { name: '중단' }))
+  await act(async () => { release(answer()) })
+  view.rerender(page(5))
+  await advance()
+  expect(sent).toHaveLength(4)
+  expect(view.queryByText('관측')).toBeNull()
 })

@@ -5,7 +5,7 @@ import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { choose, namesFor, report, type View } from './map'
 import { findFocus } from './narration'
-import { PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
+import { participants, PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
 
 const PAGE = 8
 
@@ -34,9 +34,11 @@ function Digest({ scene, select }: View) {
 
 function Selected({ scene, row, select }: Pick<View, 'scene' | 'select'> & { row: RecordView }) {
   const [, ...links] = trail(scene, row)
+  const group = participants(scene, row)
   return html`<article className="wl-selected">
     <small>${row.line} ${timestamp(row)}</small>
     ${row.before && html`<p>${row.before}</p><span aria-hidden="true">↓</span>`}
+    ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>
     ${row.detail && html`<p>${row.detail}</p>`}
     <div className="wl-actions">
@@ -44,6 +46,11 @@ function Selected({ scene, row, select }: Pick<View, 'scene' | 'select'> & { row
       ${links.map(link => html`<button type="button" key=${link.key} className="btn-ghost btn-sm"
         onClick=${() => select(choose(link))}>${PLACES[link.place]} · ${link.title}</button>`)}
     </div>
+    ${group.length > 0 && html`<div className="wl-actions">
+      <small>${row.place === 'task' ? '이 Task로 턴을 시작한 Keeper' : '이 Goal에 연결된 Task'}</small>
+      ${group.map(link => html`<button type="button" className="btn-ghost btn-sm" key=${link.key}
+        onClick=${() => select(choose(link))}>${link.title} · ${link.line}</button>`)}
+    </div>`}
   </article>`
 }
 

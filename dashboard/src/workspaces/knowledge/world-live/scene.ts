@@ -27,6 +27,7 @@ export interface RecordView {
   readonly title: string
   readonly line: string
   readonly before?: string | null
+  readonly opposing?: string
   readonly detail?: string | null
   readonly at: number | null
   readonly href: string
@@ -113,14 +114,17 @@ export function board(obs: Observed<Square>): District {
   })).sort(recent), note))
 }
 
-export function candle(obs: Observed<PulseCandleDigest>): District {
+export function candle(obs: Observed<PulseCandleDigest>, opening: string | null): District {
   return district(obs, data => {
     if (data.ledger_state === 'missing') return ready([], '아직 Candle 원장이 없습니다.')
     const policy = { off: '설정 없음', disabled: '중지', enabled: '사용 중' }[data.policy_configuration]
+    const delta = opening === null ? null : BigInt(data.circulating_milli) - BigInt(opening)
+    const change = delta === null || delta === 0n ? null
+      : `첫 관측 대비 유통량 ${delta > 0n ? '+' : ''}${formatMilliCandles(delta.toString())}`
     return ready([{
       key: 'candle', place: 'candle', title: `유통 ${formatMilliCandles(data.circulating_milli)} Candle`,
       line: `발행 ${formatMilliCandles(data.issued_milli)} · 소각 ${formatMilliCandles(data.burned_milli)}`,
-      detail: `정책 ${policy} · 원장 기록 ${data.total_events}건`,
+      detail: [change, `정책 ${policy}`, `원장 기록 ${data.total_events}건`].filter(Boolean).join(' · '),
       at: null, href: `#${ROUTE.workCandle}`,
     }])
   })
@@ -133,7 +137,9 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
     key: `memory:${seq}`, place: 'memory',
     title: relation?.resultTitle ?? event.claimLabel ?? event.summary ?? label,
     line: [`r${seq}`, label, event.authorKeeper].filter(Boolean).join(' · '),
-    before: relation?.sourceTitle ?? event.previousClaimText,
+    ...(relation?.kind === 'contradicts'
+      ? { opposing: relation.sourceTitle }
+      : { before: relation?.sourceTitle ?? event.previousClaimText }),
     detail: relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
     at: event.timestampSec * 1000,
     href: revision !== null ? worldMemoryReplyHref({ factId, revision, updatedSeq: seq })
@@ -156,4 +162,12 @@ export function trail(scene: Scene, start: RecordView): RecordView[] {
     if (linked) links.push(linked)
   }
   return links
+}
+
+/** A Task knows which turns started with it, even when the assignee changed.
+ * A Goal knows its Tasks. Neither relation requires matching prose. */
+export function participants(scene: Scene, focus: RecordView) {
+  if (focus.place === 'task') return scene.turn.records.filter(row => row.next === focus.key)
+  if (focus.place === 'goal') return scene.task.records.filter(row => row.next === focus.key)
+  return []
 }

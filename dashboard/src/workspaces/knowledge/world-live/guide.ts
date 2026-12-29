@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
@@ -25,21 +25,38 @@ function stillShared(scene: Scene, edition: Edition) {
   })
 }
 
-function Report({ edition }: { edition: Edition }) {
+export interface Citation {
+  readonly source: RecordView
+  readonly number: number
+}
+
+interface Pointer {
+  readonly point: (citation: Citation | null, reveal?: boolean) => void
+}
+
+function Report({ edition, point, scene }: Pointer & { edition: Edition; scene: Scene }) {
   const { story, mode, question, started } = edition
+  const first = story.sources[0]
+  useLayoutEffect(() => {
+    if (first) point({ source: first, number: 1 })
+    return () => point(null)
+  }, [first, point])
   return html`<article className="wl-report" data-imagined=${mode === 'imagine'}>
     <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면 · ${story.model}</small>
     ${question && html`<b>${question}</b>`}
     <p>${story.text}</p>
     <ol aria-label="해설의 근거">
-      ${story.sources.map(row => html`<li key=${row.key}>
+      ${story.sources.map((row, i) => html`<li key=${row.key}>
         <a href=${row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
+        ${scene[row.place].records.some(current => current.key === row.key) &&
+          html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
+            onClick=${() => point({ source: row, number: i + 1 }, true)}>지도에서 보기</button>`}
       </li>`)}
     </ol>
   </article>`
 }
 
-interface Props {
+interface Props extends Pointer {
   readonly scene: Scene
   readonly pick: Selection | null
   readonly theme: string
@@ -48,7 +65,7 @@ interface Props {
   readonly lost: boolean
 }
 
-export function Guide({ scene, pick, theme, speaker, connected, lost }: Props) {
+export function Guide({ scene, pick, theme, speaker, connected, lost, point }: Props) {
   const [mode, setMode] = useState<Mode>('observe')
   const [words, setWords] = useState('')
   const [automatic, setAutomatic] = useState(false)
@@ -56,7 +73,7 @@ export function Guide({ scene, pick, theme, speaker, connected, lost }: Props) {
   const [problem, setProblem] = useState<string | null>(null)
   const [visible, setVisible] = useState(!document.hidden)
   const { run, loading, drop } = useLatestRead()
-  const last = useRef<{ key: string; at: number } | null>(null)
+  const last = useRef<{ reported: string | null; at: number } | null>(null)
   const rows = evidence(scene, pick)
   const ready = !lost && rows.length > 0
   const key = newsKey(scene)
@@ -73,13 +90,17 @@ export function Guide({ scene, pick, theme, speaker, connected, lost }: Props) {
   function ask(question: string | null) {
     if (!ready || loading) return
     const started = Date.now()
-    last.current = { key, at: started }
+    // A cancellation or bad citation spent a request, but did not describe
+    // this scene. An explicit restart may ask for it again after the interval.
+    last.current = { reported: null, at: started }
     setProblem(null)
     void run(async (signal, wanted) => {
       const result = await narrate(rows, pick !== null, `${theme} · ${speaker}`, mode, question, signal)
       if (!wanted()) return
-      if (result.ok) setEdition({ story: result.value, rows, mode, started, question })
-      else {
+      if (result.ok) {
+        last.current = { reported: question === null ? key : null, at: started }
+        setEdition({ story: result.value, rows, mode, started, question })
+      } else {
         setAutomatic(false)
         setProblem(result.error.kind === 'decode' ? result.error.message : '해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
       }
@@ -89,10 +110,10 @@ export function Guide({ scene, pick, theme, speaker, connected, lost }: Props) {
   // At most one in flight and one pending edition. The timer reads the
   // latest scene even when many changes arrived during the previous call.
   const follow = useEffectEvent(() => {
-    if (canFollow && automatic && !document.hidden && last.current?.key !== key) ask(null)
+    if (canFollow && automatic && !document.hidden && last.current?.reported !== key) ask(null)
   })
   useEffect(() => {
-    if (!automatic || !canFollow || loading || last.current?.key === key) return
+    if (!automatic || !canFollow || loading || last.current?.reported === key) return
     const delay = last.current ? Math.max(0, last.current.at + MINUTE - Date.now()) : 0
     const timer = window.setTimeout(follow, delay)
     return () => window.clearTimeout(timer)
@@ -115,7 +136,7 @@ export function Guide({ scene, pick, theme, speaker, connected, lost }: Props) {
     ${automatic && !canFollow && html`<p role="status">새 기록을 확인할 때까지 자동 해설을 쉽니다.</p>`}
     <div aria-live="polite">
       ${edition && (stillShared(scene, edition)
-        ? html`<${Report} edition=${edition} />`
+        ? html`<${Report} edition=${edition} scene=${scene} point=${point} />`
         : html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`)}
       ${problem && html`<p className="wl-warning">${problem}</p>`}
       ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button></p>`}

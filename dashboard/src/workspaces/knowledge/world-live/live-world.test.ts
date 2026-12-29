@@ -48,6 +48,7 @@ function openWorld() {
   const host = {
     revision: 2,
     ledger: true,
+    balance: '9007199254740993000',
     answer: async () => reply('사관의 답변'),
     requests: [] as { mode: string; question: string | null; focus: number | null; theme: string; evidence: { kind: string; text: string }[] }[],
   }
@@ -89,7 +90,9 @@ function openWorld() {
         goals: [{ id: 'g1', goalId: 'goal-1', title: '운항 재개', phase: { kind: 'EXECUTING', resumePhase: null } }],
       } } })
       case 'PulseCandleLedgerQuery': return Response.json({ data: host.ledger
-        ? gqlCandleLedgerReady() : gqlCandleLedgerUnavailable('failed') })
+        ? gqlCandleLedgerReady({ supply: {
+          issuedMilli: host.balance, burnedMilli: '0', circulatingMilli: host.balance, activeKeepers: 1,
+        } }) : gqlCandleLedgerUnavailable('failed') })
       default: return new Response(null, { status: 404 })
     }
   }))
@@ -124,9 +127,10 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
   const cast = within(await view.findByRole('group', { name: '활동 중인 Keeper' }))
   fireEvent.change(view.getByRole('combobox', { name: '세계 테마' }), { target: { value: 'samguk' } })
   fireEvent.click(cast.getByRole('button', { name: /han/ }))
-  const goal = await view.findByRole('button', { name: /Goal · 운항 재개/ })
+  await view.findByRole('button', { name: /Goal · 운항 재개/ })
   expect(view.queryByRole('button', { name: /관련 없는 배/ })).toBeNull()
   expect(host.requests).toHaveLength(0)
+  host.answer = async () => reply('사관의 답변', [1, 3])
   fireEvent.change(view.getByRole('textbox'), { target: { value: '무엇을 도와?' } })
   click('물어보기')
   await view.findByText('사관의 답변')
@@ -135,9 +139,19 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
     evidence: [{ kind: 'turn' }, { kind: 'task' }, { kind: 'goal' }],
   }])
   expect(JSON.stringify(host.requests)).not.toMatch(/private-|hidden-description|관련 없는 배/)
+  click('근거 2 지도에서 보기')
+  const goal = view.getByRole('button', { name: /· Goal · 1건/ })
+  expect(goal.getAttribute('aria-description')).toContain('운항 재개')
   fireEvent.click(goal)
   expect(view.getByRole('link', { name: /Goal에서 열기/ }).getAttribute('href')).toBe('#/work/goals/goal-1')
   expect(view.queryByText('사관의 답변')).toBeNull()
+  const selected = within(view.getByRole('article'))
+  fireEvent.click(selected.getByRole('button', { name: /선체 수리/ }))
+  const taskSource = view.getByRole('link', { name: /Task에서 열기/ })
+  expect(taskSource.getAttribute('href')).toBe('#/work/tasks/task-2')
+  fireEvent.click(within(view.getByRole('article')).getByRole('button', { name: /han/ }))
+  expect(view.getByRole('link', { name: /Keeper에서 열기/ }).getAttribute('href')).toContain('/han')
+  expect(host.requests).toHaveLength(1)
 })
 
 it('pins a historical change across a new reading and keeps a hypothetical separate from the real record', async () => {
@@ -191,6 +205,17 @@ it('excludes mismatched memory revisions, never turns a failed ledger into a zer
   await view.findByText(/이 장면에 없는 기록/)
   expect(host.requests.flatMap(item => item.evidence.map(row => row.kind))).not.toContain('memory')
   expect(view.queryByText('지어낸 답')).toBeNull()
+})
+
+it('measures a milli-Candle against the first reading without rounding a large balance', async () => {
+  const { view, host, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· Candle · 유통/ }))
+  host.balance = '9007199254740993001'
+  click('다시 읽기')
+  await view.findByText(/첫 관측 대비 유통량 \+0\.001/)
+  click('지금 해설')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]?.evidence).toMatchObject([{ kind: 'candle', text: expect.stringContaining('+0.001') }])
 })
 
 it('drops a late model response on a session change and lets members visit without access to model calls', async () => {

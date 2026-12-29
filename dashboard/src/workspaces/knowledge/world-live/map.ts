@@ -1,8 +1,9 @@
 import { KeeperBadge } from '../../../components/keeper-badge'
 import { html } from '../../../lib/html'
 import type { PictureId } from '../../../lib/picture-names'
+import type { Citation } from './guide'
 import { findFocus, type Selection } from './narration'
-import { PLACES, PLACES_IN_ORDER, trail, type District, type Place, type RecordView, type Scene } from './scene'
+import { participants, PLACES, PLACES_IN_ORDER, trail, type District, type Place, type RecordView, type Scene } from './scene'
 
 export const VOICES = {
   glass: '유리 성당의 종지기', cult: '촛불을 지키는 등지기', btop: '관제실 당직자', machine: '기관실 정비사',
@@ -59,12 +60,14 @@ export function choose(row: RecordView): Selection {
   return { place: row.place, key: row.key }
 }
 
-export function WorldMap({ scene, picture, pick, select }: View) {
+export function WorldMap({ scene, picture, pick, select, citation }: View & { citation: Citation | null }) {
   const focus = findFocus(scene, pick)
   const links = focus ? trail(scene, focus) : []
-  const connected = links.map(link => link.place)
+  const group = focus ? participants(scene, focus) : []
+  const connected = [...links, ...group].map(link => link.place)
   const names = namesFor(picture)
   const cast = scene.turn.records
+  const cited = citation && scene[citation.source.place].records.find(row => row.key === citation.source.key)
   return html`<section aria-label="세계 지도">
     <div className="wl-panorama">
       <svg className="wl-routes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -76,12 +79,17 @@ export function WorldMap({ scene, picture, pick, select }: View) {
       ${PLACES_IN_ORDER.map(place => {
         const district = scene[place]
         const caption = report(district, place)
-        const linked = links.find(row => row.place === place)
+        const linked = links.find(row => row.place === place) ?? group.find(row => row.place === place)
         return html`<button key=${place} type="button" className="wl-place" data-place=${place}
-          data-lit=${district.records.length > 0} data-linked=${linked !== undefined}
+          data-lit=${district.records.length > 0} data-linked=${connected.includes(place)}
           aria-pressed=${pick?.place === place}
+          aria-description=${cited?.place === place ? `해설의 근거 ${citation?.number} · ${cited.title}` : undefined}
           aria-label=${`${names[place]} · ${PLACES[place]} · ${caption}`}
-          onClick=${() => select(linked && pick?.place !== place ? choose(linked) : { place, key: null })}>
+          onClick=${() => {
+            if (cited?.place === place) select(choose(cited))
+            else select(linked && pick?.place !== place ? choose(linked) : { place, key: null })
+          }}>
+          ${cited?.place === place && html`<span className="wl-pin">근거 ${citation?.number}</span>`}
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${GLYPHS[place]} /></svg>
           <span><b>${names[place]}</b><small>${place === 'candle' ? caption : `${PLACES[place]} ${caption}`}</small></span>
         </button>`
@@ -89,7 +97,7 @@ export function WorldMap({ scene, picture, pick, select }: View) {
     </div>
     ${cast.length > 0 && html`<div className="wl-cast" role="group" aria-label="활동 중인 Keeper">
       ${cast.map(row => html`<button type="button" key=${row.key} aria-pressed=${focus?.key === row.key}
-        className="wl-person" onClick=${() => select(choose(row))}>
+        className="wl-person" data-linked=${group.includes(row) || cited === row} onClick=${() => select(choose(row))}>
         <span aria-hidden="true"><${KeeperBadge} variant="sigil" id=${row.title} size="md" /></span>
         <span><b>${row.title}</b><small>${row.line}</small></span>
       </button>`)}

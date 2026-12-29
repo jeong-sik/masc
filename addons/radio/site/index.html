@@ -36,16 +36,20 @@
           <nav id="channels" class="channel-bar" aria-label="Broadcast channels"></nav>
 
           <div id="studio-tools" hidden>
-            <canvas id="studio-screen" width="960" height="540" hidden></canvas>
+            <canvas id="studio-screen" width="960" height="540" role="img" hidden></canvas>
             <div>
-              <button id="studio-watch" type="button" class="btn-secondary" aria-controls="studio-screen" aria-pressed="false">Watch video</button>
-              <a id="studio-link" target="_blank" rel="noopener noreferrer">Station studio ↗</a>
+              <button id="air-screen" type="button" class="btn-secondary" aria-controls="studio-screen" aria-pressed="false">Visual radio</button>
+              <a id="stage-jump" href="#broadcast-stage" hidden>View stage</a>
+              <button id="picture-fullscreen" type="button" class="btn-secondary" aria-controls="studio-screen" hidden>Full screen</button>
+              <button id="studio-watch" hidden type="button" class="btn-secondary" aria-controls="studio-screen" aria-pressed="false">Watch video</button>
+              <a id="studio-link" hidden target="_blank" rel="noopener noreferrer">Station studio ↗</a>
             </div>
             <p id="studio-message" role="status" hidden></p>
           </div>
 
           <div class="now-playing">
             <div class="np-meta">
+              <span class="kind-badge" id="relay-source" hidden></span>
               <span class="kind-badge" id="np-kind">STANDBY</span>
               <span class="muted" id="np-speaker"></span>
             </div>
@@ -136,6 +140,17 @@
         </section>
 
         <div class="hero-cabinet">
+          <div id="wide-screen" hidden></div>
+          <div id="broadcast-stage" class="broadcast-stage" hidden>
+            <video id="vault-video" class="stage-video" playsinline preload="metadata" hidden></video>
+            <img id="stage-image" class="stage-image" alt="Broadcast visual" hidden>
+            <div id="chyron" class="chyron" hidden>
+              <span id="chyron-badge" class="chyron-badge"></span>
+              <strong id="chyron-headline" class="chyron-headline"></strong>
+              <span id="chyron-ticker" class="chyron-ticker"></span>
+            </div>
+            <div id="speaker-strip" class="speaker-strip" hidden></div>
+          </div>
           <div id="cabinet" class="cabinet" hidden></div>
         </div>
       </div>
@@ -248,17 +263,6 @@
     </section>
 
     <div class="stages">
-      <div id="broadcast-stage" class="broadcast-stage" hidden>
-        <video id="vault-video" class="stage-video" playsinline preload="metadata" hidden></video>
-        <img id="stage-image" class="stage-image" alt="Broadcast visual" hidden>
-        <div id="chyron" class="chyron" hidden>
-          <span id="chyron-badge" class="chyron-badge"></span>
-          <strong id="chyron-headline" class="chyron-headline"></strong>
-          <span id="chyron-ticker" class="chyron-ticker"></span>
-        </div>
-        <div id="speaker-strip" class="speaker-strip" hidden></div>
-      </div>
-
       <audio id="direct-audio" preload="auto" hidden></audio>
     </div>
 

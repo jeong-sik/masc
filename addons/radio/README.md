@@ -808,6 +808,42 @@ for wording or `reselect` with feedback to return a presenter's song. To replace
 `radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
 and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
 
+## Visual radio for listeners
+
+Choose **Visual radio** (보이는 라디오) on the listening page, or open
+`/?ch=main&video=auto` with your channel ID. **Tune In** still controls the
+sound. **Audio only** removes the picture. **Full screen** appears where
+the browser supports it.
+
+The listener paints a 1920 × 1080 picture from the current programme,
+speaker and item already received by the radio player. For a viewport of
+at most 960 physical pixels across it draws at 960 × 540 until the listener
+enters full screen. The picture follows the player's handover, including
+a deferred change after speech. It clears
+expired credits and suspends painting while hidden or replaying an earlier
+show. The receiver needs neither a live console nor a connection to the
+studio. It never sends a video request to the private station. This is an
+automatic visualisation, independent of a producer's manual cuts.
+
+When a station picture or video is already playing on the stage, the
+receiver gives that player priority. **View stage** jumps to the original
+media and **Full screen** includes its credits. If a video finishes
+early, its last frame can stay on the stage until the station changes
+or closes that cue. When the stage closes,
+the automatic picture resumes if it was on. Switching the picture never
+creates another player or starts a second audio source.
+
+If the public receiver takes over during a station restart, the station
+stays **On air**. **Backup** identifies the source beside the current
+item and on the picture. The picture follows the item the relay can
+still play or its approved station break. It clears expired credits even
+while reconnecting. A new or returning listener can keep the picture on.
+The relay cannot attach to a local studio.
+
+Upgrade the public receiver and station from the same package. The receiver
+needs the shared picture modules in its list of page files. See
+[public receiver handover](#keep-the-public-address-available-during-a-restart).
+
 ## Live video on the station computer
 
 Open **Lanes → Add-on → Radio → 방송국 콘솔 열기** in MASC on the
@@ -825,7 +861,7 @@ while its HTTP server is listening. The public receiver does not relay it.
    Selecting another scene changes only the preview. **Switch to preview**
    puts the selection on the output.
 3. **Open receiving window** opens a separate receiver. Another browser
-   on this computer can use **Watch video** on the same channel. The console
+   on this computer can use **Studio feed** on the same channel. The console
    counts a screen after it draws a picture. Audio stays under **Tune In**
    and **Stop** in each receiver. **Audio only** closes that screen's video.
 4. **Stop video**, choosing another channel in the console or closing the
@@ -834,11 +870,178 @@ while its HTTP server is listening. The public receiver does not relay it.
 
 The Python worker serves `/studio` and `/studio/status` locally.
 `/studio/publish` and `/studio/watch` require same-origin WebSockets.
-The browser draws and encodes a silent 960 × 540 JPEG sequence. The worker
+By default the browser encodes a silent 960 × 540 JPEG sequence. The worker
 asks for one picture at a time, up to 12 per second, and retains only the
 current frame in memory. Slow screens skip old frames. A playout change
 invalidates a pending picture. This path does not capture the microphone,
 camera, player media or screen. It uses no external generation service.
+
+The console counts accepted JPEGs, paints acknowledged by all local
+screens and frames individual screens skipped between acknowledgements.
+The displayed delay runs from acceptance at the station to the last
+screen acknowledgement. It includes transport and browser decoding.
+An interrupted viewer reconnects only to the same live sender. An ended
+sender, a channel switch or **Audio only** ends that subscription.
+
+### Send local video and radio together
+
+To rehearse with a standalone HLS player, use FFmpeg with libx264, AAC,
+libmp3lame for the calibration test and the HLS muxer. The extra encoder
+runs only during an explicitly selected transmission.
+
+1. Choose station-owned MP3 recordings cleared for this use. Run
+   `shasum -a 256 recording.mp3` against each exact file the station airs.
+   In the radio data directory save `studio-output.toml` with mode 0600.
+   Replace the example channel and placeholder with the actual values.
+
+   ```toml
+   [channels.main]
+   profile = "hd"
+   audio = "stereo"
+   approved_sha256 = ["<64 lowercase hexadecimal digits>"]
+   ```
+
+2. In **Station studio**, check **Add local HLS outputs** for this
+   channel before **Start local video**. Choose an automatic or manual
+   scene. After both media playlists are ready, copy the **Video + audio**
+   or **Audio only** link into a local HLS player. These URLs are private
+   to the running transmission. Neither one is a public relay route.
+3. **Stop video** ends both playlists and the JPEG feed. Changing the
+   channel's permission or removing the file withdraws both playlists.
+   The JPEG feed and ordinary radio player remain independent of encoder
+   failures and permission changes. Restart video explicitly to re-enable HLS.
+
+The picture and sound settings are independent. Choose the picture
+the sending computer can sustain and check the actual counters.
+
+| Profile | Browser canvas | H.264 frame rate | Video rate cap |
+| --- | --- | --- | --- |
+| `studio` (default) | 960 × 540 | 12 fps | 2.2 Mbit/s |
+| `hd` | 1280 × 720 | 24 fps | 3.6 Mbit/s |
+| `full-hd` | 1920 × 1080 | 30 fps | 6 Mbit/s |
+
+Both playlists use 48 kHz AAC. Choose `audio = "mono"` for 96 kbit/s
+(the default) or `audio = "stereo"` for 192 kbit/s and separate left and
+right channels. Mono sources remain centred. When FFmpeg places a mono
+signal on both channels its peak on each side is about 3 dB lower than
+the mono input. Each playlist holds six roughly two-second fragmented
+MP4 segments. A late frame holds
+the last current picture. The console reports the largest JPEG accepted
+and how late the audio and video inputs reached the encoder relative to
+the end of each frame interval. This does not measure listener latency.
+At one second of encoder lag, the HD profiles temporarily limit new
+JPEG requests to 12 per second. Once the lag falls to half a second
+or less, the original rate resumes. The console displays this limit
+and counts each reduction. The output keeps its frame rate and audio
+clock. Extra repeats still count as held frames.
+On a cut the HLS writer gives the new picture up to one segment (two
+seconds) from observation before falling back to colour bars and silence.
+This wait may use at most half of the time left before the six-second
+write deadline, leaving time to send the fallback. The wait leaves
+the studio screens and station clock running. The console counts
+repeats, colour bars and silent blocks separately. It also breaks down
+the last complete two seconds of encoder input. A new JPEG may show
+the same scene. These figures measure the submitted frames, not pixel
+motion or the time a viewer saw the picture.
+The meter measures the current block's input peak before AAC encoding. It
+shows elapsed digital silence when all samples in the block are zero.
+
+Approved voice, station spots and MP3 tracks start at the current offset.
+A track needs a local or vault master, either the track itself or the same
+recording declared by the station. The exact bytes also need an output
+grant. On opening a track the encoder checks the current master first,
+then its declared equivalents in station order until one passes.
+The maximum file size is 16 MiB. The encoder never captures provider
+players, guest microphones, the screen or camera. Panel segments, stage
+media and ineligible recordings are silent. An approved local file that
+changes mid-track goes silent. A mute block lasts one video frame.
+Prepared media may still be in a player's buffer when a permission
+changes. Already downloaded files remain with their recipient.
+
+To record a sample from the start of the available live window, choose a
+new output directory. The following example uses the private listener
+port on the station computer. Keep the sender running until capture ends.
+
+```sh
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 30 --out artifacts/aircheck
+```
+
+The command copies both live streams to `tv.mp4` and `radio.m4a` without
+re-encoding. When available, it runs the post-capture decoders with
+lower scheduling priority using nice. It checks the resolution, frame rate,
+decoded picture count, sample rate, channels and AAC block count against
+the requested duration and the studio settings. It counts video frames
+during the black and freeze checks. It writes the analysis time, sizes,
+digests, decoded frame counts, integrated loudness and true peak to `measurement.json`. Null loudness
+denotes a non-finite meter reading. Start and end differences are
+container timestamps. The counters under `while_recording` cover the wall
+time of the capture. The first recorded frames can predate that interval
+because the player opens an existing live window.
+Open `index.html` in the same directory for an
+offline review with seek buttons. The report flags digital quiet below
+−60 dB for 0.5 s, at least 98% black for 1 s and a frame difference below
+−60 dB for 2 s. An intentional still or pause can also meet these criteria.
+The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect),
+[blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
+[freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
+
+To measure the picture and sound transition, run the disposable station
+with a cleared test speech MP3 of at least 15 seconds. Two calibration tones exercise approval, mute, recovery and
+replacement of a local track. Set `--profile studio` for the smaller format
+or `--profile full-hd --stereo` to verify an HD master panned hard left
+after centred speech. The rehearsal compares the decoded samples on both
+channels of both outputs.
+
+```sh
+python3 -B addons/tests/radio_studio_browser.py --screens artifacts/studio --aircheck announcement.mp3
+```
+
+The rehearsal also produces `recording/decoded.json` with the measured
+audio cut and picture transition times, and `delivery.json` with browser
+and screen receipts. Keep all output private. It can include approved speech.
+
+### Send the programme to another local production tool
+
+Start an SRT listener or RTMP ingest server on the station computer first.
+Run either command in its own terminal after the console offers both HLS
+links. Use the actual radio port and a separate ingest port for each tool.
+
+```sh
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --srt-port 9000
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --rtmp-port 1935
+```
+
+SRT uses caller mode and sends MPEG-TS. It flushes each packet and allows
+one second for unsent data when closing a timed relay. See the
+[FFmpeg SRT options](https://ffmpeg.org/ffmpeg-protocols.html#srt).
+For RTMP the relay requests [per-packet flushing](https://ffmpeg.org/ffmpeg-formats.html#Format-Options)
+and [TCP_NODELAY](https://ffmpeg.org/ffmpeg-protocols.html#rtmp).
+It sets the reply interval to one packet. The
+[FFmpeg 6.1 RTMP writer](https://ffmpeg.org/doxygen/6.1/rtmpproto_8c_source.html#l03094)
+uses this option when checking for replies. Confirm receipt with your
+version of FFmpeg. The relay publishes FLV to
+`rtmp://127.0.0.1:1935/live/main` in this example. Both copy the H.264
+and AAC tracks at playback speed from the newest complete HLS segment.
+Allow for segmentation and player buffering. Only loopback is supported.
+No platform accounts, external destinations or stream keys are needed.
+Choose an ingest server whose onward distribution you control.
+
+Add `--seconds 60` for a bounded run. A timed RTMP relay accepts one
+local FFmpeg connection on a temporary loopback port. After sending
+the final packet it closes the write side and lets the receiver finish
+acknowledging queued data for up to eight seconds. The elapsed time
+includes this wait. The relay checks the native FFmpeg writer's final
+`FCUnpublish` and `deleteStream` commands, including the channel name and
+transaction order. A reset, missing commands, early receiver close or
+timeout fails the command. The forwarded byte count includes RTMP
+control traffic. An open-ended relay stops on
+Ctrl+C, publisher loss, revoked output, stalled transmission or downstream
+failure. Start a new relay explicitly to follow a new sender. One failed
+downstream leaves the other receivers independent. Sender statistics
+cannot confirm reception. Pass `--links` to the disposable browser rehearsal
+to decode both protocols, check a second RTMP reader limited to 0.87×
+and deliberately drop a fourth link.
+That rehearsal needs an FFmpeg build with the SRT and RTMP protocols.
 
 ### Compose a picture
 
@@ -895,7 +1098,7 @@ Hiding the screen suspends its reads and drawing. Close it to disconnect.
 The station's local HTTP service must remain running. If the channel is
 removed or the station no longer provides the module, the screen disconnects.
 
-The optional bundle lives in [site/auto_scenes](site/auto_scenes). The
+The optional program window lives in [site/auto_scenes](site/auto_scenes). The
 private studio registers its routes together at startup. A package without
 the complete bundle offers only manual scenes. The director receives the
 current broadcast state and segment kind and selects a background. The

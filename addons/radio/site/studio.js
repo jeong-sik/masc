@@ -1,6 +1,7 @@
 import { airLabel, clearPicture, connectionMs, follow, programmeClock } from "./frame.mjs";
 import { paintChoice } from "./layers.mjs";
 import { scenePicker } from "./sources.mjs";
+import { outputMonitor } from "./monitor.mjs";
 
 (() => {
   const $ = id => document.getElementById(id);
@@ -17,6 +18,7 @@ import { scenePicker } from "./sources.mjs";
   // Selection and transmission have different lifetimes. Opening another
   // channel never moves a live sender or a partially recorded clip to it.
   let picker;
+  const monitor = outputMonitor(t);
   let signal = null;
   let clock = null;
   let busy = false;
@@ -35,7 +37,13 @@ import { scenePicker } from "./sources.mjs";
   let failedPreview = false;
   let lastPreview = -Infinity;
 
-  function updatePreview(now, data = null) {
+  // The operator sees the same raster the sender just made, unless
+  // previewing a different selection or recording a 24 fps preview clip.
+  function samePicture() {
+    return signal?.live && signal.scene === picker.current && !clip.recording;
+  }
+
+  function updatePreview(now, data = null, liveLabel = null) {
     const crossedCut = clock && lastPreview < clock.cut && now >= clock.cut;
     lastPreview = now;
     const frame = clock?.at(now);
@@ -44,7 +52,14 @@ import { scenePicker } from "./sources.mjs";
     const { mix } = picker.current;
     if (frame && !failedPreview) {
       try {
-        label = paintChoice(preview, frame, picker.current, motion.matches, t);
+        if (liveLabel) {
+          preview.drawImage(output.canvas, 0, 0, preview.canvas.width, preview.canvas.height);
+          const description = output.canvas.getAttribute("aria-label");
+          if (preview.canvas.getAttribute("aria-label") !== description) preview.canvas.setAttribute("aria-label", description);
+          label = liveLabel;
+        } else {
+          label = paintChoice(preview, frame, picker.current, motion.matches, t);
+        }
       } catch {
         failedPreview = true;
       }
@@ -69,6 +84,7 @@ import { scenePicker } from "./sources.mjs";
     } catch {
       return false;
     }
+    if (samePicture()) updatePreview(now, null, sceneLabel);
     const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
     const label = mode + " · " + sceneLabel;
     if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
@@ -79,7 +95,7 @@ import { scenePicker } from "./sources.mjs";
 
   function animate(now) {
     if (clock && ((lastPreview < clock.cut && now >= clock.cut)
-        || now - lastPreview >= (motion.matches ? 1000 : previewPeriod))) updatePreview(now);
+        || (!samePicture() && now - lastPreview >= (motion.matches ? 1000 : previewPeriod)))) updatePreview(now);
     requestAnimationFrame(animate);
   }
 
@@ -99,7 +115,9 @@ import { scenePicker } from "./sources.mjs";
 
   function receive(data, requestedAt) {
     clock = programmeClock(data, channel.value, requestedAt, t);
-    updatePreview(performance.now(), data);
+    const now = performance.now();
+    if (samePicture()) showLineup(clock.at(now), now < clock.cut ? data : null);
+    else updatePreview(now, data);
   }
 
   // Replacing the label under a pressed pointer makes WebKit drop the click
@@ -111,6 +129,7 @@ import { scenePicker } from "./sources.mjs";
 
   function controls() {
     const live = signal?.live === true;
+    monitor.lock(!!signal || busy);
     document.body.toggleAttribute("data-sending", live);
     document.body.toggleAttribute("data-engaged", !!signal);
     $("state").textContent = live ? t("Sending", "송출 중")
@@ -143,6 +162,8 @@ import { scenePicker } from "./sources.mjs";
       receive(data.programme, requestedAt);
       void picker.offer(data.auto_scenes === true);
       busy = data.occupied;
+      monitor.offer(data.simulcast, data.profile);
+      monitor.show(data.transmission);
       $("viewers").textContent = busy ? String(data.viewers) : "–";
       if (recovered) inform("");
       controls();
@@ -157,6 +178,7 @@ import { scenePicker } from "./sources.mjs";
   function clearProgramme() {
     clock = null;
     busy = false;
+    monitor.reset();
     $("air-state").removeAttribute("data-live");
     $("air-state").textContent = airLabel(null, t);
     for (const id of ["programme", "host", "now", "up-next", "viewers"]) $(id).textContent = "";
@@ -171,6 +193,7 @@ import { scenePicker } from "./sources.mjs";
       prior.socket.close();
       clearPicture(output);
     }
+    monitor.reset();
     $("elapsed").textContent = "00:00";
     $("viewers").textContent = "–";
     controls();
@@ -191,6 +214,7 @@ import { scenePicker } from "./sources.mjs";
     const url = new URL("/studio/publish", location.origin);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ch", channel.value);
+    if (monitor.selected()) url.searchParams.set("output", "hls");
     let requestedAt = performance.now();
     let socket;
     try {
@@ -212,6 +236,13 @@ import { scenePicker } from "./sources.mjs";
       if (signal !== session) return;
       try {
         const frame = JSON.parse(event.data);
+        if (!session.sized) {
+          // Paint at the encoder's native size. The independent preview
+          // and ordinary JPEG feed keep their own dimensions.
+          output.canvas.width = frame.output?.width ?? preview.canvas.width;
+          output.canvas.height = frame.output?.height ?? preview.canvas.height;
+          session.sized = true;
+        }
         if (frame.programme) receive(frame.programme, requestedAt);
         const now = performance.now();
         if (frame.accepted && !session.live) {
@@ -219,7 +250,14 @@ import { scenePicker } from "./sources.mjs";
           session.live = true;
           controls();
         }
-        if (session.live) {
+        // Leave the full frame budget to the picture. Stream changes
+        // still reach the operator immediately between counter updates.
+        if (session.live && (!session.nextStats || now >= session.nextStats
+            || frame.output?.state !== session.state || frame.output?.sound !== session.sound)) {
+          session.nextStats = now + 250;
+          session.state = frame.output?.state;
+          session.sound = frame.output?.sound;
+          monitor.show(frame);
           $("viewers").textContent = String(frame.viewers);
           $("elapsed").textContent = seconds(now - session.started);
         }

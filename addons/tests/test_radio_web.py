@@ -989,7 +989,7 @@ async function runAppTest() {
   [
     "channels", "shows", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
     "live-pill", "live-state", "channel-freq", "show-title", "show-meta",
-    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
+    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "relay-source", "np-kind", "np-speaker", "np-title",
     "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
     "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
     "request-submit", "req-feedback", "req-listener", "req-note",
@@ -1250,6 +1250,9 @@ async function runAppTest() {
   song = { ...makeOnAir("bridge", "Interval"), continuity: true };
   await onAirIntervalFn();
   assert.strictEqual(els.get("live-state").textContent, "ON AIR");
+  assert.equal(els.get("relay-source").hidden, false);
+  assert.equal(els.get("relay-source").textContent, "BACKUP");
+  assert.notEqual(els.get("np-kind").textContent, "", "the player still names the kind of item");
   assert.deepStrictEqual([cabinet.live, cabinet.now], [false, -1], "a break names no programme on air");
 
   // A single stale snapshot leaves the deck running. Reopening it would interrupt the same song.
@@ -1257,6 +1260,7 @@ async function runAppTest() {
   song.playing = { id: "song-C", kind: "track", duration: 180, elapsed: 12,
     track: { audio_url: "/track/local:sample01" } };
   await onAirIntervalFn();
+  assert.equal(els.get("relay-source").hidden, true, "the producer is back");
   const playing = syncCalls.length;
   const stops = stopCalls;
   unavailable = 503;
@@ -1273,6 +1277,10 @@ async function runAppTest() {
   assert.ok(!syncCalls.at(-1).opts?.retryNetwork);
 
   // The receiver owns the cut for an already playing station interval.
+  // Losing the relay should keep all of its credit until the deck stops.
+  song = { ...song, continuity: true };
+  await onAirIntervalFn();
+  assert.equal(els.get("relay-source").hidden, false);
   const grace = [];
   ctx.RadioPlayer.keepStationAudio = opts => { grace.push(opts?.grace); return true; };
   els.get("np-title").textContent = "Credited interval";
@@ -1283,12 +1291,14 @@ async function runAppTest() {
   assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
   assert.deepStrictEqual(grace, [true, false]);
   assert.strictEqual(els.get("np-title").textContent, "Credited interval");
+  assert.equal(els.get("relay-source").hidden, false, "the credited file is still playing");
   assert.strictEqual(els.get("up-next-wrap").hidden, true);
   unavailable = 403;
   await onAirIntervalFn();
   assert.strictEqual(stopCalls, stops + 1);
   assert.strictEqual(interruptions.at(-1), false);
   assert.strictEqual(els.get("np-title").textContent, "");
+  assert.equal(els.get("relay-source").hidden, true, "a refusal retires the credit");
   ctx.RadioPlayer.keepStationAudio = () => false;
   unavailable = 503;
   await onAirIntervalFn();
@@ -2071,7 +2081,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         aid = turn["panel_ask"]["ask_id"]
         render = self.air.dialogue_voice.synthesize
 
-        async def short(speaker, words, **options):
+        async def short(speaker: str, words: str, **options) -> tuple[str | None, float]:
             name, duration = await render(speaker, words, **options)
             return name, 0.52 if words == "아하." else duration
 

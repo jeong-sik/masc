@@ -1,0 +1,422 @@
+// The publisher, local monitor and public listener share one browser, no storage.
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const readline = require("node:readline");
+const { pathToFileURL } = require("node:url");
+
+module.exports = async function aircheck({ browser, origin, capture, screens }) {
+  const commands = readline.createInterface({ input: process.stdin });
+  const replies = commands[Symbol.asyncIterator]();
+  async function command(name) {
+    process.stdout.write(name + "\n");
+    const reply = await replies.next();
+    assert(!reply.done, "Fixture stopped");
+    return reply.value;
+  }
+  const publicOrigin = await command("aircheck");
+  const report = { errors: [], writes: [], privateRequests: [], devices: [] };
+  const contexts = [];
+  let holdStage;
+  async function open(base, width = 1440) {
+    const ctx = await browser.newContext({ locale: "ko-KR", viewport: { width, height: 960 }, serviceWorkers: "block" });
+    contexts.push(ctx);
+    ctx.setDefaultTimeout(15000);
+    await ctx.route("**/*", async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (!["GET", "HEAD"].includes(request.method())) report.writes.push(url.pathname);
+      if (base === publicOrigin && url.pathname.startsWith("/studio/")) report.privateRequests.push(url.pathname);
+      if (url.origin !== base || !["GET", "HEAD"].includes(request.method())) return route.abort();
+      if (holdStage && base === publicOrigin && url.pathname.startsWith("/media/")) await holdStage;
+      return route.continue();
+    });
+    await ctx.exposeBinding("deviceUsed", (_, name) => report.devices.push(name));
+    await ctx.addInitScript(() => {
+      for (const method of ["getUserMedia", "getDisplayMedia"]) {
+        if (navigator.mediaDevices) Object.defineProperty(navigator.mediaDevices, method, {
+          value: async () => { await window.deviceUsed(method); throw new Error("No devices"); },
+        });
+      }
+      // Measure only the receiver's real output node. Never insert a source.
+      const connect = AudioNode.prototype.connect;
+      const start = AudioBufferSourceNode.prototype.start;
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      const encode = HTMLCanvasElement.prototype.toBlob;
+      window.jpegByScene = {};
+      HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
+        if (this.id !== "output" || type !== "image/jpeg") return encode.apply(this, arguments);
+        const name = document.getElementById("sending-scene").textContent;
+        return encode.call(this, blob => {
+          if (blob) window.jpegByScene[name] = Math.max(window.jpegByScene[name] || 0, blob.size);
+          callback(blob);
+        }, type, quality);
+      };
+      window.monitorPictures = 0;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+        const result = draw.apply(this, args);
+        if (this.canvas.id === "studio-screen" && args[0] instanceof ImageBitmap) window.monitorPictures++;
+        return result;
+      };
+      window.starts = 0;
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        if (this.buffer?.duration > 1) window.starts++;
+        return start.apply(this, args);
+      };
+      AudioNode.prototype.connect = function (...args) {
+        if (this instanceof AnalyserNode && args[0] === this.context.destination) window.bus = this;
+        return connect.apply(this, args);
+      };
+      window.signal = () => {
+        if (!window.bus) return null;
+        const samples = new Float32Array(window.bus.fftSize);
+        window.bus.getFloatTimeDomainData(samples);
+        const energy = samples.reduce((sum, x) => sum + x * x, 0);
+        const cycles = samples.filter((x, i) => x > 0 && samples[i - 1] <= 0).length;
+        return { starts: window.starts, contextTime: window.bus.context.currentTime,
+          rms: Math.sqrt(energy / samples.length), cycles, size: samples.length, rate: window.bus.context.sampleRate };
+      };
+    });
+    const page = await ctx.newPage();
+    page.on("pageerror", error => report.errors.push(error.message));
+    page.on("websocket", socket => {
+      if (base === publicOrigin) report.privateRequests.push(new URL(socket.url()).pathname);
+    });
+    return page;
+  }
+  const publicPage = await open(publicOrigin);
+  const desk = await open(origin);
+  const monitor = await open(origin, 390);
+  async function readStatus() {
+    return (await desk.request.get(origin + "/studio/status?ch=main")).json();
+  }
+  const signal = page => page.evaluate(() => window.signal());
+  const expectTone = (page, hz) => page.waitForFunction(target => {
+    const s = window.signal();
+    return s && s.rms > 0 && Math.abs(s.cycles - target * s.size / s.rate) <= 1;
+  }, hz);
+  try {
+    await publicPage.goto(publicOrigin + "/?ch=main");
+    await publicPage.waitForSelector("#air-screen:visible");
+    assert(!await publicPage.isVisible("#studio-link"));
+    assert(!await publicPage.isVisible("#studio-watch"));
+    const tuneAt = performance.now();
+    await publicPage.click("#tune");
+    await publicPage.waitForFunction(() => window.signal()?.rms > 0 || !document.getElementById("hear").hidden);
+    report.unmute = await publicPage.isVisible("#hear");
+    if (report.unmute) await publicPage.click("#hear");
+    await expectTone(publicPage, 1000);
+    report.firstToneMs = Math.round(performance.now() - tuneAt);
+    report.before = await signal(publicPage);
+    const first = performance.now();
+    await publicPage.click("#air-screen");
+    await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
+    report.firstPublicFrameMs = Math.round(performance.now() - first);
+    report.canvas = await publicPage.locator("#studio-screen").evaluate(el => [el.width, el.height]);
+    assert.deepEqual(report.canvas, [1920, 1080]);
+    await capture(publicPage, "visual-receiver");
+    report.motion = await publicPage.evaluate(async () => {
+      const screen = document.getElementById("studio-screen");
+      const probe = document.createElement("canvas");
+      probe.width = 160;
+      probe.height = 90;
+      const pen = probe.getContext("2d", { willReadFrequently: true });
+      const start = performance.now();
+      let prior, changed = 0, callbacks = 0, minimumRms = Infinity;
+      do {
+        await new Promise(requestAnimationFrame);
+        pen.drawImage(screen, 0, 0, probe.width, probe.height);
+        const now = pen.getImageData(0, 0, probe.width, probe.height).data;
+        if (prior && now.some((value, i) => value !== prior[i])) changed++;
+        prior = now;
+        callbacks++;
+        minimumRms = Math.min(minimumRms, window.signal().rms);
+      } while (performance.now() - start < 1500);
+      return { elapsedMs: Math.round(performance.now() - start), changed, callbacks, minimumRms };
+    });
+    assert(report.motion.changed > 1 && report.motion.minimumRms > 0);
+
+    await publicPage.click("#air-screen");
+    await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
+    await publicPage.click("#air-screen");
+    await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
+    await expectTone(publicPage, 1000);
+    report.after = await signal(publicPage);
+    assert.equal(report.after.starts, report.before.starts);
+    assert(report.after.contextTime > report.before.contextTime);
+    // Firefox retains the last layout of a closed details subtree after
+    // a resize. Open the panels and check the geometry of actual controls.
+    await publicPage.evaluate(() => {
+      for (const panel of ["listener-mix", "request-inbox"]) document.getElementById(panel).open = true;
+    });
+    await publicPage.waitForSelector("#mix-panel-mute:visible");
+    await publicPage.waitForSelector("#inbox-refresh:visible");
+    await publicPage.setViewportSize({ width: 390, height: 844 });
+    await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 960);
+    report.mobileCanvas = await publicPage.locator("#studio-screen").evaluate(el => [el.width, el.height]);
+    await capture(publicPage, "visual-mobile-receiver");
+    if (await publicPage.isVisible("#picture-fullscreen")) {
+      await publicPage.click("#picture-fullscreen");
+      await publicPage.waitForFunction(() => document.fullscreenElement === document.getElementById("studio-screen")
+        || !document.getElementById("studio-message").hidden);
+      report.fullscreen = await publicPage.evaluate(() => !!document.fullscreenElement);
+      if (report.fullscreen) {
+        await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 1920);
+        await publicPage.screenshot({ path: path.join(screens, "visual-fullscreen.png") });
+        await publicPage.evaluate(() => document.exitFullscreen());
+        await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 960);
+      }
+    }
+    await expectTone(publicPage, 1000);
+    assert.equal((await signal(publicPage)).starts, report.before.starts);
+    await publicPage.setViewportSize({ width: 320, height: 640 });
+    await capture(publicPage, "visual-narrow-receiver");
+    await publicPage.evaluate(() => {
+      for (const panel of ["listener-mix", "request-inbox"]) document.getElementById(panel).open = false;
+    });
+
+    await desk.goto(origin + "/studio?ch=main");
+    await desk.click("#auto-toggle");
+    await desk.check("#hls-enable");
+    const started = performance.now();
+    await desk.click("#toggle");
+    const readyTime = desk.waitForSelector("#hls-tv[href]")
+      .then(() => Math.round(performance.now() - started), () => null);
+    await desk.waitForSelector("body[data-sending]");
+    report.firstAcceptedMs = Math.round(performance.now() - started);
+    // Break only the viewer's first WebSocket. Its replacement must use the
+    // same publisher identity and paint again, without a second user gesture.
+    const joins = [];
+    let drop;
+    await monitor.routeWebSocket("**/studio/watch?*", socket => {
+      joins.push(new URL(socket.url()).searchParams.get("follow"));
+      const server = socket.connectToServer();
+      drop = async () => {
+        await socket.close({ code: 1011, reason: "Test transport lost" });
+        await server.close();
+      };
+    });
+    await monitor.goto(origin + "/?ch=main&video=1");
+    await monitor.waitForSelector("#studio-screen:visible");
+    report.firstLocalFrameMs = Math.round(performance.now() - started);
+    report.receivedCanvas = await monitor.locator("#studio-screen").evaluate(el => [el.width, el.height]);
+    const previous = (await readStatus()).transmission;
+    const rejoinAt = performance.now();
+    await drop();
+    await monitor.waitForSelector("#studio-screen", { state: "hidden" });
+    await monitor.waitForSelector("#studio-screen:visible");
+    report.recoveryMs = Math.round(performance.now() - rejoinAt);
+    assert.equal(joins[0], "current");
+    assert.match(joins[1], /^[a-f0-9]{32}$/);
+    report.bothPlaylistsMs = await readyTime;
+    assert(report.bothPlaylistsMs, "No media playlists");
+    const ready = (await readStatus()).transmission;
+    report.publishedCanvas = await desk.locator("#output").evaluate(el => [el.width, el.height]);
+    assert.deepEqual(report.publishedCanvas, [ready.output.width, ready.output.height]);
+    assert.deepEqual(report.receivedCanvas, report.publishedCanvas);
+    assert(ready.painted > previous.painted);
+    report.tonePeakDbfs = ready.output.pcm_peak_dbfs;
+    const expectedDbfs = ready.output.channels === 2 ? -23.5 : -20.5;
+    assert(Math.abs(report.tonePeakDbfs - expectedDbfs) < 1.5, "Missing input peak");
+    const links = ready.output.playlists;
+    report.media = {};
+    for (const [name, link] of Object.entries(links)) {
+      const result = await desk.request.get(origin + link);
+      assert.equal(result.status(), 200);
+      assert.equal((await publicPage.request.get(publicOrigin + link)).status(), 404);
+      assert.equal((await desk.request.get(origin + link, { headers: { Forwarded: "for=127.0.0.1" } })).status(), 404);
+      assert.equal((await desk.request.get(origin + link.replace("/main/", "/cinema/"))).status(), 404);
+      const manifest = await result.text();
+      const init = manifest.match(/#EXT-X-MAP:URI="([^"]+)"/)[1];
+      const segment = manifest.split("\n").find(row => row && !row.startsWith("#"));
+      report.media[name] = {};
+      for (const file of [init, segment]) {
+        const asset = new URL(file, origin + link);
+        const received = await desk.request.get(asset.href);
+        assert.equal(received.status(), 200);
+        assert.equal(received.headers()["content-type"], name === "tv" ? "video/mp4" : "audio/mp4");
+        report.media[name][file] = (await received.body()).length;
+        assert(report.media[name][file] > 0);
+        assert.equal((await desk.request.get(asset.href + ".tmp")).status(), 404);
+        assert.equal((await publicPage.request.get(publicOrigin + asset.pathname)).status(), 404);
+      }
+    }
+    await desk.waitForSelector("#hls-interval:visible");
+    const recording = command("record");
+    await capture(desk, "simulcast");
+    await expectTone(publicPage, 2000);
+    report.independent = await signal(publicPage);
+    await desk.waitForSelector("#hls-sound[data-sound=unapproved]");
+    await desk.waitForFunction(() => document.getElementById("hls-peak").value === -60);
+    await capture(desk, "simulcast-muted");
+    await expectTone(publicPage, 1000);
+    await desk.waitForSelector("#hls-sound[data-sound=air]");
+    await desk.waitForSelector("#hls-sound[data-sound=unreadable]");
+    await publicPage.setViewportSize({ width: 1440, height: 960 });
+    await publicPage.waitForFunction(() => document.getElementById("studio-screen")
+      .getAttribute("aria-label")?.includes("지금은 보이는 라디오"));
+    await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 1920);
+    await capture(publicPage, "visual-speech-receiver");
+    await desk.setViewportSize({ width: 390, height: 844 });
+    await capture(desk, "simulcast-mobile");
+    assert.equal(await recording, "recorded");
+    const steady = (await readStatus()).transmission;
+    report.delivery = { ...steady, output: { ...steady.output, playlists: undefined } };
+    report.jpegByScene = await desk.evaluate(() => window.jpegByScene);
+    assert.equal(steady.output.state, "live", JSON.stringify(report.delivery.output));
+    assert(steady.largest_jpeg_bytes > 0 && steady.largest_jpeg_bytes <= steady.jpeg_limit_bytes);
+    assert(Math.max(...Object.values(report.jpegByScene)) >= steady.largest_jpeg_bytes);
+    const interval = steady.output.last_interval;
+    assert(interval.end_frame > ready.output.frames);
+    assert.equal(interval.fresh + interval.held + interval.slate, interval.seconds * steady.output.fps);
+    assert(steady.output.silent_blocks > 0);
+    assert.equal(steady.output.slate_frames, 0, "Unexpected colour bars in the programme");
+    assert(steady.output.max_silent_ms > 3500, "Console did not detect the interruption");
+    assert.equal(steady.viewers, 1);
+    const rolled = await desk.request.get(origin + links.tv);
+    assert.equal(rolled.status(), 200);
+    const sequence = (await rolled.text()).match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/);
+    assert(sequence, "The live playlist has no media sequence");
+    report.mediaSequence = Number(sequence[1]);
+    assert(report.mediaSequence > 0);
+    assert.equal(await command("revoke"), "revoked");
+    assert.equal((await desk.request.get(origin + links.tv)).status(), 404);
+    assert.equal((await desk.request.get(origin + links.radio)).status(), 404);
+    await desk.waitForSelector("#hls-state[data-state=revoked]");
+    assert(await desk.isHidden("#hls-interval"));
+    assert(await monitor.isVisible("#studio-screen"));
+    // The revoke response can arrive before the next JPEG even at
+    // 24 fps. Observe two new browser paints and the first one's ACK.
+    const painted = await monitor.evaluate(() => window.monitorPictures);
+    await monitor.waitForFunction(n => window.monitorPictures >= n + 2, painted);
+    const postRevoke = (await readStatus()).transmission;
+    report.acksAfterRevoke = postRevoke.painted - steady.painted;
+    assert(report.acksAfterRevoke > 0);
+    assert.equal(postRevoke.output.state, "revoked");
+    await desk.click("#toggle");
+    await monitor.waitForSelector("#studio-screen", { state: "hidden" });
+    assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
+    report.joins = joins.length;
+    assert.equal(joins.length, 2);
+    await publicPage.click("#channels button[aria-pressed=false]");
+    await publicPage.waitForURL(url => url.searchParams.get("ch") === "cinema");
+    await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
+    await publicPage.waitForSelector("#air-screen[aria-pressed=false]:visible");
+    assert.equal(await publicPage.getAttribute("#studio-screen", "aria-label"), null);
+    await publicPage.click("#air-screen");
+    await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
+    report.newChannel = await publicPage.getAttribute("#studio-screen", "aria-label");
+    assert(report.newChannel.includes("Cinema Wave") && !report.newChannel.includes("지금은 보이는 라디오"));
+    await capture(publicPage, "visual-standby-receiver");
+    await publicPage.focus("#air-screen");
+    assert.equal(await command("stage"), "stage");
+    await publicPage.waitForSelector("#stage-jump:visible");
+    await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
+    report.stage = await publicPage.locator("#stage-image").evaluate(img => ({
+      width: img.naturalWidth, height: img.naturalHeight, top: img.getBoundingClientRect().top + scrollY,
+    }));
+    report.stage.focus = await publicPage.evaluate(() => document.activeElement?.id);
+    assert.equal(report.stage.focus, "stage-jump");
+    assert.equal(report.stage.width, 320);
+    assert.equal(report.stage.height, 180);
+    assert(report.stage.top < 200);
+    assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "broadcast-stage");
+    await capture(publicPage, "visual-stage-receiver");
+    if (report.fullscreen) {
+      await publicPage.click("#picture-fullscreen");
+      await publicPage.waitForFunction(() => document.fullscreenElement?.id === "broadcast-stage");
+    }
+    // Hold the next response until the page has observed the src change
+    // and painted with the new image still in flight.
+    let release;
+    holdStage = new Promise(resolve => { release = resolve; });
+    const duringCut = () => publicPage.evaluate(() => ({
+      auto: !document.getElementById("studio-screen").hidden,
+      stage: !document.getElementById("stage-jump").hidden,
+      fullscreen: document.fullscreenElement?.id === "broadcast-stage",
+    }));
+    try {
+      const request = publicPage.waitForRequest("**/media/*");
+      assert.equal(await command("next-card"), "next-card");
+      await request;
+      await publicPage.waitForFunction(() => !document.getElementById("stage-image").complete);
+      await publicPage.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      report.stage.pending = await duringCut();
+      assert.deepEqual(report.stage.pending, { auto: false, stage: true, fullscreen: !!report.fullscreen });
+    } finally {
+      holdStage = null;
+      release();
+    }
+    await publicPage.waitForFunction(() => document.getElementById("stage-image").naturalWidth === 640);
+    report.stage.loaded = await duringCut();
+    assert.deepEqual(report.stage.loaded, report.stage.pending);
+    await publicPage.screenshot({ path: path.join(screens, "visual-stage-cut.png") });
+    if (!report.fullscreen) await publicPage.focus("#stage-jump");
+    assert.equal(await command("clear"), "clear");
+    await publicPage.waitForSelector("#broadcast-stage", { state: "hidden" });
+    await publicPage.waitForFunction(() => !document.fullscreenElement);
+    await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
+    assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "studio-screen");
+    const offline = await browser.newContext({ locale: "ko-KR", viewport: { width: 1240, height: 1100 } });
+    contexts.push(offline);
+    offline.setDefaultTimeout(8000);
+    // WebKit's offline emulation also refuses file: navigation.
+    // Deny the network at the context boundary while keeping the real
+    // file URLs and the browser's local media decoder.
+    const network = [];
+    await offline.route(/^https?:\/\//, route => {
+      network.push(route.request().url());
+      return route.abort();
+    });
+    await offline.routeWebSocket(/.*/, socket => {
+      network.push(socket.url());
+      return socket.close();
+    });
+    const review = await offline.newPage();
+    review.on("pageerror", error => report.errors.push(error.message));
+    await review.goto(pathToFileURL(path.resolve(screens, "recording/index.html")).href);
+    const marks = review.locator(".events").first().getByRole("button", { name: /무음/ });
+    await marks.nth(1).waitFor();
+    await review.waitForFunction(() => {
+      const video = document.getElementById("tv");
+      return video.readyState > 0 || !!video.error;
+    });
+    report.offline = await review.locator("#tv").evaluate(video => ({ canPlay: video.readyState > 0 }));
+    await marks.first().click();
+    const saved = JSON.parse(await fs.readFile(path.join(screens, "recording/measurement.json"), "utf8"));
+    const start = saved.tv.intervals_s.silence[0][0];
+    const position = await review.locator("#tv").evaluate(el => el.currentTime);
+    assert(Math.abs(position - Math.max(0, start - .5)) < .1);
+    if (report.offline.canPlay) {
+      await review.locator("#tv").evaluate(video => video.play());
+      await review.waitForFunction(at => document.getElementById("tv").currentTime > at, start);
+      report.offline.played = await review.locator("#tv").evaluate(video => {
+        video.pause();
+        return video.currentTime;
+      });
+      await marks.nth(1).click();
+    }
+    await capture(review, "offline");
+    await review.setViewportSize({ width: 320, height: 640 });
+    await capture(review, "offline-mobile");
+    report.offline.network = network;
+    assert.deepEqual(network, []);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.devices, []);
+    assert.deepEqual(report.writes, []);
+    assert.deepEqual(report.privateRequests, []);
+    console.log(JSON.stringify(report));
+  } catch (error) {
+    console.error("Aircheck failed", report, await readStatus(), await publicPage.evaluate(() => ({
+      signal: window.signal?.(), state: window.bus?.context?.state, starts: window.starts,
+    })));
+    for (const [tab, id] of [[desk, "desk"], [monitor, "monitor"], [publicPage, "public"]]) {
+      await tab.screenshot({ path: path.join(screens, "error-" + id + ".png"), fullPage: true });
+    }
+    throw error;
+  } finally {
+    await fs.writeFile(path.join(screens, "delivery.json"), JSON.stringify(report, null, 2));
+    commands.close();
+    for (const context of contexts) await context.close();
+  }
+};

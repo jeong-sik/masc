@@ -81,7 +81,7 @@ export function programmeClock(p, channel, requestedAt, t) {
         station: p.station, channel: p.name, programme: show,
         title: playing ? p.title || show || p.name : airLabel(state, t),
         byline: playing ? p.byline || p.host : "",
-        tag: playing ? t("ON AIR", "방송 중") : "",
+        tag: playing ? (p.continuity ? t("BACKUP", "예비 방송") : t("ON AIR", "방송 중")) : "",
         progress: playing && p.end !== null ? (moment - p.start) / (p.end - p.start) : null,
       },
     };

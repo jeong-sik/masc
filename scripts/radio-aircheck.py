@@ -1,0 +1,399 @@
+"""Record the two local HLS outputs or feed one local SRT or RTMP receiver."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import time
+from datetime import UTC, datetime
+from fractions import Fraction
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+
+
+def current(port: int, channel: str) -> tuple[str, dict]:
+    if not 0 < port < 65536 or len(channel) > 64 or not re.fullmatch("[a-z0-9]+(?:-[a-z0-9]+)*", channel):
+        raise ValueError("Supply a local port and channel ID")
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request("GET", f"/studio/status?ch={channel}")
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f"Studio status returned HTTP {response.status}")
+        data = json.load(response)
+    finally:
+        connection.close()
+    transmission = data.get("transmission") or {}
+    output = transmission.get("output") or {}
+    links = output.get("playlists")
+    if (data.get("simulcast") != "available" or not links or output["state"] != "live"
+            or data["programme"]["channel"] != channel):
+        raise ValueError("This channel has no active HLS output")
+    match = re.fullmatch(rf"(/studio/output/{re.escape(channel)}/[0-9a-f]{{32}}/)tv\.m3u8", links["tv"])
+    if not match or links["radio"] != match[1] + "radio.m3u8":
+        raise ValueError("Unexpected studio playlist address")
+    return f"http://127.0.0.1:{port}" + match[1], output
+
+
+async def stop(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        await process.wait()
+
+
+def rtmp_complete(tail: bytes, channel: str) -> bool:
+    """Verify the two final AMF0 calls from FFmpeg's native RTMP writer."""
+    # deleteStream(string), transaction(number), null, stream ID(number).
+    # Its transaction follows FCUnpublish's and ends the byte stream.
+    delete = struct.Struct(">16sd2sd")
+    if len(tail) < delete.size:
+        return False
+    name, call, types, stream = delete.unpack(tail[-delete.size:])
+    if (name != b"\x02\x00\x0cdeleteStream\x00" or types != b"\x05\x00"
+            or not call.is_integer() or call < 2 or not stream.is_integer() or stream < 0):
+        return False
+    # Both commands fit one native chunk even for a 64-byte channel.
+    # The intervening RTMP chunk header takes between 1 and 18 bytes.
+    unpublish = (b"\x02\x00\x0bFCUnpublish\x00" + struct.pack(">d", call - 1)
+                 + b"\x05\x02" + struct.pack(">H", len(channel)) + channel.encode("ascii"))
+    prior = tail[:-delete.size]
+    at = prior.rfind(unpublish)
+    return at >= 0 and 1 <= len(prior) - at - len(unpublish) <= 18
+
+
+async def finish_rtmp(listener: socket.socket, target: int, channel: str) -> tuple[float, int]:
+    """Let a local reader finish acknowledging a bounded RTMP stream after FFmpeg exits."""
+    loop = asyncio.get_running_loop()
+    incoming, _ = await loop.sock_accept(listener)
+    listener.close()
+    with incoming, socket.socket() as receiver:
+        receiver.setblocking(False)
+        receiver.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        await loop.sock_connect(receiver, ("127.0.0.1", target))
+
+        async def publish() -> tuple[bool, int]:
+            reset = False
+            tail = b""
+            forwarded = 0
+            while True:
+                try:
+                    chunk = await loop.sock_recv(incoming, 65536)
+                except ConnectionResetError:
+                    # FFmpeg may still report success after abandoning the
+                    # final packet. Drain what arrived and fail the relay.
+                    reset = True
+                    break
+                if not chunk:
+                    break
+                await loop.sock_sendall(receiver, chunk)
+                forwarded += len(chunk)
+                tail = (tail + chunk[-256:])[-256:]
+            # Send FIN only in the programme direction. A receiver still
+            # reading its queue can send RTMP acknowledgements until EOF.
+            receiver.shutdown(socket.SHUT_WR)
+            return not reset and rtmp_complete(tail, channel), forwarded
+
+        async def replies() -> None:
+            forwarding = True
+            while chunk := await loop.sock_recv(receiver, 65536):
+                if forwarding:
+                    try:
+                        await loop.sock_sendall(incoming, chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        # The publisher has closed. Keep draining replies.
+                        forwarding = False
+
+        packets = asyncio.create_task(publish())
+        feedback = asyncio.create_task(replies())
+        try:
+            await asyncio.wait((packets, feedback), return_when=asyncio.FIRST_COMPLETED)
+            if not packets.done():
+                await feedback
+                raise RuntimeError("RTMP receiver closed before the publisher")
+            clean, forwarded = await packets
+            started = time.monotonic()
+            await feedback
+            if not clean:
+                raise RuntimeError("RTMP publisher did not complete its closing commands")
+            return time.monotonic() - started, forwarded
+        finally:
+            packets.cancel()
+            feedback.cancel()
+            await asyncio.gather(packets, feedback, return_exceptions=True)
+
+
+async def relay(port: int, channel: str, seconds: int | None, protocol: str, target: int) -> None:
+    """One local downstream per process so a stopped destination cannot block its peers."""
+    if not 0 < target < 65536 or port == target:
+        raise ValueError("Choose a separate receiver port between 1 and 65535")
+    started = time.monotonic()
+    drain = forwarded = None
+    if protocol == "rtmp" and seconds is not None:
+        # Only a timed relay can end cleanly. Own the final TCP shutdown
+        # for that connection. Accept one local FFmpeg, then close the port.
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.setblocking(False)
+            inlet = listener.getsockname()[1]
+            finishing = asyncio.create_task(finish_rtmp(listener, target, channel))
+            try:
+                out_us = await transmit(port, channel, seconds, protocol, inlet)
+                try:
+                    waited, forwarded = await asyncio.wait_for(finishing, 8)
+                    drain = round(waited, 3)
+                except TimeoutError as exc:
+                    raise TimeoutError("RTMP receiver did not finish") from exc
+            finally:
+                finishing.cancel()
+                await asyncio.gather(finishing, return_exceptions=True)
+    else:
+        out_us = await transmit(port, channel, seconds, protocol, target)
+    # Sender timestamps and orderly shutdown cannot confirm remote decoding.
+    print(json.dumps({"protocol": protocol, "out_time_us": out_us, "reply_drain_s": drain,
+                      "forwarded_bytes": forwarded, "elapsed": round(time.monotonic() - started, 3)}))
+
+
+async def transmit(port: int, channel: str, seconds: int | None, protocol: str, target: int) -> int:
+    base, source = current(port, channel)
+    match protocol:
+        case "srt":
+            # Live SRT normally drops any queued tail at close. Flush
+            # packets as they arrive and allow an orderly bounded stop.
+            url = f"srt://127.0.0.1:{target}?mode=caller&transtype=live&pkt_size=1316&latency=200000&linger=1"
+            mux = ("-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1", url)
+        case "rtmp":
+            url = f"rtmp://127.0.0.1:{target}/live/{channel}"
+            # FFmpeg 6.1 checks for RTMP replies at this packet interval.
+            # Read them promptly. Closing with unread replies can reset
+            # the socket before the receiver gets the last picture.
+            mux = ("-f", "flv", "-flvflags", "no_duration_filesize",
+                   "-flush_packets", "1", "-tcp_nodelay", "1", "-rtmp_flush_interval", "1", url)
+        case _:
+            raise ValueError("Unknown relay")
+    # Never accept arbitrary URLs or keys. Copy existing H.264 and AAC with
+    # input pacing. Start at the newest complete segment, not the archive.
+    started = time.monotonic()
+    process = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-nostats", "-progress", "pipe:1", "-loglevel", "error", "-xerror",
+        "-protocol_whitelist", "http,tcp", "-readrate", "1", "-f", "hls", "-live_start_index", "-1",
+        "-i", base + "tv.m3u8", *(["-t", str(seconds)] if seconds else []),
+        "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *mux, stdout=asyncio.subprocess.PIPE,
+    )
+    last = started
+    out_us = 0
+    try:
+        assert process.stdout is not None
+        while True:
+            # Stream copy has no encoded-frame counter on some FFmpeg
+            # builds. Require advancing mux timestamps, not the arrival
+            # of another progress message. Also check the owning session
+            # when the demuxer already buffered several HLS segments.
+            try:
+                async with asyncio.timeout(1):
+                    line = await process.stdout.readline()
+            except TimeoutError:
+                line = None
+            if line == b"":
+                break
+            if line is not None and line.startswith(b"out_time_us="):
+                value = line.partition(b"=")[2].strip()
+                if value.isdigit() and int(value) > out_us:
+                    last = time.monotonic()
+                    out_us = int(value)
+            if line is None or (line and line.startswith(b"progress=")):
+                if time.monotonic() - last > 12:
+                    raise TimeoutError("The relay has stopped advancing")
+                session, _ = await asyncio.to_thread(current, port, channel)
+                if session != base:
+                    raise RuntimeError("The studio changed publishers")
+        async with asyncio.timeout(5):
+            code = await process.wait()
+        if code or not seconds or out_us / 1e6 < seconds - 1 / source["fps"]:
+            raise RuntimeError(f"{protocol.upper()} ended at output timestamp {out_us / 1e6:.3f} s")
+    finally:
+        await stop(process)
+    return out_us
+
+
+async def record(base: str, name: str, file: Path, seconds: int) -> float:
+    started = time.monotonic()
+    process = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-n",
+        "-protocol_whitelist", "http,tcp", "-f", "hls", "-live_start_index", "0",
+        "-i", base + name + ".m3u8", "-t", str(seconds), "-map", "0", "-c", "copy",
+        "-movflags", "+faststart", str(file),
+    )
+    try:
+        # A missing segment must not leave a recorder blocked indefinitely.
+        async with asyncio.timeout(seconds + 30):
+            if await process.wait():
+                raise RuntimeError(f"Could not record {name}")
+    except TimeoutError as exc:
+        raise TimeoutError(f"Timed out recording {name}") from exc
+    finally:
+        await stop(process)
+    return round(time.monotonic() - started, 3)
+
+
+def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
+    # FFmpeg emits the end of an ongoing silence at EOF. An ongoing freeze
+    # may only have a start. In that case use the last presentation time.
+    names = {"silence": "audio", "black": "video", "freeze": "video"}
+    windows: dict[str, list[list[float]]] = {k: [] for k, v in names.items() if v in tracks}
+    markers = re.finditer(r"\b(silence|black|freeze)_(start|end):\s*([-+.0-9eE]+)", log)
+    open_at: dict[str, float] = {}
+    for marker in markers:
+        kind, edge, value = marker.groups()
+        timestamp = max(0.0, float(value))
+        if edge == "start":
+            open_at[kind] = timestamp
+        elif kind in open_at:
+            windows[kind].append([open_at.pop(kind), timestamp])
+    for kind, start in open_at.items():
+        track = tracks[names[kind]]
+        windows[kind].append([start, float(track["duration"]) + float(track["start_time"])])
+    return windows
+
+
+# Measurements can overlap live HLS production on the same host.
+# Keep remux and relay time-sensitive, give offline decoders lower priority.
+_ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
+
+
+def probe(file: Path, *options: str) -> list[dict]:
+    return json.loads(subprocess.check_output([
+        *_ANALYSIS, "ffprobe", "-loglevel", "error", "-threads", "1", *options, "-show_entries",
+        "stream=codec_type,codec_name,width,height,sample_rate,channels,start_time,duration,avg_frame_rate,nb_read_frames",
+        "-of", "json", str(file),
+    ]))["streams"]
+
+
+def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
+    streams = probe(file) if video else probe(file, "-count_frames")
+    expected = {"audio": "aac", **({"video": "h264"} if video else {})}
+    tracks = {row["codec_type"]: row for row in streams}
+    if len(streams) != len(expected) or {k: row["codec_name"] for k, row in tracks.items()} != expected:
+        raise ValueError(f"Unexpected tracks in {file.name}")
+    if video:
+        # Decode AAC for its packet count. Count pictures during the visual
+        # pass below instead of decoding the full HD stream twice.
+        sound, = probe(file, "-select_streams", "a:0", "-count_frames")
+        tracks["audio"].update(sound)
+    # Read the unmodified AAC through the R128 meter. The filter's output
+    # is discarded. No gain changes are written to either recording.
+    visual = ["-map", "0:v:0", "-vf", "blackdetect=d=1:pic_th=0.98:pix_th=0.1,freezedetect=n=-60dB:d=2",
+              "-fps_mode:v", "passthrough"]
+    meter = subprocess.run([
+        *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
+        "-threads", "1", "-filter_threads", "1", "-i", str(file), *(visual if video else []),
+        "-map", "0:a:0", "-af", "silencedetect=n=-60dB:d=0.5,loudnorm=print_format=json", "-f", "null", "-",
+    ], check=True, capture_output=True, text=True)
+    if video:
+        counts = re.findall(r"^frame=[ \t]*(\d+)$", meter.stdout, re.MULTILINE)
+        if not counts or not meter.stdout.rstrip().endswith("progress=end"):
+            raise ValueError("Missing final decoded video count")
+        picture = tracks["video"]
+        picture["nb_read_frames"] = counts[-1]
+        if ((picture["width"], picture["height"]) != (source["width"], source["height"])
+                or Fraction(picture["avg_frame_rate"]) != source["fps"]
+                or int(picture["nb_read_frames"]) != seconds * source["fps"]
+                or float(picture["duration"]) < seconds - 1 / source["fps"]):
+            raise ValueError(f"Unexpected or incomplete video in {file.name}")
+    audio = tracks["audio"]
+    # The last AAC block may straddle the requested stop time.
+    if (int(audio["sample_rate"]) != 48000 or audio["channels"] != source["channels"]
+            or not str(audio.get("nb_read_frames", "")).isdigit()
+            or abs(int(audio["nb_read_frames"]) * 1024 - seconds * 48000) > 1024
+            or float(audio["duration"]) < seconds - 1024 / 48000):
+        raise ValueError(f"Unexpected or incomplete audio in {file.name}")
+    stats, _ = json.JSONDecoder().raw_decode(meter.stderr[meter.stderr.rindex("{"):])
+    result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(meter.stderr, tracks)}
+    with file.open("rb") as stream:
+        result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    for field, unit in (("input_i", "integrated_lufs"), ("input_tp", "true_peak_dbtp")):
+        value = float(stats[field])
+        result[unit] = value if math.isfinite(value) else None
+    if video:
+        picture = tracks["video"]
+        start = float(picture["start_time"]) - float(audio["start_time"])
+        result["video_minus_audio_ms"] = {
+            "start": round(start * 1000, 3),
+            "end": round((start + float(picture["duration"]) - float(audio["duration"])) * 1000, 3),
+        }
+    return result
+
+
+async def capture(port: int, channel: str, seconds: int, directory: Path) -> None:
+    if seconds < 1:
+        raise ValueError("Choose a positive recording duration")
+    base, before = current(port, channel)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+    paths = {"tv": directory / "tv.mp4", "radio": directory / "radio.m4a"}
+    start = datetime.now(UTC)
+    try:
+        async with asyncio.TaskGroup() as group:
+            jobs = {k: group.create_task(record(base, k, path, seconds)) for k, path in paths.items()}
+    except* (RuntimeError, OSError) as failures:
+        # Report failed renditions together. A cancelled peer is not
+        # another failed capture and partial files are never measured.
+        raise RuntimeError(". ".join(dict.fromkeys(map(str, failures.exceptions)))) from None
+    session, after = current(port, channel)
+    if session != base:
+        raise RuntimeError("The studio changed publishers during capture")
+    measured_at = time.monotonic()
+    report = {
+        "started": start.isoformat(), "channel": channel, "seconds_requested": seconds,
+        "output_frames": [before["frames"], after["frames"]],
+        # The recorder starts inside the live window. These observations
+        # cover the wall interval, not the PTS range in the saved files.
+        "while_recording": {
+            key: after[key] - before[key] for key in ("frames", "held_frames", "slate_frames", "silent_blocks")
+        },
+        "capture_seconds": {name: job.result() for name, job in jobs.items()},
+        **{name: measure(path, seconds, before, video=name == "tv") for name, path in paths.items()},
+    }
+    report["measurement_seconds"] = round(time.monotonic() - measured_at, 3)
+    summary = json.dumps(report, indent=2, allow_nan=False)
+    (directory / "measurement.json").write_text(summary + "\n")
+    page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
+    page = page.replace("/*MEASUREMENT*/", summary.replace("<", "\\u003c"))
+    (directory / "index.html").write_text(page, encoding="utf-8")
+    print(summary)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--port", required=True, type=int, help="The station's private loopback port")
+    cli.add_argument("--channel", required=True)
+    cli.add_argument("--seconds", type=int, help="Recording duration or optional relay duration")
+    mode = cli.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--out", type=Path, help="A new private directory for the two recordings")
+    mode.add_argument("--srt-port", type=int, help="Local SRT listener for MPEG-TS video and audio")
+    mode.add_argument("--rtmp-port", type=int, help="Local RTMP server accepting /live/<channel>")
+    args = cli.parse_args()
+    if args.seconds is not None and args.seconds <= 0:
+        cli.error("--seconds must be positive")
+    os.umask(0o077)
+    try:
+        if args.out:
+            if args.seconds is None:
+                cli.error("--out requires --seconds")
+            asyncio.run(capture(args.port, args.channel, args.seconds, args.out))
+        else:
+            kind, receiver = ("srt", args.srt_port) if args.srt_port is not None else ("rtmp", args.rtmp_port)
+            asyncio.run(relay(args.port, args.channel, args.seconds, kind, receiver))
+    except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
+        cli.exit(1, f"Radio output stopped. {exc}\n")

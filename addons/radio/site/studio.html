@@ -100,9 +100,45 @@
         <span><span data-en="Elapsed">송출 시간</span> <b id="elapsed">00:00</b></span>
         <span><span data-en="Screens confirmed">수신 확인</span> <b id="viewers">–</b></span>
       </div>
+      <div id="hls-choice" hidden>
+        <label><input type="checkbox" id="hls-enable" autocomplete="off"> <span data-en="Add local HLS outputs">이 기기에 HLS 동시 송출</span><span id="hls-profile"></span></label>
+        <p class="note" data-en="Only approved station recordings. Other segments are silent.">방송국이 승인한 녹음만 담습니다. 나머지 구간은 무음입니다.</p>
+      </div>
       <button id="toggle" type="button" disabled data-en="Start local video">이 기기에 송출 시작</button>
       <a id="open-screen" hidden target="_blank" rel="noopener noreferrer" data-en="Open receiving window ↗">수신 창 열기 ↗</a>
-      <p class="note" data-en="Only graphics go to local receivers. Radio audio and programming stay on air.">이 기기의 수신기에 그래픽만 보냅니다. 라디오 소리와 편성은 그대로 유지됩니다.</p>
+      <p class="note" data-en="The receiving window plays radio independently. Video controls never change playout.">수신 창에서 라디오를 따로 켤 수 있습니다. 영상 조작은 편성에 영향을 주지 않습니다.</p>
+      <section id="delivery" aria-labelledby="delivery-title" hidden>
+        <div class="strip">
+          <h2 id="delivery-title" data-en="Studio delivery">영상 수신 기록</h2>
+          <span id="rate"></span>
+        </div>
+        <dl class="metrics">
+          <div><dt data-en="Accepted">서버 접수</dt><dd id="accepted"></dd></div>
+          <div><dt data-en="Painted">수신기 표시</dt><dd id="painted"></dd></div>
+          <div><dt data-en="Skipped">건너뜀</dt><dd id="skipped"></dd></div>
+        </dl>
+        <p class="note" id="paint-age"></p>
+        <p class="note" id="jpeg-size"></p>
+      </section>
+      <section id="hls" aria-labelledby="hls-title" hidden>
+        <div class="strip"><h2 id="hls-title" data-en="Local HLS">로컬 HLS</h2><span id="hls-state" role="status"></span></div>
+        <p class="note" id="hls-sound"></p>
+        <label id="signal-meter" class="note">
+          <span data-en="Input peak">입력 피크</span>
+          <meter id="hls-peak" min="-60" max="0" value="-60"></meter>
+          <span id="hls-level"></span>
+        </label>
+        <p class="note" id="hls-interval" hidden></p>
+        <p class="note" id="hls-stats"></p>
+        <div id="hls-links" hidden>
+          <a id="hls-tv" data-en="Video + audio ↗" target="_blank" rel="noopener noreferrer">영상 + 소리 ↗</a>
+          <a id="hls-radio" data-en="Audio only ↗" target="_blank" rel="noopener noreferrer">소리만 ↗</a>
+        </div>
+      </section>
+      <details id="hls-help" class="note" hidden>
+        <summary data-en="How to enable local HLS">로컬 HLS 설정 방법</summary>
+        <p id="hls-disabled"></p>
+      </details>
     </section>
     <section class="lineup" aria-labelledby="show-heading">
       <div class="strip">

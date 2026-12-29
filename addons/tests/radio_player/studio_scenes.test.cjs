@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
 const studio = import("../../radio/site/studio_frame.mjs");
-const scenes = import("../../radio/site/auto_scenes/director.mjs");
+const scenes = import("../../radio/site/director.mjs");
 const t = en => en;
 const track = {
   channel: "main", station: "Station", name: "A", programme: "Early", host: "Guest",
@@ -29,6 +29,25 @@ test("an earlier programme cut removes the song, the host and the previous show'
   assert.equal(cut.labels.progress, null);
   assert.notEqual(cut.labels.title, track.title);
   assert.notEqual(direct(cut, t).plate, direct(onAir, t).plate);
+});
+
+test("the relay picture follows the break, expires on its own clock and returns to the live track", async () => {
+  const { programmeClock } = await studio;
+  const { direct } = await scenes;
+  const bridge = { ...track, continuity: true, kind: "spot", title: "Station ID", start: 24, end: 27, until: null };
+  const read = programmeClock(bridge, "main", 100, t);
+  const active = read.at(1100);
+  assert.equal(direct(active, t).plate, "tide");
+  assert.equal(active.labels.tag, "BACKUP");
+  assert.equal(active.labels.progress, 2 / 3);
+  const ended = read.at(2100);
+  assert.equal(ended.state, "waiting");
+  assert.equal(ended.labels.tag, "");
+  assert.notEqual(ended.labels.title, bridge.title);
+  const back = programmeClock({ ...track, now: 27 }, "main", 2100, t).at(2100);
+  assert.equal(back.labels.tag, "ON AIR");
+  assert.equal(back.labels.title, track.title);
+  assert.equal(direct(back, t).plate, "vinyl");
 });
 
 test("station kind wins over title and a future or unknown cue cannot impersonate a song", async () => {

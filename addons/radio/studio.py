@@ -8,18 +8,21 @@ from types import MappingProxyType
 from typing import TypeGuard
 
 from aiohttp import web
-from models import slug
+from models import SegmentKind, slug
 from receiver_version import STUDIO_PATH
+from studio_output import Disabled, Output, Permit
+from studio_sound import Cue, Masters, Speech
 from studio_stream import Programme, Studios
 
-# These files are deliberately outside site_routes.STATIC_FILES. The public
-# receiver copies that list and can keep serving it during a station break.
+# The local controls, programme reads and WebSockets stay here. Only the
+# stateless painters and clock also have public routes in site_routes.
 FILES = MappingProxyType({
     STUDIO_PATH: ("studio.html", "text/html"),
     "/studio/style.css": ("studio.css", "text/css"),
     "/studio/art.js": ("studio_art.js", "application/javascript"),
     "/studio/clip.js": ("studio_clip.js", "application/javascript"),
     "/studio/console.js": ("studio.js", "application/javascript"),
+    "/studio/monitor.mjs": ("studio_monitor.mjs", "application/javascript"),
     "/studio/frame.mjs": ("studio_frame.mjs", "application/javascript"),
     "/studio/sources.mjs": ("studio_sources.mjs", "application/javascript"),
     "/studio/layers.mjs": ("studio_layers.mjs", "application/javascript"),
@@ -33,8 +36,8 @@ AUTO_SCENES = MappingProxyType({
     PROGRAM: ("auto_scenes/screen.html", "text/html"),
     "/studio/auto/screen.css": ("auto_scenes/screen.css", "text/css"),
     "/studio/auto/screen.mjs": ("auto_scenes/screen.mjs", "application/javascript"),
-    "/studio/auto/director.mjs": ("auto_scenes/director.mjs", "application/javascript"),
-    "/studio/auto/booth.mjs": ("auto_scenes/booth.mjs", "application/javascript"),
+    "/studio/auto/director.mjs": ("director.mjs", "application/javascript"),
+    "/studio/auto/booth.mjs": ("booth.mjs", "application/javascript"),
 })
 LOG = logging.getLogger("radio.studio")
 
@@ -73,6 +76,7 @@ def programme(
     channel: str,
     air: Mapping[str, object],
     stage: Mapping[str, object] | None,
+    recording: Masters | None = None,
 ) -> Programme:
     """Keep scripts, service URLs and listener identities out of the video path."""
     selected = _fields(air["channel"])
@@ -87,6 +91,19 @@ def programme(
     deadlines = [n for n in (end, show.get("end")) if isinstance(n, (int, float))]
     until = min(deadlines, default=None)
     state = "live" if slot else air["state"]
+    # Audio stays out of the picture protocol. Only a server-selected file
+    # can enter the encoder, and its exact bytes still need a channel grant.
+    audio = None
+    identity = playing.get("id")
+    url = playing.get("audio_url")
+    if (isinstance(identity, str) and isinstance(start, (int, float))
+            and until is not None and start < until and playing.get("is_panel") is False):
+        match playing.get("kind"):
+            case SegmentKind.VOICE | SegmentKind.SPOT if not track:
+                if isinstance(url, str) and url.startswith("/voice/"):
+                    audio = Cue(identity, Speech(url.removeprefix("/voice/")), start, until)
+            case SegmentKind.TRACK if recording is not None:
+                audio = Cue(identity, recording, start, until)
     return Programme({
         "station": name,
         "channel": channel,
@@ -106,7 +123,7 @@ def programme(
         "next": [{"title": item.get("title"), "kind": item.get("kind"), "duration": item.get("duration")}
                  for item in queue if _record(item)] if _list(queue) else [],
         "next_show": _fields(air.get("next_show")).get("title"),
-    }, until)
+    }, until, audio)
 
 
 def install(
@@ -118,6 +135,7 @@ def install(
     file: Callable[[str], bytes | None],
     resolve: Callable[[str | None], str],
     clock: Callable[[], float],
+    output: Output,
 ) -> Studios:
     studios = Studios(read, clock)
     automatic = _auto_bundle(file)
@@ -142,12 +160,16 @@ def install(
     async def status(request: web.Request) -> web.Response:
         require_local(request)
         channel = resolve(request.query.get("ch"))
+        permission = await asyncio.to_thread(output.permission, channel)
         room = studios.active.get(channel)
         return web.json_response({
             "programme": read(channel).fields,
             "occupied": room is not None,
             "viewers": room.confirmed if room else 0,
             "auto_scenes": bool(automatic),
+            "simulcast": "available" if isinstance(permission, Permit) else permission,
+            "profile": permission.channel.format() if isinstance(permission, Permit) else None,
+            "transmission": room.readings() if room else None,
         })
 
     def screen_channel(request: web.Request) -> str:
@@ -169,14 +191,41 @@ def install(
         require_local(request)
         if request.headers.getall("Origin", []) != [origin]:
             raise web.HTTPForbidden()
-        channel = resolve(slug(request.query.get("ch", ""), "ch"))
-        return await studios.connect(request, channel, publish=request.path == "/studio/publish")
+        channel = screen_channel(request)
+        publish = request.path == "/studio/publish"
+        profile = None
+        if "output" in request.query:
+            if not publish or request.query.getall("output") != ["hls"]:
+                raise web.HTTPBadRequest()
+            permission = await asyncio.to_thread(output.permission, channel)
+            if isinstance(permission, Disabled):
+                raise web.HTTPForbidden()
+            profile = output, permission
+        following = request.query.getall("follow", [])
+        if len(following) > 1 or (publish and following):
+            raise web.HTTPBadRequest()
+        return await studios.connect(request, channel, publish=publish, output=profile,
+                                     follow=request.query.get("follow"))
+
+    async def media(request: web.Request) -> web.Response:
+        require_local(request)
+        channel = request.match_info["channel"]
+        room = studios.active.get(channel)
+        if (not room or room.ended or not room.output or room.identity != request.match_info["session"]
+                or request.headers.get("Sec-Fetch-Site") == "cross-site"):
+            raise web.HTTPNotFound()
+        chunk = await room.output.read(request.match_info["file"])
+        if not chunk or room.ended or studios.active.get(channel) is not room:
+            raise web.HTTPNotFound()
+        body, mime = chunk
+        return web.Response(body=body, content_type=mime, headers={"Cache-Control": "no-store"})
 
     for path in (*FILES, *automatic):
         app.router.add_get(path, serve)
     if automatic:
         app.router.add_get(PROGRAM + "/now", now_playing)
     app.router.add_get("/studio/status", status)
+    app.router.add_get("/studio/output/{channel}/{session}/{file}", media)
     app.router.add_get("/studio/publish", connect, allow_head=False)
     app.router.add_get("/studio/watch", connect, allow_head=False)
     app.on_shutdown.append(studios.shutdown)

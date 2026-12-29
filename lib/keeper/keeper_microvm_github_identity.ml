@@ -234,11 +234,24 @@ let read_snapshot ~root ~base_path ~keeper_name ~backend ~network_mode =
         Ok (descend held root.stat.st_perm (components ~base_path ~keeper_name ~backend ~network_mode))))
     |> filesystem_result |> Result.join)
 
+let recovery_owner_name digest =
+  "microvm-identity-" ^ Agent_core_sha256.to_hex digest
+
+let is_recovery_owner value =
+  match String.rindex_opt value '-' with
+  | None -> false
+  | Some separator ->
+    let start = separator + 1 in
+    let suffix = String.sub value start (String.length value - start) in
+    (match Agent_core_sha256.of_hex suffix with
+     | Error _ -> false
+     | Ok digest -> String.equal value (recovery_owner_name digest))
+
 let recovery_owner ~base_path ~keeper_name ~backend ~network_mode =
   let material = `List [`String "guest-identity-v1";
       `String (Keeper_microvm_backend.to_string backend);
       `String (guest_name ~base_path ~keeper_name ~network_mode)] |> Yojson.Safe.to_string in
-  "microvm-identity-" ^ Agent_core_sha256.hex material
+  recovery_owner_name (Agent_core_sha256.digest_string material)
 
 let with_recovery ~fs ~root ~owner callback =
   Eio.Path.with_open_dir Eio.Path.(fs / root.canonical) (fun registry_root ->

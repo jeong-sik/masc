@@ -3,6 +3,16 @@
     retain results as mutation authority. No guest is started or removed here. *)
 
 type snapshot
+
+val recovery_owner :
+  base_path:string -> keeper_name:string -> backend:Keeper_microvm_backend.t ->
+  network_mode:Keeper_types_profile_sandbox.network_mode -> string
+(** The exact publication lane name shared by reads, writes and removal. *)
+
+val is_recovery_owner : string -> bool
+(** Recognizes the canonical guest identity lane in discovery reports only.
+    Does not establish ownership, existence of a guest, or permission to recover. *)
+
 val path : snapshot -> string
 val revision : snapshot -> string
 val environment : snapshot -> container_config_dir:string -> (string * string) list

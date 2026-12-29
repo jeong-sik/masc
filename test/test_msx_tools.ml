@@ -274,9 +274,15 @@ let test_step_until_change () =
   in
   check bool "no sampled movement on the bare machine" false (receipt_bool r "saw_change");
   check int "same coarse view" 0 (receipt_int r "differing_cells");
-  check int "uses the declared default interval" 6 (receipt_int r "sample_interval_frames");
-  check int "uses the declared default stability count" 2 (receipt_int r "stable_samples");
-  check int "uses the declared default tolerance" 8 (receipt_int r "cell_threshold");
+  let declared key =
+    let schema =
+      (Tool_definition_embedded.schema "masc_msx_step_until_change").Masc_domain.input_schema
+    in
+    Yojson.Safe.Util.(schema |> member "properties" |> member key |> member "default" |> to_int)
+  in
+  List.iter (fun key ->
+    check int ("uses the declared " ^ key) (declared key) (receipt_int r key))
+    ["sample_interval_frames"; "stable_samples"; "cell_threshold"];
   let run budget =
     dispatch ~base_path "masc_msx_step_until_change"
       [ "max_frames", `Int budget; "sample_interval_frames", `Int 2
@@ -299,6 +305,12 @@ let test_step_until_change () =
     check bool ("reject " ^ name) true (rejected result))
     [ "sample_interval_frames", 0; "stable_samples", 0; "cell_threshold", -1
     ; "sample_interval_frames", 301; "stable_samples", 301; "cell_threshold", 1537 ];
+  List.iter (fun args ->
+    let result = dispatch ~base_path "masc_msx_step_until_change" args in
+    check bool "invalid inputs never select the default" true (rejected result))
+    [ ["max_frames", `String "huge"]; ["stable_samples", `Float 1.5]
+    ; ["cell_threshold", `Null]; ["sample_interval_frames", `Bool true]
+    ; ["max_frames", `Int 1; "max_frames", `Int 2] ];
   check int "invalid policies never advance the machine" (frame_of longer)
     (frame_of (dispatch ~base_path "masc_msx_screen" []));
   let r =

@@ -490,17 +490,38 @@ let of_screen_change ~tool_name ~start_time observation (r : Msx_lane.Screen_cha
     (Ok observation)
 ;;
 
-let handle_step_until_change ~tool_name ~start_time args =
+(* Even a direct worker dispatch must not advance the machine on malformed
+   arguments. Omission alone selects the declared default. *)
+let settle_parameters args =
   let module D = Tool_defaults.Masc_msx_step_until_change in
-  let read field = Tool_defaults.read get_int args field in
-  let config : Msx_lane.Screen_change.config =
-    { sample_interval_frames = read D.sample_interval_frames
-    ; stable_samples = read D.stable_samples
-    ; cell_threshold = read D.cell_threshold }
+  let read (field : int Tool_defaults.field) =
+    let invalid = Error (field.key ^ " must be one integer") in
+    match args with
+    | `Assoc fields ->
+      (match List.filter (fun (key, _) -> String.equal field.key key) fields with
+       | [] -> Ok field.default
+       | [_, `Int n] -> Ok n
+       | _ -> invalid)
+    | _ -> invalid
   in
-  match Msx_lane.step_until_change ~config ~max_frames:(read D.max_frames) with
-  | Ok (observation, r) -> of_screen_change ~tool_name ~start_time observation r
-  | Error e -> of_lane ~tool_name ~start_time (Error e)
+  let ( let* ) = Result.bind in
+  let* max_frames = read D.max_frames in
+  let* sample_interval_frames = read D.sample_interval_frames in
+  let* stable_samples = read D.stable_samples in
+  let* cell_threshold = read D.cell_threshold in
+  let config : Msx_lane.Screen_change.config =
+    { sample_interval_frames; stable_samples; cell_threshold }
+  in
+  Ok (max_frames, config)
+;;
+
+let handle_step_until_change ~tool_name ~start_time args =
+  match settle_parameters args with
+  | Error message -> reject ~tool_name ~start_time message
+  | Ok (max_frames, config) ->
+    match Msx_lane.step_until_change ~config ~max_frames with
+    | Ok (observation, r) -> of_screen_change ~tool_name ~start_time observation r
+    | Error e -> of_lane ~tool_name ~start_time (Error e)
 ;;
 
 let handle_press ~tool_name ~start_time ~who args =

@@ -20,7 +20,10 @@ successful empty observation. The producer phase must decode through the Lane
 lifecycle contract before reading or acknowledging. Unknown or malformed phases,
 and detaching or detached workers, remain unavailable without advancing the
 cursor. Attached, observing and failed workers may still expose their retained
-observations.
+observations. A damaged binding with a known worker, run and installation
+blocks that installation only. A record whose identity cannot be established
+prevents selecting a producer until the record is repaired. Wake checks
+confirm the same saved cursor as reads and acknowledgements.
 
 A subscription wakes its Keeper only with `wake = true`; the default is `false`.
 The server then schedules one wake when the output selects other rows in an

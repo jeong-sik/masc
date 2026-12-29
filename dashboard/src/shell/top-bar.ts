@@ -697,7 +697,7 @@ export function TopBar(): ReactElement {
         <a className="ap-subtab ap-mobile-back" href=${`#${routeAddress({ path: ROUTE.keepers, query: route.query.scope === 'personal' ? { scope: 'personal' } : {} })}`} aria-label=${resolveCopy(NAV_ACCESS_COPY.keeperList, lang)}>
           <${ShellIcon} name="back" size=${22} />
         </a>
-        <strong className="ap-mobile-title">${route.entityId}</strong>
+        <strong className="ap-mobile-title" title=${route.entityId}>${route.entityId}</strong>
         ${isPhoneOnItsSide.value && html`<div className="ap-mobile-title-tail" ref=${holdKeeperBarSlot} />`}
       `}
       ${mobilePicker

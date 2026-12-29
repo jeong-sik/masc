@@ -585,4 +585,69 @@ describe('the rack of a patch', () => {
       expect(rootEl().dataset.fullscreen).toBe('false')
     })
   })
+
+  it('exposes full title tooltips on truncated strip headings and addon subtitles', async () => {
+    const base = makeFixtureSnapshot()
+    const basePatch = base.patches[0]!
+    const snap: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...basePatch,
+        walks: [{
+          id: 'walk-long-review-loop',
+          keeper: 'b-1',
+          tools: [],
+          memory: 'none',
+          review: null,
+          instructions: '',
+        }],
+        cables: [
+          ...basePatch.cables,
+          {
+            id: 'fusion-to-reviewers',
+            fromJack: 'fusion:council-long-panel.out.settled',
+            toJack: 'group:reviewers.in.dispatch_one',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+          },
+          {
+            id: 'schedule-to-builders',
+            fromJack: 'schedule:nightly-digest-schedule.out.tick',
+            toJack: 'group:builders.in.route_owner',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+          },
+          {
+            id: 'walk-to-gate',
+            fromJack: 'walk:walk-long-review-loop.out.done',
+            toJack: 'utility:review-gate.in.trigger',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+          },
+        ],
+      }],
+    }
+
+    await mountRack(snap)
+    await startEditing(container, 'all')
+
+    const titleOf = (testId: string) =>
+      container.querySelector(`[data-testid="${testId}"] .pb-strip-title`)?.getAttribute('title')
+    const subTitleOf = (testId: string) =>
+      container.querySelector(`[data-testid="${testId}"] .pb-strip-sub`)?.getAttribute('title')
+
+    expect(titleOf('pb-mod-fusion:council-long-panel')).toBe('council-long-panel')
+    expect(titleOf('pb-mod-schedule:nightly-digest-schedule')).toBe('nightly-digest-schedule')
+    expect(titleOf('pb-mod-group-builders')).toBe('builders')
+    expect(titleOf('pb-mod-walk:walk-long-review-loop')).toBe('walk-long-review-loop')
+    expect(titleOf('pb-mod-util-review-gate')).toBe('review-gate')
+    expect(titleOf('pb-mod-addon-run1-wkbl')).toBe('wkbl')
+    expect(subTitleOf('pb-mod-addon-run1-wkbl')).toBe('run1')
+  })
 })

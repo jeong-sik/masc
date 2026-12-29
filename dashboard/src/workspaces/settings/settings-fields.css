@@ -181,6 +181,7 @@
   color: var(--fg-3);
   font-size: var(--fs-12);
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 /* One setting: words on the left, its control on the right. Long text takes the row under the words. */

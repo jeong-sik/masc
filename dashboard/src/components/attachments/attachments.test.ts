@@ -1330,4 +1330,58 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     const triggerBtn = view.getByRole('button', { name: /첨부/ })
     expect(document.activeElement).toBe(triggerBtn)
   })
+
+  it('sets title tooltips on truncated .att-card-title elements across attachment cards', () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    const docAtt = makeAttachmentRef({
+      id: ATT_ID_A,
+      attachment_id: ATT_ID_A,
+      url: ATT_URL_A,
+      kind: 'document',
+      mime_type: 'application/pdf',
+      filename: 'quarterly-architecture-design-review-final-v3.pdf',
+      width: null,
+      height: null,
+    })
+    const audioAtt = makeAttachmentRef({
+      id: ATT_ID_B,
+      attachment_id: ATT_ID_B,
+      url: ATT_URL_B,
+      kind: 'audio',
+      mime_type: 'audio/mpeg',
+      filename: 'long-keeper-voice-recording-2026.mp3',
+      width: null,
+      height: null,
+    })
+    const videoAtt = makeAttachmentRef({
+      id: ATT_ID_B,
+      attachment_id: ATT_ID_B,
+      url: ATT_URL_B,
+      kind: 'video',
+      mime_type: 'video/mp4',
+      filename: 'keeper-demo-walkthrough-capture.mp4',
+      width: 640,
+      height: 360,
+    })
+    const view = render(html`
+      <div>
+        <${DocumentAttachmentCard} attachment=${docAtt} />
+        <${AudioAttachmentCard} attachment=${audioAtt} workspaceEpoch=${currentSessionEpoch()} />
+        <${VideoAttachmentCard} attachment=${videoAtt} workspaceEpoch=${currentSessionEpoch()} />
+        <${YoutubeEmbedCard} videoId="dQw4w9WgXcQ" label="Long Architecture Walkthrough Recording" />
+      </div>
+    `)
+    const docTitle = view.getByTestId('attachment-document-card').querySelector('.att-card-title')
+    const audioTitle = view.getByTestId('attachment-audio-card').querySelector('.att-card-title')
+    const videoTitle = view.getByTestId('attachment-video-card').querySelector('.att-card-title')
+    const ytTitle = view.getByTestId('youtube-embed-card').querySelector('.att-card-title')
+    expect(docTitle?.getAttribute('title')).toBe('quarterly-architecture-design-review-final-v3.pdf')
+    expect(audioTitle?.getAttribute('title')).toBe('long-keeper-voice-recording-2026.mp3')
+    expect(videoTitle?.getAttribute('title')).toBe('keeper-demo-walkthrough-capture.mp4')
+    expect(ytTitle?.getAttribute('title')).toBe('Long Architecture Walkthrough Recording')
+  })
 })

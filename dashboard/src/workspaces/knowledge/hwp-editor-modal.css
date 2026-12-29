@@ -244,6 +244,12 @@
   background: var(--color-bg-surface);
 }
 
+.hem-state-card > [role="alert"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
 .hem-state-card--err {
   border-color: var(--err-border);
   background: var(--err-soft);

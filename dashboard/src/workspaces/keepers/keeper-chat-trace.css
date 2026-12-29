@@ -202,7 +202,7 @@
 .kp-open-work-phrase { overflow-wrap: anywhere; }
 .kp-open-work-reach { color: var(--fg-3); }
 .kp-open-work-row[data-leaves-masc="true"] .kp-open-work-reach { color: var(--warn-fg); }
-.kp-open-work-elapsed { margin-left: auto; color: var(--fg-3); }
+.kp-open-work-elapsed { margin-left: auto; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 .kp-open-work-batch {
   display: flex;
@@ -277,6 +277,7 @@
 .kp-waiting-age {
   font-size: var(--fs-11);
   color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .kp-waiting-cancel {

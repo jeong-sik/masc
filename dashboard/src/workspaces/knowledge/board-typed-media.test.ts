@@ -118,6 +118,7 @@ describe('Board typed audio and MIDI attachments', () => {
     expect(audio?.getAttribute('src')).toBe('https://example.com/a.mp3')
     expect(audio?.hasAttribute('controls')).toBe(true)
     expect(audio?.getAttribute('preload')).toBe('none')
+    expect(view.container.querySelector('.att-card-title')?.getAttribute('title')).toBe('https://example.com/a.mp3')
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -203,6 +204,7 @@ describe('Board typed video and YouTube attachments', () => {
 
     expect(view.queryByTestId('youtube-play-btn')).toBeNull()
     expect(view.container.querySelector('iframe')).toBeNull()
+    expect(view.container.querySelector('.att-card-title')?.getAttribute('title')).toBe(url)
     expect(view.getByText('원본 열기').getAttribute('href')).toBe(url)
     expect(view.getByText('YouTube 영상 주소로 읽히지 않아 여기서 재생할 수 없습니다.')).toBeTruthy()
   })

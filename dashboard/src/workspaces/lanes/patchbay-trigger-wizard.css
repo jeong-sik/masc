@@ -474,6 +474,9 @@ form.pb-wiz > .pb-wiz-foot {
   padding-block: var(--sp-2);
   background: var(--pb-surface);
 }
+form.pb-wiz :is(input, select, textarea, button, summary):not(.pb-wiz-foot *) {
+  scroll-margin-bottom: 4.5rem;
+}
 form.pb-wiz > .pb-wiz-foot .pb-wiz-hint { flex: 1; min-width: 8rem; color: var(--fg-2); }
 form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); padding-inline: var(--sp-4); }
 :where(:root[data-mobile="true"]) form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: var(--mobile-touch-target-min); }

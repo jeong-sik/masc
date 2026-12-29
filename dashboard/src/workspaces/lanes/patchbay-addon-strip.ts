@@ -245,7 +245,7 @@ export function AddonStrip(props: AddonStripProps) {
         })}
       </div>
       <h2 className="pb-strip-title" title=${card.name}>${installed?.title?.trim() || addon.installationId}</h2>
-      <p className="pb-strip-sub">${installed?.title && installed.title !== addon.installationId ? card.name : addon.runId}</p>
+      <p className="pb-strip-sub" title=${installed?.title && installed.title !== addon.installationId ? card.name : addon.runId}>${installed?.title && installed.title !== addon.installationId ? card.name : addon.runId}</p>
       ${installed && html`
         <div className="pb-install-links">
           <a href=${`#${entityPath(ROUTE.lanesAddons, installed.installationId)}`}

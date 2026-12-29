@@ -174,11 +174,13 @@
   font-size: var(--fs-13);
   font-weight: 600;
   color: var(--fg-1);
+  font-variant-numeric: tabular-nums;
 }
 
 .kpt-turn-time {
   font-size: var(--fs-11);
   color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .kpt-turn-meta {
@@ -488,6 +490,10 @@
   z-index: 1;
 }
 
+:where(:root[data-mobile="true"]) .kpt-block-list :is(a, button, summary, .kpt-pre) {
+  scroll-margin-top: calc(var(--mobile-touch-target-min, 44px) + var(--sp-2));
+}
+
 /* An opened block's title keeps its name, size and change: the id and the line on what the
    block is give way to the block itself. */
 .ap-shell[data-mobile="true"] details[open] > .kpt-block-summary > :is(.kpt-block-id, .kpt-note-muted:last-child) {
@@ -540,6 +546,11 @@
   background: var(--bg-2);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
+}
+
+.kpt-diff-card-head:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .kpt-diff-hunks {
@@ -713,6 +724,7 @@
 .kpt-provider-part-size {
   color: var(--fg-3);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1149,10 +1161,12 @@
 
 .kpt-formation-day {
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .kpt-formation-time {
   color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .kpt-formation-sources {

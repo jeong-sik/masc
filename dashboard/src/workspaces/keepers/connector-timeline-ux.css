@@ -11,6 +11,10 @@
   margin-block: var(--sp-2);
 }
 
+.ct-row :is(a, button, summary) {
+  scroll-margin-top: 12rem;
+}
+
 /* ── Active filter chip row remains visible even in compact focused mode ── */
 .ct-view[data-focused="true"] .ct-picked {
   display: flex;

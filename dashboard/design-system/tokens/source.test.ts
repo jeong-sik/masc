@@ -6,6 +6,7 @@ import { contrastRatio, type Rgb } from '../../src/lib/srgb-contrast'
 
 const ALL = [...source.raw, ...source.semantic]
 const shellCss = readFileSync(resolve(__dirname, '../../src/styles/shell.css'), 'utf8')
+const userPrefsCss = readFileSync(resolve(__dirname, '../../src/styles/user-prefs.css'), 'utf8')
 
 describe('design-system tokens (source.ts)', () => {
   it('emits zero duplicate token names', () => {
@@ -139,3 +140,87 @@ it.each(['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const)
     expect(contrastRatio(oklchToSrgb(lookup(foreground)), pressed)).toBeGreaterThanOrEqual(4.5)
   },
 )
+
+function makeThemeLookup(
+  id: 'dark' | 'light' | 'high-contrast-dark' | 'high-contrast-light',
+  overrides: Readonly<Record<string, string>> = {},
+): (name: string) => string {
+  const theme = source.themes.find((candidate) => candidate.id === id)
+  if (id !== 'dark' && !theme) throw new Error(`Missing theme ${id}`)
+  return (name: string) => {
+    if (name in overrides) return overrides[name]!
+    const token = theme?.tokens.find((t) => t.name === name) ?? ALL.find((t) => t.name === name)
+    if (!token) throw new Error(`Missing ${name} in ${id}`)
+    return token.value
+  }
+}
+
+function parseUserPrefsPreset(preset: 'paper-sepia' | 'ash'): Record<string, string> {
+  const re = new RegExp(`:root\\[data-theme-preset="${preset}"\\][^{]*\\{([^}]*)\\}`)
+  const body = re.exec(userPrefsCss)?.[1]
+  if (!body) throw new Error(`Missing ${preset} preset block in user-prefs.css`)
+  const map: Record<string, string> = {}
+  for (const match of body.matchAll(/--([a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    map[match[1]!] = match[2]!.trim()
+  }
+  return map
+}
+
+it('keeps Keeper chips (k-1..k-12) at >= 4.5:1 AA across all 4 core themes, hcDark brass-3 >= 4.5:1, and warm light shadows', () => {
+  for (const id of ['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const) {
+    const lookup = makeThemeLookup(id)
+    const panels = id === 'dark' ? (['bg-0', 'bg-1', 'bg-2'] as const) : (['bg-0', 'bg-1', 'bg-2', 'bg-3'] as const)
+    for (const panel of panels) {
+      const bg = oklchToSrgb(lookup(panel))
+      for (let i = 1; i <= 12; i++) {
+        const chipBg = resolveColorOverBg(lookup(`k-${i}-soft`), bg, lookup)
+        const fg = oklchToSrgb(lookup(`k-${i}`))
+        expect(contrastRatio(fg, chipBg), `${id} k-${i} over k-${i}-soft on ${panel}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  }
+
+  const hcDarkLookup = makeThemeLookup('high-contrast-dark')
+  for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
+    expect(
+      contrastRatio(oklchToSrgb(hcDarkLookup('brass-3')), oklchToSrgb(hcDarkLookup(panel))),
+      `high-contrast-dark brass-3 on ${panel}`,
+    ).toBeGreaterThanOrEqual(4.5)
+  }
+
+  const darkLookup = makeThemeLookup('dark')
+  const lightLookup = makeThemeLookup('light')
+  for (const shadow of ['shadow-1', 'shadow-2', 'shadow-3'] as const) {
+    expect(lightLookup(shadow), `light overrides ${shadow}`).not.toBe(darkLookup(shadow))
+  }
+})
+
+it('keeps paper-sepia and ash presets at >= 4.5:1 AA for Keeper chips and pressed buttons, and >= 3:1 for input-edge-border', () => {
+  for (const [preset, base] of [['paper-sepia', 'light'], ['ash', 'dark']] as const) {
+    const lookup = makeThemeLookup(base, parseUserPrefsPreset(preset))
+    for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
+      const bg = oklchToSrgb(lookup(panel))
+      const edge = resolveColorOverBg(lookup('input-edge-border'), bg, lookup)
+      expect(contrastRatio(edge, bg), `${preset} input-edge-border on ${panel}`).toBeGreaterThanOrEqual(3)
+
+      for (let i = 1; i <= 12; i++) {
+        const chipBg = resolveColorOverBg(lookup(`k-${i}-soft`), bg, lookup)
+        expect(
+          contrastRatio(oklchToSrgb(lookup(`k-${i}`)), chipBg),
+          `${preset} k-${i} over k-${i}-soft on ${panel}`,
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+
+      for (const [fgName, bgName] of [
+        ['button-danger-fg', 'button-danger-bg-pressed'],
+        ['button-ok-fg', 'button-ok-bg-pressed'],
+        ['button-warn-fg', 'button-warn-bg-hover'],
+        ['button-warn-fg', 'button-warn-bg-pressed'],
+      ] as const) {
+        const fgRgb = resolveColorOverBg(lookup(fgName), bg, lookup)
+        const btnBg = resolveColorOverBg(lookup(bgName), bg, lookup)
+        expect(contrastRatio(fgRgb, btnBg), `${preset} ${fgName} on ${bgName} (${panel})`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  }
+})

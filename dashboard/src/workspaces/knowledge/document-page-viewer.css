@@ -176,6 +176,12 @@
   line-height: 1.5;
 }
 
+.dpv-banner > [role="alert"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
 .dpv-banner--warn {
   border: 1px solid var(--warn-border);
   background: var(--color-warn-soft);

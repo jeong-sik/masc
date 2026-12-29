@@ -107,6 +107,15 @@
     color: inherit;
   }
 
+  :where(input, textarea)::placeholder {
+    color: var(--input-placeholder);
+    opacity: 1;
+  }
+
+  :where(summary) {
+    cursor: pointer;
+  }
+
   :where(button, summary, [role="tab"], [role="radio"], [role="switch"]) {
     touch-action: manipulation;
   }

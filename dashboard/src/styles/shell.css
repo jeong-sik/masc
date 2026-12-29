@@ -362,7 +362,8 @@
 }
 
 .ap-subtab.is-locked {
-  opacity: 0.72;
+  opacity: 1;
+  color: var(--fg-3);
 }
 
 /* The way to the settings of the menu, after its tabs. A phone has room for the icon alone. */
@@ -1900,7 +1901,9 @@
 }
 
 .ap-inc-card.is-dismissed {
-  opacity: 0.6;
+  background: var(--bg-1);
+  color: var(--fg-3);
+  border-style: dashed;
 }
 
 .ap-inc-sev {
@@ -1989,7 +1992,7 @@
 
 .ap-notif-list .ap-notif-item:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .ap-notif-list .ap-notif-item.is-unread {
@@ -2050,6 +2053,12 @@
   background: var(--bg-1);
   min-width: 0;
   transition: border-color var(--t-fast) var(--ease);
+}
+
+.ap-card > [role="alert"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
 }
 
 .ap-card:focus-within {

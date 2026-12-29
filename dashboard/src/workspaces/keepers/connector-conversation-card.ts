@@ -290,7 +290,7 @@ export function ConversationCard({
                   <span key=${name} className="ct-chat-avatar" data-tint=${speakerTint(name)}>${speakerInitial(name)}</span>
                 `)}
               </span>
-              <span className="ct-conv-names">외 ${otherSpeakers.join(', ')}</span>
+              <span className="ct-conv-names" title=${`외 ${otherSpeakers.join(', ')}`}>외 ${otherSpeakers.join(', ')}</span>
             </span>
           `}
           ${open && html`<span className="ct-conv-order">시간순</span>`}

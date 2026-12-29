@@ -60,6 +60,7 @@
 .db-flow input::placeholder,
 .db-flow textarea::placeholder {
   color: var(--db-quiet);
+  opacity: 1;
 }
 
 .db-flow > header select {

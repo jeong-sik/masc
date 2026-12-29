@@ -152,7 +152,7 @@ function BoardTypedYoutubeCard({
       <div className="att-card-head">
         <span className="att-audio-badge">YOUTUBE</span>
         <div className="att-card-info">
-          <div className="att-card-title">${label}</div>
+          <div className="att-card-title" title=${label}>${label}</div>
         </div>
         <div className="att-card-actions">
           <a className="btn-ghost btn-compact" href=${url} target="_blank" rel="noopener noreferrer">원본 열기</a>
@@ -258,7 +258,7 @@ function BoardTypedMediaCard({
       <div className="att-card-head">
         <span className="att-audio-badge">${kind === 'midi' ? 'MIDI' : kind === 'video' ? 'VIDEO' : 'AUDIO'}</span>
         <div className="att-card-info">
-          <div className="att-card-title">${label}</div>
+          <div className="att-card-title" title=${label}>${label}</div>
           ${size && html`<div className="att-card-meta mono">${size}</div>`}
         </div>
         <div className="att-card-actions">

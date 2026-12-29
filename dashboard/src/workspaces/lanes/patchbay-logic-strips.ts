@@ -78,7 +78,7 @@ export function WalkStrip(props: WalkStripProps) {
       data-unused=${!reviews && look.unused ? 'true' : 'false'} data-dimmed=${look.dimmed ? 'true' : 'false'}>
       <div className="pb-strip-body">
         <div className="pb-strip-kicker-row">
-          <h2 className="pb-strip-title">${walk.id}</h2>
+          <h2 className="pb-strip-title" title=${walk.id}>${walk.id}</h2>
           ${vocabulary !== null && html`
             <button
               type="button"
@@ -187,7 +187,7 @@ export function UtilityStrip(props: UtilityStripProps) {
           </div>
         </div>
 
-        <h2 className="pb-strip-title">${title}</h2>
+        <h2 className="pb-strip-title" title=${title}>${title}</h2>
 
         ${util.kind === 'GATE' && html`
           <div className="pb-gate-status" data-state=${gateState}>

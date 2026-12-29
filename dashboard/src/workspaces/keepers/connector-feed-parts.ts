@@ -74,7 +74,7 @@ export function Subjects({ subjects, counts, onOpen }: {
         const name = html`
           <${ServiceMark} id=${subject.providerId} label=${subject.label} />
           <b>${subject.label}</b>
-          ${!subject.opaque && subject.reference && html`<span className="cf-subject-ref">${subject.reference}</span>`}
+          ${!subject.opaque && subject.reference && html`<span className="cf-subject-ref" title=${subject.reference}>${subject.reference}</span>`}
         `
         const revealed = subject === rest[0]
         return html`<li key=${key} tabIndex=${revealed ? -1 : undefined} ref=${revealed ? goOnFrom : undefined}>

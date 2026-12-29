@@ -293,7 +293,7 @@
 
 @container db-room (width >= 1000px) {
   .db-room .db-hand.db-findings {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: start;
   }
 }

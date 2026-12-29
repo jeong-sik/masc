@@ -21,7 +21,7 @@
 }
 .cc-review > header a { color: var(--info-fg); }
 .cc-review svg, .cc-count { flex: none; }
-.cc-count { margin-inline-start: auto; font-size: var(--fs-12); }
+.cc-count { margin-inline-start: auto; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
 .cc-count span:first-child:not(:only-child) { color: var(--ok-fg); }
 .cc-count span:last-child:not(:only-child) { color: var(--err-fg); }
 .cc-layout { display: grid; grid-template-columns: minmax(0, 1fr); }

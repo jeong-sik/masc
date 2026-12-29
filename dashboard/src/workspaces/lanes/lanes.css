@@ -220,7 +220,7 @@
 }
 
 /* `:where` keeps this below the mobile touch-target floor in shell.css. */
-:where(.ln-spot-foot) .ln-wake-btn { min-height: 24px; }
+:where(.ln-spot-foot) .ln-wake-btn { min-height: var(--ctrl-h-sm, 26px); }
 
 .ln-icon-btn {
   display: inline-grid;

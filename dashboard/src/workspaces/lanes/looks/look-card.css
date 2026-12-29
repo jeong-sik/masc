@@ -380,6 +380,7 @@
 
 .lk-field::placeholder {
   color: var(--lk-soft);
+  opacity: 1;
 }
 
 .lk-keepers {

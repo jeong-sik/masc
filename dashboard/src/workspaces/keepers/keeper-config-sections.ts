@@ -343,14 +343,19 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
       ${categories.map(renderGroup)}
       ${problems.length > 0 && html`
         <div className="ap-error">
-          ${problems.map(({ field, message }) => html`
-            <div className="kp-config-problem" key=${field.full_key}>
-              <button type="button" className="btn-ghost" onClick=${() => focusProblem(field)}>
-                ${keeperFieldCopy(field).label} 수정
-              </button>
-              <span id=${`${id}-${field.full_key}-problem`} role="alert">${message}</span>
-            </div>
-          `)}
+          ${problems.map(({ field, message }) => {
+            const label = keeperFieldCopy(field).label
+            return html`
+              <div className="kp-config-problem" key=${field.full_key}>
+                <button type="button" className="btn-ghost" onClick=${() => focusProblem(field)}>
+                  ${label} 수정
+                </button>
+                <span id=${`${id}-${field.full_key}-problem`} role="alert">
+                  <span className="sr-only">${label}: </span>${message}
+                </span>
+              </div>
+            `
+          })}
         </div>
       `}
     </fieldset>

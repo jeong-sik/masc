@@ -65,6 +65,7 @@
 
 .pb-wt-count {
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   color: var(--pb-muted);
 }
 
@@ -125,6 +126,7 @@
   border-radius: 50%;
   font-size: var(--fs-11);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   background: var(--pb-hairline);
   color: var(--pb-ink-soft);
 }

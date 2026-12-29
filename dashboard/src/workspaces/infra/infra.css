@@ -684,6 +684,7 @@
 .hst-store-table .hst-num,
 .hst-store-table .hst-time {
   text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 
 .hst-store-table .hst-store-name {
@@ -715,6 +716,7 @@
 .hst-store-share {
   min-width: 4ch;
   text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 
 .hst-compact-label { display: none; }
@@ -811,6 +813,7 @@
 .kst-status-dot {
   width: 7px;
   height: 7px;
+  flex-shrink: 0;
   border-radius: var(--radius-circle);
   background: var(--idle);
 }

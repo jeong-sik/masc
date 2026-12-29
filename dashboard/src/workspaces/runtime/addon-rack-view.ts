@@ -272,6 +272,7 @@ function ModulePanel(props: {
   const space = browserSpace(module)
   const disambiguate = props.diagram || props.modules.some(other => other !== module && other.title === module.title)
   const purpose = purposeOf(module)
+  const purposeTitle = [props.role, props.canAsk ? '질문하기 · 진행 상황 보기 →' : purpose].filter(Boolean).join(' ')
   const state = props.stale ? '갱신 실패' : status(module)
   const lamp = lampOf(module, props.stale)
   return html`
@@ -291,7 +292,7 @@ function ModulePanel(props: {
         </span>
       `}
       ${browser === null && disambiguate && module.title.toLowerCase() !== module.id.toLowerCase() && html`<span className="rack-module-id mono">${module.id}</span>`}
-      ${!props.diagram && browser === null && html`<span className="rack-purpose">
+      ${!props.diagram && browser === null && html`<span className="rack-purpose" title=${purposeTitle || undefined}>
         ${props.role && html`<b>${props.role}</b>`}
         ${props.canAsk ? html`<span className="lw-launch">질문하기 · 진행 상황 보기 →</span>` : purpose}
       </span>`}

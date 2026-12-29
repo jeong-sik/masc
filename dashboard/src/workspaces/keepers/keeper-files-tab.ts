@@ -154,7 +154,7 @@ function TreeLevel(props: {
                   onClick=${() => (node.hasChildren ? props.onToggle(node.path) : props.onOpen(node.path))}
                 >
                   <span className="kp-files-caret" aria-hidden="true">${node.hasChildren ? (open ? '▾' : '▸') : ''}</span>
-                  <span className="kp-files-label">${node.label}</span>
+                  <span className="kp-files-label" title=${node.label}>${node.label}</span>
                 </button>
                 ${node.hasChildren && open && html`
                   <${TreeLevel} ...${props} dir=${node.path} depth=${props.depth + 1} />
@@ -299,7 +299,7 @@ function SharedStorageLevel(props: {
                   onClick=${() => props.onToggleSharedDir(props.storage, nextDir)}
                 >
                   <span className="kp-files-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
-                  <span className="kp-files-label">${dirName}</span>
+                  <span className="kp-files-label" title=${dirName}>${dirName}</span>
                 </button>
                 ${open && html`
                   <${SharedStorageLevel}
@@ -323,7 +323,7 @@ function SharedStorageLevel(props: {
                   onClick=${() => props.onOpenSharedFile(props.storage, props.directory, entry.name)}
                 >
                   <span className="kp-files-caret" aria-hidden="true"></span>
-                  <span className="kp-files-label">${entry.name}</span>
+                  <span className="kp-files-label" title=${entry.name}>${entry.name}</span>
                   <span className="kp-shared-meta mono">${formatByteSize(entry.bytes)}</span>
                 </button>
               </li>
@@ -384,7 +384,7 @@ function KeeperSharedFolders(props: {
                       onClick=${() => props.onToggleSharedDir(folder.name, [])}
                     >
                       <span className="kp-files-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
-                      <span className="kp-files-label">${folder.name}</span>
+                      <span className="kp-files-label" title=${folder.name}>${folder.name}</span>
                       <span className="kp-shared-meta">
                         ${folder.backend === 'S3' ? 'S3 · ' : ''}${accessLabel(grant)}
                       </span>

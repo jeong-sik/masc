@@ -101,7 +101,6 @@
 
 .pb-port-owner {
   font-size: var(--fs-10);
-  opacity: 0.8;
 }
 
 .pb-port[data-wired="true"] .pb-port-label {

@@ -38,6 +38,7 @@
 
 .tq-list-count {
   color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .tq-low {

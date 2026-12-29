@@ -242,6 +242,7 @@
 }
 
 .kp-reply-input-mark {
+  flex-shrink: 0;
   width: 0.42rem;
   height: 0.42rem;
   background: var(--kp-input-other);

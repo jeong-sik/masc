@@ -218,7 +218,8 @@
 }
 
 .u-legend .u-off {
-  opacity: 0.4;
+  color: var(--fg-3);
+  text-decoration: line-through;
 }
 
 .u-legend .u-marker {
@@ -226,11 +227,13 @@
   height: 3px;
   border-radius: 2px;
   display: inline-block;
+  flex-shrink: 0;
 }
 
 .u-legend .u-value {
   color: var(--fg-1);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 

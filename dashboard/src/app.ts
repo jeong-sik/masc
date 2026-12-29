@@ -313,7 +313,7 @@ export function ShellToastHost(): ReactElement | null {
   const items = shellToasts.value
   if (items.length === 0) return null
   return html`
-    <div className="ap-toast-host" aria-live="polite" aria-atomic="true">
+    <div className="ap-toast-host">
       ${items.map((toast) => html`
         <div
           key=${toast.id}

@@ -188,8 +188,11 @@ describe('KeeperFilesTab', () => {
     serve(workspace)
     const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
     await waitFor(() => expect(view.container.querySelector('[data-path="a.py"]')).not.toBeNull())
+    expect(view.container.querySelector('[data-path="lib"] .kp-files-label')?.getAttribute('title')).toBe('lib')
+    expect(view.container.querySelector('[data-path="a.py"] .kp-files-label')?.getAttribute('title')).toBe('a.py')
     fireEvent.click(view.container.querySelector('[data-path="lib"]')!)
     await waitFor(() => expect(view.container.querySelector('[data-path="lib/b.py"]')).not.toBeNull())
+    expect(view.container.querySelector('[data-path="lib/b.py"] .kp-files-label')?.getAttribute('title')).toBe('b.py')
     fireEvent.click(view.container.querySelector('[data-path="a.py"]')!)
     await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
     expect(view.getByTestId('files-open-path').textContent).toBe('a.py')
@@ -428,6 +431,7 @@ describe('KeeperFilesTab', () => {
     expect(gqlOps).toContain('KeeperSharedStorageSummaryQuery')
     expect(gqlOps).not.toContain('SharedStorageQuery')
     expect(rootBtn.textContent).toContain('S3 · 읽기 · 추가')
+    expect(rootBtn.querySelector('.kp-files-label')?.getAttribute('title')).toBe('r2-assets')
     expect(view.container.querySelector('[data-shared-root="offline-drive"]')).toBeNull()
     expect(view.container.textContent).toContain('offline-drive · 경로 확인 필요')
 
@@ -437,6 +441,8 @@ describe('KeeperFilesTab', () => {
       expect(el).not.toBeNull()
       return el!
     })
+    expect(readmeBtn.querySelector('.kp-files-label')?.getAttribute('title')).toBe('README.md')
+    expect(view.container.querySelector('[data-shared-dir="r2-assets/docs"] .kp-files-label')?.getAttribute('title')).toBe('docs')
     fireEvent.click(readmeBtn)
     await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
     expect(view.getByTestId('files-open-path').textContent).toContain('r2-assets/README.md')
@@ -449,6 +455,7 @@ describe('KeeperFilesTab', () => {
       expect(el).not.toBeNull()
       return el!
     })
+    expect(binBtn.querySelector('.kp-files-label')?.getAttribute('title')).toBe('audio.wav')
     fireEvent.click(binBtn)
     await waitFor(() => expect(view.getByTestId('files-shared-binary')).toBeTruthy())
     expect(view.getByTestId('files-shared-binary').textContent).toContain('4.0 KB')

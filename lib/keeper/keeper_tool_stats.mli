@@ -25,6 +25,7 @@ type t =
   ; coverage_gaps : Yojson.Safe.t list
         (** The recent gaps recorded against this route for this Keeper or for
             every Keeper. *)
+  ; gap_summary : Yojson.Safe.t
   ; read_issues : Trajectory_tool_activity.read_issue list
   ; conflicting_executions : int
   ; tools : Trajectory_tool_activity.tool_stat list  (** Most called first. *)

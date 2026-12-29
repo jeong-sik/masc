@@ -322,6 +322,7 @@ let add_to_trajectory t (trajectory : Trajectory.accumulator) ~shown_output ~dis
       ~stale_reason:"trajectory_append_failed"
       ~keeper_name
       ~trace_id:trajectory.trace_id
+      ~row_ts:entry.ts ?execution_id:entry.execution_id
       ~exn
       ()
   in

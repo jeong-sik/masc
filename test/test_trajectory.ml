@@ -455,11 +455,39 @@ let test_reasoning_blocks_are_withheld () =
             In_channel.input_all)
          "second block"))
 
+let test_trajectory_gap_is_scoped_and_reconciled () =
+  with_tmpdir (fun masc_root ->
+    let now = Time_compat.now () in
+    let path = prepare_path ~masc_root "audit" in
+    let gap keeper_name execution_id row_ts =
+      Telemetry_coverage_gap.record ~masc_root ~source:"trajectory_tool_call" ~producer:"test"
+        ~durable_store:path ~dashboard_surface:Keeper_tool_stats.dashboard_surface
+        ~stale_reason:"lost" ~keeper_name ~trace_id:"audit" ~execution_id ~row_ts () in
+    let read () = Keeper_tool_stats.read ~masc_root ~keeper_name ~window_hours:1 in
+    let lost = now -. 20. in
+    gap keeper_name "lost" lost;
+    gap keeper_name "outside" (now -. 7200.);
+    for i = 1 to 40 do gap "other" (string_of_int i) now done;
+    write path (lines [row (call "send" ~ts:now ~execution_id:"new" ~disposition:Completed)]);
+    let first = read () in
+    Alcotest.(check string) "newer calls cannot clear the gap" "coverage_gap" first.health;
+    Alcotest.(check int) "one in scope" 1 (List.length first.coverage_gaps);
+    append path (lines [row (call "send" ~ts:lost ~execution_id:"lost" ~disposition:Completed)]);
+    let after = read () in
+    Alcotest.(check string) "the row returned" "ok" after.health;
+    Alcotest.(check int) "resolved" 0 (List.length after.coverage_gaps);
+    Alcotest.(check (option int)) "one recovery" (Some 1)
+      (Json_util.get_int after.gap_summary "confirmed");
+    gap keeper_name "lost" (lost -. 2.);
+    Alcotest.(check string) "the same id at a different time cannot clear the gap"
+      "coverage_gap" (read ()).health)
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "Trajectory"
     [ ( "rows"
-      , [ case "a call is read back as it was written" test_a_call_is_read_back_as_it_was_written
+      , [ case "trajectory coverage follows the lost execution" test_trajectory_gap_is_scoped_and_reconciled
+        ; case "a call is read back as it was written" test_a_call_is_read_back_as_it_was_written
         ; case "a row carries its contract and radius" test_a_row_carries_its_contract_and_radius
         ; case "a row without a written member is no call"
             test_a_row_without_a_written_member_is_no_call

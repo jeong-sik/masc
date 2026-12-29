@@ -25,6 +25,8 @@ val record :
   stale_reason:string ->
   ?keeper_name:string ->
   ?trace_id:string ->
+  ?execution_id:string ->
+  ?row_ts:float ->
   ?error:string ->
   ?exn:exn ->
   unit ->
@@ -49,6 +51,27 @@ val record :
     The wire row carries an [error_class] field alongside the existing
     [error] field — readers key on the typed tag, not on substrings of
     [error]. *)
+
+type tool_source = Tool_calls | Trajectory
+type proof = { execution_id : string; trace_id : string; recorded_at : float }
+type tool_gaps = {
+  visible : Yojson.Safe.t list;
+  unresolved : int;
+  confirmed : int;
+  incomplete : bool;
+}
+
+val read_tools :
+  masc_root:string -> keeper_name:string -> source:tool_source ->
+  period:(float * float) option ->
+  verify:(proof list -> proof -> bool) -> tool_gaps
+(** Select the Keeper's own and workspace-wide failures for the source
+    and half-open period before limiting the displayed evidence. A recovery
+    needs positive evidence for that exact original, never a later timestamp.
+    [verify] performs one batched lookup for the selected proofs, if any. *)
+
+val reason : tool_gaps -> string option
+val summary : tool_gaps -> Yojson.Safe.t
 
 val read_recent :
   masc_root:string ->

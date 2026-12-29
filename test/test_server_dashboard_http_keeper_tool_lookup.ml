@@ -214,6 +214,44 @@ let test_ambiguity_and_invalid_query () =
     Alcotest.(check bool) "absent identity leaves recent route in charge" true
       (Keeper_tool_calls.keeper_tool_call_lookup_response ~config ~keeper_name:"editor" req = None))
 
+let test_coverage_follows_the_missing_execution () =
+  with_workspace (fun _env _sw state config store ->
+    let now = Time_compat.now () in
+    let masc_root = Workspace.masc_dir config in
+    let gap keeper id at =
+      Telemetry_coverage_gap.record ~masc_root ~source:"tool_call_io"
+        ~producer:"keeper" ~durable_store:"tool_calls"
+        ~dashboard_surface:"/api/v1/keepers/:name/tool-calls" ~stale_reason:"missing_row"
+        ~keeper_name:keeper ~trace_id:"chosen" ~execution_id:id ~row_ts:at () in
+    let add trace execution_id ts =
+      let fields = row ~keeper:"editor" ~execution_id ~ts ~output:"done" |> to_assoc in
+      append store (`Assoc (("trace_id", `String trace) :: fields)) in
+    let read () =
+      let code, body = get state "/api/v1/keepers/editor/tool-calls?limit=1" in
+      Alcotest.(check int) "the call route answers" 200 code;
+      body in
+    let check body health unresolved confirmed =
+      Alcotest.(check string) "coverage" health (member "health" body |> to_string);
+      let summary = member "gap_summary" body in
+      Alcotest.(check int) "outstanding" unresolved (member "unresolved" summary |> to_int);
+      Alcotest.(check int) "confirmed" confirmed (member "confirmed" summary |> to_int) in
+    gap "editor" "lost" (now -. 5.);
+    for i = 1 to 40 do gap "another" (string_of_int i) now done;
+    add "chosen" "different" now;
+    check (read ()) "coverage_gap" 1 0;
+    add "chosen" "lost" (now -. 5.);
+    check (read ()) "ok" 0 1;
+    gap "editor" "other" (now -. 3.);
+    add "wrong-trace" "other" (now -. 3.);
+    check (read ()) "coverage_gap" 1 1;
+    for i = 1 to 40 do gap "editor" ("unverified-" ^ string_of_int i) now done;
+    let last = read () in
+    check last "coverage_gap" 41 1;
+    Alcotest.(check bool) "display limit is explicit" true
+      (last |> member "gap_summary" |> member "truncated" |> to_bool);
+    Alcotest.(check int) "only selected failures in preview" 32
+      (last |> member "coverage_gaps" |> to_list |> List.length))
+
 let test_a_period_reads_its_calls () =
   with_workspace (fun _env _sw state config store ->
     List.iter (fun (keeper, id, ts) -> append store (row ~keeper ~execution_id:id ~ts ~output:id))
@@ -515,6 +553,7 @@ let () =
       [ Alcotest.test_case "old edit survives tail and peer traffic" `Quick test_old_edit_and_peer_identity
       ; Alcotest.test_case "batch keeps old exact rows and ambiguity" `Quick test_batch_uses_exact_index_and_keeps_ambiguity
       ; Alcotest.test_case "ambiguity and invalid query are rejected" `Quick test_ambiguity_and_invalid_query
+      ; Alcotest.test_case "coverage requires the original execution" `Quick test_coverage_follows_the_missing_execution
       ; Alcotest.test_case "a period reads its calls" `Quick test_a_period_reads_its_calls
       ; Alcotest.test_case "a turn keeps its own calls" `Quick test_a_turn_keeps_its_own_calls
       ; Alcotest.test_case "Patchbay reads receipt evidence without raw payloads" `Quick test_patchbay_receipt_projection

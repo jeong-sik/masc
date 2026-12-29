@@ -189,7 +189,7 @@ let runtime_mcp_masc_root ~base_path =
       let config = Workspace.default_config base_path in
       Workspace.masc_dir config
 
-let record_runtime_mcp_trajectory_coverage_gap
+let record_runtime_mcp_trajectory_coverage_gap ~row_ts ~execution_id
     ~(masc_root : string)
     ~(keeper_name : string)
     ~(trace_id : string)
@@ -200,6 +200,7 @@ let record_runtime_mcp_trajectory_coverage_gap
       ~masc_root
       ~source:"trajectory_tool_call"
       ~producer:"mcp_server_eio_call_tool.runtime_mcp"
+      ~row_ts ~execution_id:(Ids.Execution_id.to_string execution_id)
       ~durable_store:(Trajectory.trajectory_path masc_root keeper_name trace_id)
       ~dashboard_surface:"/api/v1/keepers/:name/tool-stats"
       ~stale_reason
@@ -287,7 +288,7 @@ let record_runtime_mcp_keeper_trajectory
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
-      record_runtime_mcp_trajectory_coverage_gap
+      record_runtime_mcp_trajectory_coverage_gap ~row_ts:entry.ts ~execution_id
         ~masc_root
         ~keeper_name:ctx.keeper_name
         ~trace_id

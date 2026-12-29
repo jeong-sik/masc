@@ -297,6 +297,7 @@ let handle_calls_get state req reqd name =
             let { Keeper_tool_call_view.latest_ts
                 ; latest_age_s
                 ; coverage_gaps
+                ; gap_summary
                 ; health
                 ; stale_reason
                 }
@@ -330,6 +331,7 @@ let handle_calls_get state req reqd name =
               ( "stale_reason",
                 if stale_reason = "" then `Null else `String stale_reason );
               ("coverage_gaps", `List coverage_gaps);
+              ("gap_summary", gap_summary);
               ("entries", `List entries);
             ] @ window))
     in

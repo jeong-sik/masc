@@ -668,6 +668,54 @@ let test_a_tail_that_cannot_tell_gives_way_to_the_whole_history =
     (bodies whole.unsaved)
 ;;
 
+(* --- the history of a call that a stop cut ------------------------------ *)
+
+(* The end of the history from message 240 on, judged against the canonical in
+   [session_dir]: every save of the call goes over that one. *)
+let judge_cut_call world ~session_dir =
+  let saved_in = Keeper_types_support.keeper_session_dir world.config trace_id in
+  match History.load ~keeper_name ~session_dir:saved_in ~session_id:trace_id ~from:240 with
+  | Error error -> fail (Store.checkpoint_load_error_to_string error)
+  | Ok (History.Full _) -> fail "the history has a closed turn that ends at message 240"
+  | Ok (History.Tail tail) ->
+    check int "the tail starts there" 240 tail.base.base_messages;
+    Start.judge_cut_call_tail ~config:world.config ~keeper_name ~trace_id
+      ~session_dir:(Option.value session_dir ~default:saved_in)
+      ~reach:(Reach.read ~config:world.config ~keeper_name ~trace_id)
+      ~runtime_id tail
+;;
+
+let judged = function
+  | Start.Stands -> "stands"
+  | Start.Starts_too_late { from } -> Printf.sprintf "starts too late, read from %d" from
+  | Start.Needs_whole_history _ -> "needs the whole history"
+;;
+
+let test_a_cut_call_goes_on_from_the_end_of_its_history =
+  with_world
+  @@ fun world _ ->
+  check string "the canonical holds the messages before it" "stands"
+    (judged (judge_cut_call world ~session_dir:None))
+;;
+
+(* The messages are the same, but no turn closed at message 240. *)
+let test_a_canonical_without_the_closed_turn_needs_the_whole_history =
+  with_world
+  @@ fun world _ ->
+  let session_dir = Filename.concat world.config.base_path "closed-elsewhere" in
+  save_turns ~session_dir history [ 100; 260 ];
+  check string "a save could not go on from the tail" "needs the whole history"
+    (judged (judge_cut_call world ~session_dir:(Some session_dir)))
+;;
+
+let test_a_missing_canonical_needs_the_whole_history =
+  with_world
+  @@ fun world _ ->
+  let session_dir = Filename.concat world.config.base_path "never-saved" in
+  check string "nothing holds the messages before the tail" "needs the whole history"
+    (judged (judge_cut_call world ~session_dir:(Some session_dir)))
+;;
+
 let check_reads_whole expected world =
   check string "why nothing says where to start" expected
     (Reach.to_string (Reach.read ~config:world.config ~keeper_name ~trace_id));
@@ -719,6 +767,14 @@ let () =
       , [ test_case "a stored turn goes after the tail" `Quick test_a_stored_turn_goes_after_the_tail
         ; test_case "a tail that cannot tell gives way to the whole history" `Quick
             test_a_tail_that_cannot_tell_gives_way_to_the_whole_history
+        ] )
+    ; ( "the history of a call that a stop cut"
+      , [ test_case "is read from its last closed turns" `Quick
+            test_a_cut_call_goes_on_from_the_end_of_its_history
+        ; test_case "is whole when the canonical closed no turn there" `Quick
+            test_a_canonical_without_the_closed_turn_needs_the_whole_history
+        ; test_case "is whole when there is no canonical" `Quick
+            test_a_missing_canonical_needs_the_whole_history
         ] )
     ; ( "the whole history"
       , [ test_case "a history without a turn log" `Quick

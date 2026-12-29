@@ -60,6 +60,10 @@ type tail = private
   ; proof : Agent_core.Checkpoint_objects.proof
   }
 
+(** What {!Agent_core.Checkpoint_objects.load_tail} gave, as a tail. For the
+    store's own reads: any other pair is not one. *)
+val tail_of_read : Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof -> tail
+
 (** [tail] with [checkpoint] in place of its checkpoint, at the same base. *)
 val tail_with_checkpoint : tail -> Agent_core.Checkpoint.t -> tail
 

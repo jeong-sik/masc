@@ -35,20 +35,30 @@ let reads_as_the_end_of_the_whole (tail : Store.tail) =
 (* A boundary that cannot start a tail gives way to an earlier one. Each step
    back doubles, so a run of such boundaries costs a few reads and ends at
    message 0, the whole history. *)
-let load ~keeper_name ~session_dir ~session_id ~from =
-  let rec load_from ~step from =
+let read_back ~whole ~(tail : from:int -> (Store.tail, _) result) ~from =
+  let rec read_from ~step from =
     if from <= 0
-    then
-      Store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
-      |> Result.map (fun checkpoint -> Full checkpoint)
+    then whole () |> Result.map (fun checkpoint -> Full checkpoint)
     else (
-      match Store.load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id ~from with
+      match tail ~from with
       | Error error -> Error error
       | Ok tail when tail.base.base_messages = 0 -> Ok (Full tail.checkpoint)
       | Ok tail when reads_as_the_end_of_the_whole tail -> Ok (Tail tail)
-      | Ok tail -> load_from ~step:(2 * step) (tail.base.base_messages - step))
+      | Ok tail -> read_from ~step:(2 * step) (tail.base.base_messages - step))
   in
-  load_from ~step:1 from
+  read_from ~step:1 from
+
+let load ~keeper_name ~session_dir ~session_id ~from =
+  read_back ~from
+    ~whole:(fun () -> Store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id)
+    ~tail:(Store.load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id)
+
+let load_retained ~session_dir ~reference ~from =
+  read_back ~from
+    ~whole:(fun () ->
+      Store.load_retained_exact_snapshot ~session_dir ~reference
+      |> Result.map Store.exact_snapshot_checkpoint)
+    ~tail:(Store.load_retained_tail ~session_dir ~reference)
 
 let with_checkpoint t checkpoint =
   match t with
@@ -98,16 +108,23 @@ let on_front front checkpoint =
 (* The messages the tail's read returned are put back for their equals in
    [messages]: a decode of the same history holds other values, and the read's
    proof covers only its own ({!Store.exact_snapshot_of_tail}). *)
-let from_front front messages =
-  match front with
-  | Starts_whole | Read { history = Full _; _ } -> Some messages
-  | Read { history = Tail tail; _ } ->
-    let first_message = tail.base.base_messages in
-    let read =
-      List.take (Objects.proof_message_count tail.proof - first_message) tail.checkpoint.messages
-    in
-    List_util.strip_prefix ~equal:( = ) read (List.drop first_message messages)
-    |> Option.map (fun after -> read @ after)
+let from_front front ~first_message:starts messages =
+  let first_message = front_first_message front in
+  if starts > first_message
+  then None
+  else (
+    let messages = List.drop (first_message - starts) messages in
+    match front with
+    | Starts_whole | Read { history = Full _; _ } -> Some messages
+    | Read { history = Tail tail; _ } ->
+      let read =
+        List.take (Objects.proof_message_count tail.proof - first_message) tail.checkpoint.messages
+      in
+      (match List_util.strip_prefix ~equal:( = ) read messages with
+       | Some after -> Some (read @ after)
+       | None when List_util.is_prefix ~equal:( = ) messages read ->
+         Some (List.take (List.length messages) read)
+       | None -> None))
 
 let whole front messages =
   match front with

@@ -139,7 +139,7 @@ let run_phase server_phase root =
        execution_digest=operation.execution_digest; session_dir; session_id} in
     let read_call () = Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id
       |> require "read the Owner's native call" in
-    let admission = Native.load ~binding |> require "load native admission" in
+    let admission = Native.load ~binding ~from:(fun () -> 0) |> require "load native admission" in
     (* [cut] is the Active call and the messages of its retained checkpoint,
        read before the replacing Bind removes that file. *)
     let context, checkpoint, input, cut = match server_phase, admission with

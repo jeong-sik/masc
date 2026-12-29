@@ -13,12 +13,18 @@ type recorded_system =
   ; text : string
   }
 
-(** The checkpoint a direct continuation was admitted with, and the System
-    recorded with it when a native call seeded the continuation. *)
+(** What a direct continuation was admitted with. *)
 type admitted =
-  { checkpoint : Agent_core.Checkpoint.t
-  ; recorded_system : recorded_system option
-  }
+  | Cut_call of
+      { history : Keeper_turn_history.t
+          (** What the call retained, whole or its end
+              ({!judge_cut_call_tail}). *)
+      ; system : recorded_system
+      }  (** An Agent Core call that a server stop cut. *)
+  | Saved_checkpoint of Agent_core.Checkpoint.t
+      (** The whole history a turn saved before it stopped. *)
+
+val admitted_history : admitted -> Keeper_turn_history.t
 
 type system_source =
   | Recorded of recorded_system
@@ -59,8 +65,32 @@ val read :
   model_choice:Keeper_model_choice.t option ->
   (t, Keeper_checkpoint_store.checkpoint_load_error) result
 
-(** A direct continuation goes on from [admitted]'s checkpoint: it is the
-    whole history, and no turn goes after it. Nothing is loaded. *)
+(** Whether the end of the history a cut call retained gives the turn that
+    goes on with it what the whole history gives. *)
+type cut_call_tail =
+  | Stands
+  | Starts_too_late of { from : int }
+      (** Read back to [from] instead ({!Keeper_history_reach.further_back}).
+          It lies before the tail's first message. *)
+  | Needs_whole_history of string
+      (** The reason: the first request reads a place before the tail, or the
+          canonical, which keeps the messages before the tail for every save
+          of it, has no closed turn that ends there. *)
+
+val judge_cut_call_tail :
+  config:Workspace.config ->
+  keeper_name:string ->
+  trace_id:string ->
+  session_dir:string ->
+  reach:Keeper_history_reach.t ->
+  runtime_id:string ->
+  Keeper_checkpoint_store.tail ->
+  cut_call_tail
+(** [runtime_id] is the runtime the call was on, which the turn goes on
+    with. *)
+
+(** A direct continuation goes on from [admitted]'s history, and no turn goes
+    after it. Nothing is loaded. *)
 val of_admitted :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

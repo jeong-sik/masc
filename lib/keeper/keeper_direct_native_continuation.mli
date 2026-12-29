@@ -28,8 +28,13 @@ type admission =
   | Effect_unknown
       (** Its call ended, and nobody knows what one of its tools did. *)
 
-val load : binding:binding -> (admission, string) result
-(** Read Owner authority and exact retained checkpoints. An Active Owner call
+val load : binding:binding -> from:(unit -> int) -> (admission, string) result
+(** Read Owner authority and exact retained checkpoints. [from] is asked only
+    when there is a call to go on with, for the message its history is read
+    back to ({!Keeper_turn_history.load_retained}); 0 for the whole history.
+    The call's seed and its checkpoint are read from one closed-turn boundary,
+    or whole when each would start elsewhere, and the original input is always
+    among what is read. An Active Owner call
     whose Core journal already terminated is reconciled to an unacknowledged
     terminal receipt, without fabricating its lost response. No
     canonical-history fallback is used for missing or inconsistent retained
@@ -64,8 +69,12 @@ val reconcile_after_dispatch : binding -> (unit -> 'a) -> 'a
 
 val runtime_id : resumed -> string
 val system_prompt : resumed -> string
+val history : resumed -> Keeper_turn_history.t
+(** What the turn goes on from: the retained history as it was read, whole or
+    its end, with {!checkpoint} for its checkpoint. *)
 val checkpoint : resumed -> Agent_core.Checkpoint.t
-(** Exact retained checkpoint with in-memory reconciliation of this native
+(** Exact retained checkpoint, its messages from the first one {!history}
+    holds, with in-memory reconciliation of this native
     call's missing repetition observations from canonical settled results.
     Stored checkpoint artifacts/references are not rewritten by loading. *)
 val restored_context : resumed -> Agent_core.Context.t
@@ -74,6 +83,8 @@ val restored_context : resumed -> Agent_core.Context.t
     pass this same object in [Runtime_agent.config.context]. [prepare]
     preserves an explicitly supplied context, including setup mutations. *)
 val initial_messages : resumed -> Agent_core.Types.message list
+(** What the call held before its input, from the first message {!history}
+    holds. *)
 val input : resumed -> input
 val accepted_receipt_waits : resumed -> string list
 (** The ids of the receipts this call's [keeper_receipt_wait] calls were

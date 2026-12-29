@@ -87,15 +87,20 @@ let save_evidence
     (Keeper_turn_history.with_checkpoint input.history checkpoint)
 ;;
 
-(* The history from here on is whole, whatever part of it the turn read. *)
-let go_on_from checkpoint input =
-  let history = Keeper_turn_history.Full checkpoint in
+(* A saved checkpoint is whole, whatever part of its history the turn read. A
+   cut call's history starts where the turn's does: the turn read it from
+   there. *)
+let go_on_from history input =
+  let checkpoint = Keeper_turn_history.checkpoint history in
   { input with
     context = Keeper_context_runtime.context_of_turn_history history
   ; history
   ; messages = checkpoint.Agent_core.Checkpoint.messages
   ; demotion_seed =
-      Keeper_turn_history.from_message_zero input.history ~whole:checkpoint input.demotion_seed
+      (match history with
+       | Keeper_turn_history.Full whole ->
+         Keeper_turn_history.from_message_zero input.history ~whole input.demotion_seed
+       | Keeper_turn_history.Tail _ -> input.demotion_seed)
   ; checkpoint = Some checkpoint
   ; already_in_history = true
   }
@@ -147,13 +152,14 @@ let admit_answers
   let goes_on_from =
     match resume, saved with
     (* A native call goes on from the checkpoint its journal is bound to. *)
-    | Native_call _, _ | _, None -> Keeper_turn_resume.checkpoint resume
-    | (Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), Some _ -> saved
+    | Native_call _, _ | _, None -> Keeper_turn_resume.history resume
+    | (Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), Some checkpoint ->
+      Some (Keeper_turn_history.Full checkpoint)
   in
   let* () =
     match on_evidence_admitted, goes_on_from with
     | None, _ -> Ok ()
-    | Some callback, Some checkpoint -> callback checkpoint
+    | Some callback, Some history -> callback (Keeper_turn_history.checkpoint history)
     | Some _, None -> Error "direct Gate continuation has no admitted checkpoint"
   in
   let input =
@@ -165,6 +171,6 @@ let admit_answers
   in
   Ok
     (match goes_on_from with
-     | Some checkpoint -> go_on_from checkpoint input
+     | Some history -> go_on_from history input
      | None -> append_answers ~metadata answers input)
 ;;

@@ -30,6 +30,15 @@ val load :
   from:int ->
   (t, Keeper_checkpoint_store.checkpoint_load_error) result
 
+(** The history a retained checkpoint is ({!Keeper_checkpoint_store.load_retained_exact_snapshot}),
+    read back to [from] by the rules of {!load}: what a call that was cut goes
+    on from. The turn's kept proof is not touched. *)
+val load_retained :
+  session_dir:string ->
+  reference:Keeper_checkpoint_ref.t ->
+  from:int ->
+  (t, Keeper_checkpoint_store.checkpoint_cas_error) result
+
 (** The history's checkpoint as held in memory: a tail's holds only the
     messages from its base on. *)
 val checkpoint : t -> Agent_core.Checkpoint.t
@@ -64,14 +73,20 @@ val front_first_message : front -> int
     reference is made from. [starts_whole] gives [Full]. *)
 val on_front : front -> Agent_core.Checkpoint.t -> t
 
-(** The part of a whole list from the front on: what the turn holds of a
-    checkpoint retained from it. For a tail's front the list must go on from
-    the messages the tail's read returned, and those come back as the very
-    values that were read, which the read proof covers
-    ({!exact_snapshot}). [None] when it does not: the list is not of the
-    history the front is in. A front at message 0 gives the list as it is. *)
+(** The part from the front on of a list that starts at message
+    [first_message]: what the turn holds of a checkpoint retained from it. For
+    a tail's front the list must go on from the messages the tail's read
+    returned, or end among them, as the first messages of a call the turn
+    resumes do. What was read comes back as the very values that were read,
+    which the read proof covers ({!exact_snapshot}). [None] when the list
+    starts after the front or differs from what was read: it is not of the
+    history the front is in. A front at message 0 gives a whole list as it
+    is. *)
 val from_front :
-  front -> Agent_core.Types.message list -> Agent_core.Types.message list option
+  front ->
+  first_message:int ->
+  Agent_core.Types.message list ->
+  Agent_core.Types.message list option
 
 (** The whole history's list for [messages], a list from the front on: the
     stored messages before the base, read with

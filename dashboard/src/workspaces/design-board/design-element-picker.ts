@@ -1,7 +1,7 @@
 /** Inspect a measured box without trying to hit a small or overlapping target. */
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
-import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { isAtMostShifted, isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import type { Shot } from './design-answers'
 import { nameOf } from './design-inspect'
 import type { Pinning } from './design-pinning'
@@ -41,8 +41,9 @@ function PickOnSheet({ pinning, sheet }: { pinning: Pinning; sheet: Choice }) {
     if (place) pinning.put({ draft, picture, frame, picked, x: place.x, y: place.y })
   }
   const key = (event: KeyboardEvent<HTMLSelectElement>) => {
-    if (!isUnmodifiedKeyDown(event)) return
-    if (event.key === 'Enter' && candidate) {
+    preventRepeatedEnter(event)
+    if (!isAtMostShifted(event)) return
+    if (event.key === 'Enter' && !event.shiftKey && candidate) {
       event.preventDefault()
       choose(candidate)
     } else if (event.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(event.key)

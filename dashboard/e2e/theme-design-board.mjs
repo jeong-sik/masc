@@ -603,8 +603,17 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await page.keyboard.press('ArrowDown')
     assert.deepEqual(await chooseElement.evaluate(el => [document.activeElement === el, el.value]), [true, heading.mark])
     await capture(page, 'desktop-design-key-choice')
-    await page.keyboard.press('Enter')
-    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    await page.keyboard.down('Enter')
+    try {
+      await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+      const pin = board.locator('.db-pin[data-in-hand="true"]')
+      assert(await pin.evaluate(el => el === document.activeElement))
+      // The held Enter that chose the heading must not start a note.
+      await page.keyboard.down('Enter')
+      assert(await pin.evaluate(el => el === document.activeElement))
+    } finally {
+      await page.keyboard.up('Enter')
+    }
     await coordinates()
     assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
     await press('그만두기')

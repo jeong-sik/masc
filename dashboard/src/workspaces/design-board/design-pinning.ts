@@ -265,7 +265,8 @@ function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClos
           onKeyDown=${(event: KeyboardEvent) => {
             if (event.key !== 'Enter' || !isUnmodifiedKeyDown(event)) return
             event.preventDefault()
-            submit()
+            // Cancelling a pending move can transfer a held key here.
+            if (!event.repeat) submit()
           }}
         ></textarea>
         <button type="button" className="db-key" disabled=${!ready} onClick=${submit}>${change ? '제안 남기기' : '남기기'}</button>

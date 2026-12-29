@@ -1,7 +1,8 @@
 // Which USB devices the Linux MIDI programs take for the same one, on a copy of
 // the files that the kernel shows for a sound card.
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sourcePaths } from '../native-programs.mjs'
@@ -9,39 +10,49 @@ import { runSwift } from '../test/helpers/swift-harness.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'masc-usb-identity-'))
 try {
+  // Every case has the same USB numbers: the kernel gives them out again.
   const cases = {
-    'no serial': { boot: 'one', files: { busnum: 1, devnum: 7 } },
-    'no serial, read again': { boot: 'one', files: { busnum: 1, devnum: 7 } },
-    'no serial, connected again': { boot: 'one', files: { busnum: 1, devnum: 8 } },
-    'no serial, after a restart': { boot: 'two', files: { busnum: 1, devnum: 7 } },
-    'serial A': { boot: 'one', files: { busnum: 1, devnum: 7, serial: 'A' } },
-    'serial A, connected again': { boot: 'two', files: { busnum: 2, devnum: 9, serial: 'A' } },
-    'serial B': { boot: 'one', files: { busnum: 1, devnum: 7, serial: 'B' } },
-    'not on USB': { boot: 'one', files: {} },
+    'no serial': { boot: 'one' },
+    'no serial, after a restart': { boot: 'two' },
+    'serial A': { boot: 'one', serial: 'A' },
+    'serial A, connected again': { boot: 'two', serial: 'A' },
+    'serial B': { boot: 'one', serial: 'B' },
+    'not on USB': { boot: 'one', usb: false },
   }
-  const folders = await Promise.all(Object.values(cases).map(async ({ boot, files }, index) => {
-    const folder = join(root, String(index)), device = join(folder, 'devices/1-2')
+  // The folder of a device, as the kernel makes it when one is connected.
+  async function connect(folder, { serial, usb = true }) {
+    const device = join(folder, 'devices/1-2')
     await mkdir(join(device, '1-2:1.0/sound/card3'), { recursive: true })
     await symlink('../..', join(device, '1-2:1.0/sound/card3/device'))
+    for (const [name, value] of Object.entries({ ...(usb && { busnum: 1, devnum: 7 }), ...(serial && { serial }) })) {
+      await writeFile(join(device, name), `${value}\n`)
+    }
+  }
+  const folders = await Promise.all(Object.values(cases).map(async (options, index) => {
+    const folder = join(root, String(index))
+    await connect(folder, options)
     await mkdir(join(folder, 'sound'))
     await symlink('../devices/1-2/1-2:1.0/sound/card3', join(folder, 'sound/card3'))
-    await writeFile(join(folder, 'boot'), `${boot}\n`)
-    for (const [name, value] of Object.entries(files)) await writeFile(join(device, name), `${value}\n`)
+    await writeFile(join(folder, 'boot'), `${options.boot}\n`)
     return folder
   }))
-  const main = join(root, 'main.swift')
+  const main = join(root, 'main.swift'), program = join(root, 'identity')
   await writeFile(main, `import Foundation
 for folder in CommandLine.arguments.dropFirst() {
     let found = UsbIdentity(card: 3, sound: folder + "/sound", boot: folder + "/boot")
     print(String(decoding: try JSONEncoder().encode([found.value, found.label]), as: UTF8.self))
 }
 `)
-  const lines = runSwift([main, ...sourcePaths(['UsbIdentity'])], join(root, 'identity'), folders).trim().split('\n')
-  const found = Object.fromEntries(Object.keys(cases).map((name, index) => [name, JSON.parse(lines[index])]))
-  const value = name => found[name][0]
-  assert.equal(value('no serial'), value('no serial, read again'))
-  assert.notEqual(value('no serial'), value('no serial, connected again'))
-  assert.notEqual(value('no serial'), value('no serial, after a restart'))
+  const parse = output => output.trim().split('\n').map(line => JSON.parse(line))
+  const found = Object.fromEntries(parse(runSwift([main, ...sourcePaths(['UsbIdentity'])], program, folders)).map((line, index) => [Object.keys(cases)[index], line]))
+  const value = name => found[name][0], [plain] = folders
+  const read = () => parse(spawnSync(program, [plain], { encoding: 'utf8' }).stdout)[0][0]
+  assert.equal(read(), value('no serial'), 'a new process finds the same connection')
+  // The next device takes the place and the numbers of the one that left.
+  await rename(join(plain, 'devices'), join(plain, 'left'))
+  await connect(plain, cases['no serial'])
+  assert.notEqual(read(), value('no serial'))
+  assert.notEqual(value('no serial, after a restart').split(' ').at(-1), value('no serial').split(' ').at(-1))
   assert.equal(value('serial A'), value('serial A, connected again'))
   assert.notEqual(value('serial A'), value('serial B'))
   assert.deepEqual(found['not on USB'], ['', ''])

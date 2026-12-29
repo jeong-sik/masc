@@ -121,9 +121,9 @@ enum MidiDriver {
         defer { snd_seq_client_info_free(client) }
         try checked(snd_seq_port_info_malloc(&port), "allocate ALSA port information")
         defer { snd_seq_port_info_free(port) }
-        // A client can leave while its ports are read; both queries then end
-        // the same way as after the last one.
-        func more(_ status: Int32) throws -> Bool { try status != -ENOENT && checked(status, "list ALSA sequencer ports") >= 0 }
+        // ENOENT ends a query after the last one, and ENXIO when the client left
+        // while its ports were read.
+        func more(_ status: Int32) throws -> Bool { try status != -ENOENT && status != -ENXIO && checked(status, "list ALSA sequencer ports") >= 0 }
         var ports: [SequencerPort] = []
         snd_seq_client_info_set_client(client, -1)
         while try more(snd_seq_query_next_client(handle, client)) {

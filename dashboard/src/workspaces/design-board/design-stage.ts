@@ -292,7 +292,12 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   // The pin that had the focus is gone when its word was left.
   const pointing = pointed !== null
   useEffect(() => {
-    if (!pointing && document.activeElement === document.body) stand.stage.current?.focus({ preventScroll: true })
+    const stage = stand.stage.current
+    if (pointing || !stage) return
+    const { activeElement, body } = stage.ownerDocument
+    if (activeElement === body || activeElement === stage.closest('.db-room')) {
+      stage.focus({ preventScroll: true })
+    }
   }, [pointing])
 
   const groundWidth = isOverlay

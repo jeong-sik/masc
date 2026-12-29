@@ -2,7 +2,6 @@ import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react
 import { createPortal } from 'react-dom'
 import { DialogOverlay } from '../../components/common/dialog'
 import { html } from '../../lib/html'
-import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { ElementSources, SourceSnapshot } from './design-answers'
 import { MAX_LINK, publicLink } from './design-implementation'
 import type { Line, Readings } from './design-line'
@@ -120,8 +119,7 @@ export function SourceButton({ line, fields, mark, name }: Props) {
   }
 
   return html`
-    <button type="button" className="db-source-button" aria-haspopup="dialog"
-      onKeyDown=${preventRepeatedEnter} onClick=${read}>코드 연결</button>
+    <button type="button" className="db-source-button" aria-haspopup="dialog" onClick=${read}>코드 연결</button>
     ${panel && createPortal(html`
       <${DialogOverlay} labelledBy=${title} onClose=${close} overlayClass="db-source-overlay" panelClass="db-source-panel">
         <header><h2 id=${title}>코드 연결</h2><button type="button" disabled=${busy} onClick=${close}>닫기</button></header>

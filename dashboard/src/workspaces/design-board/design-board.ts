@@ -1,7 +1,7 @@
 /** The design board of one installation: people compare drafts there and choose. */
 
 import { signal, type Signal } from '@preact/signals-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type KeyboardEvent } from 'react'
 import './design-board.css'
 import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -9,6 +9,7 @@ import { followReads } from '../../core/observer-notice'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { entityPath, ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
@@ -183,6 +184,12 @@ export interface DesignBoardProps {
   readonly installationId: string
 }
 
+// Focus can move to a different button while Enter is still down. Guard
+// activation once for the board, leaving editors and native selects alone.
+function buttonKey(event: KeyboardEvent) {
+  if (event.target instanceof HTMLButtonElement) preventRepeatedEnter(event)
+}
+
 export function DesignBoard({ route, installationId }: DesignBoardProps) {
   const epoch = sessionEpoch.value
   const addons = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
@@ -243,8 +250,10 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
   const ready = board.use !== 'closed' && epoch === currentSessionEpoch()
     && (met === 'worker' || instance !== undefined || (addons.kind !== 'value' && met === 'nothing_yet'))
   // A letter pressed in the room must not decide the approval that the shell shows above it (fast-approval-strip.ts).
+  // WebKit can focus the nearest focusable ancestor of a clicked button.
+  // Keep that fallback in the board without adding a Tab stop.
   return html`
-    <section className="db-room" data-answering>
+    <section className="db-room" data-answering tabIndex=${-1} onKeyDownCapture=${buttonKey}>
       ${ready
         ? html`<${DesignScreen} key=${board.marksScope} board=${board} query=${route.query} />`
         : html`

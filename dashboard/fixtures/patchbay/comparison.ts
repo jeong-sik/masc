@@ -1,4 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react'
+import { flushSync } from 'react-dom'
+import { previewTrigger } from '../../src/components/primitives/chat-preview-modal'
 import { html } from '../../src/lib/html'
 import { scenes, type Screens } from './screens'
 
@@ -53,10 +55,12 @@ export function Comparison({ source, active }: { source: HTMLElement; active: bo
   function shot(index: 0 | 1) {
     const { title, size, src } = pair[index]
     return html`<figure data-size=${size}><figcaption>${title}</figcaption>
-      <button type="button" onClick=${() => {
-        show(index)
+      <button type="button" ...${previewTrigger(() => {
+        // The native dialog takes focus immediately. Give it the selected
+        // picture's accessible name before it is announced.
+        flushSync(() => show(index))
         dialog.current?.showModal()
-      }}><img alt=${title} src=${src} /></button>
+      })}><img alt=${title} src=${src} /></button>
     </figure>`
   }
   return html`

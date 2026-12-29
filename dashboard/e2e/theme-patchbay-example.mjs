@@ -2,6 +2,36 @@ import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { openOfflineExample } from './offline-example.mjs'
 
+async function checkCableFocus(wire) {
+  const focus = await wire.evaluate(hit => {
+    const hitStyle = getComputedStyle(hit)
+    const glow = getComputedStyle(hit.parentElement.querySelector('.pb-cable-glow'))
+    const core = getComputedStyle(hit.parentElement.querySelector('.pb-cable-core'))
+    // Resolve the theme token and computed SVG strokes in the same colour space.
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    const rgba = color => {
+      if (!CSS.supports('color', color)) throw new Error('Invalid cable colour ' + color)
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+      return [...ctx.getImageData(0, 0, 1, 1).data]
+    }
+    return {
+      focused: document.activeElement === hit && hit.matches(':focus-visible'),
+      hitAlpha: rgba(hitStyle.stroke)[3],
+      ring: rgba(glow.stroke),
+      expected: rgba(hitStyle.getPropertyValue('--focus')),
+      visible: glow.display !== 'none' && glow.visibility === 'visible' && Number(glow.opacity) > 0
+        && Number(glow.strokeOpacity) > 0 && parseFloat(glow.strokeWidth) > parseFloat(core.strokeWidth)
+        && parseFloat(glow.strokeWidth) < parseFloat(hitStyle.strokeWidth),
+    }
+  })
+  assert(focus.focused, 'Tab skipped the cable')
+  assert.equal(focus.hitAlpha, 0, 'The full cable hit area was painted')
+  assert(focus.visible && focus.ring[3] > 0, 'The wire needs a visible focus ring within its hit area')
+  assert.deepEqual(focus.ring, focus.expected, 'Cable focus lost the current theme colour')
+}
+
 export async function checkPatchbayExample({ page, example, size, capture }) {
   if (size === 'phone') await page.setViewportSize({ width: 320, height: 720 })
   await page.addInitScript(() => {
@@ -162,7 +192,7 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   await wire.press('Enter')
   await condition.and(page.locator(':focus')).waitFor()
   await source.press('Tab')
-  assert(await wire.evaluate(hit => document.activeElement === hit), 'Tab skipped the cable')
+  await checkCableFocus(wire)
   await capture(page, size + '-patchbay-example-focus')
   await pickCord(size === 'phone' ? 16 : 5)
   // Just outside the socket is still inside the source button.
@@ -206,17 +236,20 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
   if (size === 'phone') await page.setViewportSize({ width: 320, height: 720 })
   const unexpected = await openOfflineExample(page, example)
   const images = page.locator('figure img')
+  const openers = page.locator('figure button')
   const shot = async (first, second) => {
     await images.first().waitFor()
     const result = await images.evaluateAll(async nodes => {
       await Promise.all(nodes.map(image => image.decode()))
       return {
         fits: document.documentElement.scrollWidth <= innerWidth + 1,
+        distinct: nodes[0].currentSrc !== nodes[1].currentSrc,
         pair: nodes.map(image => [image.alt, image.naturalWidth, image.naturalHeight]),
       }
     })
     assert(result.fits, 'Side-by-side screenshots overflowed the viewport')
     assert.deepEqual(result.pair, [first, second])
+    assert(result.distinct, first[0] + ' and ' + second[0] + ' show the same capture')
   }
   const press = button => size === 'phone' ? button.tap() : button.click()
   const preset = name => press(page.getByRole('button', { name, exact: true }))
@@ -226,19 +259,38 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
   await capture(page, size + '-patchbay-comparison-layout')
   const dialog = page.getByRole('dialog')
   const enlarged = async index => {
-    assert(await dialog.locator('img').evaluate(async (img, i) => {
+    const name = await images.nth(index).getAttribute('alt')
+    const viewer = page.getByRole('dialog', { name, exact: true })
+    await viewer.getByText(name, { exact: true }).waitFor()
+    assert(await viewer.getByRole('img', { name, exact: true }).evaluate(async (img, i) => {
       await img.decode()
       return img.currentSrc === document.querySelectorAll('figure img')[i].currentSrc
     }, index), 'Zoom did not follow the selected screenshot')
+    return name
   }
-  assert(await images.evaluateAll(nodes => nodes[0].currentSrc !== nodes[1].currentSrc), 'Both layouts show the same capture')
-  await press(page.locator('figure button').first())
-  await enlarged(0)
+  const openZoom = async (index, activate) => {
+    // Record the title when focus enters, before a later render can fix a
+    // missing or stale announcement.
+    await page.locator('dialog').evaluate(viewer => {
+      window.titleAtFocus = null
+      viewer.addEventListener('focusin', () => {
+        window.titleAtFocus = document.getElementById(viewer.getAttribute('aria-labelledby'))?.innerText
+      }, { once: true })
+    })
+    await activate(openers.nth(index))
+    const title = await enlarged(index)
+    assert.equal(await page.evaluate(() => window.titleAtFocus), title, 'Zoom took focus before its title was ready')
+  }
+  const closedOn = async opener => {
+    await dialog.waitFor({ state: 'hidden' })
+    assert(await opener.evaluate(button => document.activeElement === button), 'Zoom lost focus on its original opener')
+  }
+  await openZoom(0, press)
   await press(dialog.getByRole('button', { name: '다른 화면' }))
   await enlarged(1)
   await capture(page, size + '-patchbay-comparison-zoom')
   await press(dialog.getByRole('button', { name: /닫기/ }))
-  await dialog.waitFor({ state: 'hidden' })
+  await closedOn(openers.first())
   await preset('승인 후 실행 비교')
   await shot(currentDevice('승인 기록'), currentDevice('후속 실행'))
   await preset('배선 배치 비교')
@@ -255,10 +307,9 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
   await shot(['조건 차단 · 휴대폰', 320, 720], ['조건 통과 · 휴대폰', 320, 720])
   await page.evaluate(() => window.scrollTo(0, 0))
   await capture(page, size + '-patchbay-comparison')
-  await images.last().click()
-  await enlarged(1)
+  await openZoom(1, button => button.press('Enter'))
   await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'hidden' })
+  await closedOn(openers.last())
   await page.getByRole('link', { name: '배선 랙', exact: true }).click()
   await page.getByRole('button', { name: '신호 시험' }).click()
   await page.locator('p[role="status"][data-outcome="matched"]').waitFor()

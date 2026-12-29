@@ -72,7 +72,7 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     const breakdownTone = (status: string) =>
       view.getByRole('button', { name: new RegExp(`“${status}” \\d+건 표로 보기`) }).getAttribute('data-tone')
     expect(breakdownTone('Closed')).toBe('ok')
-    expect(breakdownTone('Resolved')).toBe('resolved')
+    expect(breakdownTone('Resolved')).toBe('ok')
     expect(breakdownTone('In Progress')).toBe('active')
     expect(breakdownTone('Open')).toBe('quiet')
     fireEvent.click(view.getByRole('button', { name: '나머지 3건 보기' }))
@@ -101,7 +101,7 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     const pills = [...view.container.querySelectorAll<HTMLElement>('.cr-status-pill')]
     const pillCat = (label: string) => pills.find(el => el.textContent?.trim() === label)?.getAttribute('data-cat')
     expect(pillCat('Closed')).toBe('done')
-    expect(pillCat('Resolved')).toBe('resolved')
+    expect(pillCat('Resolved')).toBe('done')
     expect(pillCat('In Progress')).toBe('progress')
     expect(pillCat('Open')).toBe('open')
     for (const pill of pills) {
@@ -144,11 +144,33 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     fireEvent.click(view.getByRole('radio', { name: '표' }))
     const table = view.getByRole('table')
     const tableCats = new Set([...table.querySelectorAll('.cr-status-pill')].map(el => el.getAttribute('data-cat')))
-    expect(tableCats).toEqual(new Set(['done', 'resolved', 'progress', 'open']))
+    expect(tableCats).toEqual(new Set(['done', 'progress', 'open']))
     fireEvent.click(view.getByRole('radio', { name: '차트' }))
     expect(view.container.querySelector('.connector-bars')).toBeTruthy()
     fireEvent.click(view.getByRole('radio', { name: '목록' }))
     expect(view.container.querySelector('.cr-scan-card')).toBeTruthy()
+  })
+
+  it('keeps Jira labels separate from workflow state through grouping and filtering', () => {
+    const issue = (id: number, name: string, key?: string) => ({
+      key: 'PK-' + id, fields: { summary: 'item ' + id,
+        status: { name, statusCategory: { key, name: 'Done' } } },
+    })
+    const result = decodeList('atlassian_searchJiraIssuesUsingJql', { issues: [
+      issue(1, 'QA', 'done'), issue(2, 'QA', 'indeterminate'), issue(3, 'Review', 'indeterminate'),
+      issue(4, '검토', 'indeterminate'), issue(5, '자체 검수', 'indeterminate'), issue(6, 'Closed', 'new'),
+      issue(7, 'Approved'), issue(8, 'Done', 'custom'),
+    ] })
+    const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true}><pre>원문</pre><//>`)
+    const states = () => [...view.container.querySelectorAll('.cr-status-pill')].map(pill => pill.getAttribute('data-cat'))
+    expect(states()).toEqual(['done', 'progress', 'progress', 'progress', 'progress', 'open', 'unknown', 'unknown'])
+    expect(view.getByRole('button', { name: 'Approved' }).getAttribute('aria-description')).toBe('Jira 분류 미확인')
+    const mixed = view.getByRole('button', { name: '“QA” 2건 표로 보기' })
+    expect(mixed.getAttribute('data-tone')).toBe('quiet')
+    expect(view.getByRole('button', { name: '“Review” 1건 표로 보기' }).getAttribute('data-tone')).toBe('active')
+    fireEvent.click(mixed)
+    expect(view.getByRole('table')).toBeTruthy()
+    expect(states().sort()).toEqual(['done', 'progress'])
   })
 
   it('keeps GitHub issue details with their repository across reorder and status filtering', () => {
@@ -260,8 +282,8 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     expect(view.container.querySelector('.ca-row')).toBeTruthy()
     expect(view.container.querySelector('.ca-symbol')?.getAttribute('data-issue-type')).toBe('bug')
     const status = view.container.querySelector('.ca-status')
-    expect(status?.getAttribute('data-category')).toBe('resolved')
-    expect(status?.querySelector('[data-icon="CircleCheckBig"], svg')).toBeTruthy()
+    expect(status?.getAttribute('data-category')).toBe('progress')
+    expect(status?.getAttribute('aria-description')).toBe('Jira 분류 · 진행 중')
   })
 
   it('defaults chat multi-issue results to scan rows with bare-key fallbacks and classifies edge statuses', () => {
@@ -274,7 +296,7 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     const view = render(html`<${ConnectorOutput} result=${result} inChat=${true}><pre>원문</pre><//>`)
     const titles = [...view.container.querySelectorAll('.cr-scan-title')].map(el => el.textContent)
     expect(titles).toEqual(['기한 2026-12-31', 'PK-2'])
-    expect(view.container.querySelector('.cr-status-pill')?.getAttribute('data-cat')).toBe('resolved')
+    expect(view.container.querySelector('.cr-status-pill')?.getAttribute('data-cat')).toBe('progress')
 
     const warnItem: ConnectorItem = { kind: 'pull_request', code: '#1', title: '#1 · PR', href: null, metadata: { status: 'changes_requested' } }
     expect(statusVisual(warnItem).category).toBe('warn')

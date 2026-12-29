@@ -175,7 +175,8 @@ export interface ConnectorItem {
   readonly body?: ConnectorBody
   readonly tags?: readonly string[]
   readonly reactions?: readonly { readonly name: string; readonly count: number }[]
-  readonly statusCategory?: string
+  /** Present on Jira issues even when the workflow category was not reported. */
+  readonly statusCategory?: 'new' | 'indeterminate' | 'done' | 'unknown'
   readonly titleEmoji?: string
   readonly parentTitle?: string
 }

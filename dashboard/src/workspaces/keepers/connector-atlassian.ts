@@ -328,7 +328,7 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
 function bareIssue(row: Row, args: Row | null): ConnectorItem | null {
   const key = asString(row.key)
   if (!key || !jiraProjectKey(key)) return null
-  return { kind: 'issue', code: key, title: key, href: jiraLink(row, key, args), metadata: meta({}) }
+  return { kind: 'issue', statusCategory: 'unknown', code: key, title: key, href: jiraLink(row, key, args), metadata: meta({}) }
 }
 
 function jiraSearch(value: unknown, envelope: Row | null, input?: unknown) {
@@ -413,15 +413,10 @@ function issueComments(value: unknown, envelope: Row | null, input?: unknown) {
   return { ...result, items: roots.flat(), emptyLabel: '댓글이 없습니다.' }
 }
 
-function jiraStatusCategory(status: Row | null): string | undefined {
-  const category = asRecord(status?.statusCategory)
-  const key = asString(category?.key)?.toLowerCase()
-  if (key === 'done' || key === 'indeterminate' || key === 'new') return key
-  const name = asString(category?.name)?.toLowerCase()
-  if (name === 'done') return 'done'
-  if (name === 'in progress') return 'indeterminate'
-  if (name === 'to do') return 'new'
-  return key
+function jiraStatusCategory(status: Row | null): NonNullable<ConnectorItem['statusCategory']> {
+  const key = asRecord(status?.statusCategory)?.key
+  // Status names are customizable, category labels can be translated.
+  return key === 'done' || key === 'indeterminate' || key === 'new' ? key : 'unknown'
 }
 
 function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem | null {

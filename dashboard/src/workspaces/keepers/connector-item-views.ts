@@ -7,7 +7,7 @@ import { CurrentPhotos, useResultPhotos } from './connector-people'
 import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension, type Service } from './connector-model'
 import { filterByGroup, groupName, missingValue, ResultTable, type Group } from './connector-item-table'
 import { hasMultipleScopes, isScannableList, ScanList } from './connector-scan-list'
-import { breakdownToneOf, statusCategoryOf } from './connector-scan-status'
+import { breakdownToneOf, statusCategoryOf, type ScanStatusCategory } from './connector-scan-status'
 
 export const scanChoice = { value: 'scan', label: '목록', icon: html`<${Rows3} size=${14} aria-hidden="true" />` }
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
@@ -46,6 +46,20 @@ function StatusBreakdown({ items, service, inspect }: {
   readonly items: readonly ConnectorItem[]
   readonly inspect: (group: Group) => void
 }) {
+  // The filter groups by name, which may span multiple Jira workflows.
+  // A mixed bucket has no single completion state to advertise.
+  const categories = useMemo(() => {
+    const byName = new Map<string, ScanStatusCategory>()
+    for (const item of items) {
+      if (item.kind !== 'issue' && item.kind !== 'pull_request') continue
+      const name = item.metadata.status
+      if (name === undefined) continue
+      const previous = byName.get(name)
+      const current = statusCategoryOf(item)
+      byName.set(name, previous === undefined || previous === current ? current : 'unknown')
+    }
+    return byName
+  }, [items])
   const groups = useMemo(() => {
     const statuses = counts(items, 'status')
     return statuses.length > 1 ? statuses : counts(items, 'level')
@@ -65,9 +79,8 @@ function StatusBreakdown({ items, service, inspect }: {
       }
     }
     if (field === 'status' && value !== undefined) {
-      const sample = items.find(item =>
-        (item.kind === 'issue' || item.kind === 'pull_request') && item.metadata.status === value)
-      if (sample) return breakdownToneOf(statusCategoryOf(sample))
+      const category = categories.get(value)
+      if (category) return breakdownToneOf(category)
     }
     return statusTone(value)
   }

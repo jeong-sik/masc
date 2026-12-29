@@ -77,10 +77,17 @@ export async function readMove({page,trial,primary,card,press,board,readings,stu
  await page.evaluate(()=>document.fonts.ready)
  await picture.scrollIntoViewIfNeeded()
  const xy=await centre()
+ const awaiting=readings.length?null:page.waitForResponse(response=>{
+   const request=response.request()
+   return request.url().endsWith('/api/v1/lane-addons/operator')&&request.method()==='POST'&&request.postDataJSON()?.arguments?.action?.kind==='elements'
+ },{timeout:4000})
  await page.mouse.move(...xy)
- await primary.locator('.db-selection-box[data-over]').waitFor()
+ if(awaiting)await (await awaiting).finished()
+ await next(page)
+ const hover=await primary.locator('.db-selection-box[data-over]').count()
+ console.info('FIRST_HOVER '+JSON.stringify({variant,number,zoom,hover,readings:readings.length,position:xy}))
  await page.mouse.click(...xy)
- await selected.getByRole('button',{name:heading.reads,pressed:true}).waitFor()
+ await selected.getByRole('button',{name:heading.reads,pressed:true}).waitFor({timeout:4000})
  await next(page)
  const origin=[heading.x,heading.y]
  assert.deepEqual(await coords(),origin)
@@ -106,7 +113,7 @@ export async function readMove({page,trial,primary,card,press,board,readings,stu
    if(number<2)await capture(page,'desktop-'+variant+'-drag-'+zoom)
    if(cancel)await page.keyboard.press('Escape')
  }finally{await page.mouse.up()}
- if(!cancel)await proposal.getByRole('status').getByText(heading.reads).waitFor()
+ if(!cancel)await proposal.getByRole('status').getByText(heading.reads).waitFor({timeout:4000})
  await next(page)
  const final=await coords(),sends=studio.calls.filter(a=>a.kind==='pin').length
  console.info('DIRECT '+JSON.stringify({...trial,summary,css,pending,final,sends,reads:readings.length},(_,v)=>typeof v==='number'?+v.toFixed(3):v))

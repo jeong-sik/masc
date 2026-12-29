@@ -453,7 +453,7 @@ try {
       for(const variant of order){
         const trial={number,variant,zoom:number%2?100:50,cancel:number%4>=2}
         try{await scenario(origin,false,journey,{trial})}
-        catch(e){recordFailure(journey,JSON.stringify(trial),e)}
+        catch(e){recordFailure(journey,JSON.stringify(trial),e);if(number===0&&String(e).includes('Timeout'))throw e}
       }
       options.push(options.shift())
     }

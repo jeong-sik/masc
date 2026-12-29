@@ -871,9 +871,9 @@ let test_only_non_tool_use_blocks () =
 ;;
 
 let batch_id (result : Agent_tools.tool_execution_result) =
-  match Tool_contract.Invocation.batch_id result.invocation with
-  | Some id -> Tool_contract.Batch_id.to_string id
-  | None -> fail "scheduled tool has no batch observation"
+  match Tool_contract.Invocation.batch result.invocation with
+  | Scheduled_batch id -> Tool_contract.Batch_id.to_string id
+  | Batch_unknown | Direct_call -> fail "scheduled tool has no batch observation"
 ;;
 
 let test_concurrent_tools_share_batch () =

@@ -18,6 +18,21 @@ let record_kind_of_string raw =
     all_of_record_kind
 ;;
 
+let batch_field = function
+  | Agent_core.Tool_contract.Batch_unknown -> None
+  | Direct_call -> Some ("direct_call", `Bool true)
+  | Scheduled_batch id -> Some ("batch_id", `String (Agent_core.Tool_contract.Batch_id.to_string id))
+;;
+
+let batch_of_json json =
+  let open Agent_core.Tool_contract in
+  match Json_util.assoc_member_opt "direct_call" json, Json_util.assoc_member_opt "batch_id" json with
+  | Some (`Bool true), None -> Direct_call
+  | None, Some (`String id) ->
+    (match Batch_id.of_string id with Some id -> Scheduled_batch id | None -> Batch_unknown)
+  | None, (None | Some _) | Some _, (None | Some _) -> Batch_unknown
+;;
+
 type call =
   { keeper_name : string
   ; tool_name : string
@@ -38,7 +53,7 @@ type call =
   ; physical_execution_id : Ids.Execution_id.t option
   ; tool_use_id : string option
   ; planned_index : int option
-  ; batch_id : Agent_core.Tool_contract.Batch_id.t option
+  ; batch : Agent_core.Tool_contract.batch_observation
   ; batch_index : int option
   ; batch_size : int option
   ; execution_mode : Agent_core.Tool_contract.execution_mode option
@@ -441,7 +456,7 @@ let to_json ~ts call : Yojson.Safe.t =
              call.physical_execution_id
          ; text "tool_use_id" call.tool_use_id
          ; count "planned_index" call.planned_index
-         ; field "batch_id" (string_of Agent_core.Tool_contract.Batch_id.to_string) call.batch_id
+         ; batch_field call.batch
          ; count "batch_index" call.batch_index
          ; count "batch_size" call.batch_size
          ; field

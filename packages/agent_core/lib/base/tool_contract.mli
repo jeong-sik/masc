@@ -92,6 +92,11 @@ module Batch_id : sig
   val of_string : string -> t option
 end
 
+type batch_observation =
+  | Batch_unknown
+  | Direct_call
+  | Scheduled_batch of Batch_id.t
+
 module Invocation : sig
   type t
 
@@ -102,6 +107,10 @@ module Invocation : sig
     -> completion:completion
     -> t
 
+  val create_direct :
+    tool_use_id:string -> turn:int -> schedule:schedule -> completion:completion -> t
+  (** A host invocation made outside the Agent Core scheduler. *)
+
   val of_occurrence : Occurrence.t -> tool_use_id:string -> turn:int ->
     schedule:schedule -> completion:completion -> t
   val occurrence : t -> Occurrence.t option
@@ -111,7 +120,7 @@ module Invocation : sig
   val schedule : t -> schedule
   val completion : t -> completion
   val planned_index : t -> int
-  val batch_id : t -> Batch_id.t option
+  val batch : t -> batch_observation
   val observe_batch : Batch_id.t -> schedule:schedule -> t -> t
   (** Bind a scheduler observation after resolving the canonical invocation.
       A replay with a different schedule retains its original coordinates

@@ -23,7 +23,11 @@ type call =
   ; at : string
   }
 
-type observation = Lifecycle | Unattributed | Observed of call
+type direct =
+  { id : string; recorded_at : string; count : int option
+  ; result : Tool_result.recorded_call_outcome }
+
+type observation = Lifecycle | Unattributed | Direct of direct | Observed of call
 
 (* Keep only schedule, identity and outcome. In particular the input,
    response text and tool metadata do not belong in a clock edge. *)
@@ -33,18 +37,25 @@ let observe json =
   | Some Lifecycle_event -> Lifecycle
   | None -> Unattributed
   | Some Tool_call ->
-    match Option.bind (string "batch_id") Batch.of_string,
-          int "turn", int "batch_index", int "batch_size", int "planned_index",
-          string "execution_id", string "physical_execution_id", Json_util.get_float json "ts" with
-    | Some batch, Some turn, Some index, Some size, Some planned,
-      Some execution, Some physical, Some ts
-      when turn >= 0 && index >= 0 && size > 0 && planned >= 0
-           && String.equal physical execution && Float.is_finite ts ->
-      Observed
-        { batch = Batch.to_string batch; turn; index; size; planned; execution
-        ; outcome = Tool_result.recorded_call_outcome json
-        ; at = Masc_domain.iso8601_of_unix_seconds ts }
-    | _ -> Unattributed
+    match Keeper_tool_call_row.batch_of_json json with
+    | Batch_unknown -> Unattributed
+    | Direct_call ->
+      (match string "execution_id", Json_util.get_float json "ts" with
+       | Some id, Some ts when Float.is_finite ts ->
+         Direct { id; recorded_at = Masc_domain.iso8601_of_unix_seconds ts
+                ; count = int "turn"; result = Tool_result.recorded_call_outcome json }
+       | _ -> Unattributed)
+    | Scheduled_batch batch ->
+      match int "turn", int "batch_index", int "batch_size", int "planned_index",
+            string "execution_id", string "physical_execution_id", Json_util.get_float json "ts" with
+      | Some turn, Some index, Some size, Some planned, Some execution, Some physical, Some ts
+        when turn >= 0 && index >= 0 && size > 0 && planned >= 0
+             && String.equal physical execution && Float.is_finite ts ->
+        Observed
+          { batch = Batch.to_string batch; turn; index; size; planned; execution
+          ; outcome = Tool_result.recorded_call_outcome json
+          ; at = Masc_domain.iso8601_of_unix_seconds ts }
+      | _ -> Unattributed
 ;;
 
 let event = "tool_call_recorded"
@@ -66,8 +77,20 @@ let edge ~trace_id ~keeper_turn_id call =
     ; "causality_driven", `Bool false ]
 ;;
 
-let terminal call =
-  match call.outcome with
+let direct_edge ~trace_id ~keeper_turn_id call =
+  `Assoc
+    [ "edge_id", `String ("direct:" ^ call.id); "lane", `String lane
+    ; "trace_id", `String trace_id; "keeper_turn_id", `Int keeper_turn_id
+    ; "agent_core_turn_count", Json_encode.int_opt call.count
+    ; "observed_at", `String call.recorded_at
+    ; "source_clock", `String (Keeper_runtime_manifest.source_clock_to_string Wall)
+    ; "tool_batch_id", `Null; "execution_id", `String call.id
+    ; "event", `String event; "direct_call", `Bool true
+    ; "status", `String (Tool_result.recorded_call_outcome_to_string call.result)
+    ; "causality_verified", `Bool false; "causality_driven", `Bool false ]
+;;
+
+let terminal = function
   | Tool_result.Recorded_succeeded | Recorded_failed -> true
   | Recorded_deferred | Recorded_unsettled | Recorded_malformed -> false
 ;;
@@ -81,7 +104,7 @@ let group ~complete (first, others) =
   let positions = List.map (fun call -> call.planned) calls |> List.sort_uniq Int.compare in
   let closed =
     complete && n = first.size && List.length positions = n
-    && List.for_all (fun call -> consistent call && terminal call) calls
+    && List.for_all (fun call -> consistent call && terminal call.outcome) calls
   in
   let last = match others with [] -> first | latest :: _ -> latest in
   let strings = Json_encode.string_list in
@@ -103,15 +126,20 @@ let gap code =
 ;;
 
 let from_window ~trace_id ~keeper_turn_id (window : Keeper_tool_call_index.window) =
-  let calls, unknown =
-    List.fold_left (fun (calls, missing) row ->
+  let calls, direct, edges, unknown =
+    List.fold_left (fun (calls, direct, edges, missing) row ->
       match observe row with
-      | Lifecycle -> calls, missing
-      | Unattributed -> calls, missing + 1
-      | Observed call -> call :: calls, missing) ([], 0) window.entries
+      | Lifecycle -> calls, direct, edges, missing
+      | Unattributed -> calls, direct, edges, missing + 1
+      | Direct call ->
+        calls, call :: direct, direct_edge ~trace_id ~keeper_turn_id call :: edges, missing
+      | Observed call ->
+        call :: calls, direct, edge ~trace_id ~keeper_turn_id call :: edges, missing)
+      ([], [], [], 0) window.entries
   in
   let calls = List.rev calls in
-  let repeated = Executions.cardinal (Executions.of_list (execution_ids calls)) <> List.length calls in
+  let ids = execution_ids calls @ List.map (fun call -> call.id) direct in
+  let repeated = Executions.cardinal (Executions.of_list ids) <> List.length ids in
   let complete = not window.truncated && unknown = 0 && not repeated in
   let batches, keys =
     List.fold_left (fun (batches, keys) call ->
@@ -126,12 +154,15 @@ let from_window ~trace_id ~keeper_turn_id (window : Keeper_tool_call_index.windo
   let status, gaps =
     if not complete then "partial", [gap "tool_batch_evidence_partial"]
     else if List.exists not closed then "open", [gap "tool_batch_open"]
-    else if calls = [] then "not_observed", []
+    else if List.exists (fun call -> not (terminal call.result)) direct
+    then "open", [gap "direct_tool_call_unsettled"]
+    else if ids = [] then "not_observed", []
     else "settled", []
   in
-  { edges = List.map (edge ~trace_id ~keeper_turn_id) calls; groups; gaps; status
+  { edges = List.rev edges; groups; gaps; status
   ; coverage = `Assoc [ "scope", `String "selected_turn"; "keeper_turn_id", `Int keeper_turn_id
                       ; "truncated", `Bool window.truncated; "unattributed", `Int unknown
+                      ; "direct_calls", `Int (List.length direct)
                       ; "duplicate_execution", `Bool repeated
                       ; "ledger_from", Json_encode.float_opt window.ledger_from ] }
 ;;

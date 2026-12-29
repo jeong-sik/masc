@@ -1239,6 +1239,8 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
         (row |> U.member "output" |> U.to_string);
       check string "lane" "runtime_mcp"
         (row |> U.member "lane" |> U.to_string);
+      check bool "runtime MCP bypasses the scheduler" true
+        (Masc.Keeper_tool_call_row.batch_of_json row = Agent_core.Tool_contract.Direct_call);
       check string "trace id" ("trace-test-" ^ keeper_name)
         (row |> U.member "trace_id" |> U.to_string);
       check string "session id" "session-explicit"

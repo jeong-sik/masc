@@ -364,6 +364,7 @@ let record_runtime_mcp_keeper_tool_trace
     ~duration_ms:(float_of_int duration_ms)
     ~model:ctx.model
     ~lane:"runtime_mcp"
+    ~batch:Agent_core.Tool_contract.Direct_call
     ?agent_name:ctx.agent_name
     ~execution_id
     ?trace_id:ctx.trace_id

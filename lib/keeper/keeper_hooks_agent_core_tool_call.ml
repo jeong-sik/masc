@@ -153,6 +153,10 @@ let row
     Keeper_tool_call_log_context.get_turn_context_record ~cell:t.turn_ctx_cell ()
   in
   let schedule = Invocation.schedule invocation in
+  let batch = Invocation.batch invocation in
+  let batch_index, batch_size = match batch with
+    | Direct_call -> None, None
+    | Batch_unknown | Scheduled_batch _ -> Some schedule.batch_index, Some schedule.batch_size in
   let execution_id = Some (Keeper_tool_invocation.execution_id invocation) in
   let keeper_name = keeper_name t in
   { keeper_name
@@ -174,9 +178,9 @@ let row
   ; physical_execution_id = execution_id
   ; tool_use_id = Some (Invocation.tool_use_id invocation)
   ; planned_index = Some schedule.planned_index
-  ; batch_id = Invocation.batch_id invocation
-  ; batch_index = Some schedule.batch_index
-  ; batch_size = Some schedule.batch_size
+  ; batch
+  ; batch_index
+  ; batch_size
   ; execution_mode = Some schedule.execution_mode
   ; typed_result = None
   ; disposition = None

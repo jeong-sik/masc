@@ -163,7 +163,7 @@ val log_call :
   ?physical_execution_id:Ids.Execution_id.t ->
   ?tool_use_id:string ->
   ?planned_index:int ->
-  ?batch_id:Agent_core.Tool_contract.Batch_id.t ->
+  ?batch:Agent_core.Tool_contract.batch_observation ->
   ?batch_index:int ->
   ?batch_size:int ->
   ?execution_mode:Agent_core.Tool_contract.execution_mode ->

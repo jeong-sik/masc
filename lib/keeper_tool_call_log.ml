@@ -567,7 +567,7 @@ let log_call
       ?physical_execution_id
       ?tool_use_id
       ?planned_index
-      ?batch_id
+      ?(batch=Agent_core.Tool_contract.Batch_unknown)
       ?batch_index
       ?batch_size
       ?execution_mode
@@ -620,7 +620,7 @@ let log_call
     ; physical_execution_id
     ; tool_use_id
     ; planned_index
-    ; batch_id
+    ; batch
     ; batch_index
     ; batch_size
     ; execution_mode

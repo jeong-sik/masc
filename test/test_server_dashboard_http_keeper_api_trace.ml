@@ -2042,7 +2042,12 @@ let test_clock_groups_follow_only_scheduled_calls () =
     let groups = lens |> member "clock_groups" |> to_list
                  |> List.filter (fun group -> member "group_type" group = `String "tool_batch") in
     let edges = lens |> member "clock_edges" |> to_list
-                |> List.filter (fun edge -> member "tool_batch_id" edge <> `Null) in
+                |> List.filter (fun edge -> member "event" edge = `String "tool_call_recorded") in
+    let direct = List.filter (fun edge -> member "direct_call" edge = `Bool true) edges in
+    check int "direct counts are explicit" (List.length direct)
+      (lens |> member "tool_coverage" |> member "direct_calls" |> to_int);
+    List.iter (fun edge -> check bool "no cohort for direct call" true
+      (member "tool_batch_id" edge = `Null)) direct;
     check int "lane counts only calls with evidence" (List.length edges)
       (lane |> member "event_count" |> to_int);
     groups, lane |> member "terminal_status" |> to_string
@@ -2055,7 +2060,9 @@ let test_clock_groups_follow_only_scheduled_calls () =
     Calls.log_call ~keeper_name ~trace_id ~turn:0 ~keeper_turn_id ~tool_name:"read"
       ~input:(`Assoc []) ~output_text:"" ~duration_ms:1. ~wire_outcome:Tool_result.Ok
       ~disposition ~execution_id ~physical_execution_id:execution_id
-      ~planned_index ?batch_id ~batch_size:size ~batch_index:0 ()
+      ~planned_index ~batch:(match batch_id with
+        | None -> Agent_core.Tool_contract.Batch_unknown | Some id -> Scheduled_batch id)
+      ~batch_size:size ~batch_index:0 ()
   in
   emit ~keeper_turn_id:8 ~batch_id:(fresh ()) ~size:1 0 "other-turn";
   let groups, status = read () in
@@ -2067,6 +2074,22 @@ let test_clock_groups_follow_only_scheduled_calls () =
       (group |> member "execution_ids" |> to_list |> List.map to_string);
     check bool "settlement" closed (group |> member "closed" |> to_bool)
   in
+  let direct = Ids.Execution_id.of_string "direct" in
+  Calls.log_call ~keeper_name ~trace_id ~keeper_turn_id:7 ~tool_name:"read"
+    ~input:(`Assoc []) ~output_text:"" ~duration_ms:1. ~wire_outcome:Tool_result.Ok
+    ~disposition:(Tool_result.Completed ()) ~execution_id:direct
+    ~batch:Agent_core.Tool_contract.Direct_call ();
+  let groups, status = read () in
+  check int "a standalone call creates no cohort" 0 (List.length groups);
+  check string "direct-only turn has no coverage warning" "settled" status;
+  let lens = Server_dashboard_http_keeper_api_runtime_lens.runtime_lens_json
+      ~config ~keeper_name ~trace_id scan in
+  check int "direct call counted" 1 (lens |> member "tool_coverage" |> member "direct_calls" |> to_int);
+  check string "direct-only turn is complete" "complete"
+    (lens |> member "swimlanes" |> member "tool_runtime" |> member "completeness" |> to_string);
+  check bool "contradictory evidence is not a direct call" true
+    (Keeper_tool_call_row.batch_of_json (`Assoc ["direct_call",`Bool true;
+       "batch_id",`String (Batch.to_string first)]) = Agent_core.Tool_contract.Batch_unknown);
   emit ~batch_id:first 0 "first";
   verify (fst (read ())) first ["first"] false;
   emit ~batch_id:first ~disposition:(Tool_result.Deferred ()) 1 "second";

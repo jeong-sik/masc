@@ -151,6 +151,11 @@ module Batch_id = struct
     else None
 end
 
+type batch_observation =
+  | Batch_unknown
+  | Direct_call
+  | Scheduled_batch of Batch_id.t
+
 module Invocation = struct
   type t =
     { tool_use_id : string
@@ -158,22 +163,25 @@ module Invocation = struct
     ; schedule : schedule
     ; completion : completion
     ; occurrence : Occurrence.t option
-    ; batch_id : Batch_id.t option
+    ; batch : batch_observation
     }
 
   let create ~tool_use_id ~turn ~schedule ~completion =
-    { tool_use_id; turn; schedule; completion; occurrence = None; batch_id = None }
+    { tool_use_id; turn; schedule; completion; occurrence = None; batch = Batch_unknown }
   ;;
 
+  let create_direct ~tool_use_id ~turn ~schedule ~completion =
+    { tool_use_id; turn; schedule; completion; occurrence = None; batch = Direct_call }
+
   let of_occurrence occurrence ~tool_use_id ~turn ~schedule ~completion =
-    {tool_use_id;turn;schedule;completion; occurrence = Some occurrence; batch_id = None }
+    {tool_use_id;turn;schedule;completion; occurrence = Some occurrence; batch = Batch_unknown }
   let occurrence t=t.occurrence
   let tool_use_id t = t.tool_use_id
   let turn t = t.turn
   let schedule t = t.schedule
   let completion t = t.completion
   let planned_index t = t.schedule.planned_index
-  let batch_id t = t.batch_id
+  let batch t = t.batch
   let observe_batch batch_id ~schedule t =
-    { t with batch_id = if t.schedule = schedule then Some batch_id else None }
+    { t with batch = if t.schedule = schedule then Scheduled_batch batch_id else Batch_unknown }
 end

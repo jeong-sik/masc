@@ -56,7 +56,11 @@ val build_timeline :
   (Yojson.Safe.t, Dated_jsonl.read_error) result
 (** The agent's newest [limit] events of the last [since_hours] hours, oldest
     first, with source metadata and a summary: how many of each kind are in the
-    list, and the tokens and cost of its turns.
+    list, and the tokens and cost of its turns. A total is null unless every
+    returned turn reported that field and the sum fits. [usage_coverage]
+    includes measured subtotals and missing or invalid reading counts.
+    [session_observation] reports the matching roster sources and public
+    read failures. Only an agent record provides a session timestamp.
 
     [include_tasks] and [include_tool_calls] leave those events out when false.
     [unreadable_activity_rows] counts the activity rows passed on the way that

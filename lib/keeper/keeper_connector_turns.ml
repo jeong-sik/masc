@@ -868,50 +868,56 @@ type call_page =
   ; clock_reversed : bool
   }
 
-(* The same Keeper can log calls of distinct turns at the same instant.
-   A caller supplies no scan bounds. Only the span of a closed turn in
-   this Keeper's log is read. Never retain the whole span's payloads. *)
-let select_calls ~config ~keeper_name ~turn_ref ~limit ~wants =
-  let* found = find_finished ~config ~keeper_name ~turn_ref in
-  match found with
-  | None -> Ok None
-  | Some _ when limit <= 0 -> Error "the call limit must be positive"
-  | Some turn ->
-    let span = call_span turn in
+(* A restarted fold must start with the same empty queue. Hold no more
+   than the newest [limit] matching payloads, in ledger order. *)
+let select_span ~config ~span ~limit ~wants ~matches =
+  if limit <= 0 then Error "the call limit must be positive"
+  else
     let store =
       Dated_jsonl.open_store
         (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)
     in
-    (* The index can restart this fold from its initial value. Keep a pure
-       FIFO, reversing the pending rows only when the front is exhausted. *)
     let keep state ~keeper_name:_ json =
-      let* (n, front, back) = state in
+      let* (ledger_from, n, front, back) = state in
       let* row = View.row_of_json json in
-      match row.record_kind, row.turn_ref with
-      | Keeper_tool_call_row.Tool_call, Some key
-        when Ids.Turn_ref.equal key turn_ref && wants row.tool ->
+      match row.record_kind with
+      | Keeper_tool_call_row.Tool_call when wants row.tool && matches row ->
         let back = json :: back in
-        if n < limit then Ok (n + 1, front, back)
+        if n < limit then Ok (ledger_from, n + 1, front, back)
         else
           (match front with
-           | _ :: rest -> Ok (n + 1, rest, back)
-           | [] -> Ok (n + 1, List.drop 1 (List.rev back), []))
-      | (Keeper_tool_call_row.Tool_call | Lifecycle_event), _ -> state
+           | _ :: rest -> Ok (ledger_from, n + 1, rest, back)
+           | [] -> Ok (ledger_from, n + 1, List.drop 1 (List.rev back), []))
+      | Keeper_tool_call_row.Tool_call | Lifecycle_event -> state
     in
     let* result =
       Keeper_tool_call_index.fold_spans ~store
-        ~start:(fun ~ledger_from:_ -> [ span ], Ok (0, [], []))
+        ~start:(fun ~ledger_from -> [ span ], Ok (ledger_from, 0, [], []))
         ~wants:(fun ~keeper_name:_ ~tool -> wants tool)
         ~f:keep
     in
-    let* (n, front, back) = result in
-    let entries = front @ List.rev back in
+    let* (ledger_from, n, front, back) = result in
+    Ok { Keeper_tool_call_index.entries = front @ List.rev back; truncated = n > limit; ledger_from }
+;;
+
+(* The same Keeper can log calls of distinct turns at the same instant.
+   For a turn, take the bounds only from this Keeper's own log. *)
+let select_calls ~config ~keeper_name ~turn_ref ~limit ~wants =
+  let* found = find_finished ~config ~keeper_name ~turn_ref in
+  match found with
+  | None -> Ok None
+  | Some turn ->
+    let span = call_span turn in
+    let* page =
+      select_span ~config ~span ~limit ~wants
+        ~matches:(fun row -> Option.equal Ids.Turn_ref.equal row.turn_ref (Some turn_ref))
+    in
     Ok
       (Some
          { from = span.from
          ; until = span.until
-         ; entries
-         ; truncated = n > limit
+         ; entries = page.entries
+         ; truncated = page.truncated
          ; clock_reversed = clock_reversed turn
          })
 ;;
@@ -924,31 +930,46 @@ let read_calls_for_tool ~config ~keeper_name ~turn_ref ~limit ~tool =
   select_calls ~config ~keeper_name ~turn_ref ~limit ~wants:(String.equal tool)
 ;;
 
-let find ~(config : Workspace.config) ~keeper_name ~turn_ref =
+let attached_tools ~(config : Workspace.config) ~keeper_name =
   let base_path = config.base_path in
+  let* provider_ids =
+    Keeper_identity_tools.attached_provider_ids ~base_path ~keeper_name
+    |> Result.map_error (fun problem -> "service catalogs: " ^ problem)
+  in
+  let connected = connected_to ~base_path ~keeper_name provider_ids in
+  match connected.problems with
+  | _ :: _ as problems -> Error (String.concat "; " problems)
+  | [] -> Ok connected
+;;
+
+let read_failures ~config ~keeper_name ~from ~until ~limit =
+  let* connected = attached_tools ~config ~keeper_name in
+  select_span ~config ~span:{ keeper_name; from; until } ~limit
+    ~wants:(fun tool -> String_map.mem tool connected.tools)
+    ~matches:(fun row ->
+      match row.outcome with
+      | View.Failed -> true
+      | View.Succeeded | Deferred | Malformed | Unsettled -> false)
+;;
+
+let find ~config ~keeper_name ~turn_ref =
   let* found = find_finished ~config ~keeper_name ~turn_ref in
   match found with
   | None -> Ok None
   | Some turn ->
-    let* provider_ids =
-      Keeper_identity_tools.attached_provider_ids ~base_path ~keeper_name
-      |> Result.map_error (fun problem -> "service catalogs: " ^ problem)
+    let* connected = attached_tools ~config ~keeper_name in
+    let base_path = config.Workspace.base_path in
+    let* (), calls =
+      calls_of
+        ~connected:(String_map.singleton keeper_name connected)
+        ~choose:(fun ~ledger_from:_ -> [ turn ], ())
     in
-    let connected = connected_to ~base_path ~keeper_name provider_ids in
-    (match connected.problems with
-     | _ :: _ as problems -> Error (String.concat "; " problems)
-     | [] ->
-       let* (), calls =
-         calls_of
-           ~connected:(String_map.singleton keeper_name connected)
-           ~choose:(fun ~ledger_from:_ -> [ turn ], ())
-       in
-       let* by_turn = own_calls ~keeper_name calls in
-       let used =
-         String_map.find_opt (Ids.Turn_ref.to_string turn_ref) by_turn
-         |> Option.value ~default:nothing_used
-       in
-       let schedule_title = schedule_titles ~config [ turn.woken_by ] in
-       let redact = redaction ~base_path ~keeper_name in
-       Ok (Some (shown ~base_path ~redact ~schedule_title turn used)))
+    let* by_turn = own_calls ~keeper_name calls in
+    let used =
+      String_map.find_opt (Ids.Turn_ref.to_string turn_ref) by_turn
+      |> Option.value ~default:nothing_used
+    in
+    let schedule_title = schedule_titles ~config [ turn.woken_by ] in
+    let redact = redaction ~base_path ~keeper_name in
+    Ok (Some (shown ~base_path ~redact ~schedule_title turn used))
 ;;

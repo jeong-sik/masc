@@ -22,6 +22,7 @@ import { ApprovalRow, TurnRow } from './connector-timeline-turn'
 import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
 import { QuestionBar, TimelineQuestions } from './connector-timeline-questions'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
+import type { FailureRange, TimelinePeriod } from './connector-call-window'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
@@ -83,6 +84,15 @@ function toggle(items: readonly string[] = [], id: string) {
 
 type Panel = 'keepers' | 'services' | 'scopes' | 'date'
 const empty: TimelineFilters = {}
+
+function periodTitle(period: TimelinePeriod) {
+  switch (period.kind) {
+    case 'failure-turn': return `실패가 있었던 턴 #${period.turn}`
+    case 'failures': return '커넥터 실패 · ' + periodLabel(period)
+    case 'turn': return '이 턴 ' + periodLabel(period)
+    case undefined: return periodLabel(period)
+  }
+}
 
 function hasFilters(filters: TimelineFilters) {
   return !!(filters.query || filters.oldest || filters.tool || filters.flow || filters.keepers?.length
@@ -166,9 +176,18 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     && r.receipt.delivery?.cloudEvent?.occurredAt != null)
   const received = useMemo(() => timeBasis === 'occurred' ? loaded.map(onEventClock) : loaded, [loaded, timeBasis])
   const [entry] = useState(() => timelineEntry(target))
+  const [filters, setFilters] = useState<TimelineFilters>(() => {
+    if (target) return entry.filters
+    // Returning from a link remounts this view without reading storage again.
+    const saved = preferences?.view.filters ?? empty
+    return saved.recentDays ? { ...saved, ...recentRange(saved.recentDays) } : saved
+  })
+  const failureSearch = filters.period?.kind === 'failures' || filters.period?.kind === 'failure-turn'
+    ? filters.period : undefined
+  const [beforeFailures, setBeforeFailures] = useState<TimelineFilters>(empty)
   // A patch, tools or turn link shows its own records whatever the saved choice.
   const directPatch = target?.kind === 'patch'
-  const directTools = target?.kind === 'tools' || target?.kind === 'turn'
+  const directTools = target?.kind === 'tools' || target?.kind === 'turn' || !!failureSearch
   const hidePatches = preferences?.view.patches === 'hidden' && !directPatch
   const hideRawTools = !summaries && preferences?.view.rawTools === 'hidden' && !directTools
   const { rows, hidden, hiddenRawTools } = useMemo(() => {
@@ -183,12 +202,6 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     }
     return { rows: visible, hidden: hiddenPatchRows, hiddenRawTools: hiddenRawRows }
   }, [received, hidePatches, hideRawTools])
-  const [filters, setFilters] = useState<TimelineFilters>(() => {
-    if (target) return entry.filters
-    // Returning from a link remounts this view without reading storage again.
-    const saved = preferences?.view.filters ?? empty
-    return saved.recentDays ? { ...saved, ...recentRange(saved.recentDays) } : saved
-  })
   // Compact 1-line header is the default on both desktop and phone unless a
   // link, an active filter without explicit preference, or the user opened the
   // full multi-facet bar. Explicit user toggles persist in preferences.
@@ -271,7 +284,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
       // A day or hour pick replaces a summary period: together they could hide every row.
       ...('from' in values || 'to' in values || 'hour' in values ? { period: undefined } : {}),
-      ...(filters.period?.kind === 'turn' && ('keepers' in values || 'flow' in values) ? { period: undefined } : {}),
+      ...(filters.period?.kind && ('keepers' in values || 'flow' in values) ? { period: undefined } : {}),
+      ...(failureSearch?.kind === 'failures' && 'outcome' in values ? { period: undefined } : {}),
       ...values,
     }
     // Removing the last chip returns to the saved view. Revealing hidden
@@ -282,7 +296,20 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       return
     }
     setFilters(updated)
-    if (!target && !('query' in values)) preferences?.update({ filters: updated })
+    if (!target && !failureSearch && !('query' in values)) preferences?.update({ filters: updated })
+    returnToStart()
+  }
+  const explore = (period: FailureRange | Extract<TimelinePeriod, { kind: 'failure-turn' }>) => {
+    if (!failureSearch) setBeforeFailures(filters)
+    setBeforeWaiting(null)
+    setSummaryOpen(false)
+    setFilters({ flow: 'tool', keepers: [period.keeper], period })
+    returnToStart()
+    close()
+  }
+  const leavePeriod = () => {
+    if (!failureSearch) return patch({ period: undefined })
+    setFilters(beforeFailures)
     returnToStart()
   }
   const reset = () => {
@@ -664,12 +691,19 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = hasFilters(filters)
+  const turnAction = (row: TimelineRow) => {
+    if (failureSearch?.kind !== 'failures' || row.flow !== 'tool' || row.summary || row.outcome !== 'failed'
+      || row.entry.keeper !== failureSearch.keeper) return undefined
+    const { trace_id: trace, keeper_turn_id: turn } = row.entry
+    if (!trace || turn === undefined) return undefined
+    return () => explore({ kind: 'failure-turn', keeper: failureSearch.keeper, trace, turn, back: failureSearch })
+  }
   const renderEvent = (row: TimelineRow) => html`<${TimelineEvent} key=${row.id} row=${row}
     cursor=${mode !== 'stream' && cursorRow === row.id}
     selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
-    renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService}
+    renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService} onTurn=${turnAction(row)}
     byOccurrence=${timeBasis === 'occurred'} remember=${remember} inKeeperColumn=${mode === 'keeper'}
     cited=${row.id === origin} open=${rowOpen(row)} toggle=${() => toggleDetail(row)} />`
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${loadMore}>
@@ -915,7 +949,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}
             ${filters.tool && chip('tool', tools.get(filters.tool) ?? filters.tool, () => patch({ tool: undefined }))}
             ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
-            ${filters.period && chip('period', (filters.period.kind === 'turn' ? '이 턴 ' : '') + periodLabel(filters.period), () => patch({ period: undefined }))}
+            ${filters.period && chip('period', periodTitle(filters.period), leavePeriod)}
+            ${failureSearch?.kind === 'failure-turn' && html`
+              <button type="button" onClick=${() => explore(failureSearch.back)}>기간의 실패 목록으로</button>`}
             ${filters.outcome && chip('outcome', outcomes[filters.outcome], () => patch({ outcome: undefined }))}
             ${target && onResetTarget && html`<button type="button" onClick=${onResetTarget}>내 보기로</button>`}
             <button type="button" className="ct-reset" onClick=${reset}>필터 초기화</button>
@@ -930,6 +966,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           close()
         }}
         label=${(name: string) => accounts?.personal.get(name) ?? name}
+        onFailures=${(keeper: string, range: SummaryRange) => explore({ ...range, keeper, kind: 'failures' })}
         onKeeper=${(name: string, period: SummaryRange) => {
           // The period replaces the day and hour picks, as they replace it in patch.
           patch({ keepers: [name], period, from: '', to: '', hour: undefined })
@@ -1035,6 +1072,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                         onClick=${() => setManagerOpen(true)}>구독 설정 열기</button>`
             : busy ? '외부 활동을 확인하고 있습니다…'
             : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
+              : failureSearch?.kind === 'failures' && !filters.query && !filters.tool && !filters.services?.length && !filters.scopes?.length
+                ? '이 기간에 보관된 기록에서 현재 연결된 도구의 실패를 찾지 못했습니다.'
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
                 : active ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}

@@ -150,4 +150,51 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   assert.equal(await single.count(), 0, 'Opening a citation removed the active filter')
   console.info('Connector citation', size, JSON.stringify({ ...placement, targets: cited.targets }))
   await capture(page, size + '-connector-citation')
+
+  // Return from a failed call to all the connector calls of that exact
+  // turn, including the success before the start of the summary.
+  const calls = '/api/v1/keepers/dawn/tool-calls'
+  let from
+  let until
+  await page.route(url => url.origin === origin && url.pathname.endsWith('/activity-summary'), route => {
+    const url = new URL(route.request().url())
+    from = Number(url.searchParams.get('from'))
+    until = Number(url.searchParams.get('until'))
+    const keeper = url.pathname.split('/').at(-2)
+    const failed = keeper === 'dawn'
+    return route.fulfill({ json: {
+      keeper, from, until, calls: failed ? 1 : 0, calls_outside_turns: 0,
+      truncated: false, ledger_from: 0, counted_from: from, turns: [],
+      attention: failed ? [{ kind: 'failed_calls', failure_class: 'runtime_failure', calls: 1 }] : [],
+    } })
+  })
+  await page.route(url => url.origin === origin && url.pathname === calls, route => {
+    const p = new URL(route.request().url()).searchParams
+    const turn = p.get('turn_ref') === 'example#27'
+    if (!turn && p.get('selection') !== 'connector_failures') return route.fallback()
+    const call = { record_kind: 'tool_call', keeper: 'dawn', tool: 'github_get_pr_info',
+      ts: from, trace_id: 'example', keeper_turn_id: 27, duration_ms: 5004, outcome: 'failed' }
+    return route.fulfill({ json: {
+      keeper: 'dawn', health: 'ok', entries: turn ? [{ ...call, ts: from - 2, outcome: 'succeeded' }, call] : [call],
+      window: turn ? { scope: 'turn', from: from - 3, until: from + 1, clock_reversed: false, truncated: false }
+        : { scope: 'connector_failures', from, until, ledger_from: 0, truncated: false },
+    } })
+  })
+  await page.reload()
+  await list.locator('.ct-turn-head').waitFor()
+  const summary = page.getByRole('button', { name: '요약', exact: true })
+  if (!await summary.isVisible()) await press(page.getByRole('button', { name: '필터 펼치기' }))
+  await press(summary)
+  await press(page.locator('.as-failures'))
+  const context = list.getByRole('button', { name: '같은 턴의 호출 보기' })
+  await context.waitFor()
+  await capture(page, size + '-connector-failures')
+  await press(context)
+  const both = list.getByRole('group', { name: /턴 #27 · 보이는 호출 2건/ })
+  await press(both.locator('.ct-turn-toggle'))
+  await both.getByRole('article').last().waitFor()
+  assert.equal(await both.getByRole('article').count(), 2)
+  await capture(page, size + '-connector-failed-turn')
+  await press(page.getByRole('button', { name: '기간의 실패 목록으로' }))
+  await context.waitFor()
 }

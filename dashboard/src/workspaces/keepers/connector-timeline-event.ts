@@ -72,6 +72,7 @@ interface EventProps {
   patch: (values: TimelineFilters) => void
   onKeeper?: (name: string) => void
   onService?: (row: TimelineCall) => void
+  onTurn?: () => void
   inKeeperColumn: boolean
   selected?: boolean
   cited?: boolean
@@ -146,7 +147,7 @@ export function eventStatus(row: TimelineRow) {
 }
 
 export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, selected, cursor, cited,
-  patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
+  patch, onKeeper, onService, onTurn, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
   const keeperLabel = keeper !== null ? names?.get(keeper) ?? keeper : null
@@ -264,6 +265,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${compact && row.flow === 'tool' && !row.summary && html`
             <button type="button" className="ct-go" aria-expanded=${open}
               onClick=${() => toggle(row.id)}>${open ? '결과 닫기' : '결과 보기'}</button>`}
+          ${onTurn && html`<button type="button" className="ct-go" onClick=${onTurn}>같은 턴의 호출 보기</button>`}
           ${row.flow !== 'decision' && chat}
           ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
         </div>

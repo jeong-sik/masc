@@ -1,17 +1,21 @@
-type t = Recent | Between of float * float | Turn of Ids.Turn_ref.t
+type selection = All | Connector_failures
+type t = Recent | Between of float * float * selection | Turn of Ids.Turn_ref.t
 
 let parse req =
   let query = Uri.query (Uri.of_string req.Httpun.Request.target) in
   let parameters key = List.filter_map (fun (k, vs) -> if String.equal k key then Some vs else None) query in
-  match parameters "turn_ref", parameters "from", parameters "until" with
-  | [], [], [] -> Ok Recent
-  | [], [ [_] ], [ [_] ] ->
-    Result.map (fun (first, last) -> Between (first, last)) (Server_utils.unix_window req)
-  | [ [value] ], [], [] ->
+  let between selection =
+    Result.map (fun (first, last) -> Between (first, last, selection)) (Server_utils.unix_window req)
+  in
+  match parameters "turn_ref", parameters "from", parameters "until", parameters "selection" with
+  | [], [], [], [] -> Ok Recent
+  | [], [ [_] ], [ [_] ], [] -> between All
+  | [], [ [_] ], [ [_] ], [ ["connector_failures"] ] -> between Connector_failures
+  | [ [value] ], [], [], [] ->
     (match Ids.Turn_ref.of_string value with
      | Some turn when String.equal (Ids.Turn_ref.to_string turn) value -> Ok (Turn turn)
      | Some _ | None -> Error "invalid turn_ref")
-  | _ -> Error "expected one turn_ref or both from and until"
+  | _ -> Error "expected one turn_ref or a period with an optional connector_failures selection"
 ;;
 
 type page =
@@ -40,13 +44,20 @@ let read ~config ~scope ~keeper_name ~limit selection =
   | Recent ->
     let* rows = available (Keeper_tool_call_index.recent_rows ~store:(store ()) ~keeper_name ~n:limit ()) in
     Ok { rows; period = None; window = [] }
-  | Between (from, until) ->
+  | Between (from, until, selection) ->
     let* window =
-      available (Keeper_tool_call_index.rows_between ~store:(store ()) ~keeper_name ~from ~until ~limit ())
+      available
+        (match selection with
+         | All -> Keeper_tool_call_index.rows_between ~store:(store ()) ~keeper_name ~from ~until ~limit ()
+         | Connector_failures -> Keeper_connector_turns.read_failures ~config ~keeper_name ~from ~until ~limit)
     in
     let fields = match scope with
       | `Workspace -> [ "ledger_from", Json_encode.float_opt window.ledger_from ]
       | `Personal -> []
+    in
+    let fields = match selection with
+      | All -> fields
+      | Connector_failures -> ("scope", `String "connector_failures") :: fields
     in
     Ok (bounded ~from ~until ~truncated:window.truncated window.entries fields)
   | Turn turn_ref ->

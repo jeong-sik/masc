@@ -54,7 +54,9 @@ export async function readPersonalCalls(
 ): Promise<KeeperCalls> {
   const { name } = source
   const params = new URLSearchParams({ keeper: name, limit: String(limit), ...callWindowParams(name, period) })
-  const response = await apiGet<unknown>('/api/v1/external-activity/mine/calls?' + params, { signal })
+  const response = await apiGet<unknown>('/api/v1/external-activity/mine/calls?' + params, {
+    signal, ...(period?.kind && { cache: 'no-store' as const }),
+  })
   if (!response.ok) return { name, rows: [], failed: true }
   const body = response.value
   if (!isRecord(body) || body.keeper !== name || body.schema !== 'masc.personal_tool_activity.v1'
@@ -72,6 +74,7 @@ export async function readPersonalCalls(
       || (duration_ms !== null && (typeof duration_ms !== 'number' || !Number.isFinite(duration_ms)))
       || (outcome !== 'succeeded' && outcome !== 'failed' && outcome !== 'deferred'
         && outcome !== 'unsettled' && outcome !== 'malformed')) return invalid()
+    if (period?.kind === 'failures' && (outcome !== 'failed' || ts < period.from || ts >= period.until)) return invalid()
     const connection = matchedService(source, tool)
     if (!connection) continue
     const remote = tool.slice(connection.providerId.length + 1)
@@ -89,5 +92,6 @@ export async function readPersonalCalls(
     })
   }
   const window = readCallWindow(body.window, period)
+  if (period?.kind === 'failures' && rows.length !== body.scanned) return invalid()
   return { name, rows, warning, full: window ? window.truncated : body.scanned === limit, clockReversed: window?.clockReversed }
 }

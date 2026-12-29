@@ -357,7 +357,11 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     if (filters.outcome && filters.outcome !== row.outcome) continue
     if (filters.from && row.day < filters.from) continue
     if (filters.to && (!row.day || row.day > filters.to)) continue
-    if (filters.period) {
+    if (filters.period?.kind === 'failures' && (row.flow !== 'tool' || row.outcome !== 'failed')) continue
+    if (filters.period?.kind === 'failure-turn') {
+      if (row.flow !== 'tool' || row.summary || row.entry.trace_id !== filters.period.trace
+        || row.entry.keeper_turn_id !== filters.period.turn) continue
+    } else if (filters.period) {
       const at = timestamp(row)
       if (!(at >= filters.period.from && at < filters.period.until)) continue
     }

@@ -606,12 +606,33 @@ let held_rows_notice = sections_notice Prompt_names.keeper_world_frame_held_rows
 
 (* Wording without the ids is no line: the facts it stands for would be neither
    sent nor named. *)
-let still_current_line memory_ids =
-  Prompt_registry.resolve_and_render_prompt_template
-    ~required_variables:[ "memory_ids" ]
-    Prompt_names.keeper_context_memory_os_recall_still_current
-    [ "memory_ids", String.concat ", " (List.map Keeper_memory_os_types.short_memory_id memory_ids) ]
-  |> Result.map snd
+let still_current_line ~held ~listed memory_ids =
+  let previous =
+    List.filter_map (fun (entry : Session_store.held_context) ->
+      match entry.context with
+      | Session_store.Context_memory_row { memory_id } -> Some memory_id
+      | Session_store.(
+          Context_section_row _ | Context_block _ | Context_section _ | Context_carrier
+          | Librarian_working_state | Historical_task_reference | Tool_result_receipts
+          | Codex_system_prompt) -> None) held
+  in
+  let prefix, values =
+    Keeper_memory_os_types.held_memory_id_prefixes ~known:(previous @ listed) memory_ids
+  in
+  let key = Prompt_names.keeper_context_memory_os_recall_still_current in
+  let required_variables = [ "memory_ids" ] in
+  match Prompt_registry.resolve_and_render_prompt_template ~required_variables key
+          [ "memory_id_prefix", prefix; "memory_ids", String.concat " " values ] with
+  | Error _ as error -> error
+  | Ok (resolution, line) ->
+    if Prompt_registry.resolution_references_variable resolution ~variable:"memory_id_prefix"
+    then Ok line
+    else
+      (* An older override expects each name to carry its own scheme.
+         Reuse the same resolved template even if a file changed meanwhile. *)
+      let names = List.map (fun value -> prefix ^ value) values in
+      Prompt_registry.render_resolved_prompt_template ~required_variables key resolution
+        [ "memory_ids", String.concat ", " names ]
 ;;
 
 (* One World State section a resume sends: whole, or for a section with rows
@@ -734,7 +755,8 @@ let memory_delivery ~held item (block : Keeper_context_assembly.memory_block) =
   match kept with
   | [] -> Sent_whole item
   | _ :: _ ->
-    (match still_current_line (List.map fst kept) with
+    let listed = List.map fst block.memory_rows in
+    (match still_current_line ~held ~listed (List.map fst kept) with
      | Error detail ->
        Log.Keeper.warn "memory resume line did not render; sending every fact: %s" detail;
        Sent_whole item

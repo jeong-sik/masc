@@ -752,8 +752,8 @@ Current ordinary memory digest (epoch revision={{revision}}; {{fact_count}} stor
 ### context.memory_os_recall.digest_more (vars: omitted)
 - {{omitted}} more stored fact(s) omitted.
 
-### context.memory_os_recall.still_current (vars: memory_ids)
-- Still current, and not repeated because this session already received them: the facts whose memory_id starts with one of {{memory_ids}}.
+### context.memory_os_recall.still_current (vars: memory_id_prefix, memory_ids)
+- Still current in this session. Prepend '{{memory_id_prefix}}' to each value to match the start of a memory_id. {{memory_ids}}
 
 ### patch_walk_memory.header (vars: fact_count)
 What this Keeper remembers ({{fact_count}} fact(s)), as it stood when this walk was taken:

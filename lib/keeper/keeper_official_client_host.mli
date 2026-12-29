@@ -423,7 +423,9 @@ val resume_prompt :
     ({!Keeper_context_assembly.with_memory_block}). A session that holds none of
     its facts gets it whole. Otherwise it goes out with the rows the session
     does not hold as they now read, and one line in it names by id the listed
-    facts the session does hold.
+    facts the session does hold. The line shares the ordinary ID scheme
+    and uses the full digits if previous or current rows have ambiguous
+    short names. The session records exact row identities throughout.
 
     [held_context] is [held] updated with every carried context this turn
     composed, whether sent or already held. Composed World State sections

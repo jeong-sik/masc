@@ -165,8 +165,12 @@ makes recall unavailable.
 
 The prompt capture identifies assembled blocks. An official client resuming
 a session can omit an unchanged block or send changed rows with a list of
-held IDs. This relies on the typed session record and row digests. The
-native provider path can attach `automatic_memory_digest` and
+held IDs. This relies on the typed session record and row digests. On a
+partial resume, the notice gives the common `sha256:` once and lists the
+first 12 hex digits of each held ID. When a short name is ambiguous among
+the previous and current rows, it lists all 64 digits. Lookups and writes
+still require exact IDs. A reset or changed row needs its complete text.
+The native provider path can attach `automatic_memory_digest` and
 `automatic_world_recall` evidence to a recorded request. Compare the
 actual request, message index and ordered identities for that turn before
 counting delivery. Missing evidence leaves delivery unknown. Neither a

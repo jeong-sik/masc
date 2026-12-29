@@ -805,7 +805,6 @@ let test_nested_block_limits_and_replay () =
     [element "actions" ["elements", `List [feedback]]];
   let input widget = [element "input" ["label", label "Date"; "element", widget]] in
   same "an input label with a date picker" true (input (element "datepicker" []));
-  same "file input requires a modal" false (input (element "file_input" []));
   let action widget = [element "actions" ["elements", `List [widget]]] in
   let accessory widget = [element "section" ["text", label "Review"; "accessory", widget]] in
   let menu_text = element "mrkdwn" ["text", `String "*Launch*"] in
@@ -840,14 +839,19 @@ let test_nested_block_limits_and_replay () =
   same "plain text belongs to input" true (input plain);
   same "plain text cannot be a section accessory" false (accessory plain);
   same "plain text is not an action" false (action plain);
-  same "a number states whether decimals are permitted" false (input (element "number_input" []));
-  same "an integer input" true (input (element "number_input" ["is_decimal_allowed", `Bool false]));
+  let other_surfaces =
+    [ "file_input", []
+    ; "number_input", ["is_decimal_allowed", `Bool false]
+    ; "email_text_input", []
+    ; "url_text_input", []
+    ; "rich_text_input", ["initial_value", rich] ] in
+  List.iter (fun (kind, fields) ->
+    let widget = element kind (("action_id", `String "note") :: fields) in
+    List.iter (fun place ->
+      same (kind ^ " is unavailable in messages") false (place widget))
+      [input; action; accessory]) other_surfaces;
   same "datetime picker in actions" true (action (element "datetimepicker" []));
   same "datetime picker outside actions or input" false (accessory (element "datetimepicker" []));
-  same "a rich text field has a named action and typed initial content" true
-    (input (element "rich_text_input" ["action_id", `String "note"; "initial_value", rich]));
-  same "malformed rich text field" false
-    (input (element "rich_text_input" ["action_id", `String "note"; "initial_value", label "note"]));
   let workflow url =
     element "workflow_button" ["text", label "Open"; "action_id", `String "launch-flow";
       "workflow", `Assoc ["trigger", `Assoc ["url", `String url]]] in

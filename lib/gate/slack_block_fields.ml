@@ -193,9 +193,9 @@ let workflow_button path item =
   | None -> error (at path "workflow.trigger.url") "requires an HTTPS trigger URL"
 ;;
 
-(* Use the actual element types from Slack's SectionBlockAccessory,
-   ActionsBlockElement and InputBlockElement unions. File uploads are
-   restricted to modals, even though an input in a modal could use one.
+(* Intersect SDK placement with the Messages surface. The SDK unions
+   also cover controls for modals and App Home.
+   https://docs.slack.dev/block-elements.json
    https://github.com/slackapi/node-slack-sdk/blob/main/packages/types/src/block-kit/blocks.ts *)
 let control placement path item =
   let invalid detail = error (at path "type") detail in
@@ -214,17 +214,13 @@ let control placement path item =
          | "multi_conversations_select" | "external_select" | "multi_external_select"),
     (Accessory | Action | Input) -> Ok ()
   | Some "datetimepicker", (Action | Input) -> Ok ()
-  | Some ("plain_text_input" | "email_text_input" | "url_text_input"), Input -> Ok ()
-  | Some "number_input", Input ->
-    (match Wire.field "is_decimal_allowed" item with
-     | Some choice -> boolean (at path "is_decimal_allowed") choice
-     | None -> error (at path "is_decimal_allowed") "requires a boolean")
-  | Some "rich_text_input", (Action | Input) ->
-    let* _ = required path item "action_id" in
-    optional path item "initial_value" rich
+  | Some "plain_text_input", Input -> Ok ()
+  | Some ("email_text_input" | "url_text_input" | "number_input" | "file_input"),
+    (Accessory | Action | Input) -> invalid "this input requires a modal"
+  | Some "rich_text_input", (Accessory | Action | Input) ->
+    invalid "rich_text_input requires a modal or App Home"
   | Some ("icon_button" | "feedback_buttons"), (Accessory | Action | Input) ->
     invalid "use a context_actions block"
-  | Some "file_input", (Accessory | Action | Input) -> invalid "file_input requires a modal"
   | Some _, Accessory -> invalid "is not a section accessory"
   | Some _, Action -> invalid "is not an actions element"
   | Some _, Input -> invalid "is not an input element"

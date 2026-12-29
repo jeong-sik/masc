@@ -110,18 +110,18 @@
 - [메시지 하단 작업](https://docs.slack.dev/reference/block-kit/blocks/context-actions-block/)의 `context_actions.elements`에는 [피드백](https://docs.slack.dev/reference/block-kit/block-elements/feedback-buttons-element/) `feedback_buttons`와 [아이콘 버튼](https://docs.slack.dev/reference/block-kit/block-elements/icon-button-element/) `icon_button`만 합쳐 5개까지 넣는다. 피드백 양쪽에는 `text`와 `value`가 필요하고, 현재 아이콘은 `trash`만 지원한다. 일반 `button`을 넣지 않는다. 직접 쓴 버튼은 Keeper의 기본 피드백 수집이나 메시지 삭제 기능에 연결되지 않는다.
 - [입력](https://docs.slack.dev/reference/block-kit/blocks/input-block/)의 `label`과 선택적인 `hint`에는 2,000자 이하의 `plain_text`를 쓴다. [파일 입력](https://docs.slack.dev/reference/block-kit/block-elements/file-input-element/)은 모달용이다. 대화에서 파일을 받아야 하면 사용자가 메시지에 직접 첨부하도록 안내한다.
 
-[공식 SDK의 블록별 요소](https://github.com/slackapi/node-slack-sdk/blob/main/packages/types/src/block-kit/blocks.ts)에 맞춰 위치를 고른다. 응답을 받아 이어서 일할 때는 `masc_ask`를 쓴다. 직접 작성한 메뉴나 버튼의 `action_id`에 Keeper의 처리기가 자동으로 연결되지는 않는다.
+[Slack 요소 목록](https://docs.slack.dev/reference/block-kit/block-elements/)에서 `Messages`를 지원하는지 확인하고 [공식 SDK의 블록별 요소](https://github.com/slackapi/node-slack-sdk/blob/main/packages/types/src/block-kit/blocks.ts)에 맞춰 위치를 고른다. 응답을 받아 이어서 일할 때는 `masc_ask`를 쓴다. 직접 작성한 메뉴나 버튼의 `action_id`에 Keeper의 처리기가 자동으로 연결되지는 않는다.
 
 | 요소 | 놓을 수 있는 자리 |
 |---|---|
 | 날짜, 시각, 체크박스, 라디오 버튼, 선택 메뉴 | `section.accessory`, `actions`, `input` |
 | 일반 버튼, [워크플로 버튼](https://docs.slack.dev/reference/block-kit/block-elements/workflow-button-element/), 더보기 메뉴 | `section.accessory`, `actions` |
 | [날짜와 시각을 같이 고르는 요소](https://docs.slack.dev/reference/block-kit/block-elements/datetime-picker-element/) | `actions`, `input` |
-| 일반 텍스트, 숫자, 이메일, URL 입력 | `input` |
+| [일반 텍스트 입력](https://docs.slack.dev/reference/block-kit/block-elements/plain-text-input-element/) | `input` |
 
 - [정적 메뉴](https://docs.slack.dev/reference/block-kit/block-elements/select-menu-element/)는 `options`와 `option_groups` 중 하나만 쓴다. 메뉴와 각 그룹은 100개까지, 체크박스와 라디오 버튼은 10개까지, [더보기](https://docs.slack.dev/reference/block-kit/block-elements/overflow-menu-element/)는 5개까지다.
 - [선택지](https://docs.slack.dev/reference/block-kit/composition-objects/option-object/)의 `text`는 75자, `value`는 150자까지다. 선택 메뉴와 더보기의 문구는 `plain_text`다. 체크박스와 라디오 버튼에는 `mrkdwn`도 가능하다. 선택지에 `url`을 쓸 수 있는 곳은 더보기뿐이다.
-- [숫자 입력](https://docs.slack.dev/reference/block-kit/block-elements/number-input-element/)에는 `is_decimal_allowed`를 명시한다. [리치 텍스트 입력](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-input-element/)은 `input` 블록에 두고 `action_id`를 넣는다. 미리 채울 `initial_value`에는 `rich_text` 블록을 넣는다.
+- [화면별 지원 목록](https://docs.slack.dev/block-elements.json)에 따라 숫자·이메일·URL·파일 입력은 모달에서만 쓴다. [리치 텍스트 입력](https://docs.slack.dev/reference/block-kit/block-elements/rich-text-input-element/)은 모달과 홈 탭에서만 가능하다. 메시지에 서식을 넣을 때는 `rich_text`를 쓴다.
 
 ## 표 안의 버튼과 동영상
 

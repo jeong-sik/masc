@@ -6,6 +6,8 @@
  (libraries
   alcotest
   base64
+  eio_main
+  masc_process
   masc
   masc.attachment_store
   masc.gate

@@ -38,7 +38,7 @@ let read_diagnostic = function
   | Read_failed detail -> Keeper_request_failure.sanitize_person_text detail
 ;;
 
-let restore ~store ~keeper ~sha256 (saved : Keeper_chat_types.attachment) =
+let verified_meta ~store ~keeper ~sha256 (saved : Keeper_chat_types.attachment) =
   let open Result.Syntax in
   let read_error summary error =
     Log.Keeper.warn ~keeper_name:keeper "attachment replay: %s (%s)" summary
@@ -60,6 +60,12 @@ let restore ~store ~keeper ~sha256 (saved : Keeper_chat_types.attachment) =
       when Attachment_store.media_kind_of_content meta.content = saved.att_type
            && String.equal (Attachment_store.mime_type_of_content meta.content) saved.mime_type
            && meta.bytes = saved.size ->
-      Ok (of_meta ~name:(Some saved.name) meta)
+      Ok meta
     | Some _ -> Error "The accepted attachment no longer matches its stored metadata"
     | None -> Error "The accepted attachment is missing"
+;;
+
+let restore ~store ~keeper ~sha256 (saved : Keeper_chat_types.attachment) =
+  verified_meta ~store ~keeper ~sha256 saved
+  |> Result.map (of_meta ~name:(Some saved.name))
+;;

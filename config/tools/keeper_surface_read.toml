@@ -24,7 +24,7 @@ slots and an example of their values. Use mode='file' for an earlier upload \
 posted and uploaded by the same Slack principal, or from the current Discord sender in this channel. \
 Pass the exact channel_id, message_id, file_id \
 and, on Slack, thread_ts from the live read. Check reading.status for text, \
-an image, a pending or unavailable reading, video reference or metadata only. \
+an image, a pending or unavailable reading, a video reference or first frame, or metadata only. \
 A re-share or unverified uploader yields metadata without a download. A Slack message lists \
 its files (id, name, mimetype, size; not their contents) and its reactions \
 (name, count, users; count is complete, users may not be), and its 'writer': \
@@ -100,6 +100,14 @@ description = "Required for mode='file'. Exact Slack message ts (including a rep
 name = "file_id"
 type = "string"
 description = "Required for mode='file'. One Slack files[].id or Discord attachments[].id from that message. Never pass a URL or MASC attachment handle."
+
+[[params]]
+name = "video_poster"
+type = "boolean"
+description = """
+Only for mode='file' on a video. Set true for its first frame as an image \
+(reading.status='poster'). It does not show motion or sound. Omit for a video \
+reference only. If the frame cannot be extracted, report that limitation."""
 
 [[params]]
 name = "user_id"

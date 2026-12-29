@@ -631,7 +631,9 @@ let test_historical_upload_reads_the_actual_file () =
   let identity = Outside_text_laws.Slack_account (Some "T1", "U17") in
   let writer = ref W.Principal and live = ref true in
   let transfers = ref 0 and standing_reads = ref 0 in
-  let read ?(source = Keeper_surface_file_content.Slack {sender=identity}) ?(identity = identity)
+  let module Content = Keeper_surface_file_content in
+  let read ?(presentation = Content.As_uploaded)
+        ?(source = Content.Slack {sender=identity}) ?(identity = identity)
         ?(after = Fun.id) ?(observe = fun _ ~kind:_ ~media_type:_ _ -> M.Use_builtin)
         mime bytes =
     let download ~authorize_writer =
@@ -646,7 +648,7 @@ let test_historical_upload_reads_the_actual_file () =
         after ();
         Ok (Keeper_chat_attachment.of_meta ~name:(Some "source") meta)
     in
-    Keeper_surface_file_content.respond ~source ~base_path ~keeper_name ~observe
+    Content.respond ~presentation ~source ~base_path ~keeper_name ~observe
       ~resolve:(M.production_readers ~base_path ~account_request:Runtime_account_access.Operator_call)
       ~standing:(fun () -> incr standing_reads; !writer) ~bound:(fun () -> !live) ~identity
       ~coordinates:["mode", `String "file"; "message_id", `String "42"]
@@ -674,11 +676,14 @@ let test_historical_upload_reads_the_actual_file () =
      Bot_app "B1"; Unknown_writer];
   check int "no download on an ambiguous share" 0 !transfers;
   writer := W.Standing Outside_text_laws.Stranger;
+  let channel_id = "11" in
   let route = Result.get_ok (Keeper_continuation_channel.discord ~guild_id:None
-      ~channel_id:"11" ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"42"
+      ~channel_id ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"42"
       ~user_id:"17" ()) in
-  let discord ?(channel_id = "11") ?(route = Some route) identity =
-    read ~source:(Discord {channel_id; route}) ~identity "text/csv" csv in
+  let discord_source ?(channel_id = channel_id) ?(route = Some route) () =
+    Content.Discord {channel_id; route} in
+  let discord ?channel_id ?route identity =
+    read ~source:(discord_source ?channel_id ?route ()) ~identity "text/csv" csv in
   let account = Outside_text_laws.Discord_account "17" in
   List.iter (fun blocked ->
     check string "metadata only outside the admitted Discord message" "metadata_only" (status blocked))
@@ -706,19 +711,75 @@ let test_historical_upload_reads_the_actual_file () =
      && Attachment_store.can_keeper_read store ~keeper:"other" ~sha256 = Ok false);
   let image = read "image/png" tiny_png in
   check string "image delivered" "image" (status image);
-  (match Client.project_content Mcp ~content:image.raw_output ~content_blocks:image.content_blocks with
-   | Ok [_; item] ->
-     let data = Yojson.Safe.Util.(member "data" item |> to_string) in
-     check string "image holds verified bytes" tiny_png (Base64.decode_exn data)
-   | Ok _ | Error _ -> fail "no image in the tool response");
+  let check_png (r : Keeper_tool_execution.t) =
+    match Client.project_content Mcp ~content:r.raw_output ~content_blocks:r.content_blocks with
+    | Ok [_; item] ->
+      let data = Yojson.Safe.Util.(member "data" item |> to_string) in
+      check string "image holds verified bytes" tiny_png (Base64.decode_exn data)
+    | Ok _ | Error _ -> fail "no image in the tool response"
+  in
+  check_png image;
+  let poster ~meta ~raw_bytes =
+    check string "renderer receives the selected movie" tiny_mp4 raw_bytes;
+    check int "verified source size" (String.length tiny_mp4) meta.Attachment_store.bytes;
+    Ok ("image/png", tiny_png)
+  in
+  let presentation = Content.Video_poster (fun _ -> poster) in
+  let frame = read ~presentation "video/mp4" tiny_mp4 in
+  check string "a still frame is not playback" "poster" (status frame);
+  check_png frame;
+  let discord_frame = read ~presentation ~source:(discord_source ()) ~identity:account
+      "video/mp4" tiny_mp4 in
+  check string "same Discord video projection" "poster" (status discord_frame);
+  check_png discord_frame;
+  let fail_if_called = Content.Video_poster (fun _ ~meta:_ ~raw_bytes:_ ->
+    fail "poster extraction ran without an authorized video") in
+  let wrong = read ~presentation:fail_if_called "text/csv" csv in
+  check bool "a document cannot be used as a video" true
+    (Yojson.Safe.Util.member "error_code" (json wrong) = `String "validation_error");
+  let before = !transfers in
+  writer := Manager;
+  check string "another person's video remains private" "metadata_only"
+    (status (read ~presentation:fail_if_called "video/mp4" tiny_mp4));
+  check int "no video transfer for another person" before !transfers;
+  writer := Principal;
+  List.iter (fun outcome ->
+    let presentation = Content.Video_poster (fun _ ~meta:_ ~raw_bytes:_ -> outcome) in
+    let unavailable = read ~presentation "video/mp4" tiny_mp4 in
+    check string "poster refusal is explicit" "unavailable" (status unavailable);
+    check bool "neither the video nor renderer diagnostics are in the response" true
+      (unavailable.content_blocks = None
+       && not (Astring.String.is_infix ~affix:"private-renderer-path" unavailable.raw_output)))
+    [Error (Attachment_store.Transform_failed "private-renderer-path");
+     Ok ("image/png", tiny_mp4); Ok ("image/jpeg", tiny_png)];
+  let changed = Content.Video_poster (fun _ ~meta ~raw_bytes ->
+    live := false;
+    poster ~meta ~raw_bytes) in
+  let revoked = read ~presentation:changed "video/mp4" tiny_mp4 in
+  check bool "the binding is checked after poster extraction" true
+    (reading revoked = `Null && revoked.content_blocks = None);
+  live := true;
   List.iter (fun transport ->
     List.iter (fun (r : Keeper_tool_execution.t) ->
       match Client.project_content transport ~content:r.raw_output ~content_blocks:r.content_blocks with
       | Ok (_ :: _) -> ()
       | Ok [] -> fail "empty delivery"
-      | Error error -> fail error) [image; result])
+      | Error error -> fail error) [image; frame; discord_frame; result])
     [Client.Codex; Client.Mcp];
-  check string "video explicitly remains a reference" "reference_only" (status (read "video/mp4" tiny_mp4));
+  let from_fields fields =
+    let presentation = Result.get_ok (Content.presentation_of_fields fields) in
+    status (read ~presentation "video/mp4" tiny_mp4)
+  in
+  List.iter (fun fields ->
+    check string "a video defaults to a reference" "reference_only" (from_fields fields))
+    [ []; ["video_poster", `Bool false] ];
+  (* Exercise the real bounded poster path on a truncated movie. Even on
+     hosts without ffmpeg the tool must report the missed frame. *)
+  Eio_main.run (fun env ->
+    Process_eio.init ~cwd_default:env#cwd ~proc_mgr:env#process_mgr ~clock:env#clock;
+    Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+      check string "requesting a frame runs the renderer" "unavailable"
+        (from_fields ["video_poster", `Bool true])));
   let observe _ ~kind:_ ~media_type:_ _ = M.Owned (M.Unavailable M.Invalid_source_reference) in
   let blocked = read ~observe "text/csv" csv in
   check string "a declared reader refusal cannot fall through to text" "unavailable" (status blocked);

@@ -4,7 +4,20 @@ type source =
   | Slack of { sender : Outside_text_writer.identity }
   | Discord of { channel_id : string; route : Keeper_continuation_channel.t option }
 
+type presentation =
+  | As_uploaded
+  | Video_poster of (Attachment_store.t -> meta:Attachment_store.meta -> raw_bytes:string ->
+      (string * string, Attachment_store.derivative_error) result)
+(** [As_uploaded] keeps a video as a reference. [Video_poster] explicitly
+    requests one still image using the store's bounded poster renderer. *)
+
+val presentation_of_fields :
+  (string * Yojson.Safe.t) list -> (presentation, string) result
+(** Select the renderer after the request has checked for duplicate and
+    unexpected keys. Only an explicit boolean [true] requests a frame. *)
+
 val respond :
+  presentation:presentation ->
   source:source -> base_path:string -> keeper_name:string ->
   observe:(Agent_core.History.media_store -> Keeper_media_reading.source_reader) ->
   resolve:Keeper_media_reading.resolver ->

@@ -26,9 +26,9 @@ async function checkRouteText(chip, name, channel = false) {
 export async function checkRackNames({ page, origin, size, capture, choose }) {
   const longName = 'notification-service-channel-review-coordinator'
   const keeper = name => moduleAddrKey({ kind: 'keeper', name })
-  const wire = (id, fromJack, receiver) => ({
+  const wire = (id, fromJack, receiver, gate = null) => ({
     id, fromJack, fromJackProduced: true, toJack: inJack(keeper(receiver), 'inbox'),
-    wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, judge: null, review: null,
+    wake: 'NOW', whenFilter: 'any', excludeActor: false, gate, judge: null, review: null,
     lastSubjectKey: null, lastFiredAt: null, passage: { waiting: null, undelivered: [], recentDeliveries: [] },
   })
   const patch = {
@@ -37,8 +37,9 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     mounted: [], bays: [], layout: null, selfRunningLoop: null, revision: 'b'.repeat(64),
     authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
     cables: [
-      wire('submit', outJack('domain:tasks', 'task_submitted'), longName),
+      wire('submit', outJack('domain:tasks', 'task_submitted'), longName, 'approval_clear'),
       wire('handoff', outJack(keeper(longName), 'verdict_approved'), 'dawn'),
+      wire('hold', outJack('domain:tasks', 'task_submitted'), 'mist', 'false'),
     ],
   }
   for (const cable of patch.cables) assert.ok(parseOutJack(cable.fromJack), 'Unknown output ' + cable.fromJack)
@@ -68,6 +69,53 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   assert.equal(lines, 1, 'The sender crowded out a short receiver')
   await page.locator('.pb-deck-head').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await capture(page, size + '-rack-names')
+  // Saved patches open in view mode. Only editable jacks accept Shift+click.
+  const mode = page.getByTestId('pb-mode-toggle')
+  assert.equal(await mode.getAttribute('data-mode'), 'view')
+  await mode.click()
+  await mode.and(page.locator('[data-mode="edit"]')).waitFor()
+  const output = page.getByTestId('pb-jack-' + patch.cables[0].fromJack)
+  await output.scrollIntoViewIfNeeded()
+  // Observe the actual animation where motion is enabled. Inspect the final
+  // instant before the packet disappears, without a sleep or a screenshot match.
+  const landing = size === 'phone' ? null : await page.getByTestId('patchbay-chassis').evaluateHandle(root => {
+    const sample = { distance: null }
+    function measure(event) {
+      const packet = event.target
+      if (!packet.matches('.pb-pulse-packet[data-preview-stop]')) return
+      const travel = packet.getAnimations().find(a => a.animationName === event.animationName)
+      const id = packet.closest('[data-cable-id]').dataset.cableId
+      const pin = root.querySelector('[data-preview-for="' + id + '"] .pb-preview-stop-pin')
+      travel.currentTime = travel.effect.getComputedTiming().endTime - 0.1
+      const a = packet.querySelector('.pb-bead').getBoundingClientRect()
+      const b = pin.getBoundingClientRect()
+      sample.distance = Math.hypot((a.left + a.right - b.left - b.right) / 2, (a.top + a.bottom - b.top - b.bottom) / 2)
+      root.removeEventListener('animationstart', measure)
+    }
+    root.addEventListener('animationstart', measure)
+    return sample
+  })
+  await output.click({ modifiers: ['Shift'] })
+  if (landing) {
+    await page.waitForFunction(event => event.distance !== null, landing)
+    const distance = await landing.evaluate(event => event.distance)
+    await landing.dispose()
+    assert(distance <= 2, 'Stopped packet missed its pin by ' + distance + 'px')
+    console.info('Patchbay stop distance', distance)
+  }
+  const stops = page.getByRole('group', { name: '미리보기에서 멈춘 연결' })
+  const blocked = stops.getByRole('button', { name: /조건 차단.*mist/ })
+  const conditional = stops.getByRole('button', { name: /사건 확인 필요/ }).filter({ hasText: longName })
+  await blocked.click()
+  assert.equal(await page.getByTestId('patchbay-cable-hold').getByRole('button').getAttribute('aria-pressed'), 'true')
+  await conditional.press('Enter')
+  assert.equal(await blocked.getAttribute('aria-pressed'), 'false')
+  assert.equal(await page.getByTestId('patchbay-cable-submit').getByRole('button').getAttribute('aria-pressed'), 'true')
+  assert.ok(await stops.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await stops.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-rack-branches')
+  await page.getByRole('button', { name: '미리보기 표시 지우기' }).click()
+  await stops.waitFor({ state: 'detached' })
 }
 
 export async function wireContrast(rack, name, state) {

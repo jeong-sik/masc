@@ -77,11 +77,15 @@ describe('patchbay-signal-flow & catenary geometry', () => {
       ['bot', 820, 'top', 380],
     ] as const) {
       for (const selected of [false, true]) {
-        const { mid, arrow } = computeCableGeometry(
+        const { mid, arrow, toMid } = computeCableGeometry(
           { x: 245, y: fromY }, { x: 35, y: toY }, fromShelf, toShelf, 2, corridor, selected,
         )
         expect(mid.y - 11).toBeGreaterThan(corridor.top)
         expect(mid.y + 11).toBeLessThan(corridor.bottom)
+        // A stopped packet runs to the last coordinate of its motion
+        // path. Compare that actual point to the pin after SVG rounding.
+        const [x, y] = toMid.trim().split(/[\s,]+/u).slice(-2).map(Number)
+        expect(Math.hypot(x! - mid.x, y! - mid.y)).toBeLessThan(0.08)
         expect(arrow.x).toBeLessThan(mid.x)
         expect(arrow.x).toBeGreaterThan(35)
       }

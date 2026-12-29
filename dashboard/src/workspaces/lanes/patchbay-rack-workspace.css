@@ -35,6 +35,29 @@
 
 .pb-deck-support:empty { display: none; }
 
+.pb-preview-branches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  gap: var(--sp-2);
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: var(--sp-1);
+}
+.pb-preview-branches .pb-btn {
+  height: auto;
+  padding-block: var(--sp-2);
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.pb-preview-branches strong { color: var(--pb-ochre); }
+.pb-preview-branches [aria-pressed="true"] {
+  border-color: var(--pb-ochre);
+  box-shadow: inset 3px 0 var(--pb-ochre);
+}
+
 .pb-deck-head,
 .pb-deck-actions,
 .pb-deck-legend {

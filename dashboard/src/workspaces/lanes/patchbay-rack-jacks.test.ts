@@ -162,6 +162,40 @@ describe('plugging cables on the rack', () => {
       vi.useRealTimers()
     }
   })
+  it('selects either stopped branch and removes stale reasons when its condition changes', async () => {
+    const snapshot = makeFixtureSnapshot()
+    const patch = snapshot.patches[0]!
+    const line = { ...patch.cables[0]!, fromJack: OUT_JACK, whenFilter: 'any' }
+    await mountRack({ ...snapshot, patches: [{ ...patch, utilities: [], cables: [
+      { ...line, id: 'held', toJack: IN_JACK, gate: 'false' },
+      { ...line, id: 'review', toJack: 'group:reviewers.in.dispatch_one', gate: 'approval_clear' },
+    ] }] })
+    await startEditing(container)
+    const rack = within(container)
+    const preview = () => act(async () => { fireEvent.click(jackEl(OUT_JACK)!, { shiftKey: true }) })
+    const notice = rack.getByRole('status', { name: '신호 미리보기 알림' })
+    expect(notice.textContent?.trim()).toBe('')
+    await preview()
+    expect(notice.textContent).toContain('연결 2개')
+    const group = rack.getByRole('group', { name: '미리보기에서 멈춘 연결' })
+    const choose = (name: RegExp) => act(async () => { fireEvent.click(within(group).getByRole('button', { name })) })
+    const current = (id: string) => within(rack.getByTestId('patchbay-cable-' + id)).getByRole('button').getAttribute('aria-pressed')
+    await choose(/사건 확인 필요/)
+    expect(current('review')).toBe('true')
+    await choose(/조건 차단/)
+    expect(current('review')).toBe('false')
+    expect(current('held')).toBe('true')
+    await act(async () => {
+      fireEvent.change(rack.getByTestId('pb-cable-gate-kind'), { target: { value: 'always_open' } })
+    })
+    expect(group.isConnected).toBe(false)
+    expect(notice.textContent?.trim()).toBe('')
+    await preview()
+    expect(rack.getByTestId('patchbay-cable-held').dataset.previewStop).toBeUndefined()
+    expect(rack.getByTestId('patchbay-cable-review').dataset.previewStop).toBe('dynamic')
+    expect(rack.queryByRole('group', { name: '미리보기에서 멈춘 연결' })).toBeNull()
+  })
+
   it('marks where the live rack preview stops for an approval-dependent Gate', async () => {
     const snapshot = makeFixtureSnapshot()
     const patch = snapshot.patches[0]!

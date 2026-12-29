@@ -32,7 +32,7 @@ export function ToolSplitPreview({ split, target, testedJudge }: {
         </div>
       </div>
       ${source.gate && html`<p>두 선의 통과 조건 · ${humanGateLabel(source.gate)}</p>`}
-      ${expandsAny && html`<p>‘모든 호출’을 위 작업들로 나눕니다. 나중에 서버에 추가되는 작업은 자동으로 포함되지 않습니다.</p>`}
+      ${expandsAny && html`<p>‘모든 호출’을 위 작업들로 나눕니다. 나중에 서버에 추가되는 작업은 이 두 심판을 거치지 않고 기존 Gate 설정을 따릅니다.</p>`}
     </div>
   `
 }

@@ -683,20 +683,35 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
 
   // Let channel-check take both posting destinations, then move only the
   // local replies. Inspect all three cables after the split.
+  await activate(openWiring)
+  await effect.waitFor({ state: 'hidden' })
   await inspector.getByRole('checkbox', { name: '같은 대화에 게시' }).check()
-  await effect.selectOption('answers_here')
-  const split = wiring.getByRole('button', { name: '이 작업만 분리' })
-  await activate(split)
+  const pick = inspector.getByRole('combobox', { name: '분리할 작업' })
+  const launch = inspector.getByRole('button', { name: '분리 미리보기' })
+  assert.equal(await launch.isDisabled(), true, 'A split needs an explicit action')
+  await pick.selectOption('answers_here')
+  await pick.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  for (const control of [pick, launch]) {
+    assert.ok(await control.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(box.right - 8, box.top + box.height / 2)
+      return box.left >= 0 && box.right <= innerWidth + 1 && el.contains(hit)
+    }), 'An inspector split control is out of reach')
+  }
+  await capture(page, size + '-approval-tool-pick')
+  await activate(launch)
   const target = wiring.getByRole('combobox', { name: '패치 심판' })
   await target.and(page.locator(':focus')).waitFor()
+  assert.equal(await effect.inputValue(), 'answers_here')
   await target.selectOption('code-check')
   await activate(wiring.getByRole('button', { name: '분리 취소' }))
-  await split.and(page.locator(':focus')).waitFor()
-  await activate(split)
+  await launch.and(page.locator(':focus')).waitFor()
+  await activate(wiring.getByRole('button', { name: '이 작업만 분리' }))
   assert.equal(await target.inputValue(), '', 'The cancelled judge is still selected')
   await activate(wiring.getByRole('button', { name: '새 심판 만들기' }))
   await wiring.getByTestId('pb-judge-id').fill('reply-check')
-  await instructions.fill('원래 대화에서 요청한 내용만 담았는지 확인합니다.')
+  const replyInstructions = '원래 대화에서 요청한 내용만 담았는지 확인합니다.'
+  await instructions.fill(replyInstructions)
   const preview = wiring.getByRole('group', { name: '분리 미리보기' })
   await reveal(preview)
   assert.ok(await preview.evaluate(region => [...region.querySelectorAll('strong')].every(el => {
@@ -708,7 +723,18 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await inspector.and(page.locator(':focus')).waitFor()
   assert.equal(await inspector.getByTestId('pb-cable-judge').inputValue(), 'reply-check')
   await reveal(local)
+  if (phone) {
+    assert.ok(await local.evaluate(paths => [...paths.querySelectorAll('button')].every(button => {
+      const box = button.getBoundingClientRect()
+      return box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 &&
+        button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+    })), 'Keep each of the three tasks, judges and instruction controls reachable together on the phone')
+  }
   await capture(page, size + '-approval-tool-separated')
+  const replies = local.locator('.pb-node-path').filter({ has: page.getByRole('button', { name: /같은 대화에 게시/ }) })
+  await activate(replies.getByRole('button', { name: /전용 지시문/ }))
+  const focusedInstructions = page.getByTestId('pb-judges').getByTestId('pb-judge-instructions').and(page.locator(':focus'))
+  assert.equal(await focusedInstructions.inputValue(), replyInstructions, 'The reply branch opened the wrong instructions')
   for (const [task, judge] of [
     ['같은 대화에 게시', 'reply-check'], ['다른 대화에 게시', own.id], ['코드 실행', 'code-check'],
   ]) {
@@ -717,5 +743,5 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
     assert.equal(await selectedEffects.count(), 1)
     assert.ok(await inspector.getByRole('checkbox', { name: task }).isChecked())
   }
-  console.info('Patchbay split', size, 'cancelled once, then checked replies, channel posts and code separately')
+  console.info('Patchbay split', size, 'returned to the inspector on cancel, then checked replies, channel posts and code separately')
 }

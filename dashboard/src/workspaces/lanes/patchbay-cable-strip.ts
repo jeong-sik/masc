@@ -1,6 +1,6 @@
 /** The second bar of the rack while a cable is picked: when it delivers, what it lets through, and its record. */
 
-import { useId, useState, type Ref, type SyntheticEvent } from 'react'
+import { useId, useState, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { formatDateTimeKo } from '../../lib/format-time'
 import type { ReadCablePassages } from '../../patchbay/cable-passages'
@@ -89,6 +89,7 @@ export interface CableStripProps {
   readonly writers: readonly string[]
   /** The kinds of tool call the approval rules name, for a tool cable's filter. */
   readonly effects: readonly string[]
+  readonly toolSplit?: ReactNode
   readonly canListSlackGuests: boolean
   /** The Keeper's Slack channels, undefined while they are not read. */
   readonly slackChannels: SlackAppChannels | undefined
@@ -298,6 +299,7 @@ export function CableStrip(props: CableStripProps) {
         ${judges.length === 0 && html`
           <span className="pb-empty-note" data-testid="pb-cable-judge-none">「도구 호출 심판」에 먼저 추가하세요</span>
         `}
+        ${props.toolSplit}
         <${ToolEffects}
           value=${cable.whenFilter}
           effects=${props.effects}

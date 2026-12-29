@@ -204,6 +204,10 @@ dialog img { display: block; }
 }
 @media (max-width: 940px) {
   .split { grid-template-columns: minmax(0, 1fr); }
+  .split-example, .split-example .panel { gap: var(--sp-2); }
+  .split-example aside { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .split-example aside > :is(h2, p) { grid-column: 1 / -1; }
+  .split-example aside button { padding-inline: var(--sp-1); text-wrap: balance; }
   .bar { flex-wrap: wrap; padding-block: 8px; gap: 6px; }
   nav { order: 1; flex-basis: 100%; }
   nav a { text-align: center; flex: 1; padding-inline: 5px; }

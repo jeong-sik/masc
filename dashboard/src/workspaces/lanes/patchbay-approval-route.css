@@ -270,3 +270,43 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   .pb-node-value { text-align: start; }
   .pb-decision-path { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Keep the two inputs to each judge together. The tool call arrives
+   from above, the instructions from the right. */
+@container (max-width: 660px) {
+  .pb-local-judge-paths .pb-node-path {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--sp-5) minmax(0, 1fr);
+    grid-template-rows: auto 16px auto;
+  }
+  .pb-local-judge-paths .pb-node-title { max-width: 100%; }
+  .pb-local-judge-paths .pb-approval-node:first-child {
+    grid-area: 1 / 1 / 2 / -1;
+    flex-wrap: wrap;
+  }
+  .pb-local-judge-paths .pb-node-edge {
+    grid-area: 2 / 1;
+    align-self: stretch;
+    justify-self: center;
+  }
+  .pb-local-judge-paths .pb-node-edge + .pb-approval-node {
+    grid-row: 3;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    padding-inline: var(--sp-2);
+    gap: var(--sp-0);
+  }
+  .pb-local-judge-paths .pb-node-edge + .pb-approval-node .pb-node-value { text-align: start; }
+  .pb-local-judge-paths .pb-node-edge[data-input="true"] {
+    grid-area: 3 / 2;
+    align-self: center;
+    justify-self: stretch;
+    border-inline-start: none;
+    border-block-start: 1.5px solid currentColor;
+  }
+  .pb-local-judge-paths .pb-node-edge[data-input="true"]::after {
+    inset: -4px 6px auto auto;
+    transform: rotate(45deg);
+  }
+}

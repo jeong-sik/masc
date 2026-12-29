@@ -1,26 +1,35 @@
 /** The rack can start a tool cable before the patch has a judge. The chosen
  *  effect never widens to "any" while the two ends are being connected. */
-import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import {
+  useId, useImperativeHandle, useLayoutEffect, useRef, useState,
+  type ChangeEvent, type KeyboardEvent, type MouseEvent, type RefObject,
+} from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { effectFilterLabel, parseEffectFilter } from '../../patchbay/patchbay-effect-filter'
-import type { PatchbayJudge, PatchbayPatch } from '../../patchbay/patchbay-model'
-import { splitToolScope, type ToolConnection } from '../../patchbay/patchbay-tool-branch'
+import { parseOutJack, type PatchbayCable, type PatchbayJudge, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { splitToolScope, type ToolConnection, type ToolSplit } from '../../patchbay/patchbay-tool-branch'
 import { ApprovalEdge } from './patchbay-approval-nodes'
 import { NewJudge, type JudgeEntry } from './patchbay-judges'
 import { keeperKey } from './patchbay-rack-helpers'
 import { ToolSplitPreview } from './patchbay-tool-split'
 
-interface Props {
+export type StartToolSplit = (keeper: string, plan: ToolSplit, origin: HTMLButtonElement | null) => void
+
+interface ToolScope {
   readonly patch: PatchbayPatch
   readonly peers: readonly PatchbayPatch[]
   readonly keepers: readonly string[]
-  readonly preferred?: string
   readonly effects: readonly string[]
   readonly pause: string | null
   readonly entry: JudgeEntry
+  readonly fromCable: RefObject<StartToolSplit | null>
+}
+
+interface Props extends ToolScope {
+  readonly preferred?: string
   readonly startEditing?: () => void
   readonly inspect: (id: string) => void
   readonly connect: (request: ToolConnection) => boolean
@@ -41,23 +50,69 @@ function claims(keeper: string, effect: string) {
   })
 }
 
-export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, entry, startEditing, inspect, connect }: Props) {
+function matchingWires({ patch, peers, effects }: ToolScope, keeper: string, effect: string) {
+  const match = claims(keeper, effect)
+  const local = match(patch)
+  const other = peers.flatMap(match)
+  const source = local.length === 1 && !other.length ? local[0]?.cable : null
+  const candidate = source && patch.judges?.some(row => row.id === source.judge)
+    ? splitToolScope(source, effect, effects) : null
+  return { local, other, source, candidate }
+}
+
+/** The inspector can enter the same editor from either rack mode. A pick
+ *  belongs to this cable, including its filter, condition and original judge. */
+export function SplitFromCable({ scope, cable }: { readonly scope: ToolScope; readonly cable: PatchbayCable }) {
+  const [picked, pick] = useState('')
+  const from = parseOutJack(cable.fromJack)
+  if (from?.owner.kind !== 'keeper' || from.port.kind !== 'tool_input') return null
+  const keeper = from.owner.name
+  if (!scope.keepers.includes(keeper)) return null
+  const options = scope.effects.flatMap(effect => {
+    const { candidate } = matchingWires(scope, keeper, effect)
+    return candidate?.source.id === cable.id ? [candidate] : []
+  })
+  if (!options.length) return null
+  const plan = options.find(item => item.key === picked)
+  const reason = scope.pause ?? (scope.entry.value ? '작성 중인 심판을 먼저 추가하거나 취소하세요.' : null)
+  return html`
+    <div className="pb-split-pick">
+      <label>분리할 작업
+        <select className="pb-dsl-select" value=${plan?.effect ?? ''} disabled=${!!reason}
+          onChange=${(event: ChangeEvent<HTMLSelectElement>) =>
+            pick(options.find(item => item.effect === event.currentTarget.value)?.key ?? '')}>
+          <option value="">작업 선택</option>
+          ${options.map(item => html`<option key=${item.effect} value=${item.effect}>${approvalRuleLabel(item.effect)}</option>`)}
+        </select>
+      </label>
+      <button type="button" className="pb-btn" disabled=${!!reason || !plan}
+        onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+          if (plan && !reason) scope.fromCable.current?.(keeper, plan, event.currentTarget)
+        }}>분리 미리보기</button>
+      ${reason && html`<span>${reason}</span>`}
+    </div>
+  `
+}
+
+export function ToolWiring(props: Props) {
+  const { patch, keepers, preferred, effects, pause, entry, startEditing, inspect, connect } = props
   const wiring = entry.value?.wiring
   const [picked, pick] = useState(wiring?.keeper ?? preferred ?? (keepers.length === 1 ? keepers[0]! : ''))
   const [task, choose] = useState(wiring?.effect ?? '')
   const [assignment, assign] = useState('')
-  const [dividing, divide] = useState<string | null>(null)
+  const [dividing, divide] = useState<{ key: string; origin: HTMLButtonElement | null } | null>(null)
   const [open, show] = useState(!!wiring)
   const id = useId()
   const judgePicker = useRef<HTMLSelectElement>(null)
   const firstAction = useRef<HTMLButtonElement>(null)
   const splitButton = useRef<HTMLButtonElement>(null)
-  const focusAfter = useRef<'new' | 'pick' | 'split' | null>(null)
+  const focusAfter = useRef<'new' | 'pick' | 'split' | HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
-    if (!focusAfter.current) return
-    const target = focusAfter.current === 'new' ? entry.field.current
-      : focusAfter.current === 'split' && splitButton.current ? splitButton.current
-      : judgePicker.current ?? firstAction.current
+    const next = focusAfter.current
+    if (!next) return
+    const target = typeof next === 'object' && next.isConnected && !next.disabled ? next
+      : next === 'new' ? entry.field.current
+      : next !== 'pick' && splitButton.current ? splitButton.current : judgePicker.current ?? firstAction.current
     focusAfter.current = null
     if (target && !target.disabled) target.focus()
     else entry.opener.current?.focus()
@@ -68,18 +123,30 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
   const effect = wiring?.effect ?? task
   const missingKeeper = keeper !== '' && !keepers.includes(keeper)
   const missingTask = effect !== '' && !effects.includes(effect)
-  const match = open && keeper && effect && !missingKeeper && !missingTask ? claims(keeper, effect) : null
-  const local = match ? match(patch) : []
-  const other = match ? peers.flatMap(match) : []
-  const source = local.length === 1 && !other.length ? local[0]?.cable : null
-  const candidate = source && judges.some(row => row.id === source.judge)
-    ? splitToolScope(source, effect, effects) : null
-  const requested = wiring ? wiring.splitKey : dividing
+  const match = open && keeper && effect && !missingKeeper && !missingTask ? matchingWires(props, keeper, effect) : null
+  const { local, other, source, candidate } = match ?? { local: [], other: [], source: null, candidate: null }
+  const requested = wiring ? wiring.splitKey : dividing?.key ?? null
   const split = candidate?.key === requested ? candidate : null
   const choices = judges.filter(row => row.id !== split?.judge)
   const judge = choices.some(row => row.id === assignment) ? assignment : ''
   const reset = () => { assign(''); divide(null) }
   const paused = pause ?? (entry.pending?.wiring === null ? '작성 중인 심판을 먼저 추가하거나 취소하세요.' : null)
+  const startSplit: StartToolSplit = (name, plan, origin) => {
+    if (paused || wiring || (origin && entry.value)) return
+    focusAfter.current = 'pick'
+    pick(name)
+    choose(plan.effect)
+    assign('')
+    divide({ key: plan.key, origin })
+    show(true)
+    startEditing?.()
+  }
+  useImperativeHandle(props.fromCable, () => startSplit)
+  const cancel = () => {
+    focusAfter.current = requested ? dividing?.origin ?? 'split' : 'pick'
+    reset()
+    if (wiring) entry.clear()
+  }
   const reason = paused ?? (missingKeeper || missingTask ? '선택한 Keeper나 작업이 목록에 없습니다. 다시 확인해 주세요.'
     : !match ? 'Keeper와 작업을 고르면 연결된 케이블을 먼저 확인합니다.'
     : requested && !split ? '기존 연결이나 작업 범위가 바뀌었습니다. 분리를 취소하고 다시 확인하세요.'
@@ -101,12 +168,7 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
           ${cable.judge || '심판 미지정'} · 케이블 열기${local.length > 1 && ` · ${cable.id}`}
         </button>`)}
       ${candidate && !wiring && html`<button type="button" className="pb-btn" ref=${splitButton} disabled=${!!paused}
-        onClick=${() => {
-          focusAfter.current = 'pick'
-          assign('')
-          divide(candidate.key)
-          startEditing?.()
-        }}>이 작업만 분리</button>`}
+        onClick=${() => startSplit(keeper, candidate, null)}>이 작업만 분리</button>`}
     `
     if (!requested && other.length) return html`<strong>다른 패치의 케이블 확인</strong>`
     if (startEditing) return html`<button type="button" className="pb-btn" disabled=${!!paused}
@@ -183,13 +245,12 @@ export function ToolWiring({ patch, keepers, preferred, effects, peers, pause, e
               <button type="button" className="pb-btn" disabled=${!!reason || !judge}
                 onClick=${() => submit(judge)}>초안에서 분리</button>
             `}
-            <button type="button" className="pb-btn pb-btn--quiet"
-              onClick=${() => { focusAfter.current = 'split'; reset() }}>분리 취소</button>
+            <button type="button" className="pb-btn pb-btn--quiet" onClick=${cancel}>분리 취소</button>
           </div>`}
           ${wiring && html`<div className="pb-approval" hidden=${!!startEditing}><${NewJudge} entry=${entry} takenIds=${judges.map(row => row.id)}
             onAdd=${submit} disabled=${!!reason}
             submitLabel=${requested ? '심판을 만들고 초안에서 분리' : '심판과 케이블을 초안에 추가'}
-            onCancel=${() => { focusAfter.current = requested ? 'split' : 'pick'; reset(); entry.clear() }} /></div>`}
+            onCancel=${cancel} /></div>`}
         `}
       </div>
     </section>

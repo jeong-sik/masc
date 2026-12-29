@@ -42,6 +42,7 @@ export const scenes: readonly { name: string; shots: readonly { id: string; labe
     { id: 'approval-route-local', label: '패치 지시문' },
     { id: 'approval-tool-start', label: '전용 심판 만들기' },
     { id: 'approval-tool-branches', label: '작업별 심판 연결' },
+    { id: 'approval-tool-pick', label: '선에서 작업 선택' },
     { id: 'approval-tool-split', label: '분리 미리보기' },
     { id: 'approval-tool-separated', label: '작업을 나눈 초안' },
     { id: 'approval-decision-trace', label: '최근 결정' },

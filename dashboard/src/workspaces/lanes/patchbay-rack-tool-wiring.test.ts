@@ -186,6 +186,67 @@ describe('connecting a Keeper to a patch judge', () => {
     })
   })
 
+  it('starts from the inspected wire in view mode and returns to it on cancel before moving just the chosen action', async () => {
+    const saves: Array<{ id: string; toml: string }> = []
+    const second = {
+      ...bundled, fromJack: 'keeper:b-2.out.tool_input', toJack: 'keeper:b-2.in.tool_run',
+      whenFilter: 'effect:posts_elsewhere,runs_code',
+    }
+    await mountRack(snapshot({
+      cables: [second], judges: [team, { id: 'code', order: null, instructions: 'Review commands.' }],
+    }), { savedCalls: saves })
+    await click(within(q('pb-local-judges')!).getByRole('button', { name: /b-2/ }))
+    const inspector = within(container).getByRole('complementary', { name: '선택한 연결' })
+    const choices = within(inspector).getByRole('combobox', { name: '분리할 작업' })
+    expect(within(choices).queryByRole('option', { name: '같은 대화에 게시' })).toBeNull()
+    const preview = within(inspector).getByRole('button', { name: '분리 미리보기' })
+    expect(preview).toHaveProperty('disabled', true)
+    await select(choices, 'runs_code')
+    await click(preview)
+    const panel = within(q('pb-tool-wiring')!)
+    expect(panel.getByRole('combobox', { name: 'Keeper' })).toHaveProperty('value', 'b-2')
+    expect(panel.getByRole('combobox', { name: '검토할 작업' })).toHaveProperty('value', 'runs_code')
+    const target = () => panel.getByRole('combobox', { name: '패치 심판' })
+    expect(document.activeElement).toBe(target())
+    expect(leavePage()).toBe(false)
+    await click(panel.getByRole('button', { name: '분리 취소' }))
+    expect(document.activeElement).toBe(preview)
+    await click(preview)
+    await select(target(), 'code')
+    await click(panel.getByRole('button', { name: '초안에서 분리' }))
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'code')
+    expect(within(inspector).queryByRole('button', { name: '분리 미리보기' })).toBeNull()
+    expect(saves).toEqual([])
+    await click(saveButton())
+    expect(parseToml(saves[0]!.toml)).toMatchObject({
+      cables: [
+        { id: second.id, from: second.fromJack, to: second.toJack, when: 'effect:posts_elsewhere', judge: 'team' },
+        { from: second.fromJack, to: second.toJack, when: 'effect:runs_code', judge: 'code' },
+      ],
+    })
+  })
+
+  it('cancels only the split, not instructions entered separately in the list of judges', async () => {
+    await mountRack(snapshot({ cables: [bundled], judges: [team] }))
+    await click(within(q('pb-local-judges')!).getByRole('button', { name: /b-1/ }))
+    const inspector = within(within(container).getByRole('complementary', { name: '선택한 연결' }))
+    await select(inspector.getByRole('combobox', { name: '분리할 작업' }), 'runs_code')
+    const preview = inspector.getByRole('button', { name: '분리 미리보기' })
+    await click(preview)
+    const judges = within(q('pb-judges')!)
+    await click(judges.getByText(/도구 호출 심판/))
+    await click(judges.getByTestId('pb-judge-start'))
+    const writing = within(judges.getByTestId('pb-judge-new'))
+    await input(writing.getByTestId('pb-judge-instructions'), 'Save this for later.')
+    expect(preview).toHaveProperty('disabled', true)
+    await click(within(q('pb-tool-wiring')!).getByRole('button', { name: '분리 취소' }))
+    expect(within(judges.getByTestId('pb-judge-new')).getByTestId('pb-judge-instructions'))
+      .toHaveProperty('value', 'Save this for later.')
+    expect(leavePage()).toBe(true)
+    await click(writing.getByRole('button', { name: '취소' }))
+    expect(leavePage()).toBe(false)
+  })
+
   it('keeps the unfinished judge without replacing a changed source, expanding new effects or overriding a peer', async () => {
     const data = snapshot({ cables: [bundled], judges: [team] })
     const original = data.patches[0]!
@@ -224,6 +285,7 @@ describe('connecting a Keeper to a patch judge', () => {
     expect(panel.queryByRole('button', { name: '이 작업만 분리' })).toBeNull()
     await click(panel.getByRole('button', { name: /케이블 열기/ }))
     expect(document.activeElement).toBe(within(container).getByRole('complementary', { name: '선택한 연결' }))
+    expect(within(container).queryByRole('button', { name: '분리 미리보기' })).toBeNull()
     expect(leavePage()).toBe(false)
   })
 
@@ -368,6 +430,7 @@ describe('connecting a Keeper to a patch judge', () => {
     expect(q('pb-cable-judge')).toHaveProperty('value', 'code')
     await click(panel.getByRole('button', { name: /post.*케이블 열기/ }))
     expect(q('pb-cable-judge')).toHaveProperty('value', 'post')
+    expect(within(container).queryByRole('combobox', { name: '분리할 작업' })).toBeNull()
     expect(leavePage()).toBe(false)
   })
 
@@ -411,7 +474,11 @@ describe('connecting a Keeper to a patch judge', () => {
     { isAdmin: true, canWrite: true, personal: false, editable: false },
   ])('keeps the shortcut inside the operator patch boundary %o', async ({ isAdmin, canWrite, personal, editable }) => {
     const access = { editable, deletable: editable, owner: personal ? { id: 'self', mine: true } : null }
-    await mountRack(snapshot({ access }), { isAdmin, canWrite })
+    await mountRack(snapshot({ access, cables: [bundled], judges: [team] }), { isAdmin, canWrite })
     expect(q('pb-tool-wiring')).toBeNull()
+    await click(within(q('pb-local-judges')!).getByRole('button', { name: /b-1/ }))
+    const inspector = within(container).getByRole('complementary', { name: '선택한 연결' })
+    expect(within(inspector).queryByRole('combobox', { name: '분리할 작업' })).toBeNull()
+    expect(leavePage()).toBe(false)
   })
 })

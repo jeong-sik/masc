@@ -88,7 +88,7 @@ type cable_lines_view = {
 type passages = {
   passage_reading : (Patchbay_passage_store.reading, string) result;
   rows_waiting : (Patchbay_passage.waitings, string) result;
-  rows_pending : float option Patchbay_passage.Row_map.t;
+  rows_pending : Keeper_patchbay_turns.running option Patchbay_passage.Row_map.t;
       (* The rows the queues that were read hold, by Keeper and event id. *)
   queues_unread : Set.Make(String).t;
       (* The Keepers whose queue was not read. *)
@@ -100,4 +100,6 @@ val load_passages : config:Workspace_utils.config -> passages
 
 val project_cable_passage : passages -> patch_id:string -> cable:Patchbay_signal.cable -> string option * float option * cable_passage_view option
 
-val view_cable_lines : config:Workspace_utils.config -> reads_keeper:(string -> bool) -> patch_id:string -> cable_id:string -> ends:Patchbay_signal.cable_ends -> limit:int -> (cable_lines_view, string) result
+val view_cable_lines : config:Workspace_utils.config -> reads_keeper:(string -> bool) ->
+  history_for:Agent_core_sha256.t option -> patch_id:string -> cable_id:string ->
+  ends:Patchbay_signal.cable_ends -> limit:int -> (cable_lines_view, string) result

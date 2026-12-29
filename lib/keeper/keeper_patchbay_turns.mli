@@ -9,23 +9,22 @@ type attempt = {
 }
 
 type boundary = Log_start | Window_limit | Read_error
-
+type running = { running_ref : Ids.Turn_ref.t; started_at : float }
 type history = {
   attempts : attempt list; (** Oldest first in log order, once per turn. *)
   boundary : boundary;
-  running_since : float option; (** Start time from the queue, if taken. *)
+  running_since : float option;
+  (** A close for this same turn supersedes a stale registry observation. *)
 }
 
-(** The selected lines and the latest {!Keeper_turn_log_finished.page_size}
-    finished turns per recipient. A missing match contributes no attempt, even
-    if the actual event is further back. A Keeper the reader cannot see has
-    no turn evidence and no turn log scan. The returned function checks the
-    delivery outcome and both parts of the key, including the Keeper.
-    [None] for a delivery that did not add a row or whose recipient
-    cannot be read. A queued event can already have closed attempts. *)
+(** Only a delivered row matching [history_for] can read a turn log.
+    No selection, no scan. Read at most {!Keeper_turn_log_finished.page_size}
+    closed turns once per authorized recipient, even for a row still queued.
+    A missing attempt outside the window cannot establish non-delivery. *)
 val for_lines :
+  history_for:Agent_core_sha256.t option ->
   config:Workspace.config ->
   reads_keeper:(string -> bool) ->
-  pending:float option Patchbay_passage.Row_map.t ->
+  pending:running option Patchbay_passage.Row_map.t ->
   Patchbay_passage.t list ->
   Patchbay_passage.t -> history option

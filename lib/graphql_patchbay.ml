@@ -2021,7 +2021,7 @@ let make_fields (type ctx)
     Schema.io_field "patchbayCablePassages"
       ~doc:
         "The newest lines the passage record holds for one cable's two jacks. \
-         Nothing is stored."
+         Select an eventRef with historyForEvent to read its receiving turns."
       ~typ:(Schema.non_null passage_lines_result_typ)
       ~args:
         Arg.
@@ -2030,19 +2030,24 @@ let make_fields (type ctx)
           ; arg "fromJack" ~typ:(non_null string)
           ; arg "toJack" ~typ:(non_null string)
           ; arg "limit" ~typ:(non_null int)
-          ; arg "readTurns" ~typ:bool
+          ; arg "historyForEvent" ~typ:string
           ]
-      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit read_turns ->
+      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit history_for_event ->
         if limit < 1 then Error (Gql_field_error.Failed "limit must be at least 1")
         else
           match authorize_cable_passages info.ctx with
           | Error err -> Error err
           | Ok (config, access) -> (
-              let reads_keeper =
-                match read_turns with
-                | Some true -> reads_keeper info.ctx
-                | Some false | None -> Fun.const false
+              let open Result.Syntax in
+              let* history_for =
+                match history_for_event with
+                | None -> Ok None
+                | Some reference ->
+                    (match Agent_core_sha256.of_hex reference with
+                     | Ok digest -> Ok (Some digest)
+                     | Error _ -> Error (Gql_field_error.Failed "historyForEvent must be an eventRef"))
               in
+              let reads_keeper = reads_keeper info.ctx in
               match Patchbay_first_class.parse_out_jack from_jack with
               | Error detail ->
                   Error (Gql_field_error.Failed ("invalid fromJack: " ^ detail))
@@ -2060,7 +2065,7 @@ let make_fields (type ctx)
                                  ~config_root:(Patch_store.config_root_of config) ~access
                              in
                              match
-                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~patch_id ~cable_id
+                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~history_for ~patch_id ~cable_id
                                  ~ends ~limit
                              with
                              | Ok lines ->

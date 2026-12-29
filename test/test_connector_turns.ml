@@ -1093,9 +1093,9 @@ let test_cable_event_turn () =
   let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = envelope.event_id}] 1 in
   let read ~reads_keeper variables =
     query ws ~reads_keeper ~variables
-      {|query CableTurns($readTurns: Boolean) {
+      {|query CableTurns($historyForEvent: String) {
         patchbayCablePassages(patchId: "calls", cableId: "called",
-          fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, readTurns: $readTurns) {
+          fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, historyForEvent: $historyForEvent) {
           ... on PatchbayCablePassageLines {
             newest {
               subjectKey eventRef
@@ -1106,28 +1106,34 @@ let test_cable_event_turn () =
       }|}
     |> answered "event" |> member "patchbayCablePassages" |> member "newest" |> Yojson.Safe.Util.to_list
   in
-  let history pending =
-    T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha") ~pending [line; same_subject]
+  let reference (item : P.t) = Agent_core_sha256.digest_string item.envelope.event_id in
+  let history ?(reads_keeper = String.equal "alpha") pending item =
+    T.for_lines ~history_for:(Some (reference item)) ~config:ws.config ~reads_keeper
+      ~pending [line; same_subject; item] item
   in
+  let lookup item =
+    match history P.Row_map.empty item with
+    | Some result -> result
+    | None -> Alcotest.fail "selected delivery has no history"
+  in
+  let active number = Some { T.running_ref = turn_ref "alpha" number; started_at = ws.now } in
   let held when_taken = P.Row_map.singleton ("alpha", envelope.event_id) when_taken in
-  let unclosed pending expected =
+  let waiting ~pending ~closed ~running =
     match history pending line with
-    | Some { running_since; attempts = []; boundary = T.Log_start } ->
-        Alcotest.(check (option (float 0.))) "running reflects the queue" expected running_since
-    | _ -> Alcotest.fail "an unclosed turn contributed a closed attempt"
+    | Some {attempts; running_since; boundary = T.Log_start} ->
+        Alcotest.(check bool) "keeps prior failures even when queued" true
+          (List.map (fun (a : T.attempt) -> a.outcome) attempts = closed);
+        Alcotest.(check bool) "only a genuinely open turn is running" true (running_since = running)
+    | _ -> Alcotest.fail "the pending row hid turn evidence"
   in
-  unclosed (held None) None;
-  unclosed (held (Some ws.now)) (Some ws.now);
-  unclosed P.Row_map.empty None;
+  waiting ~pending:(held None) ~closed:[] ~running:None;
+  waiting ~pending:(held (active 1)) ~closed:[] ~running:(Some ws.now);
+  waiting ~pending:P.Row_map.empty ~closed:[] ~running:None;
   close_turn ws "alpha" ~outcome:Turn_log.Errored ~opened ~closes:1 ();
-  let failed_before_retry pending expected =
-    match history pending line with
-    | Some {running_since; attempts = [{outcome = Turn_log.Errored; _}]; boundary = T.Log_start} ->
-        Alcotest.(check (option (float 0.))) "the queue reports the running start" expected running_since
-    | _ -> Alcotest.fail "a pending row hid an earlier failure"
-  in
-  failed_before_retry (held None) None;
-  failed_before_retry (held (Some ws.now)) (Some ws.now);
+  let closed = [Turn_log.Errored] in
+  waiting ~pending:(held None) ~closed ~running:None;
+  waiting ~pending:(held (active 1)) ~closed ~running:None;
+  waiting ~pending:(held (active 2)) ~closed ~running:(Some ws.now);
   let newer = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = "other"}; by_schedule "digest"] 2 in
   close_turn ws "alpha" ~opened:newer ~closes:2 ();
   let tick occurrence_id =
@@ -1137,19 +1143,19 @@ let test_cable_event_turn () =
     {line with envelope; ends}
   in
   let due, later = tick "occ-1", tick "occ-2" in
-  let observed = T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha")
-      ~pending:P.Row_map.empty [due; later] in
-  (match observed due with
-   | Some { attempts = [{turn_ref = actual; _}]; _ } ->
+  (match (lookup due).attempts with
+   | [{turn_ref = actual; _}] ->
        Alcotest.(check string) "the same schedule occurrence" (Ids.Turn_ref.to_string (turn_ref "alpha" 2))
          (Ids.Turn_ref.to_string actual)
    | _ -> Alcotest.fail "no turn for the scheduled wake");
-  (match observed later with
-   | Some { attempts = []; running_since = None; _ } -> ()
+  (match lookup later with
+   | { attempts = []; running_since = None; _ } -> ()
    | _ -> Alcotest.fail "a later occurrence has no result");
-  let hidden = T.for_lines ~config:ws.config ~reads_keeper:(Fun.const false)
-      ~pending:(held (Some ws.now)) [line] in
-  Alcotest.(check bool) "private running turn and previous attempts withheld" true (hidden line = None);
+  let hidden = history ~reads_keeper:(Fun.const false) (held (active 2)) line in
+  Alcotest.(check bool) "private running turn and previous attempts withheld" true (hidden = None);
+  let unselected = T.for_lines ~config:ws.config ~history_for:None
+      ~reads_keeper:(fun _ -> Alcotest.fail "list read asked for a turn") ~pending:P.Row_map.empty [line] in
+  Alcotest.(check bool) "list read skips all turn lookups" true (unselected line = None);
   let without_turns why rows =
     Alcotest.(check int) (why ^ " keeps both deliveries") 2 (List.length rows);
     List.iter
@@ -1158,19 +1164,19 @@ let test_cable_event_turn () =
         Alcotest.(check bool) (why ^ " hides turn history") true (member "turnHistory" row = `Null))
       rows
   in
-  let requested = ["readTurns", `Bool true] in
+  let requested = ["historyForEvent", `String (Agent_core_sha256.to_hex (reference line))] in
   without_turns "private recipient" (read ~reads_keeper:(Fun.const false) requested);
   let allowed = read ~reads_keeper:(String.equal "alpha") in
   without_turns "no request" (allowed []);
-  without_turns "null request" (allowed ["readTurns", `Null]);
-  without_turns "disabled request" (allowed ["readTurns", `Bool false]);
+  without_turns "null request" (allowed ["historyForEvent", `Null]);
+  without_turns "unrelated event" (allowed ["historyForEvent", `String (Agent_core_sha256.hex "elsewhere")]);
   (match allowed requested with
    | [different; matching] ->
        Alcotest.(check bool) "same subject, distinct events" true
          (member "subjectKey" matching = member "subjectKey" different
           && member "eventRef" matching <> member "eventRef" different);
        let attempts row = member "turnHistory" row |> member "attempts" |> Yojson.Safe.Util.to_list in
-       Alcotest.(check int) "no inference from subject" 0 (List.length (attempts different));
+       Alcotest.(check bool) "no inference from subject" true (member "turnHistory" different = `Null);
        (match attempts matching with
         | [attempt] ->
             Alcotest.(check string) "exact turn, not the latest" (Ids.Turn_ref.to_string (turn_ref "alpha" 1))
@@ -1188,19 +1194,18 @@ let test_cable_event_turn () =
       let opened = open_turn ws "alpha" ~write number in
       close_turn_at ws "alpha" ~write ~opened ws.now
     done);
-  (match history P.Row_map.empty line with
-   | Some { attempts = [{outcome = Turn_log.Errored; _}]; _ } -> ()
+  (match (lookup line).attempts with
+   | [{outcome = Turn_log.Errored; _}] -> ()
    | _ -> Alcotest.fail "the oldest turn of this page was skipped");
   let opened = open_turn ws "alpha"
       ~stimuli:[Turn_log.Patchbay_event {event = same_subject.envelope.event_id}]
       (Turns.turns_looked_at + 1) in
   close_turn_at ws "alpha" ~opened ws.now;
-  let recent = history P.Row_map.empty in
-  (match recent line with
-   | Some { attempts = []; running_since = None; boundary = T.Window_limit } -> ()
+  (match lookup line with
+   | { attempts = []; running_since = None; boundary = T.Window_limit } -> ()
    | _ -> Alcotest.fail "outside this page is unobserved");
-  (match recent same_subject with
-   | Some { attempts = [{outcome = Turn_log.Completed; _}]; _ } -> ()
+  (match (lookup same_subject).attempts with
+   | [{outcome = Turn_log.Completed; _}] -> ()
    | _ -> Alcotest.fail "a missing event hid the other event's result");
   let retry = Turn_log.Patchbay_event {event = envelope.event_id} in
   let failed = Turns.turns_looked_at + 2 in
@@ -1227,8 +1232,8 @@ let test_cable_event_turn () =
   spoil_line ws "alpha" ~at:opened;
   check_retries "READ_ERROR";
   append_text (log_path ws "alpha") "not a turn record\n";
-  match history P.Row_map.empty line with
-  | Some { attempts = []; boundary = T.Read_error; running_since = None } -> ()
+  match lookup line with
+  | { attempts = []; boundary = T.Read_error; running_since = None } -> ()
   | _ -> Alcotest.fail "do not skip unreadable log lines"
 ;;
 

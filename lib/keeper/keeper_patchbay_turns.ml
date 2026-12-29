@@ -1,8 +1,6 @@
 module Log_turn = Keeper_turn_log_finished
 module Passage = Patchbay_passage
 module Rows = Passage.Row_map
-module By_name = Map.Make (String)
-module Events = Set.Make (String)
 
 type attempt = {
   turn_ref : Ids.Turn_ref.t;
@@ -12,7 +10,7 @@ type attempt = {
 }
 
 type boundary = Log_start | Window_limit | Read_error
-
+type running = { running_ref : Ids.Turn_ref.t; started_at : float }
 type history = { attempts : attempt list; boundary : boundary; running_since : float option }
 
 let event_of : Keeper_turn_log.stimulus -> string option = function
@@ -27,54 +25,52 @@ let event_of : Keeper_turn_log.stimulus -> string option = function
 (* Scan once per recipient, never once per cable line. A failed turn can
    leave the event in the queue for a later turn. Use the append order,
    since the wall clock can move backwards. *)
-let read ~config ~pending keeper_name events answers =
+let read ~config ~pending ((keeper_name, event) as key) =
   let path = Log_turn.path ~config ~keeper_name in
-  let visit (left, found) (turn : Log_turn.t) =
-    let took set stimulus =
-      match event_of stimulus with
-      | Some event when Events.mem event events -> Events.add event set
-      | Some _ | None -> set
+  let took stimulus = Option.exists (String.equal event) (event_of stimulus) in
+  let visit (left, attempts) (turn : Log_turn.t) =
+    let attempts =
+      if List.exists took turn.stimuli then
+        { turn_ref = turn.turn_ref; opened_at = turn.opened_at;
+          closed_at = turn.closed_at; outcome = turn.outcome } :: attempts
+      else attempts
     in
-    let record event rows =
-      let attempt = {
-        turn_ref = turn.turn_ref; opened_at = turn.opened_at;
-        closed_at = turn.closed_at; outcome = turn.outcome;
-      } in
-      Rows.update (keeper_name, event)
-        (fun previous -> Some (attempt :: Option.value ~default:[] previous)) rows
-    in
-    let matches = List.fold_left took Events.empty turn.stimuli in
-    let next = left - 1, Events.fold record matches found in
+    let next = left - 1, attempts in
     if left = 1 then Private_jsonl_scan.Stop next
     else Private_jsonl_scan.Continue next
   in
-  let (left, found), problem =
-    Log_turn.fold ~path ~keeper_name ~init:(Log_turn.page_size, Rows.empty) ~f:visit
+  let (left, attempts), problem =
+    Log_turn.fold ~path ~keeper_name ~init:(Log_turn.page_size, []) ~f:visit
   in
   let boundary =
     match problem with
     | Some _ -> Read_error
     | None -> if left = 0 then Window_limit else Log_start
   in
-  let observe event rows =
-    let key = keeper_name, event in
-    let attempts = Option.value ~default:[] (Rows.find_opt key found) in
-    let running_since = Option.join (Rows.find_opt key pending) in
-    Rows.add key { attempts; boundary; running_since } rows
+  let running_since =
+    match Rows.find_opt key pending with
+    | Some (Some running) ->
+        (* A retry can start at the same wall time. Compare the full turn id. *)
+        if List.exists (fun attempt -> Ids.Turn_ref.equal attempt.turn_ref running.running_ref) attempts
+        then None
+        else Some running.started_at
+    | Some None | None -> None
   in
-  Events.fold observe events answers
+  { attempts; boundary; running_since }
 
-let for_lines ~config ~reads_keeper ~pending lines =
-  let add asked line =
-    match Passage.delivered_row line with
-    | None -> asked
-    | Some (name, event) ->
-        (* Historical recipient names are untrusted path segments. *)
-        if not (Keeper_config.validate_name name && reads_keeper name) then asked
-        else
-          let add_event current = Some (Events.add event (Option.value ~default:Events.empty current)) in
-          By_name.update name add_event asked
-  in
-  let asked = List.fold_left add By_name.empty lines in
-  let observations = By_name.fold (read ~config ~pending) asked Rows.empty in
-  fun line -> Option.bind (Passage.delivered_row line) (fun key -> Rows.find_opt key observations)
+let for_lines ~history_for ~config ~reads_keeper ~pending lines =
+  match history_for with
+  | None -> Fun.const None
+  | Some digest ->
+      let requested = Agent_core_sha256.to_hex digest in
+      let add found line =
+        match Passage.delivered_row line with
+        | Some ((name, event) as key)
+          when String.equal requested (Agent_core_sha256.hex event)
+               && not (Rows.mem key found)
+               && Keeper_config.validate_name name && reads_keeper name ->
+            Rows.add key (read ~config ~pending key) found
+        | None | Some _ -> found
+      in
+      let found = List.fold_left add Rows.empty lines in
+      fun line -> Option.bind (Passage.delivered_row line) (fun key -> Rows.find_opt key found)

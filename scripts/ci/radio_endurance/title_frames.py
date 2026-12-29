@@ -2,9 +2,9 @@
 import hashlib,statistics,subprocess
 from fractions import Fraction
 
-W,H,N=528,72,45
+W,H,N=1056,144,45
 BYTES=W*H
-FILTER="select='lt(n,45)+gte(n,1755)',crop=1056:144:640:728,scale=528:72:flags=area,format=gray"
+FILTER="select='lt(n,45)+gte(n,1755)',crop=1056:144:640:728,format=gray"
 threshold=bytes(int(x>=175) for x in range(256))
 def mask(image):
     return int.from_bytes(image.translate(threshold),"little")
@@ -74,7 +74,7 @@ class Titles:
             row["audio_after_title_ms"]=dif
         def spread(seq):
             if not seq:return None
-            return dict(min=min(seq),median=round(statistics.median(seq),3),max=max(seq),first=seq[0],last=seq[-1])
+            return dict(min=min(seq),median=round(statistics.median(seq),6),max=max(seq),first=seq[0],last=seq[-1])
         brief=dict(total=len(self.items),clear=len(sound[0]),ambiguous=[q["minute"] for q in self.items if not q["clear"]],
             after_title_ms=[spread(col) for col in sound],from_slot_frames=spread(difference),matched_slots=difference.count(0),
             changed_pixels=spread([q["discriminating"] for q in self.items]),

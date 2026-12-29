@@ -81,9 +81,7 @@ const ordered = rows => rows.sort((a, b) => a.tick - b.tick)
 const at = (rows, tick) => rows.findLast(row => row.tick <= tick)
 const lengthOf = ({ numerator, denominator }, ppq) => scoreTick(ppq * 4 * numerator / denominator)
 
-// One splice in the shared time line. Converting a bar stretches the
-// material in that bar. Rounding the two endpoints keeps adjacent notes
-// adjacent, including the note ending on the next bar line.
+// One splice in the shared time line.
 function splice(song, range, edit) {
   const { startTick: start, endTick: end } = range
   const meters = meterSegments(song.meters), { ppq } = song
@@ -105,19 +103,17 @@ function splice(song, range, edit) {
     case 'tempo':
       return { cut: start, until: end, length: end - start }
     case 'meter': {
+      // Notes keep their place and length, and the bar lines are drawn anew.
       const { numerator, denominator } = edit
       const ticks = lengthOf(edit, ppq)
       if (!ticks) throw new Error('마디 길이는 0보다 커야 합니다.')
-      const first = barAt(start, meters, ppq).bar
-      const count = barAt(end - 1, meters, ppq).bar - first + 1
-      const length = scoreTick(ticks * count)
-      return { cut: start, until: end, length, meter: { numerator, denominator }, move(tick) {
-        if (tick < start) return tick
-        if (tick >= end) return tick - end + start + length
-        const bar = through(tick)
-        return start + (barAt(tick, meters, ppq).bar - first) * ticks
-          + Math.round((tick - bar.start) * ticks / (bar.end - bar.start))
-      } }
+      const barsFrom = tick => barAt(end - 1, meters, ppq).bar - barAt(tick, meters, ppq).bar + 1
+      // The bars left empty at the end of the selection stay as many as they were.
+      const used = edit.used <= start ? 0 : Math.min(edit.used, end) - start
+      const empty = used ? barsFrom(start + used - 1) - 1 : barsFrom(start)
+      const length = scoreTick(ticks * (Math.ceil(used / ticks) + empty))
+      return { cut: start, until: end, length, meter: { numerator, denominator },
+        move: tick => tick < start ? tick : tick >= end ? tick - end + start + length : Math.min(tick, start + length) }
     }
     default: throw new Error('알 수 없는 마디 편집입니다.')
   }
@@ -155,7 +151,6 @@ function conductor(rows, field, change, edit, horizon) {
 // the cut has a second attack on the far side, with its original release.
 function pieces(start, end, { cut, until, length, copy, move }, kind) {
   if (!move) return [[start, end]]
-  if (kind === 'meter') return [[move(start), move(end)]]
   // Immediate releases belong to the bar of their attack. The far end
   // of a selection is already the first tick of the following bar.
   if (kind === 'delete') return start >= cut && start < until && end <= until ? [] : [[move(start), move(end)]]
@@ -170,9 +165,9 @@ function pieces(start, end, { cut, until, length, copy, move }, kind) {
 function movedTrack(track, source, change, kind, clone) {
   if (!change.move) return track
   const notes = track.notes.flatMap(note => {
-    const spans = pieces(note.tick, note.tick + note.duration, change, kind)
+    const spans = kind === 'meter' ? [[change.move(note.tick), change.move(note.tick) + note.duration]]
+      : pieces(note.tick, note.tick + note.duration, change, kind)
     return spans.map(([tick, end], index) => {
-      if (note.duration && tick === end) throw new Error('새 박자에서 한 틱보다 짧은 음이 생깁니다.')
       const duration = scoreTick(end) - scoreTick(tick)
       if (!index && tick === note.tick && duration === note.duration) return note
       const id = index ? clone(track.id, note.id, source) : note.id
@@ -182,11 +177,24 @@ function movedTrack(track, source, change, kind, clone) {
   return { ...track, notes: ordered(notes) }
 }
 
+// Where the last note that sounds in a range ends, or the start of the range. A
+// section and a tempo that begin over a rest keep the bar that they begin in.
+function usedUntil({ tracks, parts }, { sections, tempos }, { startTick, endTick }) {
+  let until = startTick
+  for (const { notes } of [...tracks, ...parts]) for (const { tick, duration } of notes)
+    if (tick < endTick && tick + Math.max(1, duration) > startTick) until = Math.max(until, tick + Math.max(1, duration))
+  for (const tick of [...sections.map(row => row.startTick), ...tempos.map(row => row.tick)])
+    if (tick >= startTick && tick < endTick) until = Math.max(until, tick + 1)
+  return until
+}
+
 export function editBars(song, draft, range, edit, newId = () => crypto.randomUUID()) {
   if (!['phrase', 'midi', 'dawproject'].includes(song.kind) || song.id.startsWith('native-'))
     throw new Error('편집용 MIDI 사본에서 마디를 바꾸세요.')
   const sheet = draft.sheet ?? emptySheet, horizon = writtenEnd(song, draft)
-  const change = splice(song, range, edit), { cut, until, length, move } = change
+  const change = splice(song, range, edit.kind !== 'meter' ? edit
+    : { ...edit, used: usedUntil(draft, { sections: sheet.sections, tempos: sheet.clock?.tempos ?? song.tempos }, range) })
+  const { cut, until, length, move } = change
   const clock = clockForEdit(song, sheet, move)
   const timing = checkedClock({ ...clock,
     tempos: conductor(clock.tempos, 'tempos', change, edit, horizon),
@@ -207,8 +215,10 @@ export function editBars(song, draft, range, edit, newId = () => crypto.randomUU
   const staves = sheet.staves.map(staff => ({ ...staff, positions: staff.positions.flatMap(position => [
     position, ...(copies.get(staff.id)?.get(position.id) ?? []).map(id => ({ id, string: position.string })),
   ]) }))
-  const sections = sheet.sections.flatMap(row => pieces(row.startTick, row.endTick, change, edit.kind)
-    .map(([startTick, endTick]) => ({ ...row, startTick, endTick }))).sort((a, b) => a.startTick - b.startTick)
+  const spansOf = row => edit.kind === 'meter' ? [[move(row.startTick), move(row.endTick)]]
+    : pieces(row.startTick, row.endTick, change, edit.kind)
+  const sections = sheet.sections.flatMap(row => spansOf(row).map(([startTick, endTick]) => ({ ...row, startTick, endTick })))
+    .sort((a, b) => a.startTick - b.startTick)
   const next = { endTick, sections: checkedSections(sections), staves, clock: timing }
   const result = { ...draft, tracks, parts, sheet: keepStaves(next, [...tracks, ...parts], 'edit') }
   return { draft: result, start: cut, end: cut + length }

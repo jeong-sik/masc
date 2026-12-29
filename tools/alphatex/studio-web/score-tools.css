@@ -88,7 +88,32 @@
   background: var(--selection-bg);
 }
 .ms-document .ms-score-tools .ms-popover > div { z-index: 4 }
+.ms-edit-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  /* One row of buttons high, with its padding and border, even when it holds
+     only the hint: a click on a note must not move the score. */
+  min-height: calc(25px + 2 * 4px + 1px);
+  padding: 4px 9px;
+  flex: none;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.ms-edit-bar [data-edit=scope] { color: var(--brass-1); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap }
+.ms-edit-bar .ms-group { flex-wrap: wrap }
+.ms-edit-bar summary { gap: 5px }
+.music-studio .ms-edit-bar :is(button, summary, input, select) { min-height: 25px; font-size: 12px; padding: 3px 8px }
+.ms-edit-bar .ms-popover > div { left: 0; right: auto; width: max-content; max-width: min(22rem, 82cqi); line-height: 1.55; z-index: 4 }
+.ms-edit-bar form { display: flex; align-items: center; flex-wrap: wrap; gap: 5px }
+.ms-edit-bar input[type=number] { width: 4.5rem; font-variant-numeric: tabular-nums }
 @container (max-width: 840px) {
+  .ms-document .ms-edit-bar { position: relative }
+  .ms-document .ms-edit-bar .ms-popover { position: static }
+  .ms-document .ms-edit-bar .ms-popover > div { left: 8px; right: auto; box-sizing: border-box }
   .ms-document .ms-score-tools { position: relative }
   .ms-document .ms-score-tools .ms-popover { position: static }
   .ms-document .ms-score-tools .ms-popover > div { left: 8px; right: auto; box-sizing: border-box }
@@ -98,6 +123,7 @@
   .music-studio .ms-document.is-scoring .ms-score-surface { flex-basis: 18rem }
 }
 @container (max-width: 480px) {
+  .music-studio .ms-edit-bar :is(button, summary, select) { min-height: var(--mobile-touch-target-min, 44px) }
   .ms-score-tools .ms-tuning { grid-template-columns: minmax(0, 1fr) }
   .ms-score-tools .ms-tuning > div { display: grid }
   .ms-note-palette { margin-inline-start: 0; flex: auto }

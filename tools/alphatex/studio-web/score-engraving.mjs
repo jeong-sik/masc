@@ -335,6 +335,7 @@ export function paintScore(root, page, state) {
   const markers = group(sheet, 'ms-sheet-markers')
   const head = line(markers, 0, 0, 0, 0, 1.8)
   const cursor = group(markers, 'ms-sheet-entry')
+  const reach = group(sheet, 'ms-sheet-length')
   let activeRange, picked = new Set()
   function markBars({ ranges }, range) {
     for (const { bar, block } of ranges)
@@ -432,7 +433,30 @@ export function paintScore(root, page, state) {
       if (fret !== null) label(cursor, x, y + 4.5, fret, 'ms-sheet-entry-name')
     }
   }
-  return { head, highlight, pick, showEntry, viewport }
+  // How long the last picked note lasts, along every system it goes over. Its
+  // far end is a grip that the pointer can pull.
+  function showLength(shown) {
+    if (reach.firstChild) reach.replaceChildren()
+    if (!shown) return
+    const { from, until, lineOf, text } = shown
+    for (const row of page.rows) {
+      const start = Math.max(from, row.bars[0].startTick), end = Math.min(until, row.bars.at(-1).endTick)
+      if (start >= end) continue
+      const first = row.bars.find(bar => start < bar.endTick), last = row.bars.find(bar => end <= bar.endTick)
+      if (!first || !last) continue
+      const y = lineOf(row), left = xAt(first, start) + (start === from ? 10 : 0)
+      const right = Math.max(left + 6, xAt(last, end) - (end === until ? 9 : 0))
+      line(reach, left, y, right, y, 3)
+      if (end !== until) continue
+      const grip = group(reach, 'ms-sheet-grip')
+      grip.dataset.grip = ''
+      svg(grip, 'title', {}, '끌어서 길이 바꾸기')
+      box(grip, right - 7, y - 11, 15, 22, 'ms-sheet-hit', 4)
+      box(grip, right - 2, y - 8, 5, 16, 'ms-sheet-grip-bar', 2)
+      if (text) label(reach, right, y - 14, text, 'ms-sheet-entry-name')
+    }
+  }
+  return { head, highlight, pick, showEntry, showLength, viewport }
 }
 
 export function atTick(page, tick) {

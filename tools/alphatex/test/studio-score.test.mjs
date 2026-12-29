@@ -8,7 +8,7 @@ import { studioCommand } from '../studio-command.mjs'
 import { emptySheet, stringsFor, withSection } from '../studio-sheet.mjs'
 import { applySourceEdits, fileSounds, performanceMidi, trackSoundAt } from '../studio-performance.mjs'
 import { editBars, pageOf, scoreSong, writtenEnd } from '../studio-web/score-bars.mjs'
-import { checkedDraft, fingering, keptNotation, scoreBody, sourceEditsFor, transformed } from '../studio-web/score-draft.mjs'
+import { checkedDraft, fingering, inAnotherKey, keptNotation, scoreBody, sourceEditsFor, transformed } from '../studio-web/score-draft.mjs'
 import { phraseOf, placed } from '../studio-web/note-edits.mjs'
 import { stepTo, stepsAfterSave, takenIn } from '../studio-web/song-merge.mjs'
 
@@ -333,7 +333,7 @@ test('duplicate bars, change their meter, and set a tempo only over the selectio
   const tempo = editBars(scoreSong(song, meter), meter, measure(3840, 6720), { kind: 'tempo', bpm: 96 }).draft
   const saved = await save(run, song, tempo)
   const sound = await read(run, song.id)
-  assert.deepEqual(played(sound), [[64, 0, 960], [64, 3840, 720], [60, 6720, 960]])
+  assert.deepEqual(played(sound), [[64, 0, 960], [64, 3840, 960], [60, 6720, 960]])
   assert.equal(saved.tempos.findLast(row => row.tick <= 3840).bpm, 96)
   assert.equal(saved.tempos.findLast(row => row.tick <= 6720).bpm, 120)
   assert.equal(saved.meters.findLast(row => row.tick <= 3840).numerator, 6)
@@ -342,4 +342,55 @@ test('duplicate bars, change their meter, and set a tempo only over the selectio
   const other = { ...original, parts: [{ ...lead, name: 'changed' }] }
   assert.equal(takenIn(song, original, tempo, other), undefined)
   assert.deepEqual(takenIn(song, original, original, draftOf(saved)), draftOf(saved))
+})
+
+test('a new meter keeps the length of every note and only draws the bar lines again', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Waltz' })
+  // Two full bars of quarters in 4/4, a bar of rest and one more note.
+  const quarters = Array.from({ length: 8 }, (_, i) => note('q' + i, i * 960, 60 + i, 960))
+  const lead = { ...song.parts[0], notes: [...quarters, note('after', 11520, 72, 1920)] }
+  const draft = { tracks: [], parts: [lead] }
+  const waltz = editBars(song, draft, measure(0, 11520), { kind: 'meter', numerator: 3, denominator: 4 })
+  // Eight quarters need three bars of 3/4, and the empty bar stays one bar.
+  assert.equal(waltz.end, 4 * 2880)
+  const saved = await save(run, song, waltz.draft)
+  assert.deepEqual(played(await read(run, song.id)),
+    [...quarters.map(n => [n.pitch, n.tick, 960]), [72, 4 * 2880, 1920]])
+  assert.deepEqual(saved.meters.map(m => [m.tick, m.numerator]), [[0, 3], [4 * 2880, 4]])
+  const empty = editBars(song, { tracks: [], parts: [song.parts[0]] }, measure(0, 3840), { kind: 'meter', numerator: 3, denominator: 4 })
+  assert.equal(empty.end, 2880)
+})
+
+test('a shorter meter keeps the chord and the tempo that begin over a rest', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Turnaround' })
+  // Three beats of a note, and a chord over the rest on the fourth.
+  const lead = { ...song.parts[0], notes: [note('a', 0, 64, 2880)] }
+  const sheet = withSection(emptySheet, measure(2880, 3840), chord)
+  const waltz = { kind: 'meter', numerator: 3, denominator: 4 }
+  const { draft, end } = editBars(song, { tracks: [], parts: [lead], sheet }, measure(0, 3840), waltz)
+  assert.equal(end, 2 * 2880)
+  const saved = await save(run, song, draft)
+  assert.deepEqual(saved.sheet.sections.map(s => [s.startTick, s.endTick, s.chord]), [[2880, 2 * 2880, chord.chord]])
+  const slower = { ...song, tempos: [{ tick: 0, bpm: 120 }, { tick: 2880, bpm: 90 }] }
+  const { clock } = editBars(slower, { tracks: [], parts: [lead] }, measure(0, 3840), waltz).draft.sheet
+  assert.deepEqual(clock.tempos.filter(row => row.tick < 3840).map(row => [row.tick, Math.round(row.bpm)]), [[0, 120], [2880, 90]])
+})
+
+test('chosen bars move to another key on every pitched track with their section, leaving drums and other bars alone', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Keys' })
+  const [first] = song.parts
+  const staff = (id, name, channel, notes) => ({ ...first, id, name, channel, notes })
+  // Both hands share a channel, and each moves onto a key that the other leaves.
+  const parts = [staff(first.id, 'Right', 0, [note('c', 0, 60, 960), note('later', 3840, 60, 960)]),
+    staff('left', 'Left', 0, [note('d', 0, 62, 960)]), staff('kit', 'Kit', 9, [note('kick', 0, 36, 240)])]
+  const sheet = withSection(emptySheet, measure(0, 7680), { tonic: 'C', scale: 'major', chord: 'C/E' })
+  const draft = inAnotherKey({ tracks: [], parts, sheet }, measure(0, 3840), 2, () => true)
+  assert.deepEqual(draft.parts.map(p => p.notes.map(n => n.pitch)), [[62, 60], [64], [36]])
+  assert.deepEqual(draft.sheet.sections.map(s => [s.startTick, s.endTick, s.tonic, s.chord]),
+    [[0, 3840, 'D', 'D/F#'], [3840, 7680, 'C', 'C/E']])
+  const minor = withSection(emptySheet, measure(0, 3840), { tonic: 'C', scale: 'minor', chord: 'Cm' })
+  assert.equal(inAnotherKey({ tracks: [], parts, sheet: minor }, measure(0, 3840), 1, () => true).sheet.sections[0].chord, 'C#m')
 })

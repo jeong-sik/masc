@@ -55,6 +55,11 @@
 .ms-sheet .is-picked .ms-sheet-hit { fill:var(--selection-bg); stroke:var(--focus); stroke-width:1px }
 .ms-sheet .is-picked .ms-sheet-number { stroke:var(--selection-bg); color:var(--fg-1) }
 .ms-sheet-markers { color:var(--focus); pointer-events:none }
+.ms-sheet-length { color:var(--focus) }
+.ms-sheet-length > line { opacity:.55; stroke-linecap:round }
+.ms-sheet-grip { cursor:ew-resize }
+.ms-sheet-grip-bar { fill:var(--focus); stroke:var(--bg-1); stroke-width:1px; pointer-events:none }
+.ms-sheet-grip:hover .ms-sheet-hit { fill:var(--brass-soft) }
 .ms-sheet-cell { fill:var(--bg-0); stroke:var(--warn-fg); stroke-width:1.5px }
 .ms-sheet-entry-name { font:700 12px/1 ui-monospace,monospace; color:var(--warn-fg) }
 /* Keep the contrast preference on the root. The system Highlight below

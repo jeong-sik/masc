@@ -11,11 +11,13 @@ import { updateControl, writeLabel } from './studio-labels.mjs'
 import { trackPanel, trackChoice } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
-import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, transformed } from './score-draft.mjs'
+import { barClip, clearing, clipLength, landing, laneNotes } from './bar-clip.mjs'
+import { lengthSteps, lengthened, untilNextBeat } from './note-lengths.mjs'
+import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, rewritten, transformed } from './score-draft.mjs'
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
-import { noteById, notesFor, noteInView } from './note-index.mjs'
+import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'
 import { noteTime } from './roll-readout.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
@@ -182,6 +184,7 @@ export function mountStudio(host, bridge) {
           </div>
         </div>
         <div class="ms-score-tools" data-el="scoreTools" hidden></div>
+        <div class="ms-edit-bar" data-el="editTools" role="toolbar" aria-label="고른 음과 마디 편집" hidden></div>
         <div data-el="score" class="ms-score" tabindex="0" role="region" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="원본 악보"></div>
         <div data-el="editor" class="ms-editor">
           <div data-el="paper" hidden></div>
@@ -197,7 +200,7 @@ export function mountStudio(host, bridge) {
             <label title="MIDI 세기 1–127">세기 <input data-el="velocity" type="number" min="1" max="127"></label>
             <button data-el="insert" title="입력 후 다음 위치로 진행 (피아노롤에서 Enter)">음표 입력 ↵</button>
             <button data-el="rest" title="선택한 음표를 쉼표로 바꾸거나 커서를 한 음가만큼 진행 (피아노롤에서 R)">쉼표 R</button>
-            <button data-el="tie" title="같은 높이의 바로 다음 음표와 연결 (피아노롤에서 T)">붙임줄 T</button>
+            <button data-el="tie" title="다음 박까지 이어서 울립니다. 바로 뒤에 같은 음이 있으면 하나로 잇습니다 (T)">붙임줄 T</button>
             <button data-el="setLength" title="선택한 음표에 현재 음가와 리듬 적용">음가 적용</button>
             <button data-el="quantize" title="선택한 음표의 시작을 격자에 맞춤 (피아노롤에서 Q)">격자 맞춤</button>
             <button data-el="apply" title="선택한 음표에 적용 (입력 칸에서 Enter)">적용</button>
@@ -225,7 +228,8 @@ export function mountStudio(host, bridge) {
     // the fields the others do not share with it.
     picked = [],
     mixed = [],
-    phrase = null,
+    // What was copied last: notes, or whole bars of one or of every track.
+    clipboard = null,
     entry = null,
     past = [],
     future = [],
@@ -322,7 +326,8 @@ export function mountStudio(host, bridge) {
     const notes = picked.length && track()?.notes
     return notes ? noteById(notes, picked.at(-1)) : undefined
   }
-  const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
+  const writableTrack = (t, within = draft) => within.parts.includes(t) || ['midi', 'dawproject'].includes(song.kind)
+  const writable = () => writableTrack(track())
   const dirty = () => draft !== baseline
   // A part keeps its sound in its own fields, a track of the source what was changed about it.
   const soundOf = (t) => (draft.parts.includes(t) ? t : t.sound ?? {})
@@ -745,7 +750,9 @@ export function mountStudio(host, bridge) {
     },
     change(by, dragged) {
       if (busy || !picked.length) return
-      const reason = writable() ? changeBy(by) : 'read_only'
+      // A longer note makes room for itself. The other changes stay where there is room.
+      const reason = !writable() ? 'read_only'
+        : by.duration ? editFromRoll(() => resizeNotes(ticks => Math.max(Math.min(ticks, step()), ticks + by.duration))) : changeBy(by)
       const outcome = reason === 'draft_changed' ? 'ok' : reason === 'invalid_edit' ? 'error' : 'ignored'
       if (dragged) diagnostic('note_drag', outcome, reason)
     },
@@ -754,13 +761,10 @@ export function mountStudio(host, bridge) {
     tie: () => editFromRoll(tieNotes),
     quantize: () => editFromRoll(quantizeNotes),
     remove: () => editFromRoll(removeNotes),
-    copy: copyNotes,
-    cut() {
-      copyNotes()
-      editFromRoll(removeNotes)
-    },
+    copy: copySelection,
+    cut: () => editFromRoll(cutSelection),
     paste: () => ui.pasteNotes.click(),
-    repeat: () => ui.repeatNotes.click(),
+    repeat: duplicateSelection,
     key: (pitch) => {
       if (busy || !track()) return
       const at = insertionPoint()
@@ -772,6 +776,31 @@ export function mountStudio(host, bridge) {
     message,
     inspect: inspectNote,
     command(name) { ui[name].click() },
+    copy: copySelection,
+    cut: everyTrack => editFromRoll(() => cutSelection(everyTrack)),
+    paste: insert => editFromRoll(() => clipboard?.kind === 'bars' ? pasteBars(insert) : pasteNotes()),
+    repeat: duplicateSelection,
+    resize(ids, by) {
+      if (busy || !track() || sourceOnly()) return
+      picked = ids
+      const result = editFromRoll(() => resizeNotes(ticks => Math.max(Math.min(ticks, step()), ticks + by)))
+      if (result !== 'draft_changed') drawRoll()
+    },
+    lengthen: name => editFromRoll(() => {
+      const result = resizeNotes(ticks => lengthSteps[name](song.ppq, ticks))
+      if (result === 'unchanged') message('이 음은 64분음표보다 짧게 줄일 수 없습니다.')
+    }),
+    editBar() {
+      if (busy || !range) return
+      picked = []
+      entry = null
+      drawRoll()
+    },
+    moveKey(semitones) {
+      if (busy || !range || !semitones) return
+      replaceBars(inAnotherKey(draft, range, semitones, writableTrack), range)
+    },
+    focus() { if (view === 'score') ui.paper.focus({ preventScroll: true }) },
     openRange: proposals && (at => openRangeMenu(selectedTrack, at)),
     extend: direction => rangeKey(selectedTrack, direction, true),
     arrange: (text, invited) => proposals?.open(text, invited),
@@ -869,23 +898,7 @@ export function mountStudio(host, bridge) {
       entry = null
       drawRoll()
     },
-    bars(edit) {
-      if (busy || !range) return
-      const next = editBars(timing, draft, range, edit)
-      checkedDraft(song, next.draft)
-      stop(false)
-      notePlayer.stop()
-      resetLoop()
-      picked = []
-      entry = null
-      tick = Math.min(next.start, Math.max(0, next.draft.sheet.endTick - 1))
-      rangeAnchor = tick
-      rangeFocus = Math.max(tick, next.end - 1)
-      show(tick, high - 12)
-      commit(next.draft)
-      if (edit.kind === 'delete' && next.start >= maxTick) seek(range.startTick)
-      message(notices())
-    },
+    bars: editWholeBars,
     transform(kind, amount) {
       if (busy || sourceOnly() || (!range && !picked.length)) return
       const notes = picked.length ? pickedNotes() : notesIn(track(), range)
@@ -937,6 +950,7 @@ export function mountStudio(host, bridge) {
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), horizon: horizon(),
+      copied: clipboard?.kind,
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }
@@ -1121,10 +1135,13 @@ export function mountStudio(host, bridge) {
   }
   function tieNotes() {
     if (busy || !track() || !writable()) return
-    const t = track(), n = picked.length === 1 ? lead() : undefined
-    const next = n && tieTarget(draft, t, n)
+    const t = track(), [first, second] = pickedNotes().sort((a, b) => a.tick - b.tick)
+    const target = first && tieTarget(draft, t, first)
+    const n = picked.length === 1 || target && picked.length === 2 && target === second ? first : undefined
+    const next = n && target
     if (!next) {
-      if (n) message('같은 높이의 다음 음이 바로 이어지고 다른 음과 겹치지 않아야 붙임줄을 쓸 수 있습니다.')
+      if (n && repeatsAtEnd(t, n)) message('같은 높이의 다음 음이 다른 음과 겹치지 않아야 붙임줄을 쓸 수 있습니다.')
+      else if (picked.length) resizeNotes((ticks, note) => untilNextBeat(note, at => beatAt(timing, at)))
       return
     }
     message(notices())
@@ -1133,7 +1150,11 @@ export function mountStudio(host, bridge) {
       { tie: { kind: 'tie', id: n.id, nextId: next.id } })
     previewNote(joined)
   }
-  const newNote = (t, n) => (draft.parts.includes(t)
+  function repeatsAtEnd(t, n) {
+    const end = n.tick + n.duration
+    return noteCandidates(t.notes, end, end).some(other => other.pitch === n.pitch && other.tick === end)
+  }
+  const newNote = (t, n, within = draft) => (within.parts.includes(t)
     ? { ...n, id: crypto.randomUUID() }
     : { ...n, id: 'new:' + crypto.randomUUID(), channel: t.channel, port: portAt(t, n.tick) })
   function insertChord({ tick, duration, notes }) {
@@ -1191,6 +1212,14 @@ export function mountStudio(host, bridge) {
   function changeNotes(change) {
     if (busy || !track() || !writable()) return 'read_only'
     return applyChanges(pickedNotes().map((note) => [note, change(note)]))
+  }
+  // Gives the picked notes another length, and moves what cannot sound with them.
+  function resizeNotes(lengthOf) {
+    if (busy || !track() || !writable()) return 'read_only'
+    const { changes, pushed } = lengthened(track().notes, pickedNotes(), note => lengthOf(note.duration, note), stringsFor(draft.sheet, track()))
+    const result = applyChanges(changes)
+    if (result === 'draft_changed' && pushed) message(notices('자리를 내려고 뒤에 있던 음 ' + pushed + '개를 함께 밀었습니다.'))
+    return result
   }
   function applyChanges(pairs, finger) {
     const t = track(), savedTracks = draft.sourceTie?.tracks ?? song.tracks
@@ -1291,14 +1320,124 @@ export function mountStudio(host, bridge) {
   function copyNotes() {
     const notes = pickedNotes()
     if (busy || !notes.length) return
-    phrase = clip(notes)
+    clipboard = { kind: 'notes', phrase: clip(notes) }
     drawRoll()
   }
+  const barsOf = ({ firstBar, lastBar }) => firstBar === lastBar ? firstBar : firstBar + '–' + lastBar
+  // The notes that are picked, or else the bars.
+  function copySelection(everyTrack = false) {
+    if (picked.length) return copyNotes()
+    if (busy || !range || !track()) return
+    // Every track goes back to its own, so only those that take notes are copied.
+    const tracks = everyTrack ? all().filter(t => writableTrack(t)) : [track()]
+    if (!tracks.length) return sourceOnly()
+    clipboard = { kind: 'bars', every: everyTrack, ...barClip(song.ppq, range, tracks, t => stringsFor(draft.sheet, t)) }
+    message(notices(barsOf(range) + '마디를 복사했습니다. 붙이면 고른 마디부터 덮어씁니다.'))
+    drawRoll()
+  }
+  function cutSelection(everyTrack = false) {
+    if (picked.length) {
+      copyNotes()
+      return removeNotes()
+    }
+    if (busy || !range || !track() || sourceOnly()) return
+    const bars = range, tracks = everyTrack ? all().filter(t => writableTrack(t)) : [track()]
+    copySelection(everyTrack)
+    replaceBars(inPlace(bars, tracks.map(t => ({ t, notes: [] }))), bars)
+    message(notices(barsOf(bars) + '마디를 잘라냈습니다. 마디는 쉼표로 남습니다.'))
+  }
+  function duplicateSelection() {
+    if (picked.length) return ui.repeatNotes.click()
+    if (range && !busy) editFromRoll(() => editWholeBars({ kind: 'duplicate' }))
+  }
+  function editWholeBars(edit, toEnd = false) {
+    if (busy || !range) return
+    const bars = toEnd ? { ...range, endTick: Math.max(range.endTick, writtenEnd(timing, draft)) } : range
+    const next = editBars(timing, draft, bars, edit)
+    checkedDraft(song, next.draft)
+    stop(false)
+    notePlayer.stop()
+    resetLoop()
+    picked = []
+    entry = null
+    tick = Math.min(next.start, Math.max(0, next.draft.sheet.endTick - 1))
+    rangeAnchor = tick
+    rangeFocus = Math.max(tick, next.end - 1)
+    show(tick, high - 12)
+    commit(next.draft)
+    if (edit.kind === 'delete' && next.start >= maxTick) seek(range.startTick)
+    message(notices())
+  }
+  // Notes for some tracks in the place of what sounds there between two ticks.
+  // What a note held past them has left keeps its string.
+  function inPlace({ startTick, endTick }, lanes, within = draft) {
+    const edits = new Map(), positions = new Map()
+    for (const { t, notes, fingers = [] } of lanes) {
+      const strings = stringsFor(within.sheet, t), held = []
+      const cleared = clearing(t, startTick, endTick).map(([before, after, source]) => {
+        if (!source) return [before, after]
+        const note = newNote(t, after, within)
+        if (strings.has(source.id)) held.push({ id: note.id, string: strings.get(source.id) })
+        return [undefined, note]
+      })
+      edits.set(t, [...cleared, ...notes.map(note => [undefined, note])])
+      if (fingers.length + held.length) positions.set(t.id, [...fingers, ...held])
+    }
+    let next = keptNotation(rewritten(within, edits))
+    for (const [id, fingers] of positions) next = fingering(next, [...next.tracks, ...next.parts].find(t => t.id === id), fingers)
+    return next
+  }
+  // One step that changes whole bars, which stay selected.
+  function replaceBars(changed, { startTick, endTick }) {
+    // Bars without a note after them, or without any, are still part of the song.
+    const sheet = changed.sheet ?? emptySheet, isShort = writtenEnd(scoreSong(song, changed), changed) < endTick
+    const next = keptNotation(isShort && !song.id.startsWith('native-') ? { ...changed, sheet: { ...sheet, endTick } } : changed)
+    if (song.midi) checkedDraft(song, next)
+    notePlayer.stop()
+    picked = []
+    entry = null
+    rangeAnchor = startTick
+    rangeFocus = endTick - 1
+    commit(next)
+  }
+  // Bars of one track go to the track that is chosen now, and bars of every track to their own.
+  function pasteBars(insert = false) {
+    if (busy || clipboard?.kind !== 'bars' || !track() || sourceOnly()) return
+    const at = range ?? selectionBar(timing, tick, horizon())
+    if (!at) return
+    const { startTick } = at, length = clipLength(clipboard, song.ppq), endTick = startTick + length
+    let within = draft
+    if (insert) {
+      const first = selectionBar(timing, startTick, horizon()), bar = first.endTick - first.startTick
+      within = editBars(timing, draft, first, { kind: 'insert', count: Math.ceil(length / bar), after: false }).draft
+    }
+    const tracks = [...within.tracks, ...within.parts], targets = landing(clipboard, tracks, tracks.find(isCurrent))
+    const missing = targets.filter(({ t }) => !t || !writableTrack(t, within)).map(({ lane }) => lane.name)
+    if (missing.length) throw new Error('복사한 트랙 가운데 ' + missing.join(', ') + '에는 붙일 수 없어 아무것도 바꾸지 않았습니다. 트랙 하나만 복사해서 붙여 넣으세요.')
+    const lanes = targets.map(({ lane, t }) => {
+      const instrument = instrumentFor(within.sheet, t), fingers = [], keepStrings = keepsStrings(within.sheet, t, instrument)
+      const added = laneNotes(clipboard, lane, startTick, song.ppq).map(({ string, release, ...fields }) => {
+        const note = newNote(t, fields, within)
+        if (release && within.tracks.includes(t)) note.release = release
+        if (keepStrings && playable(instrument, string, note.pitch)) fingers.push({ id: note.id, string })
+        return note
+      })
+      return { t, notes: added, fingers }
+    })
+    const next = inPlace({ startTick, endTick }, lanes, within)
+    if (insert) {
+      stop(false)
+      resetLoop()
+    }
+    message(notices())
+    replaceBars(next, { startTick, endTick })
+  }
+  const keepsStrings = (sheet, t, instrument) => !song.id.startsWith('native-') && t.channel !== 9 &&
+    (staffFor(sheet, t) || ['treble8', 'bass8'].includes(instrument.clef))
   function putPhrase(copied, at) {
     if (sourceOnly()) return
     const t = track(), positions = [], instrument = instrumentFor(draft.sheet, t)
-    const keepStrings = !song.id.startsWith('native-') && t.channel !== 9 &&
-      (staffFor(draft.sheet, t) || ['treble8', 'bass8'].includes(instrument.clef))
+    const keepStrings = keepsStrings(draft.sheet, t, instrument)
     const added = placed(copied, at, song.ppq).map(({ string, release, ...fields }) => {
       const note = newNote(t, fields)
       if (release && draft.tracks.includes(t)) note.release = release
@@ -1319,10 +1458,11 @@ export function mountStudio(host, bridge) {
     drawRoll()
   }
   function pasteNotes() {
-    if (busy || !phrase) return
+    if (busy || !clipboard) return
+    if (clipboard.kind === 'bars') return pasteBars()
     if (!track()) return message('붙여 넣을 파트가 없습니다. 파트를 먼저 추가하세요.')
     const { start, ticks } = beatAt(timing, tick)
-    putPhrase(phrase, entry?.tick ?? (tick - start < ticks / 2 ? start : start + ticks))
+    putPhrase(clipboard.phrase, entry?.tick ?? (tick - start < ticks / 2 ? start : start + ticks))
   }
   function repeatNotes() {
     const notes = pickedNotes()
@@ -1454,9 +1594,9 @@ export function mountStudio(host, bridge) {
     const disabled = locked || !n
     for (const button of [ui.apply, ui.delete, ui.quantize, ui.repeatNotes]) updateControl(button, { disabled })
     updateControl(ui.setLength, { disabled: disabled || chosen.every((note) => note.duration === step()) })
-    updateControl(ui.tie, { disabled: disabled || picked.length > 1 || !tieTarget(draft, t, n) })
+    updateControl(ui.tie, { disabled: disabled || picked.length === 1 && repeatsAtEnd(t, n) && !tieTarget(draft, t, n) })
     updateControl(ui.copyNotes, { disabled: busy || !n })
-    updateControl(ui.pasteNotes, { disabled: locked || !phrase })
+    updateControl(ui.pasteNotes, { disabled: locked || !clipboard })
     updateControl(ui.insert, { disabled: locked })
     updateControl(ui.rest, { disabled: locked })
     showSaveState(!!propertyInput)
@@ -2637,7 +2777,7 @@ export function mountStudio(host, bridge) {
   listen(ui.insert, () => addNote(values(), true, view === 'score' ? entry?.string : undefined))
   listen(ui.rest, enterRest)
   listen(ui.tie, tieNotes)
-  listen(ui.setLength, () => changeNotes((n) => ({ ...n, duration: step() })))
+  listen(ui.setLength, () => resizeNotes(() => step()))
   listen(ui.quantize, quantizeNotes)
   listen(ui.apply, () => finishProperties(false))
   listen(ui.cancelProperties, () => finishProperties(true))

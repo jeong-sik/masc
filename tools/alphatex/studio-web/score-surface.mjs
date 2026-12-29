@@ -8,10 +8,12 @@ import { shifted } from './note-edits.mjs'
 
 const constrain = (value, low, high) => Math.max(low, Math.min(value, high))
 const dragDistance = 5
+const lengthKeys = { '[': 'shorter', ']': 'longer', '.': 'dot' }
 const numberShifts = { '+': 1, '-': -1, '[': -12, ']': 12 }
 const openString = (instrument, string) => instrument.tuning[string - 1] + instrument.capo
 const pitchOn = (instrument, string, fret) => openString(instrument, string) + fret
 const firstString = (instrument, pitch) => instrument.tuning.findIndex((_, i) => fretAt(instrument, i + 1, pitch) !== null) + 1
+const endOf = note => note.tick + note.duration
 const rangeOf = (start, end) => ({ startTick: Math.min(start, end), endTick: Math.max(start, end) + 1 })
 
 export function scorePoint(page, step, x, y) {
@@ -104,6 +106,31 @@ export function scoreSurface(host, actions) {
     drawing.head.setAttribute('transform', 'translate(' + x + ' ' + row.top + ')')
     drawing.head.setAttribute('y2', row.bottom - row.top)
   }
+  // The staff or the string that the picked note is on, in any system.
+  function lineOf(note) {
+    const finger = page.fingers.get(note.id)
+    return row => page.compact ? row.bottomLine
+      : page.tab && finger && (activePart === 'tab' || !page.staff) ? stringY(row, finger.string)
+        : page.staff ? staffY(row, page.written(note).degree) : row.tabTop
+  }
+  function showLength(until) {
+    const note = state.writable && !state.busy && !typed ? lead() : null
+    drawing.showLength(note && note.duration > 0 ? { from: note.tick, until: until ?? endOf(note), lineOf: lineOf(note),
+      text: until === undefined ? '' : Math.round((until - note.tick) / state.song.ppq * 100) / 100 + '박' } : null)
+  }
+  // The end follows the grid of its bar and never passes the start of the note.
+  function lengthTo(at) {
+    const { note } = drag, { bar, time } = at
+    const end = bar.startTick + Math.round((time - bar.startTick) / state.step) * state.step
+    return Math.max(note.tick + Math.min(state.step, note.duration), end)
+  }
+  // The notes that begin between two places of one bar.
+  function swept(from, to) {
+    if (from.part === 'ruler' || from.margin || from.shift || from.bar.startTick !== to.bar.startTick) return []
+    const start = Math.min(from.time, to.time), end = Math.max(from.time, to.time)
+    return state.track.notes.filter(note => note.tick >= from.bar.startTick && note.tick < from.bar.endTick &&
+      note.tick >= start && note.tick <= end).sort((a, b) => a.tick - b.tick)
+  }
   function visible() {
     return score.visible(host.scrollTop / state.scale, (host.scrollTop + host.clientHeight) / state.scale)
   }
@@ -114,6 +141,7 @@ export function scoreSurface(host, actions) {
     page = next
     drawing.viewport(page, state)
     showEntry(typed && !typed.invalid ? typed : state.entry)
+    showLength()
     showHead()
   }
   function locate(tick) {
@@ -191,6 +219,7 @@ export function scoreSurface(host, actions) {
       drawing.highlight(state.range)
     }
     showEntry(typed && !typed.invalid ? typed : state.entry)
+    showLength()
     if (!pointing && !drag) {
       if (changed || seek) followTick(selected?.tick ?? state.tick, selected)
       else if (resized && anchor !== undefined) followTick(anchor)
@@ -211,8 +240,10 @@ export function scoreSurface(host, actions) {
     drag = undefined
     typed = undefined
     if (before && host.hasPointerCapture?.(before.id)) host.releasePointerCapture(before.id)
+    drawing.pick(state.picked)
     drawing.highlight(state.range)
     showEntry(state.entry)
+    showLength()
   }
   const moved = e => Math.hypot(e.clientX - drag.x, e.clientY - drag.y) >= dragDistance * Math.min(state.scale, 1)
   function placeAt(target) {
@@ -242,6 +273,12 @@ export function scoreSurface(host, actions) {
     host.focus({ preventScroll: true })
     e.preventDefault()
     typed = click = undefined
+    if (e.target.closest('[data-grip]')) {
+      const note = lead()
+      drag = { ...p, note, ids: [...state.picked], length: true, id: e.pointerId, x: e.clientX, y: e.clientY }
+      host.setPointerCapture(e.pointerId)
+      return
+    }
     const hit = e.target.closest('[data-note-id]')
     const note = hit && noteById(state.track.notes, hit.dataset.noteId)
     const members = !note ? [] : hit.dataset.part === 'slash'
@@ -258,8 +295,11 @@ export function scoreSurface(host, actions) {
     drag.moved ||= moved(e)
     if (!drag.moved) return
     const at = point(e)
+    if (drag.length) return showLength(lengthTo(at))
     if (!drag.note) {
-      drawing.highlight(rangeOf(drag.bar.startTick, at.bar.startTick))
+      const notes = swept(drag, at)
+      drawing.pick(notes.length ? new Set(notes.map(note => note.id)) : state.picked)
+      drawing.highlight(notes.length ? state.range : rangeOf(drag.bar.startTick, at.bar.startTick))
       return
     }
     if (!state.writable) return
@@ -270,6 +310,12 @@ export function scoreSurface(host, actions) {
     if (!drag || drag.id !== e.pointerId) return
     const start = drag, movedAway = start.moved || moved(e)
     const at = movedAway ? point(e) : start
+    if (start.length) {
+      const by = lengthTo(at) - endOf(start.note)
+      cancel()
+      if (movedAway && by) actions.resize(start.ids, by)
+      return
+    }
     cancel()
     if (start.part !== 'ruler' && !start.margin) activePart = start.part
     if (movedAway && start.note) {
@@ -281,6 +327,11 @@ export function scoreSurface(host, actions) {
     pointing = true
     try {
       if (!start.note && !movedAway && start.margin) return actions.clearSelection()
+      const notes = movedAway ? swept(start, at) : []
+      if (notes.length) {
+        actions.pickAt({ ids: notes.map(note => note.id), startTick: start.bar.startTick, tick: notes[0].tick })
+        return
+      }
       const from = start.shift ? state.rangeAnchor ?? start.bar.startTick : start.bar.startTick
       if (movedAway || !start.note && (start.shift || start.part === 'ruler')) {
         selectBars(from, at.bar.startTick)
@@ -423,12 +474,11 @@ export function scoreSurface(host, actions) {
     }
     if (drag) return
     if (e.ctrlKey || e.metaKey) {
-      const name = { c: 'copyNotes', v: 'pasteNotes', d: 'repeatNotes' }[key]
-      if (e.shiftKey || !name && key !== 'a' && key !== 'x') return
+      const edit = { a: () => actions.select(state.track.notes.map(n => n.id)),
+        c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[key]
+      if (e.shiftKey || !edit) return
       e.preventDefault()
-      if (key === 'a') actions.select(state.track.notes.map(n => n.id))
-      else if (key === 'x') { actions.command('copyNotes'); actions.command('delete') }
-      else actions.command(name)
+      edit()
       return
     }
     if (key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown') {
@@ -452,6 +502,10 @@ export function scoreSurface(host, actions) {
     } else if (page.tab && state.writable && digit) {
       e.preventDefault()
       if (!e.repeat) enterDigit(Number(key))
+    } else if (lengthKeys[key] && state.writable && state.picked.size) {
+      e.preventDefault()
+      cancel()
+      actions.lengthen(lengthKeys[key])
     } else if (key === 'Enter') {
       e.preventDefault()
       enter()

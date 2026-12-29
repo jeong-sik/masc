@@ -1,7 +1,9 @@
 import { applySourceEdits, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { scoredPerformance } from '../studio-clock.mjs'
 import { dynamicChanges } from '../studio-dynamics.mjs'
-import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withStaff } from '../studio-sheet.mjs'
+import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
+import { drumChannel, movedHarmony } from './harmony.mjs'
+import { editOverlaps } from './note-edits.mjs'
 import { noteCandidates } from './note-index.mjs'
 
 export const fields = ['tick', 'duration', 'pitch', 'velocity']
@@ -101,4 +103,40 @@ export function transformed(notes, kind, amount) {
       default: throw new Error('지원하지 않는 음표 변환입니다.')
     }
   })
+}
+
+// Replaces notes of several tracks in one step. Each track is checked among the
+// others as they will be, since two staves of a piano can share their keys.
+export function rewritten(draft, edits) {
+  const put = track => {
+    const changes = edits.get(track)
+    if (!changes) return track
+    const after = new Map(changes.filter(([before]) => before))
+    return { ...track, notes: [...track.notes.flatMap(note => after.has(note) ? after.get(note) ?? [] : note),
+      ...changes.filter(([before]) => !before).map(([, note]) => note)] }
+  }
+  const next = { ...draft, tracks: draft.tracks.map(put), parts: draft.parts.map(put) }
+  for (const [track, changes] of edits) {
+    const among = (before, after) => before.map((item, i) => item === track ? item : after[i])
+    if (editOverlaps({ tracks: among(draft.tracks, next.tracks), parts: among(draft.parts, next.parts) }, track, changes))
+      throw new Error(track.name + ' 트랙에서 같은 높이의 음과 겹칩니다. 앞뒤 음의 길이를 확인하세요.')
+  }
+  return next
+}
+
+// Another key for the bars of every track with a pitch, and for the sections there.
+export function inAnotherKey(draft, range, semitones, writable) {
+  const edits = new Map()
+  for (const track of [...draft.tracks, ...draft.parts]) {
+    if (track.channel === drumChannel || !writable(track)) continue
+    const notes = notesIn(track, range)
+    if (notes.length) edits.set(track, transformed(notes, 'transpose', semitones))
+  }
+  const next = rewritten(draft, edits)
+  if (!draft.sheet) return next
+  const sheet = draft.sheet.sections.reduce((sheet, section) => {
+    const startTick = Math.max(section.startTick, range.startTick), endTick = Math.min(section.endTick, range.endTick)
+    return startTick < endTick ? withSection(sheet, { startTick, endTick }, movedHarmony(section, semitones)) : sheet
+  }, draft.sheet)
+  return { ...next, sheet }
 }

@@ -53,7 +53,8 @@ async def observe(t,http):
         async with http.get(t.origin+path,headers=h) as resp:
             data=await resp.json() if resp.status==200 else None
             if data is not None:
-                assert set(data)<={"channel","segment","at","sound","peak_dbfs","frames","sample_rate","offset"}
+                assert set(data)<={"channel","segment","at","sound","peak_dbfs","frames","sample_rate","offset","input_revision"}
+                if "input_revision" in data:assert len(data["input_revision"])==32 and digest not in json.dumps(data)
                 assert "no-store" in resp.headers.get("Cache-Control","")
             return dict(status=resp.status,result=data,ms=round(1000*(time.monotonic()-at),2))
     async def one(label,status,state=None,**args):

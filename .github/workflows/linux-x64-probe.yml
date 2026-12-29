@@ -1827,6 +1827,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/changelog-fragments.py check-files changelog.d/radio-studio-input.md
+          if test -f changelog.d/radio-input-feedback.md; then python3 scripts/changelog-fragments.py check-files changelog.d/radio-input-feedback.md; fi
           mkdir -p "$OUT/inputs"
           "$PY" -B driver/scripts/ci/radio_endurance/signal_check.py "$OUT/inputs" 2>&1 | tee "$OUT/inputs/log.txt"
       - name: Install Playwright using the locked version

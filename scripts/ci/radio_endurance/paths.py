@@ -24,9 +24,11 @@ async def exercise(out):
     try:
         video=out/"stage.mp4"
         audio=out/"replay.mp3"
+        following=out/"following.mp4"
         reference={}
-        for target,hz in ((video,750),(audio,500)):
-            inputs=["-f","lavfi","-i","testsrc2=size=640x360:rate=25:duration=60"] if target==video else []
+        for target,hz in ((video,750),(audio,500),(following,1000)):
+            size="640x360" if target==video else "960x540"
+            inputs=["-f","lavfi","-i",f"testsrc2=size={size}:rate=25:duration=60"] if target!=audio else []
             options=["-c:v","libx264","-preset","veryfast","-crf","25","-threads:v","1","-g","50","-movflags","+faststart","-c:a","aac"] if inputs else ["-c:a","libmp3lame"]
             subprocess.run(["ffmpeg","-nostdin","-v","error",*inputs,"-f","lavfi","-i",f"sine=frequency={hz}:sample_rate=48000:duration={60 if inputs else 15}",*options,str(target)],check=True)
             # Decode from the beginning so MP3 bit reservoir preroll
@@ -40,6 +42,7 @@ async def exercise(out):
         print("Reference frequencies",reference,flush=True)
         (out/"reference.json").write_text(json.dumps(reference))
         item=hub.vault.register_existing("operator",{"title":"Calibration","file_path":str(video),"duration":60},allow_any_path=True)
+        second=hub.vault.register_existing("operator",{"title":"Next picture","file_path":str(following),"duration":60},allow_any_path=True)
         (test.store.audio_dir/"replay_check.mp3").write_bytes(audio.read_bytes())
         when=test.now-95
         entry=test.store.enqueue_segment(kind=SegmentKind.VOICE,duration=15,speaker="host-a",speaker_name="기술팀",
@@ -59,8 +62,15 @@ async def exercise(out):
         await relay.start_server()
         servers.append(relay)
         await asyncio.wait_for(relay.app[SCHEDULE_CHECKED].wait(),5)
-        process=await asyncio.create_subprocess_exec("node",Path(__file__).with_name("paths.cjs"),test.origin,origin,out)
-        code=await asyncio.wait_for(process.wait(),130)
+        process=await asyncio.create_subprocess_exec("node",Path(__file__).with_name("paths.cjs"),test.origin,origin,out,second["asset_id"],stdout=asyncio.subprocess.PIPE)
+        async with asyncio.timeout(130):
+            while line:=await process.stdout.readline():
+                print(line.decode().strip(),flush=True)
+                if line.strip()==b"NEXT":
+                    hub.stage.cue("operator",{"channel":"main","mode":"video","title":"두 번째 영상 신호 점검",
+                        "subtitle":"전체 화면 전환","visual_asset":second["asset_id"],"duration":60},vault=hub.vault)
+                    test.air.notify_change("main","stage_cue")
+            code=await process.wait()
         assert code==0
         assert not test.store.current_segment("main")
         assert not test.store.count_pending_requests()

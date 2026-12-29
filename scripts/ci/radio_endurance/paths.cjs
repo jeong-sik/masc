@@ -2,7 +2,7 @@ const { chromium } = require("node:module").createRequire(process.cwd()+"/dashbo
 const assert=require("node:assert/strict");
 const fs=require("node:fs/promises");
 const path=require("node:path");
-const [local,publicOrigin,out]=process.argv.slice(2);
+const [local,publicOrigin,out,second]=process.argv.slice(2);
 const observations={failures:[],errors:[],devices:[],private:[],writes:[],responses:[]};
 async function monitor(browser,base){
   const context=await browser.newContext({locale:"ko-KR",viewport:{width:1400,height:960},serviceWorkers:"block"});
@@ -169,6 +169,39 @@ async function stage(page){
   assert(Math.abs(observations.final.hz-750)<12&&await page.isHidden("#replay"));
   assert(Math.abs(observations.stage.hz-750)<12&&observations.stage.rms>0);
   assert(observations.featured,"The media must be visible in the primary picture position");
+  await page.click("#picture-fullscreen");
+  await page.waitForFunction(()=>document.fullscreenElement===document.getElementById("broadcast-stage"));
+  const nextURL=publicOrigin+"/media/"+second;
+  let release;
+  const hold=new Promise(done=>{release=done});
+  await page.route(nextURL,async route=>{await hold;await route.fallback()});
+  const state=()=>page.evaluate(()=>({
+    fullscreen:document.fullscreenElement?.id==="broadcast-stage",
+    auto:!document.getElementById("studio-screen").hidden,
+    stage:!document.getElementById("stage-jump").hidden,ready:document.getElementById("vault-video").readyState,
+  }));
+  try{
+    const requested=page.waitForRequest(nextURL);
+    console.log("NEXT");
+    await requested;
+    await page.waitForFunction(()=>document.getElementById("vault-video").readyState===0);
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    observations.pending=await state();
+    await page.screenshot({path:path.join(out,"stage-switch-pending.png")});
+  }finally{release()}
+  await page.waitForFunction(()=>{
+    const v=document.getElementById("vault-video");
+    return v.videoWidth===960&&v.readyState>=2&&!v.paused&&v.currentTime>0;
+  });
+  observations.loaded=await state();
+  observations.following=await image();
+  observations.nextSignal=await page.evaluate(()=>sampleSignal("vault-video"));
+  await page.screenshot({path:path.join(out,"stage-switch.png")});
+  assert(Math.abs(observations.nextSignal.hz-1000)<12&&observations.nextSignal.rms>0);
+  for(const state of [observations.pending,observations.loaded]){
+    assert(state.fullscreen&&state.stage&&!state.auto,"Fullscreen lost during the stage change");
+  }
+  await page.evaluate(()=>document.exitFullscreen());
 }
 async function run(){
   const browser=await chromium.launch();

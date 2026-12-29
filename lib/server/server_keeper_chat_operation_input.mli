@@ -64,11 +64,9 @@ type operation_payload =
       (* The judgment this operation's speaker was built from. *)
   }
 
-type batch_member_input =
-  { member_operation : Keeper_chat_operation.Operation_id.t
-  ; supplied_text : string option
-  ; entry : Keeper_input_entry.t
-  }
+type batch
+(** The ordered inputs and their head's Slack observation, prepared together
+    for one Keeper and operation by {!persist_batch_user_rows}. *)
 
 val operation_input_of_payload : Server_keeper_chat_request.keeper_chat_stream_request -> Yojson.Safe.t
 
@@ -84,11 +82,18 @@ val operation_payload_failure : operation_payload_error -> Keeper_chat_operation
 
 val operation_chat_writer : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> keeper_name:string -> Yojson.Safe.t -> (Keeper_continuation_channel.t * Masc.Keeper_chat_writer.t, operation_payload_error) result
 
-val operation_payload_of_json : ?base_path:string -> ?connector_source:string * [> float Eio.Time.clock_ty ] Eio.Resource.t -> ?batch:batch_member_input list -> media_store:Agent_core.History.media_store -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> input_marker:Masc.Keeper_input_marker.t -> chat_writer:Masc.Keeper_chat_writer.t -> received_at:float -> after_cut_run:Masc.Keeper_chat_tool_trail.cut_call list option -> source:Yojson.Safe.t -> input:Yojson.Safe.t -> unit -> (operation_payload, operation_payload_error) result
+val operation_payload_of_json : ?base_path:string -> ?connector_source:string * [> float Eio.Time.clock_ty ] Eio.Resource.t -> ?batch:batch -> media_store:Agent_core.History.media_store -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> input_marker:Masc.Keeper_input_marker.t -> chat_writer:Masc.Keeper_chat_writer.t -> received_at:float -> after_cut_run:Masc.Keeper_chat_tool_trail.cut_call list option -> source:Yojson.Safe.t -> input:Yojson.Safe.t -> unit -> (operation_payload, operation_payload_error) result
 (** [after_cut_run]: the end of the process cut an earlier run of the operation,
     and this one takes the input again. It holds the calls that were cut
     ({!Keeper_input_entry.earlier_run_cut_off}). *)
 
 val input_marker_of_operation : base_path:string -> Keeper_chat_operation.Operation_id.t -> (Masc.Keeper_input_marker.t, string) result
 
-val persist_batch_user_rows : base_dir:string -> keeper_name:string -> input_marker:Masc.Keeper_input_marker.t -> chat_writer:Masc.Keeper_chat_writer.t -> Keeper_chat_operation.t list -> (batch_member_input list option, string) result
+val persist_batch_user_rows :
+  base_dir:string -> keeper_name:string -> input_marker:Masc.Keeper_input_marker.t ->
+  chat_writer:Masc.Keeper_chat_writer.t -> Keeper_chat_operation.t list ->
+  (batch option, operation_payload_error) result
+(** Single operations return [Ok None]. For a batch, check all sources and
+    read the Slack originals before appending a line. Preserve the same input
+    and storage failure kinds as a single operation. A failure to append
+    an input is a storage failure before the turn has produced a reply. *)

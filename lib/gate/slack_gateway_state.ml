@@ -628,9 +628,10 @@ let message_conversation payload =
   Option.bind (string_field_opt "channel_type" payload) conversation_kind_of_channel_type
 ;;
 
-(* A bot marker of the wrong JSON type, or two markers, cannot become
-   absence of a bot. This is a permanent refusal so the envelope can be
-   acknowledged. Keep even a blank string marked for the bot gate. *)
+(* Slack's @slack/types AppMentionEvent and GenericMessageEvent declare
+   [bot_id?: string]. Only omission means no marker. Treating JSON null,
+   another type or duplicate keys as omission could admit a bot as a person.
+   Acknowledge the permanent refusal. Leave blank strings for the bot gate. *)
 let with_message_bot payload decode =
   let rec read found = function
     | [] -> decode found

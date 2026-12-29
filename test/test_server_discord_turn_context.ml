@@ -1212,41 +1212,46 @@ let test_a_channel_name_cannot_open_a_host_line () =
    names nobody adds no line. *)
 let test_each_slack_message_says_whom_it_mentions () =
   let module Input = Server_keeper_chat_operation_input in
+  let module Op = Keeper_chat_operation in
   with_transcript "slack-turn-mentions" (fun base_path ->
     Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
     Eio_main.run @@ fun _env ->
-    let record ?(has_secondary_content = false) ~ts content named_mentions =
-      Server_slack_original_messages.record_external_attention ~bot_id:None
+    let record ?bot_id ?(user_id = "U1") ?(has_secondary_content = false) ~ts content named_mentions =
+      Server_slack_original_messages.record_external_attention ~bot_id
         ~app:{ Server_slack_gateway_app.keeper_name; team_id = "T123"; bot_token = "xoxb-test" }
         ~admission:
           { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
           ; viewing_context = None }
         ~base_dir:base_path ~channel_id:"D777" ~channel_name:None ~thread_ts:(Some slack_thread_ts) ~ts
-        ~user_id:"U1" ~user_name:(Some "민수")
+        ~user_id ~user_name:(Some "민수")
         ~reading:
           { Server_slack_names.authored_text = content; written_text = content; content; has_secondary_content; named_mentions }
         ~files:[] ~mentions_bot:true ~route:"triggered" ~urgency:Masc.Keeper_external_attention.Mention
       |> ok
       |> fun (_ : Masc.Keeper_external_attention.item) -> ()
     in
-    let read ?batch ?(reaction = false) ~ts content =
-      let operation_id = ok (Keeper_chat_operation.Operation_id.of_string ("kmsg-" ^ ts)) in
-      let decoded =
-        Input.operation_payload_of_json ~base_path ?batch
-          ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
-          ~keeper_name ~operation_id
-          ~input_marker:(ok (Input.input_marker_of_operation ~base_path operation_id))
-          ~chat_writer:(Masc.Keeper_chat_writer.of_route ~keeper_name None)
-          ~received_at:1_766_000_000. ~after_cut_run:None
-          ~source:(ok (slack_source_json ~message_id:(if reaction then None else Some ts)))
-          ~input:
-            (Masc.Keeper_chat_operation_payload.input_to_json ~message:content ~user_blocks:[]
-               ~turn_instructions:None ~surface_context:None ~attachments:[])
-          ()
-        |> Result.map_error Input.operation_payload_error_to_string
-        |> ok
-      in
-      operation_id, decoded
+    let chat_writer = Masc.Keeper_chat_writer.of_route ~keeper_name None in
+    let marker operation_id = ok (Input.input_marker_of_operation ~base_path operation_id) in
+    let operation ?(reaction = false) ~ts message : Op.t =
+      let source = ok (slack_source_json ~message_id:(if reaction then None else Some ts)) in
+      let input = Masc.Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
+          ~turn_instructions:None ~surface_context:None ~attachments:[] in
+      { operation_id = ok (Op.Operation_id.of_string ("kmsg-" ^ ts))
+      ; source; input = Some input; created_at = 1_766_000_000.
+      ; admission_digest = ok (Op.admission_digest ~source ~input)
+      ; execution_digest = Agent_core_sha256.to_hex (ok (Op.execution_digest input))
+      ; state = Queued; sequence = 1L; batch_membership = None }
+    in
+    let load ?batch (op : Op.t) input =
+      Input.operation_payload_of_json ~base_path ?batch
+        ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+        ~keeper_name ~operation_id:op.operation_id ~input_marker:(marker op.operation_id)
+        ~chat_writer ~received_at:op.created_at ~after_cut_run:None ~source:op.source ~input ()
+    in
+    let read ?reaction ~ts content =
+      let op = operation ?reaction ~ts content in
+      op.operation_id, ok (Result.map_error Input.operation_payload_error_to_string
+        (load op (Option.get op.input)))
     in
     let first = "1712345678.000100" and second = "1712345678.000200" and third = "1712345678.000300" in
     record ~ts:first "@지민 확인 부탁" [ { user_id = "U2"; name = "지민" } ];
@@ -1268,12 +1273,70 @@ let test_each_slack_message_says_whom_it_mentions () =
     check (option bool) "a missing observation remains unverified" None missing.Input.slack_secondary_content;
     check bool "unverified input names the sender and an unknown writer" true
       (missing.Input.input_writers = [L.Slack_account (None, "U1"); L.Unknown_writer]);
-    let member ts content =
-      let operation_id, decoded = read ~ts content in
-      { Input.member_operation = operation_id; supplied_text = None; entry = decoded.Input.entry }
+    let head = operation ~ts:first "@지민 확인 부탁" in
+    let next = operation ~ts:second "@나래 @지민 도요" in
+    let persist members =
+      Input.persist_batch_user_rows ~base_dir:base_path ~keeper_name ~chat_writer
+        ~input_marker:(marker head.operation_id) members
+      |> Result.map_error Input.operation_payload_failure
     in
-    let batch = [ member first "@지민 확인 부탁"; member second "@나래 @지민 도요"; member third "고마워요" ] in
-    let _, turn = read ~batch ~ts:first "@지민 확인 부탁" in
+    let captures () =
+      Store.load_captured_result ~base_dir:base_path ~keeper_name ~select:(fun _ -> true)
+      |> Result.map_error Store.strict_decode_error_to_string |> ok
+    in
+    let conflict = "1712345678.000600" in
+    record ~ts:conflict ~user_id:"UOTHER" "different writer" [];
+    (match persist [head; operation ~ts:conflict "second"] with
+     | Error (Op.Invalid_input, _) -> ()
+     | Ok _ | Error _ -> fail "a conflicting original is an input failure");
+    check int "a rejected second origin leaves no first row" 0 (List.length (captures ()));
+    (* A storage fixture spanning older rows without the bot marker and a
+       new marked row. The shared route alone cannot identify authorship. *)
+    let marked = "1712345678.000700" in
+    let bot_id = Result.get_ok (Authz_types.Slack_bot_id.of_string "B0ROBOT") in
+    record ~ts:marked ~bot_id "from the app" [];
+    let members = [head; next; operation ~ts:third "고마워요"; operation ~ts:marked "from the app"] in
+    let plan = match ok (Masc.Keeper_chat_operation_batch.select head members) with
+      | Some plan -> plan
+      | None -> fail "the compatible inputs were not batched"
+    in
+    let transcript = Store.chat_path ~base_dir:base_path ~keeper_name in
+    Fs_compat.mkdir_p transcript;
+    Fun.protect ~finally:(fun () -> Unix.rmdir transcript) (fun () ->
+      match persist members with
+      | Error (Op.Store_unavailable, _) -> ()
+      | Ok _ | Error _ -> fail "an unwritable input is a storage failure before any reply");
+    let batch = match persist members with
+      | Ok (Some batch) -> batch
+      | Ok None -> fail "expected saved batch members"
+      | Error (_, detail) -> fail detail
+    in
+    let restored = captures () |> List.map (fun row ->
+      let restored = ok (Store.captured_row_of_json (Store.captured_row_to_json row)) in
+      let message = Store.captured_row_message restored in
+      message.external_message_id, Option.map Authz_types.Slack_bot_id.to_string message.slack_bot_id)
+    in
+    check (list (pair (option string) (option string))) "each row keeps its own projected sender"
+      [Some first, None; Some second, None; Some third, None; Some marked, Some "B0ROBOT"] restored;
+    let path = Masc.Keeper_external_attention.attention_path ~base_path ~keeper_name in
+    Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 path
+      (fun file -> output_string file "{");
+    (match persist members with
+     | Error (Op.Store_unavailable, _) -> ()
+     | Ok _ | Error _ -> fail "a new read of a broken log must report storage failure");
+    (match load ~batch next plan.input with
+     | Error (Input.Operation_input_invalid _) -> ()
+     | Ok _ | Error _ -> fail "another operation cannot borrow this head's context");
+    (match load ~batch { head with source = next.source } plan.input with
+     | Error (Input.Operation_input_invalid _) -> ()
+     | Ok _ | Error _ -> fail "the right operation ID cannot stand for another message");
+    let turn = load ~batch head plan.input
+      |> Result.map_error Input.operation_payload_error_to_string |> ok
+    in
+    check bool "the prepared turn still names the bot" true
+      (List.mem (L.Bot_app "B0ROBOT") turn.input_writers);
+    check bool "the attachment remains unverified" true (List.mem L.Unknown_writer turn.input_writers);
+    check (option bool) "the head still has its original observation" (Some false) turn.slack_secondary_content;
     let host = Masc.Keeper_input_marker.to_string turn.Input.input_marker ^ " " in
     let mentions =
       Masc.Keeper_invocation_contract.direct_message_prompt

@@ -251,32 +251,63 @@ type context_error =
   | Attention_unavailable of Keeper_external_attention.read_error
   | Inconsistent_origin
 
-let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts ~team_id ~user_id =
-  let event_id = Keeper_external_attention.event_id_of_dedupe_key (slack_attention_key ~channel_id ~ts) in
-  let context (item : Keeper_external_attention.item) =
-    match item.conversation.surface, item.external_message with
-    | Slack { team_id = team; channel_id = channel; _ }, Some message
-      when Option.equal String.equal team_id team && String.equal channel_id channel
-           && String.equal message.message_id ts && item.actor.actor_id = Some user_id ->
-      (match Slack_message_admission.bot_id item with
-       | Error _ -> Error Inconsistent_origin
-       | Ok bot_id ->
-         Ok (Some { mentions = Keeper_external_attention.named_mentions item
-                  ; secondary = Slack_message_admission.secondary_content item.metadata
-                  ; bot_id }))
-    | (Slack _ | Discord _ | Webhook _ | Dashboard _ | Agent | Broadcast | Gate _), _ ->
-      Error Inconsistent_origin
+type message_origin =
+  { channel_id : string
+  ; ts : string
+  ; team_id : string option
+  ; user_id : string
+  }
+
+let message_context { channel_id; ts; team_id; user_id } (item : Keeper_external_attention.item) =
+  match item.conversation.surface, item.external_message with
+  | Slack { team_id = team; channel_id = channel; _ }, Some message
+    when Option.equal String.equal team_id team && String.equal channel_id channel
+         && String.equal message.message_id ts && item.actor.actor_id = Some user_id ->
+    let+ bot_id = Slack_message_admission.bot_id item
+      |> Result.map_error (fun _ -> Inconsistent_origin) in
+    { mentions = Keeper_external_attention.named_mentions item
+    ; secondary = Slack_message_admission.secondary_content item.metadata
+    ; bot_id }
+  | (Slack _ | Discord _ | Webhook _ | Dashboard _ | Agent | Broadcast | Gate _), _ ->
+    Error Inconsistent_origin
+;;
+
+let with_recorded_contexts ~base_path ~keeper_name entries =
+  let key ({ channel_id; ts; _ } as origin) =
+    Keeper_external_attention.event_id_of_dedupe_key (slack_attention_key ~channel_id ~ts), origin
   in
-  match
-    Keeper_external_attention.recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids:[ event_id ]
-  with
-  | Ok [ _, item ] -> context item
-  | Ok [] -> Ok None
-  | Ok (_ :: _ :: _) -> Error Inconsistent_origin
-  | Error error ->
-    Log.Server.warn "slack message %s: its context was not read (keeper=%s): %s" ts keeper_name
-      (Keeper_external_attention.read_error_to_string error);
-    Error (Attention_unavailable error)
+  let entries = List.map (fun (entry, origin) -> entry, Option.map key origin) entries in
+  let event_ids = List.filter_map (fun (_, origin) -> Option.map fst origin) entries in
+  let* items =
+    match event_ids with
+    | [] -> Ok []
+    | first_id :: _ ->
+      Keeper_external_attention.recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids
+      |> Result.map_error (fun error ->
+        Log.Server.warn "slack: could not read originals (keeper=%s first_event_id=%s): %s"
+          keeper_name first_id (Keeper_external_attention.read_error_to_string error);
+        Attention_unavailable error)
+  in
+  (* [recorded_items_by_event_ids] already indexed the originals. It
+     returns them in request order, leaving out only missing IDs. *)
+  let rec collect acc entries items =
+    match entries, items with
+    | [], [] -> Ok (List.rev acc)
+    | [], _ :: _ -> Error Inconsistent_origin
+    | (entry, Some (id, origin)) :: rest, (found, item) :: tail when String.equal id found ->
+      let* context = message_context origin item in
+      collect ((entry, Some context) :: acc) rest tail
+    | (entry, _) :: rest, _ -> collect ((entry, None) :: acc) rest items
+  in
+  collect [] entries items
+;;
+
+let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts ~team_id ~user_id =
+  match with_recorded_contexts ~base_path ~keeper_name [ (), Some { channel_id; ts; team_id; user_id } ] with
+  | Ok [ (), context ] -> Ok context
+  | Ok ([] | _ :: _ :: _) -> Error Inconsistent_origin
+  | Error error -> Error error
+;;
 
 (* A person's emoji on a message of this app's bot. It is no message, so
    [external_message] is [None]: the message it names is the Keeper's own,

@@ -9,6 +9,7 @@
   fs_compat
   masc
   masc.attachment_store
+  masc.auth
   masc.config
   masc.gate
   masc.keeper_chat_delivery_identity

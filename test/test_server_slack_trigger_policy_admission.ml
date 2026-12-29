@@ -491,6 +491,24 @@ let test_people_named_in_a_message_keep_their_ids () =
     (read ~user_id:"U999" "1710000030.000001" = Error Inconsistent_origin);
   check bool "the same channel and timestamp in another workspace supply no context" true
     (read ~team:"TOTHER" "1710000030.000001" = Error Inconsistent_origin);
+  let address ?(user_id = "U123") ts =
+    Some { Server_slack_original_messages.channel_id = "C123"
+         ; ts; team_id = Some luna_app.team_id; user_id }
+  in
+  let lookup = Server_slack_original_messages.with_recorded_contexts
+      ~base_path:base ~keeper_name:"luna" in
+  let first = address "1710000030.000001" in
+  let preview = address "1710000030.000005" in
+  (match lookup [1, first; 2, None; 3, address "1710000030.000099"; 4, preview; 5, first] with
+   | Ok rows ->
+     check (list (pair int (option bool))) "a gap does not shift the next original"
+       [1, Some false; 2, None; 3, None; 4, Some true; 5, Some false]
+       (List.map (fun (i, ctx) -> i, Option.bind ctx (fun c ->
+          c.Server_slack_original_messages.secondary)) rows)
+   | Error _ -> fail "read sparse originals");
+  check bool "a repeated ID still checks the second origin" true
+    (lookup [1, first; 2, address ~user_id:"U999" "1710000030.000001"]
+     = Error Inconsistent_origin);
   let people ts =
     Option.fold ~none:[] ~some:(fun (c : Server_slack_original_messages.message_context) -> c.mentions)
       (context ts)

@@ -26,6 +26,17 @@ type batch_member_input =
   ; entry : Keeper_input_entry.t
   }
 
+module Originals = Server_slack_original_messages
+
+type batch =
+  { base_dir : string
+  ; batch_keeper : string
+  ; head_operation : Keeper_chat_operation.Operation_id.t
+  ; head_source : Yojson.Safe.t
+  ; head_context : Originals.message_context option
+  ; members : batch_member_input list
+  }
+
 let operation_input_of_payload payload =
   Keeper_chat_operation_payload.input_to_json
     ~message:payload.Server_keeper_chat_request.message
@@ -290,27 +301,32 @@ let undelivered_replies ~base_path ~keeper_name =
     []
 ;;
 
-(* Read each Slack observation once. A batch member, the prompt and the
-   saved user line must agree even if the attention log changes later. *)
-let slack_context ~base_path ~keeper_name (source : Keeper_chat_operation_payload.decoded_source) =
-  let open Result.Syntax in
+let slack_origin (source : Keeper_chat_operation_payload.decoded_source) =
   match source.surface with
   | Surface_ref.Slack { channel_id; team_id; _ } ->
-    let* mentions, secondary, bot_id =
-      match base_path, source.external_message_id with
-      | Some base_path, Some ts ->
-        (match Server_slack_original_messages.recorded_message_context
-                 ~base_path ~keeper_name ~channel_id ~ts ~team_id ~user_id:source.channel_user_id with
-         | Ok (Some { mentions; secondary; bot_id }) -> Ok (mentions, secondary, bot_id)
-         | Ok None -> Ok ([], None, None)
-         | Error (Attention_unavailable _) ->
-           Error (Operation_source_unavailable "Slack message authorship could not be read")
-         | Error Inconsistent_origin ->
-           Error (Operation_input_invalid "Slack message authorship conflicts with its original"))
-      | None, Some _ -> Ok ([], None, None)
+    Option.map (fun ts -> { Originals.channel_id; ts; team_id; user_id = source.channel_user_id })
+      source.external_message_id
+  | Surface_ref.Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> None
+;;
+
+let context_failure = function
+  | Originals.Attention_unavailable _ ->
+    Operation_source_unavailable "Slack message authorship could not be read"
+  | Originals.Inconsistent_origin ->
+    Operation_input_invalid "Slack message authorship conflicts with its original"
+;;
+
+let slack_context (recorded : Originals.message_context option)
+    (source : Keeper_chat_operation_payload.decoded_source) =
+  match source.surface with
+  | Surface_ref.Slack _ ->
+    let mentions, secondary, bot_id =
+      match recorded, source.external_message_id with
+      | Some { mentions; secondary; bot_id }, Some _ -> mentions, secondary, bot_id
+      | None, Some _ -> [], None, None
       (* A reaction names the Keeper's reply thread and carries no
          external message of its own (Server_slack_reaction_intake). *)
-      | (None | Some _), None -> Ok ([], Some false, None)
+      | _, None -> [], Some false, None
     in
     let mention_lines =
       match source.external_message_id with
@@ -331,22 +347,16 @@ let slack_context ~base_path ~keeper_name (source : Keeper_chat_operation_payloa
       |> List.map (fun writer -> Keeper_input_entry.Written_by (writer,
            "> Secondary Slack attachment provenance is unverified."))
     in
-    Ok (mention_lines @ other_sources, secondary, bot_id)
-  | Surface_ref.Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> Ok ([], None, None)
+    mention_lines @ other_sources, secondary, bot_id
+  | Surface_ref.Dashboard _ | Discord _ | Webhook _ | Agent | Broadcast | Gate _ -> [], None, None
 ;;
 
-let operation_payload_of_json ?base_path ?connector_source ?batch
+let invalid result = Result.map_error (fun detail -> Operation_input_invalid detail) result
+
+let assemble_payload ~resolved_base_path ?connector_source ?batch ~recorded
     ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at
-    ~after_cut_run ~source ~input () =
+    ~after_cut_run ~(source : Keeper_chat_operation_payload.decoded_source) ~input () =
   let open Result.Syntax in
-  let resolved_base_path =
-    match base_path, connector_source with
-    | Some bp, _ -> Some bp
-    | None, Some (bp, _) -> Some bp
-    | None, None -> None
-  in
-  let invalid result = Result.map_error (fun detail -> Operation_input_invalid detail) result in
-  let* source = invalid (Keeper_chat_operation_payload.source_of_json source) in
   let* input = invalid (Keeper_chat_operation_payload.input_of_json input) in
   let* () =
     match source.connector_attachments, input.user_blocks, input.attachments with
@@ -440,8 +450,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       ~turn_instructions:input.turn_instructions
       ~surface_context:input.surface_context
   in
-  let* slack_lines, slack_secondary_content, slack_bot_id =
-    slack_context ~base_path:resolved_base_path ~keeper_name source in
+  let slack_lines, slack_secondary_content, slack_bot_id = slack_context recorded source in
   let speaker = Keeper_request_speaker.person_of_source ~chat_writer source in
   let entry =
     { Keeper_input_entry.speaker = Keeper_input_speaker.Person speaker
@@ -493,7 +502,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       , if Keeper_chat_operation_batch.supplies_message ~message ~user_blocks:input.user_blocks
         then [ operation_id, message ]
         else [] )
-    | Some members ->
+    | Some { members; _ } ->
       ( List.map
           (fun (member : batch_member_input) ->
              if Keeper_chat_operation.Operation_id.equal member.member_operation operation_id
@@ -566,6 +575,39 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     }
 ;;
 
+(* The head's merged input changes its blocks, never the original Slack
+   observation used to write its row. Do not open the log again here. *)
+let operation_payload_of_json ?base_path ?connector_source ?batch
+    ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at
+    ~after_cut_run ~source ~input () =
+  let open Result.Syntax in
+  let resolved_base_path =
+    match base_path, connector_source with
+    | Some bp, _ -> Some bp
+    | None, Some (bp, _) -> Some bp
+    | None, None -> None
+  in
+  let* decoded = invalid (Keeper_chat_operation_payload.source_of_json source) in
+  let* recorded =
+    match batch with
+    | Some b ->
+      if Keeper_chat_operation.Operation_id.equal b.head_operation operation_id
+         && String.equal b.batch_keeper keeper_name && resolved_base_path = Some b.base_dir
+         && Yojson.Safe.equal b.head_source source
+      then Ok b.head_context
+      else Error (Operation_input_invalid "batch input does not match its head")
+    | None ->
+      match resolved_base_path, slack_origin decoded with
+      | Some base_path, Some { channel_id; ts; team_id; user_id } ->
+        Originals.recorded_message_context ~base_path ~keeper_name ~channel_id ~ts ~team_id ~user_id
+        |> Result.map_error context_failure
+      | _ -> Ok None
+  in
+  assemble_payload ~resolved_base_path ?connector_source ?batch ~recorded
+    ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at
+    ~after_cut_run ~source:decoded ~input ()
+;;
+
 (* The mark of the turn a head operation opens: the host key under the
    workspace's .masc folder, made the first time a turn needs it. *)
 let input_marker_of_operation ~base_path operation_id =
@@ -573,25 +615,43 @@ let input_marker_of_operation ~base_path operation_id =
   |> Result.map (fun key -> Keeper_input_marker.of_operation key operation_id)
   |> Result.map_error Keeper_input_marker.error_to_string
 
-(* [chat_writer] is the head's judgment. A batch holds only members whose
-   sources match but for the message id ([Keeper_chat_operation_batch]),
-   so every member has the head's writer and route, and the head's one
-   read builds every member's speaker. *)
+(* [chat_writer] is the head's judgment. A batch shares a writer and a
+   route, but its individual originals may name different people or carry
+   different secondary content. Check every original before the first write. *)
 let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer members =
   let open Result.Syntax in
   match members with
   | [] | [_] -> Ok None
-  | _ -> List.fold_left (fun result (operation : Keeper_chat_operation.t) ->
-      let* included = result in
-      let* input = match operation.input with Some input -> Ok input
-        | None -> Error "active batch member has no original input" in
-      let* decoded = operation_payload_of_json
-        ~base_path:base_dir
-        ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
+  | (head : Keeper_chat_operation.t) :: _ :: _ ->
+    let map_members f values =
+      let rec loop acc = function
+        | [] -> Ok (List.rev acc)
+        | value :: rest ->
+          let* result = f value in
+          loop (result :: acc) rest
+      in
+      loop [] values
+    in
+    let source_of (operation : Keeper_chat_operation.t) =
+      let* input = match operation.input with
+        | Some input -> Ok input
+        | None -> Error (Operation_input_invalid "active batch member has no original input")
+      in
+      let+ source = invalid (Keeper_chat_operation_payload.source_of_json operation.source) in
+      (operation, source, input), slack_origin source
+    in
+    let* addressed = map_members source_of members in
+    let* originals = Originals.with_recorded_contexts ~base_path:base_dir ~keeper_name addressed
+      |> Result.map_error context_failure in
+    let media_store = Tool_blob_media_store.of_base_path ~base_path:base_dir in
+    let prepare (((operation : Keeper_chat_operation.t), source, input), recorded) =
+      let+ decoded = assemble_payload ~resolved_base_path:(Some base_dir) ~recorded ~media_store
         ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
-        ~received_at:operation.created_at ~after_cut_run:None
-        ~source:operation.source ~input ()
-        |> Result.map_error operation_payload_error_to_string in
+        ~received_at:operation.created_at ~after_cut_run:None ~source ~input () in
+      operation.operation_id, decoded
+    in
+    let* prepared = map_members prepare originals in
+    let persist (operation_id, (decoded : operation_payload)) =
       let source = decoded.source in
       (* Attribute text before combining the members. A different member
          can supply the same string while this one's blocks omit it. *)
@@ -601,15 +661,12 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
         then Some decoded.payload.Server_keeper_chat_request.message
         else None
       in
-      let included =
-        { member_operation = operation.operation_id; supplied_text; entry = decoded.entry }
-        :: included
-      in
+      let included = { member_operation = operation_id; supplied_text; entry = decoded.entry } in
       match source.user_row_origin with
       | Keeper_chat_store.Already_persisted_upstream -> Ok included
       | Needs_append ->
-        let* request_id = Keeper_chat_delivery_identity.Request_id.of_string
-          (Keeper_chat_operation.Operation_id.to_string operation.operation_id) in
+        let* request_id = invalid (Keeper_chat_delivery_identity.Request_id.of_string
+          (Keeper_chat_operation.Operation_id.to_string operation_id)) in
         Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
           ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
           ~content:decoded.payload.Server_keeper_chat_request.message ~attachments:decoded.payload.Server_keeper_chat_request.attachments
@@ -624,6 +681,11 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
           ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
           ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)
           ~extra_mentions:source.extra_mentions ()
-        |> Result.map (fun _ -> included)) (Ok []) members
-    |> Result.map (fun included -> Some (List.rev included))
+        |> Result.map_error (fun detail -> Operation_source_unavailable detail)
+        |> Result.map (fun _ -> included)
+    in
+    let+ members = map_members persist prepared in
+    let head_context = match originals with (_, recorded) :: _ -> recorded | [] -> None in
+    Some { base_dir; batch_keeper = keeper_name; head_operation = head.operation_id
+         ; head_source = head.source; head_context; members }
 ;;

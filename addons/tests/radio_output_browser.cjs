@@ -176,6 +176,37 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     });
 
     await desk.goto(origin + "/studio?ch=main");
+    const before = await readStatus();
+    assert(!before.occupied && !before.transmission);
+    const reply = desk.waitForResponse(origin + "/studio/signal?ch=main");
+    const sampling = performance.now();
+    await desk.click("#sample");
+    const measured = await reply;
+    assert.equal(measured.status(), 200);
+    const input = await measured.json();
+    assert.equal(input.channel, "main");
+    assert.equal(input.segment, before.programme.segment);
+    assert.equal(input.sound, "air");
+    assert.equal(input.frames, input.sample_rate);
+    assert.equal(input.sample_rate, 48000);
+    assert(input.offset > 0);
+    assert.equal(input.peak_dbfs.length, before.profile.channels);
+    await desk.waitForSelector("#sample-result[data-signal]:visible");
+    report.input = { ...input, elapsedMs: Math.round(performance.now() - sampling) };
+    await capture(desk, "input");
+    await desk.setViewportSize({ width: 320, height: 640 });
+    await capture(desk, "input-mobile");
+    await desk.selectOption("#channel", "cinema");
+    await desk.waitForSelector("#hls-help:visible");
+    assert(await desk.isHidden("#sample-result"));
+    await desk.selectOption("#channel", "main");
+    await desk.waitForSelector("#sample:visible");
+    assert(await desk.isHidden("#sample-result"));
+    await desk.setViewportSize({ width: 1440, height: 960 });
+    const after = await readStatus();
+    assert(!after.occupied && !after.transmission);
+    assert.equal(before.programme.segment, after.programme.segment);
+    assert.equal((await signal(publicPage)).starts, report.before.starts);
     await desk.click("#auto-toggle");
     await desk.check("#hls-enable");
     const started = performance.now();
@@ -183,6 +214,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     const readyTime = desk.waitForSelector("#hls-tv[href]")
       .then(() => Math.round(performance.now() - started), () => null);
     await desk.waitForSelector("body[data-sending]");
+    assert(await desk.isHidden("#sample"));
     report.firstAcceptedMs = Math.round(performance.now() - started);
     // Break only the viewer's first WebSocket. Its replacement must use the
     // same publisher identity and paint again, without a second user gesture.
@@ -218,6 +250,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.tonePeakDbfs = ready.output.pcm_peak_dbfs;
     const expectedDbfs = ready.output.channels === 2 ? -23.5 : -20.5;
     assert(Math.abs(report.tonePeakDbfs - expectedDbfs) < 1.5, "Missing input peak");
+    for (const peak of report.input.peak_dbfs) {
+      assert(Number.isFinite(peak) && Math.abs(peak - report.tonePeakDbfs) < .5);
+    }
     const links = ready.output.playlists;
     report.media = {};
     for (const [name, link] of Object.entries(links)) {

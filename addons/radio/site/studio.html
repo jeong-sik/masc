@@ -103,6 +103,11 @@
       <div id="hls-choice" hidden>
         <label><input type="checkbox" id="hls-enable" autocomplete="off"> <span data-en="Add local HLS outputs">이 기기에 HLS 동시 송출</span><span id="hls-profile"></span></label>
         <p class="note" data-en="Only approved station recordings. Other segments are silent.">방송국이 승인한 녹음만 담습니다. 나머지 구간은 무음입니다.</p>
+        <div id="input-check">
+          <button type="button" id="sample" data-en="Check up to 1s of input" aria-controls="sample-result">현재 입력 1초 점검</button>
+          <span class="note" data-en="No transmission or playback.">송출·재생 없이 확인합니다.</span>
+          <p id="sample-result" class="note" role="status"></p>
+        </div>
       </div>
       <button id="toggle" type="button" disabled data-en="Start local video">이 기기에 송출 시작</button>
       <a id="open-screen" hidden target="_blank" rel="noopener noreferrer" data-en="Open receiving window ↗">수신 창 열기 ↗</a>

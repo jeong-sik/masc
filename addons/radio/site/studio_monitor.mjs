@@ -3,13 +3,75 @@
 export function outputMonitor(t) {
   const $ = id => document.getElementById(id);
   const enable = $("hls-enable");
+  const sample = $("sample");
+  const result = $("sample-result");
+  let selection, pending;
+
+  function clearSample() {
+    selection = null;
+    pending?.abort();
+    pending = null;
+    sample.disabled = true;
+    result.textContent = "";
+    result.removeAttribute("data-signal");
+  }
+
+  function levels(data) {
+    const peak = value => value === null ? t("silent", "무음") : value.toFixed(1) + " dBFS";
+    const [left, right] = data.peak_dbfs;
+    const values = right === undefined ? peak(left)
+      : t("L ", "좌 ") + peak(left) + t(" · R ", " · 우 ") + peak(right);
+    const end = data.sound === "ended" ? t(" · recording ended", " · 녹음 끝") : "";
+    return t("Input peak at +", "입력 피크 · 시작 +") + (data.offset / data.sample_rate).toFixed(2)
+      + t(" s for ", "초에서 ") + (data.frames / data.sample_rate).toFixed(2) + t(" s · ", "초 · ") + values + end;
+  }
+
+  sample.onclick = async () => {
+    if (!selection || pending) return;
+    const { channel, segment } = selection;
+    const controller = new AbortController();
+    pending = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    sample.disabled = true;
+    result.removeAttribute("data-signal");
+    result.textContent = t("Measuring input…", "입력 확인 중…");
+    try {
+      const response = await fetch("/studio/signal?ch=" + encodeURIComponent(channel), {
+        cache: "no-store", signal: controller.signal, headers: { "X-Studio-Check": "input" },
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (pending !== controller) return;
+      if (data.channel !== channel || data.segment !== segment) throw new Error();
+      result.textContent = data.peak_dbfs ? levels(data) : sound(data.sound);
+      result.toggleAttribute("data-signal", data.sound === "air" && data.peak_dbfs.every(v => v !== null));
+    } catch {
+      if (pending === controller) result.textContent = t("Could not check this item. Check the channel and try again.",
+        "현재 입력을 점검하지 못했어요. 채널과 편성을 확인한 뒤 다시 시도하세요.");
+    } finally {
+      clearTimeout(timeout);
+      if (pending === controller) {
+        pending = null;
+        sample.disabled = false;
+      }
+    }
+  };
 
   const size = p => p.width + " × " + p.height + " · " + p.fps + " fps · "
     + (p.channels === 2 ? t("Stereo", "스테레오") : t("Mono", "모노"));
 
-  function offer(mode, picture) {
+  function offer(mode, picture, programme) {
     $("hls-profile").textContent = picture ? size(picture) : "";
     const available = mode === "available";
+    const { channel, segment, start, until } = programme;
+    const key = JSON.stringify([channel, segment, start, until, picture]);
+    if (!available || key !== selection?.key) {
+      clearSample();
+      if (available) {
+        selection = { key, channel, segment };
+        sample.disabled = false;
+      }
+    }
     $("hls-choice").hidden = !available;
     $("hls-help").hidden = available;
     if (available) return;
@@ -106,10 +168,15 @@ export function outputMonitor(t) {
   }
 
   return {
-    offer, show,
+    offer, show, clearSample,
     selected: () => !enable.disabled && enable.checked && !$("hls-choice").hidden,
-    lock(locked) { enable.disabled = locked; },
+    lock(locked) {
+      enable.disabled = locked;
+      $("input-check").hidden = locked;
+      if (locked) clearSample();
+    },
     reset() {
+      clearSample();
       enable.checked = false;
       $("hls-choice").hidden = $("hls-help").hidden = true;
       show(null);

@@ -271,6 +271,11 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #hls-sound[data-sound] { color: var(--gold); }
 #hls-sound[data-sound=air] { color: var(--mint); }
 #hls-sound, #hls-choice p { margin-top: 4px; }
+#input-check { border-top: 1px solid var(--edge); padding-top: 10px; margin-top: 10px; }
+#sample { font-size: .85rem; padding: 6px 10px; margin-right: 6px; }
+#sample-result { color: var(--gold); font-variant-numeric: tabular-nums; }
+#sample-result:empty { display: none; }
+#sample-result[data-signal] { color: var(--mint); }
 #hls-help summary { cursor: pointer; color: var(--gold); padding: 8px 0; }
 #signal-meter { display: flex; gap: 10px; align-items: center; margin-block: 6px; }
 #hls-peak { flex: 1; height: 15px; }

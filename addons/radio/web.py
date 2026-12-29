@@ -58,7 +58,7 @@ import replay
 import request_inbox
 import song_notes
 import studio
-from studio_output import Output
+from studio_output import Output, Permit
 from studio_sound import master as output_master
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
@@ -615,13 +615,12 @@ def build_app(
         # configured origin. Offer the console only at that origin.
         return direct_receiver(request) and request.host.lower() == parsed_allowed.netloc
 
-    def studio_programme(cid: str) -> studio.Programme:
+    def studio_programme(cid: str, permit: Permit | None) -> studio.Programme:
         resolve_channel_id(cid, require_enabled=True)
         snapshot = air.public_on_air(cid, observe=True)
-        room = studios.active.get(cid) if studios else None
         playing = snapshot.get("playing")
         recording = None
-        if room and room.output and playing and (track := playing.get("track")):
+        if permit and playing and (track := playing.get("track")):
             access = config.recording_access
             primary = store.get_track(track["id"])
             if primary and not config.last_error:
@@ -629,7 +628,7 @@ def build_app(
                     [(primary, access.local_pins.get(primary["id"]))],
                     store.other_recordings(primary, access, segment_id=playing["id"]),
                 )
-                recording = output_master(candidates, room.output.permit, search.music_dir, hub.vault if hub else None)
+                recording = output_master(candidates, permit, search.music_dir, hub.vault if hub else None)
         return studio.programme(config.station.name, cid, snapshot, _public_stage_cue(cid), recording)
 
     if local_live and studio_enabled:

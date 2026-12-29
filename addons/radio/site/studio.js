@@ -105,6 +105,7 @@ import { outputMonitor } from "./monitor.mjs";
   }
 
   function showLineup(frame, data) {
+    if (!data) monitor.clearSample();
     $("air-state").textContent = airLabel(frame.state, t);
     $("air-state").toggleAttribute("data-live", frame.state === "live");
     $("programme").textContent = frame.labels.programme || frame.labels.channel;
@@ -162,7 +163,7 @@ import { outputMonitor } from "./monitor.mjs";
       receive(data.programme, requestedAt);
       void picker.offer(data.auto_scenes === true);
       busy = data.occupied;
-      monitor.offer(data.simulcast, data.profile);
+      monitor.offer(data.simulcast, data.profile, data.programme);
       monitor.show(data.transmission);
       $("viewers").textContent = busy ? String(data.viewers) : "–";
       if (recovered) inform("");

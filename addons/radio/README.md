@@ -912,15 +912,32 @@ runs only during an explicitly selected transmission.
    approved_sha256 = ["<64 lowercase hexadecimal digits>"]
    ```
 
-2. In **Station studio**, check **Add local HLS outputs** for this
+2. In **Station studio**, choose **Check up to 1s of input** to measure
+   the current item without opening a transmitter or playing audio.
+   The studio checks the same grant and recording as the HLS sender,
+   seeks to the current position and reads up to one second of 48 kHz
+   encoder input. Stereo reports separate peaks for left and right.
+   The values are PCM sample peaks in dBFS. Measure loudness and true
+   peak on the recorded output. A quiet sample can fall in a pause.
+   Check again after a cut, file change or change of permissions.
+3. Check **Add local HLS outputs** for this
    channel before **Start local video**. Choose an automatic or manual
    scene. After both media playlists are ready, copy the **Video + audio**
    or **Audio only** link into a local HLS player. These URLs are private
    to the running transmission. Neither one is a public relay route.
-3. **Stop video** ends both playlists and the JPEG feed. Changing the
+4. **Stop video** ends both playlists and the JPEG feed. Changing the
    channel's permission or removing the file withdraws both playlists.
    The JPEG feed and ordinary radio player remain independent of encoder
    failures and permission changes. Restart video explicitly to re-enable HLS.
+
+The local console requests `GET /studio/signal?ch=main` with
+`X-Studio-Check: input`. Only the server can select a source. The response
+contains the segment ID, station clock and input state. When measured,
+`offset` and `frames` count samples per channel, including silence the
+sender pads at the end of a file. A null peak means digital silence.
+No media, storage path, grant or script is returned. A busy studio or
+changed programme returns 409. The check discards results if permission
+changes. It never grants permission for a later transmission.
 
 The picture and sound settings are independent. Choose the picture
 the sending computer can sustain and check the actual counters.

@@ -1,0 +1,32 @@
+{
+  "base": "310d3d3efb5274316f1d4dc280963208f41a1f25",
+  "head": "ff6dae11396931e1dbf59bd8f853c16fd8f5437d",
+  "files": {
+    "note-edits.mjs": {
+      "base": "0dbd20288d8074521284d9e8c8ccab127f6a32f8",
+      "change": "27872f181dbf3a5303a93f78946bbcbd8f88b3d2",
+      "table": [
+        [
+          117,
+          1,
+          "  for (const change of changes.filter(inTime)) {"
+        ],
+        [
+          103,
+          0,
+          "  const inTime = ([before, note]) => note && (!before || note.tick !== before.tick || note.duration !== before.duration || note.pitch !== before.pitch)"
+        ],
+        [
+          95,
+          2,
+          "  const own = new Set([...track.notes.map(note => edited.has(note) ? edited.get(note) : note), ...added].filter(Boolean))",
+          "  const after = byKey(song, other => other === track ? own : other.notes), ordered = new Map()"
+        ],
+        [
+          76,
+          17
+        ]
+      ]
+    }
+  }
+}

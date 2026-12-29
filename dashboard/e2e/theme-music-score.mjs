@@ -137,6 +137,12 @@ export async function checkMusicScore(page, choose, directory, size, journey) {
     console.info(size, initial.preset, 'Music Studio bar number, notehead and playhead follow account accents', accents)
   }
   try {
+    if (journey === 'studio') {
+      await choose('dark')
+      await checkStudioCanvases(page, url, size, directory)
+      if (size === 'desktop') await checkStudioPage(page, { prefix, url, serveScore, directory })
+      return
+    }
     if (journey === 'editor') return await checkGpEditor(page, url, directory, size, { prefix, serveScore })
     for (const id of THEME_PRESETS) {
       await choose(id)

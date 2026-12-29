@@ -245,12 +245,14 @@ let draw ~(model : Model.t) ~cache
               | Tabs_deferred ->
                   notice (say ~ko:"탭 조회 보류 · [t] 새로고침"
                             ~en:"Tab read deferred · [t] refresh")
-              | Tabs_read { tabs = []; coverage = Partial_tabs _; _ } ->
-                  notice (say ~ko:"탭 정보를 읽지 못함 · [t] 새로고침"
-                            ~en:"Could not read the tabs · [t] refresh")
-              | Tabs_read { tabs = []; coverage = All_tabs; _ } ->
-                  notice (say ~ko:"열린 탭 없음 · [t] 새로고침"
-                            ~en:"No open tabs · [t] refresh")
+              | Tabs_read { tabs = []; coverage; _ } ->
+                  (match coverage with
+                   | Partial_tabs _ ->
+                       notice (say ~ko:"탭 정보를 읽지 못함 · [t] 새로고침"
+                                 ~en:"Could not read the tabs · [t] refresh")
+                   | All_tabs ->
+                       notice (say ~ko:"열린 탭 없음 · [t] 새로고침"
+                                 ~en:"No open tabs · [t] refresh"))
               | Tabs_read _ when List.is_empty tabs ->
                   notice (say ~ko:"조회한 탭 중 필터와 일치하는 탭 없음"
                             ~en:"No matching tabs in the results")

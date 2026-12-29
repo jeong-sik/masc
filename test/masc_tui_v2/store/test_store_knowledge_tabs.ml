@@ -479,7 +479,17 @@ let test_ux_batch4_knowledge_runtime_infra () =
     [ partial "different" None [first]; partial br_client.client_id (Some 2) [first];
       partial br_client.client_id None []; Wire_browser_lane.Tabs_refused None; Tabs_deferred ];
   let replacement = { br_client with space = Some { space_id = 2; space_name = "new" } } in
-  let moved = reply first_only (Msg.Reply_browser_lane (Ok { br_lane with clients = [replacement] })) in
+  let replace m = reply m (Msg.Reply_browser_lane (Ok { br_lane with clients = [replacement] })) in
+  let slot (m : Model.t) =
+    Runtime_browser_store.browser_tabs_for ~client_id:br_client.client_id m.runtime in
+  List.iter (fun result ->
+    let held = receive reading result in
+    Alcotest.(check bool) "status retained on the same browser" true
+      (Observed.is_value (slot (reply held (Msg.Reply_browser_lane (Ok br_lane)))));
+    Alcotest.(check bool) "a replacement does not inherit a previous refusal or deferral"
+      false (Observed.is_value (slot (replace held))))
+    [ Wire_browser_lane.Tabs_refused None; Tabs_deferred ];
+  let moved = replace first_only in
   Alcotest.(check (option int)) "reusing a client ID cannot transfer a tab to another space"
     None (selected moved);
   let next = receive (request moved) (partial br_client.client_id (Some 2) [first]) in

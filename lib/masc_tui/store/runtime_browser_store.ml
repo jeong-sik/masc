@@ -30,12 +30,18 @@ let apply_browser_lane ~observed_at lane t =
   let browser_lane =
     Observed.settle (Observed.answer ~observed_at lane) t.Runtime_state.browser_lane
   in
+  let previous = Option.fold ~none:Clients.empty ~some:connections
+      (Observed.to_option t.Runtime_state.browser_lane) in
   let live = connections lane in
   let browser_tabs =
+    (* A refusal, pending read or transport failure has no space of its
+       own, so compare the connections that held the slot. *)
     Clients.filter (fun client_id slot ->
-      match Observed.to_option slot with
-      | Some resp -> matches live ~client_id resp
-      | None -> Clients.mem client_id live)
+      match Clients.find_opt client_id previous, Clients.find_opt client_id live with
+      | Some (Unique before), Some (Unique after) ->
+          Option.equal Int.equal before after
+          && Option.fold ~none:true ~some:(matches live ~client_id) (Observed.to_option slot)
+      | (None | Some Ambiguous), _ | Some (Unique _), (None | Some Ambiguous) -> false)
       t.Runtime_state.browser_tabs
   in
   { t with Runtime_state.browser_lane; browser_tabs }
@@ -195,7 +201,7 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
       settle_browser_tabs ~observed_at ~client_id resp t
   | None | Some _ ->
       mark_browser_tabs_failed ~at:observed_at ~client_id
-        ~reason:"Tab read does not match the browser connection" ~retryable:false t
+        ~reason:"Refresh the browser client list, then read tabs again. The connection changed." ~retryable:false t
 
 let apply_browser_scene ~observed_at ~tab_id sc t =
   {

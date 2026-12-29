@@ -1010,9 +1010,14 @@ let test_feature_wave1_wire_decoders () =
   in
   let t0_row =
     match tabs_resp with
-    | Wire_browser_lane.Tabs_read { client_id = "ego-space-1"; space_id = None;
-                                    tabs = [tab]; coverage = All_tabs } -> tab
-    | Tabs_read _ | Tabs_refused _ | Tabs_deferred -> Alcotest.fail "expected a complete read"
+    | Wire_browser_lane.Tabs_read { client_id; space_id; tabs; coverage } ->
+        Alcotest.(check string) "browser ID" "ego-space-1" client_id;
+        Alcotest.(check (option int)) "no workspace" None space_id;
+        Alcotest.(check int) "one tab" 1 (List.length tabs);
+        (match coverage with
+         | All_tabs -> List.hd tabs
+         | Partial_tabs _ -> Alcotest.fail "expected all tabs")
+    | Tabs_refused _ | Tabs_deferred -> Alcotest.fail "expected a complete read"
   in
   Alcotest.(check bool) "tab dialog present" true t0_row.dialog_present;
   Alcotest.(check (option string)) "tab dialog kind" (Some "confirm") t0_row.dialog_kind;
@@ -1153,18 +1158,21 @@ let test_browser_tab_inventory () =
   let tab id = `Assoc ["id", `Int id; "title", `String "T"; "url", `String "about:blank";
                        "active", `Bool true] in
   let busy id = `Assoc ["id", `Int id; "error", `String "busy"] in
-  (match expect_ok "canonical full inventory" (read ["tabs", `List []]) with
-   | Tabs_read { coverage = All_tabs; tabs = []; _ } -> ()
-   | Tabs_read _ | Tabs_deferred | Tabs_refused _ -> Alcotest.fail "lost full inventory");
+  let inventory fields =
+    match expect_ok "tab inventory" (read fields) with
+    | Tabs_read { coverage; tabs; space_id; _ } ->
+        let missing = match coverage with All_tabs -> None | Partial_tabs n -> Some n in
+        missing, space_id, List.map (fun (tab : browser_tab_row) -> tab.id) tabs
+    | Tabs_deferred | Tabs_refused _ -> Alcotest.fail "expected a tab inventory"
+  in
+  let check = Alcotest.(check (triple (option int) (option int) (list int))) in
+  check "canonical full inventory" (None, None, []) (inventory ["tabs", `List []]);
   let partial = ["complete", `Bool false; "unavailableTabs", `List [busy 2]] in
-  (match expect_ok "unread tabs"
-           (read (("tabs", `List [tab 3]) ::
-                  ("browserSpace", `Assoc ["id", `Int 8]) :: partial)) with
-   | Tabs_read { coverage = Partial_tabs 1; space_id = Some 8; tabs = [{ id = 3; _ }]; _ } -> ()
-   | Tabs_read _ | Tabs_deferred | Tabs_refused _ -> Alcotest.fail "lost coverage or selection");
-  (match expect_ok "no readable tabs" (read (("tabs", `List []) :: partial)) with
-   | Tabs_read { coverage = Partial_tabs 1; tabs = []; _ } -> ()
-   | Tabs_read _ | Tabs_deferred | Tabs_refused _ -> Alcotest.fail "false empty inventory");
+  check "readable and unread tabs" (Some 1, Some 8, [3])
+    (inventory (("tabs", `List [tab 3]) :: ("browserSpace", `Assoc ["id", `Int 8]) :: partial));
+  check "no readable tabs" (Some 1, None, []) (inventory (("tabs", `List []) :: partial));
+  check "partial read without details" (Some 0, None, [])
+    (inventory ["tabs", `List []; "complete", `Bool false; "unavailableTabs", `List []]);
   let refused = `Assoc ["ok", `Bool false] in
   let pending = `Assoc ["ok", `Bool false; "status", `String "deferred"] in
   (match expect_ok "refusal" (decode_browser_tabs_response refused) with

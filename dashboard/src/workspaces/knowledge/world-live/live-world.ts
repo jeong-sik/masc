@@ -6,7 +6,7 @@ import { PICTURE_IDS, PICTURE_NAMES, pictureId, type PictureId } from '../../../
 import { pictureChoice, reducedMotion, userPrefs } from '../../../lib/user-prefs'
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
-import { Guide, type Citation } from './guide'
+import { Guide, type Citation, type Draft } from './guide'
 import { Inspector } from './inspector'
 import { legendFor, VOICES, WorldMap } from './map'
 import type { Selection } from './narration'
@@ -15,7 +15,12 @@ import './live-world.css'
 
 export function LiveWorld(props: LiveWorldProps) {
   const { scene, refresh } = useScene(props)
-  const [pick, select] = useState<Selection | null>(null)
+  const [pick, setPick] = useState<Selection | null>(null)
+  const [draft, compose] = useState<Draft | null>(null)
+  function select(next: Selection | null) {
+    compose(null)
+    setPick(next)
+  }
   const map = useRef<HTMLDivElement>(null)
   const guide = useRef<HTMLElement>(null)
   const [citation, setCitation] = useState<Citation | null>(null)
@@ -31,7 +36,7 @@ export function LiveWorld(props: LiveWorldProps) {
   const connected = observerConnected.value && viewProvenance.value === 'LIVE SSE'
   const lost = observerStreamLost.value
   const title = PICTURE_NAMES[picture].ko
-  const view = { scene, picture, pick, select }
+  const view = { scene, picture, pick: draft?.target?.pick ?? pick, select }
   return html`<section className="wl-world" data-illustration=${artwork ?? undefined}
     data-motion=${connected && !reducedMotion.value} aria-label="세계 보기">
     <header className="wl-flex">
@@ -44,7 +49,10 @@ export function LiveWorld(props: LiveWorldProps) {
       </div>
       <div className="wl-actions">
         <select aria-label="세계 테마" value=${picture}
-          onChange=${(event: ChangeEvent<HTMLSelectElement>) => setOverride(pictureId(event.currentTarget.value))}>
+          onChange=${(event: ChangeEvent<HTMLSelectElement>) => {
+            compose(null)
+            setOverride(pictureId(event.currentTarget.value))
+          }}>
           ${PICTURE_IDS.map(id => html`<option key=${id} value=${id}>${PICTURE_NAMES[id].ko}</option>`)}
         </select>
         <button type="button" className="btn-ghost btn-sm" onClick=${refresh}>다시 읽기</button>
@@ -58,6 +66,7 @@ export function LiveWorld(props: LiveWorldProps) {
     <div className="wl-reading">
       <${Inspector} key=${pick?.place ?? 'all'} ...${view} />
       ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, pick])} scene=${scene} pick=${pick} anchor=${guide}
+          draft=${draft} compose=${compose}
           theme=${`${title} · ${legendFor(picture)}`} speaker=${VOICES[picture]} connected=${connected} lost=${lost} point=${point} />`
         : html`<aside><h2>${VOICES[picture]}</h2>
             <p>장소와 Keeper를 누르면 기록과 원문을 볼 수 있습니다. 모델 해설은 쓰기 권한이 있는 관리자에게 열립니다.</p>

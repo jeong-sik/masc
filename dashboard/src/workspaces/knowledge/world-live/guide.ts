@@ -1,10 +1,10 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type Ref, type SubmitEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useState, type ChangeEvent, type Ref, type SubmitEvent, type SyntheticEvent } from 'react'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { formatTimeHmMs } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
-import { description, evidence, narrate, newsKey, type Mode, type Selection, type Story } from './narration'
-import { PLACES, PLACES_IN_ORDER, type RecordView, type Scene } from './scene'
+import { description, endedTurns, evidence, incomplete, narrate, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
+import { PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 
 const MINUTE = 60_000
 
@@ -13,17 +13,55 @@ interface Edition {
   readonly mode: Mode
   readonly question: string | null
   readonly started: number
-  readonly rows: readonly RecordView[]
+  readonly count: number
+  readonly gaps: readonly Place[]
 }
 
-// Re-read on every render. An older answer may quote any input, including
-// one outside its citations. A withdrawn post must take that answer with it.
-function stillShared(scene: Scene, edition: Edition) {
-  return edition.rows.every(row => {
-    if (row.place !== 'memory' && row.place !== 'board') return true
-    const visible = scene[row.place].records.find(current => current.key === row.key)
-    return visible && description(visible) === description(row)
-  })
+export interface Draft {
+  readonly words: string
+  readonly target: { readonly pick: Selection; readonly records: readonly RecordView[] } | null
+}
+
+function bind(pick: Selection | null, rows: readonly RecordView[]): Draft['target'] {
+  if (!pick || !rows[0]) return null
+  return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
+}
+
+// Offer the edited version of the same record first. If it disappeared,
+// offer the current lead by name. Neither can replace the draft on its own.
+function alternative(scene: Scene, requested: Selection | null, rows: readonly RecordView[], moved: boolean) {
+  if (!requested) return []
+  if (moved && rows.length > 0) return rows
+  if (requested.compareTo || (!moved && requested.key !== null)) return []
+  return evidence(scene, { place: requested.place, key: null })
+}
+
+function Scope({ gaps }: { gaps: readonly Place[] }) {
+  return gaps.length === 0 ? null : html`<small className="wl-warning">
+    일부 기록을 확인하지 못했습니다 · ${gaps.map(place => PLACES[place]).join(', ')}
+  </small>`
+}
+
+// The catalog can contain every Task in the workspace. Build its preview
+// only on request and show one place at a time.
+function Preview({ rows, focused }: { rows: readonly RecordView[]; focused: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [place, setPlace] = useState<Place | null>(null)
+  const places = open && !focused ? PLACES_IN_ORDER.filter(place => rows.some(row => row.place === place)) : []
+  const current = place && places.includes(place) ? place : places[0]
+  const shown = current ? rows.filter(row => row.place === current) : rows
+  return html`<details onToggle=${(e: SyntheticEvent<HTMLDetailsElement>) => setOpen(e.currentTarget.open)}>
+    <summary>해설 서버에 보낼 기록 ${rows.length}건</summary>
+    ${open && html`<div>
+      ${current && html`<div className="wl-actions">
+        ${places.map(kind => html`<button type="button" className="btn-ghost btn-sm" key=${kind}
+          aria-pressed=${current === kind} onClick=${() => setPlace(kind)}>
+          ${PLACES[kind]} ${rows.filter(row => row.place === kind).length}
+        </button>`)}
+      </div>`}
+      <ol>${shown.map(row => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row)}</li>`)}</ol>
+    </div>`}
+  </details>`
 }
 
 export interface Citation {
@@ -35,25 +73,36 @@ interface Pointer {
   readonly point: (citation: Citation | null, reveal?: boolean) => void
 }
 
-function Report({ edition, point, scene }: Pointer & { edition: Edition; scene: Scene }) {
+function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; ended: ReadonlySet<string>; scene: Scene }) {
   const { story, mode, question, started } = edition
+  const firstLive = story.sources.findIndex(row => !ended.has(row.key))
   useLayoutEffect(() => {
-    const first = edition.story.sources[0]
-    if (first) point({ source: first, number: 1 })
+    const first = edition.story.sources[firstLive]
+    point(first ? { source: first, number: firstLive + 1 } : null)
     return () => point(null)
-  }, [edition, point])
+  }, [edition, firstLive, point])
   return html`<article className="wl-report" data-imagined=${mode === 'imagine'}>
-    <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면 · ${story.model}</small>
+    <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면</small>
     ${question && html`<b>${question}</b>`}
     <p>${story.text}</p>
+    <small>조회 ${edition.count}건 · 해설에 사용 ${story.selected.length}건 · 인용 ${story.sources.length}건</small>
+    <${Scope} gaps=${edition.gaps} />
     <ol aria-label="해설의 근거">
       ${story.sources.map((row, i) => html`<li key=${row.key}>
         <a href=${row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
-        ${scene[row.place].records.some(current => current.key === row.key) &&
-          html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
+        ${ended.has(row.key) ? html`<small> · 턴 종료</small>`
+          : html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
+            disabled=${scene[row.place].state !== 'ready'}
             onClick=${() => point({ source: row, number: i + 1 }, true)}>지도에서 보기</button>`}
       </li>`)}
     </ol>
+    <details>
+      <summary>AI 해설 및 근거 검토</summary>
+      ${story.selectors.length > 0 && html`<small>자료 선택 ${story.selectors.length}회 · ${Array.from(new Set(story.selectors)).join(', ')}</small>`}
+      <small>해설 · ${story.model}</small>
+      <small>근거 대조 · ${story.reviewer}</small>
+      <small>모델의 판단에는 오류가 있을 수 있습니다. 위 링크에서 원본을 확인하세요.</small>
+    </details>
   </article>`
 }
 
@@ -61,27 +110,35 @@ interface Props extends Pointer {
   readonly anchor?: Ref<HTMLElement>
   readonly scene: Scene
   readonly pick: Selection | null
+  readonly draft: Draft | null
+  readonly compose: (draft: Draft | null) => void
   readonly theme: string
   readonly speaker: string
   readonly connected: boolean
   readonly lost: boolean
 }
 
-export function Guide({ scene, pick, theme, speaker, connected, lost, point, anchor }: Props) {
+export function Guide({ scene, pick: requested, draft, compose, theme, speaker, connected, lost, point, anchor }: Props) {
   const [reader] = useState(currentSessionEpoch)
   const [mode, setMode] = useState<Mode>('observe')
-  const [words, setWords] = useState('')
+  const words = draft?.words ?? ''
+  const target = draft?.target
+  const pick = target?.pick ?? requested
   const [automatic, setAutomatic] = useState(false)
   const [edition, setEdition] = useState<Edition | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [visible, setVisible] = useState(!document.hidden)
   const { run, loading, drop } = useLatestRead()
-  const last = useRef<{ reported: string | null; at: number } | null>(null)
+  const [last, setLast] = useState<{ reported: Scene | null; at: number } | null>(null)
   const rows = evidence(scene, pick)
-  const ready = !lost && rows.length > 0
-  const key = newsKey(scene)
+  const moved = target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i])) ?? false
+  const fresh = target ? alternative(scene, requested, rows, moved) : []
+  const rebind = fresh[0] && (moved || fresh[0].key !== rows[0]?.key)
+  const gaps = incomplete(scene, pick?.place)
+  const ready = !lost && !moved && rows.length > 0
   const settling = PLACES_IN_ORDER.some(place => ['loading', 'stale'].includes(scene[place].state))
   const canFollow = connected && ready && !settling && visible
+  const pending = automatic && canFollow && !loading && (!last?.reported || !sameScene(last.reported, scene))
   const blank = words.trim() === ''
 
   useEffect(() => {
@@ -97,20 +154,21 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point, anc
     const started = Date.now()
     // A cancellation or bad citation spent a request, but did not describe
     // this scene. An explicit restart may ask for it again after the interval.
-    last.current = { reported: null, at: started }
+    setLast({ reported: null, at: started })
     setProblem(null)
     void run(async (signal, wanted) => {
-      const result = await narrate(rows, pick, `${theme} · ${speaker}`, mode, question, signal)
+      const result = await narrate(rows, pick, gaps, `${theme} · ${speaker}`, mode, question, signal)
       if (!wanted()) return
       if (result.ok) {
-        last.current = { reported: question === null ? key : null, at: started }
-        setEdition({ story: result.value, rows, mode, started, question })
+        const catalog = pick ? null : scene
+        setLast({ reported: question === null ? catalog : null, at: started })
+        setEdition({ story: result.value, count: rows.length, gaps, mode, started, question })
       } else {
         setAutomatic(false)
         if (result.error.status === 413) setProblem(rows.length === 1
           ? '이 기록과 질문이 전송 한도를 넘습니다. 질문을 줄이거나 더 짧은 기록을 골라 주세요.'
           : '자료가 너무 큽니다. 기록을 하나 고르거나 더 짧은 질문을 보내 주세요.')
-        else if (result.error.kind === 'decode') setProblem(result.error.message)
+        else if (result.error.kind === 'conflict_cas' || result.error.kind === 'decode') setProblem(result.error.message)
         else setProblem('해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
       }
     })
@@ -119,21 +177,23 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point, anc
   // At most one in flight and one pending edition. The timer reads the
   // latest scene even when many changes arrived during the previous call.
   const follow = useEffectEvent(() => {
-    if (canFollow && automatic && !document.hidden && last.current?.reported !== key) ask(null)
+    if (pending && !document.hidden) ask(null)
   })
   // Suspense can hide this view before unmounting it. Retire its timer as
   // soon as the drawing leaves the screen.
   useLayoutEffect(() => {
-    if (!automatic || !canFollow || loading || last.current?.reported === key) return
-    const delay = last.current ? Math.max(0, last.current.at + MINUTE - Date.now()) : 0
+    if (!pending) return
+    const delay = last ? Math.max(0, last.at + MINUTE - Date.now()) : 0
     const timer = window.setTimeout(follow, delay)
     return () => window.clearTimeout(timer)
-  }, [automatic, canFollow, loading, key])
+  }, [pending, last])
 
   function stop() {
     setAutomatic(false)
     drop()
   }
+
+  const ended = edition && endedTurns(scene, edition.story.selected)
 
   return html`<section ref=${anchor} tabIndex=${-1} className="wl-guide" aria-label="세계 해설">
     <div className="wl-flex">
@@ -146,9 +206,12 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point, anc
     </div>
     ${automatic && !canFollow && html`<p role="status">새 기록을 확인할 때까지 자동 해설을 쉽니다.</p>`}
     <div aria-live="polite">
-      ${edition && (stillShared(scene, edition)
-        ? html`<${Report} edition=${edition} scene=${scene} point=${point} />`
-        : html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`)}
+      ${edition && (ended === null
+        ? html`<p>발췌한 기록이 달라졌거나 확인되지 않아 이전 해설을 숨겼습니다.</p>`
+        : html`
+          ${ended.size > 0 && html`<p>해설에 사용한 턴 중 관측 이후 끝난 턴이 있습니다.</p>`}
+          <${Report} edition=${edition} point=${point} ended=${ended} scene=${scene} />
+        `)}
       ${problem && html`<p className="wl-warning">${problem}</p>`}
       ${loading && html`<p>근거를 읽고 있습니다… <button type="button" className="btn-ghost btn-sm" onClick=${stop}>중단</button>
         <small>중단해도 서버에서 후속 모델을 호출할 수 있습니다.</small></p>`}
@@ -170,24 +233,35 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point, anc
             setProblem(null)
           }} /> 가정해 보기</label>
       </div>
-      ${pick && rows[0] && html`<small className="wl-subject" id="wl-subject">
-        ${rows[0].title} · ${rows[0].line}${pick.compareTo && rows[1] && ` → ${rows[1].title} · ${rows[1].line}`}
+      ${moved ? html`<small className="wl-warning" id="wl-subject" role="status">
+        작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.
+      </small>` : pick && rows[0] && html`<small className="wl-subject" id="wl-subject">
+        ${target && '질문 대상 고정 · '}${rows[0].title} · ${rows[0].line}${pick.compareTo && rows[1] && ` → ${rows[1].title} · ${rows[1].line}`}
       </small>`}
-      <textarea id="wl-question" aria-describedby=${pick && rows[0] ? 'wl-subject' : undefined}
-        rows="2" maxLength=${2048} value=${words}
+      ${rebind && fresh[0] && html`<button type="button" className="btn-ghost btn-sm wl-retarget"
+          disabled=${loading || lost} onClick=${() => {
+            compose({ words, target: bind(requested, fresh) })
+            setEdition(null)
+            setProblem(null)
+          }}>질문 대상 변경 · ${fresh[0].title} · ${fresh[0].line}</button>`}
+      <textarea id="wl-question" aria-describedby=${moved || (pick && rows[0]) ? 'wl-subject' : undefined}
+        rows="2" maxLength=${2048} value=${words} disabled=${pick && !rows[0] && !words}
         placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?'
           : pick?.compareTo ? '그 뒤로 어떻게 달라졌어?' : '여기서 지금 무슨 일이 일어나고 있어?'}
-        onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setWords(event.currentTarget.value)} />
+        onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => {
+          const value = event.currentTarget.value
+          compose({ words: value, target: value.trim() ? target ?? bind(pick, rows) : null })
+        }} />
+      <${Scope} gaps=${gaps} />
       <div className="wl-flex">
-        <details>
-          <summary>해설 서버에 보낼 기록 ${rows.length}건</summary>
-          <ol>${rows.map((row, i) => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row, pick?.compareTo ? i : undefined)}</li>`)}</ol>
-        </details>
+        ${!moved && html`<${Preview} rows=${rows} focused=${Boolean(pick)} />`}
         <button type="submit" className="btn-primary" disabled=${!ready || loading || (blank && mode === 'imagine')}>
           ${mode === 'imagine' ? '가상 장면 보기' : !blank ? '물어보기' : pick?.compareTo ? '변화 해설' : '지금 해설'}
         </button>
       </div>
     </form>
-    <small>기본 모델에 기록별 최대 720자와 질문을 보냅니다. ${!pick && '실시간 해설은 켜 둔 동안 변화가 생기면 분당 최대 한 번 요청합니다. ' }모델 사용료가 들 수 있습니다.</small>
+    <small>${!pick && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
+      ${pick ? '선택한 기록과 연결 자료' : '선별한 기록'}의 제목과 발췌(각 720자 이내), 질문으로 해설과 근거 검토를 따로 요청합니다.
+      ${!pick && ' 실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
   </section>`
 }

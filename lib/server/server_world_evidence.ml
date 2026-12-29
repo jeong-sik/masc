@@ -1,0 +1,331 @@
+module Fields = Json_decode_fields
+module Positions = Set.Make (Int)
+module States = Map.Make (struct
+    type t = string * string
+    let compare = Stdlib.compare
+  end)
+
+open Result.Syntax
+
+type kind = Turn | Task | Goal | Memory | Board | Candle
+type mode = Observe | Imagine
+
+type record =
+  { kind : kind
+  ; state : string
+  ; heading : (string * Yojson.Safe.t) list
+  ; text : string
+  ; next : int option
+  }
+
+type t =
+  { context : (string * Yojson.Safe.t) list
+  ; rows : record array
+  ; required : int list
+  }
+
+type page = { first : int; last : int }
+
+type draft =
+  { selected : int list
+  ; text : string
+  ; sources : int list
+  }
+
+type verdict = Supported | Unsupported | Insufficient
+
+type 'a step =
+  { prompt : string
+  ; message : string
+  ; schema : Yojson.Safe.t
+  ; decode : Yojson.Safe.t -> ('a, string) result
+  }
+
+let kind_name = function
+  | Turn -> "turn" | Task -> "task" | Goal -> "goal"
+  | Memory -> "memory" | Board -> "board" | Candle -> "candle"
+;;
+
+let kind = function
+  | `String "turn" -> Ok Turn
+  | `String "task" -> Ok Task
+  | `String "goal" -> Ok Goal
+  | `String "memory" -> Ok Memory
+  | `String "board" -> Ok Board
+  | `String "candle" -> Ok Candle
+  | _ -> Error "unknown world source"
+;;
+
+let mask text = Secret_key_name.mask_read_text ~redact:Prose_text_mask.redact text
+
+let nonblank json name =
+  let* value = Fields.required_string_field json name in
+  if String.equal (String.trim value) "" || not (String.is_valid_utf_8 value)
+  then Error (name ^ " must be nonblank text")
+  else Ok (mask value)
+;;
+
+(* A protected value can cross the cut. Always mask a complete field first. *)
+let fit text = String_util.(utf8_truncate ~max_chars:720 ~suffix:"…" text |> to_string)
+
+let optional name encode = function
+  | None -> []
+  | Some value -> [ name, encode value ]
+;;
+
+let integer n = `Int n
+let string s = `String s
+let numbers ns = `List (List.map integer ns)
+
+(* Wire discriminants, independent of titles and localized descriptions.
+   Goal phases share the Patchbay signal vocabulary. A directed post cannot
+   enter a provider call even if a client includes it by mistake. *)
+let read_state kind json =
+  let* value = Fields.required_string_field json "state" in
+  let valid =
+    match kind with
+    | Goal -> Option.is_some (Patchbay_signal.goal_phase_of_string value)
+    | Task -> Option.is_some (Masc_domain.Task_status_tag.of_string value)
+    | Board ->
+      let module Board = Masc_board_handlers.Board_core_classify in
+      (match Board.visibility_of_string value with
+       | Some (Board.Public | Board.Internal) -> true
+       | Some (Board.Direct | Board.Unlisted) | None -> false)
+    | Memory ->
+      (match value with
+       | "added" | "updated" | "retracted" | "edge_added" | "index_upserted" -> true
+       | _ -> Option.is_some (World_memory_types.edge_kind_of_string value))
+    | Turn ->
+      (match value with
+       | "running" | "preparing" | "waiting" | "streaming" | "tool" | "failed" -> true
+       | _ -> false)
+    | Candle -> (match value with "enabled" | "disabled" | "off" -> true | _ -> false)
+  in
+  if valid then Ok value else Error "unknown or ineligible world record state"
+;;
+
+let record json =
+  let* _ =
+    Fields.object_fields ~context:"world record"
+      ~required:[ "kind"; "state"; "title"; "text" ]
+      ~optional:[ "next"; "actor"; "ref"; "at" ] json
+  in
+  let* kind = kind (Fields.member "kind" json) in
+  let* state = read_state kind json in
+  let* title = Fields.required_string_field json "title" in
+  let* text = nonblank json "text" in
+  let* ref_id = Fields.optional_string_field json "ref" in
+  let* actor = Fields.optional_string_field json "actor" in
+  let* at = Fields.optional_int_field json "at" in
+  let* next = Fields.optional_int_field json "next" in
+  if not (List.for_all String.is_valid_utf_8 (title :: List.filter_map Fun.id [ ref_id; actor ]))
+  then Error "invalid world record"
+  else (
+    let field value = string (fit (mask value)) in
+    let heading =
+      [ "kind", string (kind_name kind); "state", string state; "title", field title ]
+      @ optional "ref" field ref_id @ optional "actor" field actor
+      @ optional "at" integer at @ optional "next" integer next
+    in
+    Ok { kind; state; heading; text = fit text; next })
+;;
+
+let valid rows n = n >= 1 && n <= Array.length rows
+
+let linked rows row =
+  match row.next with
+  | None -> true
+  | Some n ->
+    valid rows n
+    && (match row.kind with
+        | Turn -> rows.(n - 1).kind = Task
+        | Task -> rows.(n - 1).kind = Goal
+        | Goal | Memory | Board | Candle -> false)
+;;
+
+(* Counts describe the input to this question, never the whole installation.
+   They remain the same for each page, the draft and the review. *)
+let counts rows =
+  Array.fold_left
+    (fun acc row ->
+      States.update (kind_name row.kind, row.state)
+        (fun count -> Some (1 + Option.value ~default:0 count)) acc)
+    States.empty rows
+  |> States.bindings
+  |> List.map (fun ((kind, state), count) ->
+    `Assoc [ "kind", string kind; "state", string state; "count", integer count ])
+;;
+
+let read body =
+  let* fields = Server_json_object_body.fields body in
+  let json = `Assoc fields in
+  let* _ =
+    Fields.object_fields ~context:"world observation"
+      ~required:[ "mode"; "theme"; "question"; "focus"; "evidence"; "incomplete" ]
+      ~optional:[ "compare_to" ] json
+  in
+  let* mode = Fields.required_string_field json "mode" in
+  let* mode =
+    match mode with
+    | "observe" -> Ok Observe
+    | "imagine" -> Ok Imagine
+    | _ -> Error "unknown observation mode"
+  in
+  let* theme = nonblank json "theme" in
+  let* words = Fields.required_nullable_nonblank_string_field json "question" in
+  let* focus = Fields.required_nullable_int_field json "focus" in
+  let* compare_to = Fields.optional_int_field json "compare_to" in
+  let* incomplete = Fields.required_list_field json "incomplete" in
+  let* incomplete = Fields.decode_list "incomplete" kind incomplete in
+  let* rows = Fields.required_list_field json "evidence" in
+  let* rows = Fields.decode_list "evidence" record rows in
+  let rows = Array.of_list rows in
+  let* required =
+    match focus, compare_to, rows with
+    | None, None, _ -> Ok []
+    | Some n, None, _ when valid rows n -> Ok [ n ]
+    | Some 1, Some 2, [| first; second |] when first.kind = Memory && second.kind = Memory ->
+      Ok [ 1; 2 ]
+    | _ -> Error "the focus or comparison does not match the records"
+  in
+  if Array.length rows = 0 || not (Array.for_all (linked rows) rows)
+  then Error "expected a nonempty scene with valid paths"
+  else if String_util.utf8_length theme > 128
+          || Option.exists (fun text -> not (String.is_valid_utf_8 text) || String_util.utf8_length text > 2048) words
+  then Error "expected a short title and question"
+  else (
+    let+ task =
+      match mode, words with
+      | Observe, _ -> Ok "observe"
+      | Imagine, Some _ -> Ok "imagine"
+      | Imagine, None -> Error "an imagined scene needs a question"
+    in
+    let context =
+      [ "mode", string task
+      ; "theme", string theme
+      ; "question", Json_encode.option (fun text -> string (mask text)) words
+      ; "focus", Json_encode.option integer focus
+      ; "compare_to", Json_encode.option integer compare_to
+      ; "counts", `List (counts rows)
+      ; "incomplete", `List (List.map (fun k -> string (kind_name k)) incomplete)
+      ]
+    in
+    { context; rows; required })
+;;
+
+let catalog scene =
+  if List.is_empty scene.required then Some { first = 1; last = Array.length scene.rows } else None
+;;
+
+let split { first; last } =
+  if first >= last then None
+  else (
+    let mid = first + ((last - first) / 2) in
+    Some ({ first; last = mid }, { first = mid + 1; last }))
+;;
+
+let with_links scene selected =
+  let rec add seen n =
+    if Positions.mem n seen then seen
+    else (
+      let seen = Positions.add n seen in
+      match scene.rows.(n - 1).next with
+      | None -> seen
+      | Some parent -> add seen parent)
+  in
+  List.fold_left add Positions.empty selected |> Positions.elements
+;;
+
+let numbered scene ~details n =
+  let row = scene.rows.(n - 1) in
+  let fields = ("n", integer n) :: row.heading in
+  `Assoc (if details then ("text", string row.text) :: fields else fields)
+;;
+
+let references ~allowed json =
+  let* refs = Fields.required_list_field json "sources" in
+  let position = function
+    | `Int n when allowed n -> Ok n
+    | _ -> Error "reference outside the offered records"
+  in
+  let* sources = Fields.decode_list "sources" position refs in
+  if Positions.cardinal (Positions.of_list sources) = List.length sources
+  then Ok sources
+  else Error "expected distinct sources"
+;;
+
+let sources_property =
+  "sources", `Assoc [ "type", string "array"; "items", `Assoc [ "type", string "integer" ] ]
+;;
+
+let step scene ~prompt ~stage ~input ~properties decode =
+  let names = List.map fst properties in
+  let schema =
+    `Assoc
+      [ "type", string "object"; "properties", `Assoc properties
+      ; "required", `List (List.map string names); "additionalProperties", `Bool false
+      ]
+  in
+  let message = `Assoc (("stage", string stage) :: (scene.context @ input)) |> Yojson.Safe.to_string in
+  let decode json =
+    let* _ = Fields.object_fields ~context:stage ~required:names json in
+    decode json
+  in
+  { prompt; message; schema; decode }
+;;
+
+let select scene { first; last } =
+  let headings = List.init (last - first + 1) (fun i -> numbered scene ~details:false (first + i)) in
+  step scene ~prompt:Prompt_names.world_observer_select ~stage:"select"
+    ~input:[ "catalog", `List headings ] ~properties:[ sources_property ]
+    (references ~allowed:(fun n -> n >= first && n <= last))
+;;
+
+let evidence scene ns = "evidence", `List (List.map (numbered scene ~details:true) ns)
+
+let narrate scene selected =
+  let selected =
+    if List.is_empty scene.required then selected
+    else List.init (Array.length scene.rows) succ
+  in
+  let allowed = Positions.of_list selected in
+  step scene ~prompt:Prompt_names.world_observer ~stage:"narrate"
+    ~input:[ evidence scene selected ]
+    ~properties:[ "text", `Assoc [ "type", string "string" ]; sources_property ]
+    (fun json ->
+      let* text = nonblank json "text" in
+      let* sources = references ~allowed:(fun n -> Positions.mem n allowed) json in
+      if List.is_empty sources || not (List.for_all (fun n -> List.mem n sources) scene.required)
+      then Error "expected citations including the focus and both ends of a comparison"
+      else Ok { selected; text; sources })
+;;
+
+let review scene draft =
+  let verdict =
+    `Assoc
+      [ "type", string "string"
+      ; "enum", `List (List.map string [ "supported"; "unsupported"; "insufficient" ])
+      ]
+  in
+  step scene ~prompt:Prompt_names.world_observer_review ~stage:"review"
+    ~input:[ evidence scene draft.sources; "draft", string draft.text ]
+    ~properties:[ "verdict", verdict ]
+    (fun json ->
+      let* verdict = Fields.required_string_field json "verdict" in
+      match verdict with
+      | "supported" -> Ok Supported
+      | "unsupported" -> Ok Unsupported
+      | "insufficient" -> Ok Insufficient
+      | _ -> Error "unknown verdict")
+;;
+
+let publish ~selectors ~narrator ~reviewer draft =
+  `Assoc
+    [ "runtime_id", string narrator
+    ; "selector_runtime_ids", `List (List.map string selectors)
+    ; "reviewer_runtime_id", string reviewer
+    ; "selected", numbers draft.selected
+    ; "sources", numbers draft.sources
+    ; "text", string draft.text
+    ]
+;;

@@ -1,6 +1,6 @@
 ---
 name: html-artifact-design
-description: "Designs self-contained HTML artifacts for keeper_artifact_publish using the MASC @layer masc-foundation design system, inline SVG diagrams, and zero-JS data-masc-chart tables inside a strict sandbox=\"\" iframe. Use when publishing standalone HTML reports, architectures, comparisons, RCAs, or metric dashboards instead of plain paragraphs; use diagram-in-chat for inline chat mermaid drawings."
+description: "Designs self-contained HTML artifacts for keeper_artifact_publish using the MASC @layer masc-foundation design system, inline SVG diagrams, and zero-JS data-masc-chart tables inside a strict sandbox=\"\" iframe. Use when publishing standalone HTML reports, architectures, comparisons, RCAs, or metric dashboards instead of plain paragraphs, and for product or feature pages, slide decks and parallax stories that move with CSS alone; use diagram-in-chat for inline chat mermaid drawings."
 ---
 
 # HTML 산출물 시각 설계
@@ -13,7 +13,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 문서 | 길 |
 |---|---|
 | 지표·표·기록을 읽고 찾는 보고서, 정기 보고 | 이 스킬의 부품으로 쓴다. 대시보드 테마를 따라간다 |
-| 첫인상·글꼴·그림이 내용만큼 중요한 페이지 (소개, 이야기, 발표, 포스터) | `design_*` 도구가 있으면 Design Studio에서 그린다. 그릴 때마다 그림과 잰 흠이 돌아와서, 게시하기 전에 보고 고친다 |
+| 첫인상·글꼴·그림이 내용만큼 중요한 페이지 (제품·기능 소개, 이야기, 발표 슬라이드, 포스터) | `design_*` 도구가 있으면 Design Studio에서 그린다. 그릴 때마다 그림과 잰 흠이 돌아와서, 게시하기 전에 보고 고친다. 도구가 없으면 직접 쓴다. 두 길 모두 패럴랙스, 고정 그림, 슬라이더를 쓰기 전에 `references/pages-with-motion.md` 를 읽는다 |
 
 Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 
@@ -21,7 +21,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 2. `design_read`에 `"of": "slow-bread@1.0.0", "file": "page.html"`을 준다. 답에 저장된 파일의 `sha256`이 있다. 12,000바이트까지의 페이지는 파일 없이 글로 온다.
 3. `keeper_artifact_publish`에 `format="html"`과 함께 그 값을 `artifact`로 준다. 글로 온 페이지는 `content`로 준다.
 
-이 페이지는 글꼴과 그림을 안에 담고 있고 파운데이션을 끈 채 나간다. 그래서 대시보드와 공유 링크에서 그린 모습 그대로 보이고, 대시보드 테마를 따라가지 않는다. 아래 규칙은 이 스킬의 부품으로 쓰는 문서에 해당한다.
+이 페이지는 글꼴과 그림을 안에 담고 있고 파운데이션을 끈 채 나간다. 그래서 대시보드와 공유 링크에서 그린 모습 그대로 보이고, 대시보드 테마를 따라가지 않는다. 1절의 차단·금지 규칙은 이 페이지에도 해당하고, 2절부터는 이 스킬의 부품으로 쓰는 문서에 해당한다.
 
 ## 1. `sandbox=""` 실행 환경 규칙
 
@@ -123,7 +123,9 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 - `:root` 에 토큰 기본값을 레이어 없이 쓰면 대시보드 테마를 덮어쓴다. `@layer masc-fallback` 안에 넣는다.
 - 주입을 끄거나 원본을 다른 곳에 붙일 문서를 만들 때는 `references/foundation-opt-in-and-out.md` 를 읽는다.
 
-## 3. 표현 대상별 시각 구조 선택표 (8가지 아키타입)
+## 3. 보고서의 시각 구조 선택표
+
+소개, 발표, 이야기 페이지는 이 표에서 고르지 않는다. `references/pages-with-motion.md` 를 따른다.
 
 | # | 표현 대상 | 기본 시각 구조 | 핵심 요소 |
 |---|---|---|---|
@@ -170,6 +172,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 `references/examples.md` 에 그대로 게시할 수 있는 문서 두 개가 있다. 하나는 지표 카드·구조도·차트를 담은 보고서,
 하나는 형식 증명·상태 전이·성질 표를 담은 문서다. 부품을 쓰는 법을 볼 때 읽는다.
 문서의 짜임새는 담을 내용에서 정한다.
+`references/pages-with-motion.md` 에는 소개·발표·이야기 페이지에서 움직이는 방법과 완성된 페이지 하나가 있다.
 `keeper_skill` 을 이 스킬과 같은 `identity` 에 `file` 을 더해 부르면 온다.
 
 ## 6. 안티패턴 체크리스트

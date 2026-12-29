@@ -19,7 +19,7 @@ spoil what is there.
 | Read a recorded interaction and its comments | `design_read` with `"of":"slow-bread/4","what":"flows"` |
 | Save the next revision | `design_flow` with the edited `flow` and the file's `revision` as `previous` |
 | Put drafts before a person | `design_show`, with what they decide; the answer comes as that person's message |
-| Publish the page as an artifact | `design_release`, then `design_read` with `"of":"slow-bread@1.0.0","file":"page.html"`; `keeper_artifact_publish` takes the `sha256` of the file that comes with it as `artifact`, and the page looks there as it was drawn |
+| Publish the page as an artifact | `design_release`, then `design_read` with `"of":"slow-bread@1.0.0","file":"page.html"`; `keeper_artifact_publish` takes the `sha256` of the file that comes with it as `artifact`, or a short page that comes as text as `content`, and the page looks there as it was drawn |
 
 ## Recording a path through a draft
 

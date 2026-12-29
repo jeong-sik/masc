@@ -308,7 +308,7 @@ export function GroupStrip(props: GroupStripProps) {
           </div>
         </div>
 
-        <h2 className="pb-strip-title">${title}</h2>
+        <h2 className="pb-strip-title" title=${title}>${title}</h2>
         ${duty && html`
           <p className="pb-strip-sub pb-role-sub" title=${group.instructions || duty}>${duty}</p>
         `}

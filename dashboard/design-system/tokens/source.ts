@@ -456,89 +456,107 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('idle', 'oklch(0.455 0.008 72)', 'raw', 'color'),
     t('idle-fg', 'oklch(0.420 0.008 72)', 'raw', 'color'),
     t('scroll-shadow', 'oklch(0.200 0.010 70 / 0.14)', 'raw', 'color'),
+    t('shadow-1', '0 1px 2px oklch(0.200 0.010 70 / 0.08)', 'role', 'shadow'),
+    t('shadow-2', '0 6px 18px oklch(0.200 0.010 70 / 0.12)', 'role', 'shadow'),
+    t('shadow-3', '0 16px 40px oklch(0.200 0.010 70 / 0.18)', 'role', 'shadow'),
   ]
   for (let i = 1; i <= 12; i++) {
     const hue = (i - 1) * 30
-    out.push(t(`k-${i}`, `oklch(0.470 0.115 ${hue})`, 'raw', 'color'))
+    out.push(t(`k-${i}`, `oklch(0.430 0.115 ${hue})`, 'raw', 'color'))
   }
   return Object.freeze(out)
 })()
 
-const highContrastDarkTokens: ReadonlyArray<TokenBase> = Object.freeze([
-  t('bg-0', 'oklch(0.080 0.000 0)', 'raw', 'color', 'HC dark canvas (APCA Lc >= 90)'),
-  t('bg-1', 'oklch(0.115 0.000 0)', 'raw', 'color'),
-  t('bg-2', 'oklch(0.145 0.000 0)', 'raw', 'color'),
-  t('bg-3', 'oklch(0.180 0.000 0)', 'raw', 'color'),
-  t('bg-4', 'oklch(0.220 0.000 0)', 'raw', 'color'),
-  t('line-1', 'oklch(0.580 0.004 70)', 'raw', 'color'),
-  t('line-2', 'oklch(0.740 0.004 70)', 'raw', 'color'),
-  t('card-border', 'var(--line-2)', 'role', 'color'),
-  t('field-border', 'var(--line-2)', 'role', 'color'),
-  t('input-edge-border', 'var(--line-2)', 'role', 'color'),
-  t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
-  t('button-danger-border', 'var(--err-border)', 'role', 'color'),
-  t('button-ok-border', 'var(--ok-border)', 'role', 'color'),
-  t('button-warn-border', 'var(--warn-border)', 'role', 'color'),
-  t('line-3', 'oklch(0.860 0.004 70)', 'raw', 'color'),
-  t('fg-1', 'oklch(0.990 0.000 0)', 'raw', 'color'),
-  t('fg-2', 'oklch(0.915 0.004 75)', 'raw', 'color'),
-  t('fg-3', 'oklch(0.820 0.004 75)', 'raw', 'color'),
-  t('fg-4', 'oklch(0.670 0.004 72)', 'raw', 'color'),
-  t('cta-bg', 'oklch(0.985 0.000 0)', 'raw', 'color'),
-  t('cta-fg', 'oklch(0.080 0.000 0)', 'raw', 'color'),
-  t('cta-bg-hover', 'oklch(0.935 0.000 0)', 'raw', 'color'),
-  t('focus', 'oklch(0.840 0.140 245)', 'raw', 'color'),
-  ...themeAccent('oklch(0.860 0.150 74)'),
-  t('ok', 'oklch(0.830 0.150 152)', 'raw', 'color'),
-  t('ok-fg', 'oklch(0.890 0.140 152)', 'raw', 'color'),
-  t('warn', 'oklch(0.900 0.160 95)', 'raw', 'color'),
-  t('warn-fg', 'oklch(0.930 0.150 95)', 'raw', 'color'),
-  t('err', 'oklch(0.770 0.175 24)', 'raw', 'color'),
-  t('err-fg', 'oklch(0.830 0.170 24)', 'raw', 'color'),
-  t('info', 'oklch(0.830 0.135 238)', 'raw', 'color'),
-  t('info-fg', 'oklch(0.880 0.125 238)', 'raw', 'color'),
-  t('stalled', 'oklch(0.820 0.140 310)', 'raw', 'color'),
-  t('stalled-fg', 'oklch(0.880 0.130 310)', 'raw', 'color'),
-  t('scroll-shadow', 'oklch(0 0 0 / 0.55)', 'raw', 'color'),
-])
+const highContrastDarkTokens: ReadonlyArray<TokenBase> = (() => {
+  const out: TokenBase[] = [
+    t('bg-0', 'oklch(0.080 0.000 0)', 'raw', 'color', 'HC dark canvas (APCA Lc >= 90)'),
+    t('bg-1', 'oklch(0.115 0.000 0)', 'raw', 'color'),
+    t('bg-2', 'oklch(0.145 0.000 0)', 'raw', 'color'),
+    t('bg-3', 'oklch(0.180 0.000 0)', 'raw', 'color'),
+    t('bg-4', 'oklch(0.220 0.000 0)', 'raw', 'color'),
+    t('line-1', 'oklch(0.580 0.004 70)', 'raw', 'color'),
+    t('line-2', 'oklch(0.740 0.004 70)', 'raw', 'color'),
+    t('card-border', 'var(--line-2)', 'role', 'color'),
+    t('field-border', 'var(--line-2)', 'role', 'color'),
+    t('input-edge-border', 'var(--line-2)', 'role', 'color'),
+    t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
+    t('button-danger-border', 'var(--err-border)', 'role', 'color'),
+    t('button-ok-border', 'var(--ok-border)', 'role', 'color'),
+    t('button-warn-border', 'var(--warn-border)', 'role', 'color'),
+    t('line-3', 'oklch(0.860 0.004 70)', 'raw', 'color'),
+    t('fg-1', 'oklch(0.990 0.000 0)', 'raw', 'color'),
+    t('fg-2', 'oklch(0.915 0.004 75)', 'raw', 'color'),
+    t('fg-3', 'oklch(0.820 0.004 75)', 'raw', 'color'),
+    t('fg-4', 'oklch(0.670 0.004 72)', 'raw', 'color'),
+    t('cta-bg', 'oklch(0.985 0.000 0)', 'raw', 'color'),
+    t('cta-fg', 'oklch(0.080 0.000 0)', 'raw', 'color'),
+    t('cta-bg-hover', 'oklch(0.935 0.000 0)', 'raw', 'color'),
+    t('focus', 'oklch(0.840 0.140 245)', 'raw', 'color'),
+    ...themeAccent('oklch(0.860 0.150 74)'),
+    t('brass-3', 'oklch(0.680 0.115 70)', 'raw', 'color'),
+    t('ok', 'oklch(0.830 0.150 152)', 'raw', 'color'),
+    t('ok-fg', 'oklch(0.890 0.140 152)', 'raw', 'color'),
+    t('warn', 'oklch(0.900 0.160 95)', 'raw', 'color'),
+    t('warn-fg', 'oklch(0.930 0.150 95)', 'raw', 'color'),
+    t('err', 'oklch(0.770 0.175 24)', 'raw', 'color'),
+    t('err-fg', 'oklch(0.830 0.170 24)', 'raw', 'color'),
+    t('info', 'oklch(0.830 0.135 238)', 'raw', 'color'),
+    t('info-fg', 'oklch(0.880 0.125 238)', 'raw', 'color'),
+    t('stalled', 'oklch(0.820 0.140 310)', 'raw', 'color'),
+    t('stalled-fg', 'oklch(0.880 0.130 310)', 'raw', 'color'),
+    t('scroll-shadow', 'oklch(0 0 0 / 0.55)', 'raw', 'color'),
+  ]
+  for (let i = 1; i <= 12; i++) {
+    const hue = (i - 1) * 30
+    out.push(t(`k-${i}`, `oklch(0.820 0.105 ${hue})`, 'raw', 'color'))
+  }
+  return Object.freeze(out)
+})()
 
-const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
-  t('bg-0', 'oklch(0.995 0.000 0)', 'raw', 'color', 'HC light canvas (APCA Lc >= 90)'),
-  t('bg-1', 'oklch(0.975 0.000 0)', 'raw', 'color'),
-  t('bg-2', 'oklch(0.950 0.000 0)', 'raw', 'color'),
-  t('bg-3', 'oklch(0.915 0.000 0)', 'raw', 'color'),
-  t('bg-4', 'oklch(0.875 0.000 0)', 'raw', 'color'),
-  t('line-1', 'oklch(0.450 0.004 70)', 'raw', 'color'),
-  t('line-2', 'oklch(0.280 0.004 70)', 'raw', 'color'),
-  t('card-border', 'var(--line-2)', 'role', 'color'),
-  t('field-border', 'var(--line-2)', 'role', 'color'),
-  t('input-edge-border', 'var(--line-2)', 'role', 'color'),
-  t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
-  t('button-danger-border', 'var(--err-border)', 'role', 'color'),
-  t('button-ok-border', 'var(--ok-border)', 'role', 'color'),
-  t('button-warn-border', 'var(--warn-border)', 'role', 'color'),
-  t('line-3', 'oklch(0.160 0.004 70)', 'raw', 'color'),
-  t('fg-1', 'oklch(0.100 0.000 0)', 'raw', 'color'),
-  t('fg-2', 'oklch(0.200 0.004 70)', 'raw', 'color'),
-  t('fg-3', 'oklch(0.320 0.004 70)', 'raw', 'color'),
-  t('fg-4', 'oklch(0.460 0.004 70)', 'raw', 'color'),
-  t('cta-bg', 'oklch(0.100 0.000 0)', 'raw', 'color'),
-  t('cta-fg', 'oklch(0.995 0.000 0)', 'raw', 'color'),
-  t('cta-bg-hover', 'oklch(0.200 0.000 0)', 'raw', 'color'),
-  t('focus', 'oklch(0.400 0.165 245)', 'raw', 'color'),
-  ...themeAccent('oklch(0.430 0.145 74)'),
-  t('ok', 'oklch(0.380 0.145 152)', 'raw', 'color'),
-  t('ok-fg', 'oklch(0.320 0.145 152)', 'raw', 'color'),
-  t('warn', 'oklch(0.450 0.155 88)', 'raw', 'color'),
-  t('warn-fg', 'oklch(0.380 0.150 86)', 'raw', 'color'),
-  t('err', 'oklch(0.420 0.180 24)', 'raw', 'color'),
-  t('err-fg', 'oklch(0.360 0.185 24)', 'raw', 'color'),
-  t('info', 'oklch(0.390 0.145 238)', 'raw', 'color'),
-  t('info-fg', 'oklch(0.330 0.150 238)', 'raw', 'color'),
-  t('stalled', 'oklch(0.390 0.145 310)', 'raw', 'color'),
-  t('stalled-fg', 'oklch(0.330 0.150 310)', 'raw', 'color'),
-  t('scroll-shadow', 'oklch(0.100 0.000 0 / 0.24)', 'raw', 'color'),
-])
+const highContrastLightTokens: ReadonlyArray<TokenBase> = (() => {
+  const out: TokenBase[] = [
+    t('bg-0', 'oklch(0.995 0.000 0)', 'raw', 'color', 'HC light canvas (APCA Lc >= 90)'),
+    t('bg-1', 'oklch(0.975 0.000 0)', 'raw', 'color'),
+    t('bg-2', 'oklch(0.950 0.000 0)', 'raw', 'color'),
+    t('bg-3', 'oklch(0.915 0.000 0)', 'raw', 'color'),
+    t('bg-4', 'oklch(0.875 0.000 0)', 'raw', 'color'),
+    t('line-1', 'oklch(0.450 0.004 70)', 'raw', 'color'),
+    t('line-2', 'oklch(0.280 0.004 70)', 'raw', 'color'),
+    t('card-border', 'var(--line-2)', 'role', 'color'),
+    t('field-border', 'var(--line-2)', 'role', 'color'),
+    t('input-edge-border', 'var(--line-2)', 'role', 'color'),
+    t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
+    t('button-danger-border', 'var(--err-border)', 'role', 'color'),
+    t('button-ok-border', 'var(--ok-border)', 'role', 'color'),
+    t('button-warn-border', 'var(--warn-border)', 'role', 'color'),
+    t('line-3', 'oklch(0.160 0.004 70)', 'raw', 'color'),
+    t('fg-1', 'oklch(0.100 0.000 0)', 'raw', 'color'),
+    t('fg-2', 'oklch(0.200 0.004 70)', 'raw', 'color'),
+    t('fg-3', 'oklch(0.320 0.004 70)', 'raw', 'color'),
+    t('fg-4', 'oklch(0.460 0.004 70)', 'raw', 'color'),
+    t('cta-bg', 'oklch(0.100 0.000 0)', 'raw', 'color'),
+    t('cta-fg', 'oklch(0.995 0.000 0)', 'raw', 'color'),
+    t('cta-bg-hover', 'oklch(0.200 0.000 0)', 'raw', 'color'),
+    t('focus', 'oklch(0.400 0.165 245)', 'raw', 'color'),
+    ...themeAccent('oklch(0.430 0.145 74)'),
+    t('ok', 'oklch(0.380 0.145 152)', 'raw', 'color'),
+    t('ok-fg', 'oklch(0.320 0.145 152)', 'raw', 'color'),
+    t('warn', 'oklch(0.450 0.155 88)', 'raw', 'color'),
+    t('warn-fg', 'oklch(0.380 0.150 86)', 'raw', 'color'),
+    t('err', 'oklch(0.420 0.180 24)', 'raw', 'color'),
+    t('err-fg', 'oklch(0.360 0.185 24)', 'raw', 'color'),
+    t('info', 'oklch(0.390 0.145 238)', 'raw', 'color'),
+    t('info-fg', 'oklch(0.330 0.150 238)', 'raw', 'color'),
+    t('stalled', 'oklch(0.390 0.145 310)', 'raw', 'color'),
+    t('stalled-fg', 'oklch(0.330 0.150 310)', 'raw', 'color'),
+    t('scroll-shadow', 'oklch(0.100 0.000 0 / 0.24)', 'raw', 'color'),
+  ]
+  for (let i = 1; i <= 12; i++) {
+    const hue = (i - 1) * 30
+    out.push(t(`k-${i}`, `oklch(0.350 0.115 ${hue})`, 'raw', 'color'))
+  }
+  return Object.freeze(out)
+})()
 
 export const themes: ReadonlyArray<Theme> = Object.freeze([
   {

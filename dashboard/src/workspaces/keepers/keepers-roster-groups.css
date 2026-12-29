@@ -45,7 +45,8 @@
 }
 
 .kp-roster-group-size {
-  color: var(--fg-4);
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .kp-roster-group-count {
@@ -54,6 +55,7 @@
   gap: var(--sp-1);
   flex: none;
   margin-inline-start: var(--sp-1);
+  font-variant-numeric: tabular-nums;
 }
 
 .kp-roster-group-count::before {
@@ -130,6 +132,7 @@
 }
 
 .kp-roster-group-dot {
+  flex-shrink: 0;
   width: 8px;
   height: 8px;
   border-radius: var(--radius-circle);

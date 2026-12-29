@@ -1541,7 +1541,11 @@ describe('KeeperConfigTab categories', () => {
     fireEvent.input(input, { target: { value: '123x' } })
     expect(input.getAttribute('aria-invalid')).toBe('true')
     const description = input.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!)
-    expect(description.some((node) => form.getByRole('alert').contains(node))).toBe(true)
+    const problemAlert = form.getByRole('alert')
+    expect(problemAlert.textContent).toContain('컨텍스트 크기 (토큰)')
+    expect(problemAlert.querySelector('.sr-only')?.textContent).toContain('컨텍스트 크기 (토큰)')
+    expect(problemAlert.textContent).toContain('정수를 입력하세요.')
+    expect(description.some((node) => problemAlert.contains(node))).toBe(true)
     expect(description.some((node) => node.closest('.kp-config-info'))).toBe(true)
     apply()
     expect(api.patchBodies).toHaveLength(0)
@@ -2387,6 +2391,39 @@ describe('KeeperConfigTab edits that wait', () => {
     expect(shellToasts.value).toHaveLength(0)
     await act(async () => { api.releasePatchReplies() })
     await waitFor(() => expect(shellToasts.value.map(({ tone }) => tone)).toEqual(['error']))
+  })
+
+  it.each([
+    ['transient unavailable session (same epoch)', () => {
+      authSession.value = { kind: 'unavailable', reason: 'session read failed' }
+    }, true],
+    ['genuine permission loss (same epoch)', () => {
+      authSession.value = makePlayerSession()
+    }, false],
+    ['epoch-bumped unavailable session', () => {
+      bumpSessionEpoch()
+      authSession.value = { kind: 'unavailable', reason: 'unsupported role' }
+    }, false],
+  ])('handles save-failed toast on %s', async (_label, transition, expectToast) => {
+    const api = stubConfigApi({ holdPatchReply: true, patchStatus: () => 503 })
+    const { contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    await act(async () => {
+      transition()
+      api.releasePatchReplies()
+    })
+    if (expectToast) {
+      await waitFor(() => {
+        expect(shellToasts.value).toHaveLength(1)
+        expect(shellToasts.value[0]?.tone).toBe('error')
+        expect(shellToasts.value[0]?.message).toContain('alpha 설정을 저장하지 못했습니다')
+      })
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(shellToasts.value).toEqual([])
+    }
   })
 
   it('leaves a default setting where it stands while the edit that waited for it is cleared', async () => {

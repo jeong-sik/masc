@@ -199,6 +199,11 @@ describe('connector feed', () => {
     const continuing = side(view).getAllByRole('listitem')
     expect(continuing).toHaveLength(1)
     expect(continuing[0]!.textContent).toContain('T-1')
+    expect(continuing[0]!.querySelector('.cf-subject-ref')?.getAttribute('title')).toBe('T-1')
+    expect(
+      Array.from(view.getByRole('region', { name: '최신 글' }).querySelectorAll('.cf-subject-ref'))
+        .map(node => node.getAttribute('title')),
+    ).toContain('T-1')
 
     fireEvent.click(within(continuing[0]!).getByRole('button'))
     expect(texts(side(view))).toEqual(['post 200', 'post 300'])

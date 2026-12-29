@@ -648,7 +648,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       dryRun,
       changes: sent,
     })
-    if (!isEpochCurrent(startEpoch) || !canAdminOperatorKeeper(ownership, authSession.peek())) return
+    const latestSession = authSession.peek()
+    if (!isEpochCurrent(startEpoch)) return
+    if (!canAdminOperatorKeeper(ownership, latestSession)) {
+      // A transient CSRF/session read failure sets `unavailable` without bumping
+      // `sessionEpoch` (`core/auth.ts`), hiding `SaveDock` via `adminLocked`. Keep
+      // the save-failed toast visible while still suppressing genuine permission loss.
+      if (latestSession.kind === 'unavailable' && !dryRun && !res.ok) {
+        pushShellToast(`${targetKeeper} 설정을 저장하지 못했습니다: ${res.error.message}`, 'error')
+      }
+      return
+    }
     const isStillHere = mountedRef.current && activeKeeperRef.current === targetKeeper
     if (!dryRun && !res.ok && !(isStillHere && isDockShown.current)) {
       pushShellToast(`${targetKeeper} 설정을 저장하지 못했습니다: ${res.error.message}`, 'error')

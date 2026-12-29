@@ -112,6 +112,7 @@
 
 .ap-viewbtn {
   min-width: 0;
+  min-height: calc(var(--btn-h, 32px) - 2px);
   overflow-wrap: anywhere;
   padding: var(--sp-1) var(--sp-3);
   border: none;
@@ -213,8 +214,7 @@
 
 .v2-sandbox-keeper-btn,
 .v2-sandbox-row-btn {
-  min-height: 24px;
-  height: 24px;
+  min-height: var(--ctrl-h-sm, 26px);
   padding: 0 var(--sp-2);
   font-size: var(--fs-11);
 }
@@ -833,7 +833,7 @@ body[data-resizing="row"] {
 .spv-str { color: var(--ok-fg); overflow-wrap: anywhere; }
 .spv-num { color: var(--brass-1); }
 .spv-bool { color: var(--warn-fg); }
-.spv-null { color: var(--fg-4); }
+.spv-null { color: var(--fg-3); font-style: italic; }
 .spv-omitted { color: var(--warn-fg); font-style: italic; }
 .spv-inline-btn { margin-left: var(--sp-1); }
 .spv-more-btn { margin-top: var(--sp-1); }

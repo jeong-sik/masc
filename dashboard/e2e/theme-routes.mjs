@@ -588,7 +588,7 @@ async function checkView(page, choose, view, result, index, screenshot) {
     ? await checkSkillEditor(page, main, screenshot, wait)
     : null
   const failures = await main.locator(
-    '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
+    '.ap-error[role=alert]:visible, .ap-error:has([role=alert]):visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
     '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',
   ).allTextContents()
   assert.deepEqual(failures, [], 'Workspace reported a read failure: ' + failures.join(' / '))

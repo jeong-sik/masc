@@ -68,6 +68,7 @@
 
 .set-interval-count {
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .set-interval-strip {

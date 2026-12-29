@@ -248,7 +248,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 
 /* ── The Keepers of an order ── */
 .mdl-keepers { --mdl-keeper-h: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
-.mdl-keepers-count { padding-inline-end: var(--sp-1); color: var(--fg-3); font-size: var(--fs-12); }
+.mdl-keepers-count { padding-inline-end: var(--sp-1); color: var(--fg-3); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
 .mdl-keeper {
   position: relative;
   display: inline-flex;

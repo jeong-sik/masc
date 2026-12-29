@@ -632,6 +632,9 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       pushShellToast('저장하지 못했습니다', 'error', 0, { label: '다시 시도', run: vi.fn() })
       render(h(ShellToastHost, {}), { container })
     })
+    const host = container.querySelector<HTMLElement>('.ap-toast-host')!
+    expect(host.getAttribute('aria-live')).toBeNull()
+    expect(host.getAttribute('aria-atomic')).toBeNull()
     const alert = within(container).getByRole('alert')
     const actionBtn = within(container).getByRole('button', { name: '다시 시도' })
     const closeBtn = within(container).getByRole('button', { name: '닫기' })

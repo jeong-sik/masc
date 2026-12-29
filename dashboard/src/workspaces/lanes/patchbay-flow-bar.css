@@ -141,6 +141,7 @@
   color: color-mix(in srgb, var(--pb-flow-color) 65%, var(--pb-ink));
   font-weight: 600;
   font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
   flex: none;
 }
 

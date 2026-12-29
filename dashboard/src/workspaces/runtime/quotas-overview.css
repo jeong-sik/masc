@@ -202,6 +202,7 @@
 .qo-provider-summary {
   color: var(--fg-2);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .qo-provider-right {
@@ -333,7 +334,8 @@
 }
 .qo-wchip-dim {
   color: var(--fg-3);
-  opacity: 0.78;
+  background: var(--bg-1);
+  border-style: dashed;
 }
 .qo-mini-meter {
   display: inline-block;
@@ -411,6 +413,7 @@
   color: var(--fg-2);
 }
 .qo-fold summary { color: var(--fg-3); font-size: var(--fs-11); cursor: pointer; }
+.qo-fold summary:hover { color: var(--fg-1); }
 .qo-fold[open] summary { margin-block-end: var(--sp-1); }
 
 /* 토큰 · 24시간 */
@@ -454,7 +457,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 .qo-tip.qo-tip-end { transform: translateX(-100%); }
 .qo-tip dl { display: grid; grid-template-columns: auto auto; gap: var(--sp-0) var(--sp-3); margin: var(--sp-1) 0 0; }
 .qo-tip dt { color: var(--fg-3); }
-.qo-tip dd { margin: 0; text-align: end; }
+.qo-tip dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 
 .qo-ranks { display: flex; flex-direction: column; gap: var(--sp-1); }
 .qo-rank {
@@ -476,6 +479,8 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
   .qo-acct-item { grid-template-columns: minmax(0, 1fr) auto; }
   .qo-acct-windows, .qo-acct-meta { grid-column: 1 / -1; }
   .qo-acct-meta { justify-content: flex-start; flex-wrap: wrap; }
+  .qo-rank { grid-template-columns: minmax(0, 1fr); }
+  .qo-rank-text { text-align: start; }
 }
 
 :where(:root[data-mobile="true"]) {

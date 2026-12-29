@@ -94,7 +94,7 @@
 .wm-matrix-tally,
 .wm-matrix-zero {
   display: grid;
-  grid-template-columns: 46% 1fr;
+  grid-template-columns: 46% minmax(0, 1fr);
   align-items: center;
   gap: 0.25rem;
   min-inline-size: 4rem;

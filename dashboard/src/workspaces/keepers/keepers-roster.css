@@ -380,6 +380,7 @@
 .kp-roster-elapsed {
   flex: none;
   white-space: pre;
+  font-variant-numeric: tabular-nums;
 }
 
 .kp-roster-state[data-in-turn] > .kp-roster-elapsed {

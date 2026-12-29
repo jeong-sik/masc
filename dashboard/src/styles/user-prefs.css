@@ -47,6 +47,7 @@
   --fg-2: oklch(0.815 0.010 240);
   --fg-3: oklch(0.680 0.010 240);
   --fg-4: oklch(0.540 0.009 240);
+  --err-fg: oklch(0.745 0.160 24);
 }
 
 :root[data-theme-preset="paper-sepia"]:where(:not([data-contrast="high"])),
@@ -67,6 +68,22 @@
   --cta-bg: oklch(0.240 0.026 60);
   --cta-fg: oklch(0.960 0.018 82);
   --cta-bg-hover: oklch(0.310 0.026 60);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 52%, transparent);
+  --ok-fg: oklch(0.365 0.130 152);
+  --warn-fg: oklch(0.390 0.140 86);
+  --err-fg: oklch(0.415 0.175 24);
+  --k-1: oklch(0.405 0.115 0);
+  --k-2: oklch(0.405 0.115 30);
+  --k-3: oklch(0.405 0.115 60);
+  --k-4: oklch(0.405 0.115 90);
+  --k-5: oklch(0.405 0.115 120);
+  --k-6: oklch(0.405 0.115 150);
+  --k-7: oklch(0.405 0.115 180);
+  --k-8: oklch(0.405 0.115 210);
+  --k-9: oklch(0.405 0.115 240);
+  --k-10: oklch(0.405 0.115 270);
+  --k-11: oklch(0.405 0.115 300);
+  --k-12: oklch(0.405 0.115 330);
 }
 
 /* ── OKLCH Accent Overrides ──────────────────────────────────────────── */

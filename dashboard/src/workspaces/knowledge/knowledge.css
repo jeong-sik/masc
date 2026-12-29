@@ -194,7 +194,7 @@
 .btn-ghost.kn-btn-compact,
 .kn-btn-warn.kn-btn-compact,
 .kn-btn-danger.kn-btn-compact {
-  min-height: 24px;
+  min-height: var(--ctrl-h-sm, 26px);
   padding: var(--sp-0) var(--sp-2);
   font-size: var(--fs-11);
   line-height: 1.25;
@@ -208,7 +208,7 @@
 .kn-btn-ml,
 .btn-ghost.kn-btn-ml {
   margin-left: var(--sp-2);
-  min-height: 24px;
+  min-height: var(--ctrl-h-sm, 26px);
   padding: var(--sp-0) var(--sp-2);
   font-size: var(--fs-11);
   line-height: 1.25;

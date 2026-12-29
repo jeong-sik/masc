@@ -78,10 +78,12 @@ describe('Connector hierarchical conversation card', () => {
     expect(within(card).getByText('#잡담')).toBeTruthy()
     expect(within(card).getAllByText('채널 관찰')).toHaveLength(1)
 
-    // Collapsed shows only the newest leading message and hidden participant summary.
+    // Collapsed shows only the newest leading message and hidden participant summary with full title tooltip.
     expect(within(card).getByText('새해 첫 회동은 운봉도르 가야것네')).toBeTruthy()
     expect(within(card).queryByText('대충 묶어서 적으신듯,,,')).toBeNull()
-    expect(card.querySelector('.ct-conv-names')?.textContent).toBe('외 awkwarder')
+    const convNames = card.querySelector('.ct-conv-names')
+    expect(convNames?.textContent).toBe('외 awkwarder')
+    expect(convNames?.getAttribute('title')).toBe('외 awkwarder')
 
     // Expanding shows oldest at top, newest at bottom, grouped into 2 speaker bursts.
     fireEvent.click(within(card).getByRole('button', { name: '이 대화의 다른 메시지 6건' }))

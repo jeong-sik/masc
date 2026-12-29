@@ -230,7 +230,7 @@
 .wk-btn-ok.wk-btn-compact,
 .wk-btn-danger.wk-btn-compact,
 .wk-btn-warn.wk-btn-compact {
-  min-height: 24px;
+  min-height: var(--ctrl-h-sm, 26px);
   padding: var(--sp-0) var(--sp-2);
   font-size: var(--fs-11);
   line-height: 1.25;

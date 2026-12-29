@@ -204,7 +204,7 @@ export function MidiAttachmentCard({
       <div className="att-card-head">
         <span className="att-audio-badge">MIDI</span>
         <div className="att-card-info">
-          <div className="att-card-title">${title}</div>
+          <div className="att-card-title" title=${title}>${title}</div>
           <div className="att-card-meta mono">${meta}</div>
         </div>
         <div className="att-card-actions">
@@ -405,7 +405,7 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
       <div className="att-card-head">
         <span className="att-audio-badge">${badge}</span>
         <div className="att-card-info">
-          <div className="att-card-title">${title}</div>
+          <div className="att-card-title" title=${title}>${title}</div>
           <div className="att-card-meta mono">${meta}</div>
         </div>
         <div className="att-card-actions">
@@ -620,7 +620,7 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
         <div className="att-card-head att-video-head">
           <span className="att-audio-badge">${badge}</span>
           <div className="att-card-info">
-            <div ref=${cardTitle} tabIndex=${-1} className="att-card-title">${title}</div>
+            <div ref=${cardTitle} tabIndex=${-1} className="att-card-title" title=${title}>${title}</div>
             <div className="att-card-meta mono">${meta}</div>
           </div>
         </div>
@@ -711,6 +711,7 @@ export function DocumentAttachmentCard({
   const [downloadError, setDownloadError] = useState<string | null>(null)
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
+  const docTitle = attachment.filename || attachment.caption || attachment.attachment_id
 
   const handleDownload = async () => {
     if (downloading) return
@@ -729,7 +730,7 @@ export function DocumentAttachmentCard({
       <div className="att-card-head">
         <span className="att-card-badge">${badge}</span>
         <div className="att-card-info">
-          <div className="att-card-title">${attachment.filename || attachment.caption || attachment.attachment_id}</div>
+          <div className="att-card-title" title=${docTitle}>${docTitle}</div>
           <div className="att-card-meta mono">${documentAttachmentMeta(attachment)}</div>
         </div>
         <div className="att-card-actions">
@@ -820,7 +821,7 @@ export function YoutubeEmbedCard({
             <div className="att-card-head">
               <span className="att-audio-badge">YOUTUBE</span>
               <div className="att-card-info">
-                <div className="att-card-title">${title}</div>
+                <div className="att-card-title" title=${title}>${title}</div>
                 <div className="att-card-meta mono">youtube-nocookie.com/${videoId}${startBadge}</div>
               </div>
               <div className="att-card-actions">

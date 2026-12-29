@@ -20,6 +20,7 @@
 .set-export-count {
   margin-left: auto;
   color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .set-export-note {

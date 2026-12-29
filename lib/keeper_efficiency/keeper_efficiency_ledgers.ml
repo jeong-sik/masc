@@ -3,11 +3,11 @@
 module Day = Keeper_efficiency_day
 
 let saved_dirname = "keeper-efficiency"
-let saved_schema = "masc.keeper-efficiency-cache/v11"
+let saved_schema = "masc.keeper-efficiency-cache/v12"
 
-(* A restart reads at most this much again. The saved month is under 1 MB and
-   a busy day adds some 600 MB of rows (2026-12), so this is under 40 writes a
-   day where one write per read was one a second. *)
+(* Batch saves by the size of the source read since the last checkpoint.
+   Costs also retain the identity and usable amounts of automatic settlements
+   so later duplicate claims can remove them after a restart. *)
 let save_after_bytes = 16 * 1024 * 1024
 
 type ledger =
@@ -51,10 +51,11 @@ module Date_map = Map.Make (String)
 
 type month = {
   days : day Date_map.t;
+  settlements : Day.month option;
   unsaved_bytes : int;  (** Rows counted since the last save was tried. *)
 }
 
-let nothing_read = { days = Date_map.empty; unsaved_bytes = 0 }
+let nothing_read = { days = Date_map.empty; settlements = None; unsaved_bytes = 0 }
 
 (* ------------------------------------------------------------------ *)
 (* The saved month *)
@@ -295,8 +296,9 @@ let keep path month =
   month
 ;;
 
-let with_day { days; unsaved_bytes } ~date ~day ~bytes =
-  { days =
+let with_day { days; unsaved_bytes; settlements } ~date ~day ~bytes =
+  { settlements
+  ; days =
       (if File_map.is_empty day.read_to then Date_map.remove date days
        else Date_map.add date day days)
   ; unsaved_bytes = unsaved_bytes + bytes
@@ -346,6 +348,11 @@ let read ~masc_root ~month =
           | Some known -> Ok known
           | None -> load path
         in
-        let+ { days; unsaved_bytes = _ } = read_days ~masc_root ~path ~dates known in
-        List.map (fun (date, day) -> date, day.count) (Date_map.bindings days))
+        let+ month = read_days ~masc_root ~path ~dates known in
+        let days =
+          List.map (fun (date, day) -> date, day.count) (Date_map.bindings month.days)
+        in
+        let settlements = Day.collect ~previous:month.settlements days in
+        let _ = keep path { month with settlements = Some settlements } in
+        days, settlements)
 ;;

@@ -225,7 +225,7 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
     Dated_jsonl.append_at tools ~ts
       (`Assoc ["keeper", `String "beta"; "record_kind", `String "unrecognized"]));
   let query =
-    "{ keeperEfficiency { daysCovered toolRowsRejected costRowsDecoded costRowsRejected costRowsUnattributed \
+    "{ keeperEfficiency { daysCovered toolRowsRejected costRowsDecoded costRowsConflicting costRowsRejected costRowsUnattributed \
      costFieldsComplete fleet { turnsTotal costComplete rates { costUsdPerTurn callsPerTurn \
      toolSPerTurn inputTokensPerTurn outputTokensPerTurn } } \
      keepers { keeper turns costUsd costSubtotalUsd costComplete rawOnlyTurns manualRows inputTokensComplete outputTokensComplete failed unsettled malformed \
@@ -328,7 +328,22 @@ let test_keeper_efficiency_filters_by_reads_keeper () =
   Alcotest.(check bool) "no price per turn for the mixed month" true
     ((mixed |> member "fleet" |> member "rates" |> member "costUsdPerTurn") = `Null);
   Alcotest.(check int) "denied all: keepers empty" 0
-    (none |> member "keepers" |> to_list |> List.length)
+    (none |> member "keepers" |> to_list |> List.length);
+  let more = Cost_ledger.store_of_base_path ~base_path in
+  Fun.protect ~finally:(fun () -> Dated_jsonl.close more) (fun () ->
+    Dated_jsonl.append_at more ~ts (resolved_row ~agent:"beta" ~turn:1 ~cost_usd:12.0));
+  let alpha = run ~caller:worker ~reads_keeper:(String.equal "alpha") in
+  Alcotest.(check int) "hidden conflict does not change the visible report" 0
+    (alpha |> member "costRowsConflicting" |> to_int);
+  let beta = run ~caller:worker ~reads_keeper:(String.equal "beta") in
+  Alcotest.(check int) "both claims are excluded" 2
+    (beta |> member "costRowsConflicting" |> to_int);
+  Alcotest.(check int) "the three rows all decoded" 3
+    (beta |> member "costRowsDecoded" |> to_int);
+  Alcotest.(check (float 0.)) "only the unrelated turn contributes" 5.5
+    (beta |> member "keepers" |> index 0 |> member "costUsd" |> to_float);
+  Alcotest.(check bool) "no monthly spend rate after collision" true
+    ((beta |> member "fleet" |> member "rates" |> member "costUsdPerTurn") = `Null)
 
 (* Query.keeperGatewaySpend answers a ledger with no rows as an empty window,
    and refuses a window that is not from one day up to the days the ledger

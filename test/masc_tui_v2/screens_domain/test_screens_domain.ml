@@ -790,6 +790,7 @@ let make_rich_model ~lang ~cols ~rows =
       days_covered = 21;
       tool_rows_rejected = 0;
       cost_rows_rejected = 0;
+      cost_rows_conflicting = 0;
       keepers =
         [
           {
@@ -2227,6 +2228,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       days_covered = 22;
       tool_rows_rejected = 0;
       cost_rows_rejected = 0;
+      cost_rows_conflicting = 0;
       keepers = eff_rows;
       velocity = [];
     }

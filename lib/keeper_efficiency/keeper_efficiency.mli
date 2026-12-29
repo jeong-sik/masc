@@ -16,6 +16,8 @@
       row per turn, so that needs a restart mid-turn.
     - token and cost sums: rows whose projection is [Resolved_delta] or
       [Resolved_attempt_delta] — the rows the ledger contract says add up.
+      Multiple claims of an automatic inference key in the visible month
+      are excluded together. Distinct attempt readings still add up.
       Raw observations ([per_request], [turn_total],
       [conversation_cumulative]) repeat spend and are not summed.
       The one exception is the gateway-reported spend a [per_request] row
@@ -106,6 +108,7 @@ type month_view = {
   cost_coverage : Keeper_efficiency_day.cost_coverage;
   cost_fields_complete : bool;
   tool_rows_rejected : int;
+  cost_rows_conflicting : int;  (** Decoded automatic rows sharing a visible settlement key. *)
   keepers : keeper_month list;  (** Sorted by keeper name. *)
   fleet : fleet;
 }

@@ -896,6 +896,7 @@ query KeeperMonthlyMeasurements {
   keeperEfficiency {
     month
     toolRowsRejected
+    costRowsConflicting
     fleet {
       turnsTotal
       rates {
@@ -930,6 +931,10 @@ the month has turns. Read the token completeness flags with the subtotals.
 Show `costSubtotalUsd` as partial when `costComplete` is false. The subtotal
 is null when no valid price was reported or the sum overflowed. A reported
 zero remains visible.
+
+`costRowsConflicting` counts decoded automatic rows excluded because the
+same settlement key appeared more than once within the visible UTC month.
+Investigate the original ledger before reconciling the subtotal.
 
 **An old query can lose the entire response data.** The direct rates and
 `toolMs` still have type `Float!`. A zero denominator or incomplete

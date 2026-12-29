@@ -619,6 +619,7 @@ let populated_model ~cols ~rows ~lang =
       days_covered = 21;
       tool_rows_rejected = 0;
       cost_rows_rejected = 0;
+      cost_rows_conflicting = 0;
       keepers =
         [
           {

@@ -2875,6 +2875,7 @@ type KeeperEfficiencyMonth {
   daysCovered: Int!
   toolRowsRejected: Int!
   costRowsDecoded: Int!
+  costRowsConflicting: Int!
   costRowsRejected: Int!
   costRowsUnattributed: Int!
   costFieldsComplete: Boolean!

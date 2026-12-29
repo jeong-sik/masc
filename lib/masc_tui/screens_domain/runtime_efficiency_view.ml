@@ -562,6 +562,9 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         [ (if rejected = 0 then "" else
              Say.resolve lang (Say.make ~ko:(Printf.sprintf "도구 기록 누락 %d" rejected)
                ~en:(Printf.sprintf "%d unread tool rows" rejected)))
+        ; (if reading.cost_rows_conflicting = 0 then "" else
+             Say.resolve lang (Say.make ~ko:(Printf.sprintf "정산 충돌 %d건 제외" reading.cost_rows_conflicting)
+               ~en:(Printf.sprintf "%d conflicting cost rows excluded" reading.cost_rows_conflicting)))
         ; (if reading.cost_rows_rejected = 0 then "" else
              Say.resolve lang (Say.make ~ko:(Printf.sprintf "비용 기록 누락 %d" reading.cost_rows_rejected)
                ~en:(Printf.sprintf "%d unread cost rows" reading.cost_rows_rejected)))

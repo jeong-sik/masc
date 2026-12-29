@@ -74,7 +74,10 @@ type cost_coverage = {
   unattributed : int;
 }
 
+module Claims = Keeper_efficiency_claims
+
 type t = {
+  automatic : Claims.reading list;
   cost_rows : cost_coverage Keeper_map.t;
   unattributed_errors : int;
   tool_unattributed : int;
@@ -84,7 +87,7 @@ type t = {
 }
 
 let empty =
-  { cost_rows = Keeper_map.empty; unattributed_errors = 0
+  { automatic = []; cost_rows = Keeper_map.empty; unattributed_errors = 0
   ; tool_unattributed = 0; tool_rejected = Keeper_map.empty
   ; by_keeper = Keeper_map.empty; by_label = Gateway_map.empty }
 
@@ -162,13 +165,12 @@ let cache_hit_pct ~paired_read_tokens ~paired_input_tokens =
          (100.0 *. float_of_int paired_read_tokens /. float_of_int paired_input_tokens))
 ;;
 
-let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
+let combine ~amount (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   let cost_observation =
     match a.cost_observation, b.cost_observation with
     | Amount_overflow, _ | _, Amount_overflow -> Amount_overflow
     | No_amount, other | other, No_amount -> other
-    | Priced, Priced ->
-      if Float.is_finite (a.cost_usd +. b.cost_usd) then Priced else Amount_overflow
+    | Priced, Priced -> if Float.is_finite amount then Priced else Amount_overflow
   in
   let paired_read_tokens = add_int a.cache_paired_read_tokens b.cache_paired_read_tokens in
   let paired_input_tokens =
@@ -183,7 +185,7 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   ; cache_paired_read_tokens = paired_read_tokens
   ; cache_paired_input_tokens = paired_input_tokens
   ; cache_hit_pct = cache_hit_pct ~paired_read_tokens ~paired_input_tokens
-  ; cost_usd = add_float a.cost_usd b.cost_usd
+  ; cost_usd = Float.min Float.max_float amount
   ; cost_observation
   ; cost_complete = a.cost_complete && b.cost_complete && cost_observation <> Amount_overflow
   ; usage_coverage =
@@ -203,19 +205,19 @@ let add (a : keeper_totals) (b : keeper_totals) : keeper_totals =
   }
 ;;
 
+let add (a : keeper_totals) (b : keeper_totals) =
+  combine ~amount:(a.cost_usd +. b.cost_usd) a b
+;;
+
 let total rows = List.fold_left add (zero "") rows
 
+let accumulate totals (row : keeper_totals) =
+  Keeper_map.update row.keeper
+    (function None -> Some row | Some sum -> Some (add sum row)) totals
+;;
+
 let sum_keepers rows =
-  List.fold_left
-    (fun sums (row : keeper_totals) ->
-       Keeper_map.update row.keeper
-         (function
-           | None -> Some row
-           | Some sum -> Some (add sum row))
-         sums)
-    Keeper_map.empty rows
-  |> Keeper_map.bindings
-  |> List.map snd
+  List.fold_left accumulate Keeper_map.empty rows |> Keeper_map.bindings |> List.map snd
 ;;
 
 let add_label sums (row : gateway_row) =
@@ -235,10 +237,6 @@ let add_label sums (row : gateway_row) =
 
 let labels sums = List.map snd (Gateway_map.bindings sums)
 let sum_gateway rows = labels (List.fold_left add_label Gateway_map.empty rows)
-
-let keepers day =
-  List.map (fun (_name, keeper) -> keeper.totals) (Keeper_map.bindings day.by_keeper)
-;;
 
 let gateway day = labels day.by_label
 
@@ -325,6 +323,99 @@ let cost_gap_for day keeper =
   day.unattributed_errors > 0 ||
   Option.exists (fun rows -> rows.rejected > 0) (Keeper_map.find_opt keeper day.cost_rows)
 
+let contribution ~manual_rows keeper (measured : Cost_ledger.observed_usage)
+    cache_read_tokens cache_creation_tokens =
+  let input_tokens = Option.value ~default:0 measured.input in
+  let paired_read, paired_input =
+    match cache_read_tokens with
+    | Some read when input_tokens > 0 && read <= input_tokens -> read, input_tokens
+    | Some _ | None -> 0, 0
+  in
+  { (zero keeper) with
+    input_tokens
+  ; output_tokens = Option.value ~default:0 measured.output
+  ; cache_read_tokens
+  ; cache_creation_tokens
+  ; cache_paired_read_tokens = paired_read
+  ; cache_paired_input_tokens = paired_input
+  ; cache_hit_pct = cache_hit_pct ~paired_read_tokens:paired_read ~paired_input_tokens:paired_input
+  ; usage_coverage =
+      { raw_only_turns = 0; manual_rows; input_complete = Option.is_some measured.input
+      ; output_complete = Option.is_some measured.output }
+  ; cost_usd = Option.value ~default:0. measured.price
+  ; cost_observation = (match measured.price with None -> No_amount | Some _ -> Priced)
+  ; cost_complete = Option.is_some measured.price
+  }
+;;
+
+type month = {
+  days : t list;
+  settlements : (Q.t * keeper_totals) Keeper_map.t Claims.index;
+}
+
+(* Keep one exact price accumulator per owner, only in memory. A late
+   append, the recount that follows a conflicting key, and a restored
+   cache may visit the same automatic charges in different orders. *)
+let credit totals (row : Claims.reading) =
+  let item =
+    contribution ~manual_rows:0 row.keeper row.measured row.cache_read row.cache_creation
+  in
+  let update prior =
+    let sum, previous = match prior with
+      | None -> Q.zero, zero row.keeper
+      | Some pair -> pair
+    in
+    let sum = match row.measured.price with
+      | Some price -> Q.add sum (Q.of_float price)
+      | None -> sum
+    in
+    Some (sum, combine ~amount:(Q.to_float sum) previous item)
+  in
+  Keeper_map.update row.keeper update totals
+;;
+
+let collect ~previous days =
+  let settlements =
+    Claims.update ~empty:Keeper_map.empty ~credit
+      ~previous:(Option.map (fun m -> m.settlements) previous)
+      (List.map (fun (date, day) -> date, day.automatic) days)
+  in
+  { days = List.map snd days; settlements }
+;;
+
+let monthly_keepers ~reads_keeper { days; settlements } =
+  let reject totals keeper =
+    let gap =
+      { (zero keeper) with cost_complete = false
+      ; usage_coverage = { intact with input_complete = false; output_complete = false } }
+    in
+    Keeper_map.update keeper (function
+      | None -> Some (Q.zero, gap)
+      | Some (sum, previous) -> Some (sum, add previous gap)) totals
+  in
+  let credits, conflicts = Claims.visible ~reads_keeper ~credit ~reject settlements in
+  let totals = Keeper_map.map snd credits in
+  let totals, days_covered =
+    List.fold_left (fun (totals, count) day ->
+      let sums, observed =
+        Keeper_map.fold (fun keeper { totals = row; by_turn = _ } (sums, observed) ->
+          if reads_keeper keeper then accumulate sums row, true else sums, observed)
+          day.by_keeper (totals, false)
+      in
+      sums, count + Bool.to_int observed)
+      (totals, 0) days
+  in
+  let visible = Keeper_map.filter (fun keeper _ -> reads_keeper keeper) totals in
+  List.map snd (Keeper_map.bindings visible), days_covered, conflicts
+;;
+
+let keepers day =
+  let rows, _, _ =
+    monthly_keepers ~reads_keeper:(Fun.const true) (collect ~previous:None ["day", day])
+  in
+  rows
+;;
+
 let add_cost_row day json =
   match Cost_ledger.of_json json with
   | Error _ ->
@@ -334,8 +425,9 @@ let add_cost_row day json =
   | Ok row ->
     let keeper = row.Cost_ledger.agent in
     let day = record_cost day keeper ~decoded:true in
+    let key = Cost_ledger.inference_key row in
     let day =
-      match Cost_ledger.inference_key row with
+      match key with
       | Some
           ( Cost_ledger.Turn_inference turn
           | Cost_ledger.Attempt_inference { turn; attempt = _ } ) ->
@@ -350,44 +442,14 @@ let add_cost_row day json =
          | Runtime_usage_scope.Conversation_cumulative
          | Runtime_usage_scope.Usage_scope_unavailable ) -> day
      | Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _ ->
-       (match row.Cost_ledger.usage with
-        | Cost_ledger.Usage_missing ->
-          add_totals day
-            { (zero keeper) with cost_complete = false
-            ; usage_coverage = { intact with input_complete = false; output_complete = false } }
-        | Cost_ledger.Usage_reported _ ->
-          let measured = Cost_ledger.observed_usage row json in
-          let manual_rows =
-            match row.source with
-            | Cost_ledger.Manual_cli -> 1
-            | Cost_ledger.Auto_trajectory _ -> 0
-          in
-          let usage_coverage =
-            { raw_only_turns = 0; manual_rows; input_complete = Option.is_some measured.input
-            ; output_complete = Option.is_some measured.output }
-          in
-          (* Missing values contribute nothing to known subtotals. Their
-             individual gaps remain in the corresponding completeness flags. *)
-          let input_tokens = Option.value ~default:0 measured.input in
-          let cache_read_tokens, cache_creation_tokens = Cost_ledger.observed_cache_tokens json in
-          let paired_read, paired_input =
-            match cache_read_tokens with
-            | Some read when input_tokens > 0 && read <= input_tokens -> read, input_tokens
-            | Some _ | None -> 0, 0
-          in
-          add_totals day
-            { (zero keeper) with
-              input_tokens
-            ; output_tokens = Option.value ~default:0 measured.output
-            ; cache_read_tokens
-            ; cache_creation_tokens
-            ; cache_paired_read_tokens = paired_read
-            ; cache_paired_input_tokens = paired_input
-            ; usage_coverage
-            ; cost_usd = Option.value ~default:0. measured.price
-            ; cost_observation = (match measured.price with None -> No_amount | Some _ -> Priced)
-            ; cost_complete = Option.is_some measured.price
-            }))
+       let measured = Cost_ledger.observed_usage row json in
+       let cache_read, cache_creation = Cost_ledger.observed_cache_tokens json in
+       match key with
+       | None ->
+         add_totals day (contribution ~manual_rows:1 keeper measured cache_read cache_creation)
+       | Some key ->
+         let claim = { Claims.keeper; key; measured; cache_read; cache_creation } in
+         { day with automatic = claim :: day.automatic })
 ;;
 
 (* [record_kind] mirrors {!Keeper_tool_call_row.record_kind}'s wire strings.
@@ -520,7 +582,9 @@ let to_fields day =
     `Assoc ["keeper", `String keeper; "decoded", `Int rows.decoded; "rejected", `Int rows.rejected] in
   let rejected (keeper, count) =
     `Assoc ["keeper", `String keeper; "count", `Int count] in
-  [ "tool_unattributed", `Int day.tool_unattributed
+  [ "settlement_count", `Int (List.length day.automatic)
+  ; "automatic", `List (List.map Claims.to_json day.automatic)
+  ; "tool_unattributed", `Int day.tool_unattributed
   ; "tool_rejected", `List (List.map rejected (Keeper_map.bindings day.tool_rejected))
   ; "cost_rows", `List (List.map source (Keeper_map.bindings day.cost_rows))
   ; "unattributed_errors", `Int day.unattributed_errors
@@ -677,7 +741,32 @@ let of_json json =
     if Keeper_map.cardinal (Keeper_map.of_list tool_rejected) = List.length tool_rejected
     then Ok () else Error "duplicate keeper tool rejection"
   in
-  Ok { by_keeper = Keeper_map.of_list keepers; by_label = Gateway_map.of_list gateway
+  let* rows = Decode.required_list_field json "automatic" in
+  let* count = Decode.required_nonnegative_int_field json "settlement_count" in
+  let* automatic = Decode.decode_list "automatic" Claims.of_json rows in
+  let by_keeper = Keeper_map.of_list keepers in
+  let marked =
+    Keeper_map.fold (fun keeper owner map ->
+      let resolved = Turn_map.filter (fun _ state -> state = Has_delta) owner.by_turn in
+      if Turn_map.is_empty resolved then map else Keeper_map.add keeper resolved map)
+      by_keeper Keeper_map.empty
+  in
+  let seen =
+    List.fold_left (fun map (row : Claims.reading) ->
+      let turn = match row.key with
+        | Cost_ledger.Turn_inference turn | Cost_ledger.Attempt_inference { turn; _ } ->
+          turn.keeper_turn_id in
+      Keeper_map.update row.keeper (fun prior ->
+        Some (Turn_map.add turn Has_delta (Option.value prior ~default:Turn_map.empty))) map)
+      Keeper_map.empty automatic
+  in
+  let* () =
+    if Keeper_map.cardinal by_keeper <> List.length keepers then Error "duplicate saved keeper"
+    else if count <> List.length automatic || not (Keeper_map.equal (Turn_map.equal ( = )) marked seen)
+    then Error "saved settlements and resolved turns disagree"
+    else Ok ()
+  in
+  Ok { automatic; by_keeper; by_label = Gateway_map.of_list gateway
      ; tool_rejected = Keeper_map.of_list tool_rejected; tool_unattributed
      ; cost_rows = Keeper_map.of_list cost_rows; unattributed_errors }
 ;;

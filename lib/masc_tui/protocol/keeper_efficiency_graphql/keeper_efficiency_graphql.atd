@@ -49,6 +49,7 @@ type month = {
   days_covered <json name="daysCovered"> : int;
   tool_rows_rejected <json name="toolRowsRejected"> : int;
   cost_rows_rejected <json name="costRowsRejected"> : int;
+  cost_rows_conflicting <json name="costRowsConflicting"> : int;
   keepers : row list;
 }
 

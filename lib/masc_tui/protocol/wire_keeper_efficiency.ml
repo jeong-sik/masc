@@ -53,6 +53,7 @@ type efficiency_month = {
   days_covered : int;
   tool_rows_rejected : int;
   cost_rows_rejected : int;
+  cost_rows_conflicting : int;
   keepers : keeper_efficiency_row list;
   velocity : token_velocity_sample list;
 }
@@ -187,8 +188,19 @@ let decode_efficiency_month ~observed_at json =
   in
   let* tool_rows_rejected = nonnegative ~what:"toolRowsRejected" m.tool_rows_rejected in
   let* cost_rows_rejected = nonnegative ~what:"costRowsRejected" m.cost_rows_rejected in
+  let* cost_rows_conflicting = nonnegative ~what:"costRowsConflicting" m.cost_rows_conflicting in
+  let* () =
+    if cost_rows_conflicting = 1 then Error "one cost row cannot conflict by itself"
+    else Ok ()
+  in
   let* keepers =
     decode_list "keepers" (decode_keeper_efficiency_row ~observed_at) m.keepers
+  in
+  let* () =
+    if cost_rows_conflicting > 0
+       && not (List.exists (fun k -> not k.cost_complete && k.turns > k.raw_only_turns) keepers)
+    then Error "a conflicting settlement needs a turn with incomplete spend"
+    else Ok ()
   in
   (* The server answers no velocity samples: the field was never part of the
      REST month either. *)
@@ -200,6 +212,7 @@ let decode_efficiency_month ~observed_at json =
        days_covered;
        tool_rows_rejected;
        cost_rows_rejected;
+       cost_rows_conflicting;
        keepers;
        velocity = [];
      }

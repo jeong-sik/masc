@@ -4,25 +4,38 @@ open Test_protocol_net_fixture
 
 let test_keeper_efficiency_wire () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
-  let row_with_total ~total ~keeper ~cache_read ~cache_hit =
+  let make_row ~complete ~total ~keeper ~cache_read ~cache_hit =
     Printf.sprintf
       {|{"keeper":"%s","turns":2,"inputTokens":10000,"outputTokens":200,
          "cacheReadTokens":%s,"cacheCreationTokens":null,
          "cachePairedReadTokens":400,"cachePairedInputTokens":1000,
-         "cacheHitPct":%s,"costSubtotalUsd":0.2,"costComplete":true,"manualRows":1,"rawOnlyTurns":0,"calls":2,
+         "cacheHitPct":%s,"costSubtotalUsd":0.2,"costComplete":%b,"manualRows":1,"rawOnlyTurns":0,"calls":2,
          "failed":1,"deferred":0,"toolTiming":{"measured":1,"missing":1,"invalid":0,
            "overflowed":false,"rowsComplete":true,"subtotalMs":0.0,"totalMs":%s}}|}
-      keeper cache_read cache_hit total
+      keeper cache_read cache_hit complete total
   in
+  let row_with_total = make_row ~complete:true in
   let row = row_with_total ~total:"null" in
-  let answer ~window_kind ~rows =
+  let answer_with ~conflicts ~window_kind ~rows =
     parse_json
       (Printf.sprintf
          {|{"data":{"keeperEfficiency":{"month":"2026-10","windowKind":"%s",
-            "generatedAt":1795254000.0,"daysCovered":31,"toolRowsRejected":0,"costRowsRejected":0,
+            "generatedAt":1795254000.0,"daysCovered":31,"toolRowsRejected":0,"costRowsRejected":0,"costRowsConflicting":%d,
             "keepers":[%s]}}}|}
-         window_kind (String.concat "," rows))
+         window_kind conflicts (String.concat "," rows))
   in
+  let answer = answer_with ~conflicts:0 in
+  let decode_conflict ?(complete = false) conflicts =
+    Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
+      (answer_with ~conflicts ~window_kind:"MONTH_MTD"
+        ~rows:[make_row ~complete ~total:"null" ~keeper:"first" ~cache_read:"null" ~cache_hit:"null"])
+  in
+  List.iter (fun n ->
+    ignore (expect_err "a conflict needs at least two automatic rows" (decode_conflict n) : string))
+    [-1;1];
+  ignore (expect_err "conflicts contradict complete prices" (decode_conflict ~complete:true 2) : string);
+  let shared = expect_ok "two conflicting claims" (decode_conflict 2) in
+  Alcotest.(check int) "distinct from unread rows" 2 shared.cost_rows_conflicting;
   (* A null cacheHitPct is an absent value, whatever the token counts say. *)
   let eff =
     expect_ok "decode a completed month"
@@ -108,7 +121,7 @@ let test_keeper_efficiency_wire () =
        (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
           (parse_json
              {|{"data":{"keeperEfficiency":{"month":"2026-10","windowKind":"MONTH_MTD",
-                "generatedAt":1.0,"daysCovered":-1,"toolRowsRejected":0,"costRowsRejected":0,
+                "generatedAt":1.0,"daysCovered":-1,"toolRowsRejected":0,"costRowsRejected":0,"costRowsConflicting":0,
                 "keepers":[]}}}|}))
       : string);
   ignore

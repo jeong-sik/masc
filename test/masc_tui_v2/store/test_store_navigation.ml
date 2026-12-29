@@ -546,6 +546,7 @@ let test_p2_grouped_top_header_row0_restoration () =
       days_covered = 22;
       tool_rows_rejected = 0;
       cost_rows_rejected = 0;
+      cost_rows_conflicting = 0;
       keepers = List.init 12 mk_eff;
       velocity = [];
     }

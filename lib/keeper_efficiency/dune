@@ -7,8 +7,9 @@
  (modules
   keeper_efficiency
   keeper_efficiency_day
+  keeper_efficiency_claims
   keeper_efficiency_ledgers)
- (private_modules keeper_efficiency_ledgers)
+ (private_modules keeper_efficiency_ledgers keeper_efficiency_claims)
  (preprocess
   (pps ppx_enumerate))
  (libraries
@@ -21,6 +22,7 @@
   masc_types
   unix
   yojson
+  zarith
   masc.json_encode
   masc.json_field
   masc.result_list))

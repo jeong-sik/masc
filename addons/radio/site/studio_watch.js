@@ -32,30 +32,37 @@
   function dock() {
     // Reparenting the fullscreen element would end fullscreen mode.
     if (document.fullscreenElement === screen && !screen.hidden) return;
-    const target = wide.matches ? stage : tools;
-    if (screen.parentElement !== target) target.prepend(screen);
+    // A first picture may arrive while the user presses Stop feed.
+    // Keep the picture and its fullscreen action after the controls.
+    if (wide.matches && screen.parentElement !== stage) stage.prepend(screen);
+    if (!wide.matches && screen.parentElement !== tools) tools.insertBefore(screen, message);
     stage.hidden = !wide.matches || screen.hidden;
   }
   wide.addEventListener("change", dock);
   document.addEventListener("fullscreenchange", dock);
   dock();
 
+  // An on-air response can arrive between pointer down and release.
+  // Leave the pressed text node in place if the action hasn't changed.
+  function caption(control, value) {
+    if (control.textContent !== value) control.textContent = value;
+  }
+
   function label() {
     const feed = view?.kind === "feed";
     const auto = view?.kind === "auto";
-    link.textContent = t("Station studio ↗", "방송국 콘솔 ↗");
-    toggle.textContent = !feed ? t("Studio feed", "스튜디오 수신")
-      : view.received ? t("Audio only", "소리만 듣기") : t("Cancel", "연결 취소");
+    caption(link, t("Station studio ↗", "방송국 콘솔 ↗"));
+    caption(toggle, feed ? t("Stop feed", "수신 중지") : t("Studio feed", "스튜디오 수신"));
     toggle.setAttribute("aria-pressed", String(feed));
-    automatic.textContent = auto ? t("Audio only", "소리만 듣기") : t("Visual radio", "보이는 라디오");
+    caption(automatic, auto ? t("Audio only", "소리만 듣기") : t("Visual radio", "보이는 라디오"));
     automatic.setAttribute("aria-pressed", String(auto));
-    jump.textContent = t("View stage", "무대 보기");
+    caption(jump, t("View stage", "무대 보기"));
     const focus = document.activeElement;
     automatic.hidden = nativeStage;
     jump.hidden = !nativeStage;
     if (focus === automatic && nativeStage) jump.focus({ preventScroll: true });
     if (focus === jump && !nativeStage) automatic.focus({ preventScroll: true });
-    expand.textContent = t("Full screen", "전체 화면");
+    caption(expand, t("Full screen", "전체 화면"));
   }
 
   function tell(text) {

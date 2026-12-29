@@ -17,7 +17,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
   const publicOrigin = await command("aircheck");
   const report = { errors: [], writes: [], privateRequests: [], devices: [] };
   const contexts = [];
-  let holdStage;
+  let holdStage, holdCinema, holdStatus;
   async function open(base, width = 1440) {
     const ctx = await browser.newContext({ locale: "ko-KR", viewport: { width, height: 960 }, serviceWorkers: "block" });
     contexts.push(ctx);
@@ -28,6 +28,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       if (!["GET", "HEAD"].includes(request.method())) report.writes.push(url.pathname);
       if (base === publicOrigin && url.pathname.startsWith("/studio/")) report.privateRequests.push(url.pathname);
       if (url.origin !== base || !["GET", "HEAD"].includes(request.method())) return route.abort();
+      if (holdStatus && base === origin && url.pathname === "/studio/status") await holdStatus;
+      if (holdCinema && base === publicOrigin && url.pathname === "/on-air"
+          && url.searchParams.get("ch") === "cinema") await holdCinema;
       if (holdStage && base === publicOrigin && url.pathname.startsWith("/media/")) await holdStage;
       return route.continue();
     });
@@ -83,6 +86,39 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       if (base === publicOrigin) report.privateRequests.push(new URL(socket.url()).pathname);
     });
     return page;
+  }
+  async function stopOnFirstPicture() {
+    // Release the first real JPEG between pointer down and up. A new
+    // canvas or fullscreen button must not displace Stop feed.
+    const cancelling = await open(origin, 390);
+    let permit, timer;
+    const firstFrame = new Promise(resolve => { permit = resolve; });
+    await cancelling.routeWebSocket("**/studio/watch?*", socket => {
+      const server = socket.connectToServer();
+      let first = true;
+      server.onMessage(message => {
+        if (first && typeof message !== "string") {
+          first = false;
+          permit(() => socket.send(message));
+        } else socket.send(message);
+      });
+    });
+    await cancelling.goto(origin + "/?ch=main");
+    const stop = cancelling.locator("#studio-watch");
+    await stop.click();
+    const releasePicture = await Promise.race([firstFrame, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("No first JPEG")), 7500);
+    })]).finally(() => clearTimeout(timer));
+    const button = await stop.boundingBox();
+    assert(button && await cancelling.isHidden("#studio-screen"));
+    await cancelling.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await cancelling.mouse.down();
+    releasePicture();
+    await cancelling.waitForSelector("#studio-screen:visible");
+    await cancelling.mouse.up();
+    report.cancelled = await cancelling.isHidden("#studio-screen") && await stop.getAttribute("aria-pressed") === "false";
+    assert(report.cancelled);
+    await cancelling.close();
   }
   const publicPage = await open(publicOrigin);
   const desk = await open(origin);
@@ -214,8 +250,25 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await desk.waitForFunction(() => !document.getElementById("sample").hasAttribute("aria-disabled"));
     assert.equal(await desk.getAttribute("#sample-result", "data-signal"), null);
     await capture(desk, "input-denied");
-    assert.equal(await command("restore-grant"), "restore-grant");
-    await desk.waitForSelector("#sample-result", { state: "hidden" });
+    // Even a valid peak cannot stand for the approval the operator saw
+    // if only the grant changed before the next status refresh.
+    let resumeStatus;
+    holdStatus = new Promise(resolve => { resumeStatus = resolve; });
+    try {
+      await desk.waitForRequest(origin + "/studio/status?ch=main");
+      assert.equal(await command("restore-grant"), "restore-grant");
+      const checking = desk.waitForResponse(origin + "/studio/signal?ch=main");
+      await desk.keyboard.press("Enter");
+      const restored = await (await checking).json();
+      assert.equal(restored.sound, "air");
+      assert.notEqual(restored.input_revision, changed.input_revision);
+      await desk.waitForSelector("#sample-result[data-reason=approval]:visible");
+      assert.equal(await desk.getAttribute("#sample-result", "data-signal"), null);
+      await capture(desk, "input-approval-changed");
+    } finally {
+      holdStatus = null;
+      resumeStatus();
+    }
     await desk.selectOption("#channel", "cinema");
     await desk.waitForSelector("#hls-help:visible");
     assert(await desk.isHidden("#sample-result"));
@@ -348,17 +401,34 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.acksAfterRevoke = postRevoke.painted - steady.painted;
     assert(report.acksAfterRevoke > 0);
     assert.equal(postRevoke.output.state, "revoked");
+    await stopOnFirstPicture();
     await desk.click("#toggle");
     await monitor.waitForSelector("#studio-screen", { state: "hidden" });
     assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
     report.joins = joins.length;
     assert.equal(joins.length, 2);
-    await publicPage.click("#channels button[aria-pressed=false]");
-    await publicPage.waitForURL(url => url.searchParams.get("ch") === "cinema");
-    await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
-    await publicPage.waitForSelector("#air-screen[aria-pressed=false]:visible");
-    assert.equal(await publicPage.getAttribute("#studio-screen", "aria-label"), null);
-    await publicPage.click("#air-screen");
+    // A listener can press while the next channel's first on-air
+    // response is still in flight. Release after that response is drawn.
+    let showCinema;
+    holdCinema = new Promise(resolve => { showCinema = resolve; });
+    try {
+      await publicPage.click("#channels button[aria-pressed=false]");
+      await publicPage.waitForURL(url => url.searchParams.get("ch") === "cinema");
+      await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
+      const visual = publicPage.locator("#air-screen[aria-pressed=false]");
+      await visual.scrollIntoViewIfNeeded();
+      assert.equal(await publicPage.getAttribute("#studio-screen", "aria-label"), null);
+      const box = await visual.boundingBox();
+      assert(box);
+      await publicPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await publicPage.mouse.down();
+      showCinema();
+      await publicPage.waitForSelector("#live-pill.is-waiting");
+    } finally {
+      holdCinema = null;
+      showCinema();
+      await publicPage.mouse.up();
+    }
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
     report.newChannel = await publicPage.getAttribute("#studio-screen", "aria-label");
     assert(report.newChannel.includes("Cinema Wave") && !report.newChannel.includes("지금은 보이는 라디오"));
@@ -412,6 +482,38 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.waitForFunction(() => !document.fullscreenElement);
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
     assert.equal(await publicPage.getAttribute("#picture-fullscreen", "aria-controls"), "studio-screen");
+    // A keyboard operator waiting for the next segment must keep focus
+    // without accidentally measuring an item that just expired.
+    const checks = [];
+    desk.on("request", request => {
+      if (new URL(request.url()).pathname === "/studio/signal") checks.push(request.url());
+    });
+    assert.equal(await command("input-end"), "input-end");
+    await desk.waitForSelector("#sample:visible");
+    await desk.focus("#sample");
+    let refresh;
+    holdStatus = new Promise(resolve => { refresh = resolve; });
+    const focused = () => desk.evaluate(() => document.activeElement?.id);
+    try {
+      await desk.waitForSelector("#sample[aria-disabled=true]");
+      assert.equal(await focused(), "sample");
+      await desk.keyboard.press("Enter");
+      assert.equal(await command("input-next"), "input-next");
+    } finally {
+      holdStatus = null;
+      refresh();
+    }
+    await desk.waitForSelector("#sample:not([aria-disabled])");
+    assert.equal(await focused(), "sample");
+    assert.equal(checks.length, 0);
+    const newInput = desk.waitForResponse(origin + "/studio/signal?ch=main");
+    await desk.keyboard.press("Enter");
+    report.afterInputCut = await (await newInput).json();
+    assert.equal(report.afterInputCut.sound, "air");
+    assert.equal(report.afterInputCut.segment, (await readStatus()).programme.segment);
+    assert.equal(checks.length, 1);
+    await desk.waitForSelector("#sample-result[data-signal]:visible");
+    await capture(desk, "new-input");
     const offline = await browser.newContext({ locale: "ko-KR", viewport: { width: 1240, height: 1100 } });
     contexts.push(offline);
     offline.setDefaultTimeout(8000);

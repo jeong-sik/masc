@@ -118,6 +118,17 @@ async def exercise(
                         player.stdin.write(b"revoked\n")
                         await player.stdin.drain()
                         continue
+                    case b"input-end" if output:
+                        # Keep the station clock just before the cut while
+                        # the browser's presentation clock reaches it.
+                        output.change_grant(True)
+                        output.cut("approved")
+                        station.now = station.air.clock() + 59.2
+                        station.air.clock = lambda: station.now
+                    case b"input-next" if output:
+                        station.now += 1
+                        output.cut("approved")
+                        station.now += 2
                     case _:
                         print(message.decode().strip(), flush=True)
                         continue

@@ -891,7 +891,8 @@ while its HTTP server is listening. The public receiver does not relay it.
 3. **Open receiving window** opens a separate receiver. Another browser
    on this computer can use **Studio feed** on the same channel. The console
    counts a screen after it draws a picture. Audio stays under **Tune In**
-   and **Stop** in each receiver. **Audio only** closes that screen's video.
+   and **Stop** in each receiver. **Stop feed** cancels the connection
+   or closes that screen's video, even as the first picture arrives.
 4. **Stop video**, choosing another channel in the console or closing the
    console ends this video feed. Restart it explicitly after a disconnect.
    These actions never queue, skip, or pause a radio segment.
@@ -909,7 +910,7 @@ screens and frames individual screens skipped between acknowledgements.
 The displayed delay runs from acceptance at the station to the last
 screen acknowledgement. It includes transport and browser decoding.
 An interrupted viewer reconnects only to the same live sender. An ended
-sender, a channel switch or **Audio only** ends that subscription.
+sender, a channel switch or **Stop feed** ends that subscription.
 
 ### Send local video and radio together
 
@@ -936,6 +937,10 @@ runs only during an explicitly selected transmission.
    encoder input. Stereo reports separate peaks for left and right.
    The values are PCM sample peaks in dBFS. Measure loudness and true
    peak on the recorded output. A quiet sample can fall in a pause.
+   A cut clears the value. The button retains keyboard focus but
+   cannot request another check until the next station update. If
+   the approval changed during a check the console discards the
+   reading and prompts you to check again.
    Check again after a cut, file change or change of permissions.
 3. Check **Add local HLS outputs** for this
    channel before **Start local video**. Choose an automatic or manual

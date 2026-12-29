@@ -653,9 +653,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_goal_confirmation { goal_id; _ } ->
       let result = read Wire_goal_confirmation.decode_standing in
       reply (Reply_goal_confirmation { goal_id; result })
-  | Get_lane_addon_declaration { source_path } ->
+  | Get_lane_addon_declaration { source_path; read_id } ->
       let result = read Wire_lane_addons.decode_addon_declaration_document in
-      reply (Reply_lane_addon_declaration { source_path; result })
+      reply (Reply_lane_addon_declaration { source_path; read_id; result })
   | Get_lane_addon_action_status { instance_id; request_id; submission_id } ->
       let result = read (Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id) in
       reply (Reply_lane_addon_action_receipt { instance_id; request_id; submission_id; operation = `Lookup; result })

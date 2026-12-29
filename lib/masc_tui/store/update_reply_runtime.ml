@@ -71,46 +71,92 @@ let preset ~now ~label result (m : Model.t) =
         |> Model.with_toast ~now ~level:Model.Toast_success label
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets } ] )
 
-let declaration ~now ~file_name result (m : Model.t) =
+let declaration ~now ~submission_id ~file_name
+    (result : (Wire_lane_addons.addon_declaration_receipt, Msg.http_error) result)
+    (m : Model.t) =
+  let current =
+    match m.inline_modal with
+    | Some modal ->
+        modal.submitting && Int.equal modal.submission_id submission_id
+        && matches Declaration modal.kind
+    | None -> false
+  in
+  let source = Health.Source_runtime "addons" in
+  let context =
+    Say.make ~ko:("Add-on 선언 저장: " ^ file_name)
+      ~en:("Save addon declaration: " ^ file_name)
+  in
+  let refresh = [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ] in
+  let invalidate () =
+    { m.runtime with
+      lane_addons = Observed.invalidate m.runtime.lane_addons;
+      addon_declaration_doc = Observed.invalidate m.runtime.addon_declaration_doc }
+  in
   match result with
-  | Error err ->
-      let context =
-        Say.make ~ko:("Add-on 선언 저장: " ^ file_name)
-          ~en:("Save addon declaration: " ^ file_name)
+  | Error err when not current ->
+      Update_incident.record_http_incident ~now ~source ~context err m
+  | Error ((Msg.Transport _ | Msg.Decode_error _) as err) ->
+      let next, cmds =
+        Update_incident.record_http_incident ~now ~source ~context err
+          { m with runtime = invalidate () }
       in
-      fail ~now ~source:(Health.Source_runtime "addons") ~context Declaration err m
-  | Ok ({ document; durability; owner_recheck_required } : Wire_lane_addons.addon_declaration_receipt) ->
+      let notice =
+        Say.make ~ko:"저장 결과를 확인하지 못했습니다. 다시 보내기 전에 파일을 확인하세요."
+          ~en:"Save unconfirmed. Check the current file before submitting again."
+      in
+      ( form_error Declaration (Say.resolve next.lang notice) next
+        |> Model.with_toast ~now ~level:Model.Toast_warning notice
+      , cmds @ refresh )
+  | Error ((Msg.Http_error _ | Msg.Workspace_mismatch _) as err) ->
+      fail ~now ~source ~context Declaration err m
+  | Ok _ when not current ->
+      (* A publication may change the list. It cannot claim a later draft,
+         replace a newer document or consume a pending read. *)
+      ({ m with runtime = invalidate () }, refresh)
+  | Ok Wire_lane_addons.Declaration_withheld ->
+      let notice =
+        Say.make
+          ~ko:"서버가 문서를 공개하지 않아 저장 내용을 확인할 수 없습니다. 파일과 소유자를 확인하세요."
+          ~en:"Document withheld. Check the current file and its owner before submitting again."
+      in
+      ( form_error Declaration (Say.resolve m.lang notice) { m with runtime = invalidate () }
+        |> Model.with_toast ~now ~level:Model.Toast_warning notice
+      , refresh )
+  | Ok (Wire_lane_addons.Declaration_published { state; document; durability; owner_recheck_required }) ->
+      let runtime = invalidate () in
       let runtime =
-        Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now
-          ~source_path:document.source_path document m.runtime
+        if owner_recheck_required || Option.is_some runtime.pending_addon_decl_path then runtime
+        else Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now
+               ~source_path:document.source_path document runtime
       in
-      let runtime =
-        {
-          runtime with
-          lane_addons = Observed.invalidate runtime.lane_addons;
-        }
+      let ko, en =
+        match state with
+        | Declaration_created -> "선언 생성", "Declaration created"
+        | Declaration_saved -> "선언 수정", "Declaration saved"
+        | Declaration_unchanged -> "선언 변경 없음", "Declaration unchanged"
       in
-      let ko = "Add-on 선언 저장 완료 · " ^ file_name
-        ^ (if owner_recheck_required then " · 현재 파일과 소유자를 다시 확인하세요" else "") in
-      let en = "Add-on declaration saved · " ^ file_name
-        ^ (if owner_recheck_required then " · Check the current file and its owner" else "") in
-      let level, toast =
+      let notice = Say.make ~ko:(ko ^ " · " ^ file_name) ~en:(en ^ " · " ^ file_name) in
+      let notices =
+        if owner_recheck_required then
+          [ notice; Say.make ~ko:"현재 파일과 소유자를 다시 확인하세요"
+                        ~en:"Check the current file and its owner" ]
+        else [ notice ]
+      in
+      let level, notices =
         match durability with
         | Wire_lane_addons.Declaration_durable ->
-            (if owner_recheck_required then Model.Toast_warning else Model.Toast_success), Say.make ~ko ~en
+            (if owner_recheck_required then Model.Toast_warning else Model.Toast_success), notices
         | Wire_lane_addons.Declaration_unconfirmed detail ->
             let detail = Chat_secrets.scrub_secrets_in_text detail in
-            ( Model.Toast_warning
-            , Say.make
-                ~ko:
-                  (ko ^ " · 디스크에 남았는지는 확인하지 못했습니다: " ^ detail)
-                ~en:
-                  (en ^ " · Whether it reached the disk is not known: "
-                 ^ detail) )
+            (Model.Toast_warning,
+             notices @ [ Say.make ~ko:("디스크 기록 미확인 · " ^ detail)
+                           ~en:("Disk durability unconfirmed · " ^ detail) ])
       in
+      let pending = Say.make ~ko:"적용 대기 중" ~en:"Reconciliation pending" in
+      let toast = Say.concat ~sep:" · " (notices @ [ pending ]) in
       ( close Declaration { m with runtime }
         |> Model.with_toast ~now ~level toast
-      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ] )
+      , refresh )
 
 let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
     (result : (Wire_lane_addons.addon_action_receipt, Msg.http_error) result) (m : Model.t) =

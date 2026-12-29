@@ -192,15 +192,29 @@ type addon_declaration_durability =
       (** The file is in place, but the server could not make sure that it
           outlives a power cut, for this reason. *)
 
-type addon_declaration_receipt = {
-  document : addon_declaration_document;
-  durability : addon_declaration_durability;
-  owner_recheck_required : bool;
-}
+type declaration_state =
+  | Declaration_created
+  | Declaration_saved
+  | Declaration_unchanged
+
+type addon_declaration_receipt =
+  | Declaration_published of {
+      state : declaration_state;
+      document : addon_declaration_document;
+      durability : addon_declaration_durability;
+      owner_recheck_required : bool;
+    }
+  | Declaration_withheld
 
 val decode_addon_declaration_receipt :
+  mode:[ `Create | `Save ] ->
+  file_name:string ->
+  source_text:string ->
+  expected_source_revision:string option ->
   Yojson.Safe.t -> (addon_declaration_receipt, string) result
-(** The answer to a declaration save. *)
+(** Match the file, its contents and the state transition to this submission.
+    Reconciliation is still pending. A withheld document cannot confirm what
+    was published and must not be shown as a successful save. *)
 
 val encode_addon_evidence :
   instance_id:string ->

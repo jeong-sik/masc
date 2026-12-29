@@ -1873,7 +1873,7 @@ let suites =
                       m1.runtime with
                       mcp_call_form = Some (1, Nav.Schedule_form);
                       mcp_call_result = Observed.reserve (Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) Observed.unreported;
-                      pending_addon_decl_path = Some "addons/test.toml";
+                      pending_addon_decl_path = Some ("addons/test.toml", 1);
                     };
                 }
               in

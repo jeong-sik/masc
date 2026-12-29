@@ -109,8 +109,10 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
             };
         ] )
   | Slash.Addon_decl_read source_path ->
+      let source_path = String.trim source_path in
+      let read_id, m = Model.next_modal_submission_id m in
       let runtime =
-        { m.runtime with pending_addon_decl_path = Some source_path }
+        { m.runtime with pending_addon_decl_path = Some (source_path, read_id) }
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("Add-on 선언 읽는 중: " ^ source_path)
@@ -120,7 +122,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
           Cmd.Http_get
             {
               epoch = m.epoch;
-              req = Cmd.Get_lane_addon_declaration { source_path };
+              req = Cmd.Get_lane_addon_declaration { source_path; read_id };
             };
         ] )
   | Slash.Addon_decl_new file_name ->

@@ -78,6 +78,7 @@ val connector_names :
 
 val lane_addon_declaration :
   now:Clock.Mono.t ->
+  read_id:int ->
   source_path:string ->
   (Wire_lane_addons.addon_declaration_document, Msg.http_error) result ->
   Model.t ->

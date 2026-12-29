@@ -110,7 +110,7 @@ type t = {
   exact_run_detail : (string * Wire_lane_runs.exact_lane_run_detail) Observed.t;
   addon_declaration_doc :
     (string * Wire_lane_addons.addon_declaration_document) Observed.t;
-  pending_addon_decl_path : string option;
+  pending_addon_decl_path : (string * int) option;
   addon_last_action_receipt : Wire_lane_addons.addon_action_receipt Observed.t;
   addon_slice : Wire_lane_addons.addon_slice_snapshot Observed.t;
   study_session : Study_session.t;

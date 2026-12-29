@@ -69,9 +69,10 @@
 
 (test
  (name test_server_wire_roundtrip)
- (modules test_server_wire_roundtrip)
+ (modules test_server_wire_roundtrip test_declaration_roundtrip)
  (libraries
   alcotest
+  eio.unix
   eio
   eio_main
   goal_measure_fixture

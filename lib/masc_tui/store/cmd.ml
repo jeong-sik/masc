@@ -206,7 +206,7 @@ type get_request =
   | Get_preset_show of { name : string }
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_goal_confirmation of { goal_id : string; node_id : string }
-  | Get_lane_addon_declaration of { source_path : string }
+  | Get_lane_addon_declaration of { source_path : string; read_id : int }
   | Get_lane_addon_action_status of {
       submission_id : int;
       instance_id : string;
@@ -584,6 +584,7 @@ type post_request =
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
   | Post_lane_addon_declaration_save of {
+      submission_id : int;
       mode : [ `Create | `Save ];
       file_name : string;
       source_text : string;
@@ -968,7 +969,7 @@ let get_request_path = function
       Wire_lane_runs.exact_lane_run_detail_path ~run_id
   | Get_goal_confirmation { node_id; _ } ->
       Wire_goal_confirmation.read_path ~node_id
-  | Get_lane_addon_declaration { source_path } ->
+  | Get_lane_addon_declaration { source_path; _ } ->
       Wire_lane_addons.lane_addon_declaration_read_path ~source_path
   | Get_lane_addon_action_status { instance_id; request_id; _ } ->
       Wire_lane_addons.lane_addon_action_status_path ~instance_id ~request_id
@@ -1445,7 +1446,7 @@ let post_request_body = function
   | Post_preset_restore { name } | Post_preset_delete { name } ->
       Wire_presets.encode_preset_name ~name
   | Post_lane_addon_declaration_save
-      { mode; file_name; source_text; expected_source_revision } ->
+      { mode; file_name; source_text; expected_source_revision; _ } ->
       Wire_lane_addons.encode_addon_declaration_save ~mode ~file_name ~source_text
         ~expected_source_revision
   | Post_lane_addon_observe { instance_id }

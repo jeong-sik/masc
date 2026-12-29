@@ -1043,10 +1043,12 @@ type http_reply =
       result : (Wire_goal_confirmation.standing, http_error) result;
     }
   | Reply_lane_addon_declaration of {
+      read_id : int;
       source_path : string;
       result : (Wire_lane_addons.addon_declaration_document, http_error) result;
     }
   | Reply_lane_addon_declaration_saved of {
+      submission_id : int;
       file_name : string;
       result : (Wire_lane_addons.addon_declaration_receipt, http_error) result;
     }

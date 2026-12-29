@@ -413,68 +413,76 @@ let connector_names ~now ~connector ~(scope : Wire_connectors.connector_name_sco
           Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err
             { m with runtime })
 
-let lane_addon_declaration ~now ~source_path
+let lane_addon_declaration ~now ~read_id ~source_path
     (result : (Wire_lane_addons.addon_declaration_document, Msg.http_error) result) (m : Model.t) =
+  let current =
+    match m.runtime.pending_addon_decl_path with
+    | Some (path, id) -> String.equal path source_path && Int.equal id read_id
+    | None -> false
+  in
+  let result =
+    match result with
+    | Ok doc when not (String.equal doc.source_path source_path) ->
+        Error (Msg.Decode_error "Received a different declaration path")
+    | Ok _ | Error _ -> result
+  in
   match result with
+  | Ok _ when not current -> (m, [])
   | Ok doc ->
-      let matches_pending =
-        match m.runtime.pending_addon_decl_path with
-        | Some p -> String.equal p source_path
-        | None -> false
+      let runtime =
+        Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now ~source_path
+          doc m.runtime
       in
-      if not matches_pending then (m, [])
+      (* A reply does not take the keyboard from an open overlay or from
+         what is being typed. *)
+      if
+        Option.is_some m.nav.overlay
+        || Pane_focus.personal_memory_confirming m
+        || Pane_focus.models_types_text m
+      then ({ m with runtime }, [])
       else
-        let runtime =
-          Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now ~source_path
-            doc m.runtime
-        in
-        (* A reply does not take the keyboard from an open overlay or from
-           what is being typed. *)
-        if
-          Option.is_some m.nav.overlay
-          || Pane_focus.personal_memory_confirming m
-          || Pane_focus.models_types_text m
-        then ({ m with runtime }, [])
-        else
-          let modal_kind =
-            Nav.Addon_decl_form
-              {
-                file_name = doc.file_name;
-                mode = `Save;
-                expected_source_revision = Some doc.source_revision;
-              }
-          in
-          let base_modal = Modal_form.inline_modal_for modal_kind in
-          let fields =
-            List.map
-              (fun (f : Model.modal_form_field) ->
-                if String.equal f.key "source_text" then
-                  { f with value = doc.source_text }
-                else f)
-              base_modal.fields
-          in
-          let nav =
+        let modal_kind =
+          Nav.Addon_decl_form
             {
-              m.nav with
-              overlay = Some (Nav.Inline_action modal_kind);
-              filter_focused = false;
+              file_name = doc.file_name;
+              mode = `Save;
+              expected_source_revision = Some doc.source_revision;
             }
-          in
-          let drafts = Drafts.set_focus false m.drafts in
-          ( {
-              m with
-              nav;
-              drafts;
-              runtime;
-              inline_modal = Some { base_modal with fields };
-            }
-          , [] )
+        in
+        let base_modal = Modal_form.inline_modal_for modal_kind in
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              if String.equal f.key "source_text" then
+                { f with value = doc.source_text }
+              else f)
+            base_modal.fields
+        in
+        let nav =
+          {
+            m.nav with
+            overlay = Some (Nav.Inline_action modal_kind);
+            filter_focused = false;
+          }
+        in
+        let drafts = Drafts.set_focus false m.drafts in
+        ( {
+            m with
+            nav;
+            drafts;
+            runtime;
+            inline_modal =
+              Some { base_modal with fields;
+                     error =
+                       (if doc.valid then None
+                        else Some (Chat_secrets.scrub_secrets_in_text
+                                     (String.concat " · " doc.messages))) };
+          }
+        , [] )
   | Error err ->
       let runtime =
-        match m.runtime.pending_addon_decl_path with
-        | Some p when String.equal p source_path ->
-            { m.runtime with pending_addon_decl_path = None }
-        | Some _ | None -> m.runtime
+        if current then { m.runtime with pending_addon_decl_path = None }
+        else m.runtime
       in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons")
@@ -483,9 +491,11 @@ let lane_addon_declaration ~now ~source_path
                ~en:("Read addon declaration: " ^ source_path))
           err { m with runtime }
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      if current then
+        ( Model.with_toast ~now ~level:Model.Toast_error
+            (Msg.http_error_summary err) next
+        , cmds )
+      else (next, cmds)
 
 let lane_addon_slice ~now
     (result : (Wire_lane_addons.addon_slice_snapshot, Msg.http_error) result) (m : Model.t) =

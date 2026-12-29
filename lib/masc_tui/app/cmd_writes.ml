@@ -515,9 +515,13 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let result = read Wire_presets.decode_preset_restore_report in
       say (Reply_preset_restore { name; result })
   | Post_preset_delete { name } -> preset_changed name ~ko:"프리셋 삭제" ~en:"Preset deleted"
-  | Post_lane_addon_declaration_save { file_name; _ } ->
-      let result = read Wire_lane_addons.decode_addon_declaration_receipt in
-      say (Reply_lane_addon_declaration_saved { file_name; result })
+  | Post_lane_addon_declaration_save
+      { mode; file_name; source_text; expected_source_revision; submission_id } ->
+      let result =
+        read (Wire_lane_addons.decode_addon_declaration_receipt
+                ~mode ~file_name ~source_text ~expected_source_revision)
+      in
+      say (Reply_lane_addon_declaration_saved { file_name; submission_id; result })
   | Post_lane_addon_observe { instance_id } ->
       addon_changed instance_id ~refresh_addons:true ~ko:"Add-on 관측 트리거"
         ~en:"Add-on observe triggered"

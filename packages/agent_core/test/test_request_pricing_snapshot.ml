@@ -238,6 +238,10 @@ let test_cost_numeric_evidence () =
     check "cause retained" [reason] (Option.get actual.telemetry).pricing_issues
   in
   incomplete Pricing.Unreported_token_counts (partial None);
+  let usage = Option.get raw.usage in
+  incomplete Pricing.Inconsistent_token_counts
+    { raw with usage = Some { usage with input_tokens = -1 }
+             ; telemetry = Some { telemetry with reported_token_usage = None } };
   check_cost (Some 0.) (observe (partial (Some 0.)));
   List.iter (fun cost -> incomplete Pricing.Invalid_provider_charge (response ~cost ()))
     [-1.; Float.nan; Float.infinity];

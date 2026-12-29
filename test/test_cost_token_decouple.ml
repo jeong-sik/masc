@@ -175,6 +175,29 @@ let test_unrepresentable_cost_keeps_its_reason () =
     Yojson.Safe.Util.(p |> member "pricing_issues" |> to_list |> List.map to_string)
 ;;
 
+let test_zero_counters_after_pricing_failure () =
+  let row pricing_issues cost_usd =
+    let telemetry = { Agent_core.Types.default_inference_telemetry with pricing_issues } in
+    payload ~telemetry ~input_tokens:0 ~output_tokens:0 ~cost_usd
+      ~usage_trust:Trust.Usage_trusted ()
+  in
+  let complete json = Cost_ledger.cost_reporting_of_json json = Cost_ledger.Cost_complete in
+  List.iter (fun issue ->
+    let json = row [issue] None in
+    check string "zero counters do not certify a failed estimate" "agent_core_cost_unreported"
+      (string_field json "cost_status_reason");
+    check bool "ledger remains incomplete" false (complete json);
+    check bool "explicit zero still settles the charge" true (complete (row [issue] (Some 0.))))
+    Agent_core.Types.[Unreported_token_counts; Invalid_provider_charge; Inconsistent_token_counts];
+  let no_tokens = row [] None in
+  check bool "verified zero counters need no price" true (complete no_tokens);
+  match no_tokens with
+  | `Assoc fields ->
+    let conflicting = `Assoc (("pricing_issues", `List [`String "invalid_provider_charge"]) :: fields) in
+    check bool "inconsistent no-token receipt does not certify zero" false (complete conflicting)
+  | _ -> fail "expected a ledger row"
+;;
+
 let test_cache_only_usage_distinguishes_zero_from_missing_cost () =
   List.iter
     (fun (cache_creation_input_tokens, cache_read_input_tokens) ->
@@ -1067,6 +1090,7 @@ let () =
           test_case "reported zero cost is a reported cost" `Quick
             test_reported_zero_cost_is_reported;
           test_case "invalid cost keeps its reason" `Quick test_unrepresentable_cost_keeps_its_reason;
+          test_case "zero counters with failed pricing" `Quick test_zero_counters_after_pricing_failure;
           test_case "absent cost is unreported" `Quick
             test_absent_cost_is_unreported;
           test_case "cache-only usage distinguishes zero from missing cost" `Quick

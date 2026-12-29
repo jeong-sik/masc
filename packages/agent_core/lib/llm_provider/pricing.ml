@@ -191,6 +191,9 @@ let observe_cost ?cache_write_breakdown ~source ~model_id ~counts_reported (usag
   match usage.cost_usd with
   | Some charge when Model_catalog.is_valid_price charge -> usage, []
   | Some _ -> { usage with cost_usd = None }, [Invalid_provider_charge]
+  | None when usage.input_tokens < 0 || usage.output_tokens < 0
+              || usage.cache_creation_input_tokens < 0 || usage.cache_read_input_tokens < 0 ->
+    usage, [Inconsistent_token_counts]
   | None when not counts_reported -> usage, [Unreported_token_counts]
   | None ->
     match Option.bind model_id (pricing_for_model source) with

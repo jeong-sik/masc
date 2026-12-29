@@ -85,7 +85,8 @@
   .ms-joined > :nth-child(1 of :not([hidden])) {--start:3px;margin-inline-start:0}
   .ms-joined > :nth-last-child(1 of :not([hidden])) {--end:3px}
   .music-studio .ms-joined > :is(button,select),.music-studio .ms-joined > details > summary {border-radius:var(--start) var(--end) var(--end) var(--start)}
-  .ms-joined > :is(:hover,:focus-visible,[aria-pressed=true],.is-lesson-target) {position:relative;z-index:1}
+  /* Without a z-index: one would hold a menu in this group down to the level of the buttons below it. */
+  .ms-joined > :is(:hover,:focus-visible,[aria-pressed=true],.is-lesson-target) {position:relative}
 }
 .ms-appbar {min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
 .ms-appbar h2 {font-size:15px;font-weight:650;white-space:nowrap}

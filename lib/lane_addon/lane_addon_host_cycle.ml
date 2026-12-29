@@ -423,7 +423,12 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   let window = e.Lane_addon_instance.host_listing in
   let after, revisit = match window with
     | From_start | Recheck_head _ -> None, false
-    | Continue_after page -> Some page.id, page.revisit in
+    | Continue_after page -> Some page.id, page.revisit
+    | Resume_tail {id; head_pending} ->
+        (* Begin_walk consumed the request for the tail. Restore the hint
+           for the next walk, even if this listing fails. *)
+        if head_pending then Lane_addon_instance.host_event e Host_progress.Request;
+        Some id, true in
   let next_page = ref None and repeat = ref false in
   let rec pass ~pass_num =
     check_live ();
@@ -490,8 +495,8 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
         let later = List.filter (fun (id, _) -> String.compare id last > 0) previous.waiting in
         waiting @ earliest_slot_wait later, true
     | Recheck_head _, Some _ -> waiting, false
-    | Continue_after _, None -> previous.waiting @ waiting, previous.omitted_waits
-    | Continue_after _, Some _ ->
+    | (Continue_after _ | Resume_tail _), None -> previous.waiting @ waiting, previous.omitted_waits
+    | (Continue_after _ | Resume_tail _), Some _ ->
         let kept = earliest_slot_wait previous.waiting in
         kept @ waiting, previous.omitted_waits || List.compare_lengths kept previous.waiting < 0 in
   let exact_waiting = List.filter_map (function
@@ -507,22 +512,21 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   log_host_issue_change e ~previous ~current;
   if Result.is_error outcome then e.Lane_addon_instance.host_listing <- From_start
   else if not e.Lane_addon_instance.stopping then (
+    let requested = match e.Lane_addon_instance.host_progress with
+      | Host_progress.Walking (again, _) | Batching again | Finishing again -> again
+      | Requested -> true | Quiet | Retired -> false in
     match window, !next_page with
     | Recheck_head {resume_after}, Some id ->
-        (* This extra look never costs the tail its turn, even if yet
-           another event arrived while the first pages were in flight. *)
-        e.Lane_addon_instance.host_listing <- Continue_after {id=max id resume_after; revisit=true};
-        Lane_addon_instance.host_event e Host_progress.Request
-    | (From_start | Continue_after _), Some id ->
-        let requested = match e.Lane_addon_instance.host_progress with
-          | Host_progress.Walking (again, _) | Batching again | Finishing again -> again
-          | Requested -> true | Quiet | Retired -> false in
+        e.Lane_addon_instance.host_listing <-
+          Resume_tail {id=max id resume_after; head_pending=requested};
+        if not requested then Lane_addon_instance.host_event e Host_progress.Request
+    | (From_start | Continue_after _ | Resume_tail _), Some id ->
         let progressed = Hashtbl.length delivered > 0 in
         e.Lane_addon_instance.host_listing <-
           (if requested then Recheck_head {resume_after=id}
            else Continue_after {id; revisit = revisit || progressed});
-        if progressed then Lane_addon_instance.host_event e Host_progress.Request
-    | (From_start | Continue_after _ | Recheck_head _), None ->
+        if progressed && not requested then Lane_addon_instance.host_event e Host_progress.Request
+    | (From_start | Continue_after _ | Recheck_head _ | Resume_tail _), None ->
         e.Lane_addon_instance.host_listing <- From_start;
         if !repeat || revisit then Lane_addon_instance.host_event e Host_progress.Request)
 

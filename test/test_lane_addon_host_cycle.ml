@@ -1355,6 +1355,61 @@ let test_new_hint_before_an_interrupted_tail () =
       check bool "a failed walk restarts without a cursor" true (!starts > prior);
       check (list string) "recovery did not redeliver the first result" [id 129; id 1] (sent ()))
 
+(* Hold the final observation so maintenance can queue a continuation
+   without letting the actor start it. A new hint should reach page 1
+   first. Two more hints for page 2 must still give the tail one turn. *)
+let test_hint_with_a_queued_continuation ~during_recheck () =
+  let id n = Printf.sprintf "page-%03d" n in
+  let first_ready = ref false and second_ready = ref false in
+  let tail_checked = ref false and second_after_tail = ref false in
+  let hint_again () =
+    second_ready := true;
+    publish_lane_change ();
+    publish_lane_change () in
+  let page ~after requests =
+    if during_recheck && !first_ready && not !second_ready && after = Some (id 3) then
+      hint_again ();
+    pages_of 1 ~after requests in
+  let make_runner _ ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ (request : Exact.request) =
+    if request.request_id = id 100 then tail_checked := true;
+    if !second_ready && request.request_id = id 2 then second_after_tail := !tail_checked;
+    (* In the queued case the entire tail window waits. The second
+       hint alone must be enough to schedule another head check. *)
+    if (!first_ready && request.request_id = id 1)
+       || (!second_ready && request.request_id = id 2)
+       || (during_recheck && request.request_id = id 100)
+       || request.request_id = id 180
+    then Ok answered else Error Exact.Lane_off in
+  with_installation ~make_runner ~manifest:paged_manifest ~page
+    (fun clock config worker _state root ->
+      await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1);
+      let initial = cycles config in
+      let observed, signal = Eio.Promise.create () in
+      let resume, release = Eio.Promise.create () in
+      worker.observe_rows := (fun () ->
+        let completed = cycles config - initial in
+        if completed = 1 && not !first_ready then (
+          Eio.Promise.resolve signal ();
+          Eio.Promise.await resume);
+        if completed = 2 && not during_recheck && not !second_ready then hint_again ();
+        []);
+      worker.listing := List.init 180 (fun index -> exact (id (index + 1)));
+      publish_lane_change ();
+      Eio.Promise.await observed;
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
+      first_ready := true;
+      publish_lane_change ();
+      Eio.Promise.resolve release ();
+      let sent () = List.rev_map (text "request_id") !(worker.delivered) in
+      await clock (fun () -> cycles config >= initial + 2);
+      check bool "a hint preempts maintenance" true (List.mem (id 1) (sent ()));
+      await clock (fun () -> List.mem (id 180) (sent ()));
+      check bool "the second hint did not preempt the saved tail" true !second_after_tail;
+      check (list string) "a single tail window separates head checks"
+        (if during_recheck then [id 1; id 100; id 2; id 180] else [id 1; id 2; id 180])
+        (sent ()))
+
 let test_host_cycle_bounds_endless_pages () =
   let page_calls = ref 0 in
   let endless_page ~after _requests =
@@ -3116,6 +3171,10 @@ let () =
             test_maintenance_reaches_a_ready_tail
         ; test_case "a new hint revisits the head and resumes an interrupted tail" `Quick
             test_new_hint_before_an_interrupted_tail
+        ; test_case "a hint during the head check survives the next tail window" `Quick
+            (test_hint_with_a_queued_continuation ~during_recheck:true)
+        ; test_case "a hint while the tail is queued waits for just one window" `Quick
+            (test_hint_with_a_queued_continuation ~during_recheck:false)
         ; test_case "an indirect sampling reader receives only the final refresh" `Quick
             (test_sampling_reader ~join:`Early)
         ; test_case "a sampling reader can join during an early read" `Quick

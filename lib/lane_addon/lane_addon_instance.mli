@@ -145,10 +145,12 @@ type host_listing =
   | From_start
   | Continue_after of { id : string; revisit : bool }
   | Recheck_head of { resume_after : string }
-(** A bounded walk yielded before seeing the empty page. [revisit] remembers
-    a delivery or external request to read again from the beginning.
-    [Recheck_head] lets a fresh hint revisit the first window before the
-    saved tail resumes. A second hint cannot preempt that continuation. *)
+  | Resume_tail of { id : string; head_pending : bool }
+(** A fresh hint can turn [Continue_after] into [Recheck_head] even if
+    a continuation is already queued. After a head check, [Resume_tail]
+    guarantees one window at the saved cursor. Hints received during the
+    check or before the tail starts are served after that window.
+    [revisit] requests a full pass when the listing ends. *)
 
 val exact_retry_at : exact_wait -> float option
 (** Earliest known slot release, or [None] if only a new event can help. *)

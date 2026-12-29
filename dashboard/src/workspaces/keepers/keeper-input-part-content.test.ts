@@ -262,6 +262,32 @@ describe('captured World Memory input evidence', () => {
     })
   })
 
+  it('keeps the captured page on a rejected search and retries only temporary failures', async () => {
+    const request = vi.fn<(input: string) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ error: 'invalid origin' }, { status: 400 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({
+        schema: 'masc.reply-world-search.v1', turn_ref: capturedReply.turnRef, index: 8,
+        query: '공유 공차', all_terms_count: 2,
+        facts: [{ ...worldFact, position: 0 }, { ...secondWorldFact, position: 2 }],
+      }))
+    vi.stubGlobal('fetch', request)
+    const capture = capturedWorld([worldToolBlock({ content: JSON.stringify(worldPage()) })])
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+    const toggle = view.getByRole('button', { name: worldSearchLabel })
+    fireEvent.click(toggle)
+    await view.findByRole('alert')
+    expect(view.queryByRole('button', { name: '다시 시도' })).toBeNull()
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+    expect(view.container.textContent).toContain(worldFact.claim)
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    fireEvent.click(await view.findByRole('button', { name: '다시 시도' }))
+    await view.findByRole('list', { name: '검색으로 받은 공유 기억' })
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(new Set(request.mock.calls.map(([path]) => path)).size).toBe(1)
+  })
+
   it('withholds World links for absent sequences, mismatched mirrors and a different returned page', async () => {
     const request = vi.fn(async () => Response.json({
       schema: 'masc.reply-world-search.v1', turn_ref: capturedReply.turnRef, index: 8,

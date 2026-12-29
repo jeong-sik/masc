@@ -117,6 +117,7 @@ type WorldEvidence =
 
 type WorldRead =
   | { readonly kind: 'loading' }
+  | { readonly kind: 'refused_search' }
   | { readonly kind: 'unavailable'; readonly retryable: boolean }
   | { readonly kind: 'ready'; readonly evidence: WorldEvidence }
 
@@ -189,7 +190,9 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
       decode: raw => decodeEvidence(raw, turnRef, replyId, source),
     }).then((result) => {
       if (controller.signal.aborted) return
-      setRead(result.ok ? { kind: 'ready', evidence: result.value } : { kind: 'unavailable', retryable: result.error.retryable })
+      if (result.ok) setRead({ kind: 'ready', evidence: result.value })
+      else if (source.kind === 'search' && result.error.status === 400) setRead({ kind: 'refused_search' })
+      else setRead({ kind: 'unavailable', retryable: result.error.retryable })
     })
     return () => controller.abort()
   }, [endpoint, turnRef, replyId, source, attempt])
@@ -197,6 +200,12 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
   switch (read.kind) {
     case 'loading':
       return html`<p className="kpt-formation-note" role="status">공유 기억 기록을 확인하는 중…</p>`
+    case 'refused_search':
+      return html`
+        <p className="kpt-formation-note" role="alert">
+          서버가 검색 결과 대조 요청을 거절했습니다. 서버와 대시보드가 같은 버전인지 확인하세요.
+        </p>
+      `
     case 'unavailable':
       return html`
         <p className="kpt-formation-note" role="status">답변 당시 기록을 확인할 수 없습니다.</p>

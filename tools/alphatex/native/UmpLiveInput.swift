@@ -174,7 +174,7 @@ final class UmpLiveInput {
                 guard let self, self.state == .running else { return }
                 do { try self.check() } catch { self.stop(error: error) }
             }
-        }, receive: { [weak self] in self?.receive($0) })
+        }, failed: { [weak self] in self?.fail($0) }, receive: { [weak self] in self?.receive($0) })
         self.input = input
         for source in sources.values { try input.connect(source.endpoint) }
         try check()

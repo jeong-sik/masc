@@ -1,0 +1,5 @@
+module CAlsa [system] {
+    header "alsa.h"
+    link "asound"
+    export *
+}

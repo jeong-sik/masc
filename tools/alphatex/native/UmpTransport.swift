@@ -18,7 +18,6 @@ extension MidiTransport: CoordinatedMidiTransport {}
 
 // UMP message widths from the format type nibble, shared by closed-source and
 // live-input decoding. A CoreMIDI event packet contains complete UMP messages.
-let umpMessageWordCounts = [1,1,1,2,2,4,1,1,2,2,2,3,3,4,4,4]
 func umpMessages(_ words: [UInt32]) throws -> [[UInt32]] {
     var result: [[UInt32]] = [], offset = 0
     while offset < words.count {

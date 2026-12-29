@@ -100,7 +100,7 @@ def selected_suites(selection: Job) -> bool:
     return passed_step(selection, "Check for duplicate optional tests")
 
 
-ALPHATEX_JOBS = ("Compile and run the alphatex native harnesses", "Run the alphatex harnesses without devices on Linux")
+ALPHATEX_JOBS = ("Compile and run the alphatex native harnesses", "Run the alphatex harnesses on Linux")
 
 
 def covered_by(run: Run, jobs: list[Job], name: str) -> str | None:

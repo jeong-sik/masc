@@ -2,7 +2,7 @@
 
 The programs and the sources each one is made of are listed in
 `../native-programs.mjs`. The MIDI programs reach devices through `MidiDriver`:
-`CoreMidi.swift` implements it for macOS, `MidiEndpoints.swift` holds the rules
+`CoreMidi.swift` implements it for macOS and `AlsaMidi.swift` for Linux, `MidiEndpoints.swift` holds the rules
 for choosing an endpoint and noticing that it changed, and harnesses that need
 no device compile `test-midi-driver.swift` in its place and also run on Linux.
 

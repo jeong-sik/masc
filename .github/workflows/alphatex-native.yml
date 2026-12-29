@@ -3,7 +3,8 @@ name: Alphatex native harnesses
 # tools/alphatex/native holds the macOS audio/MIDI Swift sources. They are
 # compiled by their own Node harnesses, which invoke `xcrun swiftc`; nothing
 # else in CI runs this set of probes. The harnesses that decide on the scripted
-# MIDI driver open no device, and run on Linux as well. The JavaScript suite exercises Studio
+# MIDI driver open no device, and run on Linux as well. There the MIDI programs
+# also play to the ALSA sequencer. The JavaScript suite exercises Studio
 # imports and the installed bundle, including on browser-only pull requests.
 on:
   workflow_dispatch: {}
@@ -27,7 +28,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Run the alphatex harnesses without devices on Linux
+    name: Run the alphatex harnesses on Linux
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -61,6 +62,19 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+      - name: Load the ALSA sequencer with two loopback ports
+        if: steps.scope.outputs.web_only != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libasound2-dev alsa-utils "linux-modules-extra-$(uname -r)"
+          sudo modprobe snd-seq
+          sudo modprobe snd-seq-dummy ports=2
+          sudo chmod a+rw /dev/snd/seq
+          aconnect -l
+      - name: MIDI programs on the ALSA sequencer
+        if: steps.scope.outputs.web_only != 'true'
+        run: node tools/alphatex/native/check-alsa-midi.mjs
 
   native:
     name: Compile and run the alphatex native harnesses

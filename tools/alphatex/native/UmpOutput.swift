@@ -1,21 +1,5 @@
 import Foundation
 
-// UMP v1.1.2 Appendix D.1.3: canonical min-center-max upscaling. An inverse
-// is admitted only when every bit agrees; arbitrary precision is never rounded.
-func umpScaleUp(_ value: UInt32, from: Int, to: Int) -> UInt32 {
-    var result = value << (to - from)
-    if value > UInt32(1 << (from - 1)) {
-        var repeated = (value & UInt32((1 << (from - 1)) - 1)) << (to - 2 * from + 1)
-        while repeated != 0 { result |= repeated; repeated >>= from - 1 }
-    }
-    return result
-}
-func umpExactDown(_ value: UInt32, from: Int, to: Int) throws -> UInt32 {
-    let result = value >> (from - to)
-    guard umpScaleUp(result, from: to, to: from) == value else { throw MidiFailure("captured MIDI precision requires a native MIDI 2.0 output") }
-    return result
-}
-
 // Project one message to group-zero MIDI1 UMP. Returning several words is one
 // atomic due batch (bank MSB, bank LSB, program), not repeated source events.
 func umpMidi1Words(_ words: [UInt32]) throws -> [UInt32] {
@@ -152,7 +136,11 @@ final class UmpOutput {
                     do { try self.checkDestinations() } catch { self.onFailure?(error) }
                 }
             }
-            for binding in bindings { selected[binding.source] = try selectedDestination(uid: binding.destination) }
+            for binding in bindings {
+                let destination = try selectedDestination(uid: binding.destination)
+                try MidiDriver.attach(output, to: destination.endpoint)
+                selected[binding.source] = destination
+            }
             var profiles: [String: UmpMidi1Profile] = [:]
             for event in compatibleEvents ?? [] {
                 guard let binding = bindings.first(where: { $0.source == event.source }) else { throw MidiFailure("unbound MIDI1 compatibility profile") }

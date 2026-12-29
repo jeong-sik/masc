@@ -41,6 +41,8 @@ final class MidiInput {
                 guard let self, self.phase == .running else { return }
                 do { try self.source.check() } catch { self.abort(error) }
             }
+        }, failed: { [weak self] error in
+            DispatchQueue.main.async { self?.abort(error) }
         }, receive: { [weak self] in self?.receive($0) })
         self.input = input
         lock.lock(); accepting = true; lock.unlock()

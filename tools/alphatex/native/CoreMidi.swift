@@ -61,6 +61,8 @@ enum MidiDriver {
         }
         return port
     }
+    // An output port of CoreMIDI reaches every destination without connecting.
+    static func attach(_ port: MidiPort, to endpoint: MidiEndpoint) throws {}
     // Both sends submit due messages only: no future work survives a stop.
     static func send(_ words: [UInt32], wire: UmpNativeProtocol, port: MidiPort, to endpoint: MidiEndpoint) throws {
         let capacity = MemoryLayout<MIDIEventList>.size
@@ -113,10 +115,11 @@ enum MidiDriver {
 }
 
 // One client and one input port. `changed` and `receive` run on threads
-// CoreMIDI chooses. After `close`, a delivery already under way can still end.
+// CoreMIDI chooses; it has no failure of its own to report to `failed`. After
+// `close`, a delivery already under way can still end.
 final class MidiInputPort {
     private var client = MIDIClientRef(), port = MIDIPortRef()
-    init(name: String, changed: @escaping () -> Void, receive: @escaping (MidiDelivery) -> Void) throws {
+    init(name: String, changed: @escaping () -> Void, failed: @escaping (Error) -> Void, receive: @escaping (MidiDelivery) -> Void) throws {
         try checked(MIDIClientCreateWithBlock(name as CFString, &client, { _ in changed() }), "create MIDI input client")
         do {
             try checked(MIDIInputPortCreateWithProtocol(client, name as CFString, ._2_0, &port, { list, context in

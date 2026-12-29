@@ -104,7 +104,7 @@ class FirstRunTests(unittest.TestCase):
     def test_only_a_real_full_stack_job_can_cover_the_alphatex_tests(self) -> None:
         caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
         name = "alphatex-stack / Compile and run the alphatex native harnesses"
-        linux = job(name="alphatex-stack / Run the alphatex harnesses without devices on Linux")
+        linux = job(name="alphatex-stack / Run the alphatex harnesses on Linux")
         for state in ("queued", "in_progress", "completed"):
             with self.subTest(state=state):
                 native = job(state, "success" if state == "completed" else None, name=name)

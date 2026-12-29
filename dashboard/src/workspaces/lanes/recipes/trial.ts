@@ -40,12 +40,12 @@ function contextOf(source: string): PlanExample['context'] | null {
   const jack = parseOutJack(source)
   if (!jack) return null
   switch (jack.port.kind) {
-    case 'task_created': case 'task_submitted': case 'task_done': case 'task_cancelled':
+    case 'task_created': case 'task_claimed': case 'task_started': case 'task_submitted': case 'task_done': case 'task_cancelled':
     case 'verdict_approved': case 'verdict_rejected': case 'verdict_stopped':
       return jack.owner.kind === 'domain' ? 'task' : 'work'
     case 'check_passed': case 'check_failed': case 'check_stopped': case 'check_invalid':
       return jack.owner.kind === 'group' ? 'check' : null
-    case 'approval_requested': case 'approval_approved': case 'approval_rejected':
+    case 'turn_closed': case 'approval_requested': case 'approval_approved': case 'approval_rejected':
       return jack.owner.kind === 'group' ? 'member' : 'fixed'
     case 'goal_event':
       return jack.owner.kind === 'domain' ? 'goal' : 'fixed'
@@ -62,11 +62,15 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
   readonly revision: string | null
 }) {
   const { drop, loading, run } = useLatestRead()
-  const owner = parseOutJack(from)?.owner
+  const jack = parseOutJack(from)
+  const owner = jack?.owner
+  const turn = jack?.port.kind === 'turn_closed'
+  const workspaceVerdict = owner?.kind === 'domain' && owner.source === 'verifier'
   const canScope = context === 'task' || context === 'check' || context === 'work'
   const requiredActor = context === 'check' || context === 'member' || context === 'work'
   const fixedWorker = context === 'work' && owner?.kind === 'keeper' ? owner.name : null
   const [actor, setActor] = useState(fixedWorker ?? '')
+  const [producer, setProducer] = useState('')
   const [goal, setGoal] = useState(canScope ? scope : '')
   const [answer, setAnswer] = useState<Rehearsal | null>(null)
   const [error, report] = useState<string | null>(null)
@@ -75,7 +79,12 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
     ? ports.groups.find(g => g.id === owner.id)?.members ?? [] : null
   const choices = ports.keepers.filter(name => !members || members.some(m => m.name === name))
   const missing = actor ? !choices.includes(actor) : requiredActor
-  const complete = !missing && (goal ? ports.goals.has(goal) : context !== 'goal')
+  const complete = !missing && (!producer || choices.includes(producer)) && (goal ? ports.goals.has(goal) : context !== 'goal')
+  const people = choices.map(value => ({ value, label: value }))
+  const actorLabel = workspaceVerdict ? '판정한 Keeper'
+    : context === 'member' ? turn ? '턴을 마친 그룹 멤버' : '승인을 요청한 그룹 멤버'
+    : context === 'work' ? '작업한 Keeper'
+    : context === 'check' ? '검사를 시작한 Keeper' : '사건 작성자'
   const clear = () => { drop(); setAnswer(null); report(null) }
   const test = () => {
     if (loading || !complete) return
@@ -84,7 +93,7 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
       try {
         const res = await trial.rehearse(trial.account, {
           patchId: patch.id, expectedRevision: revision, draftToml: patch.toml, context,
-          sample: { from, actor: actor || null, goalId: goal || null },
+          sample: { from, actor: actor || null, ...(producer && { producer }), goalId: goal || null },
           cableIds: new Set(patch.cables.map(cable => cable.id)),
         }, signal)
         if (!wanted()) return
@@ -100,11 +109,14 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
   return html`
     <div className="pb-recipe-controls">
       ${fixedWorker ? html`<p>작업한 Keeper · ${fixedWorker}</p>` : (requiredActor || context === 'task') && html`
-        <${Endpoint} label=${context === 'member' ? '승인을 요청한 그룹 멤버' : context === 'work' ? '작업한 Keeper'
-          : context === 'check' ? '검사를 시작한 Keeper' : '사건 작성자'}
-          id="recipe-trial-actor" choices=${choices.map(value => ({ value, label: value }))}
-          value=${actor} empty=${requiredActor ? undefined : '작성자 지정 안 함'}
+        <${Endpoint} label=${actorLabel} id="recipe-trial-actor" choices=${people}
+          value=${actor} empty=${requiredActor ? undefined : workspaceVerdict ? '판정자 지정 안 함' : '작성자 지정 안 함'}
           onPick=${(value: string) => { clear(); setActor(value) }} />
+      `}
+      ${workspaceVerdict && html`
+        <${Endpoint} label="작업한 Keeper" id="recipe-trial-producer" choices=${people}
+          value=${producer} empty="작업자 지정 안 함"
+          onPick=${(value: string) => { clear(); setProducer(value) }} />
       `}
       ${(canScope || context === 'goal') && html`
         <${Endpoint} label=${canScope ? '사건에 연결한 목표' : '사건이 생긴 목표'} id="recipe-trial-goal"
@@ -112,8 +124,9 @@ function ServerEvent({ trial, from, scope, ports, composition, revision, context
           empty=${canScope ? '목표 연결 없음' : undefined} onPick=${(value: string) => { clear(); setGoal(value) }} />
       `}
     </div>
+    ${workspaceVerdict && html`<p>작성자 제외는 판정한 쪽에 적용합니다. 작업한 Keeper를 지정하면 그 Keeper와 소속 그룹의 판정 출력도 함께 시험합니다.</p>`}
     ${requiredActor && (!choices.length || (fixedWorker && missing)) && html`<p className="pb-recipe-warn">선택할 수 있는 Keeper가 없습니다.</p>`}
-    ${(context === 'member' || (owner?.kind === 'keeper' && context === 'fixed')) && html`
+    ${!turn && (context === 'member' || (owner?.kind === 'keeper' && context === 'fixed')) && html`
       <p>승인 예시는 작업에 연결되지 않은 가상 도구 요청입니다.</p>
     `}
     <button type="button" className="pb-btn" data-testid="recipe-trial-run" onClick=${test} disabled=${loading || !complete}>
@@ -135,6 +148,10 @@ export function Trial(props: TrialProps) {
   useLayoutEffect(() => { header.current?.focus() }, [])
   const context = contextOf(from)
   const revision = trial.kind === 'server' && props.append ? trial.revision : null
+  // A lamp changes every time a Keeper starts or ends a turn. A result
+  // records a point in time. Only changes to identities invalidate it.
+  const roster = ports.groups.map(g => [g.id, g.members.map(m => m.name).sort()] as const)
+    .sort(([a], [b]) => a.localeCompare(b))
   return html`
     <div className="pb-recipe-scroll">
       <div className="pb-recipe-column pb-recipe-trial">
@@ -150,8 +167,8 @@ export function Trial(props: TrialProps) {
         ${trial.kind === 'example'
           ? html`<${ExampleEvent} key=${from} from=${from} ports=${ports} composition=${composition} scope=${scope} />`
           : context ? html`
-            <${ServerEvent} key=${JSON.stringify([trial.account, revision, composition.patch.toml, from, ports.keepers,
-              ports.groups.map(g => [g.id, g.members]), [...ports.goals]])}
+            <${ServerEvent} key=${JSON.stringify([trial.account, revision, composition.patch.toml, from,
+              [...ports.keepers].sort(), roster, [...ports.goals].sort()])}
               trial=${trial} from=${from} composition=${composition} scope=${scope} ports=${ports} context=${context} revision=${revision} />
           ` : html`<p className="pb-recipe-warn">이 출력만으로는 검사를 시작한 그룹을 알 수 없습니다. 검사 그룹의 출력을 고르세요.</p>`}
       </div>

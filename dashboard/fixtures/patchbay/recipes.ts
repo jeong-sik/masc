@@ -23,9 +23,10 @@ const inventory: Inventory = {
   configuredKeeperNames: ['coordinator', 'auditor', ...groups.flatMap(g => g.members.map(m => m.name))],
   outJacks: [
     ...offer('board:requests', 'post_published', 'comment_published', 'upvoted'),
-    ...offer('domain:tasks', 'task_created', 'task_submitted', 'task_done', 'task_cancelled'),
+    ...offer('domain:tasks', 'task_created', 'task_claimed', 'task_started', 'task_submitted', 'task_done', 'task_cancelled'),
     ...offer('domain:verifier', 'all', 'verdict_approved', 'verdict_rejected', 'verdict_stopped'),
-    ...offer('goal:rollout', 'criterion_reviewed', 'awaiting_confirmation', 'blocked', 'completed'),
+    ...offer('goal:rollout', 'criterion_reviewed', 'executing', 'verifying', 'paused', 'dropped', 'awaiting_confirmation', 'blocked', 'completed'),
+    ...offer('keeper:coordinator', 'turn_closed'),
     ...offer('group:qa', 'check_passed', 'check_failed', 'check_stopped', 'check_invalid'),
     ...offer('group:ops', 'approval_requested', 'approval_approved', 'approval_rejected', 'all_idle'),
     ...offer('tool:masc_lane_act', 'succeeded', 'failed'),

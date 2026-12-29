@@ -52,7 +52,7 @@ async function configure(id: string) {
 
 describe('choosing work recipes in the rack', () => {
   setUpRack()
-  afterEach(() => resetAuthStateForTests())
+  afterEach(() => { act(() => resetAuthStateForTests()) })
 
   it('finds a contract, binds parallel reviews, explicitly omits an unavailable result and saves only on command', async () => {
     const transport = makeMockTransport([])
@@ -121,6 +121,33 @@ describe('choosing work recipes in the rack', () => {
         gate: 'not(all(goal_phase:pilot=executing,group_has_idle:builders))', exclude_actor: true, when: 'goal:pilot' }),
       expect.objectContaining({ from: submit, to: inJack('group:reviewers', 'dispatch_one') }),
     ])
+  })
+
+  it('fills only unbound parallel inputs and keeps independent choices in the document', async () => {
+    const inventory = available()
+    const team = outJack('group:builders', 'task_submitted')
+    const verifying = outJack('goal:pilot', 'verifying')
+    const transport = makeMockTransport([])
+    await mountRack({ ...inventory, outJacks: [...inventory.outJacks,
+      { jack: team, produced: true }, { jack: verifying, produced: true }] }, { transport })
+    const sheet = await configure('46')
+    select('recipe-from-0', team)
+    select('recipe-from-1', submit)
+    fireEvent.click(within(q('recipe-from-0')!.closest('section')!).getByRole('button', { name: '같은 사건의 비어 있는 출력 채우기' }))
+    expect(q('recipe-from-1')).toHaveProperty('value', submit)
+    expect(q('recipe-from-2')).toHaveProperty('value', team)
+    expect(q('recipe-from-3')).toHaveProperty('value', change)
+    fireEvent.click(sheet.getByRole('button', { name: /알림 추가/ }))
+    select('recipe-event-4', 'verifying')
+    select('recipe-goal', 'pilot')
+    for (const [i, to] of ['keeper:coordinator', 'group:builders', 'keeper:auditor', 'group:reviewers', 'keeper:auditor'].entries()) {
+      select(`recipe-to-${i}`, to)
+    }
+    click('recipe-apply')
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
+    expect(packet.cables).toMatchObject([team, submit, team, change, verifying].map((from, i) =>
+      ({ from, when: i < 3 ? 'goal:pilot' : 'any' })))
   })
 
   it('rejects duplicate routes, preserves existing cables and the optimistic write base when appending', async () => {
@@ -227,6 +254,46 @@ describe('choosing work recipes in the rack', () => {
     expect(q('patchbay-unsaved-tag')).toBeNull()
   })
 
+  it('keeps the distinct verdict roles, request and result across live status updates', async () => {
+    authSession.value = makeSignedInSession()
+    const first = available()
+    const verdict = outJack('domain:verifier', 'verdict_approved')
+    const initial = { ...first, outJacks: [...first.outJacks, { jack: verdict, produced: true }] }
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    let finish!: (value: Awaited<ReturnType<Rehearse>>) => void
+    const rehearse = vi.fn<Rehearse>().mockImplementation(() => new Promise<Awaited<ReturnType<Rehearse>>>(resolve => { finish = resolve }))
+    const listener = await mountListening(initial, next, undefined, { rehearse })
+    const sheet = await configure('55')
+    for (const i of [0, 1, 3]) click(`recipe-include-${i}`)
+    select('recipe-to-2', 'keeper:coordinator')
+    click('recipe-trial')
+    select('recipe-trial-goal', 'pilot')
+    fireEvent.change(sheet.getByLabelText('판정한 Keeper'), { target: { value: 'auditor' } })
+    fireEvent.change(sheet.getByLabelText('작업한 Keeper'), { target: { value: 'coordinator' } })
+    click('recipe-trial-run')
+    const [, request, signal] = rehearse.mock.calls[0]!
+    expect(request.sample).toEqual({ from: verdict, actor: 'auditor', producer: 'coordinator', goalId: 'pilot' })
+    next.current = { ...initial, groups: initial.groups.map(group => ({
+      ...group, members: group.members.map(member => ({ ...member, status: 'BUSY' as const })),
+    })) }
+    await listener.send(patchbayChanged())
+    expect(signal.aborted).toBe(false)
+    const sample = { from: verdict, actor: 'auditor', producer: 'coordinator', effects: [{ kind: 'wake', cables: [...request.cableIds] }] }
+    await act(async () => finish(ok(readRehearsal({
+      kind: 'rehearsed', sample: { ...sample, goal_id: 'pilot' }, without_goal: { ...sample, goal_id: null },
+    }, request))))
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
+    next.current = initial
+    await listener.send(patchbayChanged())
+    expect(q('recipe-trial-actor')).toHaveProperty('value', 'auditor')
+    expect(q('recipe-trial-producer')).toHaveProperty('value', 'coordinator')
+    expect(q('recipe-trial-goal')).toHaveProperty('value', 'pilot')
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
+    expect(rehearse).toHaveBeenCalledTimes(1)
+    select('recipe-trial-producer', '')
+    expect(q('recipe-trial-results')).toBeNull()
+  })
+
   it('wires the actual verdict Switch and keeps stalled rejections visible on both paths', async () => {
     const first = available()
     const verifier = (event: string) => outJack('domain:verifier', event)
@@ -266,7 +333,7 @@ describe('choosing work recipes in the rack', () => {
     }
     const sample = { from: submit, actor: 'tester', goal_id: 'rollout', effects: [] }
     const other = { ...sample, goal_id: null }
-    for (const comparison of [null, sample, { ...other, actor: 'changed' },
+    for (const comparison of [null, sample, { ...other, actor: 'changed' }, { ...other, producer: 'different' },
       { ...other, effects: [{ kind: 'wake', cables: ['someone-else'] }] },
       { ...other, effects: [{ kind: 'wake', cables: [] }] }]) {
       expect(() => readRehearsal({ kind: 'rehearsed', sample, without_goal: comparison }, ask)).toThrow()

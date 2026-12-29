@@ -4,7 +4,14 @@ module Engine = Patchbay_engine
 module Plan = Server_patch_plan
 open Result.Syntax
 
-type t = { source : FC.out_jack; actor : string option; goal : string option }
+type t = {
+  source : FC.out_jack;
+  actor : string option;
+  goal : string option;
+  (* On the workspace verdict stream the reviewer and whose work they
+     judge are independent. The latter is also heard on narrower outputs. *)
+  producer : string option;
+}
 
 let uses_source (draft : Patchbay_toml.patch_doc) input =
   List.exists (fun (c : Patchbay_signal.cable) ->
@@ -24,12 +31,18 @@ let read (value : Yojson.Safe.t) =
   in
   match value with
   | `Assoc fields ->
+      let work, fields = List.partition (fun (name, _) -> String.equal name "producer") fields in
       (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
        | ["actor", actor; "from", `String address; "goal_id", goal] ->
            let* source = FC.parse_out_jack address in
            let* actor = name actor in
            let* goal = name goal in
-           Ok {source; actor; goal}
+           let* producer = match work with
+             | [] -> Ok None
+             | [_, (`String _ as who)] when FC.equal_module_addr source.owner FC.Mod_verifier -> name who
+             | _ -> Error "Only a workspace verdict accepts the Keeper whose work was judged."
+           in
+           Ok {source; actor; goal; producer}
        | _ -> bad)
   | _ -> bad
 
@@ -60,6 +73,8 @@ let choice (catalog : Plan.catalog) (source : FC.out_jack) =
        | _ -> Error "The schedule has no available recipient.")
   | Some (For_task make) ->
       Ok {context = "task"; build = fun {actor; goal; _} -> Ok (make ~actor ~goal)}
+  | Some (For_verdict make) ->
+      Ok {context = "task"; build = fun {producer; actor; goal; _} -> Ok (make ~producer ~actor ~goal)}
   | Some (For_work make) ->
       Ok {context = "work"; build = function
         | {actor = Some keeper_name; goal; _} -> Ok (make ~keeper_name ~goal)
@@ -101,6 +116,7 @@ let event (catalog : Plan.catalog) input =
     | Some _ -> Error "Choose an available Keeper or Goal."
   in
   let* () = visible (Option.map (fun name -> FC.Mod_keeper name) input.actor) in
+  let* () = visible (Option.map (fun name -> FC.Mod_keeper name) input.producer) in
   let* () = visible (Option.map (fun id -> FC.Mod_goal (Specific_goal id)) input.goal) in
   example.build input
 
@@ -127,21 +143,32 @@ let projected (decision : Engine.dispatched_effect) =
 
 let report input effects =
   let optional = function None -> `Null | Some value -> `String value in
-  `Assoc ["from", `String (FC.out_jack_to_string input.source);
+  let producer = match input.producer with
+    | None -> []
+    | Some name -> ["producer", `String name]
+  in
+  `Assoc (producer @ ["from", `String (FC.out_jack_to_string input.source);
           "actor", optional input.actor; "goal_id", optional input.goal;
-          "effects", `List (List.map projected effects)]
+          "effects", `List (List.map projected effects)])
 
 type trial = Selection | Rehearsal
 
+(* Keep every other field, including both roles on a verdict. The Goal
+   of a Goal event is its subject and cannot be removed. *)
+let without_goal : Producer.t -> Producer.t option = function
+  | Task_moved move -> Some (Task_moved {move with goals = Goals_linked []})
+  | Verdict_given verdict -> Some (Verdict_given {verdict with goals = Goals_linked []})
+  | Check_finished check -> Some (Check_finished {check with goals = Goals_linked []})
+  | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _ | Schedule_due _
+  | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
+  | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Walk_finished _ -> None
+
 let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft ~trial input =
   let* first = event catalog input in
-  let* contrast =
-    match trial, input.goal, first with
-    | Rehearsal, Some _, (Producer.Task_moved _ | Verdict_given _ | Check_finished _) ->
-        let other = {input with goal = None} in
-        let* second = event catalog other in
-        Ok (Some (other, second))
-    | _ -> Ok None
+  let contrast =
+    match trial, input.goal with
+    | Rehearsal, Some _ -> without_goal first
+    | Selection, _ | Rehearsal, None -> None
   in
   let reading = Runtime_account_access.reading_of_trusted caller.trusted in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -155,6 +182,6 @@ let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft
     let* primary = run input first in
     let* other = match contrast with
       | None -> Ok `Null
-      | Some (other, second) -> run other second
+      | Some second -> run {input with goal = None} second
     in
     Ok (primary, other))

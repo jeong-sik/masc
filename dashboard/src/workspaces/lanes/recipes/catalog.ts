@@ -47,6 +47,8 @@ export const events = {
   'comment': '댓글 등록',
   'vote': '글 추천',
   'create': '작업 생성',
+  'claim': '작업 맡음',
+  'start': '작업 시작',
   'submit': '검증 제출',
   'done': '작업 완료',
   'cancel': '작업 취소',
@@ -58,6 +60,10 @@ export const events = {
   'stopped': '그룹 검사 멈춤',
   'invalid': '그룹 검사 판정 없음',
   'criteria': '목표 기준 심사',
+  'executing': '목표 실행 중으로 전환',
+  'verifying': '목표 검증 중으로 전환',
+  'paused': '목표 일시 중지',
+  'dropped': '목표 중단',
   'confirm': '목표 확인 대기',
   'block': '목표 차단',
   'complete': '목표 완료',
@@ -70,6 +76,7 @@ export const events = {
   'acted': 'Add-on 작업 종료',
   'reviews': '합의 대조 현황 변경',
   'idle': '그룹 대기',
+  'turn': 'Keeper 턴 종료',
 } as const
 
 export const steps = {
@@ -105,13 +112,14 @@ export interface Recipe {
 // also needs its actual source, for both the guide and the module filter.
 const sourceOf: Record<Signal, Part> = {
   post: 'Board', comment: 'Board', vote: 'Board',
-  create: 'Task', submit: 'Task', done: 'Task', cancel: 'Task',
+  create: 'Task', claim: 'Task', start: 'Task', submit: 'Task', done: 'Task', cancel: 'Task',
   pass: 'Task', reject: 'Task', stalled: 'Task',
   checked: '그룹 검사', failed: '그룹 검사', stopped: '그룹 검사', invalid: '그룹 검사',
   criteria: 'Goal', confirm: 'Goal', block: 'Goal', complete: 'Goal',
+  executing: 'Goal', verifying: 'Goal', paused: 'Goal', dropped: 'Goal',
   ask: '도구 승인', allow: '도구 승인', deny: '도구 승인',
   success: '도구', error: '도구',
-  output: 'Add-on', acted: 'Add-on', reviews: 'Add-on', idle: '그룹',
+  output: 'Add-on', acted: 'Add-on', reviews: 'Add-on', idle: '그룹', turn: '그룹',
 }
 
 const cases: readonly Recipe[] = [

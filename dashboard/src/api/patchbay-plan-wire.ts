@@ -46,6 +46,8 @@ export interface PlanExample {
 export interface PlanSample {
   readonly from: string
   readonly actor: string | null
+  /** On workspace verdicts this person's work was judged by the actor. */
+  readonly producer?: string
   readonly goalId: string | null
 }
 
@@ -213,6 +215,7 @@ function readSample(raw: unknown): TrialResult {
   return {
     from: required(trial, 'from'),
     actor: trial.actor === null ? null : required(trial, 'actor'),
+    ...('producer' in trial ? { producer: required(trial, 'producer') } : {}),
     goalId: trial.goal_id === null ? null : required(trial, 'goal_id'),
     effects: rows(trial, 'effects', effect => ({
       kind: choice(effects, required(effect, 'kind')), cables: ids(effect, 'cables'),
@@ -229,7 +232,7 @@ export function readRehearsal(raw: unknown, request: DraftTrial): Rehearsal {
   const { sample: asked, cableIds } = request
   const read = (value: unknown, goal: string | null) => {
     const trial = readSample(value)
-    if (trial.from !== asked.from || trial.actor !== asked.actor || trial.goalId !== goal
+    if (trial.from !== asked.from || trial.actor !== asked.actor || trial.producer !== asked.producer || trial.goalId !== goal
       || trial.effects.some(effect => !effect.cables.length || effect.cables.some(id => !cableIds.has(id)))) {
       throw new Error('시험 결과의 사건 또는 연결이 초안과 다릅니다.')
     }
@@ -248,7 +251,9 @@ const baseFields = (request: PlanBase) => ({
 
 const headers = (account: string) => ({ 'X-Masc-Expected-User-Id': account })
 
-const sampleFields = (sample: PlanSample) => ({ from: sample.from, actor: sample.actor, goal_id: sample.goalId })
+const sampleFields = (sample: PlanSample) => ({
+  from: sample.from, actor: sample.actor, ...(sample.producer && { producer: sample.producer }), goal_id: sample.goalId,
+})
 
 export const rehearseDraft: Rehearse = (account, request, signal) => apiMutate('POST', `${path}/rehearse`, {
   patch_id: request.patchId, draft_toml: request.draftToml,

@@ -13,9 +13,9 @@ let results (response : reply) =
   | sample -> sample, U.member "without_goal" body
 
 let paths sample =
-  U.member "effects" sample |> U.to_list |> List.map (fun effect ->
-    U.member "kind" effect |> U.to_string,
-    U.member "cables" effect |> U.to_list |> List.map U.to_string |> List.sort String.compare)
+  U.member "effects" sample |> U.to_list |> List.map (fun decision ->
+    U.member "kind" decision |> U.to_string,
+    U.member "cables" decision |> U.to_list |> List.map U.to_string |> List.sort String.compare)
   |> List.sort Stdlib.compare
 
 let check_paths = Alcotest.(check (list (pair string (list string))))
@@ -51,10 +51,11 @@ gate = "not(goal_phase:launch=executing)"|}
     let document enabled =
       Printf.sprintf "[patch]\nname = \"Release\"\nenabled = %b\n" enabled ^ content in
     let run ?(browser=fresh_browser ()) ?(headers=Plan.bearer writer) ?(revision=`Null)
-        ?(goal_id=`Null) ?(actor=`Null) ?(extra=[]) from text =
+        ?(goal_id=`Null) ?(actor=`Null) ?producer ?(extra=[]) from text =
+      let work = match producer with None -> [] | Some name -> ["producer", `String name] in
       let body = Yojson.Safe.to_string (`Assoc ([
         "patch_id", `String Plan.patch_id; "draft_toml", `String text; "expected_revision", revision;
-        "sample", `Assoc ["from", `String from; "actor", actor; "goal_id", goal_id]
+        "sample", `Assoc (work @ ["from", `String from; "actor", actor; "goal_id", goal_id])
       ] @ extra)) in
       send browser router ~meth:"POST" ~path:Server_patch_plan_http.rehearse_path ~headers ~body
     in
@@ -123,6 +124,18 @@ when = "goal:launch"
     in
     check_paths "the submitter is excluded" [] (work "task_submitted");
     check_paths "the producer is not the verdict author" ["wake", ["own"]] (work "verdict_approved");
+    let approved = "domain:verifier.out.verdict_approved" in
+    let parallel = Plan.draft ^ cable ~exclude:true "general" approved
+      ^ cable ~exclude:true "personal" ("keeper:" ^ keeper ^ ".out.verdict_approved") in
+    check_paths "an unspecified producer rings the workspace alone" ["wake", ["general"]]
+      (paths (fst (results (run approved parallel))));
+    let primary, control = results (run ~producer:keeper ~goal_id:(`String goal) approved parallel) in
+    check_paths "the same verdict is also heard by its producer" ["wake", ["general"; "personal"]] (paths primary);
+    check_paths "both trials keep the producer" (paths primary) (paths control);
+    check_paths "the reviewer is excluded from both routes" []
+      (paths (fst (results (run ~producer:keeper ~actor:(`String keeper) approved parallel))));
+    status "unknown producer" 400 (run ~producer:"unknown" approved parallel).status;
+    status "a task cannot have a verdict producer" 400 (run ~producer:keeper task request).status;
     let approval = "keeper:" ^ keeper ^ ".out.approval_requested" in
     check_paths "a tool approval is only an event" ["wake", ["audit"]]
       (paths (fst (results (run approval (Plan.draft ^ cable "audit" approval)))));
@@ -156,9 +169,13 @@ when = "goal:launch"
     let line = get_ok (Passages.cable_lines ~masc_root ~patch_id:Plan.patch_id ~cable_id:"route"
       ~now:(Unix.gettimeofday ()) ~limit:1) in
     match rows, line.newest with
-    | [(id, "inside")], [{outcome = Patchbay_passage.Delivered {row_id = Some delivered}; envelope; _}] ->
-        Alcotest.(check string) "a real delivery for the linked event" "inside" envelope.event_id;
-        Alcotest.(check string) "passage refers to that queue row" id delivered
+    | [(id, "inside")], [passage] ->
+        let delivered = match passage.outcome with
+          | Patchbay_passage.Delivered {row_id} -> row_id
+          | Already_held _ | Refused _ | Not_delivered _ -> None
+        in
+        Alcotest.(check string) "a real delivery for the linked event" "inside" passage.envelope.event_id;
+        Alcotest.(check (option string)) "passage refers to that queue row" (Some id) delivered
     | _ -> Alcotest.fail "the isolated delivery disagreed with the rehearsal")
 
 let suites = [

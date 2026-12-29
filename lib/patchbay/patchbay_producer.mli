@@ -252,12 +252,13 @@ val envelope : t -> Patchbay_signal.trigger_envelope
 (** A fresh example, with no previous delivery or owner. Tasks and checks
     can name a linked Goal. [For_work] identifies whose work the example
     concerns. On a verdict this is the producer, never its reviewer.
-    [For_member] uses the chosen Keeper as the
-    origin of a group's approval event, with a fictitious tool and no Task.
+    [For_member] uses a group member's end of turn or approval event.
+    An approval has a fictitious tool and no Task.
     A schedule needs its actual configured recipient. None runs a tool. *)
 type example =
   | Fixed of t
   | For_task of (actor:string option -> goal:string option -> t)
+  | For_verdict of (producer:string option -> actor:string option -> goal:string option -> t)
   | For_work of (keeper_name:string -> goal:string option -> t)
   | For_goal of (goal_id:string -> t)
   | For_check of (keeper_name:string -> goal:string option -> t)

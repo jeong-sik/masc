@@ -7,6 +7,7 @@ import {
 import type { Signal } from './catalog'
 
 export type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'groups' | 'configuredKeeperNames' | 'templates'>
+  & Partial<Pick<PatchbaySnapshot, 'availableAddons'>>
 
 export interface Choice {
   readonly value: string
@@ -20,6 +21,9 @@ export interface Target extends Choice {
 function signal(port: ParsedOutPort): Signal | null {
   switch (port.kind) {
     case 'task_created': return 'create'
+    case 'task_claimed': return 'claim'
+    case 'task_started': return 'start'
+    case 'turn_closed': return 'turn'
     case 'task_submitted': return 'submit'
     case 'task_done': return 'done'
     case 'task_cancelled': return 'cancel'
@@ -48,6 +52,10 @@ function signal(port: ParsedOutPort): Signal | null {
     case 'goal_event':
       switch (port.event) {
         case 'criterion_reviewed': return 'criteria'
+        case 'Executing': return 'executing'
+        case 'Verifying': return 'verifying'
+        case 'Paused': return 'paused'
+        case 'Dropped': return 'dropped'
         case 'Awaiting_confirmation': return 'confirm'
         case 'Blocked': return 'block'
         case 'Completed': return 'complete'
@@ -59,12 +67,16 @@ function signal(port: ParsedOutPort): Signal | null {
   }
 }
 
-export function indexPorts({ outJacks, groups, configuredKeeperNames }: Inventory) {
+export function indexPorts({ outJacks, groups, configuredKeeperNames, availableAddons }: Inventory) {
   const from = new Map<Signal, Choice[]>()
   const goals = new Set<string>()
   const targets = new Map<string, Target>()
   const names = new Map(groups.map(g => [g.id, g.name]))
   const checks = new Set<string>()
+  const addonLabels = new Map(availableAddons?.map(({ runId, installationId, title }) => {
+    const key = moduleAddrKey({ kind: 'addon', runId, installationId })
+    return [key, title ? `${title} (${key})` : key] as const
+  }))
   let verdictSource: string | null = null
   for (const group of groups) {
     const value = moduleAddrKey({ kind: 'group', id: group.id })
@@ -91,7 +103,7 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames }: Inventor
         && !checks.has(owner)) continue
     const source = out.owner.kind === 'domain' && !(out.owner.source === 'board' && out.owner.subBoard)
       ? `전체 · ${humanModuleTitle(out.owner)}`
-      : targets.get(owner)?.label ?? (out.owner.kind === 'addon' || out.owner.kind === 'tool'
+      : targets.get(owner)?.label ?? addonLabels.get(owner) ?? (out.owner.kind === 'addon' || out.owner.kind === 'tool'
         ? owner : humanModuleTitle(out.owner, names))
     const bucket = from.get(kind) ?? []
     bucket.push({ value: jack, label: `${source} · ${outEventLabel(out)}` })

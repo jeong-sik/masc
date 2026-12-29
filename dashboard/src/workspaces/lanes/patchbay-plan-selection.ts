@@ -93,7 +93,9 @@ export function PlanSelection(props: SelectionProps) {
   const direct = new Set<string>(step.page === 'trial' ? step.selection.patch.cables.map(c => c.fromJack) : [])
   const chosen = trial ? plan.examples.find(choice => choice.from === from) : undefined
   const context = chosen?.context
-  const worker = context === 'work' ? parseOutJack(from)?.owner : null
+  const owner = parseOutJack(from)?.owner
+  const workspaceVerdict = owner?.kind === 'domain' && owner.source === 'verifier'
+  const worker = context === 'work' ? owner : null
   const fixed = worker?.kind === 'keeper' ? worker.name : null
   const performer = fixed ?? actor
   const requiredActor = context === 'check' || context === 'member' || context === 'work'
@@ -206,8 +208,8 @@ export function PlanSelection(props: SelectionProps) {
           ${(context === 'task' || requiredActor || context === 'goal') && html`
             <div className="pb-plan-trial-fields">
               ${fixed ? html`<p>작업한 Keeper · ${fixed}</p>` : (context === 'task' || requiredActor) && html`
-                <label>${context === 'check' ? '검사를 시작한 Keeper' : context === 'member' ? '승인을 요청한 그룹 멤버'
-                  : context === 'work' ? '작업한 Keeper' : '행위자'}
+                <label>${context === 'check' ? '검사를 시작한 Keeper' : context === 'member' ? '사건을 보낸 그룹 멤버'
+                  : context === 'work' ? '작업한 Keeper' : workspaceVerdict ? '판정한 Keeper' : '행위자'}
                   <select disabled=${locked} value=${actor}
                     onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setActor(e.currentTarget.value) }}>
                     <option value="">${requiredActor ? 'Keeper 선택' : 'Keeper 지정 안 함'}</option>
@@ -226,6 +228,7 @@ export function PlanSelection(props: SelectionProps) {
               `}
             </div>
           `}
+          ${workspaceVerdict && html`<p className="pb-plan-note">작업한 Keeper를 지정하지 않은 예시입니다. 개인이나 그룹의 작업에 연결된 판정 출력은 제외됩니다.</p>`}
           ${chosen && !direct.has(chosen.from) && html`
             <p className="pb-plan-note">이 출력의 직접 연결은 뺐습니다. 같은 사건을 받는 다른 연결도 확인합니다.</p>
           `}

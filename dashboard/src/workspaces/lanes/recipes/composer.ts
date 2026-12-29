@@ -62,6 +62,12 @@ export function Composer(props: DraftOptions & {
     if (panel?.route === key && changes.target === panel.failureTarget) setPanel({ ...panel, failureTarget: null })
   }
   const canScope = active.some(row => scopedSignals.has(row.signal))
+  const fillMissing = (chosen: Route) => {
+    const needsSource = (row: Route) => row.included && row.signal === chosen.signal && !row.source
+    if (!chosen.included || !chosen.source || !ports.from.get(chosen.signal)?.some(item => item.value === chosen.source)
+      || !active.some(needsSource)) return null
+    return () => setRoutes(previous => previous.map(row => needsSource(row) ? { ...row, source: chosen.source } : row))
+  }
   const hasVerdicts = active.some(row => row.signal === 'pass') && active.some(row => row.signal === 'reject')
   const readyToSplit = canSplit(active, ports)
   const result = compose({ recipe, ports, routes, id, base: append ? base : null, taken, panel, panels, isAdmin, split,
@@ -141,6 +147,7 @@ export function Composer(props: DraftOptions & {
           `}
           ${routes.map(row => html`<${RouteEditor} key=${row.key} row=${row} ports=${ports} recipients=${recipients} isAdmin=${isAdmin}
             panel=${panel?.route === row.key} change=${(changes: Partial<Route>) => update(row.key, changes)}
+            fillMissing=${fillMissing(row)}
             setup=${isAdmin ? '#' + ROUTE.lanesAddons : null} />`)}
           <button type="button" className="pb-btn" onClick=${() => setRoutes(rows => [
             ...rows, newRoute(rows.length, `추가 알림 ${rows.length - recipe.wires.length + 1}`, 'create', ports),

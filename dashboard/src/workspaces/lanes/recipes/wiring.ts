@@ -41,7 +41,7 @@ export interface PanelChoice {
 /** Only the initiating task, check or verdict can scope a panel to a Goal.
  * Its result carries the Fusion run, not the Goal. */
 export const scopedSignals = new Set<Signal>([
-  'create', 'submit', 'done', 'cancel', 'pass', 'reject', 'stalled', 'checked', 'failed', 'stopped', 'invalid',
+  'create', 'claim', 'start', 'submit', 'done', 'cancel', 'pass', 'reject', 'stalled', 'checked', 'failed', 'stopped', 'invalid',
 ])
 export interface Route {
   readonly key: number

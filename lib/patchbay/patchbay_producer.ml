@@ -562,6 +562,7 @@ let on_port ~output ~action ~other : FC.out_port -> _ = function
 type example =
   | Fixed of t
   | For_task of (actor:string option -> goal:string option -> t)
+  | For_verdict of (producer:string option -> actor:string option -> goal:string option -> t)
   | For_work of (keeper_name:string -> goal:string option -> t)
   | For_goal of (goal_id:string -> t)
   | For_check of (keeper_name:string -> goal:string option -> t)
@@ -578,6 +579,7 @@ let example (jack : FC.out_jack) =
     let event = match item with
       | Fixed event -> event
       | For_task make -> make ~actor:None ~goal:None
+      | For_verdict make -> make ~producer:None ~actor:None ~goal:None
       | For_goal make -> make ~goal_id:event_id
       | For_check make | For_work make -> make ~keeper_name:event_id ~goal:None
       | For_member make | For_schedule make -> make ~keeper_name:event_id
@@ -611,7 +613,7 @@ let example (jack : FC.out_jack) =
   | FC.Mod_tasks ->
       one (fun move -> For_task (work move)) task_moves
   | Mod_verifier ->
-      one (fun decision -> For_task (verdict decision ~producer:None)) decisions
+      one (fun decision -> For_verdict (verdict decision)) decisions
   | Mod_goal scope ->
       one (fun move ->
           let make ~goal_id = Goal_recorded {event_id; goal_id; move; revision_digest; actor = None} in
@@ -630,6 +632,8 @@ let example (jack : FC.out_jack) =
       one (fun moment -> Fixed (approval moment ~keeper_name)) S.all_of_approval_moment
   | Mod_group group when port FC.Out_group_all_idle ->
       Some (Fixed (Group_all_idle {event_id; group_id = group}))
+  | Mod_group _ when port FC.Out_turn_closed ->
+      single (For_member (fun ~keeper_name -> Keeper_turn_closed {event_id; keeper_name}))
   | Mod_group _ when port FC.Out_approval_requested || port FC.Out_approval_approved
                      || port FC.Out_approval_rejected ->
       one (fun moment -> For_member (approval moment)) S.all_of_approval_moment

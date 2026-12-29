@@ -53,6 +53,8 @@ export interface BrowserProps extends DraftOptions {
 export function RecipeBrowser(props: BrowserProps) {
   const { inventory } = props
   const ports = useMemo(() => indexPorts(inventory), [inventory])
+  const matches = useMemo(() => new Map(recipes.map(recipe =>
+    [recipe, recipe.wires.filter(([kind]) => ports.from.has(kind)).length])), [ports])
   const panels = useMemo(() => panelsOf(inventory.templates), [inventory.templates])
   const [filter, setFilter] = useState(empty)
   const [picked, pick] = useState<string | null>(null)
@@ -70,9 +72,9 @@ export function RecipeBrowser(props: BrowserProps) {
       && (!filter.part || recipe.parts.some(key => filter.part === `axis/${modules[key][0]}` || filter.part === key))
       && methods[filter.method]?.accepts(recipe)
       && references[filter.reference]?.accepts(recipe)
-      && (!filter.offered || recipe.wires.every(([kind]) => ports.from.has(kind)))
+      && (!filter.offered || matches.get(recipe) === recipe.wires.length)
       && terms.every(word => text.includes(word))).map(item => item.recipe)
-  }, [filter, ports])
+  }, [filter, matches])
   const selected = visible.find(item => item.id === picked) ?? visible[0]
 
   useLayoutEffect(() => {
@@ -158,7 +160,10 @@ export function RecipeBrowser(props: BrowserProps) {
                 aria-current=${item === selected ? 'true' : undefined} tabIndex=${item === selected ? 0 : -1}
                 onKeyDown=${(e: KeyboardEvent<HTMLButtonElement>) => navigate(e, i)} onClick=${() => choose(item)}>
                 <span>${item.id}</span>
-                <span><b>${item.title}</b><small>${item.area} · ${item.wires.length}개 알림${selections.has(item.id) && ' · 편집 중'}</small></span>
+                <span><b>${item.title}</b><small>${item.area} ·
+                  <span className=${matches.get(item) !== item.wires.length ? 'pb-recipe-warn' : ''}>
+                    ${`출력 있음 ${matches.get(item)}/${item.wires.length}`}
+                  </span>${selections.has(item.id) && ' · 편집 중'}</small></span>
               </button>
             `)}
             ${!visible.length && html`<p>맞는 조합이 없습니다. 검색어나 필터를 줄여 보세요.</p>`}

@@ -46,11 +46,12 @@ export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly por
           ${recipe.wires.map(([signal, role], i) => html`
             <li key=${i}>
               <span>${events[signal]} → <b>${role}</b></span>
-              ${!ports.from.has(signal) && html`<small className="pb-recipe-warn">보이는 출력 없음</small>`}
+              ${ports.from.has(signal) ? html`<small>출력 후보 ${ports.from.get(signal)?.length}개</small>`
+                : html`<small className="pb-recipe-warn">보이는 출력 없음</small>`}
             </li>
           `)}
         </ul>
-        <p>역할마다 실제 수신자를 고릅니다. 알림을 보내도 업무가 자동 승인되거나 집행되지는 않습니다.</p>
+        <p>출력 있음은 현재 목록에서 같은 종류의 신호를 찾았다는 뜻입니다. 업무에 맞는 출력과 수신자를 고르세요. 알림이 업무를 자동 승인하거나 집행하지 않습니다.</p>
       </div>
       ${ref && html`
         <div className="pb-recipe-section">

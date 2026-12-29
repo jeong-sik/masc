@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
-import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, skipsActorAtFirst, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
+import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, skipsActorAtFirst, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import { events, type Signal } from './catalog'
 import type { Choice, Ports, Target } from './ports'
 import { destination, type Route } from './wiring'
@@ -84,11 +84,30 @@ function groupSettings(row: Route, target: Target, change: (fields: Partial<Rout
   `
 }
 
-export function RouteEditor({ row, ports, recipients, change, panel, setup, isAdmin }: {
+function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports }) {
+  const owner = parseOutJack(row.source)?.owner
+  if (!owner) return null
+  if (row.signal === 'turn') return html`<p>턴이 끝날 때마다 받습니다. 수신자가 새 턴을 시작해 같은 경로가 반복되지 않는지 확인하세요.</p>`
+  if (row.signal === 'reviews') return html`<p>review_state는 출력 이름입니다. 해당 설치가 이 업무의 원장을 읽는 합의 대조인지 확인하세요.</p>`
+  if (!['checked', 'failed', 'stopped', 'invalid'].includes(row.signal)) return null
+  if (owner.kind === 'keeper') return html`<p>검사를 시작한 Keeper의 출력입니다. 경로 시험에는 해당 검사를 실행한 그룹의 출력이 필요합니다.</p>`
+  if (owner.kind !== 'group') return null
+  const checks = ports.groups.find(g => g.id === owner.id)?.checks ?? []
+  const incomplete = checks.filter(c => c.runner === null || c.harnessSha256 === null || c.timeoutSec === null)
+  return html`
+    <p>이 그룹의 모든 검사에서 위 판정을 받습니다. 등록된 검사 · ${checks.map(c => c.name).join(', ')}</p>
+    ${!!incomplete.length && html`<p className="pb-recipe-warn">
+      실행 설정 미완료 · ${incomplete.map(c => c.name).join(', ')}. 랙의 그룹 카드에서 검사 상자, 하네스와 시간 한도를 확인하세요.
+    </p>`}
+  `
+}
+
+export function RouteEditor({ row, ports, recipients, change, fillMissing, panel, setup, isAdmin }: {
   readonly row: Route
   readonly ports: Ports
   readonly recipients: readonly Target[]
   readonly change: (fields: Partial<Route>) => void
+  readonly fillMissing: (() => void) | null
   readonly panel: boolean
   readonly setup: string | null
   readonly isAdmin: boolean
@@ -130,7 +149,11 @@ export function RouteEditor({ row, ports, recipients, change, panel, setup, isAd
           </label>
           <${Endpoint} key=${row.signal} label="출력" id=${`recipe-from-${row.key}`} choices=${sources}
             value=${row.source} onPick=${(source: string) => change({ source })} />
+          ${fillMissing && html`<button type="button" className="pb-btn" onClick=${fillMissing}>
+            같은 사건의 비어 있는 출력 채우기
+          </button>`}
         </div>
+        ${sources.some(option => option.value === row.source) && html`<${SourceNote} row=${row} ports=${ports} />`}
         ${!sources.length && html`
           <p className="pb-recipe-warn" role="status">
             ${row.signal === 'reviews'

@@ -1109,8 +1109,9 @@ let test_legacy_delegate_receipts () =
   let ledger = match Ledger.current_log_path () with
     | Some path -> path | None -> Alcotest.fail "no tool-call ledger" in
   let add id fields =
+    let state = Keeper_chat_operation.state_to_string Queued in
     let output = Yojson.Safe.to_string
-        (`Assoc ["operation_id", `String id; "state", `String "Queued";
+        (`Assoc ["operation_id", `String id; "state", `String state;
                  "queued_count", `Int 1; "existing", `Bool false]) in
     let json = `Assoc ([
         "keeper", `String "alpha"; "ts", `Float ws.now; "trace_id", `String (trace "alpha");

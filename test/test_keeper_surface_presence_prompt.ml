@@ -404,36 +404,47 @@ let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
 ;;
 
 let test_delegate_receipts_survive_success_grouping () =
+  let module Operation = Masc.Keeper_chat_operation in
   let row ?(tool = "masc_keeper_delegate") ?(disposition = "completed")
+      ?(state = Operation.state_to_string Queued)
       ?(preview = false) ?(extra = []) ?(peer = "beta") id existing =
     let input = if preview then `String "private preview"
       else `Assoc ["target", `String "beta"; "prompt", `String "private assignment"] in
     let output = Yojson.Safe.to_string (`Assoc
         ["operation_id", `String id; "target_keeper", `String peer;
-         "state", `String "Queued"; "queued_count", `Int 1; "existing", `Bool existing]) in
+         "state", `String state; "queued_count", `Int 1; "existing", `Bool existing]) in
     `Assoc (["record_kind", `String "tool_call"; "keeper", `String "me";
              "keeper_turn_id", `Int 9; "tool", `String tool; "input", input;
              Masc.Keeper_tool_call_row.input_form_field input;
              "disposition", `String disposition; "wire_outcome", `String "ok";
              "output", `String output] @ extra)
   in
-  let rows = [
+  let invalid = [
+    "different target", row ~peer:"gamma" "mismatch" false;
+    "truncated", row ~extra:["truncated_to", `Int 10] "truncated" false;
+    "unknown truncation", row ~extra:["truncated_to", `Null] "unknown-cut" false;
+    "invalid id", row "invalid/id" false;
+    "operation API state", row ~state:(Operation.State_name.to_wire Queued) "operation-api" false;
+  ] in
+  let history rows = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5 rows in
+  let outcomes turns =
+    List.concat_map (fun (turn : Actions.turn) -> turn.calls) turns
+    |> List.map (fun (call : Actions.call) -> call.outcome)
+  in
+  let calls = [
     row "op-first" false; row ~preview:true ~peer:"gamma" "op-second" true;
     row ~tool:"masc_keeper_delegate_status" "status" false;
     row ~disposition:"deferred" "awaiting-approval" false;
-    row ~peer:"gamma" "mismatch" false;
-    row ~extra:["truncated_to", `Int 10] "truncated" false;
-    row ~extra:["truncated_to", `Null] "unknown-cut" false;
-    row "invalid/id" false;
   ] in
-  let turns = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5 rows in
-  (match List.concat_map (fun (turn : Actions.turn) -> turn.calls) turns
-         |> List.map (fun (call : Actions.call) -> call.outcome) with
+  (match outcomes (history calls) with
    | [Actions.Delegate_call (Receipt { admission = `New; _ });
-      Delegate_call (Receipt { admission = `Existing; _ }); Ok_call; Deferred_call;
-      Delegate_call No_receipt; Delegate_call No_receipt;
-      Delegate_call No_receipt; Delegate_call No_receipt] -> ()
+      Delegate_call (Receipt { admission = `Existing; _ }); Ok_call; Deferred_call] -> ()
    | _ -> fail "unexpected admission or lost receipt");
+  List.iter (fun (why, item) ->
+    match outcomes (history [item]) with
+    | [Actions.Delegate_call No_receipt] -> ()
+    | _ -> failf "expected an unconfirmed admission for %s" why) invalid;
+  let turns = history (calls @ List.map snd invalid) in
   let rendered = user_message { base_observation with own_recent_actions = Ok turns } in
   let read line =
     match String.rindex_opt line '{' with
@@ -450,8 +461,7 @@ let test_delegate_receipts_survive_success_grouping () =
     "two independent lookup keys and no invented target for ambiguous admissions"
     [Some "new", Some "beta", Some "op-first"; Some "existing", Some "gamma", Some "op-second"]
     (List.filter_map read (String.split_on_char '\n' rendered));
-  let ambiguous = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5
-      [row ~peer:"gamma" "mismatch" false] in
+  let ambiguous = history (List.map snd invalid) in
   let brief = user_message { base_observation with own_recent_actions = Ok ambiguous } in
   check bool "an unconfirmed admission offers no status lookup" false
     (contains ~needle:"masc_keeper_delegate_status" brief);

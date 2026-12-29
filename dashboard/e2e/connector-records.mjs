@@ -13,10 +13,13 @@ async function withRecords(page, origin) {
     message: { status: 'shown', writer: 'sender', author: '민지', author_id: 'U1', text, truncated: false,
       context: { kind: 'thread', id: (channel === 'release' ? 'e' : 'f').repeat(64) } },
   })
+  // A busy turn splits the two directions of the conversation across
+  // raw pages. Both messages must be attached by the first click.
+  const reply = message('b', 90, 'release', '새 버전이 올라왔습니다.')
   const entries = [
     message('a', 0, 'release', '배포 후에 모바일 화면도 확인했어요. 변경 사항을 정리해 둘게요.'),
-    message('b', 20, 'release', '새 버전이 올라왔습니다.'),
     message('c', 80, 'design', '다음 회의에서 검색 결과 화면을 같이 봐요.'),
+    { ...reply, kind: 'reply', state: 'confirmed', message: { ...reply.message, writer: 'keeper', author: null, author_id: null } },
     { id: 'd'.repeat(64), ts: at - 190, keeper: null, service: 'webhook', kind: 'webhook_out',
       state: 'confirmed', label: 'deployed', installation: 'builds', http_status: 202 },
   ]
@@ -36,7 +39,7 @@ async function withRecords(page, origin) {
     }],
     ['/api/v1/connector-inputs', { pending: [] }],
     ['/api/v1/keepers/oauth/attached-tools', { providers: [] }],
-    ['/api/v1/keepers/dawn/tool-calls', { keeper: 'dawn', health: 'ok', entries: [40, 42].map(age => ({
+    ['/api/v1/keepers/dawn/tool-calls', { keeper: 'dawn', health: 'ok', entries: Array.from({ length: 38 }, (_, i) => 40 + i).map(age => ({
       record_kind: 'tool_call', keeper: 'dawn', tool: 'github_get_pr_info', ts: at - age,
       keeper_turn_id: 42, execution_id: 'example-' + age, duration_ms: 80, outcome: 'succeeded', output: null,
     })) }],

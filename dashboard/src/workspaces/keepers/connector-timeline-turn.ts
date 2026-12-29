@@ -30,7 +30,7 @@ function operations(rows: readonly TimelineCall[]): Operation[] {
 
 /** One Keeper turn's connector calls behind a single line: what it called and
  *  how often, how many repeat an earlier turn's call, and how many failed.
- *  The counts are of the calls this list shows; a filter or a page boundary
+ *  The counts are of the calls this list shows; a filter or a server read limit
  *  can leave some of the turn's calls out, so the line says 「보이는 호출」. */
 export function TurnRow({ group, names, repeats, open, toggle, children }: {
   readonly group: TurnGroup

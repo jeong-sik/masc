@@ -259,7 +259,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     })
   })
 
-  it.each(['thread', 'conversation'] as const)('opens the selected %s when End loads the rest of it', kind => {
+  it.each(['thread', 'conversation'] as const)('opens the complete %s selected at the page boundary', kind => {
     const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
     const { view, update, press, size } = keyboardTimeline(calls, 'stream')
     // Place the split at the end of the rendered page, whatever its size.
@@ -267,7 +267,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     const context = { kind, id: 'room' }
     const selected = message('discord', 'selected', 120, context)
     const older = message('discord', 'older', 110, context)
-    update([...calls.slice(0, page - 1), selected, older])
+    update([...calls.slice(0, page - 1), selected, older, message('slack', 'unrelated', 100)])
     expect(view.getByText('selected')).toBeTruthy()
     expect(view.queryByText('older')).toBeNull()
     press('End')
@@ -276,13 +276,14 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     expect(view.container.querySelector('[data-kbd-cursor="true"]')?.contains(history)).toBe(true)
   })
 
-  it('opens both results when the selected call becomes part of a turn', () => {
+  it('opens both results of the selected turn even when a busy turn pushed one past the raw page', () => {
     const selected = { ...makeCall(1, 120), keeper_turn_id: 7 }
     const other = { ...makeCall(2, 180), keeper_turn_id: 8 }
+    const concurrent = Array.from({ length: 38 }, (_, i) => ({ ...makeCall(4 + i, 150 - i), keeper_turn_id: 8 }))
     const related = { ...makeCall(3, 110), keeper_turn_id: 7 }
     const { view, update, press } = keyboardTimeline(connectorCalls(source, [selected]), 'stream')
     press('Home')
-    update(connectorCalls(source, [other, selected, related]))
+    update(connectorCalls(source, [other, selected, ...concurrent, related]))
     press('Enter')
     const chosen = view.container.querySelector<HTMLElement>('[data-kbd-cursor="true"]')!
     for (const article of within(chosen).getAllByRole('article')) {

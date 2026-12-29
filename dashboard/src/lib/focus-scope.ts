@@ -25,6 +25,7 @@ const TABBABLE_SELECTOR = [
   'input',
   'select',
   'textarea',
+  'iframe',
   'summary:first-of-type',
   '[tabindex]',
   '[contenteditable=""]',

@@ -96,6 +96,40 @@ describe('HwpEditorModal pure helpers', () => {
 })
 
 describe('<HwpEditorModal>', () => {
+  it('leaves Tab from Close to the editor iframe to the browser', async () => {
+    createEditorMock.mockImplementation(async (host: HTMLElement) => {
+      const frame = document.createElement('iframe')
+      host.append(frame)
+      return makeMockEditor()
+    })
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04])),
+    )
+    const view = render(html`
+      <${HwpEditorModal}
+        attachment=${makeHwpAttachment()}
+        onClose=${vi.fn()}
+        studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+        fetchImpl=${fetchMock}
+      />
+    `)
+    const close = view.getByTestId('hwp-editor-close-btn')
+    const save = view.getByTestId('hwp-editor-save-btn')
+    await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false))
+    const frame = view.getByTestId('hwp-editor-canvas-host').querySelector('iframe')
+    expect(frame).not.toBeNull()
+    expect(frame?.hasAttribute('tabindex')).toBe(false)
+
+    // jsdom does not perform native Tab navigation. Check that the scope
+    // leaves forward navigation alone and uses the iframe as its last stop.
+    close.focus()
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(true)
+    expect(document.activeElement).toBe(close)
+    save.focus()
+    expect(fireEvent.keyDown(save, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(document.activeElement).toBe(frame)
+  })
+
   it('does not upload an export fulfilled as the session closes the modal', async () => {
     let finishExport!: (bytes: Uint8Array) => void
     createEditorMock.mockResolvedValue(makeMockEditor({

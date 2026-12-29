@@ -1033,10 +1033,13 @@ describe('MemoryGraphView', () => {
 
     const searchInput = container.querySelector<HTMLInputElement>('[data-testid="mg-node-search"]')!
     expect(searchInput).not.toBeNull()
+    const matchStatus = searchInput.parentElement!.querySelector('[role="status"]')
+    expect(matchStatus?.textContent?.trim()).toBe('')
     searchInput.value = 'stack'
     searchInput.dispatchEvent(new Event('input', { bubbles: true }))
 
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-search-count"]')?.textContent?.trim()).toBe('2건'))
+    await vi.waitFor(() => expect(matchStatus?.textContent?.trim()).toBe('2건'))
+    expect(container.querySelector('[data-testid="mg-search-count"]')).toBe(matchStatus)
     // First Enter MUST jump to match #1 (constraint F1, not skip straight to #2)
     searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await vi.waitFor(() => {

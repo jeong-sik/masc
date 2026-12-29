@@ -274,6 +274,12 @@ export function WikiEmbedPicker({
     `
   }
 
+  const loadingMessage = open && (
+    tab === 'wiki'
+      ? !submittedSearch && wikiPages.kind === 'loading' && 'Wiki 목록 불러오는 중…'
+      : artifactsObs?.kind === 'loading' && '산출물 목록 불러오는 중…'
+  )
+
   const renderWikiPages = () => {
     if (submittedSearch) {
       return html`
@@ -306,7 +312,7 @@ export function WikiEmbedPicker({
     }
     switch (wikiPages.kind) {
       case 'loading':
-        return html`<span className="dtable-absent" role="status">Wiki 목록 불러오는 중…</span>`
+        return html`<span className="dtable-absent" aria-hidden="true">Wiki 목록 불러오는 중…</span>`
       case 'failed':
         return html`
           <${RetryNotice}
@@ -359,7 +365,7 @@ export function WikiEmbedPicker({
       `
     }
     if (artifactsObs.kind === 'loading') {
-      return html`<span className="dtable-absent" role="status">산출물 목록 불러오는 중…</span>`
+      return html`<span className="dtable-absent" aria-hidden="true">산출물 목록 불러오는 중…</span>`
     }
     if (filteredArtifacts.length === 0) {
       return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 산출물이 없습니다.</span></div>`
@@ -392,6 +398,7 @@ export function WikiEmbedPicker({
   }
 
   return html`
+    <span className="sr-only" role="status">${loadingMessage}</span>
     <${PopoverMenu}
       align="right"
       role="dialog"

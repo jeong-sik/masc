@@ -957,6 +957,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           onReadAgain=${handleReloadAfterConflict}
           error=${errorBanner}
           saved=${applyResult}
+          previewWarnings=${dryRunResult?.validation_warnings ?? []}
           onCloseSaved=${() => setApplyResult(null)}
           errorRef=${errorRef}
           resultRef=${resultRef}

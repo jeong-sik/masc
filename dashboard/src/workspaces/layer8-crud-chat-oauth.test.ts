@@ -900,7 +900,9 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     // Only an explicit device login opens GitHub before attaching the tools.
     const connectGitHub = await ui.findByRole('button', { name: 'GitHub 새 기기 로그인' })
     await act(async () => { fireEvent.click(connectGitHub) })
-    await waitFor(() => expect(oauthLoginBodies).toContainEqual({ provider: 'github' }))
+    await waitFor(() => expect(oauthLoginBodies).toContainEqual({
+      provider: 'github', oauth: { github_login: { hostname: 'github.com', login: 'reader' } },
+    }))
     expect(githubStreamCalled).toBe(true)
     expect(ui.getByTestId('keeper-config-oauth-flow').textContent).toContain('GHAB-5678')
 

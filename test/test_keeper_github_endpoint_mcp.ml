@@ -107,8 +107,8 @@ let answering ?(overhead_sec = 5.0) ~calls answer : Endpoint_mcp.dispatch =
   }
 ;;
 
-let send ?(deadline_s = 30.0) ?(headers = request_headers) dispatch =
-  let post = Endpoint_mcp.post dispatch ~hostname ~deadline_s in
+let send ?login ?(deadline_s = 30.0) ?(headers = request_headers) dispatch =
+  let post = Endpoint_mcp.post ?login dispatch ~hostname ~deadline_s in
   post.Mcp_client.send
     ~deadline:(Monotonic_deadline.after ~seconds:deadline_s)
     ~url
@@ -426,6 +426,9 @@ let install_fakes ~dir =
     "gh"
     {|printf '%s\n' "$*" > "$FAKE_DIR/gh-argv"
 cat > "$FAKE_DIR/gh-stdin"
+if [ -n "${FAKE_EXPECTED_USER:-}" ]; then
+  [ "${5-}" = "--user" ] && [ "${6-}" = "$FAKE_EXPECTED_USER" ] || exit 1
+fi
 if [ -n "${FAKE_GH_EXIT:-}" ]; then exit "$FAKE_GH_EXIT"; fi
 printf '%s\n' "$FAKE_GH_TOKEN"
 |};
@@ -509,6 +512,25 @@ let test_the_config_reaches_curl_with_the_login_appended () =
       (read_file (Filename.concat dir "gh-argv"))
 ;;
 
+let test_bound_post_cannot_switch_accounts () =
+  with_eio @@ fun () ->
+  let dir = temp_dir () in
+  install_fakes ~dir;
+  let dispatch =
+    local_shell ~dir ~env_extra:["FAKE_EXPECTED_USER=checked"; "FAKE_GH_TOKEN=fixture"]
+      ~sent:(ref None)
+  in
+  check bool "a missing account stops before curl" true
+    (Result.is_error (send ~login:"different" dispatch));
+  check bool "no fallback to the current login" false
+    (Sys.file_exists (Filename.concat dir "curl-argv"));
+  match send ~login:"checked" dispatch with
+  | Error error -> failf "the checked account could not send: %s" (detail error)
+  | Ok reply ->
+    check bool "the selected account authenticated the request" true
+      (contains ~needle:"Bearer fixture" reply.Masc_http_client.body)
+;;
+
 let test_a_token_of_another_shape_is_refused_before_curl () =
   with_eio
   @@ fun () ->
@@ -572,6 +594,8 @@ let () =
             "the config reaches curl with the login appended"
             `Quick
             test_the_config_reaches_curl_with_the_login_appended
+        ; test_case "a bound request cannot switch accounts" `Quick
+            test_bound_post_cannot_switch_accounts
         ; test_case
             "a token of another shape is refused before curl"
             `Quick

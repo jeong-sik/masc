@@ -896,7 +896,9 @@ describe('Keeper connections', () => {
     await waitFor(() => expect(view.getByTestId('keeper-config-oauth-flow').textContent)
       .toContain(accepted ? 'completed' : 'failed'))
     expect(checks).toEqual(['/api/v1/keepers/alpha/github-identity?hostname=git.example'])
-    expect(writes).toEqual(accepted ? [['/api/v1/keepers/alpha/oauth-login', { provider: 'enterprise' }]] : [])
+    expect(writes).toEqual(accepted ? [['/api/v1/keepers/alpha/oauth-login', {
+      provider: 'enterprise', oauth: { github_login: { hostname: 'git.example', login: 'reader' } },
+    }]] : [])
   })
 
   // An operator may declare another way for GitHub to sign in, so its name does not say which one it uses.

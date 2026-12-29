@@ -102,6 +102,8 @@ val set_client :
     most needs to check. *)
 
 val start :
+  ?github_account:Keeper_github_login_lane.account ->
+      (** Require the declared GitHub CLI service and the observed account. *)
   ?request_authority:Server_request_authority.authority ->
   ?registration_client_name:string ->
       (** Explicitly request one of this provider's dynamic registration
@@ -435,6 +437,11 @@ val forget_drive_quota :
 
 val provider_of_id : string -> (Keeper_oauth_provider.t, string) result
 (** Resolve a declared provider using the same registry as identity setup. *)
+
+val login_options_in_body :
+  Yojson.Safe.t -> (string option * Keeper_github_login_lane.account option, string) result
+(** Decode the closed [oauth] choice. A GitHub account constraint and a
+    dynamic client name are mutually exclusive. *)
 
 val keepers_in_body : Yojson.Safe.t -> (string list, string) result
 (** A JSON request body's ["keepers"]: the Keepers that are to use the login

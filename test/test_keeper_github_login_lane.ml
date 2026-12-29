@@ -729,12 +729,23 @@ let test_a_remote_keeper_credential_is_its_endpoint_login () =
   @@ fun () ->
   match Keeper_github_login_lane.credential ~config ~keeper_name ~hostname with
   | Ok (Keeper_github_login_lane.Endpoint_login endpoint) ->
+    let bind ~host ~login =
+      Keeper_github_login_lane.bind_endpoint_login ~config ~expected:{ host; login } endpoint
+    in
+    check bool "a different declared host cannot be selected" true
+      (Option.is_none (bind ~host:"another.invalid" ~login:probe_login));
+    check bool "a different account cannot be selected" true
+      (Option.is_none (bind ~host:hostname ~login:"not-the-observed-user"));
+    let still_bound = match bind ~host:hostname ~login:probe_login with
+      | None -> fail "the observed account should bind"
+      | Some (_, current) -> current in
     (match Keeper_github_login_lane.watch_endpoint_login ~config endpoint with
      | None -> fail "expected a read-only GitHub observation"
      | Some current ->
        check bool "same resolved endpoint and login" true (current ());
        let changed = Filename.concat dir "changed-login" in
        save changed "yes";
+       check bool "a changed account cannot publish a listing" false (still_bound ());
        check bool "login changed on the same endpoint" false (current ());
        Sys.remove changed;
        check bool "original login observed again" true (current ());

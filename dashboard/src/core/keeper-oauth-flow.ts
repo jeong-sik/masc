@@ -559,13 +559,14 @@ export function startKeeperOAuthPopupFlow(params: {
   return { cancel: cleanup }
 }
 
-function verifiedGithubAccount(receipt: unknown, keeper: string, hostname: string): boolean {
-  if (!isRecord(receipt) || receipt.ok !== true || receipt.keeper !== keeper || receipt.hostname !== hostname) return false
+function verifiedGithubAccount(receipt: unknown, keeper: string, hostname: string): string | null {
+  if (!isRecord(receipt) || receipt.ok !== true || receipt.keeper !== keeper || receipt.hostname !== hostname) return null
   const { stored, effective } = receipt
   return isRecord(stored) && stored.authenticated === true
     && isRecord(effective) && effective.authenticated === true
     && typeof stored.login === 'string' && stored.login.trim().length > 0
     && typeof effective.login === 'string' && stored.login.toLowerCase() === effective.login.toLowerCase()
+    ? stored.login : null
 }
 
 /** A failed status read never issues a new device login. Only an explicit
@@ -619,7 +620,7 @@ export function startKeeperGithubFlow(params: {
 
   emit({})
 
-  const attach = async () => {
+  const attach = async (login: string) => {
     if (disposed || !isEpochCurrent(startEpoch)) return
     // The gh login attaches nothing by itself. Asked for the login now, the server
     // attaches the service with it (Server_keeper_oauth.start).
@@ -630,7 +631,7 @@ export function startKeeperGithubFlow(params: {
     const attachRes = await apiMutate<Record<string, unknown>>(
       'POST',
       `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
-      { provider: params.provider },
+      { provider: params.provider, oauth: { github_login: { hostname: params.hostname, login } } },
     )
     // An attachment the server made stands whether or not this flow is still watched.
     if (attachRes.ok && attachRes.value.attached === true) keeperIdentityChanged()
@@ -651,7 +652,7 @@ export function startKeeperGithubFlow(params: {
 
   void (async () => {
     let streamError: string | null = null
-    let sawComplete = false
+    let confirmedLogin: string | null = null
     try {
       if (params.source === 'existing') {
         const check = await apiReadOnce<unknown>({
@@ -659,14 +660,15 @@ export function startKeeperGithubFlow(params: {
           path: `/api/v1/keepers/${encodeURIComponent(params.keeper)}/github-identity?hostname=${encodeURIComponent(params.hostname)}`,
         }, { signal: controller.signal, fetchImpl })
         if (disposed || !isEpochCurrent(startEpoch)) return
-        if (!check.ok || !verifiedGithubAccount(check.value, params.keeper, params.hostname)) {
+        const login = check.ok ? verifiedGithubAccount(check.value, params.keeper, params.hostname) : null
+        if (login === null) {
           emit({ phase: 'failed', message: check.ok
             ? '저장 계정과 실제 사용 계정의 인증을 확인하지 못했습니다. Keeper의 GitHub 설정을 확인하세요.'
             : 'GitHub 계정을 조회하지 못했습니다. Keeper의 실행 환경과 연결 상태를 확인하세요.' })
           params.onSettled(false)
           return
         }
-        await attach()
+        await attach(login)
         return
       }
       const headers = ssePostHeaders(false)
@@ -695,7 +697,7 @@ export function startKeeperGithubFlow(params: {
       }
 
       await readSse(res.body, (evName, data) => {
-        if (disposed || !isEpochCurrent(startEpoch) || streamError !== null || sawComplete) return
+        if (disposed || !isEpochCurrent(startEpoch) || streamError !== null || confirmedLogin !== null) return
         let parsed: unknown
         try {
           parsed = JSON.parse(data)
@@ -705,9 +707,8 @@ export function startKeeperGithubFlow(params: {
 
         if (evName === 'complete') {
           const receipt = isRecord(parsed) ? parsed.observation : null
-          if (verifiedGithubAccount(receipt, params.keeper, params.hostname)) {
-            sawComplete = true
-          } else {
+          confirmedLogin = verifiedGithubAccount(receipt, params.keeper, params.hostname)
+          if (confirmedLogin === null) {
             streamError = '완료 응답에서 이 Keeper의 저장된 GitHub 로그인을 확인하지 못했습니다.'
             emit({ phase: 'failed', message: streamError })
           }
@@ -799,7 +800,7 @@ export function startKeeperGithubFlow(params: {
         params.onSettled(false)
         return
       }
-      if (!sawComplete) {
+      if (confirmedLogin === null) {
         emit({
           phase: 'failed',
           message: 'GitHub 로그인 스트림이 완료 확인 없이 종료되었습니다. 먼저 기존 로그인으로 연결해 보세요.',
@@ -808,7 +809,7 @@ export function startKeeperGithubFlow(params: {
         return
       }
 
-      await attach()
+      await attach(confirmedLogin)
     } catch (e: unknown) {
       if (disposed || controller.signal.aborted) return
       const msg = e instanceof Error ? e.message : String(e)

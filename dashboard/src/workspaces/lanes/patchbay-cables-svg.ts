@@ -69,6 +69,7 @@ export interface PatchbayCablesSvgProps {
   readonly workByCable: ReadonlyMap<string, string>
   readonly layoutSignature: string
   readonly onSelectCable: (cableId: string) => void
+  readonly onInspectCable: (cableId: string) => void
   readonly onHoverCable: (cableId: string | null) => void
 }
 
@@ -198,15 +199,25 @@ export interface SocketMeasurement {
   readonly shelf: JackShelf
 }
 
+type MeasuredSocket = SocketMeasurement & { readonly halfWidth: number }
+
 /** Both turns stay in the clear space shared by every row, even after an individual card moves. */
-function columnGap(sockets: ReadonlyMap<string, SocketMeasurement>) {
+function columnGap(sockets: ReadonlyMap<string, MeasuredSocket>) {
   let left = -Infinity
   let right = Infinity
-  for (const { shelf, point } of sockets.values()) {
-    if (shelf === 'top') left = Math.max(left, point.x)
-    else right = Math.min(right, point.x)
+  // Wires meet socket centres. Labels must clear the outer edges and the
+  // outline even when the operator drags both banks towards each other.
+  const labels = { left, right }
+  for (const { shelf, point, halfWidth } of sockets.values()) {
+    if (shelf === 'top') {
+      left = Math.max(left, point.x)
+      labels.left = Math.max(labels.left, point.x + halfWidth + 2)
+    } else {
+      right = Math.min(right, point.x)
+      labels.right = Math.min(labels.right, point.x - halfWidth - 2)
+    }
   }
-  return { left, right }
+  return { left, right, labels }
 }
 
 function acrossColumns(
@@ -220,8 +231,12 @@ function acrossColumns(
     const toMid = `M ${xy(from)} L ${xy(mid)}`
     return { pathD: `${toMid} L ${xy(to)}`, toMid, mid, arrow: { ...mid, deg: 0 }, isFeedback: false }
   }
-  const laneOffset = [0, 1, -1, 2, -2][lane % 5]! * Math.min(16, width / 10)
-  const x = (gap.left + gap.right) / 2 + laneOffset
+  // The arrow polygon extends 5.2px forward and 3.8px to either side,
+  // plus its stroke. Leave room even for the two outermost bends.
+  const centre = (gap.labels.left + gap.labels.right) / 2
+  const spread = Math.max(0, (gap.labels.right - gap.labels.left) / 2 - 5)
+  const laneOffset = [0, 1, -1, 2, -2][lane % 5]! * Math.min(16, width / 10, spread / 2)
+  const x = centre + laneOffset
   const dy = to.y - from.y
   const radius = Math.min(14, Math.abs(dy) / 2, width / 8)
   const turn = Math.sign(dy) * radius
@@ -233,9 +248,16 @@ function acrossColumns(
   const finish = step
     ? `V ${fmt(to.y - turn)} Q ${fmt(x)} ${fmt(to.y)} ${fmt(x + radius)} ${fmt(to.y)}`
     : `S ${fmt(x)} ${fmt(to.y)}, ${fmt(gap.right)} ${fmt(to.y)}`
-  const arrow = step
+  // Both shapes cross their midpoint vertically. Use it if the arrow at
+  // the receiving end would disappear under a socket. For a rise shorter
+  // than the arrow itself, keep the direction of the whole line instead.
+  const tail = step
     ? { x: (x + radius + to.x) / 2, y: to.y, deg: 0 }
     : cubicPointAndAngle({ x, y }, { x, y: to.y }, { x, y: to.y }, { x: gap.right, y: to.y }, 0.8)
+  const arrow = dy !== 0 && tail.x + 6 <= gap.labels.right
+    ? tail
+    : { x: dy === 0 ? centre : x, y,
+        deg: Math.abs(dy) < 12 ? Math.atan2(dy, width) * 180 / Math.PI : Math.sign(dy) * 90 }
   return { pathD: `${toMid} ${finish} H ${fmt(to.x)}`, toMid, mid: { x, y }, arrow, isFeedback: false }
 }
 
@@ -243,7 +265,7 @@ interface MeasuredLayout {
   readonly width: number
   readonly height: number
   readonly corridor: CorridorBounds
-  readonly sockets: ReadonlyMap<string, SocketMeasurement>
+  readonly sockets: ReadonlyMap<string, MeasuredSocket>
 }
 
 // Keep the diameter below the socket spacing (34px port + --sp-2 gap,
@@ -323,7 +345,7 @@ function useMeasuredSockets(
       const origin = chassis.getBoundingClientRect()
       const corridorEl = chassis.querySelector<HTMLElement>('[data-pb-corridor]')
       const cRect = corridorEl?.getBoundingClientRect()
-      const sockets = new Map<string, SocketMeasurement>()
+      const sockets = new Map<string, MeasuredSocket>()
       let topMaxY = 0
       let botMinY = origin.height
 
@@ -335,7 +357,7 @@ function useMeasuredSockets(
         const shelf: JackShelf = el.dataset.pbShelf === 'bot' ? 'bot' : 'top'
         const x = r.left - origin.left + r.width / 2
         const y = r.top - origin.top + r.height / 2
-        sockets.set(jack, { point: { x, y }, shelf })
+        sockets.set(jack, { point: { x, y }, shelf, halfWidth: r.width / 2 })
         if (shelf === 'top') topMaxY = Math.max(topMaxY, y)
         else botMinY = Math.min(botMinY, y)
       }
@@ -472,12 +494,16 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
 
   // Paint captions after the cords without reordering their keyboard targets.
   // At a collision, prefer the stop reason, then selection, then hover.
+  const fitsBetweenBanks = ({ x, width }: Caption) => !gap
+    || (x - width / 2 >= gap.labels.left && x + width / 2 <= gap.labels.right)
   const compact = props.previewStops.size > 1
   const stops = props.previewStops.size === 0 ? [] : drawn.flatMap(item => {
     const stop = props.previewStops.get(item.cable.id)
     if (!stop) return []
-    const shelf = { mid: item.mid, width: layout.width }
-    return [{ item, stop, shelf, tag: previewTag(stop, compact, shelf) }]
+    const shelf = { mid: item.mid, width: layout.width, labels: gap?.labels }
+    const tag = previewTag(stop, compact, shelf)
+    const separate = !compact && !fitsBetweenBanks(tag)
+    return [{ item, stop, shelf, separate, tag: separate ? previewTag(stop, true, shelf) : tag }]
   })
   const caption = (item: typeof drawn[number] | undefined) => {
     if (!item || item.flowState === 'blocked' || props.previewStops.has(item.cable.id)) return null
@@ -486,11 +512,23 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       : delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : '잘못된 연결'
     const width = Math.max(54, text.replace(/\s+/g, '').length * 11 + 20) + 14
     const x = clamp(item.mid.x, width / 2, layout.width - width / 2)
-    if (stops.some(({ tag }) => captionsOverlap(tag, { x, y: item.mid.y, width }))) return null
-    return { id: item.cable.id, text, tone: item.tone, x, y: item.mid.y, width, angle: item.arrow.deg }
+    const label = { id: item.cable.id, text, tone: item.tone, x, y: item.mid.y, width, angle: item.arrow.deg }
+    if (fitsBetweenBanks(label) && stops.some(({ tag }) => captionsOverlap(tag, label))) return null
+    return label
   }
-  const picked = caption(drawn.find(item => item.isSelected))
-  const hover = caption(drawn.find(item => item.isHovered && !item.isSelected))
+  const selection = caption(drawn.find(item => item.isSelected))
+  const over = caption(drawn.find(item => item.isHovered && !item.isSelected))
+  const picked = selection && fitsBetweenBanks(selection) ? selection : null
+  const hover = over && fitsBetweenBanks(over) ? over : null
+  // Only a selection or a preview may add a row. Hovering must never
+  // shift the wire away from the pointer. The wire retains its full title.
+  const reason = stops.find(entry => entry.separate)
+  // A preview stays put when the reader selects a different connection.
+  // Its reason and the selected delivery must each open their own cable.
+  const above = [
+    ...(reason ? [{ id: reason.item.cable.id, text: previewStopLabel[reason.stop], tone: 'ochre', stop: true }] : []),
+    ...(selection && !picked ? [{ ...selection, stop: false }] : []),
+  ]
   const overlap = picked && hover && captionsOverlap(picked, hover)
   const hasFocus = drawn.some((item) => item.isSelected || item.isHovered || item.isChipFocused)
 
@@ -693,11 +731,27 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
           <text x="7" textAnchor="middle" dominantBaseline="central">${tag.text}</text>
         </g>
       `)}
-      ${stops.map(({ item, stop, shelf }) => html`
+      ${stops.map(({ item, stop, shelf, separate }) => html`
         <g key=${item.cable.id} data-preview-for=${item.cable.id}>
-          <${PatchbayPreviewStop} path=${item.pathD} stop=${stop} compact=${compact} shelf=${shelf} />
+          <${PatchbayPreviewStop} path=${item.pathD} stop=${stop} compact=${compact || separate} shelf=${shelf} />
         </g>
       `)}
     </svg>
+    ${above.length > 0 && html`
+      <div className="pb-connected-captions">
+        ${above.map(label => html`
+          <button key=${label.id} type="button" className=${`pb-btn pb-connected-caption pb-cable--${label.tone}`}
+            data-pb-cable-settings-opener="true"
+            onClick=${(event: MouseEvent) => {
+              event.stopPropagation()
+              props.onInspectCable(label.id)
+            }}>
+            <span data-stop-for=${label.stop ? label.id : undefined}
+              data-caption-for=${label.stop ? undefined : label.id}>${label.text}</span>
+            <span>연결 보기 <span aria-hidden="true">→</span></span>
+          </button>
+        `)}
+      </div>
+    `}
   `
 }

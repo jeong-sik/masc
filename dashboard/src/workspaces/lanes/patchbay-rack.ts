@@ -1154,15 +1154,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canPlan) return
     menu.close()
     desk.dropDelete()
-    dropCable()
-    focus.deselectCable()
+    // The summary and the selected cable both belong to the document
+    // being replaced. A stale pin would consume the first click on it.
+    focus.clear()
     if (draft === null) moves.startNew(next)
     else {
       if (cause === 'plan') rememberBeforePlan(draft)
       switchMode('edit')
       desk.replace(next)
     }
-    setNotice(cause === 'restore' ? '초안으로 복원했습니다. 저장하기 전까지 실행 중인 패치는 그대로입니다.'
+    if (cause === 'restore') pushShellToast('비교 기준으로 되돌렸습니다.', 'info')
+    setNotice(cause === 'restore' ? null
       : next.enabled ? '초안에 반영했습니다. 저장하면 켜진 패치에 변경이 적용됩니다.'
         : '초안에 반영했습니다. 연결을 확인한 뒤 켜고 저장하세요. 첫 신호는 케이블에서 확인할 수 있습니다.')
   }
@@ -1186,6 +1188,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
       draft=${draft} stored=${stored} dirty=${dirty} isNew=${desk.isNew}
       groups=${groupNameById} disabled=${paused} preferSaved=${showDraftBar}
+      focusRack=${() => rackTitleRef.current?.focus()}
       apply=${(next: PatchbayPatch) => replaceDraft(next, 'restore')}
     />
   `
@@ -1492,6 +1495,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           groups,
         })}
         onSelectCable=${toggleRackCable}
+        onInspectCable=${showCableInspector}
         onHoverCable=${focus.setHoveredCableId}
       />
     </div>

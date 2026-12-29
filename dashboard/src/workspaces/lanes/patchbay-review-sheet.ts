@@ -20,6 +20,8 @@ interface Props {
   readonly disabled: boolean
   /** Review what saving would change first, even after accepting a plan. */
   readonly preferSaved?: boolean
+  /** Restoring the current file can remove the button that opened the dialog. */
+  readonly focusRack?: () => void
   readonly apply: (patch: PatchbayPatch) => void
 }
 type Choice = Version & { readonly compareOnly?: boolean }
@@ -55,6 +57,10 @@ export function ReviewVersions(props: Props) {
   const choose = (version: Choice) => setOpened({
     version, current: renderPatchToml(draft), revision: stored?.revision ?? null,
   })
+  const focusAfter = () => {
+    if (!trigger.current && isEpochCurrent(props.epoch)) props.focusRack?.()
+    return trigger.current
+  }
   return html`
     ${first && html`
       <button className="pb-btn" ref=${trigger} type="button" disabled=${props.disabled}
@@ -63,7 +69,7 @@ export function ReviewVersions(props: Props) {
       </button>
     `}
     ${opened && html`<${ReviewSheet} ...${props} choices=${choices} opened=${opened} choose=${choose}
-      close=${() => setOpened(null)} focusAfter=${() => trigger.current} />`}
+      close=${() => setOpened(null)} focusAfter=${focusAfter} />`}
   `
 }
 
@@ -98,6 +104,7 @@ function ReviewSheet(props: Props & {
   // An edited draft keeps the revision for its next conditional save.
   // Only the actual stored document has that revision as its identity.
   const comparingSaved = opened.version.kind === 'base' || opened.version.kind === 'previous'
+  const resetToSaved = opened.version.kind === 'base'
   return html`
     <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="패치 버전 비교"
       onKeyDown=${(event: KeyboardEvent) => { if (isDismissEscape(event.nativeEvent)) event.stopPropagation() }}
@@ -132,12 +139,16 @@ function ReviewSheet(props: Props & {
               <pre className="pb-plan-answer">${renderPatchToml(doc)}</pre>
             </details>
           `)}
-          ${!version?.compareOnly && html`<p className="pb-plan-note">복원하면 현재 초안을 비교 기준으로 바꿉니다. ${before.enabled
-            ? '복원 후 저장하면 패치가 켜집니다.' : '복원 후 저장하면 패치가 꺼집니다.'} 실제로 전달된 신호나 그룹 배정은 그대로입니다.
-            이 탭의 비교 기록은 새로고침하거나 로그아웃하면 사라집니다.</p>`}
+          ${!version?.compareOnly && (resetToSaved
+            ? html`<p className="pb-plan-note">저장본으로 되돌리면 이 패치에서 저장하지 않은 변경을 모두 버립니다. 서버에 저장된 설정은 그대로입니다.</p>`
+            : html`<p className="pb-plan-note">복원하면 현재 초안을 비교 기준으로 바꿉니다. ${before.enabled
+              ? '복원 후 저장하면 패치가 켜집니다.' : '복원 후 저장하면 패치가 꺼집니다.'} 실제로 전달된 신호나 그룹 배정은 그대로입니다.
+              이 탭의 비교 기록은 새로고침하거나 로그아웃하면 사라집니다.</p>`)}
           <footer>
             ${!version?.compareOnly && html`
-              <button type="button" className="pb-btn" disabled=${props.disabled} onClick=${restore}>기준을 초안으로 복원</button>
+              <button type="button" className="pb-btn" disabled=${props.disabled} onClick=${restore}>
+                ${resetToSaved ? '저장본으로 되돌리기' : '기준을 초안으로 복원'}
+              </button>
             `}
             <button type="button" className="pb-btn pb-btn--primary" onClick=${close}>현재 내용 유지</button>
           </footer>

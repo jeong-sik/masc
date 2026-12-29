@@ -14,12 +14,18 @@ export const previewStopMark: Record<PreviewGateStop, string> = { closed: '×', 
 interface ShelfStop {
   readonly mid: Point2D
   readonly width: number
+  readonly labels?: { readonly left: number; readonly right: number }
 }
 
 export function previewTag(stop: PreviewGateStop, compact: boolean, shelf?: ShelfStop) {
   const label = compact ? previewStopMark[stop] : previewStopLabel[stop]
-  const width = compact ? 20 : Math.min(label.length * 11 + 12, shelf?.width ?? Infinity)
-  const x = shelf ? clamp(shelf.mid.x, width / 2, shelf.width - width / 2) : 0
+  // The pin remains on the exact point where the packet stopped. A compact
+  // mark can sit a few pixels to either side to clear a neighbouring jack.
+  const slot = compact ? shelf?.labels : undefined
+  const left = slot?.left ?? 0
+  const right = slot?.right ?? shelf?.width ?? Infinity
+  const width = Math.min(compact ? 20 : label.length * 11 + 12, Math.max(0, right - left))
+  const x = shelf ? clamp(shelf.mid.x, left + width / 2, right - width / 2) : 0
   return { x, y: shelf?.mid.y ?? 0, width, label }
 }
 

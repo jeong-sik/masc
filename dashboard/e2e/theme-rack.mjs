@@ -66,9 +66,16 @@ async function checkConnectedLayout(page, patch, size, capture) {
     const socket = name => [...root.querySelectorAll('[data-pb-jack]')]
       .find(node => node.dataset.pbJack === name).getBoundingClientRect()
     const cards = [...root.querySelectorAll('.pb-connected-card')].map(el => el.getBoundingClientRect())
+    const sockets = [...root.querySelectorAll('[data-pb-jack]')].map(el => el.getBoundingClientRect())
     for (const c of cables) {
-      const path = [...root.querySelectorAll('[data-cable-id]')]
-        .find(node => node.dataset.cableId === c.id).querySelector('.pb-cable-core')
+      const wire = [...root.querySelectorAll('[data-cable-id]')].find(node => node.dataset.cableId === c.id)
+      const path = wire.querySelector('.pb-cable-core')
+      const marker = wire.querySelector('.pb-dir-arrow, .pb-stop-mark') ?? root.querySelector('[data-caption-for="' + c.id + '"]')
+      if (!marker) throw Error(c.id + ' has no direction or stop indicator')
+      const box = marker.getBoundingClientRect()
+      if (sockets.some(r => box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top)) {
+        throw Error(c.id + ' direction is hidden behind a socket')
+      }
       const point = fraction => path.getPointAtLength(path.getTotalLength() * fraction).matrixTransform(path.getScreenCTM())
       for (const [pos, jack] of [[0, c.fromJack], [1, c.toJack]]) {
         const box = socket(jack)
@@ -94,6 +101,9 @@ async function checkConnectedLayout(page, patch, size, capture) {
   const initial = await measure()
   const spacing = rack.getByRole('button', { name: '간격', exact: true })
   await spacing.click()
+  await rack.getByRole('button', { name: '곡선', exact: true }).click()
+  await measure()
+  await rack.getByRole('button', { name: '직각', exact: true }).click()
   await rack.getByRole('slider', { name: /좌우 간격/ }).press('ArrowRight')
   await rack.getByRole('slider', { name: /모듈 사이/ }).press('ArrowRight')
   const changed = await measure()
@@ -175,6 +185,56 @@ async function checkDraftBar(bar, size, point) {
   return result
 }
 
+// Exercise the selected wire in the connected rack. A label can be fully
+// inside the viewport and still cover both jacks or the module titles.
+async function checkWireCaption(page, size, capture, preview = false) {
+  const rack = page.getByTestId('pb-connected')
+  await checkBanksFit(rack)
+  const result = await rack.evaluate((root, stopped) => {
+    const caption = stopped
+      ? root.querySelector('[data-stop-for="docs"]') ?? root.querySelector('[data-preview-for="docs"] .pb-cable-label')
+      : root.querySelector('[data-caption-for="docs"]')
+    if (!caption) throw Error('Missing caption for the selected cable')
+    const tag = caption.closest('button') ?? caption
+    const bounds = node => node.getBoundingClientRect()
+    const viewport = bounds(root.querySelector('.pb-connected-scroll'))
+    const box = bounds(tag)
+    const obstacles = [...root.querySelectorAll('.pb-connected-card, [data-pb-jack]')].map(bounds)
+    const touches = b => obstacles.some(r => b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top)
+    const mark = root.querySelector(stopped
+      ? '[data-preview-for="docs"] .pb-cable-label'
+      : '[data-cable-id="docs"] .pb-dir-arrow')
+    const text = caption.querySelector('text') ?? caption
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const rows = [...range.getClientRects()].filter(r => r.width > 0)
+    const fits = rows.length > 0 && rows.every(r => r.left >= box.left - 1 && r.right <= box.right + 1)
+    const clear = box.left >= viewport.left && box.right <= viewport.right && !touches(box) && fits
+      && (!mark || !touches(bounds(mark)))
+    const above = box.bottom <= bounds(root.querySelector('.pb-connected-card')).top
+    return { clear, above, width: box.width, stopped, rows: rows.length }
+  }, preview)
+  console.info('Patchbay wire caption', size, result)
+  assert.ok(result.clear, 'Cable caption is clipped or covers a card or socket')
+  if (!preview) assert.equal(result.above, size === 'phone', 'Keep the delivery label between the banks when it fits')
+  if (result.above) {
+    const open = rack.getByRole('button', { name: /연결 보기/ })
+    await open.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    if (size === 'phone') {
+      const target = await open.evaluate(node => parseFloat(getComputedStyle(node).getPropertyValue('--mobile-touch-target-min')))
+      assert.ok((await open.boundingBox()).height >= target)
+      await open.tap()
+    } else await open.press('Enter')
+    const panel = page.getByRole('complementary', { name: '선택한 연결' })
+    assert.ok(await panel.evaluate(node => node === document.activeElement && node.getBoundingClientRect().top < innerHeight))
+    assert.equal(await rack.locator('[data-pb-wire="docs"]').getAttribute('aria-pressed'), 'true')
+  }
+  if (preview) {
+    await rack.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }))
+    await capture(page, size + '-rack-wire-stop')
+  }
+}
+
 // A real Add-on output has four choices. Check the panel's edges, not just the viewport:
 // the last choice used to extend over the margin without making the page itself scroll.
 async function checkOfficeSettings(page, size, capture) {
@@ -223,6 +283,7 @@ async function checkOfficeSettings(page, size, capture) {
   assert.equal(await bar.count(), 0)
   await timing.getByTestId('pb-wake-STEER').click()
   await bar.waitFor()
+  await checkWireCaption(page, size, capture)
   await checkDraftBar(bar, size, 'edit')
   // At the very end of the rack a sticky footer rests above the page
   // padding. Check the sticky position during a real scroll first.
@@ -295,11 +356,22 @@ async function checkOfficeSettings(page, size, capture) {
     await gate.selectOption('always_closed')
     await inspector.getByTestId('pb-cable-pulse').click()
     await inspector.locator('[data-result="blocked"]').waitFor()
+    await checkWireCaption(page, size, capture, true)
     await checkFit()
     await save.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await save.click({ trial: true })
     await checkDraftBar(bar, size, 'large')
     await capture(page, size + '-rack-connection-confirm')
+    if (size === 'phone') {
+      const selected = bank.locator('[data-pb-wire="ledger"]')
+      await selected.press('Enter')
+      await bank.locator('[data-caption-for="ledger"]').tap()
+      assert.equal(await selected.getAttribute('aria-pressed'), 'true')
+      assert.ok(await inspector.evaluate(node => node === document.activeElement))
+      await bank.locator('[data-stop-for="docs"]').tap()
+      assert.equal(await bank.locator('[data-pb-wire="docs"]').getAttribute('aria-pressed'), 'true')
+      assert.ok(await inspector.evaluate(node => node === document.activeElement))
+    }
     await gate.selectOption('always_open')
     await when.selectOption('any')
     assert.equal(await goals.count(), 0)
@@ -312,6 +384,30 @@ async function checkOfficeSettings(page, size, capture) {
   }
   await inspector.getByRole('button', { name: '설정 닫기' }).click()
   await inspector.waitFor({ state: 'detached' })
+
+  // Restoring the current saved patch removes the review trigger itself.
+  // Keyboard navigation must resume at the rack rather than at the page top.
+  const power = page.getByTestId('patchbay-toggle-enabled')
+  const enabled = await power.getAttribute('aria-checked')
+  await power.click()
+  assert.notEqual(await power.getAttribute('aria-checked'), enabled)
+  const route = page.getByTestId('pb-flow-chip-1')
+  await route.click()
+  await inspector.waitFor()
+  await review.press('Enter')
+  await comparison.getByRole('button', { name: '저장본으로 되돌리기' }).press('Enter')
+  await bar.waitFor({ state: 'detached' })
+  assert.equal(await power.getAttribute('aria-checked'), enabled)
+  const heading = page.getByRole('heading', { name: '배선 랙' })
+  await heading.and(page.locator(':focus')).waitFor()
+  assert.ok(await heading.evaluate(node => {
+    const rect = node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+  }), 'After restoring the saved version, the focused heading should be visible')
+  await route.click()
+  await inspector.waitFor()
+  assert.equal(await timing.getByTestId('pb-wake-NOW').getAttribute('aria-pressed'), 'true')
+  await inspector.getByRole('button', { name: '설정 닫기' }).click()
 }
 
 // The long Keeper sends one signal and receives another. A short name

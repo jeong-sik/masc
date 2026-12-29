@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<c038a3c6554437b067693370778a6150>>
- * @relayHash 006de08f2d6014781ffcbea4d7930a04
+ * @generated SignedSource<<337e3e4bb948742ddd3936c6ec44d317>>
+ * @relayHash 819c95a2f87d74bae60e4b2ad936729b
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 1ce2d89b3f8fe9ff131c26a40ef0a58e4ee43b09ae0d16f415e1ff6263d0700e
+// @relayRequestID e4a8608523b26eb00ac1da334b1a6ece86bf988bac4a5bda2445d9417a1f1ba6
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PulseDataShellQuery$variables = Record<PropertyKey, never>;
@@ -29,6 +29,16 @@ export type PulseDataShellQuery$data = {
       readonly tasksDone24h: number | null | undefined;
       readonly tasksInProgress: number | null | undefined;
       readonly turns24h: number | null | undefined;
+      readonly turns24hCoverage: {
+        readonly asOf: number;
+        readonly completeKeepers: number;
+        readonly invalidDeclarations: number;
+        readonly latestKnownSince: number | null | undefined;
+        readonly observedKeepers: number;
+        readonly observedTurns: number | null | undefined;
+        readonly targetKeepers: number;
+        readonly windowStart: number;
+      } | null | undefined;
       readonly unansweredRejections: number | null | undefined;
       readonly verificationsPassed24h: number | null | undefined;
       readonly verificationsRejected24h: number | null | undefined;
@@ -157,6 +167,73 @@ var v0 = [
           {
             "alias": null,
             "args": null,
+            "concreteType": "DashboardShellTurnCoverage",
+            "kind": "LinkedField",
+            "name": "turns24hCoverage",
+            "plural": false,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "asOf",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "windowStart",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "targetKeepers",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "invalidDeclarations",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "observedKeepers",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "completeKeepers",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "latestKnownSince",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "observedTurns",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
             "kind": "ScalarField",
             "name": "verificationsPassed24h",
             "storageKey": null
@@ -225,16 +302,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "006de08f2d6014781ffcbea4d7930a04",
-    "id": "1ce2d89b3f8fe9ff131c26a40ef0a58e4ee43b09ae0d16f415e1ff6263d0700e",
+    "cacheID": "819c95a2f87d74bae60e4b2ad936729b",
+    "id": "e4a8608523b26eb00ac1da334b1a6ece86bf988bac4a5bda2445d9417a1f1ba6",
     "metadata": {},
     "name": "PulseDataShellQuery",
     "operationKind": "query",
-    "text": "query PulseDataShellQuery {\n  dashboardShell {\n    generatedAt\n    status {\n      project\n      version\n    }\n    counts {\n      configuredKeepers\n    }\n    scorecard24h {\n      tasksDone24h\n      tasksAwaitingVerification\n      tasksInProgress\n      unansweredRejections\n      oldestUnansweredRejectionAt\n      turns24h\n      verificationsPassed24h\n      verificationsRejected24h\n    }\n    groups {\n      group\n      keeperCount\n      keepers\n    }\n  }\n}\n"
+    "text": "query PulseDataShellQuery {\n  dashboardShell {\n    generatedAt\n    status {\n      project\n      version\n    }\n    counts {\n      configuredKeepers\n    }\n    scorecard24h {\n      tasksDone24h\n      tasksAwaitingVerification\n      tasksInProgress\n      unansweredRejections\n      oldestUnansweredRejectionAt\n      turns24h\n      turns24hCoverage {\n        asOf\n        windowStart\n        targetKeepers\n        invalidDeclarations\n        observedKeepers\n        completeKeepers\n        latestKnownSince\n        observedTurns\n      }\n      verificationsPassed24h\n      verificationsRejected24h\n    }\n    groups {\n      group\n      keeperCount\n      keepers\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "3818139d220fb28d18e604f4431a30f0";
+(node as any).hash = "aaf4d6c24a1f2d5a2c35577cb621d669";
 
 export default node;

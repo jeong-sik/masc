@@ -187,10 +187,14 @@ let head_approved pull =
                A comment may have followed the still-current decision. *)
             let same_actor latest = account latest.reviewer = Some login in
             match List.filter same_actor activity with
-            | [ { verdict = Verdict_commented; _ } ] -> inspect true remaining
-            | [ { verdict = Verdict_approved; _ } as latest ] when review_on_head ~head latest ->
-              inspect true remaining
-            | [] | _ :: _ -> None
+            | [] | _ :: _ :: _ -> None
+            | [ latest ] ->
+              match latest.verdict with
+              | Verdict_commented -> inspect true remaining
+              | Verdict_approved ->
+                if review_on_head ~head latest then inspect true remaining else None
+              | Verdict_unrecognized _ | Verdict_changes_requested
+              | Verdict_dismissed | Verdict_pending -> None
     in
     inspect false reviews
   | (None | Some _), _, (Reviews_not_read | Reviews_read _),

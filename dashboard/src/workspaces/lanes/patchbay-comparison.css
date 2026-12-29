@@ -9,6 +9,7 @@
   color: var(--pb-ink);
   overflow-wrap: anywhere;
 }
+.pb-pin-number { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .pb-compare table { font-variant-numeric: tabular-nums; }
 .pb-compare :is(th,td) { vertical-align: top; line-height: 1.5; }
 .pb-compare td:last-child { color: var(--pb-blue); }

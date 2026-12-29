@@ -20,11 +20,17 @@ const bytes = (n: number) => count(n) + ' B'
 const partial = (signal: boolean) => signal ? ' · 일부' : ''
 const names = (run: RunSample) => run.keeper + ' · ' + formatDateTimeKo(run.delivered, true)
 
+function turnLabel({ ref }: RunSample) {
+  const hash = ref.lastIndexOf('#')
+  if (hash < 0) return ref
+  return html`<span>${ref.slice(0, hash)}<span className="pb-pin-number">${ref.slice(hash)}</span></span>`
+}
+
 export function PinNotice({ pinned, pin }: PinBoard) {
   if (!pinned) return null
   return html`
     <div className="pb-pin">
-      <span>비교 기준 · ${names(pinned)} · ${pinned.ref}</span>
+      <span>비교 기준 · ${names(pinned)} · ${turnLabel(pinned)}</span>
       <button type="button" className="pb-btn" onClick=${() => pin(null)}>기준 해제</button>
     </div>
   `
@@ -34,7 +40,7 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
   const same = sameBody(from, to)
   const comparable = comparableUsage(from, to)
   const retries = from.attempt !== null && to.attempt !== null && (from.attempt === 1) === (to.attempt === 1)
-  const row = (label: string, show: (s: RunSample) => string | null | undefined, delta?: string) => html`
+  const row = (label: string, show: (s: RunSample) => string | ReturnType<typeof html> | null | undefined, delta?: string) => html`
     <tr><th scope="row">${label}</th><td>${show(from) ?? unknown}</td><td>${show(to) ?? unknown}</td><td>${delta ?? '—'}</td></tr>
   `
   const measure = (label: string, pick: (s: RunSample) => number | undefined | null,
@@ -63,7 +69,7 @@ function ComparisonTable({ from, to }: { readonly from: RunSample; readonly to: 
         <thead><tr><th>항목</th><th>기준</th><th>선택</th><th>선택 − 기준</th></tr></thead>
         <tbody>
           ${row('Keeper · 전달', names)}
-          ${row('수신 턴', s => s.ref)}
+          ${row('수신 턴', turnLabel)}
           ${row('종료', s => turnOutcomeLabel(s.outcome))}
           ${row('시도', s => s.attempt === null ? null : s.attempt === 1 ? '최초' : s.attempt + '번째')}
           ${from.waitPartial || to.waitPartial || from.clockConflict || to.clockConflict

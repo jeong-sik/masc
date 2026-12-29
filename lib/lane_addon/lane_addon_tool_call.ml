@@ -53,23 +53,36 @@ let with_tool_call_owner ?(abandoned = fun () -> ()) work =
     ignore (Eio.Promise.try_resolve signal_cancelled exn);
     raise exn
 
-let with_operator_connection ~config ~access ~instance_id ~expected_incarnation use =
+(* An instance is one attach, so its id is its incarnation, too. *)
+let is_worker ~instance_id ~expected_incarnation (e : Lane_addon_instance.entry) =
+  String.equal instance_id expected_incarnation && String.equal instance_id e.Lane_addon_instance.instance_id
+
+(* The dashboard has a worker under the id of its declaration, or under that
+   of its package when it was attached by hand ([installationAddressOf] in
+   dashboard/src/workspaces/runtime/addon-address.ts). *)
+let holds_installation ~installation_id ~addon_id (e : Lane_addon_instance.entry) =
+  let package_id = e.Lane_addon_instance.package.id in
+  String.equal package_id addon_id
+  && String.equal installation_id (match e.Lane_addon_instance.configuration with
+    | Some owner -> owner.Lane_addon_retained_binding.id
+    | None -> package_id)
+
+let with_operator_connection ~config ~access ~find use =
   let* () = match access with
     | Lane_addon_sources.Operator_configuration -> Ok ()
     | Keeper _ | Unauthenticated -> Error Lane_addon_instance.Operator_rejected in
-  let* () = if instance_id = expected_incarnation then Ok () else Error Lane_addon_instance.Operator_unavailable in
   with_tool_call_owner (fun () ->
     let root = Lane_addon_instance.store_directory config in
     let* m = Option.to_result ~none:Lane_addon_instance.Operator_unavailable (Hashtbl.find_opt Lane_addon_instance.managers root) in
     (* Capture the original generative owner before a fresh disk read yields.
        No global serializer is acquired under the per-worker RPC mutex: one
        held by a caller that waits for this worker would never be released. *)
-    let* e, original = match List.find_opt (fun ((e : Lane_addon_instance.entry), _) ->
-        e.Lane_addon_instance.instance_id = instance_id) (Lane_addon_instance.live_reading m access).Lane_addon_instance.ready with
+    let* e, original = match List.find_opt (fun (e, _) -> find e)
+        (Lane_addon_instance.live_reading m access).Lane_addon_instance.ready with
       | Some pair -> Ok pair | None -> Error Lane_addon_instance.Operator_unavailable in
     let original_configuration = e.Lane_addon_instance.configuration in
     let confirm () =
-      let still_original () = match Hashtbl.find_opt m.Lane_addon_instance.entries instance_id with
+      let still_original () = match Hashtbl.find_opt m.Lane_addon_instance.entries e.Lane_addon_instance.instance_id with
         | Some current when current == e && current.Lane_addon_instance.configuration=original_configuration ->
             (match Lane_addon_instance.readiness current with
              | Lane_addon_instance.Ready connection when Lane_addon_tool_export.equal_owner
@@ -92,7 +105,7 @@ let with_operator_connection ~config ~access ~instance_id ~expected_incarnation 
     use m e connection ~admit)
 
 let operator_schema ~config ~access ~instance_id ~expected_incarnation =
-  with_operator_connection ~config ~access ~instance_id ~expected_incarnation
+  with_operator_connection ~config ~access ~find:(is_worker ~instance_id ~expected_incarnation)
     (fun _m _e connection ~admit:_ -> Ok (connection.Lane_addon_instance.operator_schema ()))
 
 (* A call whose effect on the worker is unknown ends its instance: nothing
@@ -115,8 +128,8 @@ let end_after_unknown_effect ~sw m e detail =
       Log.Misc.error "Lane Add-on instance %s state after a call with an unknown effect was not saved: %s"
         e.Lane_addon_instance.instance_id error);
     Lane_addon_instance_run.stop_entry ~sw ~backend:(Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path ()) m e)
-let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments =
-  with_operator_connection ~config ~access ~instance_id ~expected_incarnation
+let operate ~config ~access ~find ~arguments =
+  with_operator_connection ~config ~access ~find
     (fun m e connection ~admit ->
       let* _ = Option.to_result ~none:Lane_addon_instance.Operator_unavailable (connection.Lane_addon_instance.operator_schema ()) in
       let* sw = Option.to_result ~none:Lane_addon_instance.Operator_unavailable (Eio_context.get_root_switch_opt ()) in
@@ -138,6 +151,12 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
             Ok payload
         | Error (Lane_addon_instance.Operator_unavailable | Lane_addon_instance.Operator_rejected) as error -> error
         | Error Lane_addon_instance.Operator_outcome_unknown as error -> Eio.Cancel.protect retire; error))
+
+let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments =
+  operate ~config ~access ~find:(is_worker ~instance_id ~expected_incarnation) ~arguments
+
+let call_installation ~config ~access ~installation_id ~addon_id ~arguments =
+  operate ~config ~access ~find:(holds_installation ~installation_id ~addon_id) ~arguments
 
 let retain_tool_request_owner ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~scope ~request_id ~summary ~request =
   with_tool_call_owner (fun () ->

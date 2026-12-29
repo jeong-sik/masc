@@ -105,9 +105,10 @@ let make_backend () =
                 host = None; resource = Lifecycle.Container_resource container_id;
         exported_tools = (fun () -> []);
         call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
-        operator_schema=(fun () -> None);
+        operator_schema=(fun () -> Some (`Assoc ["type", `String "object"]));
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);
-        call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);
+        (* It says which worker it is. *)
+        call_operator=(fun ~admit ~arguments:_ -> Result.map (fun () -> `String instance_id) (admit ()));
         action_schema = (fun () -> None);
         act = (fun ~arguments:_ -> Error "read-only fixture");
         observe = (fun ~binding ~sources:_ ->
@@ -531,6 +532,50 @@ mode = "persistent"
       (dispatch config Lane_addon_operation.Slice [] |> values "rows"
        |> List.exists (fun row -> text "id" row = old_row));
     detach clock config new_id)
+
+(* A screen that names the installation goes on when another worker takes it
+   over, without asking first which one that is. *)
+let test_an_installation_answers_through_whichever_worker_it_has () =
+  with_fixture (fun env _ config directory packages _ ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    let path = Filename.concat directory "observer.toml" in
+    let asks ?(access = Lane_addon_sources.Operator_configuration) ?(addon_id = "ready") installation_id =
+      Lane_addon_tool_call.call_installation ~config ~access ~installation_id ~addon_id ~arguments:(`Assoc []) in
+    let answers what id asked = check bool what true (asked = Ok (`String id)) in
+    let nobody what asked = check bool what true (asked = Error Lane_addon_instance.Operator_unavailable) in
+    let declares ?enabled setting =
+      write path (declaration ?enabled ~id:"observer" ~manifest ~setting ()) in
+    let runs () =
+      ignore (reconcile config directory);
+      let id = declared_instance config "observer" |> text "instance_id" in
+      await_ready clock config id;
+      id in
+    declares "initial";
+    let first = runs () in
+    answers "its worker answers" first (asks "observer");
+    nobody "arguments for another package reach nobody" (asks ~addon_id:"observer" "observer");
+    nobody "a declared worker is not known by its package" (asks "ready");
+    check bool "a Keeper is refused" true
+      (asks ~access:(Lane_addon_sources.Keeper "sign-painter") "observer" = Error Lane_addon_instance.Operator_rejected);
+    let manual = dispatch config Lane_addon_operation.Attach ["manifest_path",`String manifest;
+      "run_id",`String "manual-world";"binding",`Assoc ["sources",`List []]] |> text "instance_id" in
+    await_ready clock config manual;
+    answers "a worker attached by hand is" manual (asks "ready");
+    answers "and the declared one keeps its own calls" first (asks "observer");
+    declares "changed";
+    ignore (reconcile config directory);
+    await_detached clock config first;
+    nobody "between two workers nobody answers" (asks "observer");
+    let second = runs () in
+    check bool "another worker took over" true (first <> second);
+    answers "and it answers" second (asks "observer");
+    (* The file is changed, and no pass has read it yet. *)
+    declares ~enabled:false "changed";
+    nobody "an installation that is switched off is not called" (asks "observer");
+    ignore (reconcile config directory);
+    await_detached clock config second;
+    detach clock config manual)
 
 let test_persistent_runtime_switch_requires_new_installation () =
   with_fixture (fun env _ config directory packages state ->
@@ -2901,6 +2946,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_install_idempotence_rename_and_public_detach;
   test_case "changed binding retires before replacement" `Quick
     test_changed_binding_retires_before_replacement;
+  test_case "an installation answers through whichever worker it has" `Quick
+    test_an_installation_answers_through_whichever_worker_it_has;
   test_case "malformed and duplicate declarations preserve activity" `Quick
     test_invalid_inventory_preserves_existing_activity;
   test_case "deleted declaration retains queryable history" `Quick

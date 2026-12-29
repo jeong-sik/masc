@@ -784,10 +784,10 @@ let edit_declaration _state _caller request reqd =
             (`Assoc [ "error", `String (Lane_addon_binding_edit.refusal_message refusal);
                       "code", `String (Lane_addon_binding_edit.refusal_code refusal) ]))
 
-type operator_command = Describe_operator | Invoke_operator of Yojson.Safe.t
-type operator_request = {
-  instance_id : string; expected_incarnation : string; command : operator_command;
-}
+type operator_request =
+  | Describe_worker of { instance_id : string; expected_incarnation : string }
+  | Invoke_worker of { instance_id : string; expected_incarnation : string; arguments : Yojson.Safe.t }
+  | Invoke_installation of { installation_id : string; addon_id : string; arguments : Yojson.Safe.t }
 let decode_operator_request body =
   let* json = decode_body body |> Result.map_error (fun _ -> ()) in
   match json with
@@ -796,15 +796,23 @@ let decode_operator_request body =
       let identity name = match List.assoc_opt name fields with
         | Some (`String value) when value <> "" && String.trim value = value -> Ok value
         | Some _ | None -> Error () in
-      let* instance_id = identity "instance_id" in
-      let* expected_incarnation = identity "expected_incarnation" in
-      let* command = match List.assoc_opt "mode" fields, List.assoc_opt "arguments" fields with
+      (match List.assoc_opt "mode" fields, List.assoc_opt "arguments" fields with
         | Some (`String "describe"), None
-          when names = ["expected_incarnation";"instance_id";"mode"] -> Ok Describe_operator
+          when names = ["expected_incarnation";"instance_id";"mode"] ->
+            let* instance_id = identity "instance_id" in
+            let* expected_incarnation = identity "expected_incarnation" in
+            Ok (Describe_worker {instance_id;expected_incarnation})
         | Some (`String "invoke"), Some (`Assoc _ as arguments)
-          when names = ["arguments";"expected_incarnation";"instance_id";"mode"] -> Ok (Invoke_operator arguments)
-        | (Some _ | None), (Some _ | None) -> Error () in
-      Ok {instance_id;expected_incarnation;command}
+          when names = ["arguments";"expected_incarnation";"instance_id";"mode"] ->
+            let* instance_id = identity "instance_id" in
+            let* expected_incarnation = identity "expected_incarnation" in
+            Ok (Invoke_worker {instance_id;expected_incarnation;arguments})
+        | Some (`String "invoke"), Some (`Assoc _ as arguments)
+          when names = ["addon_id";"arguments";"installation_id";"mode"] ->
+            let* installation_id = identity "installation_id" in
+            let* addon_id = identity "addon_id" in
+            Ok (Invoke_installation {installation_id;addon_id;arguments})
+        | (Some _ | None), (Some _ | None) -> Error ())
   | _ -> Error ()
 
 let private_headers = ["cache-control","no-store";"referrer-policy","no-referrer";
@@ -882,14 +890,15 @@ let operator_control state _actor request reqd =
           ~on_body:(fun body ->
           match decode_operator_request body with
           | Error () -> reply ~status:`Bad_request (error_json "invalid private operator request")
-          | Ok {instance_id;expected_incarnation;command} ->
+          | Ok asked ->
               let access = Lane_addon_sources.Operator_configuration in
-              let result = match command with
-                | Describe_operator -> Lane_addon_tool_call.operator_schema ~config ~access ~instance_id ~expected_incarnation
+              let result = match asked with
+                | Describe_worker {instance_id;expected_incarnation} -> Lane_addon_tool_call.operator_schema ~config ~access ~instance_id ~expected_incarnation
                     |> Result.map (fun schema -> `Assoc [
                          "schema", Option.value schema ~default:`Null;
                          "operator_observation_effects", `Bool true])
-                | Invoke_operator arguments -> Lane_addon_tool_call.call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments in
+                | Invoke_worker {instance_id;expected_incarnation;arguments} -> Lane_addon_tool_call.call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments
+                | Invoke_installation {installation_id;addon_id;arguments} -> Lane_addon_tool_call.call_installation ~config ~access ~installation_id ~addon_id ~arguments in
               match result with
               | Ok value -> reply value
               | Error Lane_addon_instance.Operator_unavailable -> reply ~status:`Conflict (error_json "original operator control unavailable")

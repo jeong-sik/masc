@@ -1,9 +1,11 @@
 /** The design board of one installation: people compare drafts there and choose. */
 
+import { signal, type Signal } from '@preact/signals-react'
 import { useEffect } from 'react'
 import './design-board.css'
 import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
@@ -11,8 +13,9 @@ import { isRecord } from '../../lib/type-guards'
 import { entityPath, ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
 import { readLaneAddons } from '../runtime/addon-address'
-import { askOperator, type OperatorAddress } from '../runtime/addon-operator'
+import { askOperator } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
+import { DESIGN_STUDIO } from './design-ask'
 import { DesignChoose } from './design-choose'
 import { DesignDraft } from './design-draft'
 import { openCounter, type Counter } from './design-hand-in'
@@ -39,23 +42,41 @@ export interface Board {
   refresh(): void
 }
 
+/** Whom the calls of a board have met. `worker` stays: one that is gone may only be starting again. */
+type Met = 'nothing_yet' | 'nobody' | 'worker'
+
 interface OpenBoard extends Board {
   readonly epoch: number
-  /** The running worker. A restarted one has another incarnation; what was read and drawn stays. */
-  address: OperatorAddress | null
+  readonly met: Signal<Met>
+  /** `closed` once its installation was taken away. */
+  use: 'new' | 'asked' | 'closed'
+  /** The worker that the list of plugins named last. */
+  instance?: string
 }
 
 let opened: OpenBoard | null = null
 
-/** The board stays open while the page is: its pictures are fetched and decoded once. */
+/**
+ * The board stays open while the page is: its pictures are fetched and decoded once. It calls the installation, whichever
+ * worker it has. The list of plugins names that worker, but it is long and comes later than the worker's own answer.
+ */
 function boardOf(epoch: number, installationId: string): OpenBoard {
   if (opened !== null && opened.epoch === epoch && opened.installationId === installationId) return opened
   opened?.shelf.close()
+  const met = signal<Met>('nothing_yet')
   const line = openLine(async (action) => {
-    if (board.address === null) return null
-    const answer = await askOperator(epoch, board.address, { mode: 'invoke', arguments: { action } })
-    // Another worker runs by now. The list says which.
-    if (answer !== null && !answer.ok && answer.error.kind === 'conflict_cas') void readLaneAddons('manual')
+    if (board.use === 'closed') return null
+    board.use = 'asked'
+    const answer = await askOperator(epoch, { installation_id: installationId, addon_id: DESIGN_STUDIO },
+      { mode: 'invoke', arguments: { action } })
+    if (answer === null) return null
+    if (answer.ok) met.value = 'worker'
+    else if (answer.error.kind === 'conflict_cas') {
+      // Nobody runs there, or the worker went down over this call. The list says what became of it. It is long, so one that
+      // is on its way is not begun anew: what changes after it has a notice of its own.
+      if (met.peek() === 'nothing_yet') met.value = 'nobody'
+      void readLaneAddons(resourceCache.isFetching(LANE_ADDONS_CACHE_KEY) ? 'mount' : 'manual')
+    }
     return answer
   })
   const store = openStore(line)
@@ -66,9 +87,9 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
     : [epoch, installationId])
   const pins = openPins(marksScope, line, store)
   const board: OpenBoard = {
-    epoch, installationId, marksScope, address: null, line, store, shelf, pins,
+    epoch, installationId, marksScope, met, use: 'new', line, store, shelf, pins,
     counter: openCounter(installationId, marksScope, store.refresh,
-      () => board.address !== null && epoch === currentSessionEpoch()),
+      () => board.use !== 'closed' && epoch === currentSessionEpoch()),
     refresh() { store.refresh(); shelf.retry() },
   }
   opened = board
@@ -76,7 +97,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
 }
 
 type Worker =
-  | { readonly kind: 'running'; readonly address: OperatorAddress }
+  | { readonly kind: 'running'; readonly instance: string }
   /** The list of plugins is being read, or says that the worker is starting. */
   | { readonly kind: 'looking' }
   /** `gone` says that the installation is switched off, or no more. Otherwise its worker may come back. */
@@ -106,9 +127,7 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
     case 'loading': return { kind: 'looking' }
     case 'value': {
       const running = designStudioAt(addons.data, installationId)
-      if (running !== undefined) {
-        return { kind: 'running', address: { instance_id: running.instance_id, expected_incarnation: running.incarnation } }
-      }
+      if (running !== undefined) return { kind: 'running', instance: running.instance_id }
       if (addons.refreshError !== undefined) return unreadBecause(addons.refreshError)
       return addons.stale ? { kind: 'looking' } : stoppedIn(addons.data, installationId)
     }
@@ -148,42 +167,61 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
   const epoch = sessionEpoch.value
   const addons = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const worker = workerOf(addons, installationId)
-  const address = worker.kind === 'running' ? worker.address : null
-  const instance = address?.instance_id
-  const incarnation = address?.expected_incarnation
+  const instance = worker.kind === 'running' ? worker.instance : undefined
   const board = boardOf(epoch, installationId)
-  if (address !== null) board.address = address
+  const met = board.met.value
   // Nothing more is read there, nothing of it stays on display, and a studio installed later begins with a board of its own.
-  else if (worker.kind === 'none' && worker.gone && board.address !== null) {
-    board.address = null
+  if (worker.kind === 'none' && worker.gone && board.use === 'asked') {
+    board.use = 'closed'
     board.shelf.close()
     opened = null
   }
 
-  // A list that went out of date is read again, also when it did so during the last reading. One that could not be read
-  // is read again when the stream of changes is back.
-  const outdated = addons.kind === 'loading' || (addons.kind === 'value' && addons.stale && addons.refreshError === undefined)
-  useEffect(() => { if (outdated) void readLaneAddons('mount') }, [epoch, outdated, addons])
-  useEffect(() => subscribeObserverReconnect(() => { void readLaneAddons('mount') }), [])
-
-  // The studio is read again when it says that something changed, and when a notice of that may have been missed.
+  // Every plugin that writes something down puts the list out of date, and it is long. So while it names the worker it is
+  // read again only when a worker began or ended. Without one, any change may be the one that this board waits for. A list
+  // that could not be read is read again when the stream of changes is back.
+  const outdated = addons.kind === 'loading'
+    || (addons.kind === 'value' && addons.stale && addons.refreshError === undefined && instance === undefined)
+  useEffect(() => { if (outdated) void readLaneAddons('mount') }, [outdated, addons])
   useEffect(() => {
-    if (instance === undefined) return
-    board.refresh()
+    // Nobody told this board what began or ended while it was not open.
+    void readLaneAddons('mount')
+    return followReads(['lane_addon_workers'], () => { void readLaneAddons('mount') })
+  }, [epoch])
+
+  // The studio is read again when it says that something changed, when another worker took over, and when a notice may have
+  // been missed.
+  useEffect(() => {
+    // Whoever comes back to the board gets another try at the pictures that failed.
+    board.shelf.retry()
     const stops = [
-      subscribeObserverFrames(({ data }) => {
-        if (isRecord(data) && data.dataset === 'lane_addons' && data.instance_id === instance) board.refresh()
-      }),
       // A word that brings the worker down would do so again at every notice. So words go once more only when this
       // browser was away.
       subscribeObserverReconnect(() => { board.refresh(); board.pins.sendAll() }),
       subscribeObserverResync(board.refresh),
     ]
     return () => stops.forEach(stop => stop())
-  }, [board, instance, incarnation])
+  }, [board])
+  // A list that could not be read again may name a worker that is gone.
+  const isNamed = addons.kind === 'value' && addons.refreshError === undefined
+  useEffect(() => {
+    if (instance !== undefined) {
+      if (board.instance !== undefined && board.instance !== instance) board.refresh()
+      board.instance = instance
+    }
+    // While the list was read again, only the worker that it had named was heard.
+    if (!isNamed && board.instance !== undefined) board.refresh()
+    const known = isNamed ? board.instance : undefined
+    return subscribeObserverFrames(({ data }) => {
+      // Until the list has named the worker, any of them may be it.
+      if (isRecord(data) && data.dataset === 'lane_addons' && (known === undefined || data.instance_id === known)) board.refresh()
+    })
+  }, [board, instance, isNamed])
 
-  // A worker that is only starting again keeps the board on display.
-  const ready = board.address !== null && epoch === currentSessionEpoch()
+  // The first question goes out before the list is here: its answer, too, says that a worker runs. A worker that is only
+  // starting again keeps the board on display.
+  const ready = board.use !== 'closed' && epoch === currentSessionEpoch()
+    && (met === 'worker' || instance !== undefined || (addons.kind !== 'value' && met === 'nothing_yet'))
   // A letter pressed in the room must not decide the approval that the shell shows above it (fast-approval-strip.ts).
   return html`
     <section className="db-room" data-answering>

@@ -6,6 +6,7 @@ import { html } from '../../src/lib/html'
 import { ok } from '../../src/lib/result'
 import '../../src/styles/tokens.generated.css'
 import { aDraft, designStudio, sha256, type KeptFile } from '../../src/test-support/design-worker'
+import { DESIGN_STUDIO } from '../../src/workspaces/design-board/design-ask'
 import '../../src/workspaces/design-board/design-board.css'
 import { FLOW_FORMAT, type FlowBody, type FlowStep } from '../../src/workspaces/design-board/design-flow'
 import { DesignFlow } from '../../src/workspaces/design-board/design-flow-editor'
@@ -49,7 +50,7 @@ async function start(host: HTMLElement) {
   const studio = designStudio({ files, designs: [{ ...design, frames: [frame] }] })
   const line = openLine(async action => {
     const response = await studio.fetch('/api/v1/lane-addons/operator', {
-      body: JSON.stringify({ expected_incarnation: '1', arguments: { action } }),
+      body: JSON.stringify({ installation_id: DESIGN_STUDIO, addon_id: DESIGN_STUDIO, arguments: { action } }),
     })
     if (!response) throw new Error('Missing in-memory studio')
     return ok(await response.json())

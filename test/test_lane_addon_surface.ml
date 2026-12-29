@@ -62,14 +62,24 @@ let operator_boundaries () =
   let request = {|{"instance_id":"original","expected_incarnation":"original","mode":"invoke","arguments":{"action":"complete","arguments":{"callback_url":"PRIVATE_MARKER"}}}|} in
   check bool "private request preserves original destination without public dispatch" true
     (match Routes.decode_operator_request request with
-     | Ok {instance_id="original";expected_incarnation="original";command=Routes.Invoke_operator (`Assoc _)} -> true
+     | Ok (Routes.Invoke_worker {instance_id="original";expected_incarnation="original";arguments=`Assoc _}) -> true
+     | Ok _ | Error () -> false);
+  check bool "a caller can name the installation instead of its worker" true
+    (match Routes.decode_operator_request {|{"installation_id":"studio","addon_id":"design-studio","mode":"invoke","arguments":{"action":{}}}|} with
+     | Ok (Routes.Invoke_installation {installation_id="studio";addon_id="design-studio";arguments=`Assoc _}) -> true
      | Ok _ | Error () -> false);
   List.iter (fun body -> check bool "invalid private envelope has no raw error text" true
     (Routes.decode_operator_request body=Error ()))
     ["PRIVATE_MARKER"; {|{"instance_id":"a","instance_id":"b","mode":"describe","expected_incarnation":"a"}|};
      {|{"instance_id":"a","mode":"describe","expected_incarnation":"a","arguments":{}}|};
      {|{"instance_id":"a","mode":"invoke","expected_incarnation":"a"}|};
-     {|{"instance_id":"a","mode":"describe","expected_incarnation":"a","caller":"operator"}|}]
+     {|{"instance_id":"a","mode":"describe","expected_incarnation":"a","caller":"operator"}|};
+     (* One call has one address, and only a call can name an installation. *)
+     {|{"instance_id":"a","expected_incarnation":"a","installation_id":"a","addon_id":"a","mode":"invoke","arguments":{}}|};
+     {|{"instance_id":"a","installation_id":"a","mode":"invoke","arguments":{}}|};
+     {|{"installation_id":"a","mode":"invoke","arguments":{}}|};
+     {|{"installation_id":"a","addon_id":" ","mode":"invoke","arguments":{}}|};
+     {|{"installation_id":"a","addon_id":"a","mode":"describe"}|}]
 
 let subscription_items_keep_strict_schema () =
   let schema = match Tool_schemas_misc.misc_registered_schema Tool_schemas_misc.Misc_lane_updates with

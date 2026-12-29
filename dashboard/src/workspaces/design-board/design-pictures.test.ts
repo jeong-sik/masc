@@ -32,12 +32,19 @@ it('joins the pieces of a picture, and shows none that came damaged', async () =
     return { url: 'blob:whole' }
   })
 
-  shelf.want([sha])
+  const drop = shelf.want([sha])
   await waitFor(() => expect(shelf.picture(sha).value.kind).toBe('failed'))
   expect(opened).toEqual([])
 
+  shelf.retry()
+  expect(shelf.picture(sha).value.kind).toBe('coming')
+  await waitFor(() => expect(shelf.picture(sha).value.kind).toBe('failed'))
+
+  // Whoever comes back to the board wants it again only after the new try.
+  drop()
   damaged = false
   shelf.retry()
+  shelf.want([sha])
   await waitFor(() => expect(shelf.picture(sha).value).toEqual({ kind: 'here', url: 'blob:whole' }))
   expect(opened).toEqual([[...bytes]])
 })

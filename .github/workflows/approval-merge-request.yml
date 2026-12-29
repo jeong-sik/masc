@@ -23,8 +23,8 @@ on:
   pull_request_review:
     types: [submitted, dismissed]
   # "opened" is left out: a new pull request has no review and no auto-merge
-  # reservation, so its worker could neither merge nor withdraw anything. Its
-  # first approval starts one.
+  # reservation, and its checks have only begun, so its worker could neither
+  # merge nor make or withdraw a reservation. Its first approval starts one.
   pull_request:
     types: [reopened, synchronize, ready_for_review, converted_to_draft, edited, closed]
 

@@ -102,8 +102,8 @@ affected changes again. GitHub evaluates repository rules during the operation.
 
 ### Operator-requested automatic merge
 
-The worker checks non-native Ready PRs targeting `main` on creation, Ready
-transitions, subsequent review and lifecycle events, and the existing sweep.
+The worker checks non-native Ready PRs targeting `main` on Ready transitions,
+review and lifecycle events, and the existing sweep.
 Before enabling GitHub **Auto-merge** or submitting a stack, it checks the
 top commit's compilation or verified source-free skip. It also waits for
 the PR's [selected checks](../../.github/workflows/pr-type-check.yml) to

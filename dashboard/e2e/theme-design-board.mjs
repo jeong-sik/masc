@@ -128,16 +128,46 @@ async function dragProposal(page, size, grip, shift) {
   }
 }
 
+const settleInput=page=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+function where(page) {
+  return page.evaluate(()=>{
+    const a=document.activeElement
+    return {tag:a?.localName,id:a?.id,css:a?.className,inside:!!a?.closest('.db-room'),zoom:document.querySelector('.db-zoom-now')?.textContent}
+  })
+}
+async function activeKeys(page,name) {
+  const init=await where(page)
+  const before=await page.evaluateHandle(()=>{
+    const record=[]
+    const handle=event=>record.push({key:event.key,target:event.target.className,blocked:event.defaultPrevented})
+    window.addEventListener('keydown',handle)
+    return ()=>{window.removeEventListener('keydown',handle);return record}
+  })
+  await page.keyboard.press('=')
+  await settleInput(page)
+  const final=await where(page)
+  const keys=await before.evaluate(get=>get())
+  await before.dispose()
+  console.info('ACTIVE_ZOOM '+JSON.stringify({name,init,keys,final}))
+  return final.zoom
+}
+
 // Enter on Close returns focus to the opener. Its repeat must not open
 // the same panel again, but a fresh press should still work.
 async function closeAndReopen(page, panel, name, opener, close = panel.getByRole('button', { name, exact: true })) {
+  let first,after,returned,repeated
   await close.focus()
   await page.keyboard.down('Enter')
   try {
     await panel.waitFor({ state: 'detached' })
     const focused = opener.and(page.locator(':focus'))
     await focused.waitFor()
+    first=await where(page)
+    returned=await opener.evaluate(el=>el===document.activeElement)
     await page.keyboard.down('Enter')
+    await settleInput(page)
+    after=await where(page)
+    repeated=await panel.count()
     assert.equal(await panel.count(), 0, name + ' must stay closed while Enter is held')
     assert.equal(await focused.count(), 1)
   } finally {
@@ -145,6 +175,7 @@ async function closeAndReopen(page, panel, name, opener, close = panel.getByRole
   }
   await page.keyboard.press('Enter')
   await panel.waitFor()
+  console.info('RESTORED_BUTTON '+JSON.stringify({name,returned,first,after,repeated,fresh:await panel.count()}))
 }
 
 async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
@@ -504,7 +535,7 @@ async function dropWhileScrolling(page, picture, heading, shot) {
   // After the mouse closes the editor, the next key must reach the stage
   // without clicking the drawing again or focusing it from the test.
   await page.getByRole('region', { name: '시안', exact: true }).and(page.locator(':focus')).waitFor()
-  await page.keyboard.press('=')
+  assert.equal(await activeKeys(page,'close'),'400%')
   await page.waitForFunction(width => document.querySelector('figure[data-draft="1"] img.db-page').clientWidth === width,
     shot.width * 4, { timeout: 5000 })
   const start = await picture.evaluate((image, heading) => {
@@ -880,6 +911,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await dropWhileScrolling(page, picture, heading, shot)
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
+    await press('확대 200%')
+    assert.equal(await activeKeys(page,'zoom-button'),'400%')
+    const external=page.locator('button:visible').first()
+    assert(await external.evaluate(e=>!e.closest('.db-room')))
+    await external.focus()
+    assert.equal(await activeKeys(page,'outside'),'400%')
     await press('확대 200%')
     await page.keyboard.press('0')
     await board.getByRole('button', { name: '확대 맞춤', pressed: true }).waitFor()

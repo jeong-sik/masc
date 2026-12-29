@@ -232,6 +232,7 @@ export function mountStudio(host, bridge) {
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
+    octaves = 2,
     tick = 0,
     maxTick = 0,
     solo = new Set(),
@@ -652,9 +653,18 @@ export function mountStudio(host, bridge) {
   })
   const panel = trackPanel(ui, arrangement)
   const sourceViewport = originalViewport(ui.score)
+  const rows = () => octaves * 12 + 1
+  const centered = pitch => clamp(pitch + octaves * 6, rows() - 1, 127)
   ui.zoom.title = 'Alt + 휠 확대·축소 · Shift + 휠 가로 이동 · F 선택 위치 · Shift + 방향키 길이·옥타브'
   const roll = pianoRoll(ui.roll, palette, {
     zoom: zoomRoll,
+    zoomKeys() {
+      const pitch = lead()?.pitch ?? entry?.pitch ?? high - octaves * 6
+      octaves = octaves === 2 ? 1 : 2
+      high = centered(pitch)
+      roll.viewport(first, high, span(), rows())
+      roll.focus()
+    },
     page: direction => panRoll(direction * span()),
     pan: panRoll,
     reveal() {
@@ -1038,7 +1048,7 @@ export function mountStudio(host, bridge) {
   function show(at, pitch) {
     const page = song.ppq * span()
     if (at < first || at >= first + page) first = Math.floor(at / page) * page
-    if (pitch > high || pitch <= high - 25) high = clamp(pitch + 12, 24, 127)
+    if (pitch > high || pitch <= high - rows()) high = centered(pitch)
   }
   function addressable(at) {
     if (view !== 'score' || selectionBar(timing, at, Math.max(maxTick, at + 1))) return true
@@ -1257,6 +1267,7 @@ export function mountStudio(host, bridge) {
       beats: span(),
       first,
       high,
+      rows: rows(),
       notes: t.notes,
       drum: t.channel === 9,
       picked: new Set(picked),
@@ -1367,8 +1378,8 @@ export function mountStudio(host, bridge) {
     entry = null
     if (view === 'source' && (draft.parts.includes(track()) || !score)) view = 'score'
     const n = track()?.notes[0]
-    if (track()?.channel === 9) high = 55
-    else if (n) high = clamp(n.pitch + 12, 24, 127)
+    if (track()?.channel === 9 && octaves === 2) high = 55
+    else if (n) high = centered(n.pitch)
   }
   function chooseTrack(id, at) {
     selectTrack(id, at)
@@ -1580,6 +1591,7 @@ export function mountStudio(host, bridge) {
     picked = []
     first = 0
     high = 78
+    octaves = 2
     tick = 0
     ui.library.value = s.id
     ui.warnings.open = false
@@ -1649,6 +1661,7 @@ export function mountStudio(host, bridge) {
       snap: ui.snap.value, feel: ui.feel.value, entry,
       first,
       high,
+      octaves,
       view, profile: ui.profile.value, paperZoom: ui.paperZoom.value,
       tick,
       loop,
@@ -1677,6 +1690,7 @@ export function mountStudio(host, bridge) {
     entry = state.entry ?? null
     first = state.first
     high = state.high
+    octaves = state.octaves === 1 ? 1 : 2
     if (state.profile) ui.profile.value = state.profile
     if (state.paperZoom) ui.paperZoom.value = state.paperZoom
     view = state.view === 'score' ? 'score'
@@ -2404,7 +2418,7 @@ export function mountStudio(host, bridge) {
     drawRoll()
   })
   listen(ui.down, () => {
-    high = Math.max(24, high - 12)
+    high = Math.max(rows() - 1, high - 12)
     drawRoll()
   })
   ui.snap.onchange = ui.feel.onchange = () => {

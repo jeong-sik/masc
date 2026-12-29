@@ -5,7 +5,6 @@ import { noteCandidates, notesFor } from './note-index.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { rollReadout } from './roll-readout.mjs'
 
-const ROWS = 25
 const RULER = 25
 // The velocity lane, and the room its bars leave below and above them.
 const VELOCITY = 58
@@ -417,8 +416,10 @@ export function pianoRoll(container, palette, actions) {
   const head = overlay('ms-roll-head')
   const cursor = overlay('ms-entry-cursor')
   const frame = overlay('ms-roll-frame')
+  const zoomKeys = button('건반 +', '건반 확대 (Z)', () => actions.zoomKeys())
+  zoomKeys.className = 'ms-key-zoom'
   cursor.hidden = frame.hidden = true
-  container.append(canvas, cursor, frame, head)
+  container.append(canvas, cursor, frame, head, zoomKeys)
   const readout = rollReadout(container, pitchName, drumNames)
   let state,
     drag,
@@ -434,7 +435,7 @@ export function pianoRoll(container, palette, actions) {
       gutter,
       bottom,
       beat: (rect.width - gutter) / (state?.beats ?? 16),
-      row: (bottom - RULER) / ROWS,
+      row: (bottom - RULER) / state.rows,
     }
   }
   // Include sustained notes that began before the visible beats. The
@@ -466,7 +467,7 @@ export function pianoRoll(container, palette, actions) {
     ctx.fillRect(0, 0, width, height)
     ctx.fillStyle = colors.panel
     ctx.fillRect(0, 0, width, RULER)
-    for (let r = 0; r < ROWS; r++) {
+    for (let r = 0; r < state.rows; r++) {
       const pitch = high - r,
         y = RULER + r * row,
         isBlack = blackKey(pitch)
@@ -526,7 +527,7 @@ export function pianoRoll(container, palette, actions) {
       t = next
     }
     const at = state.entry
-    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - ROWS
+    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - state.rows
     if (!cursor.hidden) {
       Object.assign(cursor.style, {
         left: gutter + ((at.tick - first) / ppq) * beat + 'px',
@@ -546,7 +547,7 @@ export function pianoRoll(container, palette, actions) {
         n.tick + n.duration <= first ||
         n.tick >= first + state.beats * ppq ||
         n.pitch > high ||
-        n.pitch <= high - ROWS
+        n.pitch <= high - state.rows
       )
         continue
       const x = gutter + ((n.tick - first) / ppq) * beat,
@@ -796,6 +797,7 @@ export function pianoRoll(container, palette, actions) {
     const action = moves[name] ? () => actions.move(moves[name])
       : { Enter: actions.enter, r: actions.rest, t: actions.tie, q: actions.quantize, Delete: actions.remove, Backspace: actions.remove,
         PageUp: () => actions.page(-1), PageDown: () => actions.page(1), f: actions.reveal,
+        z: () => { if (!e.repeat) actions.zoomKeys() },
         '+': () => actions.zoom(-1), '=': () => actions.zoom(-1), '-': () => actions.zoom(1),
         Escape: () => { if (!endDrag()?.moved) actions.pick([], false) } }[name]
     if (action) {
@@ -817,16 +819,22 @@ export function pianoRoll(container, palette, actions) {
     repaint: redraw,
     focus: () => canvas.focus({ preventScroll: true }),
     beats: () => state?.beats,
-    viewport(first, high, beats) {
-      if (state) this.draw({ ...state, first, high, beats })
+    viewport(first, high, beats, rows = state?.rows) {
+      if (state) this.draw({ ...state, first, high, beats, rows })
     },
     draw(next) {
       const newWindow = !state || next.notes !== state.notes || next.first !== state.first ||
         next.beats !== state.beats || next.ppq !== state.ppq
       if (newWindow) windowNotes = undefined
-      if (drag && (newWindow || next.step !== state.step || next.high !== state.high ||
+      if (drag && (newWindow || next.step !== state.step || next.high !== state.high || next.rows !== state.rows ||
           next.drum !== state.drum || next.writable !== state.writable || next.picked.size !== state.picked.size ||
           [...state.picked].some(id => !next.picked.has(id)))) interrupt(false)
+      if (next.rows !== state?.rows) {
+        const enlarged = next.rows === 13
+        container.classList.toggle('is-enlarged', enlarged)
+        updateControl(zoomKeys, { pressed: enlarged })
+        writeLabel(zoomKeys, enlarged ? '건반 −' : '건반 +')
+      }
       state = next
       redraw()
       if (!container.hidden) {

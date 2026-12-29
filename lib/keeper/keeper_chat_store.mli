@@ -981,6 +981,15 @@ val turn_transcript_to_json :
     line arrays. Each line carries [role]/[content]/[ts]; failed requests
     have the server-owned [request_failure] role. *)
 
+val load_turn_replies_result :
+  base_dir:string ->
+  keeper_name:string ->
+  turn_ref:Ids.Turn_ref.t ->
+  (chat_message list, Keeper_chat_history_page.error) result
+(** Redacted assistant rows of the exact turn, in one pass. A unique,
+    canonical reference to another turn excludes a row before its content
+    is decoded. Ambiguous row identities and unreadable input still fail. *)
+
 val load_turn_transcript_result :
   base_dir:string ->
   keeper_name:string ->

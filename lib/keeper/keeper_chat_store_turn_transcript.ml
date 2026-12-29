@@ -41,7 +41,11 @@ type turn_transcript = Keeper_chat_projection.turn_transcript = {
 let transcript_of_messages = Keeper_chat_projection.transcript_of_messages
 let turn_transcript_to_json = Keeper_chat_projection.turn_transcript_to_json
 
-let exact_transcript_row_json line =
+(* An assistant-only read does not need other turns' user rows. Only a
+   unique, canonical turn identity can exclude a line before decoding it.
+   The full transcript still validates every row, including user rows that
+   were accepted before they could have a turn reference. *)
+let exact_transcript_row_json ~only_turn line =
   let open Result.Syntax in
   match Yojson.Safe.from_string line with
   | `Assoc fields as json ->
@@ -49,23 +53,31 @@ let exact_transcript_row_json line =
       let* () =
         if List.length keys = List.length (List.sort_uniq String.compare keys)
         then Ok () else Error "duplicate transcript row fields" in
-      let* () = match List.assoc_opt "id" fields with
-        | Some (`String id) when String.trim id <> "" -> Ok ()
-        | _ -> Error "transcript row has no non-blank identity" in
-      let* () = match List.assoc_opt "content" fields with
-        | Some (`String _) -> Ok () | _ -> Error "transcript content is not text" in
-      let* () = match List.assoc_opt "ts" fields with
-        | Some (`Float ts) when Float.is_finite ts -> Ok ()
-        | Some (`Int _) -> Ok () | _ -> Error "transcript timestamp is not finite" in
-      let* () = match List.assoc_opt "turn_ref" fields with
-        | None -> Ok ()
-        | Some json -> Result.map (fun _ -> ()) (Ids.Turn_ref.of_yojson json) in
-      Result.map (fun _ -> json)
-        (Keeper_chat_delivery_identity.delivery_provenance_of_fields fields)
+      let* other_turn =
+        match only_turn, List.assoc_opt "turn_ref" fields with
+        | Some wanted, Some value ->
+            let* observed = Ids.Turn_ref.of_yojson value in
+            if Ids.Turn_ref.to_yojson observed = value then
+              Ok (not (Ids.Turn_ref.equal wanted observed))
+            else Error "noncanonical transcript turn"
+        | None, Some value -> Result.map (fun _ -> false) (Ids.Turn_ref.of_yojson value)
+        | (Some _ | None), None -> Ok false
+      in
+      if other_turn then Ok None else (
+        let* () = match List.assoc_opt "id" fields with
+          | Some (`String id) when String.trim id <> "" -> Ok ()
+          | _ -> Error "transcript row has no non-blank identity" in
+        let* () = match List.assoc_opt "content" fields with
+          | Some (`String _) -> Ok () | _ -> Error "transcript content is not text" in
+        let* () = match List.assoc_opt "ts" fields with
+          | Some (`Float ts) when Float.is_finite ts -> Ok ()
+          | Some (`Int _) -> Ok () | _ -> Error "transcript timestamp is not finite" in
+        Result.map (fun _ -> Some json)
+          (Keeper_chat_delivery_identity.delivery_provenance_of_fields fields))
   | _ -> Error "transcript row is not an object"
   | exception Yojson.Json_error detail -> Error detail
 
-let load_turn_transcript_result ~base_dir ~keeper_name ~turn_ref =
+let with_transcript_scan ~base_dir ~keeper_name ~only_turn f =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
@@ -77,13 +89,16 @@ let load_turn_transcript_result ~base_dir ~keeper_name ~turn_ref =
     let* messages_rev = List.fold_left
         (fun state (row : Keeper_chat_history_page.row) ->
           let* messages = state in
-          let* json = exact_transcript_row_json row.line
+          let* json = exact_transcript_row_json ~only_turn row.line
             |> Result.map_error (fun detail ->
                  Keeper_chat_history_page.Invalid_row { offset = row.offset; detail }) in
-          match parse_transcript_json_strict ~path ~redaction ~position:(Byte_offset row.offset) json with
-          | `Message message -> Ok (message :: messages)
-          | `Unreadable err ->
-              Error (Keeper_chat_history_page.Invalid_row { offset = row.offset; detail = strict_decode_error_to_string err }))
+          match json with
+          | None -> Ok messages
+          | Some json ->
+            match parse_transcript_json_strict ~path ~redaction ~position:(Byte_offset row.offset) json with
+            | `Message message -> Ok (message :: messages)
+            | `Unreadable err ->
+                Error (Keeper_chat_history_page.Invalid_row { offset = row.offset; detail = strict_decode_error_to_string err }))
         (Ok []) page.rows in
     Ok { history_messages = List.rev messages_rev; next_cursor = page.next_cursor }
   in
@@ -102,8 +117,23 @@ let load_turn_transcript_result ~base_dir ~keeper_name ~turn_ref =
     in
     loop first []
   in
-  let* target = scan (fun (message : chat_message) ->
-      Option.exists (Ids.Turn_ref.equal turn_ref) message.turn_ref) in
+  f scan
+;;
+
+let belongs_to turn_ref (message : chat_message) =
+  Option.exists (Ids.Turn_ref.equal turn_ref) message.turn_ref
+;;
+
+let load_turn_replies_result ~base_dir ~keeper_name ~turn_ref =
+  with_transcript_scan ~base_dir ~keeper_name ~only_turn:(Some turn_ref) @@ fun scan ->
+  scan (fun (message : chat_message) ->
+    message.role = Role.Assistant && belongs_to turn_ref message)
+;;
+
+let load_turn_transcript_result ~base_dir ~keeper_name ~turn_ref =
+  with_transcript_scan ~base_dir ~keeper_name ~only_turn:None @@ fun scan ->
+  let open Result.Syntax in
+  let* target = scan (belongs_to turn_ref) in
   let assistant = (transcript_of_messages target ~turn_ref).assistant in
   let* user = scan (Keeper_chat_projection.user_matches_turn ~messages:target ~turn_ref) in
   Ok { user; assistant }

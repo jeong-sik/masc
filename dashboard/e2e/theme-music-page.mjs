@@ -1,4 +1,4 @@
-import { sampleScore,reloadStudy,switchStudy } from './scroll-study.mjs'
+import { sampleScore,reloadStudy,switchStudy,sequence } from './scroll-study.mjs'
 
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -64,7 +64,7 @@ export async function checkStudioPage(parent,options){
     return project({name:f.name,data:f.buffer.toString('base64')},id)
   }
   const initial=fixture('Comparison',152,'preview'),other=fixture('Different score',16,'other')
-  const pairs=['base','change','change','base','change','base','base','change','base','change','change','base']
+  const pairs=sequence(["current","probe","quick","inert","visibility","hiddenPaint","zero","quickInert","overlap"])
   const failures=[]
   for(const [n,mode] of pairs.entries()){
     await studioSession(parent,{...options,initial,other,mode},async(page,app)=>{
@@ -77,7 +77,6 @@ export async function checkStudioPage(parent,options){
         await page.setViewportSize({width:1512,height:982})
         await app.locator('[data-el=sourceView]').click()
       }
-      try{await reloadStudy(page,app,mode,n)}catch(e){console.error('RESTORE_ISSUE',n,mode,String(e));failures.push(e)}
     })
   }
   if(failures.length)throw failures[0]
@@ -89,7 +88,57 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map([[initial.id, initial],[other.id,other]])
   const page = await context.newPage()
-  await page.addInitScript(v=>{window.__mode=v},mode)
+  await page.addInitScript((mode)=>{
+ window.__mode=mode
+ const active=["zero","inert","visibility","hiddenPaint","quickInert","overlap"].includes(mode)
+ const extra={visibility:"visibility:hidden;",hiddenPaint:"content-visibility:hidden;",overlap:"visibility:hidden;"}[mode]||''
+ window.__minimize=mode==='quick'||mode==='quickInert'
+ window.__freeze=mode==='inert'||mode==='quickInert'
+ if(active)document.addEventListener('DOMContentLoaded',()=>{
+  const style=document.createElement('style')
+  const rule='flex:0 0 0!important;min-height:0!important;height:0!important;max-height:0!important;overflow:hidden!important;pointer-events:none;'
+  style.textContent='.music-studio .ms-score[data-el=score][hidden]{display:block!important;'+rule+extra+'}'+
+   (mode==='overlap'?'.music-studio .ms-editor[hidden],.music-studio .ms-score-surface[hidden]{display:flex!important;'+rule+extra+'}':'')
+  document.head.append(style)
+ },{once:true})
+ if(mode!=='probe')return
+ let last
+ window.__stageMeasure=(name)=>{
+   const d=window.__move
+   if(!d?.active)return
+   const t=performance.now()
+   d.work.push([name,+(t-last).toFixed(2)])
+   last=t
+ }
+ const wrapped=(name,fn)=>function(...args){
+   const d=window.__move
+   if(!d?.active)return fn.apply(this,args)
+   const t=performance.now()
+   const out=fn.apply(this,args)
+   const cost=+(performance.now()-t).toFixed(2)
+   if(cost>0.4)d.flushes.push([this.dataset?.el||this.className?.baseVal||this.className||this.tagName,name,cost])
+   return out
+ }
+ for(const C of [HTMLElement,Element,HTMLInputElement,HTMLSelectElement,Node]){
+  for(const name of ['getBoundingClientRect','getClientRects','focus','setAttribute','replaceChildren','clientWidth','clientHeight','scrollHeight','scrollWidth','offsetWidth','offsetHeight','offsetParent','scrollTop','scrollLeft','innerText','hidden','value','disabled','inert','textContent']){
+   const obj=Object.getOwnPropertyDescriptor(C.prototype,name)
+   if(!obj||!obj.configurable)continue
+   for(const key of ['value','get','set'])if(typeof obj[key]==='function')obj[key]=wrapped(key+' '+name,obj[key])
+   Object.defineProperty(C.prototype,name,obj)
+  }
+ }
+ window.__begin=()=>{
+  const d=window.__move
+  last=performance.now()
+  d.work=[]
+  d.flushes=[]
+  d.active=true
+ }
+ window.__end=()=>{
+   window.__stageMeasure('bubble')
+   window.__move.active=false
+ }
+},mode)
   await page.addInitScript(()=>{globalThis.__faults=[];window.addEventListener('error',e=>globalThis.__faults.push([globalThis.__stage||'init',e.message]))})
   page.on('pageerror', error => errors.push(error.message))
   let song

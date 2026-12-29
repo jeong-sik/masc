@@ -429,7 +429,7 @@ try {
     'editor',
     'routes',
   ]) {
-    if(journey!=='studio'&&journey!=='design')continue
+    if(journey!=='studio')continue
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

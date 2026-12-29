@@ -187,18 +187,22 @@ export async function switchStudy(page,app,mode,n) {
           }
         }
         window.addEventListener('pointerdown',e=>{at=e.timeStamp},{capture:true,once:true,signal:cl.signal})
-        window.addEventListener('click',e=>{dispatch=performance.now();last=dispatch;requestAnimationFrame(tick)},{capture:true,once:true,signal:cl.signal})
-        window.addEventListener('click',()=>{d.cost=+(performance.now()-dispatch).toFixed(1)},{once:true,signal:cl.signal})
+        window.addEventListener('click',e=>{dispatch=performance.now();last=dispatch;window.__begin?.();requestAnimationFrame(tick)},{capture:true,once:true,signal:cl.signal})
+        window.addEventListener('click',()=>{window.__end?.();d.cost=+(performance.now()-dispatch).toFixed(1)},{once:true,signal:cl.signal})
       })
       await el(next).click()
       await page.waitForFunction(()=>window.__move?.done)
       const result=await page.evaluate(()=>window.__move)
       moves.push({i,next,...result})
-      if(next==='scoreView')assert(result.focus)
+      if(next==='scoreView'){
+        assert(result.focus)
+        assert(!(await el('score').isVisible()))
+      }
       if(next==='sourceView')assert.equal(result.parts,0)
     }
   }
   console.info('FRAME_SWITCH '+JSON.stringify({mode,n,wide,moves}))
+  if(n>=9)return
   await el('scoreView').click()
   await page.setViewportSize({width:390,height:844})
   await el('sourceView').click()

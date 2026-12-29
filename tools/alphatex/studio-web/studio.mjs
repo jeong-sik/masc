@@ -1404,6 +1404,7 @@ export function mountStudio(host, bridge) {
     picked = notes ? picked.filter(id => noteById(notes, id)) : []
   }
   function render() {
+    window.__stageMeasure?.('before')
     const audio = song?.kind === 'audio'
     ui.document.hidden = !song || inspecting || audio
     ui.audio.hidden = !audio || inspecting
@@ -1426,6 +1427,7 @@ export function mountStudio(host, bridge) {
       inputs.update(null)
     }
     if (!song) return
+    window.__stageMeasure?.('flags')
     writeLabel(ui.name, song.title)
     writeLabel(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
@@ -1444,12 +1446,15 @@ export function mountStudio(host, bridge) {
       selectedTrack = all()[0]?.id
       entry = null
     }
+    window.__stageMeasure?.('menus')
     timing = scoreSong(song, draft)
     keepPicked()
     writeLabel(ui.trackName, track()?.name ?? '')
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
+    window.__stageMeasure?.('timing')
     drawSound()
     writeLabel(ui.count, String(all().length))
+    window.__stageMeasure?.('sound')
     ui.rollTools.hidden = view === 'source'
     ui.rollZoom.hidden = ui.rollOctave.hidden = ui.roll.hidden = view !== 'roll'
     ui.undo.disabled = busy || !past.length
@@ -1463,7 +1468,10 @@ export function mountStudio(host, bridge) {
       option.disabled = view === 'source'
       if (option.disabled && option.selected) ui.profile.value = 'score-tab'
     }
+    window.__stageMeasure?.('profiles')
     ui.score.hidden = view !== 'source'
+    if(window.__freeze)ui.score.inert = ui.score.hidden
+    window.__stageMeasure?.('show')
     ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
     ui.paperZoom.hidden = view !== 'score'
     ui.editor.hidden = view === 'source' || !track()
@@ -1471,6 +1479,7 @@ export function mountStudio(host, bridge) {
     ui.sourceView.setAttribute('aria-pressed', String(view === 'source'))
     ui.scoreView.setAttribute('aria-pressed', String(view === 'score'))
     ui.rollView.setAttribute('aria-pressed', String(view === 'roll'))
+    window.__stageMeasure?.('tabs')
     // A range goes on repeating when the last note in it is taken away.
     maxTick = Math.max(writtenEnd(timing, draft), loop?.endTick ?? 0)
     if (track()) {
@@ -1480,12 +1489,17 @@ export function mountStudio(host, bridge) {
       notation.draw(null)
       inputs.update(null)
     }
+    window.__stageMeasure?.('horizon')
     updateProposalPanel()
     ui.seek.max = maxTick
     ui.seek.step = 1
+    window.__stageMeasure?.('proposal')
     updateArrangement()
+    window.__stageMeasure?.('arrangement')
     drawRoll()
+    window.__stageMeasure?.('roll')
     updateTime(tick)
+    window.__stageMeasure?.('time')
   }
   function initialDraft(s) {
     return s.kind === 'audio' ? { audioEdit: s.audio.edit } : { tracks: s.tracks, parts: identified(s.parts), ...(s.sheet && { sheet: s.sheet }) }
@@ -2318,15 +2332,46 @@ export function mountStudio(host, bridge) {
     ui[field].oninput = drawSoundText
     ui[field].onchange = () => setSound(field, Number(ui[field].value))
   }
+  function switchOnly(){
+    ui.rollTools.hidden = view === 'source'
+    ui.rollZoom.hidden = ui.rollOctave.hidden = ui.roll.hidden = view !== 'roll'
+    ui.undo.disabled = busy || !past.length
+    ui.redo.disabled = busy || !future.length
+    ui.scoreView.disabled = !track()
+    ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)
+    ui.printHost.hidden = !track()
+    ui.printHost.inert = busy
+    for (const option of ui.profile.options) {
+      if (option.value !== 'slash' && option.value !== 'numbered') continue
+      option.disabled = view === 'source'
+      if (option.disabled && option.selected) ui.profile.value = 'score-tab'
+    }
+    ui.score.hidden = view !== 'source'
+    if(window.__freeze)ui.score.inert = ui.score.hidden
+    ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
+    ui.paperZoom.hidden = view !== 'score'
+    ui.editor.hidden = view === 'source' || !track()
+    ui.document.classList.toggle('is-scoring', view !== 'roll')
+    ui.sourceView.setAttribute('aria-pressed', String(view === 'source'))
+    ui.scoreView.setAttribute('aria-pressed', String(view === 'score'))
+    ui.rollView.setAttribute('aria-pressed', String(view === 'roll'))
+    if(view==='roll')drawRoll()
+    else drawNotation()
+    updateTime(tick)
+  }
   listen(ui.scoreView, () => {
     view = 'score'
-    render()
+    if(window.__minimize)switchOnly()
+    else render()
     ui.paper.focus({ preventScroll: true })
+    window.__stageMeasure?.('focused')
   })
   listen(ui.sourceView, () => {
     view = 'source'
-    render()
+    if(window.__minimize)switchOnly()
+    else render()
     drawScore()
+    window.__stageMeasure?.('notated')
   })
   listen(ui.rollView, () => {
     view = 'roll'

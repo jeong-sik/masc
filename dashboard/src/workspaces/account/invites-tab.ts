@@ -4,6 +4,8 @@
  */
 
 import { html } from '../../lib/html'
+import { canRestoreFocus } from '../../lib/focus-scope'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import {
   type ReactElement,
   useCallback,
@@ -45,7 +47,7 @@ export function InvitesTab(): ReactElement {
   const submitRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const restoreIssuedFocusRef = useRef(false)
-  const pendingRevokeFocusRef = useRef<{ readonly nextId: string | null } | null>(null)
+  const pendingRevokeFocusRef = useRef<{ readonly nextId: string | null; readonly origin: HTMLButtonElement; readonly epoch: number } | null>(null)
 
   const reload = useCallback(async () => {
     loadAbortRef.current?.abort()
@@ -63,6 +65,7 @@ export function InvitesTab(): ReactElement {
       setError(res.error.message)
     }
     setLoading(false)
+    return res.ok
   }, [])
 
   useEffect(() => {
@@ -116,10 +119,11 @@ export function InvitesTab(): ReactElement {
   }, [issued])
 
   useEffect(() => {
-    if (loading) return
+    if (loading || revokingId !== null) return
     const pending = pendingRevokeFocusRef.current
     if (!pending) return
     pendingRevokeFocusRef.current = null
+    if (!isEpochCurrent(pending.epoch) || !canRestoreFocus(pending.origin)) return
     if (pending.nextId !== null) {
       const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-invite-id] button')
       const match = buttons
@@ -134,9 +138,9 @@ export function InvitesTab(): ReactElement {
     if (submitRef.current?.isConnected) {
       submitRef.current.focus()
     }
-  }, [invites, loading])
+  }, [invites, loading, revokingId])
 
-  const handleRevoke = async (id: string) => {
+  const handleRevoke = async (id: string, origin: HTMLButtonElement) => {
     const revocable = invites.filter(
       (inv) =>
         inv.status.kind === 'open'
@@ -158,11 +162,12 @@ export function InvitesTab(): ReactElement {
         setError(res.error.message)
         return
       }
-      pendingRevokeFocusRef.current = { nextId: nextInvite?.id ?? null }
       pushShellToast(`초대를 해지했습니다 (${id}).`, 'info')
-      await reload()
+      if (await reload() && mountedRef.current && isEpochCurrent(startEpoch)) {
+        pendingRevokeFocusRef.current = { nextId: nextInvite?.id ?? null, origin, epoch: startEpoch }
+      }
     } finally {
-      if (mountedRef.current) setRevokingId(null)
+      if (mountedRef.current && isEpochCurrent(startEpoch)) setRevokingId(null)
     }
   }
 
@@ -286,7 +291,8 @@ export function InvitesTab(): ReactElement {
                             className="btn-ghost"
                             disabled=${revokingId === inv.id}
                             aria-busy=${revokingId === inv.id}
-                            onClick=${() => { void handleRevoke(inv.id) }}
+                            onKeyDown=${preventRepeatedEnter}
+                            onClick=${(event: { currentTarget: HTMLButtonElement }) => { void handleRevoke(inv.id, event.currentTarget) }}
                           >
                             ${revokingId === inv.id ? '해지하는 중…' : '해지'}
                           </button>

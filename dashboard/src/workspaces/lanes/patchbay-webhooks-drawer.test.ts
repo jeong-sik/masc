@@ -336,10 +336,12 @@ describe('the webhook drawer', () => {
   ])('shows the server refusing a new %s module whose package is not installed', async (tab, packageName) => {
     const refusal = `lane addon declaration package ${packageName} is not installed; masc carried-addon-setup writes it`
     const posted: string[] = []
+    let finishCreate!: (response: Response) => void
+    const creating = new Promise<Response>((resolve) => { finishCreate = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
         posted.push(String((JSON.parse(String(init.body)) as Record<string, unknown>).source_text))
-        return jsonResponse({ error: refusal, code: 'invalid_declaration', current: null }, 400)
+        return creating
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -373,6 +375,9 @@ describe('the webhook drawer', () => {
     })
     expect(posted).toHaveLength(1)
     expect(posted[0]).toContain(`package = "${packageName}"\n`)
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(view.getByTestId('pb-wh-create-form')).not.toBeNull()
+    await act(async () => { finishCreate(jsonResponse({ error: refusal, code: 'invalid_declaration', current: null }, 400)) })
     const form = view.getByTestId('pb-wh-create-form')
     expect(form.querySelector('[role="alert"]')?.textContent).toBe(refusal)
     expect(onSelect).not.toHaveBeenCalled()
@@ -642,6 +647,7 @@ describe('the webhook drawer', () => {
         <div>
           <button type="button" data-testid="drawer-opener" onClick=${() => setOpen(true)}>신호 연결</button>
           <button type="button" data-testid="toggle-fg-modal" onClick=${() => setModalOpen((v) => !v)}>모달 전환</button>
+          <button type="button" data-testid="drawer-outside-close" onClick=${() => setOpen(false)}>바깥에서 닫기</button>
           ${modalOpen && html`<div role="dialog" aria-modal="true" data-testid="fg-modal">전경 모달</div>`}
           <${PatchbayWebhooksDrawer}
             open=${open}
@@ -693,5 +699,12 @@ describe('the webhook drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-webhooks-drawer-close')) })
     expect(view.queryByTestId('patchbay-webhooks-drawer')).toBeNull()
     expect(document.activeElement).toBe(opener)
+
+    await act(async () => { fireEvent.click(opener) })
+    const outside = view.getByTestId('drawer-outside-close')
+    outside.focus()
+    await act(async () => { fireEvent.click(outside) })
+    expect(view.queryByTestId('patchbay-webhooks-drawer')).toBeNull()
+    expect(document.activeElement).toBe(outside)
   })
 })

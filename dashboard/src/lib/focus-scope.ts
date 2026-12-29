@@ -39,6 +39,12 @@ export function deepestActiveElement(doc: Document = document): Element | null {
   return active
 }
 
+/** Restore focus only while the initiating control still owns it or the browser has lost it. */
+export function canRestoreFocus(origin: Element | null): boolean {
+  const active = deepestActiveElement()
+  return active === origin || !active?.isConnected || active === document.body || active === document.documentElement
+}
+
 export type InitialFocus =
   | 'first'
   | 'container'

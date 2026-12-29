@@ -9,6 +9,7 @@
  */
 
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import {
   type ReactNode,
   useCallback,
@@ -509,6 +510,7 @@ export function AttachmentComposer({
                   className="att-chip-remove"
                   data-attachment-id=${item.localId}
                   aria-label=${`${item.filename} 첨부 제거`}
+                  onKeyDown=${preventRepeatedEnter}
                   onClick=${() => handleRemove(item.localId, true)}
                 >
                   ×

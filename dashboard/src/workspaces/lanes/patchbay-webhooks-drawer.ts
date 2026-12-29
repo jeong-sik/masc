@@ -2,7 +2,7 @@
  * and the delivery history for the selected installation. */
 
 import { html } from '../../lib/html'
-import { deepestActiveElement } from '../../lib/focus-scope'
+import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
@@ -230,11 +230,12 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   useLayoutEffect(() => {
     if (!open) return
     const active = deepestActiveElement()
-    openerRef.current = active instanceof HTMLElement && !drawerRef.current?.contains(active) ? active : null
+    const drawer = drawerRef.current
+    openerRef.current = active instanceof HTMLElement && !drawer?.contains(active) ? active : null
     return () => {
       const opener = openerRef.current
       openerRef.current = null
-      if (opener?.isConnected) opener.focus()
+      if (opener?.isConnected && (canRestoreFocus(opener) || drawer?.contains(deepestActiveElement()))) opener.focus()
     }
   }, [open])
 
@@ -256,6 +257,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       }
       event.preventDefault()
       event.stopPropagation()
+      if (createBusy) return
       if (createOpen && drawerTab !== 'wizard' && drawerTab !== 'logs') {
         setCreateOpen(false)
         setCreateError(null)
@@ -266,7 +268,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [open, onClose, createOpen, drawerTab])
+  }, [open, onClose, createOpen, createBusy, drawerTab])
 
   useEffect(() => {
     if (tabSyncKey !== null) setCreateOpen(false)

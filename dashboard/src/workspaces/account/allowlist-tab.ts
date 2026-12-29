@@ -4,6 +4,8 @@
  */
 
 import { html } from '../../lib/html'
+import { canRestoreFocus } from '../../lib/focus-scope'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import {
   type ReactElement,
   useCallback,
@@ -44,7 +46,7 @@ export function AllowlistTab(): ReactElement {
   const loadAbortRef = useRef<AbortController | null>(null)
   const identifierInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
-  const pendingRemoveFocusRef = useRef<{ readonly nextId: string | null } | null>(null)
+  const pendingRemoveFocusRef = useRef<{ readonly nextId: string | null; readonly origin: HTMLButtonElement; readonly epoch: number } | null>(null)
 
   const reload = useCallback(async () => {
     loadAbortRef.current?.abort()
@@ -62,6 +64,7 @@ export function AllowlistTab(): ReactElement {
       setError(res.error.message)
     }
     setLoading(false)
+    return res.ok
   }, [])
 
   useEffect(() => {
@@ -123,10 +126,11 @@ export function AllowlistTab(): ReactElement {
   }
 
   useEffect(() => {
-    if (loading) return
+    if (loading || removingId !== null) return
     const pending = pendingRemoveFocusRef.current
     if (!pending) return
     pendingRemoveFocusRef.current = null
+    if (!isEpochCurrent(pending.epoch) || !canRestoreFocus(pending.origin)) return
     if (pending.nextId !== null) {
       const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-allowlist-id] button')
       const match = buttons
@@ -141,9 +145,9 @@ export function AllowlistTab(): ReactElement {
     if (identifierInputRef.current?.isConnected) {
       identifierInputRef.current.focus()
     }
-  }, [entries, loading])
+  }, [entries, loading, removingId])
 
-  const handleRemove = async (id: string) => {
+  const handleRemove = async (id: string, origin: HTMLButtonElement) => {
     const removable = entries.filter((entry) => entry.status.kind === 'open' || entry.status.kind === 'removal_pending')
     const idx = removable.findIndex((entry) => entry.id === id)
     const remaining = removable.filter((entry) => entry.id !== id)
@@ -159,11 +163,12 @@ export function AllowlistTab(): ReactElement {
         setError(res.error.message)
         return
       }
-      pendingRemoveFocusRef.current = { nextId: nextEntry?.id ?? null }
       pushShellToast(`허용 목록 항목을 제거했습니다 (${id}).`, 'info')
-      await reload()
+      if (await reload() && mountedRef.current && isEpochCurrent(startEpoch)) {
+        pendingRemoveFocusRef.current = { nextId: nextEntry?.id ?? null, origin, epoch: startEpoch }
+      }
     } finally {
-      if (mountedRef.current) setRemovingId(null)
+      if (mountedRef.current && isEpochCurrent(startEpoch)) setRemovingId(null)
     }
   }
 
@@ -260,7 +265,8 @@ export function AllowlistTab(): ReactElement {
                             className="btn-ghost"
                             disabled=${removingId === entry.id}
                             aria-busy=${removingId === entry.id}
-                            onClick=${() => { void handleRemove(entry.id) }}
+                            onKeyDown=${preventRepeatedEnter}
+                            onClick=${(event: { currentTarget: HTMLButtonElement }) => { void handleRemove(entry.id, event.currentTarget) }}
                           >
                             ${removingId === entry.id ? '제거하는 중…' : '제거'}
                           </button>

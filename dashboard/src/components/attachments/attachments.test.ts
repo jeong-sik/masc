@@ -1321,6 +1321,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     })
     expect(view.queryByRole('button', { name: 'first.png 첨부 제거' })).toBeNull()
     expect(document.activeElement).toBe(removeSecond)
+    expect(fireEvent.keyDown(removeSecond, { key: 'Enter', repeat: true })).toBe(false)
 
     act(() => {
       fireEvent.click(removeSecond)

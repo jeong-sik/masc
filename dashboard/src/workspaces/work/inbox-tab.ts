@@ -17,6 +17,7 @@
 
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { canRestoreFocus } from '../../lib/focus-scope'
 import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
@@ -794,7 +795,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const externalGateSelectRef = useRef<HTMLSelectElement>(null)
   const gateSummaryRef = useRef<HTMLElement>(null)
   const ruleDeleteBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
-  const pendingRuleFocusRef = useRef<{ readonly deletedId: string; readonly target: string | 'summary' } | null>(null)
+  const pendingRuleFocusRef = useRef<{ readonly deletedId: string; readonly target: string; readonly origin: HTMLButtonElement; readonly epoch: number } | null>(null)
   useShortcutSearchTarget(inboxRootRef)
   const [searchQuery, setSearchQuery] = useState('')
   const normalizedSearch = searchQuery.trim().toLowerCase()
@@ -935,13 +936,14 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
-    await Promise.all(sources.map(async (source) => {
+    return Promise.all(sources.map(async (source) => {
       const rejected = rejectedSourceEpoch.current
       if (reason === 'sse' && rejected.get(source) === epoch) return
       const result = await refreshInboxSource(source, reason)
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
       if (result.kind === 'value') rejected.delete(source)
+      return result
     }))
   }, [availableSources, epoch])
 
@@ -1208,9 +1210,9 @@ export function InboxTab(props: WorkspaceViewProps) {
     }
   }
 
-  const handleDeleteApprovalRule = async (rule: KeeperApprovalRule, nextFocusTarget: string | 'summary') => {
+  const handleDeleteApprovalRule = async (rule: KeeperApprovalRule, nextFocusTarget: string, origin: HTMLButtonElement) => {
     if (!isAdminNow() || !canSend(null)) return
-    pendingRuleFocusRef.current = { deletedId: rule.id, target: nextFocusTarget }
+    pendingRuleFocusRef.current = null
     begin(null)
     try {
       const res = await deleteGateApprovalRule(rule.id)
@@ -1219,9 +1221,11 @@ export function InboxTab(props: WorkspaceViewProps) {
       report(null, auditFailed ? 'err' : 'ok', auditFailed
         ? `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨 · 감사 기록 저장 실패`
         : `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨`)
-      await loadInbox('manual', ['channel_gate'])
+      const [refreshed] = await loadInbox('manual', ['channel_gate']) ?? []
+      if (isEpochCurrent(epoch) && refreshed?.kind === 'value' && !refreshed.stale && !refreshed.refreshError) {
+        pendingRuleFocusRef.current = { deletedId: rule.id, target: nextFocusTarget, origin, epoch }
+      }
     } catch (err) {
-      pendingRuleFocusRef.current = null
       if (!isEpochCurrent(epoch)) return
       report(null, 'err', `승인 규칙 삭제 실패: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -1433,9 +1437,10 @@ export function InboxTab(props: WorkspaceViewProps) {
   const approvalRules = gate?.approvalRules
   useLayoutEffect(() => {
     const pendingFocus = pendingRuleFocusRef.current
-    if (pendingFocus === null || approvalRules === undefined) return
-    if (approvalRules.some((r) => r.id === pendingFocus.deletedId)) return
+    if (pendingFocus === null || areGateSettingsSending) return
     pendingRuleFocusRef.current = null
+    if (!isEpochCurrent(pendingFocus.epoch) || !canRestoreFocus(pendingFocus.origin)
+      || gate?.rulesError || !approvalRules || approvalRules.some((r) => r.id === pendingFocus.deletedId)) return
     if (pendingFocus.target !== 'summary') {
       const btn = ruleDeleteBtnRefs.current.get(pendingFocus.target)
       if (btn?.isConnected) {
@@ -1444,7 +1449,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       }
     }
     if (gateSummaryRef.current?.isConnected) gateSummaryRef.current.focus()
-  }, [approvalRules])
+  }, [approvalRules, areGateSettingsSending, epoch, gate?.rulesError])
 
   if (filter === 'audit') {
     return html`
@@ -1899,7 +1904,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       if (!isDismissEscape(e)) return
                       e.preventDefault()
                       e.stopPropagation()
-                      cancelAlwaysAllow('workspace')
+                      if (!areGateSettingsSending) cancelAlwaysAllow('workspace')
                     }}
                   >
                     <span className="wk-muted-sm">모든 Gate 요청을 자동 허용하시겠습니까?</span>
@@ -1962,7 +1967,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       if (!isDismissEscape(e)) return
                       e.preventDefault()
                       e.stopPropagation()
-                      cancelAlwaysAllow('external')
+                      if (!areGateSettingsSending) cancelAlwaysAllow('external')
                     }}
                   >
                     <span className="wk-muted-sm">외부 Gate 요청을 모두 자동 허용하시겠습니까?</span>
@@ -2019,12 +2024,13 @@ export function InboxTab(props: WorkspaceViewProps) {
                         className="wk-btn-danger"
                         disabled=${areGateSettingsSending}
                         aria-busy=${areGateSettingsSending}
-                        onClick=${() => {
+                        onKeyDown=${preventRepeatedEnter}
+                        onClick=${(event: { currentTarget: HTMLButtonElement }) => {
                           const nextFocusTarget =
                             gate.approvalRules[ruleIdx + 1]?.id
                             ?? gate.approvalRules[ruleIdx - 1]?.id
                             ?? 'summary'
-                          void handleDeleteApprovalRule(rule, nextFocusTarget)
+                          void handleDeleteApprovalRule(rule, nextFocusTarget, event.currentTarget)
                         }}
                       >
                         규칙 삭제

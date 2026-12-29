@@ -6265,6 +6265,7 @@ describe('workspaces/work', () => {
     const operations: string[] = []
     const onInspect = vi.fn()
     const fingerprint = 'a'.repeat(64)
+    let ruleDeleted = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -6350,6 +6351,7 @@ describe('workspaces/work', () => {
         return jsonResponse({ ok: true, id: 'gate-1' })
       }
       if (url.startsWith('/api/v1/dashboard/gate/rules/delete') && method === 'POST') {
+        ruleDeleted = true
         return jsonResponse({
           ok: true,
           id: 'rule-1',
@@ -6396,9 +6398,9 @@ describe('workspaces/work', () => {
             },
             approvalRules: {
               __typename: 'DashboardGateApprovalRulesReady',
-              rules: [
+              rules: (ruleDeleted ? ['rule-2'] : ['rule-1', 'rule-2']).map(ruleId =>
                 gqlDashboardGateRule({
-                  ruleId: 'rule-1',
+                  ruleId,
                   keeperName: 'sangsu',
                   toolName: 'masc_git_push',
                   requestFingerprint: fingerprint,
@@ -6407,7 +6409,7 @@ describe('workspaces/work', () => {
                   sourceApprovalId: 'gate-0',
                   expiresAt: null,
                 }),
-              ],
+              ),
             },
             hitl: gqlDashboardGateHitl({
               gateMode: { __typename: 'DashboardGateModeReady', mode: 'AUTO_JUDGE', configured: true },
@@ -6494,8 +6496,14 @@ describe('workspaces/work', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url.includes('/api/v1/dashboard/gate/retry'))).toBe(true)
 
     const delRuleBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '규칙 삭제')!
+    delRuleBtn.focus()
     delRuleBtn.click()
     await flushUi(8)
+    const remainingRuleButton = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '규칙 삭제')
+    expect(remainingRuleButton).toBeDefined()
+    expect(remainingRuleButton?.disabled).toBe(false)
+    expect(document.activeElement).toBe(remainingRuleButton)
     expect(calls.some((c) => c.method === 'POST' && c.url.includes('/api/v1/dashboard/gate/rules/delete'))).toBe(true)
     expect(container.textContent).toContain('승인 규칙 rule-1 (masc_git_push) 삭제됨')
 

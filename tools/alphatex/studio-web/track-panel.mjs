@@ -9,15 +9,13 @@ export function trackPanel(ui, repaint) {
   let gripWasVisible = false, restoring = false
   function sizes() {
     const row = tracks.querySelector('.ms-track-row')?.offsetHeight ?? 0
-    return { row, limit: Math.max(row, Math.min(tracks.scrollHeight, Math.floor(area.clientHeight / 2))) }
+    return { row, limit: Math.max(row, Math.min(tracks.scrollHeight, Math.round(area.clientHeight / 2))) }
   }
   function layout() {
     if (tracks.hidden) return
     const { row, limit } = sizes()
     grip.hidden = !row || limit <= row
     if (grip.hidden) return
-    if (requested !== undefined)
-      tracks.style.maxHeight = Math.min(Math.max(requested, row), limit) + 'px'
     const height = tracks.clientHeight
     grip.setAttribute('aria-valuemin', String(row))
     grip.setAttribute('aria-valuemax', String(limit))
@@ -26,7 +24,10 @@ export function trackPanel(ui, repaint) {
   }
   function size(height) {
     requested = height
+    // Let CSS cap the list before resize notifications. Changing its height
+    // in the observer would resize the very box being reported.
     if (height === undefined) tracks.style.removeProperty('max-height')
+    else tracks.style.maxHeight = 'min(' + Math.max(0, height) + 'px, 50cqh)'
     layout()
   }
   grip.onpointerdown = event => {

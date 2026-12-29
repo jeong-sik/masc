@@ -401,10 +401,25 @@ export async function checkInteraction(page, app, directory, fonts) {
   await showTracks(false)
   await page.setViewportSize({ width: 1440, height: 640 })
   await el('addMenu').locator('summary').click()
-  await el('addTrack').click()
-  await afterLayout()
+  // Chromium can report a resize loop on window without a Playwright pageerror.
+  const faults = await page.evaluateHandle(() => {
+    const errors = [], controller = new AbortController()
+    window.addEventListener('error', event => errors.push(event.message), { signal: controller.signal })
+    return { errors, controller }
+  })
+  try {
+    await el('addTrack').click()
+    await afterLayout()
+    assert.deepEqual(await faults.evaluate(({ errors }) => errors), [])
+  } finally {
+    await faults.evaluate(({ controller }) => controller.abort())
+    await faults.dispose()
+  }
   assert.equal(await lanes.count(), parts + 1)
-  assert(await rows.evaluate(node => node.clientHeight) < tall)
+  const shorter = await rows.evaluate(node => node.clientHeight)
+  const editorHeight = await el('document').evaluate(node => node.clientHeight)
+  assert(shorter > 0 && shorter < tall && shorter <= Math.ceil(editorHeight / 2))
+  assert.equal(Number(await grip.getAttribute('aria-valuenow')), shorter)
   assert(await rows.evaluate(node => node.scrollTop > 0 && Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) < 1),
     'A shorter viewport must still show the new part at the bottom of the reopened list')
   assert(await last.evaluate(node => {

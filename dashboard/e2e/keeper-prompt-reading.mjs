@@ -135,14 +135,20 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   const entries = captures.map(item => item.index)
   let records = turns
   let nextBodyReads = 0
+  let bodyReads = 0
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
     const url = new URL(route.request().url())
     switch (url.pathname.slice(base.length)) {
-      case 'turn-records': return route.fulfill({ json: records })
+      case 'turn-records': {
+        // The records endpoint lists the requested window oldest first.
+        const rows = records.entries.slice(0, Number(url.searchParams.get('limit') ?? records.count)).reverse()
+        return route.fulfill({ json: { ...records, entries: rows, count: rows.length } })
+      }
       case 'prompt-captures': return route.fulfill({ json: {
         schema: 'masc.prompt-capture-index.v1', keeper, count: entries.length, skipped_rows: 0, entries,
       } })
       case 'prompt-capture': {
+        bodyReads++
         if (url.searchParams.get('turn_ref') === next.body.turn_ref) {
           nextBodyReads++
           return route.fulfill({ json: next.body })
@@ -319,4 +325,51 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert(await selectionInView())
   await panel.scrollIntoViewIfNeeded()
   await capture(page, size + '-keeper-prompt-settled')
+
+  // A previous trace reused turn numbers. Only 52 preparations are
+  // available across the 60, 180 and 500 record windows.
+  const readsBeforeExpansion = bodyReads
+  const olderRows = Array.from({ length: 500 - records.count }, (_, i) => {
+    const absolute_turn = 500 - records.count - i
+    const identity = { absolute_turn, trace_id: 'earlier', turn_ref: 'earlier#' + absolute_turn }
+    const ts = template.ts - turns.count - i
+    if (entries.length < 52) entries.push({
+      ...captures[1].index, ...identity, captured_at: ts - 1, client_cache: { state: 'unreported' },
+    })
+    return { diff_vs_prev: null, record: {
+      ...template, ...identity, ts, ...counts(997, 0, 0),
+    } }
+  })
+  records = { ...records, entries: [...records.entries, ...olderRows], count: 500 }
+  announce()
+  const more = page.getByTestId('keeper-prompt-load-more')
+  const options = timeline.getByRole('option')
+  await options.nth(59).waitFor({ state: 'attached' })
+  await more.waitFor()
+  const oldestCapture = entries.at(-1).turn_ref
+  await page.getByTestId('keeper-prompt-compare-select')
+    .locator(`option[value="${oldestCapture}"]`).waitFor({ state: 'attached' })
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
+  assert.equal(await meter.getAttribute('aria-valuenow'), '547559')
+  await timeline.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-history')
+  for (const limit of [180, 500]) {
+    await more.click()
+    await options.nth(limit - 1).waitFor({ state: 'attached' })
+    assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
+    assert.equal(await meter.getAttribute('aria-valuemax'), '668816')
+  }
+  await more.waitFor({ state: 'detached' })
+  await timeline.press('End')
+  await page.getByTestId('keeper-prompt-turn-uncaptured').waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'earlier#1')
+  assert.equal(await meter.getAttribute('aria-valuenow'), '0')
+  assert.equal(await meter.getAttribute('aria-valuemax'), '997')
+  assert.equal(await page.getByTestId('keeper-prompt-block').count(), 0)
+  assert(await selectionInView())
+  await follow.check()
+  await panel.locator('[role="meter"][aria-valuenow="547559"]').waitFor()
+  assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
+  assert.equal(bodyReads, readsBeforeExpansion)
+  assert(await selectionInView())
 }

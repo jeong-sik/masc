@@ -1589,15 +1589,18 @@ let test_reply_memory_formation () =
   ignore (store_capture 6 ~result:structured_result ~name:memory_tool_name ~reply_request_node_id:exact_reply);
   let replace key value obj =
     `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc obj)) in
+  (* [tool_result_msg] parses JSON back out of the content when no
+     mirror is supplied. This case must reach the inline text reader. *)
   let plain json =
-    Message.tool_result_msg ~tool_use_id ~content:(Yojson.Safe.to_string json) () in
+    Message.make_message ~role:Tool ~tool_call_id:tool_use_id
+      [ ToolResult { tool_use_id; content = Yojson.Safe.to_string json
+                   ; outcome = Tool_succeeded; json = None; content_blocks = None } ] in
   let wrong_owner = { tool_result with tool_call_id = Some "another-owner" } in
   let mixed = { tool_result with content = tool_result.content @ [ Text "different result" ] } in
   let claim_row = Yojson.Safe.Util.(payload |> member "matches" |> to_list |> List.hd) in
   let forged = replace "matches" (`List [replace "text" (`String "a different claim") claim_row]) payload in
   let mirror = Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:forged () in
-  let duplicate =
-    `Assoc (("query", `String "a second query") :: Yojson.Safe.Util.to_assoc payload) |> plain in
+  let duplicate = `Assoc (("query", `String "a second query") :: Yojson.Safe.Util.to_assoc payload) in
   let wire_with rows =
     { wire with message_rows = Some { input_message_count = 2; source_indices_by_wire_row = rows } }
   in
@@ -1607,7 +1610,7 @@ let test_reply_memory_formation () =
   capture 7 wrong_owner;
   capture 8 mixed;
   capture 9 mirror;
-  capture 10 duplicate;
+  capture 10 (plain duplicate);
   capture 11 (plain forged);
   capture 12 ~input:(replace "query" (`String "other port") input) tool_result;
   capture 13 ~input:(replace "source" (`String "history") input) tool_result;
@@ -1735,6 +1738,9 @@ let test_reply_memory_formation () =
   in
   actual_search 23 (`Assoc ["query", `String " "]);
   actual_search 24 (`Assoc ["query", `String " 8935 "; "source", `String " ALL "]);
+  capture 25 (Message.tool_result_msg ~tool_use_id ~content:payload_text ~json:duplicate ());
+  ignore (expect "duplicate fields in the stored mirror make the artifact unreadable"
+            admin (path 25) 503 : string);
   let exact = expect "exact reply evidence" admin (path 1) 200 in
   check bool "private response cannot be cached" true
     (contains ~needle:"cache-control: no-store" (String.lowercase_ascii exact));
@@ -1875,8 +1881,7 @@ let test_automatic_reply_memory_formation () =
   check bool "a real fleet stamp was issued" true
     (Option.is_some fleet_context && (List.nth fleet_messages 1).metadata <> []);
   let stamped = Snapshot.bind_ordinary_digest ?fleet_context ~outside_text proof fleet_messages in
-  store ~messages:fleet_messages 6 ~automatic_memory_digest:stamped ~reply_request_node_id:reply ~system_prompt;
-  store ~messages:[user; fresh] 7 ~automatic_memory_digest:stamped ~reply_request_node_id:reply ~system_prompt;
+  check bool "the issuer's actual projection can be bound" true (Option.is_some stamped);
   (* The original request was projected before compaction and its capture
      completes afterward, as when the provider is still running. *)
   supersede_fixture_memory config ~name:keeper_name ~old:(Types.memory_id_of_claim ordinary_claim)
@@ -1897,6 +1902,10 @@ let test_automatic_reply_memory_formation () =
     | [] -> fail "automatic digest has no facts"
   in
   store 5 ~automatic_memory_digest:(bind wrong_proof) ~reply_request_node_id:reply ~system_prompt;
+  (* A single trace appends in turn order. Its reader stops at the
+     first older turn, even when looking for a later stamped input. *)
+  store ~messages:fleet_messages 6 ~automatic_memory_digest:stamped ~reply_request_node_id:reply ~system_prompt;
+  store ~messages:[user; fresh] 7 ~automatic_memory_digest:stamped ~reply_request_node_id:reply ~system_prompt;
   let turn_ref turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn in
   let path ?(index = "2") turn =
     Uri.with_query'

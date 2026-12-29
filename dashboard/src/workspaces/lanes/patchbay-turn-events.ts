@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import type { TurnApproval, TurnApprovals } from '../../api/patchbay-turn-approvals'
-import { formatDateTimeKo, formatDuration, SECONDS_PER_MINUTE } from '../../lib/format-time'
+import { formatDateTimeKo, formatDuration, SECONDS_PER_MINUTE, unixSecondsToDate } from '../../lib/format-time'
 import { approvalPhaseView, decisionSourceBadge, gateDecisionLabel } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
@@ -151,7 +151,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
     <ol className="pb-run-events" aria-label="승인과 도구의 시간순 기록">
       ${records.map(({ at, kind, tool, label, href, linked }, i) => html`
         <li key=${href ?? i} data-follow-up=${linked || undefined}>
-          <time>${formatDateTimeKo(at, true)}</time>
+          <time dateTime=${unixSecondsToDate(at).toJSON()}>${formatDateTimeKo(at, true)}</time>
           <span>${kind}</span>
           <code>${tool}</code>
           ${href ? html`<a href=${href}>${label} ↗</a>` : html`<strong>${label}</strong>`}

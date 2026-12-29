@@ -269,7 +269,14 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   const events = trace.getByRole('list', { name: '승인과 도구의 시간순 기록' })
   await events.getByText('keeper_surface_read', { exact: true }).waitFor()
   await events.getByRole('listitem').filter({ hasText: '후속 도구 결과' }).getByText('keeper_surface_post', { exact: true }).waitFor()
-  assert.deepEqual(callReads, [turnRef, follow.turnRef])
+  // The requests are independent. Check their identities and multiplicity,
+  // then check the rendered chronology against the actual event clocks.
+  assert.deepEqual(callReads.toSorted(), [turnRef, follow.turnRef].toSorted())
+  const moments = await events.locator('time').evaluateAll(nodes => nodes.map(node => Date.parse(node.dateTime) / 1000))
+  assert.ok(moments.every((t, i) => Number.isFinite(t) && (i === 0 || t >= moments[i - 1])),
+    'Time must advance even when the follow-up read answers first')
+  assert.ok([1782522110, 1782522114, follow.openedAt, follow.openedAt + 2, follow.closedAt].every(t => moments.includes(t)),
+    'The original close, later decision and follow-up execution must all be visible')
   assert.ok(decodeURIComponent(await events.getByRole('link').getAttribute('href')).includes(follow.turnRef))
   assert.equal(await trace.getByText(/other_turn/).count(), 0)
   assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'The turn fits its rack')

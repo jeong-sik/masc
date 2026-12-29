@@ -1,4 +1,4 @@
-import { sampleScore,sequence } from './scroll-study.mjs'
+import { sampleScore,reloadStudy,sequence } from './scroll-study.mjs'
 
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -57,19 +57,29 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 // Keep the actual project data and bridge; only the route responses and the rendering experiment vary.
+
 export async function checkStudioPage(parent,options){
- const f=longScore('Comparison',152)
- const initial=project({name:f.name,data:f.buffer.toString('base64')},'preview')
- for(const [n,mode] of sequence(["base","paced","quiet","split","strict","pacedStrict","svg"]).entries()){
-   await studioSession(parent,{...options,initial,mode},(page,app)=>sampleScore(page,app,mode,n))
- }
+  const fixture=(title,m,id)=>{
+    const f=longScore(title,m)
+    return project({name:f.name,data:f.buffer.toString('base64')},id)
+  }
+  const initial=fixture('Comparison',152,'preview'),other=fixture('Different score',16,'other')
+  let restoreFault
+  const pairs=sequence(["base","change","warm","layer","long","warmSplit","contain","skip"])
+  for(const [n,mode] of pairs.entries()){
+    await studioSession(parent,{...options,initial,other,mode},async(page,app)=>{
+      await sampleScore(page,app,mode,n)
+      if(mode==='base'||mode==='change')try{await reloadStudy(page,app,mode,n)}catch(e){console.error('RESTORE_ISSUE',mode,String(e));restoreFault??=e}
+    })
+  }
+  if(restoreFault)throw restoreFault
 }
-async function studioSession(parent, { prefix, url, serveScore, directory, initial, mode, touch=false }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, initial, other, mode, touch=false }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: touch ? {width:390,height:844}:{ width: 1512, height: 982 },hasTouch:touch,isMobile:touch,acceptDownloads:true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
-  const projects = new Map([[initial.id, initial]])
+  const projects = new Map([[initial.id, initial],[other.id,other]])
   const page = await context.newPage()
   await page.addInitScript(v=>{window.__mode=v},mode)
   await page.addInitScript(()=>{globalThis.__faults=[];window.addEventListener('error',e=>globalThis.__faults.push([globalThis.__stage||'init',e.message]))})
@@ -98,7 +108,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory, initi
         protocol: 1, installed: true, revision, lanes: [lane],
       } })
       if (path === 'assets/' + revision + '/studio.mjs')
-        return route.fulfill({ contentType: 'text/javascript', body: 'export * from ' + JSON.stringify(url + 'studio-web/studio.mjs') })
+        return route.fulfill({ contentType: 'text/javascript', body: 'export * from ' + JSON.stringify(url + (mode==='base'?'studio-web/studio-before.mjs':'studio-web/studio.mjs')) })
       if (path === 'assets/' + revision + '/studio.css')
         return route.fulfill({ contentType: 'text/css', body: '@import "' + url + 'studio-web/studio.css";' })
       if (path.startsWith('instruments/')) {

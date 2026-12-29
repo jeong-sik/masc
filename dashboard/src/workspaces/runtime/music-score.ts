@@ -40,9 +40,12 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
 
 
   const mode:string=(window as any).__mode??'base'
-  const base=mode==='base'||mode==='strict'
-  if(mode==='strict'||mode==='pacedStrict')target.style.contain='strict'
-  if(mode==='svg')for(const node of pending.keys())node.style.contain='strict'
+  const base=mode==='base'
+  const split=mode==='change'||mode==='layer'||mode==='warmSplit'
+  const warm=mode==='warm'||mode==='warmSplit'||mode==='long'
+  const lead=mode==='long'?4:warm?2:1
+  if(mode==='layer'||mode==='contain')target.style.contain='strict'
+  if(mode==='skip')for(const node of pending.keys())node.style.contentVisibility='auto'
   type Candidate={node:SVGSVGElement,part:Part,gap:number}
   let spare:Candidate[]=[]
   let cached:{node:SVGSVGElement,svg:SVGSVGElement}|undefined
@@ -58,7 +61,7 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
     if(background){
       const row=spare[0]
       if(row){
-        if(mode==='split'&&cached?.node!==row.node){
+        if(split&&cached?.node!==row.node){
           const svg=frame(row.part)
           paint(svg,sheet.svg(row.part))
           cached={node:row.node,svg}
@@ -76,7 +79,7 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
       const xgap=Math.max(0,x-part.x-part.width,part.x-(x+w))
       const ygap=Math.max(0,y-part.y-part.height,part.y-(y+h))
       if(all||xgap<=w*ready&&ygap<=h*ready)draw(node,part)
-      else if(w&&h&&!base&&xgap<=w&&ygap<=h)spare.push({node,part,gap:xgap+ygap})
+      else if(w&&h&&!base&&xgap<=w*lead&&ygap<=h*lead)spare.push({node,part,gap:xgap+ygap})
     }
     spare.sort((a,b)=>a.gap-b.gap)
     return pending.size
@@ -85,10 +88,10 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
   function queue(work:()=>void){
     if(!spare.length||cancel)return
     const done=()=>{cancel=undefined; work()}
-    if(mode==='quiet'&&typeof window.requestIdleCallback==='function'){
+    if(mode==='idleSplit'&&typeof window.requestIdleCallback==='function'){
       const id=window.requestIdleCallback(done)
       cancel=()=>window.cancelIdleCallback(id)
-    }else if(mode==='quiet'||(mode==='split'&&!cached)){
+    }else if(mode==='quiet'||mode==='warm'||mode==='skip'||mode==='contain'||mode==='long'||(split&&!cached)){
       const id=requestAnimationFrame(()=>{
         const timer=window.setTimeout(done,0)
         cancel=()=>window.clearTimeout(timer)

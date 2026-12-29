@@ -65,6 +65,7 @@ function Drawn({ board, design, draft, index }: {
   board: Board; design: string; draft: Draft; index: ReturnType<typeof indexStory>
 }) {
   const { installationId, shelf } = board
+  if((window as any).__counts)(window as any).__counts.drawn++
   const from = draft.from === null ? undefined : index.byNumber.get(draft.from)
   // The store lists drafts in descending number order, including partial pages.
   const family = draft.from === null ? [] : index.children.get(draft.from) ?? []
@@ -217,13 +218,25 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : undefined
   const story = useMemo(() => design === undefined ? [] : storyOf(design), [design])
-  const words = design && board.pins.of(name)
+  const ctx=window as any
+  if(ctx.__counts)ctx.__counts.story++
+  const noise=['memo','share','hold'].includes(ctx.__mode)?null:{}
+  const words=useMemo(()=>design && board.pins.of(name),[design,board,name,noise])
   const index = useMemo(() => indexStory(design?.drafts ?? [], words ?? []), [design?.drafts, words])
   const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole
 
   useEffect(() => store.watchDesign(name), [store, name])
   useNear(table, shelf)
+  const cards=useMemo(()=>html`      <ol className="db-story" aria-label="내력, 새것부터">
+        ${design !== undefined && story.map((event) => {
+          switch (event.kind) {
+            case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} draft=${event.draft} index=${index} />`
+            case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
+            case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
+          }
+        })}
+      </ol>`,[design,board,story,name,index,window.innerWidth,noise])
 
   return html`
     <div ref=${table} className="db-table" onScroll=${onScroll}>
@@ -237,15 +250,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>
         <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}
-      <ol className="db-story" aria-label="내력, 새것부터">
-        ${design !== undefined && story.map((event) => {
-          switch (event.kind) {
-            case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${name} draft=${event.draft} index=${index} />`
-            case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
-            case 'release': return html`<${Out} key=${`release-${event.release.version}`} board=${board} design=${name} release=${event.release} />`
-          }
-        })}
-      </ol>
+      ${cards}
       ${!whole && trouble === undefined && html`<p role="status">내력을 읽고 있습니다.</p>`}
       ${whole && story.length === 0 && html`<p role="status">아직 시안이 없습니다.</p>`}
     </div>`

@@ -190,10 +190,11 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
         const last=[...el.querySelectorAll('.db-drawn')].at(-1)?.getBoundingClientRect()
         runs.push({step,gaps,elapsed,y:el.scrollTop,seen:!!last&&last.top<innerHeight&&last.bottom>0,added})
       }
-      return{height,end,count,initial,imgs,ready,finish:active(),runs,mount:window.__historyView}
+      return{height,end,count,initial,imgs,ready,finish:active(),runs,mount:window.__historyView,counts:window.__counts}
     })
     console.info('FRAME_BOARD '+JSON.stringify({mode,n,...result}))
-    if (mode!=='noPictures'&&mode!=='bg') {
+    const screens = []
+    for(let j=0;j<3;j++){
       const last=table.locator('.db-drawn>a').last()
       await last.evaluate(node=>{
         node.addEventListener('click',()=>{
@@ -211,8 +212,38 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       })
       await last.click()
       await page.waitForFunction(()=>window.__move?.decoded!==undefined&&window.__move?.show2!==undefined)
-      console.info('FRAME_DRAFT '+JSON.stringify({mode,n,...await page.evaluate(()=>window.__move)}))
+      const moved=await page.evaluate(()=>window.__move)
+      await page.evaluate(async()=>{
+        await new Promise(requestAnimationFrame)
+        await new Promise(requestAnimationFrame)
+        window.__counts={story:0,drawn:0,leaf:0,checks:0,updated:0}
+        const d=window.__back={at:performance.now(),times:[],counts:[]}
+        const obs=new MutationObserver(()=>{
+          if(!document.querySelector('.db-drawn .db-leaf img'))return
+          d.show=+(performance.now()-d.at).toFixed(1)
+          obs.disconnect()
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{d.after=+(performance.now()-d.at).toFixed(1)}))
+        })
+        obs.observe(document.body,{childList:true,subtree:true})
+        const tick=()=>{
+          d.times.push(+(performance.now()-d.at).toFixed(1))
+          d.counts.push([window.__counts.story,window.__counts.drawn,window.__counts.leaf])
+          if(!d.ready||d.times.length<15)requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+        history.back()
+      })
+      await last.waitFor({state:'attached'})
+      await table.locator('.db-drawn .db-leaf img').first().waitFor({state:'attached'})
+      await page.waitForFunction(()=>window.__back?.after!==undefined && window.__back.times.length>=15)
+      const returned=await table.evaluate(el=>{
+        window.__back.ready=true
+        const rect=[...el.querySelectorAll('.db-drawn')].at(-1).getBoundingClientRect()
+        return{...window.__back,totals:window.__counts,visible:rect.top<innerHeight&&rect.bottom>0,y:el.scrollTop}
+      })
+      screens.push({moved,returned})
     }
+    console.info('FRAME_BACK '+JSON.stringify({mode,n,screens}))
     assert(result.count===160&&result.runs[0].seen&&result.runs[2].seen)
   } finally {
     designs.pop()
@@ -336,9 +367,10 @@ export async function checkDesignBoard({ page, origin, size, capture, mode,n }) 
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
-  const styles={"base":"","contained":".db-story>li{contain:layout style}","plain":".db-drawn{text-wrap:wrap!important}","opaque":".db-room{background-image:none!important}","promote":".db-table{will-change:scroll-position}","noPictures":".db-story img{visibility:hidden!important}","late":"","lazy":"","strict":".db-story .db-leaf{contain:strict}","sheet":".db-room .db-table{contain:layout paint style}","flat":".db-story .db-leaf,.db-story .db-remark>i{box-shadow:none!important}","noWatch":"","clip":".db-story .db-leaf{overflow:clip}","bg":""}
+  const styles={"base":"","stop":"","flat":".db-story .db-leaf,.db-story .db-remark>i{box-shadow:none!important}","both":".db-story .db-leaf,.db-story .db-remark>i{box-shadow:none!important}","edge":".db-story .db-leaf,.db-story .db-remark>i{box-shadow:none!important}.db-story .db-leaves.db-loose::before{content:\"\";top:100%;left:0;width:100%;height:4px;translate:0 0;clip-path:none;background:var(--db-drop)}","clip":".db-story .db-leaf{overflow:clip}","memo":"","share":"","hold":".db-story .db-leaf,.db-story .db-remark>i{box-shadow:none!important}.db-story .db-leaf{overflow:clip}"}
   await page.addInitScript(({mode,style})=>{
     window.__mode=mode
+    window.__counts={story:0,drawn:0,leaf:0,checks:0,updated:0}
     const d=window.__historyView={}
     const obs=new MutationObserver(()=>{
       const now=()=>+(performance.now()).toFixed(1)

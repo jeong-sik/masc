@@ -55,7 +55,15 @@ async function readPages<Page extends { readonly next_offset?: number }, T>(
     value = join(value, reply.value)
     const from = offset ?? 0
     offset = reply.value.next_offset !== undefined && reply.value.next_offset > from ? reply.value.next_offset : undefined
-    if (first || (offset === undefined && holds())) into.value = { kind: 'known', value, whole: offset === undefined }
+    if (first || (offset === undefined && holds())) {
+      const context=window as any
+      if(context.__counts)context.__counts.checks++
+      if(['share','lazy','hold'].includes(context.__mode)&&before.kind==='known'&&JSON.stringify(value)===JSON.stringify(before.value)){
+        if(context.__counts)context.__counts.updated++
+        value=before.value
+      }
+      into.value = { kind: 'known', value, whole: offset === undefined }
+    }
   } while (offset !== undefined)
 }
 

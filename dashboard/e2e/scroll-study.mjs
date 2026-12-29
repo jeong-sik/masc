@@ -75,3 +75,78 @@ export async function sampleScore(page,app,mode,n){
  console.info('FRAME_SCORE '+JSON.stringify({mode,n,...a}))
  assert(a.end>1000&&a.all>10&&a.finish===a.all&&a.runs[0].events>0&&!a.alerts)
 }
+
+export async function reloadStudy(page,app,mode,n){
+  const el=name=>app.locator('[data-el="'+name+'"]')
+  const at=async(value,check)=>{
+    await el('libraryMenu').locator('summary').click()
+    await el('library').evaluate((select,id)=>{
+      delete window.__restore
+      select.addEventListener('change',e=>{
+        if(e.target.value!==id)throw new Error('Wrong song')
+        const d=window.__restore={start:e.timeStamp,layouts:[],gaps:[]}
+        const holder=document.querySelector('[data-el=score]')
+        const host=document.querySelector('[data-el=document]')
+        const observer=new MutationObserver(events=>{
+          for(const ev of events)if(ev.target===holder&&Array.from(ev.addedNodes).some(node=>node.localName==='svg'))d.layouts.push([...ev.addedNodes].length)
+          if(!host.hasAttribute('aria-busy')&&events.some(ev=>ev.attributeName==='aria-busy')){
+            d.ready=+(performance.now()-d.start).toFixed(1)
+            d.profile=document.querySelector('[data-el=profile]').value
+            d.track=document.querySelector('[data-el=trackName]').textContent
+            d.view=document.querySelector('[data-el=sourceView]').getAttribute('aria-pressed')==='true'?'source':'roll'
+            d.ink=!!holder.querySelector('svg path')
+            observer.disconnect()
+            requestAnimationFrame(()=>requestAnimationFrame(()=>{d.next=+(performance.now()-d.start).toFixed(1)}))
+          }
+        })
+        observer.observe(host,{attributes:true,childList:true,subtree:true,attributeFilter:['aria-busy']})
+        let last=performance.now()
+        function step(){
+          const now=performance.now()
+          d.gaps.push(+(now-last).toFixed(1))
+          last=now
+          if(d.next===undefined)requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+      },{once:true,capture:true})
+    },value)
+    await el('library').selectOption(value)
+    await page.waitForFunction(()=>window.__restore?.next!==undefined)
+    const d=await page.evaluate(()=>window.__restore)
+    if(check){
+      console.info('FRAME_REOPEN '+JSON.stringify({mode,n,kind:check,...d}))
+      assert.equal(d.track,'Part 12')
+      assert.equal(d.view,check)
+      assert.equal(d.profile,'tab')
+      if(check==='source')assert(d.ink)
+    }
+    return d
+  }
+  await app.locator('.ms-track-row').last().locator('.ms-track-info button').first().click()
+  await el('profile').selectOption('tab')
+  await at('other')
+  await el('profile').selectOption('score-tab')
+  await at('preview','source')
+  const distant=await el('score').evaluate(async el=>{
+    const svgs=Array.from(el.querySelectorAll(':scope>svg'))
+    const loaded=()=>svgs.filter(s=>s.hasChildNodes()).length
+    const first=loaded()
+    const top=el.scrollHeight-el.clientHeight
+    let started,spent
+    el.addEventListener('scroll',()=>{started=performance.now()},{capture:true,once:true})
+    el.addEventListener('scroll',()=>{spent=performance.now()-started},{once:true})
+    el.scrollTop=top
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const h=el.clientHeight
+    const visible=svgs.filter(s=>parseFloat(s.style.top)+parseFloat(s.getAttribute('height'))>el.scrollTop+1&&parseFloat(s.style.top)<el.scrollTop+h-1)
+    return {first,after:loaded(),all:svgs.length,top,y:el.scrollTop,spent,cnt:visible.length,blank:visible.filter(s=>!s.hasChildNodes()).length}
+  })
+  console.info('FRAME_JUMP '+JSON.stringify({mode,n,...distant}))
+  assert(distant.top>0&&distant.cnt&&distant.y>distant.top-1&&!distant.blank)
+  await el('rollView').click()
+  await at('other')
+  await at('preview','roll')
+  await el('sourceView').click()
+  await el('score').locator('svg path').first().waitFor({state:'attached'})
+}

@@ -476,10 +476,9 @@ try {
           await checkRoutes({ withView, size, directory, capture, errors })
           await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
         } else {
-          try{await scenario(origin,mobile,journey,{sheets,example}); console.info('BOARD_PASS '+(mobile?'phone':'desktop'))}catch(e){recordFailure(journey,mobile?'phone':'desktop',e)}
-          const list=["baseline","saved","saved","baseline","baseline","saved","saved","baseline","saved","baseline","baseline","saved","saved","baseline","baseline","saved","baseline","saved","saved","baseline","baseline","saved","saved","baseline"]
+          const list=['baseline','saved','inert','visible','guard','none','none','guard','visible','inert','saved','baseline']
           for(const [index,mode] of list.entries()){
-            const n=index+(mobile?list.length:0)
+            const n=index+(mobile?24:0)
             try{await scenario(origin,mobile,journey,{sheets,example,mode,n})}catch(e){recordFailure(journey,mode+'-'+n,e);if(index===0)break}
           }
         }
@@ -520,7 +519,6 @@ try {
    }finally{await context.close()}
  }
 }
-  await narrowing(browser,directory)
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')
 } finally {

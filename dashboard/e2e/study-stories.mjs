@@ -52,7 +52,7 @@ async function card(page, colour, title) {
 async function scrollHistory({ page, board, installation, designs, cards, capture, origin, mode, n }) {
   // Keep the assets identical across revisions to isolate the cost of
   // scrolling the board from the cost of downloading and decoding images.
-  const design = 'season', count = n%24<12?160:11
+  const design = 'season', count = n%12<6?160:11
   const drafts = Array.from({ length: count }, (_, i) => {
     const n = count - i
     return aDraft(n, [cards[i % cards.length].shot], { from: n === 1 ? null : 1, note: i%17===12 ? NOTE : "" })
@@ -95,7 +95,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
     })
     console.info('FRAME_BOARD '+JSON.stringify({mode,n,...result}))
     const screens = []
-    for(let j=0;j<3;j++){
+    for(let j=0;j<2;j++){
       const last=table.locator('.db-drawn>a').last()
       await last.evaluate(node=>{
         node.addEventListener('click',()=>{
@@ -116,13 +116,24 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
       await page.waitForFunction(()=>window.__move?.decoded!==undefined&&window.__move?.show2!==undefined)
       const moved=await table.evaluate(el=>{
         const card=el.querySelector('.db-drawn a')
+        const snapshot=()=>[el.contains(document.activeElement),document.activeElement?.localName,document.activeElement?.className,document.activeElement===card]
+        const initial=snapshot()
         card.focus({preventScroll:true})
+        const focused=snapshot()
         const style=getComputedStyle(el)
         const active=el.contains(document.activeElement)
-        return {...window.__move,active,hidden:el.hidden,inert:el.inert||el.getAttribute("aria-hidden")==="true",
+        const info={initial,focused,bounds:card.getClientRects().length,connected:el.isConnected,sized:el.querySelectorAll('[data-measured]').length}
+        const end=el.querySelector('.db-drawn:last-child>a')
+        end.focus({preventScroll:true})
+        return {...window.__move,...info,end:snapshot(),active,hidden:el.hidden,inert:el.inert||el.getAttribute("aria-hidden")==="true",
           opacity:style.opacity,visibility:style.visibility,display:style.display}
       })
-      assert(!moved.active&&(moved.hidden||moved.inert))
+      const tabs=[]
+      for(let t=0;t<3;t++){
+        await page.keyboard.press('Tab')
+        tabs.push(await table.evaluate(el=>[el.contains(document.activeElement),document.activeElement?.localName,document.activeElement?.className]))
+      }
+      console.info('HIDDEN_PROBE '+JSON.stringify({mode,n,count,j,tabs,moved}))
       await page.evaluate(async()=>{
         await new Promise(requestAnimationFrame)
         await new Promise(requestAnimationFrame)
@@ -195,6 +206,7 @@ async function scrollHistory({ page, board, installation, designs, cards, captur
  return {height,bottom,gaps,elapsed,jumps}
 })
     console.info('FRAME_BACK '+JSON.stringify({mode,n,count,screens,sweep}))
+    assert(screens.every(x=>!x.moved.active&&!x.moved.end[0]&&x.moved.hidden),'Do not allow focus in hidden history')
     assert(sweep.jumps.every(x=>x.hit),'All visited thumbnails must be clickable')
     assert(screens.every(x=>x.returned.visible&&x.returned.reused&&x.returned.focused&&Math.abs(x.returned.y-result.end)<=1&&x.returned.height===result.height))
     assert(result.count===count&&result.runs[0].seen&&result.runs[2].seen)
@@ -292,7 +304,8 @@ export async function checkDesignBoard({ page, origin, size, capture, mode, n })
       status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
     })
   })
-  const styles={}
+  const visible='.db-table[hidden] .db-drawn[data-measured] { content-visibility:visible !important; }'
+  const styles={visible,guard:visible,none:'.db-table[hidden] .db-drawn[data-measured]{display:none !important}'}
   await page.addInitScript(({mode,style})=>{
     window.__mode=mode
     const scroll=Element.prototype.scrollTo

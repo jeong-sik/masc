@@ -171,6 +171,97 @@ let test_reported_observation observation expected () =
       check_cost (match cost with Some _ -> cost | None -> expected) actual)
       [None; Some 0.0; Some 0.25])
 
+let test_catalog_pricing_domain () =
+  let parse fields =
+    Model_catalog.of_toml_string ~source:"rate validation"
+      ({|[[models]]
+model_id = "pricing-row"
+base = "openai_chat"
+max_context_tokens = 4096
+|} ^ fields ^ "\n")
+  in
+  let validate fields = ignore (parse fields |> get) in
+  let bad fields = Alcotest.(check bool) fields true (Result.is_error (parse fields)) in
+  List.iter (fun name ->
+    validate (name ^ " = 0.0");
+    List.iter (fun value -> bad (name ^ " = " ^ value)) ["-0.1"; "nan"; "+inf"; "-inf"])
+    ["input_per_million"; "output_per_million"; "cache_read_multiplier";
+     "cache_write_multiplier"; "cache_write_1h_multiplier"; "cache_write_12h_multiplier"];
+  let tier n input output = Printf.sprintf
+      "long_context_threshold_tokens = %d\nlong_input_per_million = %s\nlong_output_per_million = %s"
+      n input output in
+  validate (tier 10 "0.0" "2.0");
+  bad (tier (-1) "1.0" "2.0");
+  bad (tier 10 "-1.0" "2.0");
+  bad (tier 10 "1.0" "nan")
+;;
+
+let test_cost_numeric_evidence () =
+  let free : Pricing.pricing =
+    { input_per_million = 0.; output_per_million = 0.; long_context = None
+    ; cache_write_multiplier = None; cache_write_1h_multiplier = None
+    ; cache_write_12h_multiplier = None; cache_read_multiplier = Some 0. }
+  in
+  let price ?(input = 1_000_000) ?(read = 0) ?(created = 0) pricing =
+    Pricing.estimate_cost ~pricing ~cache_writes:Provider_default ~input_tokens:input
+      ~output_tokens:1_000_000 ~cache_read_input_tokens:read ~cache_creation_input_tokens:created ()
+  in
+  let check label expected actual = Alcotest.(check bool) label true (expected = actual) in
+  check "explicitly free" (Pricing.Estimated 0.) (price free);
+  check "paid without intermediate overflow" (Pricing.Estimated Float.max_float)
+    (price {free with output_per_million = Float.max_float});
+  check "overflow" (Pricing.Incomplete [Unrepresentable_cost])
+    (price {free with input_per_million = Float.max_float; output_per_million = Float.max_float});
+  check "positive rate cannot round to a free call" (Pricing.Incomplete [Unrepresentable_cost])
+    (price ~input:1 { free with input_per_million = Float.next_after 0. 1. });
+  check "overlapping counts" (Pricing.Incomplete [Inconsistent_token_counts])
+    (price ~read:max_int ~created:1 ~input:max_int free);
+  List.iter (fun value ->
+    check "an invalid component cannot cancel a positive charge" (Pricing.Incomplete [Invalid_pricing])
+      (price {free with input_per_million = value; output_per_million = 5.});
+    check "a bad multiplier is not free" (Pricing.Incomplete [Invalid_pricing])
+      (price ~read:3 {free with cache_read_multiplier = Some value}))
+    [-1.; Float.nan; Float.infinity];
+  let model = "request-model" in
+  let selected = config (catalog 1.) in
+  let observe = Pricing.annotate_response_cost ~source:(Provider_config.pricing_source selected) in
+  let raw = response () in
+  let telemetry = Option.get raw.telemetry in
+  let partial cost =
+    let raw = response ?cost () in
+    {raw with telemetry = Some {telemetry with reported_token_usage =
+        Some {reported_input_tokens = Some 1_000_000; reported_output_tokens = None}}}
+  in
+  let incomplete reason call =
+    let actual = observe (observe call) in
+    check_cost None actual;
+    check "cause retained" [reason] (Option.get actual.telemetry).pricing_issues
+  in
+  incomplete Pricing.Unreported_token_counts (partial None);
+  check_cost (Some 0.) (observe (partial (Some 0.)));
+  List.iter (fun cost -> incomplete Pricing.Invalid_provider_charge (response ~cost ()))
+    [-1.; Float.nan; Float.infinity];
+  let extreme =
+    let usage = Option.get raw.usage in
+    { raw with usage = Some {usage with input_tokens = max_int} }
+  in
+  let large = catalog 1e300 in
+  let overflow = Pricing.annotate_response_cost
+      ~source:(Provider_config.pricing_source (config large)) extreme in
+  check_cost None overflow;
+  check "overflow recorded" [Pricing.Unrepresentable_cost] (Option.get overflow.telemetry).pricing_issues;
+  let accumulate current_usage cost =
+    Agent_core.Agent_turn.accumulate_usage ~current_usage ~response_model:(Some model)
+      ~response_usage:(response ~cost ()).usage
+  in
+  let prior = accumulate Agent_core.Types.empty_usage Float.max_float in
+  List.iter (fun charge ->
+    let next = accumulate prior charge in
+    check "known subtotal retained" Float.max_float next.estimated_cost_usd;
+    check "total incomplete" (Some (Agent_core.Types.Pricing_unavailable model)) next.pricing_gap)
+    [Float.max_float; Float.infinity; Float.nan; -1.]
+;;
+
 let test_lifetime_allocation_bounds () =
   let pricing : Pricing.pricing =
     { input_per_million = 1.; output_per_million = 1.; long_context = None
@@ -223,6 +314,8 @@ let () = Alcotest.run "request pricing snapshot"
        test_reported_observation (Some (Llm_provider.Types.Provider_reported_model "returned-model")) (Some 12.0);
      "typed reported-model absence grants no estimate",
        test_reported_observation (Some Llm_provider.Types.Provider_model_not_reported) None;
+     "catalog rejects invalid pricing fields", test_catalog_pricing_domain;
+     "invalid, free, partial and unrepresentable costs", test_cost_numeric_evidence;
      "cache lifetime allocation must sum exactly", test_lifetime_allocation_bounds;
      "unobserved model grants no estimate",
        test_reported_observation None None]]

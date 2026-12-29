@@ -76,6 +76,7 @@ let make_telemetry ?timings ?request_latency_ms ?ttfrc_ms ?prefill_ms ()
   ; ttfrc_ms
   ; prefill_ms
   ; upstream_provider = None
+  ; pricing_issues = []
   ; total_token_mismatch = None
   ; tool_use_prompt_tokens = None
   }

@@ -328,6 +328,15 @@ let assemble_cost_event_payload
     float_field "tokens_per_second"
       (wall_tokens_per_second ~usage_missing ~output_tokens ~telemetry)
   in
+  let pricing_fields =
+    match usage_projection, telemetry, cost_usd with
+    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _),
+      Some { pricing_issues = (_ :: _ as issues); _ }, None when not usage_missing ->
+      [ "pricing_issues", `List (List.map
+          (fun issue -> `String (Agent_core.Types.pricing_issue_code issue)) issues) ]
+    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _
+      | Cost_ledger.Resolved_delta), (Some _ | None), (Some _ | None) -> []
+  in
   let cost_usd_source = classify_cost_usd_source ~usage_missing ~cost_usd in
   let now = Time_compat.now () in
   let usage =
@@ -372,6 +381,7 @@ let assemble_cost_event_payload
          (* Pricing-observation firewall: a usage-missing turn has no
             token or cost observation in the current row. *)
          ]
+         @ pricing_fields
          @ operation_fields
          @ attempt_fields
          @ conversation_fields

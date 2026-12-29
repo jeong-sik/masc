@@ -132,7 +132,8 @@ val provider_turn_ordinal : Types.agent_state -> int
 (** Accumulate observed response usage and already-annotated cost. [Some 0.0]
     is a known charge; [None] stays a pricing gap even when a catalog has rates.
     [response_model] only names that gap and grants no pricing authority.
-    Missing pricing never blocks the turn. A missing payload advances both the processed
+    An invalid charge or overflowing sum leaves the known subtotal and marks
+    the cost incomplete. Missing pricing never blocks the turn. A missing payload advances both the processed
     response count and its independent missing-payload count, preserving known
     subtotals. Payload coverage does not establish per-field reporting. *)
 val accumulate_usage

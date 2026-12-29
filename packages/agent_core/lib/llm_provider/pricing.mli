@@ -54,18 +54,22 @@ val pricing_for_model : source -> string -> pricing option
 (** Read the exact reported model from the captured catalog. A different
     reported ID never inherits the requested model's rates. *)
 
-(** Cache-price components that are required by observed usage but absent from
-    the selected catalog row. *)
-type cache_price_component =
+(** Missing cache components and invalid price observations. *)
+type pricing_issue = Types.pricing_issue =
   | Cache_creation
   | Cache_read
+  | Invalid_pricing
+  | Inconsistent_token_counts
+  | Unreported_token_counts
+  | Invalid_provider_charge
+  | Unrepresentable_cost
 
 (** A cost observation is either exact for the supplied usage or explicitly
     incomplete.  Missing cache multipliers matter only when the corresponding
     observed token count is non-zero. *)
 type cost_estimate =
   | Estimated of float
-  | Incomplete of cache_price_component list
+  | Incomplete of pricing_issue list
 
 (** Estimate USD cost from an explicit pricing value and provider token usage.
     [cache_writes] applies only when the provider supplied no lifetime detail.
@@ -75,7 +79,8 @@ type cost_estimate =
     A contradiction or missing multiplier is [Incomplete [Cache_creation]].
     This function never synthesizes a missing cache multiplier: a one-hour
     write on a row without [cache_write_1h_multiplier] is
-    [Incomplete [Cache_creation]]. *)
+    [Incomplete [Cache_creation]]. Invalid or conflicting counts, invalid
+    rates and unrepresentable amounts never yield an [Estimated] zero. *)
 val estimate_cost
   :  pricing:pricing
   -> cache_writes:cache_write_lifetime
@@ -103,7 +108,8 @@ val annotate_usage_cost
     absence grants no estimate, even when [response.model] contains a display
     fallback. An unavailable observation also grants no estimate; raw custom
     producers can capture their observation with [Types.with_reported_model].
-    Explicit charges always remain known. *)
+    A valid explicit charge takes precedence. Rejected charges and estimates
+    leave [usage.cost_usd] absent and record [telemetry.pricing_issues]. *)
 val annotate_response_cost
   :  source:source
   -> Types.api_response

@@ -1404,6 +1404,26 @@ type reported_cache_usage =
   }
 [@@deriving show, yojson]
 
+type pricing_issue =
+  | Cache_creation
+  | Cache_read
+  | Invalid_pricing
+  | Inconsistent_token_counts
+  | Unreported_token_counts
+  | Invalid_provider_charge
+  | Unrepresentable_cost
+[@@deriving show, yojson]
+
+let pricing_issue_code = function
+  | Cache_creation -> "cache_creation"
+  | Cache_read -> "cache_read"
+  | Invalid_pricing -> "invalid_pricing"
+  | Inconsistent_token_counts -> "inconsistent_token_counts"
+  | Unreported_token_counts -> "unreported_token_counts"
+  | Invalid_provider_charge -> "invalid_provider_charge"
+  | Unrepresentable_cost -> "unrepresentable_cost"
+;;
+
 type inference_telemetry =
   { system_fingerprint : string option
   ; timings : inference_timings option
@@ -1424,6 +1444,7 @@ type inference_telemetry =
   ; effective_context_window : int option
   ; cache_write_lifetime : cache_write_lifetime option [@default None]
   ; cache_write_breakdown : cache_write_breakdown option [@default None]
+  ; pricing_issues : pricing_issue list [@default []]
   ; provider_internal_action_count : int option
   ; ttfrc_ms : float option
   ; prefill_ms : float option
@@ -1461,6 +1482,7 @@ let default_inference_telemetry : inference_telemetry =
   ; effective_context_window = None
   ; cache_write_lifetime = None
   ; cache_write_breakdown = None
+  ; pricing_issues = []
   ; provider_internal_action_count = None
   ; ttfrc_ms = None
   ; prefill_ms = None

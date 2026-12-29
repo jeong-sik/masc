@@ -72,6 +72,7 @@ let invalid_tokens : Trust.t =
   Trust.Usage_untrusted [ "negative_input_tokens" ]
 
 let payload
+    ?telemetry
     ?(input_tokens = 0)
     ?(output_tokens = 0)
     ?(cache_creation_input_tokens = 0)
@@ -82,6 +83,7 @@ let payload
     () =
   (Cost_events.assemble_cost_event_payload
     ~agent_name:"test_agent"
+    ?telemetry
     ~task_id:None
     ~trace_id:"test-trace"
     ~keeper_turn_id:1
@@ -161,6 +163,17 @@ let test_absent_cost_is_unreported () =
     (string_field p "cost_status");
   check string "absent cost keeps the unreported source"
     "agent_core_cost_unreported" (string_field p "cost_usd_source")
+
+let test_unrepresentable_cost_keeps_its_reason () =
+  let telemetry =
+    { Agent_core.Types.default_inference_telemetry with pricing_issues = [Unrepresentable_cost] }
+  in
+  let p = payload ~telemetry ~input_tokens:1 ~output_tokens:2 ~cost_usd:None
+      ~usage_trust:Trust.Usage_trusted () in
+  check string "cost remains unavailable" "agent_core_cost_unreported" (string_field p "cost_status");
+  check (list string) "request-level reason" ["unrepresentable_cost"]
+    Yojson.Safe.Util.(p |> member "pricing_issues" |> to_list |> List.map to_string)
+;;
 
 let test_cache_only_usage_distinguishes_zero_from_missing_cost () =
   List.iter
@@ -356,6 +369,7 @@ let test_native_decode_rate_uses_current_field_only () =
     ; ttfrc_ms = None
     ; prefill_ms = None
     ; upstream_provider = None
+    ; pricing_issues = []
     ; total_token_mismatch = None
     ; tool_use_prompt_tokens = None
     }
@@ -422,6 +436,7 @@ let test_timings_cache_fields_land_on_payload () =
     ; ttfrc_ms = None
     ; prefill_ms = None
     ; upstream_provider = None
+    ; pricing_issues = []
     ; total_token_mismatch = None
     ; tool_use_prompt_tokens = None
     }
@@ -1051,6 +1066,7 @@ let () =
             test_untrusted_tokens_zero_cost_stays_zero;
           test_case "reported zero cost is a reported cost" `Quick
             test_reported_zero_cost_is_reported;
+          test_case "invalid cost keeps its reason" `Quick test_unrepresentable_cost_keeps_its_reason;
           test_case "absent cost is unreported" `Quick
             test_absent_cost_is_unreported;
           test_case "cache-only usage distinguishes zero from missing cost" `Quick

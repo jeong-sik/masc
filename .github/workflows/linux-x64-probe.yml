@@ -122,6 +122,11 @@ jobs:
           driver_name=audio
           if [[ "$PROBE" == "radio-latecut" ]]; then driver_name=latecut; fi
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Locate one-frame audio and video markers in all three formats
+        if: inputs.target == 'radio-latecut'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/sync.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/sync.log"
       - name: Save independent receipts and received streams
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

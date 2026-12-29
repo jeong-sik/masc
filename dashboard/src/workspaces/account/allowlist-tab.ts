@@ -42,6 +42,9 @@ export function AllowlistTab(): ReactElement {
   const [loadedOnce, setLoadedOnce] = useState(false)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
+  const identifierInputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const pendingRemoveFocusRef = useRef<{ readonly nextId: string | null } | null>(null)
 
   const reload = useCallback(async () => {
     loadAbortRef.current?.abort()
@@ -67,6 +70,7 @@ export function AllowlistTab(): ReactElement {
     setLoadedOnce(false)
     setError(null)
     setRemovingId(null)
+    pendingRemoveFocusRef.current = null
     void reload()
     return () => {
       mountedRef.current = false
@@ -118,7 +122,34 @@ export function AllowlistTab(): ReactElement {
     }
   }
 
+  useEffect(() => {
+    if (loading) return
+    const pending = pendingRemoveFocusRef.current
+    if (!pending) return
+    pendingRemoveFocusRef.current = null
+    if (pending.nextId !== null) {
+      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-allowlist-id] button')
+      const match = buttons
+        ? Array.from(buttons).find((btn) => btn.closest<HTMLElement>('[data-allowlist-id]')?.dataset.allowlistId === pending.nextId)
+        : undefined
+      const target = match ?? buttons?.[0] ?? null
+      if (target?.isConnected) {
+        target.focus()
+        return
+      }
+    }
+    if (identifierInputRef.current?.isConnected) {
+      identifierInputRef.current.focus()
+    }
+  }, [entries, loading])
+
   const handleRemove = async (id: string) => {
+    const removable = entries.filter((entry) => entry.status.kind === 'open' || entry.status.kind === 'removal_pending')
+    const idx = removable.findIndex((entry) => entry.id === id)
+    const remaining = removable.filter((entry) => entry.id !== id)
+    const nextEntry = idx >= 0
+      ? (remaining[idx] ?? remaining[idx - 1] ?? null)
+      : (remaining[0] ?? null)
     const startEpoch = currentSessionEpoch()
     setRemovingId(id)
     try {
@@ -128,6 +159,7 @@ export function AllowlistTab(): ReactElement {
         setError(res.error.message)
         return
       }
+      pendingRemoveFocusRef.current = { nextId: nextEntry?.id ?? null }
       pushShellToast(`허용 목록 항목을 제거했습니다 (${id}).`, 'info')
       await reload()
     } finally {
@@ -169,8 +201,12 @@ export function AllowlistTab(): ReactElement {
             <label className="ap-field ap-field--grow">
               <span>${provider === 'google' ? 'Google sub' : 'GitHub 숫자 user_id'}</span>
               <input
+                ref=${identifierInputRef}
                 type="text"
                 className="ap-input mono"
+                spellCheck=${false}
+                autoCapitalize="off"
+                enterKeyHint="done"
                 required
                 placeholder=${provider === 'google' ? '109876543210987654321' : '1234567'}
                 value=${rawIdentifier}
@@ -180,7 +216,7 @@ export function AllowlistTab(): ReactElement {
 
             <${PermissionSetField} value=${permissionSetId} onChange=${setPermissionSetId} />
 
-            <button type="submit" className="btn-primary" disabled=${submitting}>
+            <button type="submit" className="btn-primary" disabled=${submitting} aria-busy=${submitting}>
               ${submitting ? '추가하는 중…' : '추가'}
             </button>
           </form>
@@ -199,7 +235,7 @@ export function AllowlistTab(): ReactElement {
           : entries.length === 0
             ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록된 허용 목록 항목이 없습니다.</p>`)
             : html`
-                <ul className="ap-acct-list">
+                <ul ref=${listRef} className="ap-acct-list">
                   ${entries.map((entry) => {
                     const canRemove = entry.status.kind === 'open' || entry.status.kind === 'removal_pending'
                     const joined = consumedBy(entry.status)
@@ -223,6 +259,7 @@ export function AllowlistTab(): ReactElement {
                             type="button"
                             className="btn-ghost"
                             disabled=${removingId === entry.id}
+                            aria-busy=${removingId === entry.id}
                             onClick=${() => { void handleRemove(entry.id) }}
                           >
                             ${removingId === entry.id ? '제거하는 중…' : '제거'}

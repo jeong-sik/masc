@@ -836,3 +836,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
     transition: none;
   }
 }
+
+:root[data-reduce-motion="on"] .mg-shell--atlas :is(.mg-node, .mg-node-rect, .mg-edge-path, .mg-cat-btn, .mg-seg-btn) {
+  transition: none;
+}

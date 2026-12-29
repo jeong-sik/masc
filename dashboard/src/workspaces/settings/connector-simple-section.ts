@@ -13,7 +13,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
-import { focusNavigationControl } from '../../lib/keyboard'
+import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   bindRequestBody,
@@ -341,6 +341,22 @@ export function SimpleConnectorSection({
   const [telegramTokenSaving, setTelegramTokenSaving] = useState(false)
   const [telegramTokenDeleting, setTelegramTokenDeleting] = useState(false)
   const [telegramTokenFeedback, setTelegramTokenFeedback] = useState<FeedbackBanner | null>(null)
+  const telegramDeleteBtnRef = useRef<HTMLButtonElement>(null)
+  const restoreTelegramDeleteFocusRef = useRef(false)
+
+  useEffect(() => {
+    if (confirmDeleteTelegramToken || !restoreTelegramDeleteFocusRef.current) return
+    restoreTelegramDeleteFocusRef.current = false
+    if (telegramDeleteBtnRef.current?.isConnected) {
+      telegramDeleteBtnRef.current.focus()
+    }
+  }, [confirmDeleteTelegramToken])
+
+  const cancelTelegramDeleteConfirm = () => {
+    restoreTelegramDeleteFocusRef.current = true
+    setConfirmDeleteTelegramToken(false)
+    setTelegramTokenFeedback(null)
+  }
 
   // iMessage config form state (`imessageSelfChatGuid` is write-only so masked/env PII never round-trips)
   const [imessageReplyMode, setImessageReplyMode] = useState(serverImessageConfig.reply_mode)
@@ -962,6 +978,7 @@ export function SimpleConnectorSection({
                 </button>
                 ${row.credential_source === 'file' && html`
                   <button
+                    ref=${telegramDeleteBtnRef}
                     type="button"
                     className="btn-danger btn-sm"
                     data-testid="telegram-token-delete-btn"
@@ -986,6 +1003,13 @@ export function SimpleConnectorSection({
               role="region"
               aria-label="저장된 Telegram 봇 토큰 삭제 확인"
               data-testid="telegram-token-delete-confirm-bar"
+              onKeyDown=${(e: ReactKeyboardEvent) => {
+                if (!isDismissEscape(e) || telegramTokenBusy) return
+                e.preventDefault()
+                e.stopPropagation()
+                e.nativeEvent.stopPropagation()
+                cancelTelegramDeleteConfirm()
+              }}
             >
               <span className="conn-confirm-text">
                 저장된 Telegram 봇 토큰을 지웁니다. 환경변수에 토큰이 없으면 Telegram 연결이 끊깁니다.
@@ -996,6 +1020,7 @@ export function SimpleConnectorSection({
                   className="btn-danger btn-sm"
                   data-testid="telegram-token-delete-confirm"
                   disabled=${telegramTokenBusy}
+                  aria-busy=${telegramTokenDeleting}
                   onClick=${() => void handleTelegramTokenDelete()}
                 >
                   ${telegramTokenDeleting ? '삭제 중…' : '삭제 확인'}
@@ -1004,11 +1029,9 @@ export function SimpleConnectorSection({
                   type="button"
                   className="btn-ghost btn-sm"
                   data-testid="telegram-token-delete-cancel"
+                  autoFocus=${true}
                   disabled=${telegramTokenBusy}
-                  onClick=${() => {
-                    setConfirmDeleteTelegramToken(false)
-                    setTelegramTokenFeedback(null)
-                  }}
+                  onClick=${cancelTelegramDeleteConfirm}
                 >
                   취소
                 </button>

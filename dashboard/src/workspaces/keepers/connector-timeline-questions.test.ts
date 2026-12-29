@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
+import { chatFrame, chatResponse, runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import type { KeeperResolvedApprovalItem } from '../../types/gate'
 import { gatePage } from './connector-decision-model'
 import { ConnectorTimeline } from './connector-timeline'
@@ -131,5 +131,75 @@ describe('Connector timeline questions', () => {
       tool: 'github_get_pr_info', execution_id: 'observed-call',
     }])
     expect(posts[0]).not.toMatch(/private-input|private-output|private-chat/)
+  })
+
+  it('retains focus on the next attachment remove button or textarea after removal and marks Send aria-busy while pending', async () => {
+    const manual = gate('manual', 18, { decision_source: 'human_operator' })
+    let operationId = ''
+    let resolveStream!: (res: Response) => void
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/keepers/chat/stream') {
+        operationId = JSON.parse(String(init?.body)).request_id
+        return new Promise<Response>((resolve) => {
+          resolveStream = resolve
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const view = render(timeline([first, manual]))
+    for (const box of view.getAllByRole('checkbox')) fireEvent.click(box)
+    fireEvent.click(view.getByRole('button', { name: 'Keeper에게 묻기' }))
+
+    const dialog = await view.findByRole('dialog')
+    const summary = within(dialog).getByText(/선택한 기록 2건/)
+    const details = summary.closest('details') as HTMLDetailsElement
+    details.open = true
+
+    const initialRemoves = within(details).getAllByRole('button', { name: /첨부 해제$/ })
+    expect(initialRemoves).toHaveLength(2)
+
+    // Removing the first attachment moves focus to the surviving second remove button
+    fireEvent.click(initialRemoves[0]!)
+    await waitFor(() => {
+      const remaining = within(details).getAllByRole('button', { name: /첨부 해제$/ })
+      expect(remaining).toHaveLength(1)
+      expect(document.activeElement).toBe(remaining[0])
+    })
+
+    // Removing the last attachment moves focus to the question textarea
+    const lastRemove = within(details).getByRole('button', { name: /첨부 해제$/ })
+    fireEvent.click(lastRemove)
+    const textarea = within(dialog).getByRole('textbox', { name: 'Keeper에게 할 질문' })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(textarea)
+    })
+
+    // Re-select a record, send a question, and verify Send button exposes aria-busy="true" while streaming
+    fireEvent.click(view.getByRole('button', { name: '질문 패널 닫기' }))
+    fireEvent.click(view.getAllByRole('checkbox')[0]!)
+    fireEvent.click(view.getByRole('button', { name: 'Keeper에게 묻기' }))
+    const openDialog = await view.findByRole('dialog')
+    const promptInput = within(openDialog).getByRole('textbox', { name: 'Keeper에게 할 질문' })
+    fireEvent.change(promptInput, { target: { value: '이 작업 결과 요약해 줘' } })
+    const sendBtn = within(openDialog).getByRole('button', { name: '보내기' })
+    fireEvent.click(sendBtn)
+
+    await waitFor(() => {
+      expect(sendBtn.getAttribute('aria-busy')).toBe('true')
+    })
+
+    await act(async () => {
+      resolveStream(chatResponse([
+        chatFrame(runStarted({ operationId, state: 'Running', queuedCount: 0 })),
+        chatFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: '요약 완료' }),
+        chatFrame(runFinished()),
+      ]))
+    })
+    await within(openDialog).findByText('요약 완료')
+    await waitFor(() => {
+      expect(sendBtn.getAttribute('aria-busy')).toBeNull()
+    })
   })
 })

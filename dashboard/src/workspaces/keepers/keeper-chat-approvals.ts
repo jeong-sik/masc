@@ -31,7 +31,7 @@ import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
 import { ADMIN_DECISION_LOCKED, GATE_DECISION_LOCKED, gateDecisionLabel, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
-import { isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { err, ok, type Result } from '../../lib/result'
 import { useSettled } from '../../lib/settled-press'
@@ -297,6 +297,14 @@ export function KeeperChatApprovals(props: {
   const [reasonFor, setReasonFor] = useState<string | null>(null)
   const [reasons, setReasons] = useState<Readonly<Record<string, string>>>({})
   const reasonInput = useRef<HTMLInputElement>(null)
+  const denyBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const closeReason = (id: string) => {
+    setReasonFor(null)
+    queueMicrotask(() => {
+      const btn = denyBtnRefs.current.get(id)
+      if (btn?.isConnected) btn.focus()
+    })
+  }
   useEffect(() => {
     if (reasonFor !== null) reasonInput.current?.focus()
   }, [reasonFor])
@@ -452,14 +460,20 @@ export function KeeperChatApprovals(props: {
                           type="button"
                           className="btn-primary ap-fast-btn"
                           disabled=${locked || busy || revision === null}
+                          aria-busy=${busy}
                           onClick=${press(() => void decide(row, { kind: 'approve' }))}
                         >
                           승인${hint && html` <kbd className="ap-kbd">/승인</kbd>`}
                         </button>
                         <button
+                          ref=${(el: HTMLButtonElement | null) => {
+                            if (el) denyBtnRefs.current.set(row.id, el)
+                            else denyBtnRefs.current.delete(row.id)
+                          }}
                           type="button"
                           className="btn-ghost ap-fast-btn ap-fast-deny"
                           disabled=${locked || busy || revision === null}
+                          aria-busy=${busy}
                           onClick=${press(() => {
                             if (row.kind === 'gate') askReason(row.id)
                             else void decide(row, { kind: 'deny', reason: '' })
@@ -489,10 +503,10 @@ export function KeeperChatApprovals(props: {
                             e.preventDefault()
                             // A second or a held Enter on 거절 lands here, on a reason that may be an old one.
                             if (!e.repeat) press(() => sendReason(row))()
-                          } else if (e.key === 'Escape') {
+                          } else if (isDismissEscape(e)) {
                             e.preventDefault()
                             e.stopPropagation()
-                            setReasonFor(null)
+                            closeReason(row.id)
                           }
                         }}
                       />
@@ -500,17 +514,18 @@ export function KeeperChatApprovals(props: {
                         type="button"
                         className="btn-ghost ap-fast-btn ap-fast-deny"
                         disabled=${busy || (reasons[row.id] ?? '').trim() === ''}
+                        aria-busy=${busy}
                         onClick=${press(() => sendReason(row))}
                       >거절 보내기</button>
-                      <button type="button" className="btn-ghost ap-fast-btn" onClick=${() => setReasonFor(null)}>취소</button>
+                      <button type="button" className="btn-ghost ap-fast-btn" onClick=${() => closeReason(row.id)}>취소</button>
                     </div>
                   `}
                 `}
               <//>
               ${unreadRow && (readFailure
                 ? html`
-                    <div className="ap-error" role="alert">
-                      ${request ? '판정 결과를' : '요청 내용을'} 읽지 못했습니다: ${readFailure.message}
+                    <div className="ap-error">
+                      <span role="alert">${request ? '판정 결과를' : '요청 내용을'} 읽지 못했습니다: ${readFailure.message}</span>
                       <button type="button" className="btn-ghost ap-fast-btn" onClick=${loadGateRequests}>다시 불러오기</button>
                     </div>
                   `

@@ -6,7 +6,15 @@
  */
 
 import { html } from '../lib/html'
-import { type ReactElement, useState, type SyntheticEvent } from 'react'
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
+import { isDismissEscape } from '../lib/keyboard'
 import {
   clearDismissedIncidents,
   dismissIncident,
@@ -24,6 +32,9 @@ function formatClock(ts: number): string {
 export function IncidentsOverlayBody(): ReactElement {
   const [filter, setFilter] = useState('')
   const [showDismissed, setShowDismissed] = useState(false)
+  const filterRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const pendingFocusRef = useRef<{ readonly nextId: string | null } | null>(null)
   const all = historicalIncidents.value
 
   const q = filter.trim().toLowerCase()
@@ -38,16 +49,67 @@ export function IncidentsOverlayBody(): ReactElement {
   })
   const dismissedCount = all.filter((i) => i.dismissed).length
 
+  useEffect(() => {
+    const pending = pendingFocusRef.current
+    if (!pending) return
+    pendingFocusRef.current = null
+    if (pending.nextId !== null) {
+      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-incident-dismiss]')
+      const match = buttons
+        ? Array.from(buttons).find((btn) => btn.dataset.incidentDismiss === pending.nextId)
+        : undefined
+      const target = match ?? buttons?.[0] ?? null
+      if (target?.isConnected) {
+        target.focus()
+        return
+      }
+    }
+    if (filterRef.current?.isConnected) {
+      filterRef.current.focus()
+    }
+  }, [all, showDismissed, q])
+
+  const handleDismiss = (id: string) => {
+    const dismissible = filtered.filter((item) => !item.dismissed)
+    const idx = dismissible.findIndex((item) => item.id === id)
+    const remaining = dismissible.filter((item) => item.id !== id)
+    const next = idx >= 0
+      ? (remaining[idx] ?? remaining[idx - 1] ?? null)
+      : (remaining[0] ?? null)
+    pendingFocusRef.current = { nextId: next?.id ?? null }
+    dismissIncident(id)
+  }
+
+  const handleClearDismissed = () => {
+    pendingFocusRef.current = { nextId: null }
+    clearDismissedIncidents()
+  }
+
+  const handleClearFilter = () => {
+    setFilter('')
+    filterRef.current?.focus()
+  }
+
   return html`
     <div className="ap-qpeek-stack" data-testid="incidents-overlay">
       <div className="ap-inc-toolbar">
         <input
+          ref=${filterRef}
           type="search"
+          enterKeyHint="search"
           className="ap-input"
+          data-testid="incidents-filter-input"
           placeholder="Filter incidents by source or message…"
           aria-label="장애 이력 필터"
           value=${filter}
           onInput=${(e: SyntheticEvent) => setFilter((e.currentTarget as HTMLInputElement).value)}
+          onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+            if (!isDismissEscape(e) || filter === '') return
+            e.preventDefault()
+            e.stopPropagation()
+            e.nativeEvent.stopPropagation()
+            setFilter('')
+          }}
         />
         <label className="ap-inc-toggle">
           <input
@@ -58,16 +120,33 @@ export function IncidentsOverlayBody(): ReactElement {
           <span>숨김 포함 (${dismissedCount})</span>
         </label>
         ${dismissedCount > 0 && html`
-          <button type="button" className="btn-ghost" onClick=${clearDismissedIncidents}>
+          <button type="button" className="btn-ghost" onClick=${handleClearDismissed}>
             숨김 비우기
           </button>
         `}
       </div>
 
       ${filtered.length === 0
-        ? html`<p className="ap-muted">기록된 장애 이력이 없습니다.</p>`
+        ? q !== ''
+          ? html`
+              <div
+                data-testid="incidents-empty-filter"
+                style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}
+              >
+                <p className="ap-muted" role="status" style=${{ margin: 0 }}>검색 조건에 맞는 장애 이력이 없습니다.</p>
+                <button
+                  type="button"
+                  className="btn-ghost btn-compact"
+                  data-testid="incidents-filter-clear"
+                  onClick=${handleClearFilter}
+                >
+                  검색어 지우기
+                </button>
+              </div>
+            `
+          : html`<p className="ap-muted">기록된 장애 이력이 없습니다.</p>`
         : html`
-            <ul className="ap-qpeek-list">
+            <ul ref=${listRef} className="ap-qpeek-list">
               ${filtered.map((item) => html`
                 <li
                   key=${item.id}
@@ -85,7 +164,8 @@ export function IncidentsOverlayBody(): ReactElement {
                       <button
                         type="button"
                         className="btn-ghost"
-                        onClick=${() => dismissIncident(item.id)}
+                        data-incident-dismiss=${item.id}
+                        onClick=${() => handleDismiss(item.id)}
                       >
                         숨김
                       </button>

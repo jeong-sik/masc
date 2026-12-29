@@ -23,6 +23,7 @@ export function QuestionBar({ selection, shown, returnToChat }: {
   selection: TimelineSelection; shown: readonly TimelineRow[]; returnToChat?: () => void
 }) {
   const { keeper, label, picked, open, setOpen, outside, missing, clear } = selection
+  const openBtnRef = useRef<HTMLButtonElement>(null)
   if (!keeper) return null
   const visible = shown.filter(r => rowKeeper(r) === keeper)
   return html`<div className="ct-ask-bar">
@@ -33,9 +34,14 @@ export function QuestionBar({ selection, shown, returnToChat }: {
         <span className="ct-ask-owner"><bdi>${label}</bdi></span>
         <span role="status">${picked.size}건 선택${outside.length > 0 && ' · 목록 밖 ' + outside.length + '건'}
           ${missing > 0 && ' · 조회 불가 ' + missing + '건'}</span>
-        <button type="button" onClick=${clear}>선택 해제</button>
+        <button type="button" onClick=${() => {
+          clear()
+          queueMicrotask(() => {
+            if (openBtnRef.current?.isConnected) openBtnRef.current.focus()
+          })
+        }}>선택 해제</button>
       `}
-      <button className="ct-ask-open" type="button" onClick=${() => setOpen(!open)} aria-expanded=${open}>
+      <button ref=${openBtnRef} className="ct-ask-open" type="button" onClick=${() => setOpen(!open)} aria-expanded=${open}>
         <${MessageCircleQuestion} size=${15} aria-hidden="true" />${open ? '질문 접기' : picked.size ? 'Keeper에게 묻기' : '질문 다시 열기'}
       </button>`}
   </div>`
@@ -85,12 +91,26 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
   const title = useId()
   const input = useRef<HTMLTextAreaElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const pendingRemoveFocusRef = useRef<string | 'input' | null>(null)
   const stick = useRef(true)
   const height = useDock(view, open)
   const tail = questions.at(-1)
   useLayoutEffect(() => {
     if (open && body.current && stick.current) body.current.scrollTop = body.current.scrollHeight
   }, [open, tail, height])
+  useLayoutEffect(() => {
+    const next = pendingRemoveFocusRef.current
+    if (next === null) return
+    pendingRemoveFocusRef.current = null
+    if (next === 'input') {
+      input.current?.focus()
+      return
+    }
+    const targetBtn = removeBtnRefs.current.get(next)
+    if (targetBtn?.isConnected) targetBtn.focus()
+    else input.current?.focus()
+  }, [records])
   if (!open || !keeper) return null
   const close = () => setOpen(false)
   const submit = () => {
@@ -131,7 +151,7 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
           ${q.status === 'streaming' && html`<span role="status">답변 받는 중…</span>`}
           ${q.status === 'done' && !q.reply && html`<span role="status">답변 본문 없이 완료됐습니다.</span>`}
           ${q.problem && html`<p role="alert">${q.problem}</p>`}
-          ${q.status === 'unknown' && html`<button type="button" disabled=${!!pending}
+          ${q.status === 'unknown' && html`<button type="button" disabled=${!!pending} aria-busy=${!!pending}
             onClick=${() => thread.recover(q)}>답변 다시 확인</button>`}
           ${q.status === 'failed' && html`<button type="button" disabled=${!!draft}
             onClick=${() => { edit(q.prompt); input.current?.focus() }}>질문 다시 쓰기</button>`}
@@ -140,15 +160,31 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
       <div className="ct-ask-compose">
         ${records.length > 0 ? html`<details className="ct-attachments">
           <summary>선택한 기록 ${records.length}건 · 시간순</summary>
-          ${records.map(r => html`<div key=${r.id}>
+          ${records.map((r, idx) => html`<div key=${r.id}>
             <button type="button" onClick=${() => visit(r.id)}><span>${r.time}</span> ${r.label}</button>
-            <button type="button" aria-label=${r.time + ' 첨부 해제'} onClick=${() => remove([r.id])}><${X} size=${14} /></button>
+            <button
+              ref=${(el: HTMLButtonElement | null) => {
+                if (el) removeBtnRefs.current.set(r.id, el)
+                else removeBtnRefs.current.delete(r.id)
+              }}
+              type="button"
+              aria-label=${r.time + ' 첨부 해제'}
+              onClick=${() => {
+                pendingRemoveFocusRef.current = records[idx + 1]?.id ?? records[idx - 1]?.id ?? 'input'
+                remove([r.id])
+              }}
+            ><${X} size=${14} /></button>
           </div>`)}
         </details>` : html`<p>질문할 기록을 선택하세요.</p>`}
         ${(outside.length > 0 || missing > 0) && html`<div className="ct-ask-warning" role="status">
           ${outside.length > 0 && '현재 목록 밖 ' + outside.length + '건 포함 '}
           ${missing > 0 && '다시 읽을 수 없는 기록 ' + missing + '건을 제외하세요. '}
-          <button type="button" onClick=${keepShown}>현재 목록만 남기기</button>
+          <button type="button" onClick=${() => {
+            keepShown()
+            queueMicrotask(() => {
+              if (input.current?.isConnected) input.current.focus()
+            })
+          }}>현재 목록만 남기기</button>
         </div>`}
         ${!draft && html`<div className="ct-suggestions">
           ${suggestions.map(([name, text]) => html`<button key=${name} type="button"
@@ -165,6 +201,7 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
         <div className="ct-ask-send">
           <small>${pending && pending.keeper !== keeper ? '다른 Keeper의 응답을 기다리는 중입니다.' : '기록의 시각·작업·상태·ID만 첨부합니다.'}</small>
           <button className="btn-primary" type="button" disabled=${!thread.canSend}
+            aria-busy=${pending?.keeper === keeper ? 'true' : undefined}
             onClick=${submit} title="질문 보내기 (⌘/Ctrl + Enter)"><${Send} size=${15} aria-hidden="true" />보내기</button>
         </div>
       </div>

@@ -39,6 +39,7 @@ const MODAL_COPY = {
   filterPlaceholder: { ko: '키, 동작, 화면 이름으로 검색…', en: 'Filter by key, action, or screen…' },
   contextBadge: { ko: '현재 화면', en: 'Current' },
   empty: { ko: '일치하는 단축키가 없습니다.', en: 'No matching shortcuts.' },
+  clearFilter: { ko: '검색어 지우기', en: 'Clear filter' },
   footer: { ko: 'Esc 또는 ? 로 닫기 · 한글 IME 상태에서도 단일 키 이동 지원', en: 'Press Esc or ? to close · Single-key navigation stays IME-safe' },
 } as const
 
@@ -144,6 +145,7 @@ export function ShortcutHelpModal({ workspace, subroute }: ShortcutHelpModalProp
           <input
             ref=${inputRef}
             type="search"
+            enterKeyHint="search"
             className="ap-shortcuts-search"
             aria-label=${resolveCopy(MODAL_COPY.filterLabel, lang)}
             aria-controls="ap-shortcut-help-listbox"
@@ -168,7 +170,25 @@ export function ShortcutHelpModal({ workspace, subroute }: ShortcutHelpModalProp
           onKeyDown=${listNav.onKeyDown}
         >
           ${groups.length === 0
-            ? html`<p className="ap-shortcuts-empty" role="status">${resolveCopy(MODAL_COPY.empty, lang)}</p>`
+            ? html`
+                <div className="ap-shortcuts-empty">
+                  <p role="status" style=${{ margin: 0 }}>${resolveCopy(MODAL_COPY.empty, lang)}</p>
+                  ${query.trim() !== '' && html`
+                    <button
+                      type="button"
+                      className="btn-ghost btn-compact"
+                      data-testid="shortcut-help-clear"
+                      style=${{ marginTop: 'var(--sp-2)' }}
+                      onClick=${() => {
+                        setQuery('')
+                        inputRef.current?.focus()
+                      }}
+                    >
+                      ${resolveCopy(MODAL_COPY.clearFilter, lang)}
+                    </button>
+                  `}
+                </div>
+              `
             : groups.map((group) => html`
                 <section
                   key=${group.id}

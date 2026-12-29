@@ -789,6 +789,12 @@ function overText(entry: InboxEntry, decisions: readonly GateResolvedAuditRow[])
 export function InboxTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const inboxRootRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const workspaceGateSelectRef = useRef<HTMLSelectElement>(null)
+  const externalGateSelectRef = useRef<HTMLSelectElement>(null)
+  const gateSummaryRef = useRef<HTMLElement>(null)
+  const ruleDeleteBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const pendingRuleFocusRef = useRef<{ readonly deletedId: string; readonly target: string | 'summary' } | null>(null)
   useShortcutSearchTarget(inboxRootRef)
   const [searchQuery, setSearchQuery] = useState('')
   const normalizedSearch = searchQuery.trim().toLowerCase()
@@ -806,6 +812,13 @@ export function InboxTab(props: WorkspaceViewProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const canDecideAdmin = canAccessAdmin(session)
   const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<'workspace' | 'external' | null>(null)
+  const cancelAlwaysAllow = (scope: 'workspace' | 'external') => {
+    setPendingAlwaysAllow(null)
+    queueMicrotask(() => {
+      const sel = scope === 'workspace' ? workspaceGateSelectRef.current : externalGateSelectRef.current
+      if (sel?.isConnected) sel.focus()
+    })
+  }
   const availableSources = canReadMember ? allInboxSources : noInboxSources
   useEffect(() => canReadMember ? watchAddonAsks() : undefined, [canReadMember, epoch])
   const approvalsObs = resourceCache.observeKeepingLastValue<ToolApprovalWait[]>(inboxReads.tool_approval.key).value
@@ -1195,8 +1208,9 @@ export function InboxTab(props: WorkspaceViewProps) {
     }
   }
 
-  const handleDeleteApprovalRule = async (rule: KeeperApprovalRule) => {
+  const handleDeleteApprovalRule = async (rule: KeeperApprovalRule, nextFocusTarget: string | 'summary') => {
     if (!isAdminNow() || !canSend(null)) return
+    pendingRuleFocusRef.current = { deletedId: rule.id, target: nextFocusTarget }
     begin(null)
     try {
       const res = await deleteGateApprovalRule(rule.id)
@@ -1207,6 +1221,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         : `승인 규칙 ${rule.id} (${rule.tool_name}) 삭제됨`)
       await loadInbox('manual', ['channel_gate'])
     } catch (err) {
+      pendingRuleFocusRef.current = null
       if (!isEpochCurrent(epoch)) return
       report(null, 'err', `승인 규칙 삭제 실패: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -1340,6 +1355,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const searchField = html`
     <input
+      ref=${searchInputRef}
       type="search"
       enterKeyHint="search"
       data-shortcut-search="true"
@@ -1414,6 +1430,22 @@ export function InboxTab(props: WorkspaceViewProps) {
     return () => window.removeEventListener('keydown', onKeyDown)
   })
 
+  const approvalRules = gate?.approvalRules
+  useLayoutEffect(() => {
+    const pendingFocus = pendingRuleFocusRef.current
+    if (pendingFocus === null || approvalRules === undefined) return
+    if (approvalRules.some((r) => r.id === pendingFocus.deletedId)) return
+    pendingRuleFocusRef.current = null
+    if (pendingFocus.target !== 'summary') {
+      const btn = ruleDeleteBtnRefs.current.get(pendingFocus.target)
+      if (btn?.isConnected) {
+        btn.focus()
+        return
+      }
+    }
+    if (gateSummaryRef.current?.isConnected) gateSummaryRef.current.focus()
+  }, [approvalRules])
+
   if (filter === 'audit') {
     return html`
       <div ref=${inboxRootRef} className="wk-scroll-body">
@@ -1470,7 +1502,18 @@ export function InboxTab(props: WorkspaceViewProps) {
         selectedKey=${selectedKey}
         empty=${filterShown && html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && baseEntries.length > 0
           ? '검색 조건에 맞는 항목이 없습니다.'
-          : '처리가 필요한 항목이 없습니다.'}</span></div>`}
+          : '처리가 필요한 항목이 없습니다.'}</span>${normalizedSearch !== '' && baseEntries.length > 0 && html`
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick=${() => {
+              setSearchQuery('')
+              queueMicrotask(() => {
+                if (searchInputRef.current?.isConnected) searchInputRef.current.focus()
+              })
+            }}
+          >검색어 지우기</button>
+        `}</div>`}
         renderItem=${(entry: InboxEntry) => {
           if (entry.kind === 'addon_ask') {
             return html`<${AddonAskRow}
@@ -1813,7 +1856,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     && (gate.gateMode !== null || gate.gateModeError !== null || gate.externalGateMode !== null || gate.externalGateModeError !== null || gate.approvalRules.length > 0 || gate.rulesError !== null)
     ? html`
         <details className="ap-disclosure wk-inset" data-testid="inbox-gate-controls">
-          <summary className="ap-disclosure-trigger">
+          <summary ref=${gateSummaryRef} className="ap-disclosure-trigger">
             <span>승인 방식: ${gate.gateMode === null ? '확인 불가' : gateModeLabel(gate.gateMode)} · 외부 서비스: ${gate.externalGateMode === null ? '확인 불가' : gateModeLabel(gate.externalGateMode)} · 저장된 규칙 ${gate.approvalRules.length}</span>
           </summary>
           <div className="ap-disclosure-body">
@@ -1827,6 +1870,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               <div className="wk-row-wrap">
                 <span className="wk-muted-sm">작업 공간 Gate:</span>
                 <select
+                  ref=${workspaceGateSelectRef}
                   aria-label="작업 공간 Gate 모드"
                   className="wk-select"
                   value=${gate.gateMode}
@@ -1848,12 +1892,22 @@ export function InboxTab(props: WorkspaceViewProps) {
                   ${GATE_MODES.map((mode) => html`<option key=${mode} value=${mode}>${gateModeLabel(mode)}</option>`)}
                 </select>
                 ${pendingAlwaysAllow === 'workspace' && html`
-                  <span className="wk-row-wrap" data-testid="confirm-always-allow-workspace">
+                  <span
+                    className="wk-row-wrap"
+                    data-testid="confirm-always-allow-workspace"
+                    onKeyDown=${(e: ReactKeyboardEvent) => {
+                      if (!isDismissEscape(e)) return
+                      e.preventDefault()
+                      e.stopPropagation()
+                      cancelAlwaysAllow('workspace')
+                    }}
+                  >
                     <span className="wk-muted-sm">모든 Gate 요청을 자동 허용하시겠습니까?</span>
                     <button
                       type="button"
                       className="wk-btn-danger"
                       disabled=${areGateSettingsSending}
+                      aria-busy=${areGateSettingsSending}
                       onClick=${() => {
                         if (gate.gateMode) void handleSetGateMode('workspace', 'always_allow', gate.gateMode)
                       }}
@@ -1864,7 +1918,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       type="button"
                       className="btn-ghost"
                       disabled=${areGateSettingsSending}
-                      onClick=${() => setPendingAlwaysAllow(null)}
+                      onClick=${() => cancelAlwaysAllow('workspace')}
                     >
                       취소
                     </button>
@@ -1879,6 +1933,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               <div className="wk-row-wrap">
                 <span className="wk-muted-sm">외부 서비스 Gate:</span>
                 <select
+                  ref=${externalGateSelectRef}
                   aria-label="외부 서비스 Gate 모드"
                   className="wk-select"
                   value=${gate.externalGateMode}
@@ -1900,12 +1955,22 @@ export function InboxTab(props: WorkspaceViewProps) {
                   ${GATE_MODES.map((mode) => html`<option key=${mode} value=${mode}>${gateModeLabel(mode)}</option>`)}
                 </select>
                 ${pendingAlwaysAllow === 'external' && html`
-                  <span className="wk-row-wrap" data-testid="confirm-always-allow-external">
+                  <span
+                    className="wk-row-wrap"
+                    data-testid="confirm-always-allow-external"
+                    onKeyDown=${(e: ReactKeyboardEvent) => {
+                      if (!isDismissEscape(e)) return
+                      e.preventDefault()
+                      e.stopPropagation()
+                      cancelAlwaysAllow('external')
+                    }}
+                  >
                     <span className="wk-muted-sm">외부 Gate 요청을 모두 자동 허용하시겠습니까?</span>
                     <button
                       type="button"
                       className="wk-btn-danger"
                       disabled=${areGateSettingsSending}
+                      aria-busy=${areGateSettingsSending}
                       onClick=${() => {
                         if (gate.externalGateMode) void handleSetGateMode('external', 'always_allow', gate.externalGateMode)
                       }}
@@ -1916,7 +1981,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       type="button"
                       className="btn-ghost"
                       disabled=${areGateSettingsSending}
-                      onClick=${() => setPendingAlwaysAllow(null)}
+                      onClick=${() => cancelAlwaysAllow('external')}
                     >
                       취소
                     </button>
@@ -1929,7 +1994,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             `}
             ${gate.approvalRules.length > 0 && html`
               <div className="wk-stack-1" data-testid="inbox-gate-rules">
-                ${gate.approvalRules.map((rule) => html`
+                ${gate.approvalRules.map((rule, ruleIdx) => html`
                   <div key=${rule.id} className="wk-kv">
                     <div className="wk-row-top">
                       <span className="mono">${rule.keeper_name} · ${rule.tool_name}</span>
@@ -1946,10 +2011,21 @@ export function InboxTab(props: WorkspaceViewProps) {
                       onRefresh=${() => void loadInbox('manual', ['channel_gate'])}
                     >
                       <button
+                        ref=${(el: HTMLButtonElement | null) => {
+                          if (el) ruleDeleteBtnRefs.current.set(rule.id, el)
+                          else ruleDeleteBtnRefs.current.delete(rule.id)
+                        }}
                         type="button"
                         className="wk-btn-danger"
                         disabled=${areGateSettingsSending}
-                        onClick=${() => void handleDeleteApprovalRule(rule)}
+                        aria-busy=${areGateSettingsSending}
+                        onClick=${() => {
+                          const nextFocusTarget =
+                            gate.approvalRules[ruleIdx + 1]?.id
+                            ?? gate.approvalRules[ruleIdx - 1]?.id
+                            ?? 'summary'
+                          void handleDeleteApprovalRule(rule, nextFocusTarget)
+                        }}
                       >
                         규칙 삭제
                       </button>

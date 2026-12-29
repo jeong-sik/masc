@@ -1,7 +1,7 @@
 // A word left at a place of a picture reaches the studio once, at that place, and as the word of the person who left it.
 
 import { signal } from '@preact/signals-react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import answers from '../../api/fixtures/design-studio-answers.json'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
@@ -694,4 +694,50 @@ it('keeps the word that did not get there for the person who left it, and sends 
   await signIn('mina')
   await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 550, say: '답답합니다' }]))
   await waitFor(() => expect(kept()).toEqual([]))
+})
+
+it('retains focus on a surviving pin or stage when removing pins and leaves Cmd+ArrowLeft unhandled on PinInHand', async () => {
+  openQuestion()
+  await press('그림에 말 남기기')
+  await press('더 크게')
+  await screen.findByRole('button', { name: '남긴 말: 더 크게' })
+  await waitFor(() => expect(sentPins()).toHaveLength(1))
+
+  await press('그림에 말 남기기')
+  await press('더 작게')
+  await screen.findByRole('button', { name: '남긴 말: 더 작게' })
+  await waitFor(() => expect(sentPins()).toHaveLength(2))
+
+  // Remove the first pin: focus lands on the surviving pin instead of dropping to document.body.
+  await press('남긴 말: 더 크게')
+  const firstRemove = await screen.findByRole('button', { name: '빼기' }) as HTMLButtonElement
+  await waitFor(() => expect(firstRemove.disabled).toBe(false))
+  firstRemove.focus()
+  fireEvent.click(firstRemove)
+  await waitFor(() => expect(screen.queryByRole('button', { name: '남긴 말: 더 크게' })).toBeNull())
+  const survivingPin = screen.getByRole('button', { name: '남긴 말: 더 작게' })
+  expect(document.activeElement).toBe(survivingPin)
+
+  // Remove the last pin: focus lands on .db-stage instead of document.body.
+  fireEvent.click(survivingPin)
+  const lastRemove = await screen.findByRole('button', { name: '빼기' }) as HTMLButtonElement
+  await waitFor(() => expect(lastRemove.disabled).toBe(false))
+  lastRemove.focus()
+  fireEvent.click(lastRemove)
+  await waitFor(() => expect(screen.queryByRole('button', { name: '남긴 말: 더 작게' })).toBeNull())
+  expect(document.activeElement).toBe(document.querySelector('.db-stage'))
+
+  // PinInHand ignores Cmd+ArrowLeft (browser navigation) while unmodified ArrowLeft still moves the pin.
+  await press('그림에 말 남기기')
+  const pinInHand = await screen.findByRole('button', { name: /핀\. 화살표/ }) as HTMLButtonElement
+  const initialLeft = pinInHand.style.left
+  const cmdLeft = createEvent.keyDown(pinInHand, { key: 'ArrowLeft', metaKey: true })
+  fireEvent(pinInHand, cmdLeft)
+  expect(cmdLeft.defaultPrevented).toBe(false)
+  expect(pinInHand.style.left).toBe(initialLeft)
+
+  const plainLeft = createEvent.keyDown(pinInHand, { key: 'ArrowLeft' })
+  fireEvent(pinInHand, plainLeft)
+  expect(plainLeft.defaultPrevented).toBe(true)
+  expect(pinInHand.style.left).not.toBe(initialLeft)
 })

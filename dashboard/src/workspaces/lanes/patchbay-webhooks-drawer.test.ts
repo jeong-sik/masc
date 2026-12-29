@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from 'react'
 import { act, fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
@@ -629,5 +630,68 @@ describe('the webhook drawer', () => {
       if (original) Object.defineProperty(navigator, 'clipboard', original)
       else Reflect.deleteProperty(navigator, 'clipboard')
     }
+  })
+
+  it('restores opener focus on close, isolates Escape for the nested create form, and yields to a foreground modal', async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({}, 404)) as typeof fetch
+
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      const [modalOpen, setModalOpen] = useState(false)
+      return html`
+        <div>
+          <button type="button" data-testid="drawer-opener" onClick=${() => setOpen(true)}>신호 연결</button>
+          <button type="button" data-testid="toggle-fg-modal" onClick=${() => setModalOpen((v) => !v)}>모달 전환</button>
+          ${modalOpen && html`<div role="dialog" aria-modal="true" data-testid="fg-modal">전경 모달</div>`}
+          <${PatchbayWebhooksDrawer}
+            open=${open}
+            initialTab="webhooks"
+            declarations=${[multiPortWebhookDecl]}
+            loading=${false}
+            error=${null}
+            selectedInstallationId="webhook"
+            onSelectInstallation=${vi.fn()}
+            onClose=${() => setOpen(false)}
+            onRefreshAll=${vi.fn()}
+          />
+        </div>
+      `
+    }
+
+    const view = render(html`<${Harness} />`)
+    const opener = view.getByTestId('drawer-opener') as HTMLButtonElement
+    opener.focus()
+    await act(async () => { fireEvent.click(opener) })
+    expect(view.getByTestId('patchbay-webhooks-drawer')).not.toBeNull()
+
+    // Open nested create form inside the drawer.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wh-create-open')) })
+    expect(view.getByTestId('pb-wh-create-form')).not.toBeNull()
+
+    // While a foreground aria-modal dialog is present, Escape yields and leaves both form and drawer open.
+    await act(async () => { fireEvent.click(view.getByTestId('toggle-fg-modal')) })
+    expect(view.getByTestId('fg-modal')).not.toBeNull()
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(view.getByTestId('pb-wh-create-form')).not.toBeNull()
+    expect(view.getByTestId('patchbay-webhooks-drawer')).not.toBeNull()
+
+    // Remove foreground modal: first Escape closes only the create form and restores focus to pb-wh-create-open.
+    await act(async () => { fireEvent.click(view.getByTestId('toggle-fg-modal')) })
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(view.queryByTestId('pb-wh-create-form')).toBeNull()
+    expect(view.getByTestId('patchbay-webhooks-drawer')).not.toBeNull()
+    expect(document.activeElement).toBe(view.getByTestId('pb-wh-create-open'))
+
+    // Second Escape closes the drawer and restores focus to the original opener button.
+    await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+    expect(view.queryByTestId('patchbay-webhooks-drawer')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+
+    // Re-open and close via the close button: opener focus still restores cleanly.
+    await act(async () => { fireEvent.click(opener) })
+    expect(view.getByTestId('patchbay-webhooks-drawer')).not.toBeNull()
+    await act(async () => { fireEvent.click(view.getByTestId('pb-webhooks-drawer-close')) })
+    expect(view.queryByTestId('patchbay-webhooks-drawer')).toBeNull()
+    expect(document.activeElement).toBe(opener)
   })
 })

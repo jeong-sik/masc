@@ -1,6 +1,7 @@
 /** Map the point at the tip of a held pin to the pixels of the original drawing. */
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
+import { isAtMostShifted } from '../../lib/keyboard'
 import type { Shot } from './design-answers'
 import type { Point } from './design-elements'
 
@@ -171,6 +172,7 @@ export function PinInHand({ shot, scale, at, onMove, measured }: {
       onPointerCancel=${release}
       onLostPointerCapture=${release}
       onKeyDown=${(event: KeyboardEvent<HTMLButtonElement>) => {
+        if (!isAtMostShifted(event)) return
         const move = MOVES[event.key]
         if (move === undefined && event.key !== 'Enter') return
         event.preventDefault()

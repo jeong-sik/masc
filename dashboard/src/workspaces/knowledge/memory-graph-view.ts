@@ -526,6 +526,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const wheelRafRef = useRef<number | null>(null)
   const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const indexToggleRef = useRef<HTMLButtonElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const pendingAtlasFocus = useRef<'canvas' | 'search' | 'toggle' | null>(null)
   const pendingAtlasCamera = useRef<AtlasCameraTarget | null>(null)
   const inspectorRef = useRef<HTMLElement>(null)
@@ -1769,6 +1770,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             onFocus=${keepFocusedAtlasSurface}>
             ${!isAtlas && html`<div className="mg-node-search">
               <input
+                ref=${searchInputRef}
                 type="search"
                 enterKeyHint="search"
                 className="mg-search-input"
@@ -1786,8 +1788,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   if (e.key === 'Enter' && searchMatches.length > 0) {
                     e.preventDefault()
                     stepSearchMatch(e.shiftKey ? -1 : 1)
-                  } else if (e.key === 'Escape' && nodeQuery) {
+                  } else if (isDismissEscape(e) && nodeQuery) {
                     e.preventDefault()
+                    e.stopPropagation()
                     setNodeQuery('')
                     setMatchCursor(null)
                   }
@@ -1804,6 +1807,19 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     ? `${searchMatches.length}건`
                     : `${Math.min(matchCursor + 1, searchMatches.length)}/${searchMatches.length}`)}
               </span>
+              ${nodeQuery.trim() !== '' && searchMatches.length === 0 && html`
+                <button
+                  type="button"
+                  className="mg-zoom-btn"
+                  onClick=${() => {
+                    setNodeQuery('')
+                    setMatchCursor(null)
+                    searchInputRef.current?.focus()
+                  }}
+                >
+                  검색어 지우기
+                </button>
+              `}
               ${nodeQuery.trim() !== '' && searchMatches.length > 0 && html`
                 <button type="button" className="mg-zoom-btn" aria-label="이전 일치 노드" onClick=${() => stepSearchMatch(-1)}>‹</button>
                 <button type="button" className="mg-zoom-btn" aria-label="다음 일치 노드" onClick=${() => stepSearchMatch(1)}>›</button>

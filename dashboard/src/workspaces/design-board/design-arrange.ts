@@ -2,7 +2,7 @@
 import { computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { useEffect, useRef, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react'
 import { html } from '../../lib/html'
-import { isDismissEscape } from '../../lib/keyboard'
+import { isAtMostShifted, isDismissEscape } from '../../lib/keyboard'
 import type { MeasuredElement, Shot } from './design-answers'
 import type { Point } from './design-elements'
 import { boxOn, nameOf, type Inspection } from './design-inspect'
@@ -180,11 +180,12 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
       // This ends the move and not the proposal, which the board would close.
       if (!isDismissEscape(event)) return
       event.preventDefault()
+      event.stopPropagation()
       giveUp(drag.current)
       return
     }
     const step = STEP[event.key]
-    if (!step || event.ctrlKey || event.altKey || event.metaKey) return
+    if (!step || !isAtMostShifted(event)) return
     event.preventDefault()
     const pace = event.shiftKey ? LARGE_STEP : 1
     move(arrangement, shot, { x: current.x + step.x * pace, y: current.y + step.y * pace })

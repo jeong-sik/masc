@@ -1299,4 +1299,34 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     fireEvent.click(rateBtn)
     expect(rateBtn.textContent?.trim()).toBe('1x')
   })
+
+  it('moves focus to the next attachment remove button and falls back to the trigger when the last chip is removed', () => {
+    const first = uploadedItem(makeAttachmentRef({ id: ATT_ID_A, attachment_id: ATT_ID_A, url: ATT_URL_A, filename: 'first.png' }))
+    const second = uploadedItem(makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, url: ATT_URL_B, filename: 'second.png' }))
+
+    function Harness() {
+      const [items, setItems] = useState<readonly ComposerAttachmentItem[]>([first, second])
+      return html`<${AttachmentComposer} items=${items} onChange=${setItems} />`
+    }
+
+    const view = render(html`<${Harness} />`)
+    const removeFirst = view.getByRole('button', { name: 'first.png 첨부 제거' })
+    const removeSecond = view.getByRole('button', { name: 'second.png 첨부 제거' })
+
+    removeFirst.focus()
+    expect(document.activeElement).toBe(removeFirst)
+
+    act(() => {
+      fireEvent.click(removeFirst)
+    })
+    expect(view.queryByRole('button', { name: 'first.png 첨부 제거' })).toBeNull()
+    expect(document.activeElement).toBe(removeSecond)
+
+    act(() => {
+      fireEvent.click(removeSecond)
+    })
+    expect(view.queryByTestId('attachment-chip-tray')).toBeNull()
+    const triggerBtn = view.getByRole('button', { name: /첨부/ })
+    expect(document.activeElement).toBe(triggerBtn)
+  })
 })

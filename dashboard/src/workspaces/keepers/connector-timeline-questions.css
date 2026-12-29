@@ -113,6 +113,7 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   line-height: 1.55;
+  word-break: keep-all;
   overflow-wrap: anywhere;
   box-sizing: border-box;
 }
@@ -138,10 +139,11 @@
 .ct-ask-dialog svg { flex: none; }
 .ct-ask-head, .ct-ask-history, .ct-ask-compose { padding: var(--sp-4); }
 .ct-ask-head { border-bottom: 1px solid var(--line-1); }
-.ct-ask-head h2 { margin: 0; font-size: var(--fs-16); font-weight: 650; }
+.ct-ask-head h2 { margin: 0; font-size: var(--fs-16); font-weight: 650; word-break: keep-all; }
 .ct-ask-head bdi, .ct-ask-hint, .ct-ask-send small { font-size: var(--fs-13); color: var(--fg-2); }
 .ct-ask-head button { margin-inline-start: auto; flex: none; }
-.ct-ask-history, .ct-ask-compose { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.ct-ask-history, .ct-ask-compose { min-height: 0; overflow-y: auto; }
+.ct-ask-overlay :is(.ct-ask-history, .ct-ask-compose) { overscroll-behavior: contain; }
 .ct-ask-hint { margin: 0; }
 .ct-exchange + .ct-exchange { border-block-start: 1px solid var(--line-1); padding-top: var(--sp-4); margin-top: var(--sp-4); }
 .ct-ask-prompt {
@@ -193,6 +195,7 @@
 .ap-shell[data-mobile="true"] .ct-view :is(.ct-attach, .ct-approval-head button, .ct-ask-bar button) {
   min-height: var(--mobile-touch-target-min);
   min-width: var(--mobile-touch-target-min);
+  touch-action: manipulation;
 }
 .ap-shell[data-mobile="true"] .ct-ask-bar { gap: var(--sp-1); }
 body:has(.ap-shell[data-mobile="true"]) .ct-ask-overlay textarea { font-size: var(--fs-16); }

@@ -315,6 +315,7 @@ export interface AddonRackViewProps {
   readonly selectedModuleId: string | null
   readonly kbdActiveModuleId?: string | null
   readonly filterActive?: boolean
+  readonly onClearFilter?: () => void
   readonly onSelect: (moduleId: string) => void
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
   readonly subscriptions: readonly SubscriptionLink[] | null
@@ -516,7 +517,20 @@ export function AddonRackView(props: AddonRackViewProps) {
         </div>
       `)}
       ${moduleCount === 0 && rack.refusedFiles.length === 0 && (props.filterActive === true
-        ? html`<div className="dtable-absent" data-testid="addon-rack-no-match">조건에 맞는 모듈이 없습니다.</div>`
+        ? html`
+            <div className="dtable-absent" data-testid="addon-rack-no-match">조건에 맞는 모듈이 없습니다.</div>
+            ${props.onClearFilter && html`
+              <button
+                type="button"
+                className="btn-ghost btn-compact"
+                data-testid="addon-rack-clear-filter"
+                style=${{ alignSelf: 'flex-start' }}
+                onClick=${props.onClearFilter}
+              >
+                필터 초기화
+              </button>
+            `}
+          `
         : html`<div className="dtable-absent">선언된 Add-on이 없습니다.</div>`)}
       ${diagram && configuration !== null && html`<div className="rack-directory mono" title=${configuration.directory}>설정 폴더 · ${shortDirectoryTail(configuration.directory)}</div>`}
     </div>

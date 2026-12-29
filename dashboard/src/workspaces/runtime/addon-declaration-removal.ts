@@ -7,11 +7,12 @@
  * that revision only: the server deletes nothing when the file has changed.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { RefreshButton } from '../../components/primitives'
 import { apiMutate, currentSessionEpoch, isEpochCurrent, type ApiError } from '../../core'
 import { apiReadOnce } from '../../core/transport'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   DECLARATION_PATH,
@@ -146,10 +147,22 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
 
   return html`
     <button ref=${trigger} type="button" className="btn-ghost ap-danger-btn" data-testid="addon-declaration-remove"
-      disabled=${props.disabled || step.kind === 'busy'} onClick=${() => void take(read())}>등록 해제</button>
+      disabled=${props.disabled || step.kind === 'busy'} aria-busy=${step.kind === 'busy'} onClick=${() => void take(read())}>등록 해제</button>
     ${step.kind === 'stopped' && html`<div className="ap-error" role="alert" style=${OWN_LINE}>${step.reason}</div>`}
     ${step.kind === 'asking' && html`
-      <div role="alertdialog" aria-label="등록 해제 확인" className="ap-inline-panel ap-inline-panel--col ap-inline-panel--err" style=${OWN_LINE}>
+      <div
+        role="alertdialog"
+        aria-label="등록 해제 확인"
+        className="ap-inline-panel ap-inline-panel--col ap-inline-panel--err"
+        style=${OWN_LINE}
+        onKeyDown=${(e: ReactKeyboardEvent) => {
+          if (!isDismissEscape(e)) return
+          e.preventDefault()
+          e.stopPropagation()
+          e.nativeEvent.stopPropagation()
+          cancel()
+        }}
+      >
         <span style=${{ minWidth: 0, overflowWrap: 'anywhere' }}>
           <span className="mono">${step.file.fileName}</span> 파일을 지웁니다. 되돌릴 수 없습니다.
           실행 중인 워커는 서버가 설정 폴더를 빠짐없이 읽은 뒤에 멈춥니다. 「끄기」는 설정을 남기고 실행만 멈춥니다.

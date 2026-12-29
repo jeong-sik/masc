@@ -289,3 +289,7 @@
     transition: none;
   }
 }
+
+:root[data-reduce-motion="on"] .hem-btn {
+  transition: none;
+}

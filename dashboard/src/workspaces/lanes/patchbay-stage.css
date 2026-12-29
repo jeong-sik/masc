@@ -281,6 +281,10 @@
   stroke-width: calc(3.5px + var(--pb-wire-extra, 0px));
 }
 
+.pb-stage-wire:focus-visible {
+  outline: 2px solid transparent;
+}
+
 .pb-stage-wire:focus-visible .pb-stage-wire-line {
   stroke-width: calc(4px + var(--pb-wire-extra, 0px));
 }

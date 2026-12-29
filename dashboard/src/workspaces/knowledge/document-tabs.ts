@@ -10,9 +10,10 @@
  */
 
 import { html } from '../../lib/html'
-import { isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import {
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -78,6 +79,16 @@ export function DocumentTabs({
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const closeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const pendingFocusTabIdRef = useRef<string | null>(null)
+
+  useLayoutEffect(() => {
+    const targetId = pendingFocusTabIdRef.current
+    if (!targetId) return
+    pendingFocusTabIdRef.current = null
+    const btn = tabRefs.current.get(targetId)
+    if (btn?.isConnected) btn.focus()
+  }, [tabs])
 
   const { visibleTabs, overflowTabs } = useMemo(() => {
     if (tabs.length <= maxVisible) {
@@ -107,12 +118,40 @@ export function DocumentTabs({
     onClose(tab.id)
   }, [onClose])
 
+  const cancelClose = useCallback(() => {
+    const id = pendingCloseId
+    setPendingCloseId(null)
+    if (id) {
+      queueMicrotask(() => {
+        const closeBtn = closeBtnRefs.current.get(id)
+        if (closeBtn?.isConnected) closeBtn.focus()
+        else tabRefs.current.get(id)?.focus()
+      })
+    }
+  }, [pendingCloseId])
+
   const confirmClose = useCallback(() => {
     if (!pendingCloseId) return
     const id = pendingCloseId
+    const idx = visibleTabs.findIndex((t) => t.id === id)
+    const nextNeighbor =
+      (idx >= 0 ? visibleTabs[idx + 1]?.id ?? visibleTabs[idx - 1]?.id : undefined)
+      ?? tabs.find((t) => t.id !== id)?.id
+      ?? null
+    pendingFocusTabIdRef.current = nextNeighbor
     setPendingCloseId(null)
     onClose(id)
-  }, [pendingCloseId, onClose])
+    if (nextNeighbor) {
+      queueMicrotask(() => {
+        if (pendingFocusTabIdRef.current !== nextNeighbor) return
+        const btn = tabRefs.current.get(nextNeighbor)
+        if (btn?.isConnected) {
+          pendingFocusTabIdRef.current = null
+          btn.focus()
+        }
+      })
+    }
+  }, [pendingCloseId, visibleTabs, tabs, onClose])
 
   const focusTab = useCallback((id: string) => {
     const btn = tabRefs.current.get(id)
@@ -249,6 +288,10 @@ export function DocumentTabs({
                 ${tab.badge && html`<span className="kn-doc-tab-note">${tab.badge}</span>`}
               </button>
               <button
+                ref=${(el: HTMLButtonElement | null) => {
+                  if (el) closeBtnRefs.current.set(tab.id, el)
+                  else closeBtnRefs.current.delete(tab.id)
+                }}
                 type="button"
                 className="kn-doc-tab-close"
                 aria-label=${`${tab.title} 탭 닫기`}
@@ -291,6 +334,12 @@ export function DocumentTabs({
           role="alertdialog"
           aria-label="저장되지 않은 변경 닫기 확인"
           data-testid="doc-tab-close-confirm"
+          onKeyDown=${(e: ReactKeyboardEvent) => {
+            if (!isDismissEscape(e)) return
+            e.preventDefault()
+            e.stopPropagation()
+            cancelClose()
+          }}
         >
           <span>"${pendingCloseTab.title}"에 저장되지 않은 편집이 있습니다. 닫으시겠습니까?</span>
           <div className="kn-actions">
@@ -298,7 +347,8 @@ export function DocumentTabs({
               type="button"
               className="btn-ghost kn-btn-compact"
               data-testid="doc-tab-close-cancel"
-              onClick=${() => setPendingCloseId(null)}
+              autoFocus=${true}
+              onClick=${cancelClose}
             >
               계속 편집
             </button>

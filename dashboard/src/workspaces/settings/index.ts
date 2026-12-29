@@ -735,6 +735,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     if (event.key === 'Escape') {
       event.preventDefault()
+      event.stopPropagation()
+      event.nativeEvent.stopPropagation()
       setSlashDismissed(true)
       return
     }
@@ -834,6 +836,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             <input
               ref=${searchRef}
               type="search"
+              enterKeyHint="search"
               role="combobox"
               data-shortcut-search=${ownsHead && !searching ? undefined : 'true'}
               className="ap-input set-search"

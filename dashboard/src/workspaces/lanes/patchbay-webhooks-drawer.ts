@@ -2,9 +2,10 @@
  * and the delivery history for the selected installation. */
 
 import { html } from '../../lib/html'
-import { focusNavigationControl } from '../../lib/keyboard'
+import { deepestActiveElement } from '../../lib/focus-scope'
+import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { connectorTimelinePath } from '../../routes/paths'
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -206,6 +207,9 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const [signalBusyId, setSignalBusyId] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
+  const drawerRef = useRef<HTMLElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const createOpenBtnRef = useRef<HTMLButtonElement>(null)
   const docAbortRef = useRef<AbortController | null>(null)
   const activeSelectionRef = useRef<string | null>(null)
   const createGenRef = useRef(0)
@@ -223,10 +227,25 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     }
   }, [])
 
+  useLayoutEffect(() => {
+    if (!open) return
+    const active = deepestActiveElement()
+    openerRef.current = active instanceof HTMLElement && !drawerRef.current?.contains(active) ? active : null
+    return () => {
+      const opener = openerRef.current
+      openerRef.current = null
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      if (!isDismissEscape(event)) return
+      const otherModalOpen = Array.from(
+        document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
+      ).some((el) => el !== drawerRef.current)
+      if (otherModalOpen) return
       const activeEl = document.activeElement
       if (
         activeEl instanceof HTMLInputElement
@@ -236,11 +255,18 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         return
       }
       event.preventDefault()
+      event.stopPropagation()
+      if (createOpen && drawerTab !== 'wizard' && drawerTab !== 'logs') {
+        setCreateOpen(false)
+        setCreateError(null)
+        createOpenBtnRef.current?.focus()
+        return
+      }
       onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open, onClose, createOpen, drawerTab])
 
   useEffect(() => {
     if (tabSyncKey !== null) setCreateOpen(false)
@@ -466,6 +492,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
   return html`
     <section
+      ref=${drawerRef}
       className="pb-wh-drawer"
       role="region"
       aria-label="Patchbay 트리거 & Webhook 커넥터 관리"
@@ -490,6 +517,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           <button
             type="button"
             className="pb-btn pb-btn--sm pb-btn--quiet"
+            aria-busy=${props.loading}
             disabled=${props.loading}
             onClick=${() => {
               onRefreshAll()
@@ -676,6 +704,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           })()}
         </div>
         <button
+          ref=${createOpenBtnRef}
           type="button"
           className="pb-btn pb-btn--sm pb-btn--quiet"
           aria-expanded=${createOpen}
@@ -733,7 +762,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             <span className="rack-wh-key-note">
               <code className="mono">operator_authority = true</code> 가 자동 설정되어 바로 모든 프로토콜 잭과 키 저장이 가능합니다.
             </span>
-            <button type="submit" className="pb-btn pb-btn--sm pb-btn--primary" data-testid="pb-wh-create-submit" disabled=${createBusy}>
+            <button type="submit" className="pb-btn pb-btn--sm pb-btn--primary" data-testid="pb-wh-create-submit" aria-busy=${createBusy} disabled=${createBusy}>
               ${createBusy ? '생성 중...' : '설치 만들기'}
             </button>
           </div>
@@ -917,6 +946,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                             type="button"
                             className="pb-btn pb-btn--sm pb-btn--primary"
                             data-testid=${`pb-sig-add-${tr.id}`}
+                            aria-busy=${thisBusy}
                             disabled=${anySignalBusy || lockedReason !== null || !picked.allowDynamicPorts}
                             title=${!picked.allowDynamicPorts ? 'webhook 또는 signal-triggers 설치에서 동적 트리거 잭을 추가할 수 있습니다.' : undefined}
                             onClick=${() => void handleAddSignalJack(tr)}
@@ -954,6 +984,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                                   type="button"
                                   className="pb-btn pb-btn--sm pb-btn--primary"
                                   data-testid=${`pb-sig-poke-${tr.id}`}
+                                  aria-busy=${thisBusy}
                                   disabled=${anySignalBusy}
                                   onClick=${() => void handleQuickPokeSignal(bound.id, tr.id)}
                                 >

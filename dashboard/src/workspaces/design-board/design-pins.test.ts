@@ -62,6 +62,7 @@ it.each([
 })
 
 it.each([
+  { kind: 'unauthorized', status: 401 },
   { kind: 'forbidden', status: 403 },
   { kind: 'not_found', status: 404 },
 ] as const)('does not resend a word after a confirmed $status refusal', async ({ kind, status }) => {
@@ -92,6 +93,41 @@ it.each([
   await other.still(bakery)
   expect(other.of(bakery)[0]?.way.kind).toBe('refused')
   expect(calls).toEqual(['pin', 'design'])
+  expect(await reopened.takeBack(bakery, reopened.of(bakery)[0]!)).toBeNull()
+  expect(tab(post).of(bakery)).toEqual([])
+})
+
+it('does not restore a word withdrawn in another tab while the refusal was on its way', async () => {
+  let finish = () => {}
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  const here = tab(async () => {
+    await pending
+    return ok({ status: 'failed_before_effect', result: { code: 'missing' } })
+  })
+  here.leave(bakery, remark)
+  const other = tab(async () => null)
+  expect(await other.takeBack(bakery, other.of(bakery)[0]!)).toBeNull()
+  finish()
+  await here.still(bakery)
+  expect(here.of(bakery)).toEqual([])
+  expect(tab(async () => null).of(bakery)).toEqual([])
+})
+
+it('keeps the rejected word on screen when there is no room to persist the refusal', async () => {
+  const storage = window.localStorage
+  const here = tab(async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: storage.getItem.bind(storage),
+      setItem: () => { throw new Error('full') },
+      removeItem: storage.removeItem.bind(storage),
+    })
+    return ok({ status: 'failed_before_effect', result: { code: 'missing' } })
+  })
+  here.leave(bakery, remark)
+  await here.still(bakery)
+  vi.unstubAllGlobals()
+  expect(here.of(bakery)).toMatchObject([{ ...remark, way: { kind: 'refused' } }])
+  expect(tab(async () => null).of(bakery)).toEqual([])
 })
 
 it('says when no word is on its way any more', async () => {

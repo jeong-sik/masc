@@ -199,6 +199,9 @@ type inline_modal_state = {
       [None] cannot acquire a target from a later catalog or read reply. *)
   skill_preview_id : int option;
   (** Cleared on a draft edit or submission. Only this preview may settle. *)
+  addon_check_failed_for : (string * string) option;
+  (** Worker and request behind a failed repeat lookup. A late response may
+      correct that notice until the operator edits or resubmits the draft. *)
   note_prefill_id : int option;
   (** [Some id] allows that note read to seed this open draft. [None] means
       there is no eligible prefill, including after an operator edit. *)

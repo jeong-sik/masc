@@ -188,6 +188,53 @@ let refusal_during_repeat () =
      | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {action=sent;_};_}] -> sent = ok (Action.canonical action)
      | _ -> false)
 
+let terminal_reply_and_failed_lookup () =
+  let sending, commands = slash (initial ()) run in
+  let id, first = post commands in
+  let menu = Nav.Addon_invoke_action {instance_id; action_selector=Nav.Json_action} in
+  let checking, commands = submit_form sending menu "addon_action_payload" payload in
+  let visit = lookup id commands in
+  let lost = Error (Msg.Transport (Health.Other_io "check unavailable")) in
+  let failed = reply checking id visit `Lookup lost in
+  let draft = Option.get failed.inline_modal in
+  Alcotest.(check bool) "only the failed read on this draft awaits correction" true
+    (not draft.submitting && draft.addon_check_failed_for = Some (instance_id, id));
+  let refused = reply failed id first `Post missing in
+  let editor = Option.get refused.inline_modal in
+  Alcotest.(check bool) "a later refusal replaces that notice without losing the input" true
+    (Option.is_none editor.addon_check_failed_for && Option.is_some editor.error &&
+     editor.fields = draft.fields && refused.runtime.addon_pending_actions = []);
+  let _, commands = Update_nav_submit.submit_inline_modal ~now refused in
+  Alcotest.(check bool) "the editor is ready for a fresh request" true (fst (post commands) <> id);
+  let confirmed = read id Confirmed (Some (`Assoc ["exported", `Bool true])) in
+  let accept model =
+    let accepted, commands = step model id first `Post confirmed in
+    Alcotest.(check bool) "settling a prior action cannot issue a new one" true
+      (List.for_all (function Cmd.Http_get _ -> true | _ -> false) commands);
+    accepted in
+  List.iter (fun model ->
+    let accepted = accept model in
+    let receipt = Option.get (Observed.to_option accepted.runtime.addon_last_action_receipt) in
+    Alcotest.(check bool) "the confirmed result closes only the matching unedited draft" true
+      (receipt.request_id = id && receipt.state = Confirmed && Option.is_none accepted.inline_modal &&
+       accepted.runtime.addon_pending_actions = [] && accepted.runtime.addon_action_visit = None);
+    let late, commands = step accepted id visit `Lookup lost in
+    Alcotest.(check bool) "the failed read cannot displace a confirmed receipt" true
+      (commands = [] && late.toast == accepted.toast && Option.is_none late.inline_modal))
+    [checking; failed];
+  let other = {|{"kind":"another"}|} in
+  let changed = Modal_form.modal_update_active_field (Fun.const other) draft in
+  let edited = {failed with inline_modal=Some changed} in
+  List.iter (fun result ->
+    let after = reply edited id first `Post result in
+    Alcotest.(check bool) "a new edit cannot be consumed or marked refused by the old reply" true
+      (Option.is_none changed.addon_check_failed_for && after.inline_modal == edited.inline_modal);
+    let _, commands = Update_nav_submit.submit_inline_modal ~now after in
+    Alcotest.(check bool) "the edited input is posted only when submitted" true
+      (match commands with
+       | [Cmd.Http_post {req=Cmd.Post_lane_addon_action {action=sent;_};_}] -> sent = Yojson.Safe.from_string other
+       | _ -> false)) [missing; confirmed]
+
 let retired_worker () =
   let sending, commands = slash (initial ()) run in
   let id, first = post commands in
@@ -287,6 +334,7 @@ let receipt_recovery () =
     (fst (post commands) <> id)
 
 let () = Alcotest.run "Lane action forms" ["submit", [
+  Alcotest.test_case "Final result and failed check in either order" `Quick terminal_reply_and_failed_lookup;
   Alcotest.test_case "First refusal settles an in-flight repeat" `Quick refusal_during_repeat;
   Alcotest.test_case "Late refusal and overlapping recovery" `Quick late_refusal;
   Alcotest.test_case "Manual recovery outside the current worker list" `Quick retired_worker;

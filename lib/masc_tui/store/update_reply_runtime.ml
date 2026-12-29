@@ -138,16 +138,28 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         operation = `Post && Int.equal first submission_id &&
         Option.exists (fun code -> List.mem code [400;401;403;404;409;422]) status
     | Some { progress = (Awaiting_receipt None | Acknowledged | Uncertain_result); _ } | None -> false in
-  (* A repeat may be waiting for its own lookup when the first POST is
-     refused. Settle that visit now, before its obsolete lookup returns. *)
-  let owner = if refused then Option.value ~default:submission_id repeat else submission_id in
-  let own_form = match m.inline_modal with
+  (* The original POST and a repeat lookup can finish in either order.
+     Only a final answer can end a lookup still in flight. After a failed
+     lookup the old POST can correct the notice on its own unchanged draft. *)
+  let definitive = match result with
+    | Ok { state = (Confirmed | Failed_before_effect); _ } -> true
+    | Ok { state = (Queued | Running | Outcome_unknown); _ } -> false
+    | Error _ -> refused in
+  let owner =
+    if operation = `Post && definitive && Option.is_some pending
+    then Option.value ~default:submission_id repeat else submission_id in
+  let correct_notice = match m.inline_modal, m.runtime.addon_action_visit with
+    | Some { addon_check_failed_for = Some (worker, id); submitting = false; error = Some _; _ }, None ->
+        operation = `Post && Option.is_some pending && (refused || Result.is_ok result)
+        && String.equal worker instance_id && String.equal id request_id
+    | (Some _ | None), (Some _ | None) -> false in
+  let own_form = correct_notice || match m.inline_modal with
     | Some modal -> modal.submitting && Int.equal modal.submission_id owner
     | None -> false in
   let intent = match m.runtime.addon_action_visit with
     | Some (number, intent) when Int.equal number owner -> Some intent
     | Some _ | None -> None in
-  let current = Option.is_some intent in
+  let current = correct_notice || Option.is_some intent in
   let runtime = if current then { m.runtime with addon_action_visit = None } else m.runtime in
   if operation = `Lookup && not current && not own_form && Option.is_none pending then m, [] else
   let settle (item : Runtime_state.pending_action) =
@@ -183,7 +195,10 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
     if not own_form then m else
     match error, m.Model.inline_modal with
     | Some detail, Some modal ->
-        { m with inline_modal = Some { modal with submitting = false; error = Some detail } }
+        let addon_check_failed_for = match operation, result, pending with
+          | `Lookup, Error _, Some item -> Some (item.worker, item.request)
+          | (`Lookup | `Post), (Ok _ | Error _), (Some _ | None) -> None in
+        { m with inline_modal = Some { modal with submitting = false; addon_check_failed_for; error = Some detail } }
     | None, Some _ ->
         { m with nav = { m.nav with overlay = m.nav.return_overlay; return_overlay = None }; inline_modal = None }
     | _, None -> m
@@ -194,7 +209,7 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   | None, Error err ->
       let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
       let message =
-        if refused && Option.is_some repeat then
+        if refused && (Option.is_some repeat || correct_notice) then
           Say.resolve m.lang (Say.make
             ~ko:("첫 요청이 거절됐습니다. 다시 보내면 새 요청으로 접수합니다. " ^ detail)
             ~en:("The first request was refused. Resubmitting starts a new request. " ^ detail))
@@ -221,6 +236,7 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         | Queued | Running ->
             (match intent with
              | Some (Runtime_state.Repeat_action _) -> Model.Toast_info, Some label
+             | None when correct_notice -> Model.Toast_info, Some label
              | Some (Submit_action | Check_action) | None -> Model.Toast_info, None)
         | Failed_before_effect -> Model.Toast_error, Some label
         | Outcome_unknown -> Model.Toast_warning, Some label in

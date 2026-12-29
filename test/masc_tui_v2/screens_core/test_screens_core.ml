@@ -2235,6 +2235,7 @@ let test_setup_key_inline_modal_masks_secret () =
       addon_preview_at_open = None;
       skill_target_at_open = None;
       skill_preview_id = None;
+      addon_check_failed_for = None;
       note_prefill_id = None;
       goal_standing = None;
       prompt_as_read = None;

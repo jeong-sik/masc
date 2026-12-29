@@ -45,7 +45,7 @@ import { CableStrip, SavedCableLog } from './patchbay-cable-strip'
 import { RunGuide } from './patchbay-run-order'
 import { PatchbayCablesSvg } from './patchbay-cables-svg'
 import { connectionsInCategory } from './patchbay-connected-layout'
-import { ConnectedShelf, type WiringOverlay } from './patchbay-connected-shelf'
+import { RackShelf, type WiringOverlay } from './patchbay-connected-shelf'
 import { WirePicker } from './patchbay-wire-picker'
 import { useCanvasPoke } from './patchbay-canvas-poke'
 import { RackDiagram } from './patchbay-diagram-view'
@@ -1660,14 +1660,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 states=${cableStates}
               />
             `}
-            ${rackView === 'shelf' && (connected ? html`
-              <${ConnectedShelf}
-                key=${deckScene} cables=${drawnConnections} groups=${groupNameById} utilities=${utilById}
+            ${rackView === 'shelf' && html`
+              <${RackShelf}
+                key=${deckScene} connected=${connected}
+                cables=${drawnConnections} groups=${groupNameById} utilities=${utilById}
                 jacks=${jacks} canvas=${shelfCanvas} onPick=${toggleRackCable} picker=${picker}
                 showHidden=${visibleCables.length > 0 && drawnConnections.length === 0 ? hiddenShelf.showAll : null}
                 onClearFilters=${() => { view.setCategory('all'); view.focusGoal(null) }}
               />
-            ` : shelfCanvas())}
+            `}
             ${rackView !== 'diagram' && previewStops.size > 1 && html`
               <${PreviewBranches} picked=${selectedCableId} onPick=${toggleRackCable}
                 choices=${visibleCables.flatMap(cable => {

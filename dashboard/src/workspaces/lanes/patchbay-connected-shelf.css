@@ -1,5 +1,7 @@
 .pb-connected {
-  --pb-connected-row: 4.5rem;
+  /* All three tracks (one port, a header and a whole single-jack module)
+     must grow together when the user increases the dashboard text scale. */
+  --pb-connected-row: max(4.5rem, calc(6 * var(--fs-12)));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-2);
@@ -58,12 +60,14 @@
 }
 
 .pb-connected .pb-chassis {
+  --pb-bank-min: 208px;
+  --pb-edge: 40px;
   display: grid;
   justify-content: center;
   grid-template-columns: repeat(2, minmax(0, 22rem));
   gap: var(--pb-across);
-  padding: var(--sp-4) 40px;
-  min-width: calc(26rem + var(--pb-across) + 80px);
+  padding: var(--sp-4) var(--pb-edge);
+  min-width: calc(2 * (var(--pb-bank-min) + var(--pb-edge) + 1px) + var(--pb-across));
 }
 
 .pb-connected-bank {
@@ -219,8 +223,9 @@
 .pb-connected[data-compact] {
   & .pb-connected-tools > span { flex-basis: 100%; }
   & .pb-chassis {
-    padding: var(--sp-2);
-    min-width: calc(12rem + var(--pb-across) + 18px);
+    --pb-bank-min: 96px;
+    --pb-edge: var(--sp-2);
+    padding-block: var(--sp-2);
   }
 
   & .pb-connected-card[data-multiple="false"] {

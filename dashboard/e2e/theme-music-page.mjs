@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkInteraction } from './theme-music-interaction.mjs'
+import { project as example } from './theme-music-interaction.mjs'
+import { versions, returnStudy } from './gp-previous.mjs'
 import * as engine from '@coderline/alphatab'
 import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 import { musicStudioPath } from '../src/routes/paths.ts'
@@ -54,16 +55,28 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const make = (title, bars, id) => {
+    const f = example(title, 12, bars)
+    return project({ name: f.name, data: f.buffer.toString('base64') }, id)
+  }
+  const first = make('Comparison', 152, 'preview'), other = make('Another', 16, 'other')
+  const replaced = make('Comparison', 20, 'preview')
+  const modules = await versions()
+  const order = ['base', 'change', 'change', 'base']
+  for (let n = 0; n < 16; n++) {
+    const mode = order[n % order.length]
+    const projects = new Map([[first.id, first], [other.id, other]])
+    const trial = { mode, n, projects, replaced, body: modules[mode], directory: options.directory }
+    await studioSession(parent, { ...options, trial }, (page, app) => returnStudy(page, app, trial))
+  }
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, trial }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1440, height: 900 }, acceptDownloads: true,
+    viewport: { width: 1512, height: 982 }, acceptDownloads: true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
-  const projects = new Map()
+  const projects = trial.projects
   const page = await context.newPage()
   page.on('pageerror', error => errors.push(error.message))
   let song
@@ -77,6 +90,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       return route.continue()
     })
     await page.route(prefix + '**', serveScore)
+    await page.route(url + 'studio-web/studio.mjs', route => route.fulfill({
+      contentType: 'text/javascript', body: trial.body,
+    }))
     await page.route(url => url.pathname === '/graphql', route => {
       const request = route.request()
       if (graphqlOperation(request.url(), { body: request.postData() }) !== 'LaneAddonsRelayQuery')
@@ -127,7 +143,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
-      assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
+      assert.equal(fonts.length, 0, 'Opening the original must not request instruments')
       assert.deepEqual(errors, [])
       assert.deepEqual(await reported.jsonValue(), [])
       return

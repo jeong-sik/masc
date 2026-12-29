@@ -115,7 +115,7 @@ let test_exact_longest_first_and_structural_composition () =
 let masked_one_value_at_a_time values text =
   List.sort_uniq (fun a b ->
     match Int.compare (String.length b) (String.length a) with
-    | 0 -> String.compare a b
+    | 0 -> String.compare b a
     | by_length -> by_length) values
   |> List.fold_left (fun text value ->
        Re.replace_string (Re.compile (Re.str value)) ~by:"[REDACTED]" text) text
@@ -128,6 +128,27 @@ let test_overlapping_values_leave_no_part_of_the_longer_one () =
       "값은 [REDACTED]입니다" (R.redact_values redaction "값은 비밀번호-1234입니다");
     check string "a value cut short at the end of the text is not one"
       "abcdefg" (R.redact_values redaction "abcdefg"));
+  let marker = "[REDACTED]" in
+  let check_exact redaction ~label ~input ~expected ~expected_masks =
+    let pieces = R.redact_text_mapped redaction input in
+    check string label expected (R.redact_values redaction input);
+    check string "mapped output agrees" expected (S.render_pieces pieces);
+    check mask_testable "original byte ranges" expected_masks (masks pieces);
+    check_coverage ~input ~first:0 ~past:(String.length input) pieces
+  in
+  let longer = "long-synthetic-value" in
+  let input = "zz" ^ longer in
+  with_secrets [longer; "zz" ^ marker] (fun redaction ->
+    check_exact redaction ~label:"a later value can match across a replacement boundary"
+      ~input ~expected:marker ~expected_masks:[0,String.length input,marker]);
+  with_secrets ["abcdefgh"; "bcdefghi"] (fun redaction ->
+    check_exact redaction ~label:"descending byte order breaks ties before matching"
+      ~input:"abcdefghi" ~expected:("a" ^ marker) ~expected_masks:[1,9,marker]);
+  with_secrets ["prefix-a"; "prefix-b"] (fun redaction ->
+    check_exact redaction ~label:"shared prefix and adjacent matches at both ends"
+      ~input:"prefix-aprefix-aprefix-bprefix-bprefix-b"
+      ~expected:(String.concat "" (List.init 5 (fun _ -> marker)))
+      ~expected_masks:[0,8,marker; 8,16,marker; 16,24,marker; 24,32,marker; 32,40,marker]);
   (* A value is found wherever it starts, up to both ends of the text. *)
   let value = "Qm7-xT2_kR9w" in
   with_secrets [value] (fun redaction ->

@@ -584,41 +584,31 @@ let exact_values_starting_with redaction byte =
   Iarray.get redaction.exact_values_by_first_byte (Char.code byte)
 ;;
 
-(* The exact values [text] holds, the longest first. *)
-let exact_values_in t text =
+let contains_exact_value t text =
   let last_block = String.length text - block_bytes in
-  let add_starting_at start found =
-    List.fold_left
-      (fun found value ->
-         if (not (List.memq value found)) && exact_value_starts_at text ~index:start value
-         then value :: found
-         else found)
-      found
-      (exact_values_starting_with t text.[start])
-  in
   (* A block at [index] can be any of a value's first [block_stride] ones. *)
-  let rec add_around index offset found =
+  let rec matches_around index offset =
     if offset = block_stride || offset > index
-    then found
-    else add_around index (offset + 1) (add_starting_at (index - offset) found)
+    then false
+    else
+      let start = index - offset in
+      List.exists
+        (exact_value_starts_at text ~index:start)
+        (exact_values_starting_with t text.[start])
+      || matches_around index (offset + 1)
   in
-  let rec scan found index =
+  let rec scan index =
     if index > last_block
-    then found
-    else (
-      let found =
-        if has_block_at t.value_blocks text index then add_around index 0 found else found
-      in
-      scan found (index + block_stride))
+    then false
+    else if has_block_at t.value_blocks text index && matches_around index 0
+    then true
+    else scan (index + block_stride)
   in
-  match scan [] 0 with
-  | [] -> []
-  | found -> List.filter (fun value -> List.memq value found) t.exact_values
+  t.exact_values <> [] && scan 0
 ;;
 
-(* The longest value goes first: a value that contains another must be replaced
-   before the shorter one splits it. A value the text does not hold has nothing
-   to replace, so only the ones it holds take a pass. *)
+(* Before the first match the text is unchanged. After that, a pass can
+   introduce a match for a later value, including across a replacement boundary. *)
 let redact_exact_pieces t text =
   let pieces =
     if String.equal text "" then []
@@ -627,10 +617,12 @@ let redact_exact_pieces t text =
           { source = { first_byte = 0; past_byte = String.length text }; text }
       ]
   in
-  List.fold_left
-    (fun pieces value -> Secret_patterns.mask_value value pieces)
-    pieces
-    (exact_values_in t text)
+  if contains_exact_value t text
+  then List.fold_left
+         (fun pieces value -> Secret_patterns.mask_value value pieces)
+         pieces
+         t.exact_values
+  else pieces
 
 let redact_text_mapped t text =
   Secret_patterns.redact_pieces (redact_exact_pieces t text)

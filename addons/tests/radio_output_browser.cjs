@@ -17,7 +17,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
   const publicOrigin = await command("aircheck");
   const report = { errors: [], writes: [], privateRequests: [], devices: [] };
   const contexts = [];
-  let holdStage;
+  let holdStage, holdCinema, holdStatus;
   async function open(base, width = 1440) {
     const ctx = await browser.newContext({ locale: "ko-KR", viewport: { width, height: 960 }, serviceWorkers: "block" });
     contexts.push(ctx);
@@ -28,6 +28,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       if (!["GET", "HEAD"].includes(request.method())) report.writes.push(url.pathname);
       if (base === publicOrigin && url.pathname.startsWith("/studio/")) report.privateRequests.push(url.pathname);
       if (url.origin !== base || !["GET", "HEAD"].includes(request.method())) return route.abort();
+      if (holdStatus && base === origin && url.pathname === "/studio/status") await holdStatus;
+      if (holdCinema && base === publicOrigin && url.pathname === "/on-air"
+          && url.searchParams.get("ch") === "cinema") await holdCinema;
       if (holdStage && base === publicOrigin && url.pathname.startsWith("/media/")) await holdStage;
       return route.continue();
     });
@@ -214,8 +217,25 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await desk.waitForFunction(() => !document.getElementById("sample").hasAttribute("aria-disabled"));
     assert.equal(await desk.getAttribute("#sample-result", "data-signal"), null);
     await capture(desk, "input-denied");
-    assert.equal(await command("restore-grant"), "restore-grant");
-    await desk.waitForSelector("#sample-result", { state: "hidden" });
+    // Even a valid peak cannot stand for the approval the operator saw
+    // if only the grant changed before the next status refresh.
+    let resumeStatus;
+    holdStatus = new Promise(resolve => { resumeStatus = resolve; });
+    try {
+      await desk.waitForRequest(origin + "/studio/status?ch=main");
+      assert.equal(await command("restore-grant"), "restore-grant");
+      const checking = desk.waitForResponse(origin + "/studio/signal?ch=main");
+      await desk.keyboard.press("Enter");
+      const restored = await (await checking).json();
+      assert.equal(restored.sound, "air");
+      assert.notEqual(restored.input_revision, changed.input_revision);
+      await desk.waitForSelector("#sample-result[data-reason=approval]:visible");
+      assert.equal(await desk.getAttribute("#sample-result", "data-signal"), null);
+      await capture(desk, "input-approval-changed");
+    } finally {
+      holdStatus = null;
+      resumeStatus();
+    }
     await desk.selectOption("#channel", "cinema");
     await desk.waitForSelector("#hls-help:visible");
     assert(await desk.isHidden("#sample-result"));
@@ -353,12 +373,28 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
     report.joins = joins.length;
     assert.equal(joins.length, 2);
-    await publicPage.click("#channels button[aria-pressed=false]");
-    await publicPage.waitForURL(url => url.searchParams.get("ch") === "cinema");
-    await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
-    await publicPage.waitForSelector("#air-screen[aria-pressed=false]:visible");
-    assert.equal(await publicPage.getAttribute("#studio-screen", "aria-label"), null);
-    await publicPage.click("#air-screen");
+    // A listener can press while the next channel's first on-air
+    // response is still in flight. Release after that response is drawn.
+    let showCinema;
+    holdCinema = new Promise(resolve => { showCinema = resolve; });
+    try {
+      await publicPage.click("#channels button[aria-pressed=false]");
+      await publicPage.waitForURL(url => url.searchParams.get("ch") === "cinema");
+      await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
+      const visual = publicPage.locator("#air-screen[aria-pressed=false]");
+      await visual.scrollIntoViewIfNeeded();
+      assert.equal(await publicPage.getAttribute("#studio-screen", "aria-label"), null);
+      const box = await visual.boundingBox();
+      assert(box);
+      await publicPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await publicPage.mouse.down();
+      showCinema();
+      await publicPage.waitForSelector("#live-pill.is-waiting");
+    } finally {
+      holdCinema = null;
+      showCinema();
+      await publicPage.mouse.up();
+    }
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
     report.newChannel = await publicPage.getAttribute("#studio-screen", "aria-label");
     assert(report.newChannel.includes("Cinema Wave") && !report.newChannel.includes("지금은 보이는 라디오"));

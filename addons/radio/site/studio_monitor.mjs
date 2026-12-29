@@ -7,14 +7,22 @@ export function outputMonitor(t) {
   const result = $("sample-result");
   let selection, pending;
 
-  function clearSample(disable = true) {
+  function clearSample() {
     selection = null;
     pending?.abort();
     pending = null;
-    sample.disabled = disable;
-    sample.removeAttribute("aria-disabled");
+    // Between a cut and the next status response keep the operator's
+    // focus. The click handler will have no active selection to measure.
+    sample.setAttribute("aria-disabled", "true");
     result.textContent = "";
     result.removeAttribute("data-signal");
+    delete result.dataset.reason;
+  }
+
+  function approvalChanged() {
+    result.dataset.reason = "approval";
+    result.textContent = t("The channel's approval changed. Check the input again.",
+      "채널의 송출 승인이 바뀌었습니다. 입력을 다시 점검하세요.");
   }
 
   function levels(data) {
@@ -29,6 +37,7 @@ export function outputMonitor(t) {
 
   sample.onclick = async () => {
     if (!selection || pending) return;
+    if (performance.now() >= selection.cut) return clearSample();
     const { channel, segment, revision } = selection;
     const controller = new AbortController();
     pending = controller;
@@ -36,6 +45,7 @@ export function outputMonitor(t) {
     // Keep keyboard focus while the outstanding request owns the button.
     sample.setAttribute("aria-disabled", "true");
     result.removeAttribute("data-signal");
+    delete result.dataset.reason;
     result.textContent = t("Measuring input…", "입력 확인 중…");
     try {
       const response = await fetch("/studio/signal?ch=" + encodeURIComponent(channel), {
@@ -60,7 +70,9 @@ export function outputMonitor(t) {
       }
       const data = await response.json();
       if (pending !== controller) return;
-      if (data.channel !== channel || data.segment !== segment || data.input_revision !== revision) throw new Error();
+      if (performance.now() >= selection.cut) return clearSample();
+      if (data.channel !== channel || data.segment !== segment) throw new Error();
+      if (data.input_revision !== revision) return approvalChanged();
       result.textContent = data.peak_dbfs ? levels(data) : sound(data.sound);
       result.toggleAttribute("data-signal", data.sound === "air" && data.peak_dbfs.every(v => v !== null));
     } catch {
@@ -78,16 +90,22 @@ export function outputMonitor(t) {
   const size = p => p.width + " × " + p.height + " · " + p.fps + " fps · "
     + (p.channels === 2 ? t("Stereo", "스테레오") : t("Mono", "모노"));
 
-  function offer(mode, picture, programme, revision) {
+  function offer(mode, picture, programme, revision, cut) {
     $("hls-profile").textContent = picture ? size(picture) : "";
     const available = mode === "available";
     const { channel, segment, start, until } = programme;
     const key = JSON.stringify([channel, segment, start, until, revision]);
-    if (!available || key !== selection?.key) {
-      clearSample(!available);
-      if (available) {
-        selection = { key, channel, segment, revision };
-      }
+    if (!available || performance.now() >= cut) {
+      clearSample();
+    } else if (key !== selection?.key) {
+      const changed = selection?.channel === channel && selection.segment === segment
+        && selection.revision !== revision && (pending || result.dataset.reason === "approval");
+      clearSample();
+      selection = { key, channel, segment, revision, cut };
+      sample.removeAttribute("aria-disabled");
+      if (changed) approvalChanged();
+    } else {
+      selection.cut = cut;
     }
     $("hls-choice").hidden = !available;
     $("hls-help").hidden = available;

@@ -919,6 +919,10 @@ runs only during an explicitly selected transmission.
    encoder input. Stereo reports separate peaks for left and right.
    The values are PCM sample peaks in dBFS. Measure loudness and true
    peak on the recorded output. A quiet sample can fall in a pause.
+   A cut clears the value. The button retains keyboard focus but
+   cannot request another check until the next station update. If
+   the approval changed during a check the console discards the
+   reading and prompts you to check again.
    Check again after a cut, file change or change of permissions.
 3. Check **Add local HLS outputs** for this
    channel before **Start local video**. Choose an automatic or manual

@@ -458,6 +458,50 @@ class LocalStudio(receiver.StationCase):
                     self.assertEqual((await waiting).status, code)
             self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
 
+    async def test_input_check_reaps_a_stalled_decoder_and_can_measure_again(self) -> None:
+        audio = b"ID3" + bytes(512)
+        _, permit = self.grant(audio)
+        file = self.store.audio_dir / "test_approved.mp3"
+        file.write_bytes(audio)
+        part = self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-a", duration=45,
+                                          audio_file=file.name, text="Test", now=self.at)
+        self.store.start_segment(part["id"], self.at)
+        # Use real pipes and the endpoint's deadline, without requiring FFmpeg.
+        launch = asyncio.create_subprocess_exec
+        replies = iter((
+            "raise SystemExit(17)",
+            "import time; time.sleep(60)",
+            "import sys; sys.stdout.buffer.write(bytes([0, 64]) * 48000)",
+        ))
+        children: list[asyncio.subprocess.Process] = []
+
+        async def decoder(*_args: object, **_kwargs: object) -> asyncio.subprocess.Process:
+            child = await launch(sys.executable, "-c", next(replies), stdin=asyncio.subprocess.PIPE,
+                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            children.append(child)
+            return child
+
+        try:
+            with (patch.object(Output, "permission", return_value=permit),
+                  patch("studio_sound.asyncio.create_subprocess_exec", decoder)):
+                async with asyncio.timeout(15):
+                    failed = await (await self.local.get(SIGNAL, headers=CHECK_INPUT)).json()
+                    self.assertEqual(failed["sound"], "unreadable")
+                    self.assertNotIn("peak_dbfs", failed)
+                    self.assertEqual(children[0].returncode, 17)
+                    self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 503)
+                    self.assertIsNotNone(children[1].returncode)
+                    self.assertNotEqual(children[1].returncode, 0)
+                    recovered = await (await self.local.get(SIGNAL, headers=CHECK_INPUT)).json()
+                    self.assertEqual(recovered["segment"], part["id"])
+                    self.assertEqual(recovered["peak_dbfs"], [-6.0])
+                    self.assertFalse((await (await self.local.get(STATUS)).json())["occupied"])
+        finally:
+            for child in children:
+                if child.returncode is None:
+                    child.kill()
+                    await child.communicate()
+
     async def test_cut_while_reading_audio_waits_for_the_picture_and_uses_its_cue(self) -> None:
         output, permit = self.grant(b"local")
         first = Cue("first", Speech("first.mp3"), self.at, self.at + 10)

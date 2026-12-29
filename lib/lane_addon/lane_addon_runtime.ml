@@ -371,17 +371,26 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
            the worker still running, and it is removed only after the cleanup is
            confirmed. A cleanup that fails leaves the declaration in place and
            returns the failure. *)
-        let check owner = Lane_addon_operation.runtime_result (Lane_addon_instance.offload (fun () -> Lane_addon_declaration_files.check_configuration_removable ~packages:(Lane_addon_instance.carried_packages m) ~access ~workspace:m.Lane_addon_instance.base_path ~directory owner)) in
-        let remove owner =
-          let* outcome = Lane_addon_operation.runtime_result (Lane_addon_instance.offload (fun () ->
-            Lane_addon_declaration_files.remove_configuration_file ~packages:(Lane_addon_instance.carried_packages m)
-              ~access ~workspace:m.Lane_addon_instance.base_path ~directory owner)) in
-          (match outcome with
-           | Lane_addon_declaration_files.Declaration_removed _ ->
-               Lane_addon_declaration.log_detach_removal
-                 ~installation_id:owner.Lane_addon_retained_binding.id ~instance_id:id
-           | Lane_addon_declaration_files.Not_declared | Lane_addon_declaration_files.Declaration_absent | Lane_addon_declaration_files.Declaration_kept _ -> ());
-          Ok outcome in
+        let module Files = Lane_addon_declaration_files in
+        let prepare = function
+          | Files.Leave_declaration outcome -> Ok (fun () -> Ok outcome)
+          | Files.Remove_declaration owner ->
+              let observed = Option.bind m.Lane_addon_instance.configuration_status (fun reading ->
+                List.find_map (fun (d : Lane_addon_config.declaration) ->
+                  if d.id = owner.id then Some d.source_revision else None)
+                  reading.Lane_addon_instance.snapshot.declarations) in
+              let packages = Lane_addon_instance.carried_packages m and workspace = m.Lane_addon_instance.base_path in
+              let* removal = Lane_addon_operation.runtime_result (Lane_addon_instance.offload (fun () ->
+                Files.check_configuration_removable ~packages ~access ~workspace ~directory ~observed owner)) in
+              Ok (fun () ->
+                let* outcome = Lane_addon_operation.runtime_result (Lane_addon_instance.offload (fun () ->
+                  Files.remove_configuration_file ~packages ~access ~workspace ~directory removal)) in
+                (match outcome with
+                 | Files.Declaration_removed _ ->
+                     Lane_addon_declaration.log_detach_removal
+                       ~installation_id:owner.Lane_addon_retained_binding.id ~instance_id:id
+                 | Files.Not_declared | Files.Declaration_absent | Files.Declaration_kept _ -> ());
+                Ok outcome) in
         let answer fields outcome =
           `Assoc (fields @ ["declaration", Lane_addon_declaration_files.declaration_outcome_json outcome]) in
         match Hashtbl.find_opt m.Lane_addon_instance.entries id with
@@ -398,10 +407,8 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
                     | Some current -> current.Lane_addon_retained_binding.id = owner.Lane_addon_retained_binding.id | None -> false) (Lane_addon_instance.entries m) in
                   if another_owner then Lane_addon_declaration_files.Leave_declaration (Lane_addon_declaration_files.Declaration_kept Lane_addon_declaration_files.Applied_by_another_instance)
                   else Lane_addon_declaration_files.Remove_declaration owner in
-            let* () = match removing with Lane_addon_declaration_files.Leave_declaration _ -> Ok () | Lane_addon_declaration_files.Remove_declaration owner -> check owner in
+            let* remove_declaration = prepare removing in
             let* detaching, outcome = Lane_addon_operation.runtime_result (Lane_addon_retained_cleanup.historical_detach ~sw ~wait:true m binding) in
-            let remove_declaration () = match removing with
-              | Lane_addon_declaration_files.Leave_declaration untouched -> Ok untouched | Lane_addon_declaration_files.Remove_declaration owner -> remove owner in
             (match outcome with
              | Lane_addon_retained_cleanup.Already_detached | Lane_addon_retained_cleanup.Finished (Lifecycle.Detached _) ->
                  let* outcome = remove_declaration () in
@@ -414,10 +421,12 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
              | Lane_addon_retained_cleanup.In_progress ->
                  Error (Lane_addon_operation.Request_rejected "cleanup of this instance is already in progress; repeat Detach once it ends"))
         | Some e ->
-            let* () = match e.Lane_addon_instance.configuration with None -> Ok () | Some owner -> check owner in
+            let* remove_declaration = prepare (match e.Lane_addon_instance.configuration with
+              | None -> Files.Leave_declaration Files.Not_declared
+              | Some owner -> Files.Remove_declaration owner) in
             let* _ = Lane_addon_operation.runtime_result (Lane_addon_attach.detach_entry ~sw m e) in
             let* () = Lane_addon_operation.runtime_result (Lane_addon_instance_record.await_settled e) in
-            let* outcome = match e.Lane_addon_instance.configuration with None -> Ok Lane_addon_declaration_files.Not_declared | Some owner -> remove owner in
+            let* outcome = remove_declaration () in
             Ok (answer (Lane_addon_instance.entry_fields e) outcome))))
 let dispatch ?caller ?access ~keeper_caller ?judged_keeper ~config ~operation json =
   Result.map fst (dispatch_attributed ?caller ?access ~keeper_caller ?judged_keeper ~config ~operation json)

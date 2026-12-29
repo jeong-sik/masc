@@ -47,6 +47,10 @@ let detach_label ~instance_id outcome =
   | Absent -> result "분리 완료 · 등록 파일이 이미 없었습니다" "Detached · declaration already absent"
   | Already_detached -> result "이미 분리된 실행 · 등록 파일 유지" "Already detached · declaration kept"
   | Another_instance -> result "다른 실행이 쓰는 등록 파일은 유지했습니다" "Declaration kept for another worker"
+  | Changed_during_cleanup ->
+      result "실행 종료 · 정리 중 바뀐 등록 파일 유지" "Worker stopped · changed declaration kept"
+  | Recheck_failed ->
+      result "실행 종료 · 등록 파일을 확인하지 못해 삭제 보류" "Worker stopped · could not verify the declaration for removal"
 
 (* One arm per request, in the order of {!Cmd.post_request}. *)
 let post t ~epoch ~sender (req : Cmd.post_request) =

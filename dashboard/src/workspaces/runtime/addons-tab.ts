@@ -939,8 +939,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
         setBanner({ kind: 'err', text: `실행을 종료하지 못했습니다. ${res.error.message}` })
         return
       }
-      setBanner(null)
-      pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
+      const declaration = isRecord(res.value) ? res.value.declaration : null
+      if (isRecord(declaration) && declaration.outcome === 'kept' && declaration.reason === 'changed_during_cleanup') {
+        setBanner({ kind: 'err', text: '실행을 종료했습니다. 정리 중 등록 파일이 바뀌어 파일은 유지했습니다. 현재 설정을 확인하세요.' })
+      } else if (isRecord(declaration) && declaration.outcome === 'kept' && declaration.reason === 'recheck_failed') {
+        setBanner({ kind: 'err', text: '실행을 종료했습니다. 등록 파일을 다시 확인할 수 없어 삭제하지 않았습니다.' })
+      } else {
+        setBanner(null)
+        pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
+      }
       void loadAddons('manual')
     } finally {
       if (isEpochCurrent(startEpoch) && detachSendingRef.current.get(instanceId) === token) {

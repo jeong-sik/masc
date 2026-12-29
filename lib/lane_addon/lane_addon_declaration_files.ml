@@ -150,7 +150,7 @@ let removable_declaration ~packages ~access ~workspace ~directory (owner : Lane_
     let issues = List.filter (fun (i : Lane_addon_config.issue) -> i.id = Some owner.Lane_addon_retained_binding.id) snapshot.issues in
     match matches, issues with
     | [d], [] when d.revision = owner.Lane_addon_retained_binding.revision ->
-        let* () = Lane_addon_operator_authority.change_declaration_file ~access d.authority in Ok (Some d.source_path)
+        let* () = Lane_addon_operator_authority.change_declaration_file ~access d.authority in Ok (Some d)
     | [_], [] -> Error "Lane configuration changed; refresh before removing its current installation"
     | [], [] when not (List.mem owner.Lane_addon_retained_binding.source_path snapshot.paths) -> Ok None
     | ([] | [_]), issues when not (List.exists (fun (i : Lane_addon_config.issue) ->
@@ -158,12 +158,24 @@ let removable_declaration ~packages ~access ~workspace ~directory (owner : Lane_
         Error "Lane declaration is invalid; correct or remove the declaration before detaching"
     | _ -> Error "Lane configuration identity is ambiguous; remove its duplicate declarations"
 
-let check_configuration_removable ~packages ~access ~workspace ~directory owner =
-  Result.map (fun (_ : string option) -> ()) (removable_declaration ~packages ~access ~workspace ~directory owner)
+type removal = {
+  owner : Lane_addon_retained_binding.configuration_owner;
+  file : (string * Agent_core_sha256.t) option;
+}
+
+let check_configuration_removable ~packages ~access ~workspace ~directory ~observed owner =
+  let* current = removable_declaration ~packages ~access ~workspace ~directory owner in
+  match current with
+  | None -> Ok {owner; file=None}
+  | Some d when Option.exists (fun revision ->
+      not (Agent_core_sha256.equal revision d.source_revision)) observed ->
+      Error "Lane declaration changed since the last reading; refresh before detaching"
+  | Some d -> Ok {owner; file=Some (d.source_path, d.source_revision)}
 
 (* What one Detach did to the declaration that wanted its worker. Deleting the
    file edits the operator's configuration, so the answer names the file. *)
 type declaration_kept = Instance_already_detached | Applied_by_another_instance
+  | Changed_during_cleanup | Recheck_failed
 type declaration_outcome =
   | Not_declared  (* attached by request; no declaration wanted it *)
   | Declaration_removed of string  (* this Detach deleted the file at this path *)
@@ -181,37 +193,49 @@ let declaration_outcome_json outcome =
     | Declaration_kept Instance_already_detached ->
         ["outcome", `String "kept"; "reason", `String "instance_already_detached"]
     | Declaration_kept Applied_by_another_instance ->
-        ["outcome", `String "kept"; "reason", `String "applied_by_another_instance"])
+        ["outcome", `String "kept"; "reason", `String "applied_by_another_instance"]
+    | Declaration_kept Changed_during_cleanup ->
+        ["outcome", `String "kept"; "reason", `String "changed_during_cleanup"]
+    | Declaration_kept Recheck_failed ->
+        ["outcome", `String "kept"; "reason", `String "recheck_failed"])
 
-let remove_configuration_file ~packages ~access ~workspace ~directory (owner : Lane_addon_retained_binding.configuration_owner) =
-    let* path = removable_declaration ~packages ~access ~workspace ~directory owner in
-    match path with
-    | None -> Ok Declaration_absent
-    | Some path ->
+let remove_configuration_file ~packages ~access ~workspace ~directory {owner; file} =
+    let kept = Ok (Declaration_kept Changed_during_cleanup) in
+    match file, removable_declaration ~packages ~access ~workspace ~directory owner with
+    | _, Ok None -> Ok Declaration_absent
+    | _, Error detail ->
+        Log.Misc.warn "Lane declaration not removed after cleanup: %s" detail;
+        Ok (Declaration_kept Recheck_failed)
+    | None, Ok (Some _) -> kept
+    | Some (path, revision), Ok (Some d)
+      when path <> d.source_path || not (Agent_core_sha256.equal revision d.source_revision) -> kept
+    | Some (path, revision), Ok (Some _) ->
         (* Take ownership of the directory entry before validating the bytes
            to remove. An editor can replace it while the inventory is read.
            The staged name is outside the *.toml inventory and stays in the
            same directory so relative manifest/source paths retain meaning. *)
         let staged = Filename.concat (Filename.dirname path)
           (".lane-removal-" ^ Random_id.uuid_v7 ()) in
-        let restore message =
+        let restore reason message =
           try
             (* A hard link restores only an absent destination. A newer save
                at [path] is never overwritten; retain both files on conflict. *)
-            Unix.link staged path; Unix.unlink staged; Error message
+            Unix.link staged path; Unix.unlink staged; Ok (Declaration_kept reason)
           with Unix.Unix_error (error, call, _) ->
             Error (message ^ "; declaration retained at " ^ staged ^ "; "
               ^ call ^ ": " ^ Unix.error_message error) in
         (try
            Unix.rename path staged;
            match Lane_addon_config.load_file ~packages ~workspace ~path:staged with
-           | Ok current when current.id = owner.Lane_addon_retained_binding.id && current.revision = owner.Lane_addon_retained_binding.revision ->
+           | Ok current when current.id = owner.Lane_addon_retained_binding.id
+               && current.revision = owner.Lane_addon_retained_binding.revision
+               && Agent_core_sha256.equal current.source_revision revision ->
                (* The line is outside the revision, so it is read again here. *)
                (match Lane_addon_operator_authority.change_declaration_file ~access current.authority with
                 | Ok () -> Unix.unlink staged; Ok (Declaration_removed path)
-                | Error message -> restore message)
-           | Ok _ -> restore "Lane configuration changed during removal; detach was not applied"
-           | Error message -> restore ("Lane declaration could not be verified during removal: " ^ message)
+                | Error message -> restore Recheck_failed message)
+           | Ok _ -> restore Changed_during_cleanup "Lane declaration changed during removal after worker cleanup"
+           | Error message -> restore Recheck_failed ("Lane declaration could not be verified during removal: " ^ message)
          with
          | Unix.Unix_error (Unix.ENOENT, _, _) when not (Sys.file_exists staged) -> Ok Declaration_absent
          | Unix.Unix_error (error, call, _) -> Error (call ^ ": " ^ Unix.error_message error))

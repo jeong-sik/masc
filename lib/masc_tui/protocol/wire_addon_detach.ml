@@ -8,6 +8,8 @@ type outcome =
   | Absent
   | Already_detached
   | Another_instance
+  | Changed_during_cleanup
+  | Recheck_failed
 
 let decode ~instance_id json =
   let* _, body = unwrap_v2_or_raw json in
@@ -27,6 +29,8 @@ let decode ~instance_id json =
         (match reason with
          | "instance_already_detached" -> Ok Already_detached
          | "applied_by_another_instance" -> Ok Another_instance
+         | "changed_during_cleanup" -> Ok Changed_during_cleanup
+         | "recheck_failed" -> Ok Recheck_failed
          | _ -> Error "Unknown reason the Add-on declaration was kept")
     | _ -> Error "Unknown Add-on declaration outcome"
 

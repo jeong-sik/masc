@@ -5,6 +5,8 @@ type outcome =
   | Absent
   | Already_detached
   | Another_instance
+  | Changed_during_cleanup
+  | Recheck_failed
 
 val decode : instance_id:string -> Yojson.Safe.t -> (outcome, string) result
 

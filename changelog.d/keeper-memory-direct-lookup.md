@@ -1,3 +1,7 @@
+### Upgrade notes
+
+- 기억 도구의 정의가 바뀝니다. Codex와 ACP 클라이언트가 변경 전 도구 목록에 연결된 승인 요청을 원래 대화에서 이어갈 수 있도록 업그레이드 전에 대기 중인 승인을 처리하세요.
+
 ### Removed
 
 - Keeper는 자신의 기억을 `keeper_memory_search`로, 공유 기억을 `keeper_workspace_memory_read`로 조회합니다. `keeper_memory_select`와 도구가 없을 때 공유 기억을 골라 주던 별도 모델 호출을 제거했습니다.

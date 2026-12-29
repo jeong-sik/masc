@@ -158,11 +158,13 @@ let test_system_one_refuses_invalid_routes () =
     ]
 ;;
 
-(* An unread table may contain exclusions. Reject it before shutdown. *)
+(* The v0.93.1 and v0.94.0 defaults also include a disabled selection
+   switch. Renaming the table alone must not pass the restart guard. *)
 let test_restart_checks_the_model_reader_before_replacing () =
   let current = Fs_compat.load_file (Filename.concat (repo_root ()) "config/runtime.toml") in
-  let previous = String_util.replace_substring
-      ~needle:"[system_one]" ~by:"[decision_service]" current in
+  let old_settings table =
+    String_util.replace_substring ~needle:"[system_one]"
+      ~by:(table ^ "\nworkspace_memory_selection_enabled = false") current in
   let check_replacement text =
     with_temp_runtime_toml text (fun config_path ->
       let before = Runtime.runtime_state () in
@@ -170,9 +172,13 @@ let test_restart_checks_the_model_reader_before_replacing () =
       check bool "restart preflight publishes nothing" true (Runtime.runtime_state () == before);
       result)
   in
-  (match check_replacement previous with
-   | Error _ -> ()
-   | Ok () -> fail "restart would shut down a workspace the replacement cannot load");
+  List.iter (fun text -> match check_replacement text with
+    | Error _ -> ()
+    | Ok () -> fail "restart would shut down a workspace the replacement cannot load")
+    [ String_util.replace_substring ~needle:"[system_one]" ~by:"[decision_service]" current
+    ; old_settings "[typesafeai]"
+    ; old_settings "[system_one]"
+    ];
   List.iter (fun text -> match check_replacement text with
     | Ok () -> ()
     | Error detail -> failf "valid workspace or initial setup blocked: %s" detail)
@@ -182,11 +188,11 @@ let test_restart_checks_the_model_reader_before_replacing () =
 let test_system_one_reports_independent_errors () =
   let input =
     {|[system_one]
-absorb_gate = false
+workspace_memory_selection_enabled = false
 enabled = 1
 destinations = [{ endpoint = "http://127.0.0.1:9/decision" }]
 [system_one.routes]
-absorb_gate = []
+workspace_memory_selection = [{ endpoint = "http://127.0.0.1:9/pick", model = "pick", api_key_env = "PICK_KEY" }]
 |} in
   match Runtime_toml.parse_string (lsp_probe_config input) with
   | Ok _ -> fail "unknown switches and incomplete destinations must block startup"
@@ -194,9 +200,9 @@ absorb_gate = []
     let paths = List.map (fun (error : Runtime_toml.parse_error) -> error.path) errors in
     List.iter (fun path ->
       if not (List.mem path paths) then failf "missing %s in %s" path (error_messages errors))
-      [ "system_one.absorb_gate"; "system_one.enabled"
+      [ "system_one.workspace_memory_selection_enabled"; "system_one.enabled"
       ; "system_one.destinations[0].model"; "system_one.destinations[0].api_key_env"
-      ; "system_one.routes.absorb_gate" ]
+      ; "system_one.routes.workspace_memory_selection" ]
 ;;
 
 let test_system_one_refuses_a_stray_key () =

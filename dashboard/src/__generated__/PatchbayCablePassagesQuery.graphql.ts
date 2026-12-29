@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<c090063fe0f0a8dffd5671f6fbb592ee>>
- * @relayHash d60262941ec6b7aaf3fec308fb112f92
+ * @generated SignedSource<<4858232fd87ff596825a1f021956adaa>>
+ * @relayHash d7aed5eebcdcf942dc94fe57987a5d42
  * @lightSyntaxTransform
  */
 
@@ -8,15 +8,17 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID f41d1b1a77385f147d798c7a2ffb5c8250d93ef5b6cb2276fc9204bc46d3928c
+// @relayRequestID af50fde31b795d598bee20b4ddb9bdba0160847e163634e1b4fa7c7f84d874b0
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
+export type PatchbayCableTurnBoundary = "LOG_START" | "READ_ERROR" | "WINDOW_LIMIT" | "%future added value";
 export type PatchbayPassageOutcome = "ALREADY_HELD" | "DELIVERED" | "UNDELIVERED" | "%future added value";
 export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "OWNER_MISMATCH" | "PATCH_OWNER_INACTIVE" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "WRITER_FILTERED" | "%future added value";
 export type PatchbayCablePassagesQuery$variables = {
   cableId: string;
   fromJack: string;
+  historyForEvent?: string | null | undefined;
   limit: number;
   patchId: string;
   toJack: string;
@@ -33,13 +35,19 @@ export type PatchbayCablePassagesQuery$data = {
       readonly outcome: PatchbayPassageOutcome;
       readonly refusalDetail: string | null | undefined;
       readonly subjectKey: string;
-      readonly turnCallsUntil: number | null | undefined;
-      readonly turnClosedAt: number | null | undefined;
-      readonly turnLogUnreadable: boolean;
-      readonly turnOpenedAt: number | null | undefined;
-      readonly turnOutcome: KeeperTurnOutcome | null | undefined;
-      readonly turnRef: string | null | undefined;
+      readonly turnHistory: {
+        readonly attempts: ReadonlyArray<{
+          readonly callsUntil: number;
+          readonly closedAt: number;
+          readonly openedAt: number;
+          readonly outcome: KeeperTurnOutcome;
+          readonly turnRef: string;
+        }>;
+        readonly boundary: PatchbayCableTurnBoundary;
+        readonly runningSince: number | null | undefined;
+      } | null | undefined;
       readonly undelivered: PatchbayUndeliveredReason | null | undefined;
+      readonly verificationId: string | null | undefined;
     }>;
     readonly total: number;
     readonly unreadQueues: ReadonlyArray<string>;
@@ -75,19 +83,31 @@ v1 = {
 v2 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "limit"
+  "name": "historyForEvent"
 },
 v3 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "patchId"
+  "name": "limit"
 },
 v4 = {
   "defaultValue": null,
   "kind": "LocalArgument",
+  "name": "patchId"
+},
+v5 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
   "name": "toJack"
 },
-v5 = [
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "outcome",
+  "storageKey": null
+},
+v7 = [
   {
     "alias": null,
     "args": [
@@ -103,6 +123,11 @@ v5 = [
       },
       {
         "kind": "Variable",
+        "name": "historyForEvent",
+        "variableName": "historyForEvent"
+      },
+      {
+        "kind": "Variable",
         "name": "limit",
         "variableName": "limit"
       },
@@ -110,11 +135,6 @@ v5 = [
         "kind": "Variable",
         "name": "patchId",
         "variableName": "patchId"
-      },
-      {
-        "kind": "Literal",
-        "name": "readTurns",
-        "value": true
       },
       {
         "kind": "Variable",
@@ -170,6 +190,13 @@ v5 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "verificationId",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "channelId",
                 "storageKey": null
               },
@@ -180,13 +207,7 @@ v5 = [
                 "name": "keeperName",
                 "storageKey": null
               },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "outcome",
-                "storageKey": null
-              },
+              (v6/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -218,43 +239,66 @@ v5 = [
               {
                 "alias": null,
                 "args": null,
-                "kind": "ScalarField",
-                "name": "turnOpenedAt",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "turnClosedAt",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "turnCallsUntil",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "turnRef",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "turnOutcome",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "turnLogUnreadable",
+                "concreteType": "PatchbayCableTurnHistory",
+                "kind": "LinkedField",
+                "name": "turnHistory",
+                "plural": false,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "runningSince",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "boundary",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": "PatchbayCableTurnAttempt",
+                    "kind": "LinkedField",
+                    "name": "attempts",
+                    "plural": true,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "turnRef",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "openedAt",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "closedAt",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "callsUntil",
+                        "storageKey": null
+                      },
+                      (v6/*:: as any*/)
+                    ],
+                    "storageKey": null
+                  }
+                ],
                 "storageKey": null
               }
             ],
@@ -321,39 +365,41 @@ return {
       (v1/*:: as any*/),
       (v2/*:: as any*/),
       (v3/*:: as any*/),
-      (v4/*:: as any*/)
+      (v4/*:: as any*/),
+      (v5/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v5/*:: as any*/),
+    "selections": (v7/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
     "argumentDefinitions": [
-      (v3/*:: as any*/),
+      (v4/*:: as any*/),
       (v0/*:: as any*/),
       (v1/*:: as any*/),
-      (v4/*:: as any*/),
+      (v5/*:: as any*/),
+      (v3/*:: as any*/),
       (v2/*:: as any*/)
     ],
     "kind": "Operation",
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v5/*:: as any*/)
+    "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "d60262941ec6b7aaf3fec308fb112f92",
-    "id": "f41d1b1a77385f147d798c7a2ffb5c8250d93ef5b6cb2276fc9204bc46d3928c",
+    "cacheID": "d7aed5eebcdcf942dc94fe57987a5d42",
+    "id": "af50fde31b795d598bee20b4ddb9bdba0160847e163634e1b4fa7c7f84d874b0",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, readTurns: true) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnOpenedAt\n        turnClosedAt\n        turnCallsUntil\n        turnRef\n        turnOutcome\n        turnLogUnreadable\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          runningSince\n          boundary\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "7cb3f49dec00438ea88cf416ef1913c5";
+(node as any).hash = "8d9353c177c907b4e39a7886d70b2ab8";
 
 export default node;

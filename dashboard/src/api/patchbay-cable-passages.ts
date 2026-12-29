@@ -10,6 +10,7 @@ const patchbayCablePassagesQuery = graphql`
     $fromJack: String!
     $toJack: String!
     $limit: Int!
+    $historyForEvent: String
   ) {
     patchbayCablePassages(
       patchId: $patchId
@@ -17,7 +18,7 @@ const patchbayCablePassagesQuery = graphql`
       fromJack: $fromJack
       toJack: $toJack
       limit: $limit
-      readTurns: true
+      historyForEvent: $historyForEvent
     ) {
       __typename
       ... on PatchbayCablePassageLines {
@@ -25,6 +26,7 @@ const patchbayCablePassagesQuery = graphql`
         newest {
           at
           subjectKey
+          verificationId
           channelId
           keeperName
           outcome
@@ -32,12 +34,17 @@ const patchbayCablePassagesQuery = graphql`
           refusalDetail
           inQueue
           eventRef
-          turnOpenedAt
-          turnClosedAt
-          turnCallsUntil
-          turnRef
-          turnOutcome
-          turnLogUnreadable
+          turnHistory {
+            runningSince
+            boundary
+            attempts {
+              turnRef
+              openedAt
+              closedAt
+              callsUntil
+              outcome
+            }
+          }
         }
         waiting {
           rowCount

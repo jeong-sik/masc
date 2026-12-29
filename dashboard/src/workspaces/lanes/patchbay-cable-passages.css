@@ -118,6 +118,33 @@ button.pb-cable-passage-subject {
   flex-basis: 100%;
 }
 
+.pb-passage-attempts {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--sp-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-passage-attempts ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pb-passage-attempts li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.pb-passage-attempts a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--pb-blue);
+  text-decoration: underline;
+}
+
 .ap-shell[data-mobile="true"] .pb-cable-passage {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-1);

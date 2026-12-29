@@ -81,8 +81,11 @@ val make_fields :
     placeholders.
     It also says, for each line that added a row to a Keeper's queue, whether
     the queue holds the row at the time of the call.
-    Turn details require both [readTurns: true] and [reads_keeper] for the
-    recipient. Otherwise the passage is returned without looking up the turn.
+    Turn details require [reads_keeper] for the recipient. [readTurns: true]
+    alone asks for the latest status of each delivery in a batch.
+    [historyForEvent] selects only the matching [eventRef] and includes
+    earlier attempts in [turnHistory] even when the delivery is still
+    queued. [readTurns: false] explicitly disables both.
     A check run of a group shows its paths and its ending sentence, which
     quotes the check's output, only where [reads_keeper] admits the caller to
     the Keeper that started it, as the check tools answer no other Keeper.

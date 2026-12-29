@@ -4,16 +4,22 @@ module Rows = Passage.Row_map
 module By_name = Map.Make (String)
 module Events = Set.Make (String)
 
-type t =
-  | Unobserved
-  | Unreadable
-  | Running of float
-  | Finished of {
-      turn_ref : Ids.Turn_ref.t;
-      opened_at : float;
-      closed_at : float;
-      outcome : Keeper_turn_log.outcome;
-    }
+type attempt = {
+  turn_ref : Ids.Turn_ref.t;
+  opened_at : float;
+  closed_at : float;
+  outcome : Keeper_turn_log.outcome;
+}
+
+type boundary = Log_start | Window_limit | Read_error
+type running = { running_ref : Ids.Turn_ref.t; started_at : float }
+type history = { attempts : attempt list; boundary : boundary; running_since : float option }
+
+type selection = Skip | Latest | For_event of Agent_core_sha256.t
+type latest = Unobserved | Unreadable | Running of float | Finished of attempt
+type observation = { latest : latest; history : history option }
+
+let summary latest = { latest; history = None }
 
 let event_of : Keeper_turn_log.stimulus -> string option = function
   | Patchbay_event { event } -> Some event
@@ -24,54 +30,92 @@ let event_of : Keeper_turn_log.stimulus -> string option = function
   | Task_cancelled _ | Workspace_message _ | Delegate _ | Fork _
   | Check_run _ -> None
 
-(* One reverse scan per authorized recipient. Take the newest exact match
-   for each event. A single turn may have taken several differently named
-   events. The opening row holds the stimuli, the closing row the outcome. *)
-let read ~config keeper_name events answers =
+(* Scan once per recipient, never once per cable line. A failed turn can
+   leave the event in the queue for a later turn. Use the append order,
+   since the wall clock can move backwards. *)
+let read ~config ~pending ~include_history keeper_name events answers =
   let path = Log_turn.path ~config ~keeper_name in
-  let visit (left, acc) (turn : Log_turn.t) =
-    let take ((wanted, answers) as state) stimulus =
+  let visit (left, wanted, seen) (turn : Log_turn.t) =
+    let took matches stimulus =
       match event_of stimulus with
-      | Some event when Events.mem event wanted ->
-          let result = Finished {
-            turn_ref = turn.turn_ref; opened_at = turn.opened_at;
-            closed_at = turn.closed_at; outcome = turn.outcome;
-          } in
-          Events.remove event wanted, Rows.add (keeper_name, event) result answers
-      | Some _ | None -> state
+      | Some event when Events.mem event wanted -> Events.add event matches
+      | Some _ | None -> matches
     in
-    let ((remaining, _) as state) = List.fold_left take acc turn.stimuli in
-    (* The log is in append order, not necessarily in clock order. As on
-       the timeline, inspect the last turn of the window before stopping.
-       Missing evidence does not imply that a delivery failed. *)
-    let next = left - 1, state in
-    if Events.is_empty remaining || left = 1 then Private_jsonl_scan.Stop next
+    let matches = List.fold_left took Events.empty turn.stimuli in
+    let record event =
+      let attempt =
+        { turn_ref = turn.turn_ref; opened_at = turn.opened_at;
+          closed_at = turn.closed_at; outcome = turn.outcome }
+      in
+      Rows.update (keeper_name, event)
+        (fun attempts -> Some (attempt :: Option.value ~default:[] attempts))
+    in
+    let remaining = if include_history then wanted else Events.diff wanted matches in
+    let next = left - 1, remaining, Events.fold record matches seen in
+    if left = 1 || Events.is_empty remaining then Private_jsonl_scan.Stop next
     else Private_jsonl_scan.Continue next
   in
-  let init = Log_turn.page_size, (events, answers) in
-  match Log_turn.fold ~path ~keeper_name ~init ~f:visit with
-  | (_, (_, found)), None -> found
-  | (_, (remaining, found)), Some _ ->
-      Events.fold (fun event acc -> Rows.add (keeper_name, event) Unreadable acc) remaining found
+  let (left, _, seen), problem =
+    Log_turn.fold ~path ~keeper_name ~init:(Log_turn.page_size, events, Rows.empty) ~f:visit
+  in
+  let boundary =
+    match problem with
+    | Some _ -> Read_error
+    | None -> if left = 0 then Window_limit else Log_start
+  in
+  let observe event rows =
+    let key = keeper_name, event in
+    let attempts = Option.value ~default:[] (Rows.find_opt key seen) in
+    let last =
+      match List.rev attempts, boundary with
+      | attempt :: _, _ -> Finished attempt
+      | [], Read_error -> Unreadable
+      | [], (Log_start | Window_limit) -> Unobserved
+    in
+    let latest =
+      match Rows.find_opt key pending with
+      | Some (Some running) ->
+          (* The log can close a turn before the registry clears it.
+             A retry at the same time still has its own reference. *)
+          if List.exists (fun a -> Ids.Turn_ref.equal a.turn_ref running.running_ref) attempts
+          then last
+          else Running running.started_at
+      | Some None -> Unobserved
+      | None -> last
+    in
+    let running_since =
+      match latest with Running at -> Some at | Finished _ | Unreadable | Unobserved -> None
+    in
+    let history = if include_history then Some { attempts; boundary; running_since } else None in
+    Rows.add key { latest; history } rows
+  in
+  Events.fold observe events answers
 
-let for_lines ~config ~reads_keeper ~pending lines =
+let for_lines ~selection ~config ~reads_keeper ~pending lines =
+  let include_history, selected =
+    match selection with
+    | Skip -> false, Fun.const false
+    | Latest -> false, Fun.const true
+    | For_event digest ->
+        let requested = Agent_core_sha256.to_hex digest in
+        true, (fun event -> String.equal requested (Agent_core_sha256.hex event))
+  in
   let add ((asked, active) as state) line =
     match Passage.delivered_row line with
     | None -> state
     | Some ((name, event) as key) ->
-        (* Check before opening the log, and before exposing even a running
-           turn. Names from historical rows are not trusted path segments. *)
-        if not (Keeper_config.validate_name name && reads_keeper name) then state
+        if not (selected event && Keeper_config.validate_name name && reads_keeper name) then state
         else match Rows.find_opt key pending with
-          | Some (Some at) -> asked, Rows.add key (Running at) active
-          | Some None -> state
-          | None ->
-              let add_event current = Some (Events.add event (Option.value ~default:Events.empty current)) in
+          | Some (Some running) when not include_history ->
+              asked, Rows.add key (summary (Running running.started_at)) active
+          | Some None when not include_history -> state
+          | Some _ | None ->
+              let add_event prior = Some (Events.add event (Option.value ~default:Events.empty prior)) in
               By_name.update name add_event asked, active
   in
   let asked, active = List.fold_left add (By_name.empty, Rows.empty) lines in
-  let observations = By_name.fold (read ~config) asked active in
+  let observations = By_name.fold (read ~config ~pending ~include_history) asked active in
   fun line ->
     match Passage.delivered_row line with
-    | None -> Unobserved
-    | Some key -> Option.value ~default:Unobserved (Rows.find_opt key observations)
+    | None -> summary Unobserved
+    | Some key -> Option.value ~default:(summary Unobserved) (Rows.find_opt key observations)

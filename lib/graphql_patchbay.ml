@@ -1860,7 +1860,47 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (Graphql_cable_passages.passage_line_outcome_name v) ~value:v)
            Graphql_cable_passages.all_of_passage_line_outcome)
   in
-  let turn_of (view : Graphql_cable_passages.passage_line_view) = view.turn in
+  let module Turns = Keeper_patchbay_turns in
+  let attempt_typ =
+    Schema.obj "PatchbayCableTurnAttempt"
+      ~fields:
+        [ Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> Ids.Turn_ref.to_string a.turn_ref)
+        ; Schema.field "openedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.opened_at)
+        ; Schema.field "closedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.closed_at)
+        ; Schema.field "callsUntil" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) ->
+              Keeper_turn_log_finished.calls_until ~opened_at:a.opened_at ~closed_at:a.closed_at)
+        ; Schema.field "outcome" ~typ:(Schema.non_null outcome_typ) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.outcome)
+        ]
+  in
+  let boundary_typ =
+    Schema.enum "PatchbayCableTurnBoundary"
+      ~values:
+        [ Schema.enum_value "LOG_START" ~value:Turns.Log_start
+        ; Schema.enum_value "WINDOW_LIMIT" ~value:Turns.Window_limit
+        ; Schema.enum_value "READ_ERROR" ~value:Turns.Read_error
+        ]
+  in
+  let history_typ =
+    Schema.obj "PatchbayCableTurnHistory"
+      ~fields:
+        [ Schema.field "attempts"
+            ~doc:"Closed turns for this recipient and event, oldest observed first in log order."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null attempt_typ))) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.attempts)
+        ; Schema.field "boundary"
+            ~doc:"Where the reverse scan stopped. WINDOW_LIMIT means the scan read its full window, even if there are no older turns."
+            ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.boundary)
+        ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.running_since)
+        ]
+  in
+  let turn_of (view : Graphql_cable_passages.passage_line_view) = view.turn.latest in
   let passage_line_typ =
     Schema.obj "PatchbayCablePassageLine"
       ~fields:
@@ -1964,6 +2004,8 @@ let make_fields (type ctx)
               match turn_of view with
               | Unreadable -> true
               | Unobserved | Running _ | Finished _ -> false)
+        ; Schema.field "turnHistory" ~typ:history_typ ~args:Arg.[]
+            ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) -> view.turn.history)
         ]
   in
   let passage_lines_typ =
@@ -2017,7 +2059,8 @@ let make_fields (type ctx)
     Schema.io_field "patchbayCablePassages"
       ~doc:
         "The newest lines the passage record holds for one cable's two jacks. \
-         Nothing is stored."
+         Use readTurns for the latest turn on each line, or historyForEvent \
+         for one event's receiving turns. Explicit readTurns=false disables both."
       ~typ:(Schema.non_null passage_lines_result_typ)
       ~args:
         Arg.
@@ -2027,18 +2070,25 @@ let make_fields (type ctx)
           ; arg "toJack" ~typ:(non_null string)
           ; arg "limit" ~typ:(non_null int)
           ; arg "readTurns" ~typ:bool
+          ; arg "historyForEvent" ~typ:string
           ]
-      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit read_turns ->
+      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit read_turns history_for_event ->
         if limit < 1 then Error (Gql_field_error.Failed "limit must be at least 1")
         else
           match authorize_cable_passages info.ctx with
           | Error err -> Error err
           | Ok (config, access) -> (
-              let reads_keeper =
-                match read_turns with
-                | Some true -> reads_keeper info.ctx
-                | Some false | None -> Fun.const false
+              let open Result.Syntax in
+              let* selection =
+                match read_turns, history_for_event with
+                | Some false, _ | None, None -> Ok Turns.Skip
+                | Some true, None -> Ok Turns.Latest
+                | (Some true | None), Some reference ->
+                    (match Agent_core_sha256.of_hex reference with
+                     | Ok digest -> Ok (Turns.For_event digest)
+                     | Error _ -> Error (Gql_field_error.Failed "historyForEvent must be an eventRef"))
               in
+              let reads_keeper = reads_keeper info.ctx in
               match Patchbay_first_class.parse_out_jack from_jack with
               | Error detail ->
                   Error (Gql_field_error.Failed ("invalid fromJack: " ^ detail))
@@ -2056,7 +2106,7 @@ let make_fields (type ctx)
                                  ~config_root:(Patch_store.config_root_of config) ~access
                              in
                              match
-                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~patch_id ~cable_id
+                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~selection ~patch_id ~cable_id
                                  ~ends ~limit
                              with
                              | Ok lines ->

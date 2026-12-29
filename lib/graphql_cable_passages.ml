@@ -185,7 +185,7 @@ type cable_passage_view = {
    line added, read when the log is asked for. *)
 type passage_line_view = {
   passage_line : Patchbay_passage.t;
-  turn : Keeper_patchbay_turns.t;
+  turn : Keeper_patchbay_turns.observation;
   in_queue : bool option;
       (* [None]: the line added no row to a Keeper's queue, or that queue was
          not read. *)
@@ -206,7 +206,7 @@ type cable_lines_view = {
 type passages = {
   passage_reading : (Patchbay_passage_store.reading, string) result;
   rows_waiting : (Patchbay_passage.waitings, string) result;
-  rows_pending : float option Patchbay_passage.Row_map.t;
+  rows_pending : Keeper_patchbay_turns.running option Patchbay_passage.Row_map.t;
       (* The rows the queues that were read hold, by Keeper and event id. *)
   queues_unread : StringSet.t;
       (* The Keepers whose queue was not read. *)
@@ -234,7 +234,7 @@ let no_passages =
    wakes for has no such line. A row stays in the queue until the turn that
    took it ends, so the running turn's rows are among them. An old line may
    name a Keeper that can no longer exist, and such a Keeper has no queue. *)
-let pending_patchbay_rows ~base_path keeper_name =
+let pending_with_turn ~base_path keeper_name =
   match
     match Keeper_id.Keeper_name.of_string keeper_name with
     | Ok (_ : Keeper_id.Keeper_name.t) ->
@@ -244,32 +244,39 @@ let pending_patchbay_rows ~base_path keeper_name =
   | Error _ as error -> error
   | Ok queue ->
       let turn =
-        Option.bind
-          (Keeper_registry.get ~base_path keeper_name)
-          Patchbay_keeper_delivery.cable_turn
+        Option.bind (Keeper_registry.get ~base_path keeper_name) (fun (entry : Keeper_registry.registry_entry) ->
+            match entry.current_turn_observation, Patchbay_keeper_delivery.cable_turn entry with
+            | Some observed, Some turn ->
+                let running_ref = Ids.Turn_ref.make
+                    ~trace_id:(Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id)
+                    ~absolute_turn:observed.turn_id in
+                Some (turn.event_ids, { Keeper_patchbay_turns.running_ref; started_at = turn.turn_started_at })
+            | None, _ | Some _, None -> None)
       in
-      let turn_started_at event_id =
+      let running event_id =
         match turn with
-        | Some (turn : Patchbay_keeper_delivery.cable_turn)
-          when List.exists (String.equal event_id) turn.event_ids ->
-            Some turn.turn_started_at
+        | Some (events, active) when List.exists (String.equal event_id) events -> Some active
         | Some _ | None -> None
       in
       Ok
         (List.filter_map
            (fun (stimulus : Keeper_event_queue.stimulus) ->
              Option.map
-               (fun event_id : Patchbay_passage.queued_row ->
+               (fun event_id ->
+                 let active = running event_id in
                  {
-                   keeper = keeper_name;
+                   Patchbay_passage.keeper = keeper_name;
                    event_id;
                    arrived_at = stimulus.arrived_at;
-                   turn_started_at = turn_started_at event_id;
-                 })
+                   turn_started_at = Option.map (fun (a : Keeper_patchbay_turns.running) -> a.started_at) active;
+                 }, active)
                (Patchbay_keeper_delivery.cable_event_id stimulus.payload))
            (Keeper_event_queue.to_list queue))
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (Printexc.to_string exn)
+
+let pending_patchbay_rows ~base_path keeper_name =
+  Result.map (List.map fst) (pending_with_turn ~base_path keeper_name)
 
 let load_passages ~(config : Workspace_utils.config) : passages =
   let masc_root = Workspace.masc_dir config in
@@ -283,7 +290,7 @@ let load_passages ~(config : Workspace_utils.config) : passages =
       let pending, queues_unread =
         StringSet.fold
           (fun keeper (pending, unread) ->
-            match pending_patchbay_rows ~base_path:config.base_path keeper with
+            match pending_with_turn ~base_path:config.base_path keeper with
             | Ok rows -> (List.rev_append rows pending, unread)
             | Error detail ->
                 Log.Keeper.warn
@@ -294,11 +301,11 @@ let load_passages ~(config : Workspace_utils.config) : passages =
       in
       {
         passage_reading = Ok reading;
-        rows_waiting = Patchbay_passage_store.waiting ~masc_root ~pending;
+        rows_waiting = Patchbay_passage_store.waiting ~masc_root ~pending:(List.map fst pending);
         rows_pending =
           List.fold_left
-            (fun rows (row : Patchbay_passage.queued_row) ->
-              Patchbay_passage.Row_map.add (row.keeper, row.event_id) row.turn_started_at rows)
+            (fun rows ((row : Patchbay_passage.queued_row), active) ->
+              Patchbay_passage.Row_map.add (row.keeper, row.event_id) active rows)
             Patchbay_passage.Row_map.empty pending;
         queues_unread;
       }
@@ -382,7 +389,7 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
 (* The newest lines under a cable id written with [ends], then what the
    Keepers' queues hold of the rows those lines added. The queues are read
    after the lines, so the second read asks every Keeper a line names. *)
-let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~patch_id ~cable_id
+let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~selection ~patch_id ~cable_id
     ~ends ~limit =
   match
     Patchbay_passage_store.cable_lines_at
@@ -398,7 +405,7 @@ let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~patch_id 
           let row_keepers =
             row_keepers_at reading ~patch_id ~cable_id ~ends
           in
-          let turn = Keeper_patchbay_turns.for_lines ~config ~reads_keeper
+          let turn = Keeper_patchbay_turns.for_lines ~selection ~config ~reads_keeper
               ~pending:passages.rows_pending lines.newest in
           Ok
             {

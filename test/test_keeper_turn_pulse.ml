@@ -559,7 +559,7 @@ let test_coverage () =
     in
     let names = [ "one"; "two" ] in
     List.iter (fun name ->
-      Sys.mkdir (log_path name) 0o755;
+      Fs_compat.mkdir_p (log_path name);
       ignore (seeded config name)) names;
     let missing = coverage names in
     Alcotest.(check (option int)) "both logs unreadable" None missing.observed_turns;

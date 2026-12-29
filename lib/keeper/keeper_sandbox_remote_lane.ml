@@ -28,11 +28,11 @@ let refused result = Result.map_error (fun detail -> Refused detail) result
 
 (* An OpenSSH dispatch checks that the operator-provisioned endpoint can run
    the request in the Keeper's workspace. *)
-let ready ~access endpoint =
+let ready ~purpose ~access endpoint =
   let* () =
     if Env_config_sandbox.Preflight.enabled ()
     then
-      Keeper_sandbox_remote.check_preflight ~access endpoint
+      Keeper_sandbox_remote.check_preflight ~purpose ~access endpoint
       |> Result.map_error (function
         | Keeper_sandbox_remote.Preflight_unanswered detail -> Unanswered detail
         | Keeper_sandbox_remote.Preflight_refused detail -> Refused detail)
@@ -41,21 +41,21 @@ let ready ~access endpoint =
   Ok endpoint
 ;;
 
-let ssh_endpoint ~access ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
+let ssh_endpoint ~purpose ~access ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
   let* ssh =
     Keeper_sandbox_ssh.create ~base_path:config.base_path
       ~keeper_name:meta.name ~endpoint:declaration ()
     |> refused
   in
-  ready ~access ssh
+  ready ~purpose ~access ssh
 ;;
 
-let openssh_endpoint ~access ~(config : Workspace.config) ~(meta : keeper_meta) =
+let openssh_endpoint ~purpose ~access ~(config : Workspace.config) ~(meta : keeper_meta) =
   let* declaration =
     Keeper_sandbox_ssh.resolve_endpoint
       ~base_path:config.base_path ~keeper_name:meta.name
   in
-  ssh_endpoint ~access ~config ~meta declaration |> Result.map_error unavailable_text
+  ssh_endpoint ~purpose ~access ~config ~meta declaration |> Result.map_error unavailable_text
 ;;
 
 (* The guest runtime owns readiness for its image, shim, work volume and
@@ -91,17 +91,21 @@ let guest_endpoint ~turn_sandbox_factory ~(meta : keeper_meta) ~cwd =
    the guest directly and cannot start anything. A caller with no turn --
    verification lookup, an operator surface -- reads through this and gets a
    refusal only when the guest is genuinely down. *)
-let attached_guest_endpoint ?timeout_sec ?(access = Keeper_sandbox_remote.Read_write) ~(config : Workspace.config) ~(meta : keeper_meta) () =
+let attached_guest_endpoint ?(purpose = Keeper_sandbox_remote.Keeper_command)
+    ?timeout_sec ?(access = Keeper_sandbox_remote.Read_write)
+    ~(config : Workspace.config) ~(meta : keeper_meta) () =
   match meta.sandbox_profile with
   | Docker -> Error (docker_has_no_remote_lane meta)
-  | Remote_ssh -> openssh_endpoint ~access ~config ~meta
+  | Remote_ssh -> openssh_endpoint ~purpose ~access ~config ~meta
   | Micro_vm -> Keeper_turn_sandbox_runtime.microvm_attached_endpoint ?timeout_sec ~config ~meta ()
 ;;
 
-let endpoint ?turn_sandbox_factory ?(access = Keeper_sandbox_remote.Read_write) ~(config : Workspace.config) ~(meta : keeper_meta) ~cwd () =
+let endpoint ?(purpose = Keeper_sandbox_remote.Keeper_command)
+    ?turn_sandbox_factory ?(access = Keeper_sandbox_remote.Read_write)
+    ~(config : Workspace.config) ~(meta : keeper_meta) ~cwd () =
   match meta.sandbox_profile with
   | Docker -> Error (docker_has_no_remote_lane meta)
-  | Remote_ssh -> openssh_endpoint ~access ~config ~meta
+  | Remote_ssh -> openssh_endpoint ~purpose ~access ~config ~meta
   | Micro_vm -> guest_endpoint ~turn_sandbox_factory ~meta ~cwd
 ;;
 
@@ -263,7 +267,10 @@ let apple_endpoint_route endpoint =
    SSH declaration for a Keeper of another profile is refused when it is
    used ({!with_read_authority_endpoint}). *)
 let ssh_read_authority ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
-  let* endpoint = ssh_endpoint ~access:Keeper_sandbox_remote.Read_only ~config ~meta declaration in
+  let* endpoint =
+    ssh_endpoint ~purpose:Keeper_sandbox_remote.Keeper_command
+      ~access:Keeper_sandbox_remote.Read_only ~config ~meta declaration
+  in
   Ok {base_path=config.base_path;keeper=meta.name;profile=Remote_ssh;
     endpoint;declaration=Some declaration;microvm_scope=None;apple_revision=None}
 

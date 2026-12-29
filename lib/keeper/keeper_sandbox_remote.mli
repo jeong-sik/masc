@@ -255,6 +255,13 @@ type access =
       (** The call may write: Write, Edit, a checkout, an Execute that
           requests an effect, and an operator admitting a Keeper. *)
 
+type dispatch_purpose =
+  | Keeper_command
+  | File_attribution
+      (** The follow-up origin lookup for a file a tool already touched.
+          The lookup and any preflight it initiates update lane standing
+          without replacing the Keeper command in [last_dispatch]. *)
+
 (** Why an endpoint did not pass its preflight. *)
 type preflight_failure =
   | Preflight_refused of string
@@ -272,6 +279,7 @@ val preflight_failure_name : preflight_failure -> string
 (** ["refused"] or ["unanswered"]. *)
 
 val check_preflight :
+  ?purpose:dispatch_purpose ->
   ?force:bool -> ?access:access -> t -> (unit, preflight_failure) result
 (** Verify endpoint reachability, shim major version, remote git/rg, the
     roots, and free disk. [force=true] refreshes the cached result. A
@@ -329,13 +337,6 @@ val observe_supported : t -> bool
     stored, empty after a restart. Each [dispatch_failure] is one return
     branch of {!runner}; the class is decided at the branch, not read out of
     the message. *)
-
-type dispatch_purpose =
-  | Keeper_command
-  | File_attribution
-      (** The follow-up origin lookup for a file a tool already touched.
-          It updates lane standing and returns its own result to the observer,
-          but cannot replace the Keeper command in [last_dispatch]. *)
 
 type dispatch_failure =
   | Not_sent

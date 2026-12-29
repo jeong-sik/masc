@@ -127,6 +127,7 @@ val microvm_endpoint :
     runtime can restart a guest that went away between calls. *)
 
 val endpoint :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
   ?access:Keeper_sandbox_remote.access ->
   config:Workspace.config ->
@@ -143,11 +144,14 @@ val endpoint :
     {!attached_guest_endpoint}. Docker: refused
     ([docker_has_no_remote_lane]).
 
+    [purpose] determines how an OpenSSH preflight is reported. It defaults
+    to [Keeper_command] and never changes the checks or their verdict.
     [access] only matters to Remote_ssh, whose preflight leaves out the
     free-disk floor for [Read_only]. It defaults to [Read_write]: a caller
     that does not say it only reads gets the whole preflight. *)
 
 val attached_guest_endpoint :
+  ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
   ?timeout_sec:float ->
   ?access:Keeper_sandbox_remote.access ->
   config:Workspace.config ->

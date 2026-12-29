@@ -1905,9 +1905,24 @@ let test_origin_lookup_keeps_the_keepers_command_result () =
   write_file shim fake_ssh_success_script;
   attribute ();
   Alcotest.(check (float 0.)) "origin lookup cannot hide a nonzero exit" failed_at (status 10);
+  let refused_at =
+    with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+    with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "0" @@ fun () ->
+    attribute ();
+    Alcotest.(check (float 0.)) "fresh preflight cannot hide the failed command"
+      failed_at (status 10);
+    write_file shim (fake_ssh_read_status_script 9);
+    attribute ();
+    Alcotest.(check (float 0.)) "a refused attribution preflight also leaves it intact"
+      failed_at (status 10);
+    (match Keeper_sandbox_remote_lane.endpoint ~config ~meta ~cwd ~access:Read_only () with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "ordinary preflight should refuse the same endpoint");
+    status 9
+  in
   write_file (Filename.concat base "ssh-dial") dial_nobody_answers;
   attribute ();
-  Alcotest.(check (float 0.)) "transport trouble preserves the command" failed_at (status 10);
+  Alcotest.(check (float 0.)) "transport trouble preserves the refusal" refused_at (status 9);
   match Keeper_sandbox_remote.lane_standing ~base_path:base ~keeper_name:meta.name with
   | Some (Lane_failed _) -> ()
   | Some (Lane_answering _) | None -> Alcotest.fail "origin lookup lost its transport failure"

@@ -372,7 +372,7 @@ let run_captured ?(purpose = Keeper_sandbox_remote.Keeper_command)
       Eio_context.run_on_owner_domain (fun () ->
         run_endpoint_command_with_status ~purpose
           ~acquire_endpoint:(fun ~cwd ->
-            Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory
+            Keeper_sandbox_remote_lane.endpoint ~purpose ?turn_sandbox_factory
               ~access:Keeper_sandbox_remote.Read_only ~config ~meta ~cwd ())
           ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ())
     | Ok Attached_guest ->
@@ -382,7 +382,7 @@ let run_captured ?(purpose = Keeper_sandbox_remote.Keeper_command)
       (match
          run_endpoint_command_with_status ~purpose
            ~acquire_endpoint:(fun ~cwd:_ ->
-             Keeper_sandbox_remote_lane.attached_guest_endpoint ~timeout_sec
+             Keeper_sandbox_remote_lane.attached_guest_endpoint ~purpose ~timeout_sec
                ~access:Keeper_sandbox_remote.Read_only ~config ~meta ())
            ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ()
        with

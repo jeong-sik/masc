@@ -1391,7 +1391,8 @@ let preflight ?(after_read=ignore) base =
   | Error detail -> fail detail
 
 let refused (report : Preflight.report) =
-  List.map (fun (refusal : Preflight.refusal) -> refusal.path, refusal.delete) report.Preflight.refusals
+  List.map (fun (refusal : Preflight.refusal) -> refusal.path, Preflight.fresh_state_paths refusal)
+    report.Preflight.refusals
 
 let readers (report : Preflight.report) =
   List.map (fun (refusal : Preflight.refusal) -> Preflight.decoder_name refusal.decoder) report.Preflight.refusals

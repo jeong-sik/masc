@@ -1496,13 +1496,27 @@ let binding_file_id ~path json =
       Ok id
   | _ -> Error "retained binding needs a unique instance id matching its filename"
 
+let read_retained_record_bytes path =
+  protect (fun () ->
+    match Fs_compat.load_regular_file_opt path with
+    | Error error -> Error (Fs_compat.regular_file_read_error_to_string error)
+    | Ok (Some _ as bytes) -> Ok bytes
+    | Ok None ->
+        (* A failed open may still leave a dangling link or a concurrent
+           replacement. Neither authorizes cleanup on the basis of absence. *)
+        match Fs_compat.exact_path_kind ~follow:false path with
+        | Fs_compat.Exact_missing -> Ok None
+        | Fs_compat.Exact_unknown | Fs_compat.Exact_kind _ ->
+            Error "could not confirm absence of retained record"
+        | exception Eio.Io _ -> Error "could not inspect retained record after a missing read")
+
 (* One binding file, classified the same way for the whole and the
    single-instance reading. A binding removed between a listing and this read
    is absent, the same as one never listed. *)
 let read_binding_file path =
   let unreadable ?contents detail = Error (Some { path; detail; contents }) in
   match File_version_cache.Strict.load_regular read_binding_cache path ~decode:(fun () ->
-    match protect (fun () -> Ok (Fs_compat.load_file_opt path)) with
+    match read_retained_record_bytes path with
     | Error detail -> unreadable detail
     | Ok None -> Error None
     | Ok (Some bytes) ->

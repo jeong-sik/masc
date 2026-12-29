@@ -492,6 +492,11 @@ let binding ~id shape =
        @ readers
      | September -> common @ ["configuration", owner; "phase", `String "failed"; "container_id", `Null])
 
+let check_preserved (refusal : P.refusal) =
+  match refusal.recovery with
+  | P.Preserve_binding -> check (list string) "binding has no reset targets" [] (P.fresh_state_paths refusal)
+  | P.Fresh_state _ -> failf "reset would discard a refused binding: %s" refusal.path
+
 let test_lane_addon_bindings () = with_lane_store (fun base root ->
   let path id = Filename.concat root (Lane_addon_store.binding_path id) in
   put (path "current") (binding ~id:"current" Current);
@@ -500,10 +505,9 @@ let test_lane_addon_bindings () = with_lane_store (fun base root ->
   let refusals = unchanged root (fun () ->
     expect_refusals P.Store.Bindings ~base_path:base ~rows:3
       [path "september", P.Retained_binding]) in
-  check (list (list string)) "fresh state deletes the binding alone" [[path "september"]]
-    (List.map (fun (r : P.refusal) -> r.delete) refusals))
+  List.iter check_preserved refusals)
 
-let test_lane_addon_history_identity () = with_lane_store (fun base root ->
+let test_lane_addon_history_identity exe () = with_lane_store (fun base root ->
   let path id = Filename.concat root (Lane_addon_store.binding_path id) in
   let history id = binding ~id Detached_history in
   let fields id = Yojson.Safe.Util.to_assoc (history id) in
@@ -512,14 +516,62 @@ let test_lane_addon_history_identity () = with_lane_store (fun base root ->
   put (path "missing") (`Assoc (List.remove_assoc "instance_id" (fields "missing")));
   put (path "duplicate") (`Assoc (fields "duplicate" @ ["instance_id", `String "other"]));
   put (path "no-run") (`Assoc (List.remove_assoc "run_id" (fields "no-run")));
+  let duplicate_owner = `Assoc ["id", `String "one"; "id", `String "two"] in
+  put (path "two-owners")
+    (`Assoc (("configuration", duplicate_owner) :: List.remove_assoc "configuration" (fields "two-owners")));
+  write (path "unreadable") "{";
   unchanged root (fun () ->
-    ignore (expect_refusals P.Store.Bindings ~base_path:base ~rows:5
+    List.iter check_preserved (expect_refusals P.Store.Bindings ~base_path:base ~rows:7
       [path "misplaced", P.Inventory_record; path "missing", P.Retained_binding;
-       path "duplicate", P.Retained_binding; path "no-run", P.Retained_binding]));
-  put (path "misplaced") (history "misplaced");
-  List.iter (fun id -> put (path id) (history id)) ["missing"; "duplicate"; "no-run"];
-  unchanged root (fun () ->
-    ignore (expect_refusals P.Store.Bindings ~base_path:base ~rows:5 [])))
+       path "duplicate", P.Retained_binding; path "no-run", P.Retained_binding;
+       path "two-owners", P.Retained_binding; path "unreadable", P.Json]);
+    let status, _ = invoke exe base in
+    check bool "deployment waits for the binding repair" true (status <> Unix.WEXITED 0));
+  let saved = Filename.concat base "preserved" in
+  Fs_compat.mkdir_p saved;
+  let restore id =
+    let copy = Filename.concat saved (Filename.basename (path id)) in
+    Unix.rename (path id) copy;
+    put (path id) (history id) in
+  List.iter restore ["misplaced"; "missing"; "duplicate"; "no-run"; "two-owners"; "unreadable"];
+  unchanged saved (fun () ->
+    unchanged root (fun () ->
+      ignore (expect_refusals P.Store.Bindings ~base_path:base ~rows:7 []);
+      let status, output = invoke exe base in
+      check bool ("deployment proceeds after repair: " ^ output) true (status = Unix.WEXITED 0))))
+
+(* A FIFO with no writer must not trap a deployment or a subscription read.
+   Keep a regressed blocking open inside a bounded test process. *)
+let special_binding_reads : unit Masc_test_deps.Fresh_process.cases =
+  { all = [()]
+  ; name = (fun () -> "special-binding-reads")
+  ; run = (fun () -> with_lane_store (fun base root ->
+      let module Store = Lane_addon_store in
+      let store = Store.create ~root in
+      let path id = Filename.concat root (Store.binding_path id) in
+      let healthy = binding ~id:"kept" Current in
+      put (path "kept") healthy;
+      Unix.mkfifo (path "pipe") 0o600;
+      Unix.symlink "missing-binding" (path "dangling");
+      let read = function Ok result -> result | Error detail -> fail detail in
+      let refused (reading : Store.binding_reading) =
+        List.map (fun (issue : Store.unreadable_binding) ->
+          check bool "no ownership inferred from an unreadable entry" true (Option.is_none issue.contents);
+          issue.path) reading.unreadable
+        |> List.sort String.compare in
+      unchanged root (fun () ->
+        let bad = ["pipe"; "dangling"] in
+        let expected = List.map (fun id -> path id, P.Record_read) bad in
+        List.iter check_preserved (expect_refusals P.Store.Bindings ~base_path:base ~rows:3 expected);
+        let all = read (Store.read_bindings store) in
+        check bool "binding enumeration keeps the healthy sibling" true (all.readable = [healthy]);
+        check (list string) "nonregular entries hold cleanup"
+          (List.map path bad |> List.sort String.compare) (refused all);
+        List.iter (fun instance_id ->
+          let single = read (Store.read_binding store ~instance_id) in
+          check (list string) "a named special entry is not absence" [path instance_id] (refused single))
+          bad)))
+  }
 
 let test_lane_addon_native_claims () = with_lane_store (fun base root ->
   let claims = Filename.concat root Lane_addon_native_claim.native_claims_directory in
@@ -575,7 +627,7 @@ let test_lane_addon_native_claims () = with_lane_store (fun base root ->
       [old_history, P.Cleanup_descriptor; unversioned, P.Native_lease]) in
   check (list (list string)) "fresh state deletes each slot with the binding of the instance it names"
     (List.sort compare [[old_slot; old_binding]; [unversioned; tools_binding]])
-    (List.sort compare (List.map (fun (r : P.refusal) -> r.delete) refusals)))
+    (List.sort compare (List.map P.fresh_state_paths refusals)))
 
 let receipt ~instance_id ~request_id ~executor =
   let action = `Assoc ["press", `String "start"] in
@@ -610,7 +662,7 @@ let test_lane_addon_actions () = with_lane_store (fun base root ->
     unchanged root (fun () ->
       expect_refusals P.Store.Actions ~base_path:base ~rows:3
         [path "string-executor", P.Action_receipt; path "misfiled", P.Action_receipt])
-    |> List.map (fun (r : P.refusal) -> r.delete)
+    |> List.map P.fresh_state_paths
     |> List.sort compare in
   check (list (list string)) "with no binding, fresh state deletes the receipt alone"
     (List.sort compare [[path "string-executor"]; [path "misfiled"]]) (deleted ());
@@ -722,11 +774,7 @@ let test_lane_addon_tool_request_owners () = with_lane_store (fun base root ->
   let scope = [Filename.dirname (path "current"); Filename.dirname body] in
   check (list (list string)) "fresh state deletes the whole scope, records and bodies"
     (List.map (fun _ -> scope) refusals)
-    (List.map (fun (r : P.refusal) -> r.delete) refusals);
-  check string "the fresh-state line names both scope directories"
-    (Printf.sprintf "stop the server, delete %s and %s, start the new build"
-       (Filename.dirname (path "current")) (Filename.dirname body))
-    (P.fresh_state_step (List.hd refusals)))
+    (List.map P.fresh_state_paths refusals))
 
 
 (* A record read just before it is removed, whose body the check then finds
@@ -855,6 +903,7 @@ let test_special_memory_paths_preflight exe () = with_memory_workspace (fun base
     (String_util.contains_substring output (snapshot "a-fifo")))
 
 let () =
+  Masc_test_deps.Fresh_process.run_requested_case special_binding_reads;
   let exe = Sys.getenv "MASC_TEST_DEPLOYMENT_PREFLIGHT_EXE" in
   run "deployment store directories"
     ["live layout", ([test_case "Keeper names before an upgrade" `Quick (test_keeper_name_inventory exe);
@@ -878,8 +927,11 @@ let () =
         (test_task_backlog_original_bytes exe)]);
      "lane-addon records",
      [test_case "bindings" `Quick test_lane_addon_bindings;
+      test_case "runtime and preflight report a writerless FIFO and a dangling binding" `Quick
+        (fun () -> Masc_test_deps.Fresh_process.check special_binding_reads () ~within_s:15.
+          ~contract:"special binding reads must finish and preserve the entries");
       test_case "detached history still needs a matching file and a subscription address" `Quick
-        test_lane_addon_history_identity;
+        (test_lane_addon_history_identity exe);
       test_case "native claims" `Quick test_lane_addon_native_claims;
       test_case "action receipts" `Quick test_lane_addon_actions;
       test_case "exact requests" `Quick test_lane_addon_exact_requests;

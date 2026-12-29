@@ -32,12 +32,12 @@ async def trial():
     try:
         port,station_port=unused_port(),unused_port()
         origin=f"http://127.0.0.1:{port}"
-        first,second,alternate=prepare(600,90),prepare(1500,90),prepare(1000,30)
+        first,second,alternate=prepare(600,90),prepare(1500,90),prepare(1000,60)
         home=t.data_dir
         (home/"station-breaks").mkdir(exist_ok=True,mode=0o700)
         mark=hexsum(alternate)
         (home/"station-breaks"/f"{mark}.mp3").write_bytes(alternate)
-        clip=dict(title="임시 안내 신호",notice="잠시 후 방송을 이어갑니다.",sha256=mark,seconds=30,kind="bumper")
+        clip=dict(title="임시 안내 신호",notice="잠시 후 방송을 이어갑니다.",sha256=mark,seconds=60,kind="bumper")
         # The loader requires both inventory classes. Keep a separate
         # calibration file on cinema, never eligible for the main relay.
         other=dict(title="별도 채널 신호",notice="시네마 채널 신호입니다.",sha256=hexsum(second),
@@ -112,7 +112,7 @@ async def trial():
             await signal("down")
             old=await group("outage","continuity",alternate,1000)
             await step("heard")
-            await group("late","continuity",alternate,1000)
+            assert await group("late","continuity",alternate,1000)==old
             app=await station(second,1500,"복귀 신호")
             await signal("up")
             await group("returned","origin",second,1500)

@@ -131,6 +131,10 @@
   .music-studio .ms-document.is-scoring .ms-score-surface { flex-basis: max(18rem, 60cqh) }
 }
 @container (max-width: 480px) {
+  /* The row slides sideways. What is used most comes first. */
+  .ms-score-tools > .ms-group { order: -2 }
+  .ms-score-tools > .ms-note-palette { order: -1 }
+  .ms-score-tools .ms-dynamics { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   .ms-score-tools .ms-tuning { grid-template-columns: minmax(0, 1fr) }
   .ms-score-tools .ms-tuning > div { display: grid }
 }

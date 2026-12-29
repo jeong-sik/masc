@@ -125,6 +125,8 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
         }
         const saved = projects.get(command.id)
         if (command.op === 'open' && saved) return reply(saved)
+        // Asked when a song with unsaved changes is opened again.
+        if (command.op === 'revision' && saved) return reply({ revision: saved.revision })
         if (command.op === 'export' && command.format === 'gp' && saved?.gpSource && command.revision === saved.revision)
           return reply(saved.gpSource)
         errors.push('Unexpected operation ' + command.op)

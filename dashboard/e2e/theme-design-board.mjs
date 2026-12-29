@@ -130,8 +130,8 @@ async function dragProposal(page, size, grip, shift) {
 
 // Enter on Close returns focus to the opener. Its repeat must not open
 // the same panel again, but a fresh press should still work.
-async function closeAndReopen(page, panel, name, opener) {
-  await panel.getByRole('button', { name, exact: true }).focus()
+async function closeAndReopen(page, panel, name, opener, close = panel.getByRole('button', { name, exact: true })) {
+  await close.focus()
   await page.keyboard.down('Enter')
   try {
     await panel.waitFor({ state: 'detached' })
@@ -177,10 +177,15 @@ export function Schedule() {
   await open.scrollIntoViewIfNeeded()
   await capture(page, size + '-design-published')
   assert(!studio.calls.some(action => action.kind === 'release_files'))
-  await open.click()
+  if (size === 'desktop') await open.press('Enter')
+  else await open.click()
   const dialog = page.getByRole('dialog', { name: '1.0.0 파일' })
   const select = dialog.getByRole('combobox', { name: '파일 선택' })
   await select.waitFor()
+  if (size === 'desktop') {
+    await closeAndReopen(page, dialog, '닫기', open)
+    await select.waitFor()
+  }
   const reads = () => studio.calls.flatMap(action => action.of ?? []).filter(one => one.sha === sha)
   assert.equal(reads().length, 0)
   for (const [path, source] of sources) {
@@ -496,7 +501,10 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
 // At 400% the page can scroll with the editor closed. Dropping the title
 // while still scrolling makes the editor take the space under the pointer.
 async function dropWhileScrolling(page, picture, heading, shot) {
-  await page.getByRole('region', { name: '시안', exact: true }).press('=')
+  // After the mouse closes the editor, the next key must reach the stage
+  // without clicking the drawing again or focusing it from the test.
+  await page.getByRole('region', { name: '시안', exact: true }).and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('=')
   await page.waitForFunction(width => document.querySelector('figure[data-draft="1"] img.db-page').clientWidth === width,
     shot.width * 4, { timeout: 5000 })
   const start = await picture.evaluate((image, heading) => {
@@ -724,6 +732,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
   await press('그만두기')
   await picker.waitFor()
+  if (size === 'desktop') {
+    const toggle = board.getByRole('button', { name: '요소 속성', exact: true })
+    await closeAndReopen(page, picker, '요소 속성', toggle, toggle)
+  }
   await press('요소 속성')
   await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
@@ -868,7 +880,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await dropWhileScrolling(page, picture, heading, shot)
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
-    await press('확대 맞춤')
+    await press('확대 200%')
+    await page.keyboard.press('0')
+    await board.getByRole('button', { name: '확대 맞춤', pressed: true }).waitFor()
     await board.locator('.db-stage').evaluate(stage => stage.scrollTo(0, 0))
   }
   const zoom = (await picture.boundingBox()).width / shot.width

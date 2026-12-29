@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import './design-pinning.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { isDismissEscape, isUnmodifiedKeyDown, preventRepeatedEnter } from '../../lib/keyboard'
+import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { Shot, Word } from './design-answers'
 import { arrange, ArrangeOptions, ArrangeToggle, carriedBy, MoveHandle, shiftOf, type Arrangement, type Carried } from './design-arrange'
 import type { Board } from './design-board'
@@ -204,7 +204,6 @@ export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; 
         data-by=${word.by === undefined ? undefined : 'keeper'} data-turned=${turned(word, shot, scale)}
         aria-label=${saidBy(word)} title=${word.by} aria-expanded=${word.key === open}
         style=${{ left: word.x * scale, top: word.y * scale }}
-        onKeyDown=${preventRepeatedEnter}
         onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
       ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
     ${pointed?.kind === 'place' && here && (arrangement?.open.value
@@ -272,7 +271,7 @@ function NewWord({ inspection, arrangement, tap, cancelPending, hearer, onSay, o
         : html`<div className="db-ready">
         ${READY.map(({ say, glass }) => html`
           <button key=${say} type="button" disabled=${changed || !!cancelPending} className="db-ready-word" data-glass=${glass}
-            onKeyDown=${preventRepeatedEnter} onClick=${() => onSay(say)}>
+            onClick=${() => onSay(say)}>
             <i aria-hidden="true" />${say}
           </button>`)}
       </div>`}

@@ -277,7 +277,7 @@ describe('design-board UX interactions', () => {
       pins: [{ id: 1, draft: 2, frame: '390', x: 50, y: 120, mark: 'h1', on: '메뉴', say: '더 크게', at: START }],
     }])
     resetRouterForTests(designDraftLink(installation, 'slow-bread', 2, { frame: '390' }))
-    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+    const { container } = render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
 
     expect((await screen.findByRole('button', { name: '휴대폰 390' })).textContent).toContain('390')
     expect(screen.getByRole('button', { name: '태블릿 768' }).textContent).toContain('768')
@@ -297,8 +297,24 @@ describe('design-board UX interactions', () => {
     // Switch to 200% zoom and confirm explicit scale updates sheet dimensions.
     fireEvent.click(screen.getByRole('button', { name: '확대 200%' }))
     expect(screen.getByRole('button', { name: '확대 200%' }).getAttribute('aria-pressed')).toBe('true')
-    const primarySheet = document.querySelector<HTMLElement>('figure[data-draft="2"] .db-sheet')
-    expect(primarySheet?.style.width).toBe('780px')
+    const primarySheet = container.querySelector<HTMLElement>('figure[data-draft="2"] .db-sheet')!
+    const sheetWidth = () => parseFloat(primarySheet.style.width)
+    expect(sheetWidth()).toBe(780)
+
+    // A pointer can leave keyboard focus on a button's nearest focusable
+    // ancestor. The same key outside this board must leave the zoom alone.
+    const room = primarySheet.closest<HTMLElement>('.db-room')!
+    container.tabIndex = -1
+    container.focus()
+    expect(document.activeElement).toBe(container)
+    expect(fireEvent.keyDown(container, { key: '=', code: 'Equal' })).toBe(true)
+    expect(sheetWidth()).toBe(780)
+    room.focus()
+    expect(document.activeElement).toBe(room)
+    expect(fireEvent.keyDown(room, { key: '=', code: 'Equal' })).toBe(false)
+    expect(sheetWidth()).toBe(1560)
+    fireEvent.keyDown(room, { key: '-', code: 'Minus' })
+    expect(sheetWidth()).toBe(780)
 
     // Enter overlay comparison mode and verify curtain-wipe clip-path, divider pixel alignment, & onion-skin opacity.
     fireEvent.click(screen.getByRole('button', { name: '겹쳐 비교' }))

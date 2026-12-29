@@ -485,18 +485,23 @@ let counted_once_tests =
         Dated_jsonl.append tools (tool_row ~keeper:"hidden" ~record_kind:"unreadable" ());
         Dated_jsonl.append tools (tool_row ~record_kind:"lifecycle_event" ());
         Dated_jsonl.append tools (tool_row ~keeper:" " ());
+        let fields = Yojson.Safe.Util.to_assoc (tool_row ()) in
+        Dated_jsonl.append tools (`Assoc (("agent_name", `String "polisher") ::
+          List.remove_assoc "keeper" fields));
+        Dated_jsonl.append tools (`Assoc (("keeper", `String "hidden") :: fields));
         Out_channel.with_open_gen [Open_wronly;Open_append;Open_binary] 0o600
           (tool_file root) (fun out -> output_string out "{broken\n");
-        let verify root n =
+        let verify root n ~calls =
           let month = today_month () in
           let full = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check int "all rejected costs" 3 full.cost_coverage.rejected;
-          check int "all damaged tool rows" 3 full.tool_rows_rejected;
+          check int "all damaged tool rows" 5 full.tool_rows_rejected;
           let scoped = KE.read_month_for_reader ~reads_keeper:(String.equal "polisher")
               ~masc_root:root ~month |> Result.get_ok in
           let owner = Option.get (keeper_row scoped "polisher") in
           check int "decoded" n scoped.cost_coverage.decoded;
-          check int "hidden tool row excluded" 2 scoped.tool_rows_rejected;
+          check int "hidden tool row excluded" 4 scoped.tool_rows_rejected;
+          check int "no attribution by caller or duplicate keeper fields" calls owner.calls;
           check bool "unattributed tool damage reaches the keeper" false owner.tool_rows_complete;
           check (option (float 0.)) "no total after unreadable physical rows" None (KE.tool_ms owner);
           check int "timed calls still measured" owner.calls owner.tool_timing.measured;
@@ -508,17 +513,17 @@ let counted_once_tests =
           near "priced observations preserved" (float_of_int n *. 0.5) owner.cost_usd;
           check (list int) "failed, pending and malformed are distinct" [1;1;1]
             [owner.failed;owner.unsettled;owner.malformed] in
-        verify root 2;
+        verify root 2 ~calls:3;
         append_cost root (cost ~turn:3);
-        verify root 3;
+        verify root 3 ~calls:3;
         Dated_jsonl.append (tool_store root) (long_row ());
-        verify root 3;
+        verify root 3 ~calls:4;
         check bool "cache saved" true (Sys.file_exists (saved_file root));
         let restarted = Filename.concat parent "reload" in
         Unix.rename root restarted;
-        verify restarted 3;
+        verify restarted 3 ~calls:4;
         append_cost restarted (cost ~turn:4);
-        verify restarted 4) )
+        verify restarted 4 ~calls:4) )
   ; ( "a full day file that is renamed is not counted again"
     , `Quick
     , fun () ->

@@ -374,10 +374,14 @@ let tool_gap_for day keeper =
   day.tool_unattributed > 0 || Keeper_map.mem keeper day.tool_rejected
 ;;
 
-let keeper_of_tool_row json =
-  match Json_util.assoc_member_opt "keeper" json with
-  | Some _ -> Json_util.get_string_nonempty json "keeper"
-  | None -> Json_util.get_string_nonempty json "agent_name"
+(* [agent_name] names the caller and can differ from the ledger owner.
+   Never infer a missing owner or choose between duplicate declarations. *)
+let unique_text key = function
+  | `Assoc fields ->
+    (match List.filter (fun (field, _) -> String.equal key field) fields with
+     | [_, `String text] when String.trim text <> "" -> Some text
+     | _ -> None)
+  | _ -> None
 ;;
 
 let timing json =
@@ -407,8 +411,8 @@ let counts json =
 ;;
 
 let add_tool_row day json =
-  let keeper = keeper_of_tool_row json in
-  match Json_util.get_string json "record_kind", keeper with
+  let keeper = unique_text "keeper" json in
+  match unique_text "record_kind" json, keeper with
   | Some "lifecycle_event", _ -> day
   | Some kind, Some keeper when String.equal kind tool_call_record_kind ->
     let failed, deferred, unsettled, malformed = counts json in

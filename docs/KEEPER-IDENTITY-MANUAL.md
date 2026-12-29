@@ -56,6 +56,13 @@ inspection. A matching account alone does not establish repository access.
 Verify the required operation separately. A fine-grained token covers one
 resource owner and may need organization approval.
 
+On the dashboard choose **기존 로그인으로 연결** once the Keeper has a
+working login. Choose **새 기기 로그인** only to request a new grant. Both
+actions bind tool discovery to the host and account the server confirmed.
+If either changes during discovery, check the account and connect again.
+The login remains replaceable for subsequent tool calls. Upgrade the
+server with the dashboard. An older server rejects the account constraint.
+
 ## The ones that just work
 
 On the dashboard, open **Settings → Messengers, Services & Secrets** on the Keeper page

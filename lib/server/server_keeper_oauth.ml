@@ -293,6 +293,23 @@ let account_in_body (args : Yojson.Safe.t) =
   | _ -> account_named None
 ;;
 
+let login_options_in_body body =
+  let options = match body with
+    | `Assoc fields -> List.filter_map (fun (k, v) -> if k = "oauth" then Some v else None) fields
+    | _ -> []
+  in
+  match options with
+  | [] -> Ok (None, None)
+  | [`Assoc [ "client_name", `String name ]] -> Ok (Some name, None)
+  | [`Assoc [ "github_login", `Assoc fields ]] ->
+    (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+     | [ "hostname", `String host; "login", `String login ]
+       when String.trim host <> "" && String.trim login <> "" ->
+       Ok (None, Some { Keeper_github_login_lane.host; login })
+     | _ -> Error "github_login requires exactly a hostname and login")
+  | _ -> Error "oauth must choose one client_name or github_login"
+;;
+
 let keepers_in_body body =
   match Json_util.assoc_member_opt "keepers" body with
   | None -> Ok []
@@ -532,7 +549,7 @@ let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scope
         ])
 ;;
 
-let start ?request_authority ?registration_client_name ?transports ?registration_post
+let start ?github_account ?request_authority ?registration_client_name ?transports ?registration_post
     ?(others = []) ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
@@ -542,6 +559,14 @@ let start ?request_authority ?registration_client_name ?transports ?registration
     | None -> Keeper_identity_tools.http_transports ~clock
   in
   let* () = Provider.accepts_account provider account in
+  let* () =
+    match github_account, provider.Provider.credential_source with
+    | None, _ -> Ok ()
+    | Some (expected : Keeper_github_login_lane.account), Provider.Github_cli { hostname }
+      when String.equal expected.host hostname -> Ok ()
+    | Some _, (Provider.Github_cli _ | Oauth_exchange | No_credential | Operator_bearer) ->
+      Error "The checked GitHub host does not match this service"
+  in
   let* () =
     Keeper_login_sharing.before_login ~base_path ~may_use:(may_use ~config) ~keeper ~provider
       ~account ~others
@@ -578,32 +603,25 @@ let start ?request_authority ?registration_client_name ?transports ?registration
             }))
   in
   match provider.Provider.credential_source with
-  | Provider.Github_cli { hostname } ->
+  | Provider.Github_cli _ ->
     let attachment =
       Keeper_oauth_pending.capture_attachment (pending_for_base_path base_path)
         ~keeper ~provider_id:provider.id ~account
     in
-    (match Keeper_github_login_lane.credential ~config ~keeper_name:keeper ~hostname with
-     (* The refusal of a Keeper that is not logged in says how to log it in.
-        Any other is not fixed by that. *)
-     | Error refusal -> Error (Keeper_github_login_lane.credential_error_to_string refusal)
-     | Ok (Keeper_github_login_lane.Host_token _ | Keeper_github_login_lane.Endpoint_login _) ->
-       (* An endpoint login is not checked here: the catalog below is its
-          first request from the endpoint, and its failure names the cause. *)
-       let* catalog =
-         Keeper_identity_tools.refresh ~attachment ~transports
-           ~config ~keeper_name:keeper ~provider ~now:(now ()) ()
-       in
-       let tool_count = List.length catalog.Keeper_identity_tools.tools in
-       Ok
-         (Attach_answer.to_json
-            (Attach_answer.Attached
-               { subject
-               ; tool_count
-               ; message =
-                   Printf.sprintf "%s GitHub CLI login attached (%d tools discovered)."
-                     keeper tool_count
-               })))
+    let* catalog =
+      Keeper_identity_tools.refresh ?github_account ~attachment ~transports
+        ~config ~keeper_name:keeper ~provider ~now:(now ()) ()
+    in
+    let tool_count = List.length catalog.Keeper_identity_tools.tools in
+    Ok
+      (Attach_answer.to_json
+         (Attach_answer.Attached
+            { subject
+            ; tool_count
+            ; message =
+                Printf.sprintf "%s GitHub CLI login attached (%d tools discovered)."
+                  keeper tool_count
+            }))
   (* No browser leg: the server takes no credential, or one the operator
      already filed, so attaching is the first tool list itself. A server
      that is not running, or a token that is not filed, fails here and the

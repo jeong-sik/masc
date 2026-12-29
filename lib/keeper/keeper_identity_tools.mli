@@ -186,6 +186,7 @@ val anonymous_catalog :
     is stored. *)
 
 val refresh :
+  ?github_account:Keeper_github_login_lane.account ->
   attachment:Keeper_oauth_pending.attachment ->
   transports:transports ->
   config:Workspace.config ->
@@ -202,7 +203,9 @@ val refresh :
     a Keeper's credential. A GitHub CLI provider's credential is the Keeper's
     gh login, found through {!Keeper_github_login_lane.credential}: a token
     read on this host, or, for a Remote_ssh Keeper, a session whose every
-    request is sent from its endpoint. *)
+    request is sent from its endpoint. With [github_account], fail before
+    discovery on a host or account mismatch. Bind all requests to the
+    checked credential and refuse publication if it changes. *)
 
 type catalog_check_error =
   | Check_changed

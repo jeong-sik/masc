@@ -238,11 +238,14 @@ let observe ~config ~(meta : Keeper_meta_contract.keeper_meta) ~hostname =
         endpoint
 ;;
 
+type account = { host : string; login : string }
+
 type endpoint = {
   remote : Keeper_sandbox_remote.t;
   base_path : string;
   keeper_name : string;
   hostname : string;
+  selected_login : string option;
 }
 
 type github_credential =
@@ -297,13 +300,14 @@ let credential ~config ~keeper_name ~hostname =
   match route with
   | None -> host_token ~config ~keeper_name ~hostname
   | Some remote ->
-    Ok (Endpoint_login { remote; base_path = config.Workspace.base_path; keeper_name; hostname })
+    Ok (Endpoint_login { remote; base_path = config.Workspace.base_path; keeper_name; hostname;
+                         selected_login = None })
 ;;
 
 (* A remote observation may yield while the operator replaces the endpoint.
    Resolve the local route on both sides. Never read the token off its host. *)
-let watch_endpoint_login ~config endpoint =
-  let { remote; base_path; keeper_name; hostname } = endpoint in
+let observe_endpoint_account ~config endpoint =
+  let { remote; base_path; keeper_name; hostname; selected_login = _ } = endpoint in
   let same_route () =
     match credential_route ~config ~keeper_name with
     | Ok (Some current) -> Keeper_sandbox_remote.same_endpoint remote current
@@ -315,7 +319,21 @@ let watch_endpoint_login ~config endpoint =
         when String.trim login <> "" && same_route () ->
           Some (login, Option.map (List.sort_uniq String.compare) scopes)
       | Ok _ | Error _ -> None in
-  Option.map (fun initial () -> observe () = Some initial) (observe ())
+  Option.map (fun ((login, _) as initial) -> login, (fun () -> observe () = Some initial)) (observe ())
+;;
+
+let watch_endpoint_login ~config endpoint =
+  Option.map snd (observe_endpoint_account ~config endpoint)
+;;
+
+let bind_endpoint_login ~config ~(expected : account) endpoint =
+  if not (String.equal expected.host endpoint.hostname) then None
+  else
+    match observe_endpoint_account ~config endpoint with
+    | Some (login, current)
+      when String.equal (String.lowercase_ascii login) (String.lowercase_ascii expected.login) ->
+      Some ({ endpoint with selected_login = Some login }, current)
+    | Some _ | None -> None
 ;;
 
 let endpoint_post endpoint ~deadline_s =
@@ -327,6 +345,7 @@ let endpoint_post endpoint ~deadline_s =
       text
   in
   Keeper_github_endpoint_mcp.post
+    ?login:endpoint.selected_login
     (Keeper_github_endpoint_mcp.dispatch endpoint.remote ~redact)
     ~hostname:endpoint.hostname
     ~deadline_s

@@ -31,9 +31,18 @@ val observe
     reading. [meta] comes from {!Keeper_meta_store.read_effective_meta}, for the
     reason {!for_keeper} gives. *)
 
+type account = { host : string; login : string }
+(** Public account identity observed by the caller. The host is compared
+    with the declared provider. It never chooses a destination. *)
+
 type endpoint
 (** A Remote_ssh Keeper's resolved endpoint, holding its GitHub login for one
     hostname. Only {!credential} makes one. *)
+
+val bind_endpoint_login :
+  config:Workspace.config -> expected:account -> endpoint -> (endpoint * (unit -> bool)) option
+(** Check this route's current account and bind every MCP request to it.
+    The returned check observes the route and active identity again. *)
 
 val watch_endpoint_login : config:Workspace.config -> endpoint -> (unit -> bool) option
 (** Capture one read-only account observation. The returned function checks

@@ -1164,6 +1164,21 @@ let auth_result_of_command ~redact ~env ~hostname =
   auth_result_of_run ~redact (run_capture ~env (auth_probe_argv ~hostname))
 ;;
 
+let confirms_host_token ~config ~keeper_name ~hostname ~login ~token =
+  (* Ask about the captured bearer itself. Reading the active account a
+     second time would allow an intervening login to answer for it. Both
+     gh token selectors are private to this one declared-host probe. *)
+  let env =
+    Array.append [| "GH_TOKEN=" ^ token; "GH_ENTERPRISE_TOKEN=" ^ token |]
+      (minimal_host_process_env ())
+    |> overlay_config_env ~config_dir:(config_dir ~config ~keeper_name)
+  in
+  match auth_result_of_command ~redact:(fun _ -> "") ~env ~hostname with
+  | { authenticated = true; login = Some actual; _ } ->
+    String.trim login <> "" && String.equal (String.lowercase_ascii actual) (String.lowercase_ascii login)
+  | _ -> false
+;;
+
 (* A lane that runs the probe on another machine still reads its outcome by
    this rule; the redaction snapshot is the Keeper's, wherever the process
    ran. *)

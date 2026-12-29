@@ -998,10 +998,28 @@ let test_listings_expose_client_group () =
     [ "googledrive"; "googledocs"; "googlesheets"; "googleslides"
     ; "gmail"; "googlecalendar"; "googlecontacts"; "googlechat"; "googletasks" ]
 
+let test_github_account_request () =
+  let decode fields = Oauth.login_options_in_body
+    (`Assoc ["oauth", `Assoc ["github_login", `Assoc fields]]) in
+  let fields = ["login", `String "reader"; "hostname", `String "git.example"] in
+  (match decode fields with
+   | Ok (None, Some account) ->
+     Alcotest.(check string) "expected host" "git.example" account.host;
+     Alcotest.(check string) "expected login" "reader" account.login
+   | Ok _ | Error _ -> Alcotest.fail "expected a bound GitHub account");
+  List.iter (fun malformed ->
+    Alcotest.(check bool) "never drop a malformed constraint" true
+      (Result.is_error (decode malformed)))
+    [ []; ["hostname", `String "git.example"]; ("login", `String "other") :: fields;
+      ["login", `String ""; "hostname", `String "git.example"] ]
+;;
+
 let () =
   Alcotest.run "server_keeper_oauth_client"
     [ ( "recording an operator's own app",
-        [ Alcotest.test_case "the secret never comes back" `Quick
+        [ Alcotest.test_case "GitHub attachment preserves a checked account" `Quick
+            test_github_account_request;
+          Alcotest.test_case "the secret never comes back" `Quick
             test_the_secret_never_comes_back;
           Alcotest.test_case "what was set is what start would use" `Quick
             test_what_was_set_is_what_start_would_use;

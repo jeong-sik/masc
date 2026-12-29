@@ -504,7 +504,45 @@ let log_refused ~keeper_name ~(provider : Provider.t) = function
          (String.concat "; " (List.map said refused)))
 ;;
 
-let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
+let guard_transports (transports : transports) ~permit =
+  let guard (post : Mcp_client.post) =
+    { post with send = (fun ~deadline ~url ~headers ~body ->
+        if permit () then post.send ~deadline ~url ~headers ~body
+        else Error (Mcp_client.Unsent superseded_operation)) }
+  in
+  { transports with mcp_post = guard transports.mcp_post;
+    endpoint_post = (fun endpoint -> guard (transports.endpoint_post endpoint)) }
+;;
+
+(* An observation in a browser is not a credential. Bind the account to
+   the bearer used for this listing, or name it to gh on the endpoint.
+   The request never selects a GitHub host or supplies a token. *)
+let bind_github_account ~config ~keeper_name ~(provider : Provider.t) ~attachment
+    ~(expected : Keeper_github_login_lane.account) presented =
+  let changed = Error "The checked GitHub account changed or could not be verified." in
+  match provider.credential_source with
+  | Provider.Github_cli { hostname } when String.equal hostname expected.host ->
+    (match presented with
+     | Anonymous -> changed
+     | Bearer token ->
+       let current = current_host_bearer ~config ~keeper_name ~provider ~attachment ~token in
+       if current () && Keeper_github_identity.confirms_host_token
+            ~config ~keeper_name ~hostname ~login:expected.login ~token && current ()
+       then Ok (presented, current)
+       else changed
+     | Endpoint endpoint ->
+       match Keeper_github_login_lane.bind_endpoint_login ~config ~expected endpoint with
+       | None -> changed
+       | Some (bound, same_login) ->
+         let current () =
+           Keeper_oauth_pending.attachment_current attachment && same_login ()
+           && Keeper_oauth_pending.attachment_current attachment
+         in
+         Ok (Endpoint bound, current))
+  | Provider.Github_cli _ | Oauth_exchange | Operator_bearer | No_credential -> changed
+;;
+
+let refresh ?github_account ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~now () =
   let base_path = config.Workspace.base_path in
   let* publication =
@@ -516,6 +554,15 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       | Some publication -> Ok publication
   in
   let* presented = presented_for ~config ~keeper_name ~provider ~attachment in
+  let* presented, transports, current =
+    match github_account with
+    | None -> Ok (presented, transports, fun () -> true)
+    | Some expected ->
+      let+ bound, current =
+        bind_github_account ~config ~keeper_name ~provider ~attachment ~expected presented
+      in
+      bound, guard_transports transports ~permit:current, current
+  in
   let* _, { Mcp_client.usable = tools; refused } =
     Result.map_error Mcp_client.error_to_string (remote_catalog ~transports ~provider presented)
   in
@@ -527,7 +574,8 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
     ; tools
     }
   in
-  match save ~publication catalog with
+  if not (current ()) then Error superseded_operation
+  else match save ~publication catalog with
   | Keeper_oauth_pending.Published () -> Ok catalog
   | Keeper_oauth_pending.Publication_superseded -> Error superseded_operation
   | Keeper_oauth_pending.Publication_failed detail -> Error detail
@@ -595,15 +643,10 @@ let check_catalog ~attachment ~transports ~(config : Workspace.config) ~(provide
     let* () = if still_presented () then enabled () else Error Check_changed in
     if unexpired () then Ok () else Error Check_expired in
   let interrupted = ref None in
-  let guard (post : Mcp_client.post) =
-    { post with send = (fun ~deadline ~url ~headers ~body ->
-        match current () with
-        | Error issue ->
-            interrupted := Some issue;
-            Error (Mcp_client.Unsent superseded_operation)
-        | Ok () -> post.send ~deadline ~url ~headers ~body) } in
-  let bounded = { transports with mcp_post = guard transports.mcp_post;
-    endpoint_post = (fun endpoint -> guard (transports.endpoint_post endpoint)) } in
+  let bounded = guard_transports transports ~permit:(fun () ->
+    match current () with
+    | Error issue -> interrupted := Some issue; false
+    | Ok () -> true) in
   let answer = remote_catalog ~transports:bounded ~provider presented in
   let* protocol, { Mcp_client.usable = tools; refused = _ } = match !interrupted, answer with
     | Some problem, _ -> Error problem

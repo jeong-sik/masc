@@ -30,7 +30,7 @@ import {
   refreshKeeperIdentityTools,
   setKeeperIdentitySwitch,
   saveKeeperOAuthClient,
-  startKeeperGithubDeviceFlow,
+  startKeeperGithubFlow,
   startKeeperOAuthPopupFlow,
   whyNotRevoked,
   type ActiveKeeperOAuthFlow,
@@ -496,6 +496,18 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     })
   }
 
+  const connectGithub = (prov: KeeperAttachedProvider, source: 'existing' | 'device') => {
+    if (prov.gh_hostname === undefined || !canAdminOperatorKeeper(ownership, authSession.peek())) return
+    oauthFlowRef.current?.cancel()
+    setOauthError(null)
+    oauthFlowRef.current = startKeeperGithubFlow({
+      source, keeper: keeperName, provider: prov.provider, hostname: prov.gh_hostname,
+      providerLabel: prov.provider_label,
+      onUpdate: setActiveOAuthFlow,
+      onSettled: (ok) => { if (ok) void loadProviders() },
+    })
+  }
+
   // Opens the login window, so it runs inside the click that asked for it.
   const startLogin = (
     prov: KeeperAttachedProvider,
@@ -512,23 +524,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       openClient(prov, document.activeElement instanceof HTMLButtonElement ? document.activeElement : null, setup.account)
       return
     }
+    if (prov.gh_hostname !== undefined) return connectGithub(prov, 'device')
     oauthFlowRef.current?.cancel()
     setOauthError(null)
-    if (prov.gh_hostname !== undefined) {
-      oauthFlowRef.current = startKeeperGithubDeviceFlow({
-        keeper: keeperName,
-        provider: prov.provider,
-        hostname: prov.gh_hostname,
-        providerLabel: prov.provider_label,
-        onUpdate: (st) => {
-          setActiveOAuthFlow(st)
-        },
-        onSettled: (ok) => {
-          if (ok) void loadProviders()
-        },
-      })
-      return
-    }
     oauthFlowRef.current = startKeeperOAuthPopupFlow({
       keeper: keeperName,
       provider: prov.provider,
@@ -947,6 +945,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => {
                       const { held, setup, readied, editAccount, promptSetup, consentNeeded, form } = keeperLoginOptions(prov)
                       const accountAction = form?.label
+                      const loginInProgress = activeOAuthFlow?.provider === prov.provider
+                        && activeOAuthFlow.phase !== 'completed' && activeOAuthFlow.phase !== 'failed'
                       return html`
                       <div className="ap-service-actions">
                         ${prov.login_kept_here && html`
@@ -1056,7 +1056,24 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               `}
                             `
                             })()
-                          : !setup && html`
+                          : prov.gh_hostname !== undefined ? html`
+                              <button type="button" className="btn-primary"
+                                aria-label=${`${prov.provider_label} 기존 로그인으로 연결`}
+                                disabled=${loginInProgress}
+                                onClick=${() => connectGithub(prov, 'existing')}>
+                                기존 로그인으로 연결
+                              </button>
+                              <button type="button" className="btn-ghost"
+                                aria-label=${`${prov.provider_label} 새 기기 로그인`}
+                                disabled=${loginInProgress}
+                                onClick=${() => connectGithub(prov, 'device')}>
+                                새 기기 로그인
+                              </button>
+                              <span className="ap-service-note">
+                                같은 계정으로 기기 승인을 반복하면 다른 Keeper의 로그인이 취소될 수 있습니다.
+                                전용 토큰은 터미널에서 <code>masc keeper-github set-token --keeper ${keeperName}</code>으로 등록하세요.
+                              </span>
+                            ` : !setup && html`
                               <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
                                 names=${prov.registration_client_names ?? []} apps=${prov.apps}
                                 onLogin=${(name?: string) => startLogin(prov, undefined, name)} />

@@ -298,6 +298,13 @@ val observe :
     Docker image contains a usable CLI/network stack. *)
 
 val observation_to_yojson : observation -> Yojson.Safe.t
+
+val confirms_host_token :
+  config:Workspace.config -> keeper_name:string -> hostname:string ->
+  login:string -> token:string -> bool
+(** Verify the actual bearer selected for a host-side attachment against
+    its declared GitHub host. The token stays out of argv and errors. *)
+
 val stream_login :
   config:Workspace.config ->
   keeper_name:string ->

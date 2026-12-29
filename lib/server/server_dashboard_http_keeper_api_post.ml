@@ -249,13 +249,11 @@ let handle_keeper_oauth_login_post ~clock state req reqd body_str =
         let open Result.Syntax in
         let* account = Server_keeper_oauth.account_in_body args in
         let* others = Server_keeper_oauth.keepers_in_body args in
-        let* registration_client_name =
-          match Json_util.assoc_member_opt "oauth" args with
-          | None -> Ok None
-          | Some (`Assoc [ "client_name", `String name ]) -> Ok (Some name)
-          | Some _ -> Error "oauth must contain only a client_name string"
+        let* registration_client_name, github_account =
+          Server_keeper_oauth.login_options_in_body args
         in
         Server_keeper_oauth.start
+          ?github_account
           ?request_authority
           ?registration_client_name
           ~others

@@ -38,12 +38,18 @@ let response_end_line = "masc-endpoint-end"
    arrives only after curl wrote its whole response. The shim drops output it
    has not forwarded a moment after the script exits and says nothing about it
    in the trailer, so that line is the one proof that the response is whole. *)
-let script =
+let script ~named =
   {|set -eu
 export LC_ALL=C
 host=$1
 shift
-token=$(gh auth token --hostname "$host" </dev/null)
+|}
+  ^ (if named then
+       {|login=$1
+shift
+token=$(gh auth token --hostname "$host" --user "$login" </dev/null)|}
+     else {|token=$(gh auth token --hostname "$host" </dev/null)|})
+  ^ {|
 case $token in
   '' | *[!A-Za-z0-9_.-]*)
     printf '%s\n' |}
@@ -304,7 +310,7 @@ let header_is lowercase_name (name, _) =
   String.equal (String.lowercase_ascii name) lowercase_name
 ;;
 
-let send dispatch ~hostname ~deadline_s ~deadline ~url ~headers ~body : sent =
+let send dispatch ~login ~hostname ~deadline_s ~deadline ~url ~headers ~body : sent =
   if List.exists (header_is "authorization") headers
   then
     Error
@@ -341,7 +347,8 @@ let send dispatch ~hostname ~deadline_s ~deadline ~url ~headers ~body : sent =
           ~body_json:body
       in
       let argv =
-        [ "sh"; "-c"; script; script_name; hostname ]
+        [ "sh"; "-c"; script ~named:(Option.is_some login); script_name; hostname ]
+        @ Option.to_list login
         @ Tool_local_runtime_http.curl_post_json_response_argv_with_timeout
             ~timeout_sec:curl_sec
             ~url
@@ -361,6 +368,6 @@ let send dispatch ~hostname ~deadline_s ~deadline ~url ~headers ~body : sent =
       decide dispatch ~collected ~receipt:!receipt outcome
 ;;
 
-let post dispatch ~hostname ~deadline_s : Mcp_client.post =
-  { deadline_s; send = send dispatch ~hostname ~deadline_s }
+let post ?login dispatch ~hostname ~deadline_s : Mcp_client.post =
+  { deadline_s; send = send dispatch ~login ~hostname ~deadline_s }
 ;;

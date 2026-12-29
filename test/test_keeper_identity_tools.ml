@@ -2165,6 +2165,62 @@ let test_check_stops_at_github_relogin () =
   check Alcotest.bool "reject a superseded GitHub result" true (result = Error Identity_tools.Check_changed);
   check Alcotest.int "no next request on the old login" 1 !packets
 
+let test_attachment_checks_the_bearer_and_rechecks_publication () =
+  let base_path = temp_base () and keeper_name = "attach-github" in
+  let config = switch_config base_path and provider = github_provider () in
+  let provider_id = provider.Provider.id and account = Keeper_oauth_account.default in
+  let script = Filename.concat base_path "gh" in
+  Out_channel.with_open_text script (fun ch -> output_string ch
+    {|#!/bin/sh
+set -eu
+[ "$1" = api ] && [ "$2" = --hostname ] && [ "$3" = github.com ] || exit 2
+case "$GH_TOKEN" in
+  gho_first) echo reader ;;
+  gho_second) echo other ;;
+  *) exit 1 ;;
+esac
+|});
+  Unix.chmod script 0o700;
+  let old = Sys.getenv "PATH" in
+  Unix.putenv "PATH" (base_path ^ ":" ^ old);
+  Fun.protect ~finally:(fun () -> Unix.putenv "PATH" old) (fun () ->
+    let expected : Masc.Keeper_github_login_lane.account =
+      { host = "github.com"; login = "reader" } in
+    let refresh ~now github_account post =
+      let attachment = Keeper_oauth_pending.capture_attachment
+          (Keeper_oauth_pending.for_base_path base_path) ~keeper:keeper_name ~provider_id ~account in
+      Identity_tools.refresh ~github_account ~attachment ~transports:(transports_of_post post)
+        ~config ~keeper_name ~provider ~now ()
+    in
+    let normal, _, _ = catalog_listing_transport ["list_issues"] in
+    write_gh_identity ~base_path ~keeper_name "gho_first";
+    (match refresh ~now:1. expected normal with
+     | Ok _ -> ()
+     | Error detail -> Alcotest.fail detail);
+    check Alcotest.bool "mismatched host refused before MCP" true
+      (Result.is_error (refresh ~now:2. { expected with host = "elsewhere.invalid" } never_post));
+    write_gh_identity ~base_path ~keeper_name "gho_second";
+    check Alcotest.bool "login changed after the dashboard read" true
+      (Result.is_error (refresh ~now:3. expected never_post));
+    write_gh_identity ~base_path ~keeper_name "gho_first";
+    let switched = ref false in
+    let change_on_list ~url ~headers ~body =
+      let response = normal ~url ~headers ~body in
+      if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list"
+      then (
+        switched := true;
+        write_gh_identity ~base_path ~keeper_name "gho_second");
+      response
+    in
+    check Alcotest.bool "login changed while the last page was in flight" true
+      (Result.is_error (refresh ~now:4. expected change_on_list));
+    check Alcotest.bool "the listing actually reached the switch" true !switched;
+    match Identity_tools.load ~base_path ~keeper_name ~provider_id ~account with
+    | Ok (Some catalog) ->
+      check (Alcotest.float 0.) "original catalog survived" 1. catalog.discovered_at
+    | Ok None | Error _ -> Alcotest.fail "lost the checked catalog")
+;;
+
 let test_catalog_discovery_cannot_reattach_after_disconnect () =
   let base_path = temp_base () in
   let keeper_name = "attaching-fixture" in
@@ -2747,6 +2803,8 @@ let () =
           Alcotest.test_case "check only one attached account without publishing" `Quick
             test_check_one_catalog_without_publishing;
           Alcotest.test_case "catalog check stops on GitHub relogin" `Quick test_check_stops_at_github_relogin;
+          Alcotest.test_case "GitHub attachment checks account before and after listing" `Quick
+            test_attachment_checks_the_bearer_and_rechecks_publication;
           Alcotest.test_case "a still-advertised tool is not retried" `Quick
             test_a_still_advertised_tool_is_not_retried;
           Alcotest.test_case "a removed tool is not called twice" `Quick

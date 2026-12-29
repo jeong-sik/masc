@@ -26,9 +26,11 @@ type dispatch = {
 val dispatch : Keeper_sandbox_remote.t -> redact:(string -> string) -> dispatch
 (** The endpoint's own runner, overhead and name. *)
 
-val post : dispatch -> hostname:string -> deadline_s:float -> Mcp_client.post
+val post : ?login:string -> dispatch -> hostname:string -> deadline_s:float -> Mcp_client.post
 (** Sends each request from the endpoint with the login [gh] holds there for
-    [hostname]. [deadline_s] bounds one MCP operation, as
+    [hostname]. With [login], gh must select that specific account on every
+    request. An unsupported or missing selection never falls back to the
+    active account. [deadline_s] bounds one MCP operation, as
     {!Mcp_client.http_post}'s does.
 
     A send ends [Unsendable] when the request carries its own

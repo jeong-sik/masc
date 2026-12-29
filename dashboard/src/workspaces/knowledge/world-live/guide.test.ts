@@ -46,6 +46,86 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
+function openObservation() {
+  authSession.value = makeSignedInSession({ csrfToken: 'this-reader' })
+  const cancel = vi.fn()
+  let writer!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start(controller) { writer = controller }, cancel })
+  const provider = vi.fn<typeof fetch>(async () => new Response(body, {
+    headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+  }))
+  vi.stubGlobal('fetch', provider)
+  const point = vi.fn<(citation: Citation | null) => void>()
+  const view = render(page(1, { point }))
+  const send = (event: string, data: unknown) => {
+    const encoded = new TextEncoder().encode(`event: ${event}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`)
+    // Even a Hangul character can straddle the transport boundary.
+    for (const byte of encoded) writer.enqueue(Uint8Array.of(byte))
+  }
+  fireEvent.click(view.getByRole('button', { name: '지금 해설' }))
+  return { provider, point, view, send, cancel, writer }
+}
+
+it('keeps one POST open through selection, the seat wait and review, pointing only to reviewed evidence', async () => {
+  const { view, send, point, provider } = openObservation()
+  const status = () => view.getByRole('status', { name: '해설 진행 상황' })
+  const stop = view.getByRole('button', { name: '중단' })
+  stop.focus()
+  const pending = async (stage: string, activity: string) => {
+    await act(async () => { send('progress', { stage, activity }) })
+    expect(view.container.querySelector('article')).toBeNull()
+    expect(point).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(stop)
+    return status().textContent
+  }
+  const selection = await pending('select', 'requesting')
+  const waiting = await pending('narrate', 'waiting')
+  const drafting = await pending('narrate', 'requesting')
+  const review = await pending('review', 'requesting')
+  expect(new Set([selection, waiting, drafting, review]).size).toBe(4)
+  const answer: unknown = await reviewed('실제로 검토한 해설').json()
+  await act(async () => { send('answer', answer) })
+  expect(view.getByText('실제로 검토한 해설').closest('article')).not.toBeNull()
+  expect(point.mock.calls.at(-1)?.[0]?.source.key).toBe(runningTurn.key)
+  expect(view.queryByRole('button', { name: '중단' })).toBeNull()
+  expect(provider).toHaveBeenCalledTimes(1)
+  const init = provider.mock.calls[0]?.[1]
+  expect(init?.method).toBe('POST')
+  expect(init?.cache).toBe('no-store')
+  expect(new Headers(init?.headers).get('accept')).toBe('text/event-stream')
+  expect(new Headers(init?.headers).get('x-masc-csrf-token')).toBe('this-reader')
+})
+
+it.each(['stop', 'account'] as const)('cancels the response reader on %s while a slot is occupied', async reason => {
+  const { view, send, provider, cancel, point } = openObservation()
+  await act(async () => { send('progress', { stage: 'review', activity: 'waiting' }) })
+  await act(async () => {
+    if (reason === 'stop') fireEvent.click(view.getByRole('button', { name: '중단' }))
+    else bumpSessionEpoch()
+  })
+  expect(provider.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(view.queryByRole('status', { name: '해설 진행 상황' })).toBeNull()
+  expect(view.queryByRole('alert')).toBeNull()
+  expect(point).not.toHaveBeenCalled()
+  expect(provider).toHaveBeenCalledTimes(1)
+})
+
+it.each(['refusal', 'missing result', 'wrong source'] as const)('withholds an incomplete observation on %s without a second POST', async reason => {
+  const { view, send, writer, provider, point } = openObservation()
+  await act(async () => {
+    send('progress', { stage: 'review', activity: 'requesting' })
+    if (reason === 'refusal') send('refused', { status: 409, body: { message: '검토에서 보류했습니다.' } })
+    if (reason === 'wrong source') send('answer', await reviewed('근거가 없는 답', [99]).json())
+    writer.close()
+  })
+  const problem = view.getByRole('alert')
+  if (reason === 'refusal') expect(problem.textContent).toBe('검토에서 보류했습니다.')
+  expect(view.container.querySelector('article')).toBeNull()
+  expect(point).not.toHaveBeenCalled()
+  expect(provider).toHaveBeenCalledTimes(1)
+})
+
 it('never starts an old scene request with a replacement administrator session', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   authSession.value = makeSignedInSession()

@@ -62,9 +62,9 @@ let current (fact : Masc.World_memory_types.world_fact) =
   `Assoc [ "kind", `String "memory"; "fact_id", `String fact.fact_id; "revision", `Int fact.revision ]
 ;;
 
-type scenario = Admission | Selection | Memory
+type scenario = Admission | Selection | Memory | Progress
 
-let run scenario ~base_path ~serve ~configure ~ask =
+let run scenario ~base_path ~serve ~configure ~ask ~stream =
   let calls = ref [] and remaining = ref [] in
   let on_response = ref (fun _ -> ()) in
   let endpoint =
@@ -98,6 +98,46 @@ let run scenario ~base_path ~serve ~configure ~ask =
   let compare first second = scene ~focus:(`Int 1) ~compare_to:second [ first; memory 8 ] in
   let pinned = scene ~focus:(`Int 2) [ board; memory 8 ] in
   match scenario with
+  | Progress ->
+    (* The provider cannot answer a step until its actual requesting
+       event has reached the HTTP client. Buffering all progress until
+       publication would leave the two sides waiting for each other. *)
+    let run body replies =
+      calls := [];
+      remaining := replies;
+      let delivered = Eio.Stream.create (List.length replies) in
+      let terminal = ref None and observed = ref [] in
+      let on_frame event payload =
+        check bool "no frame after a terminal result" true (Option.is_none !terminal);
+        match event with
+        | Some "progress" ->
+          check (list string) "no prompts, source or draft in progress" ["activity"; "stage"]
+            (List.map fst (Json.to_assoc payload) |> List.sort String.compare);
+          if field "activity" payload = "requesting" then
+            Eio.Stream.add delivered (field "stage" payload)
+        | Some ("answer" | "refused" as kind) -> terminal := Some (kind, payload)
+        | Some _ | None -> fail "unexpected observation frame"
+      in
+      on_response := (fun _ -> observed := Eio.Stream.take delivered :: !observed);
+      stream ~on_frame body;
+      on_response := ignore;
+      let stages = List.rev_map (fun call -> field "stage" (sent call)) !calls in
+      check (list string) "the progress names the calls made" stages (List.rev !observed);
+      check int "one series of calls" (List.length replies) (List.length !calls);
+      stages, Option.get !terminal
+    in
+    let stages, (kind, story) = run (scene [board; memory 8])
+        [ select [2]; narrate "항구" [2]; supported ] in
+    check (list string) "the catalog is selected first" ["select"; "narrate"; "review"] stages;
+    check string "only the supported story is published" "answer" kind;
+    check (list int) "the original source number" [2] (ids "sources" story);
+    let stages, (kind, refusal) = run pinned
+        [ narrate "미공개 초안" [2]; review "unsupported" ] in
+    check (list string) "a pinned question omits selection" ["narrate"; "review"] stages;
+    check string "a negative review is terminal" "refused" kind;
+    check int "same refusal as JSON" 409 Json.(member "status" refusal |> to_int);
+    check bool "never expose the rejected draft" false
+      (String_util.contains_substring (Yojson.Safe.to_string refusal) "미공개 초안")
   | Admission ->
     List.iter
       (fun body -> ignore (request 400 body []))

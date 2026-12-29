@@ -8,8 +8,13 @@ type page
 type draft
 type verdict = Supported | Unsupported | Insufficient
 
+type stage = Select | Narrate | Review
+val stage_name : stage -> string
+(** The same stage identifier goes to the model and the waiting reader. *)
+
 type 'a step = private
-  { prompt : string
+  { stage : stage
+  ; prompt : string
   ; coverage : Server_world_memory.coverage
   ; message : string
   ; schema : Yojson.Safe.t

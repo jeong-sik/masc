@@ -297,7 +297,16 @@ export async function themeFixtures() {
   const missing = new Set()
   const observers = new Set()
   const held = new Map()
+  const nextStream = new Map()
   const server = createServer((req, res) => {
+    const open = req.method === 'POST' && nextStream.get(req.url)
+    if (open) {
+      nextStream.delete(req.url)
+      req.resume()
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store' })
+      open(res)
+      return
+    }
     answer(req, res, missing, observers, held).catch(error => {
       res.destroy(error)
       console.error(error)
@@ -313,6 +322,10 @@ export async function themeFixtures() {
   }
   return {
     missing,
+    streamPost(path, open) {
+      if (nextStream.has(path)) throw new Error('Pending stream at ' + path)
+      nextStream.set(path, open)
+    },
     hold(path) {
       const { promise, resolve } = Promise.withResolvers()
       held.set(path, promise)

@@ -48,8 +48,13 @@ type draft =
 
 type verdict = Supported | Unsupported | Insufficient
 
+type stage = Select | Narrate | Review
+
+let stage_name = function Select -> "select" | Narrate -> "narrate" | Review -> "review"
+
 type 'a step =
-  { prompt : string
+  { stage : stage
+  ; prompt : string
   ; coverage : Ledger.coverage
   ; message : string
   ; schema : Yojson.Safe.t
@@ -394,7 +399,13 @@ let sources_property =
   "sources", `Assoc [ "type", string "array"; "items", `Assoc [ "type", string "integer" ] ]
 ;;
 
-let step scene ~coverage ~prompt ~stage ~input ~properties decode =
+let step scene ~coverage ~stage ~input ~properties decode =
+  let prompt = match stage with
+    | Select -> Prompt_names.world_observer_select
+    | Narrate -> Prompt_names.world_observer
+    | Review -> Prompt_names.world_observer_review
+  in
+  let name = stage_name stage in
   let names = List.map fst properties in
   let schema =
     `Assoc
@@ -402,17 +413,17 @@ let step scene ~coverage ~prompt ~stage ~input ~properties decode =
       ; "required", `List (List.map string names); "additionalProperties", `Bool false
       ]
   in
-  let message = `Assoc (("stage", string stage) :: (scene.context @ input)) |> Yojson.Safe.to_string in
+  let message = `Assoc (("stage", string name) :: (scene.context @ input)) |> Yojson.Safe.to_string in
   let decode json =
-    let* _ = Fields.object_fields ~context:stage ~required:names json in
+    let* _ = Fields.object_fields ~context:name ~required:names json in
     decode json
   in
-  { prompt; coverage; message; schema; decode }
+  { stage; prompt; coverage; message; schema; decode }
 ;;
 
 let select scene { first; last } =
   let headings = List.init (last - first + 1) (fun i -> numbered scene ~details:false (first + i)) in
-  step scene ~coverage:Ledger.Catalog ~prompt:Prompt_names.world_observer_select ~stage:"select"
+  step scene ~coverage:Ledger.Catalog ~stage:Select
     ~input:[ "catalog", `List headings ] ~properties:[ sources_property ]
     (citation_numbers ~allowed:(fun n -> n >= first && n <= last))
 ;;
@@ -435,7 +446,7 @@ let narrate scene selected =
     else List.init (Array.length scene.rows) succ
   in
   let allowed = Positions.of_list selected in
-  step scene ~coverage:(Ledger.Used selected) ~prompt:Prompt_names.world_observer ~stage:"narrate"
+  step scene ~coverage:(Ledger.Used selected) ~stage:Narrate
     ~input:[ evidence scene selected ]
     ~properties:[ "text", `Assoc [ "type", string "string" ]; sources_property ]
     (fun json ->
@@ -470,7 +481,7 @@ let review scene draft =
       ; "enum", `List (List.map string [ "supported"; "unsupported"; "insufficient" ])
       ]
   in
-  step scene ~coverage:(Ledger.Used draft.selected) ~prompt:Prompt_names.world_observer_review ~stage:"review"
+  step scene ~coverage:(Ledger.Used draft.selected) ~stage:Review
     ~input
     ~properties:[ "verdict", verdict ]
     (fun json ->

@@ -477,7 +477,7 @@ type IndependentRead =
 type Transfer<T> = ApiRequestOptions<T> & (
   | { kind: 'shared-get'; method: 'GET'; bodyFormat?: 'auto' | 'text' }
   | ({ kind: 'independent-read' } & IndependentRead)
-  | { kind: 'mutation'; method: Exclude<HttpMethod, 'GET'>; readBody?: (response: Response) => Promise<T> }
+  | { kind: 'mutation'; method: Exclude<HttpMethod, 'GET'>; readBody?: (response: Response, signal: AbortSignal) => Promise<T> }
 )
 
 async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>> {
@@ -795,7 +795,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
         const contentType = response.headers.get('content-type') ?? ''
         try {
           const bodyRead = response.ok && readMutationBody
-            ? readMutationBody(response)
+            ? readMutationBody(response, attemptController.signal)
             : contentType.includes('application/json') || contentType === '' ? response.json() : response.text()
           parsedBody = await Promise.race([
             bodyRead,
@@ -903,6 +903,20 @@ export function apiMutate<T>(
   opts: Omit<ApiRequestOptions<T>, 'method' | 'path' | 'body'> = {},
 ): Promise<Result<T, ApiError>> {
   return apiRequest<T>({ ...opts, method, path, body })
+}
+
+/** One POST with a streamed reply. Keep the session, CSRF gate and abort
+ * signal through the last byte. Never reconnect a successful POST. */
+export function apiPostStream<T>(
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+  readBody: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<Result<T, ApiError>> {
+  return executeRequest<T>({
+    method: 'POST', path, body, kind: 'mutation', signal, readBody,
+    headers: { Accept: 'text/event-stream' }, cache: 'no-store',
+  })
 }
 
 /** Read a successful mutation's wire representation when the protocol negotiates its media type. */

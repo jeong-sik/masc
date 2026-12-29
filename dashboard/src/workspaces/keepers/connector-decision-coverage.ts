@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import { html } from '../../lib/html'
-import { questionConnection } from './connector-decision-model'
+import { decisionConnections } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
 import { questionHistoryHours } from './connector-questions'
-import type { TimelineFilters, TimelineRow } from './connector-timeline-model'
+import type { TimelineFilters, TimelineRow, TimelineSource } from './connector-timeline-model'
 import { rememberedScope } from './connector-timeline-preferences'
 
 // Count the same filtered records as the decision tab, before grouping and
@@ -32,6 +32,16 @@ function allowsHistory(filters: TimelineFilters) {
   })
 }
 
+// groupDecisions keeps rejections under Gate or tool approvals unless the
+// same Keeper has the provider attached. A receipt alone cannot own one.
+function allowsRejectionService({ services, keepers, scopes, tool }: TimelineFilters, sources: readonly TimelineSource[]) {
+  if (!services?.length || services.includes(decisionConnections.gate.providerId)) return true
+  // Unmatched tool settlements have neither work scopes nor an operation key.
+  if (!scopes?.length && !tool && services.includes(decisionConnections.approvals.providerId)) return true
+  return sources.some(source => (!keepers?.length || keepers.includes(source.name))
+    && source.connections.some(connection => services.includes(connection.providerId)))
+}
+
 function earlierCount(byKeeper: ReadonlyMap<string, number> | undefined, keepers?: readonly string[]) {
   if (!byKeeper) return 0
   const selected = keepers?.length ? new Set(keepers) : null
@@ -40,10 +50,11 @@ function earlierCount(byKeeper: ReadonlyMap<string, number> | undefined, keepers
   return count
 }
 
-export function DecisionCoverage({ controls, rows, filters, onHistory, onReject }: {
+export function DecisionCoverage({ controls, rows, filters, sources, onHistory, onReject }: {
   readonly controls: DecisionControls
   readonly rows: readonly TimelineRow[]
   readonly filters: TimelineFilters
+  readonly sources: readonly TimelineSource[]
   readonly onHistory: () => void
   readonly onReject: () => void
 }) {
@@ -61,10 +72,9 @@ export function DecisionCoverage({ controls, rows, filters, onHistory, onReject 
   const questionScope = includeEarlier ? '전체 기간' : '최근 ' + recent
   const allowed = allowsHistory(filters)
   const canFindQuestions = allowed && !filters.tool
-    && (!filters.services?.length || filters.services.includes(questionConnection.providerId))
+    && (!filters.services?.length || filters.services.includes(decisionConnections.asks.providerId))
     && (!filters.outcome || filters.outcome === 'answered' || filters.outcome === 'withdrawn')
-  const canReject = filters.outcome === 'rejected' || (allowed && !filters.outcome
-    && (!filters.services?.length || filters.services.some(id => id !== questionConnection.providerId)))
+  const canReject = filters.outcome === 'rejected' || (allowed && !filters.outcome && allowsRejectionService(filters, sources))
   const count = (value: number) => value.toLocaleString() + '건'
   const showHistory = canFindQuestions && (includeEarlier || older > 0 || changingHistory)
   if (!showHistory && !canReject && !Object.values(counts).some(Boolean)) return null

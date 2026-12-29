@@ -1056,7 +1056,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             </select>
           </label>`}
         ${decisions && !linked && (!filters.flow || filters.flow === 'decision') && html`
-          <${DecisionCoverage} controls=${decisions} rows=${results} filters=${filters}
+          <${DecisionCoverage} controls=${decisions} rows=${results} filters=${filters} sources=${sources}
             onHistory=${() => {
               decisions.setIncludeEarlier(!decisions.includeEarlier)
               returnToStart()

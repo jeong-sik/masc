@@ -1428,6 +1428,72 @@ describe('Keeper workspace connector timeline', () => {
     expect(await view.findByText('PR 조회')).toBeTruthy()
   })
 
+  it('distinguishes a patch service from a tool approval even with a refusal on the same page', async () => {
+    const refusal = { id: 'f'.repeat(64), keeper: 'studio', tool: 'deploy', approval_id: 'decision-01',
+      asked_at: 600, ts: 700, outcome: 'deny' }
+    network({
+      extra(url) {
+        if (url.pathname === '/api/v1/external-activity/decisions') {
+          return Response.json({ schema: 'masc.tool_decisions.v1', next: null, entries: [refusal] })
+        }
+        if (url.pathname === '/api/v1/external-activity/gate' && url.searchParams.get('resolution') === 'reject') {
+          return Response.json({ ...gateSnapshot(), resolution_scope: 'reject' })
+        }
+        return undefined
+      },
+      patchbay: () => Response.json({ data: { patchbay: {
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
+        patches: [{ id: 'site', name: 'site', cables: [{ id: 'send', lastFiredAt: 375,
+          fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }] }],
+      } } }),
+    })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const tool = { name: /studio · 도구 승인 · deploy/ }
+    await view.findByRole('article', tool)
+    fireEvent.click(view.getByRole('button', { name: '필터 펼치기' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Patchbay만 보기' }))
+    await waitFor(() => expect(view.queryByRole('article', tool)).toBeNull())
+    expect(view.queryByRole('group', { name: '결정 조회 범위' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Patchbay 필터 해제' }))
+    fireEvent.click(await view.findByRole('button', { name: '도구 승인만 보기' }))
+    fireEvent.click(view.getByRole('button', { name: '거절만 보기' }))
+    await view.findByRole('button', { name: '거절만 보기', pressed: true })
+    expect(view.getByRole('article', tool).dataset.outcome).toBe('rejected')
+  })
+
+  it('looks up older rejections only for services attached to a selected Keeper and always allows clearing', async () => {
+    window.localStorage.setItem(timelinePreferenceKey(authSession.value)!, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { keepers: ['unattached'], services: ['slack', 'github'] },
+    }))
+    const item = { id: 'earlier', keeper_name: 'studio', tool_name: 'identity_call', event: 'resolved',
+      turn_id: null, task_id: null, goal_id: null, decision: 'reject', decision_kind: 'reject',
+      decision_reason: '취소', actor: null, decision_source: 'human_operator', resolved_at: 500,
+      summary_status: 'not_requested', exact_attempt: { state: 'unbound' } }
+    network({ activity: () => activityPage([incoming]), extra(url) {
+      if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return asksResponse(ask)
+      if (url.pathname === '/api/v1/external-activity/gate' && url.searchParams.get('resolution') === 'reject') {
+        return Response.json({ ...gateSnapshot([], [item]), resolution_scope: 'reject',
+          identity_operations: [{ keeper: 'studio', approval_id: item.id, provider_id: 'github', remote_name: 'get_pr_info' }] })
+      }
+      return undefined
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const toggle = { name: '거절만 보기' }
+    await view.findByText('#product-reviews')
+    const services = await view.findByRole('navigation', { name: '서비스별 활동' })
+    await within(services).findByRole('button', { name: /AskUser/ })
+    expect(view.queryByRole('button', toggle)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'unattached 필터 해제' }))
+    fireEvent.click(await view.findByRole('button', toggle))
+    await view.findByRole('article', { name: /studio · GitHub · Gate · github_get_pr_info/ })
+    fireEvent.click(view.getByRole('button', { name: 'GitHub 필터 해제' }))
+    fireEvent.click(view.getByRole('button', { ...toggle, pressed: true }))
+    await view.findByText('#product-reviews')
+    expect(view.queryByRole('button', toggle)).toBeNull()
+  })
+
   it('requests the rejection window before paging, keeps its coverage and restores the latest list', async () => {
     const queries: string[] = []
     const item = { id: 'old-refusal', keeper_name: 'unattached', tool_name: 'earlier_publish',

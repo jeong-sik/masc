@@ -122,19 +122,22 @@ let every_removal : Effects.removal list =
   ]
 ;;
 
-let every_why : Effects.why_not list =
-  [ Unknown_ref
-  ; Ref_used_twice
-  ; Source_outside_question
-  ; Source_reserved_for_personal_memory
-  ; Removed_during_flight { seq = 7 }
-  ; Not_valid_alone
-  ; Not_valid_in_range
-  ; Not_valid_in_room
-  ; Successor_unsupported
-  ; Promotion_refused
-  ; Refused_by_world_memory { reason = "the claim is too long" }
-  ; Too_many_promotions
+(* These are journal inputs. Preserve the reasons already on disk
+   independently of the current encoder and the operator's display. *)
+let refusals : (Effects.why_not * string) list =
+  [ Unknown_ref, {|{"kind":"unknown_ref"}|}
+  ; Ref_used_twice, {|{"kind":"ref_used_twice"}|}
+  ; Source_outside_question, {|{"kind":"source_outside_question"}|}
+  ; Source_reserved_for_personal_memory, {|{"kind":"source_reserved_for_personal_memory"}|}
+  ; Removed_during_flight { seq = 7 }, {|{"kind":"removed_during_flight","seq":7}|}
+  ; Not_valid_alone, {|{"kind":"not_valid_alone"}|}
+  ; Not_valid_in_range, {|{"kind":"not_valid_in_range"}|}
+  ; Not_valid_in_room, {|{"kind":"not_valid_in_room"}|}
+  ; Successor_unsupported, {|{"kind":"successor_unsupported"}|}
+  ; Promotion_refused, {|{"kind":"promotion_refused"}|}
+  ; ( Refused_by_world_memory { reason = "the claim is too long" }
+    , {|{"kind":"refused_by_world_memory","reason":"the claim is too long"}|} )
+  ; Too_many_promotions, {|{"kind":"too_many_promotions"}|}
   ]
 ;;
 
@@ -144,8 +147,8 @@ let full_effects : Effects.t =
   ; removed = List.map (fun removal -> port, removal) every_removal
   ; not_applied =
       List.mapi
-        (fun number why -> number, why, if number mod 2 = 0 then Some stated else None)
-        every_why
+        (fun number (why, _) -> number, why, if number mod 2 = 0 then Some stated else None)
+        refusals
   ; sources = [ id owner, [ 0; 256 ]; id rests, [] ]
   ; promotions = []
   }
@@ -250,6 +253,36 @@ let decoded label json_text =
   | Error error -> failf "%s: %s" label (Types.wire_error_to_string error)
 ;;
 
+(* Exercise the decoder used for the last complete row at boot. A refused
+   proposal moves the read position without changing the snapshot. *)
+let test_recorded_refusals () =
+  let snapshot = String.make 64 'a' in
+  let row why =
+    String.concat ""
+      [ Printf.sprintf {|{"line":"committed","seq":2,"at":200.0,"basis":"%s","after":"%s",|}
+          snapshot snapshot
+      ; Printf.sprintf {|"revision":3,"cause":{"kind":"read","question":{"front":"%s","back":"%s"},|}
+          (String.make 32 'c') (String.make 32 'd')
+      ; {|"shown":{"kind":"memory"},"slot":"claude_code.fast","trace":"trace-2","missing":[]},|}
+      ; {|"effects":{"added":[],"touched":[],"removed":[],"not_applied":[{"op":0,"why":|}
+      ; why
+      ; {|,"stated":null}],"sources":[]},|}
+      ; Printf.sprintf {|"turn_log":"%s","turn_log_offset":512,|} (String.make 32 'a')
+      ; {|"covers_through":{"kind":"through","line":256,"within":{"kind":"whole"}},"covered":|}
+      ; covered_text
+      ; {|,"working_state":null}|}
+      ]
+  in
+  List.iter
+    (fun (expected, input) ->
+       match Masc.Librarian_log_store.decode (row input) with
+       | Ok (Log.Committed { effects = { not_applied = [ 0, why, None ]; _ }; _ }) ->
+         check bool "the writer recovers the recorded reason" true (why = expected)
+       | Ok _ -> failf "lost the refused proposal for %s" input
+       | Error _ -> failf "cannot resume at a row with %s" input)
+    refusals
+;;
+
 let test_round_trip () =
   List.iteri
     (fun index line ->
@@ -333,11 +366,6 @@ let test_pinned_text () =
     (List.map
        (fun removed -> Yojson.Safe.to_string (member "removal" removed))
        (Yojson.Safe.Util.to_list (member "removed" effects)));
-  check (list string) "journal and reported refusals carry the same kinds"
-    (List.map Effects.why_not_kind every_why)
-    (List.map
-       (fun left_out -> Yojson.Safe.Util.to_string (member "kind" (member "why" left_out)))
-       (Yojson.Safe.Util.to_list (member "not_applied" effects)));
   check (list string) "the op number and the claim it carried"
     [ {|0|}; {|"the probe runs every minute"|}; {|1|}; {|null|} ]
     (List.concat_map
@@ -630,6 +658,7 @@ let () =
   run "librarian_log"
     [ ( "codec"
       , [ test_case "every line reads back" `Quick test_round_trip
+        ; test_case "the writer can resume with recorded refusals" `Quick test_recorded_refusals
         ; test_case "the shape as text" `Quick test_pinned_text
         ; test_case "what is refused" `Quick test_rejections
         ; test_case "a left-out op keeps its basis" `Quick test_left_out_ops_keep_their_basis

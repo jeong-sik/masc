@@ -291,6 +291,12 @@ range answer requests that operation, the writer records
 other operations in that answer. A single item shown without Memory
 permits only `add` and `remember_personal`, with no working-state update.
 
+An earlier build cannot decode `not_valid_in_range`. If the last complete
+journal row contains that reason, the earlier writer stops at boot with
+`Log_unreadable` for that Keeper. Before a downgrade, check that a
+compatible journal and its matching snapshot are recoverable together.
+Do not truncate a committed row to make the reader start.
+
 | Ordinary fact after the commit | Recorded change | Where to find it |
 |---|---|---|
 | Current | Added or observed again | Current snapshot and current search |

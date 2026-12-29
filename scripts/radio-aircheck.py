@@ -292,18 +292,22 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
         # pass below instead of decoding the full HD stream twice.
         sound, = probe(file, "-select_streams", "a:0", "-count_frames")
         tracks["audio"].update(sound)
-    # Read the unmodified AAC through the R128 meter. The filter's output
-    # is discarded. No gain changes are written to either recording.
+    # Decode once for both the meter and the audio comparison. Hash a
+    # separate, unfiltered output. Loudness processing changes the samples.
     visual = ["-map", "0:v:0", "-vf", "blackdetect=d=1:pic_th=0.98:pix_th=0.1,freezedetect=n=-60dB:d=2",
               "-fps_mode:v", "passthrough"]
     meter = subprocess.run([
         *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
         "-threads", "1", "-filter_threads", "1", "-i", str(file), *(visual if video else []),
         "-map", "0:a:0", "-af", "silencedetect=n=-60dB:d=0.5,loudnorm=print_format=json", "-f", "null", "-",
+        "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads:a", "1", "-f", "hash", "-hash", "sha256", "pipe:1",
     ], check=True, capture_output=True, text=True)
+    digests = re.findall(r"^SHA256=([0-9a-f]{64})$", meter.stdout, re.MULTILINE)
+    if len(digests) != 1 or "progress=end" not in meter.stdout.splitlines():
+        raise ValueError(f"Missing final decoded audio measurement in {file.name}")
     if video:
         counts = re.findall(r"^frame=[ \t]*(\d+)$", meter.stdout, re.MULTILINE)
-        if not counts or not meter.stdout.rstrip().endswith("progress=end"):
+        if not counts:
             raise ValueError("Missing final decoded video count")
         picture = tracks["video"]
         picture["nb_read_frames"] = counts[-1]
@@ -320,7 +324,8 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
             or float(audio["duration"]) < seconds - 1024 / 48000):
         raise ValueError(f"Unexpected or incomplete audio in {file.name}")
     stats, _ = json.JSONDecoder().raw_decode(meter.stderr[meter.stderr.rindex("{"):])
-    result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(meter.stderr, tracks)}
+    result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(meter.stderr, tracks),
+              "pcm_s16le_sha256": digests[0]}
     with file.open("rb") as stream:
         result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     for field, unit in (("input_i", "integrated_lufs"), ("input_tp", "true_peak_dbtp")):
@@ -365,6 +370,9 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
         "capture_seconds": {name: job.result() for name, job in jobs.items()},
         **{name: measure(path, seconds, before, video=name == "tv") for name, path in paths.items()},
     }
+    # A live window can roll over between the two playlist requests.
+    # Preserve both files for inspection even if their audio differs.
+    report["audio_match"] = report["tv"]["pcm_s16le_sha256"] == report["radio"]["pcm_s16le_sha256"]
     report["measurement_seconds"] = round(time.monotonic() - measured_at, 3)
     summary = json.dumps(report, indent=2, allow_nan=False)
     (directory / "measurement.json").write_text(summary + "\n")
@@ -372,6 +380,8 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
     page = page.replace("/*MEASUREMENT*/", summary.replace("<", "\\u003c"))
     (directory / "index.html").write_text(page, encoding="utf-8")
     print(summary)
+    if not report["audio_match"]:
+        raise RuntimeError("Decoded audio differs between TV and radio. Check the recordings and their start points.")
 
 
 if __name__ == "__main__":
@@ -396,4 +406,5 @@ if __name__ == "__main__":
             kind, receiver = ("srt", args.srt_port) if args.srt_port is not None else ("rtmp", args.rtmp_port)
             asyncio.run(relay(args.port, args.channel, args.seconds, kind, receiver))
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
-        cli.exit(1, f"Radio output stopped. {exc}\n")
+        action = "Recording check failed" if args.out else "Radio output stopped"
+        cli.exit(1, f"{action}. {exc}\n")

@@ -394,6 +394,27 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         video.pause();
         return video.currentTime;
       });
+      await review.waitForFunction(() => {
+        const audio = document.getElementById("radio");
+        return audio.readyState > 0 || !!audio.error;
+      });
+      if (await review.locator("#radio").evaluate(audio => !audio.error)) {
+        for (const [from, to, time] of [["tv", "radio", 3.75], ["radio", "tv", 10.25]]) {
+          await review.locator("#" + from).evaluate(async (player, at) => {
+            player.muted = true;
+            player.currentTime = at;
+            await player.play();
+          }, time);
+          await review.waitForFunction(([id, at]) => document.getElementById(id).currentTime > at + .1, [from, time]);
+          await review.click("#to-" + to);
+          await review.waitForFunction(() => {
+            const [a, b] = [document.getElementById("tv"), document.getElementById("radio")];
+            return a.paused && b.paused && !a.seeking && !b.seeking && Math.abs(a.currentTime - b.currentTime) < .1;
+          });
+          report.offline[to] = await review.locator("#" + to).evaluate(player => player.currentTime);
+          assert(report.offline[to] > time);
+        }
+      }
       await marks.nth(1).click();
     }
     await capture(review, "offline");

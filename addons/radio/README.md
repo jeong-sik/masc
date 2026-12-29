@@ -977,8 +977,19 @@ denotes a non-finite meter reading. Start and end differences are
 container timestamps. The counters under `while_recording` cover the wall
 time of the capture. The first recorded frames can predate that interval
 because the player opens an existing live window.
-Open `index.html` in the same directory for an
-offline review with seek buttons. The report flags digital quiet below
+The recorder also compares the complete decoded audio of the two files
+using [FFmpeg's hash muxer](https://ffmpeg.org/ffmpeg-formats.html#hash).
+Each `pcm_s16le_sha256` covers 48 kHz signed 16-bit little-endian PCM
+in channel order, before the loudness filter. Matching silence also
+produces `audio_match: true`. Check the quiet intervals separately.
+When the audio differs, the command writes both recordings and both
+reports, then exits with status 1. Check the starting positions first.
+The live window may have advanced between the two playlist reads.
+The comparison does not align or trim the recordings.
+Open `index.html` in the same directory for an offline review. If the
+browser can load both recordings, use either player's position button
+to pause both and seek the other to the same elapsed time. If the
+other recording is shorter, it stops at its end. The report flags digital quiet below
 −60 dB for 0.5 s, at least 98% black for 1 s and a frame difference below
 −60 dB for 2 s. An intentional still or pause can also meet these criteria.
 The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect),

@@ -1,3 +1,41 @@
+.pb-split-pick {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--sp-2);
+  border-inline-start: 2px solid var(--pb-orange);
+  background: var(--pb-surface-subtle);
+  font-size: var(--fs-13);
+  color: var(--pb-ink);
+  white-space: normal;
+}
+.pb-split-pick label {
+  display: grid;
+  gap: var(--sp-1);
+  flex: 1 1 10rem;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.pb-split-pick > span { flex-basis: 100%; overflow-wrap: anywhere; }
+.pb-split-pick .pb-dsl-select { width: 100%; min-width: 0; }
+.pb-split-pick :is(select, button) {
+  max-width: 100%;
+  box-sizing: border-box;
+  height: auto;
+  min-height: 36px;
+}
+.pb-split-pick :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@container (max-width: 480px) {
+  .pb-split-pick { width: 100%; }
+  .pb-split-pick :is(select, button) { min-height: 44px; }
+  .pb-split-pick .pb-btn { flex-grow: 1; }
+}
+:where(:root[data-mobile="true"]) .pb-split-pick :is(select, button) { min-height: var(--mobile-touch-target-min); }
+
 .pb-split-preview {
   --split-wire: var(--pb-orange);
   min-width: 0;

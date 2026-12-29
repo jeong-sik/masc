@@ -70,7 +70,7 @@ import {
   type KeeperCards,
 } from './patchbay-keeper-cards'
 import { Judges, useJudgeEntry } from './patchbay-judges'
-import { ToolWiring } from './patchbay-tool-wiring'
+import { SplitFromCable, ToolWiring, type StartToolSplit } from './patchbay-tool-wiring'
 import type { ToolConnection } from '../../patchbay/patchbay-tool-branch'
 import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
@@ -260,6 +260,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const tracePickerRef = useRef<HTMLSelectElement>(null)
   const focusTracePicker = useRef(false)
   const inspectorFocus = useRef<string | null>(null)
+  const splitFromCable = useRef<StartToolSplit | null>(null)
   const cableInspectorRef = useRef<HTMLElement>(null)
   const cableSettingsRef = useRef<HTMLDivElement>(null)
   const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
@@ -1104,6 +1105,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     : walkFormOpen ? '열려 있는 walk를 만들거나 취소하세요.'
     : armedOutJack !== null ? '먼저 들고 있는 케이블을 연결하거나 내려놓으세요.'
     : null
+  const toolScope = draft && toolPolicy ? {
+    patch: draft, peers: peerEnabledPatches, keepers: shelf.directKeepers.map(k => k.name),
+    effects: toolPolicy.effects, pause: wiringPause, entry: judgeEntry, fromCable: splitFromCable,
+  } : null
   const replaceDraft = (next: PatchbayPatch, cause: 'plan' | 'restore') => {
     if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canPlan) return
     menu.close()
@@ -1308,6 +1313,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           tools=${shelf.allTools}
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
           effects=${snapshot?.outsideTextPolicy?.effects ?? NO_NAMES}
+          toolSplit=${toolScope && html`<${SplitFromCable} key=${JSON.stringify([documentKey, cableSignature(selectedCable)])}
+            cable=${selectedCable} scope=${toolScope} />`}
           canListSlackGuests=${isAdmin && !owned && !inWalkthrough}
           slackChannels=${slackChannels.get(slackChannelKeeper(selectedCable) ?? '')}
           channelNames=${channelNamesFor(selectedCable)}
@@ -1750,16 +1757,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 <button type="button" ref=${judgeEntry.opener} onClick=${judgeEntry.clear}>심판 작성 취소</button>
               </div>
             `}
-            ${draft && toolPolicy && html`
+            ${toolScope && html`
               <${ToolWiring}
                 key=${`tools:${documentKey}`}
-                entry=${judgeEntry}
-                patch=${draft}
-                peers=${peerEnabledPatches}
-                keepers=${shelf.directKeepers.map(k => k.name)}
+                ...${toolScope}
                 preferred=${approvalPath?.sources.length === 1 ? approvalPath.sources[0]!.rule.keeper : undefined}
-                effects=${toolPolicy.effects}
-                pause=${wiringPause}
                 startEditing=${viewing ? () => switchMode('edit') : undefined}
                 inspect=${inspectToolCable}
                 connect=${(request: ToolConnection) => connection.connectTool(request, inspectToolCable)}

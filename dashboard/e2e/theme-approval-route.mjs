@@ -661,16 +661,30 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
 
   // Let channel-check take both posting destinations, then move only the
   // local replies. Inspect all three cables after the split.
+  await activate(openWiring)
+  await effect.waitFor({ state: 'hidden' })
   await inspector.getByRole('checkbox', { name: '같은 대화에 게시' }).check()
-  await effect.selectOption('answers_here')
-  const split = wiring.getByRole('button', { name: '이 작업만 분리' })
-  await activate(split)
+  const pick = inspector.getByRole('combobox', { name: '분리할 작업' })
+  const launch = inspector.getByRole('button', { name: '분리 미리보기' })
+  assert.equal(await launch.isDisabled(), true, 'A split needs an explicit action')
+  await pick.selectOption('answers_here')
+  await pick.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  for (const control of [pick, launch]) {
+    assert.ok(await control.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(box.right - 8, box.top + box.height / 2)
+      return box.left >= 0 && box.right <= innerWidth + 1 && el.contains(hit)
+    }), 'An inspector split control is out of reach')
+  }
+  await capture(page, size + '-approval-tool-pick')
+  await activate(launch)
   const target = wiring.getByRole('combobox', { name: '패치 심판' })
   await target.and(page.locator(':focus')).waitFor()
+  assert.equal(await effect.inputValue(), 'answers_here')
   await target.selectOption('code-check')
   await activate(wiring.getByRole('button', { name: '분리 취소' }))
-  await split.and(page.locator(':focus')).waitFor()
-  await activate(split)
+  await launch.and(page.locator(':focus')).waitFor()
+  await activate(wiring.getByRole('button', { name: '이 작업만 분리' }))
   assert.equal(await target.inputValue(), '', 'The cancelled judge is still selected')
   await activate(wiring.getByRole('button', { name: '새 심판 만들기' }))
   await wiring.getByTestId('pb-judge-id').fill('reply-check')
@@ -695,5 +709,5 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     assert.equal(await selectedEffects.count(), 1)
     assert.ok(await inspector.getByRole('checkbox', { name: task }).isChecked())
   }
-  console.info('Patchbay split', size, 'cancelled once, then checked replies, channel posts and code separately')
+  console.info('Patchbay split', size, 'returned to the inspector on cancel, then checked replies, channel posts and code separately')
 }

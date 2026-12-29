@@ -15,10 +15,11 @@ import { modelsHeld } from '../runtime/model-names'
 import { isBlank } from '../../lib/patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import type { NewPatchJudge } from '../../patchbay/patchbay-drafts'
+import { effectFilterLabel } from '../../patchbay/patchbay-effect-filter'
 import './patchbay-approval-rules.css'
 import './patchbay-judges.css'
 import {
-  humanFilterLabel, nextUniqueSlug, parseInJack, parseOutJack, quoteTomlString, type PatchbayCable, type PatchbayJudge,
+  nextUniqueSlug, parseInJack, parseOutJack, quoteTomlString, type PatchbayCable, type PatchbayJudge,
 } from '../../patchbay/patchbay-model'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { ApprovalEdge, ApprovalNode, patchJudgeTemplate } from './patchbay-approval-nodes'
@@ -181,7 +182,7 @@ export function Judges({ judges, wiring, editable, onChange, entry: shared }: Ju
     const judge = judges.find(item => item.id === cable.judge)
     if (!judge) return []
     return [html`<div className="pb-node-path" key=${cable.id}>
-      <${ApprovalNode} title=${humanFilterLabel(cable.whenFilter)} icon="lanes" value=${from.owner.name}
+      <${ApprovalNode} title=${effectFilterLabel(cable.whenFilter)} icon="lanes" value=${from.owner.name}
         action=${{ click: () => wiring.inspect(cable.id) }} />
       <${ApprovalEdge} />
       <${ApprovalNode} title="패치 Judge" icon="models" value=${judge.id}

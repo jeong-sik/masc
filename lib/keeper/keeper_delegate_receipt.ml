@@ -53,11 +53,14 @@ let of_result ~input ~output =
 let of_ledger row =
   let open Option.Syntax in
   let* fields = object_fields row in
-  let* kind = Keeper_tool_call_view.record_kind_field row |> Result.to_option in
-  let* tool = Option.bind (Safe_ops.json_string_opt "tool" row) Keeper_tool_name.of_string in
-  match kind, tool, Tool_result.recorded_call_outcome row with
-  | Keeper_tool_call_row.Tool_call, Keeper_tool_name.Keeper_delegate, Recorded_succeeded
-    when not (List.mem_assoc "truncated_to" fields) ->
+  let* kind = Keeper_tool_call_row.record_kind_field row |> Result.to_option in
+  let* tool = Safe_ops.json_string_opt "tool" row in
+  if kind <> Keeper_tool_call_row.Tool_call
+     || not (String.equal tool (Keeper_tool_name.to_string Keeper_delegate))
+     || Tool_result.recorded_call_outcome row <> Tool_result.Recorded_succeeded
+     || Option.is_some (Safe_ops.json_member_opt "truncated_to" row)
+  then None
+  else
     let* output = Safe_ops.json_string_opt "output" row in
     (* A bounded string preview is never a request. The receipt must then
        identify its target itself. A retained request must agree with it. *)
@@ -66,5 +69,4 @@ let of_ledger row =
       | other -> other
     in
     of_result ~input ~output
-  | _ -> None
 ;;

@@ -21,6 +21,10 @@ type record_kind =
 
 val record_kind_of_string : string -> record_kind option
 
+val record_kind_field : Yojson.Safe.t -> (record_kind, string) result
+(** The stored record kind. A missing or null kind on a legacy row
+    denotes a tool call. Unknown labels and wrong types are errors. *)
+
 val batch_of_json : Yojson.Safe.t -> Agent_core.Tool_contract.batch_observation
 (** An explicit direct call needs no scheduler id. Conflicting, malformed
     or absent evidence is unknown. *)

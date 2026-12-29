@@ -157,16 +157,6 @@ let file_target_field json =
   | Some _ -> wrong_type "file_target" "an object"
 ;;
 
-let record_kind_field json =
-  match member "record_kind" json with
-  | None -> Ok Keeper_tool_call_row.Tool_call
-  | Some (`String name) ->
-    (match Keeper_tool_call_row.record_kind_of_string name with
-     | Some kind -> Ok kind
-     | None -> Error (Printf.sprintf "record_kind %S is not a record kind" name))
-  | Some _ -> wrong_type "record_kind" "a string"
-;;
-
 let row_of_json json =
   match json with
   | `Assoc _ ->
@@ -186,7 +176,7 @@ let row_of_json json =
     let* result_bytes = int_opt "result_bytes" json in
     let* truncated_to = int_opt "truncated_to" json in
     let* file_target = file_target_field json in
-    let* record_kind = record_kind_field json in
+    let* record_kind = Keeper_tool_call_row.record_kind_field json in
     let* trace_id = string_opt "trace_id" json in
     let* keeper_turn_id = int_opt "keeper_turn_id" json in
     let* input_fingerprint = string_opt "input_fingerprint" json in

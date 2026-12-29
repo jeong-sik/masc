@@ -18,6 +18,16 @@ let record_kind_of_string raw =
     all_of_record_kind
 ;;
 
+let record_kind_field json =
+  match Safe_ops.json_member_opt "record_kind" json with
+  | None -> Ok Tool_call
+  | Some (`String name) ->
+    (match record_kind_of_string name with
+     | Some kind -> Ok kind
+     | None -> Error (Printf.sprintf "record_kind %S is not a record kind" name))
+  | Some _ -> Error "record_kind must be a string"
+;;
+
 let batch_field = function
   | Agent_core.Tool_contract.Batch_unknown -> None
   | Direct_call -> Some ("direct_call", `Bool true)

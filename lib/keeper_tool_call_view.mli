@@ -79,10 +79,6 @@ type row =
             tool and digest sent the same input. *)
   }
 
-val record_kind_field : Yojson.Safe.t -> (Keeper_tool_call_row.record_kind, string) result
-(** The same kind decoder used by [row_of_json]. A missing or null kind
-    on a legacy row denotes a tool call. Unknown labels are errors. *)
-
 val row_of_json : Yojson.Safe.t -> (row, string) result
 (** Read one indexed row. An unreadable outcome is [Malformed]. Other
     decoding errors, including invalid file ranges and unknown [failure_class]

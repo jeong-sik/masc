@@ -1270,7 +1270,7 @@ export function mountStudio(host, bridge) {
     updateControl(ui.rest, { disabled: locked })
     drawNotation()
   }
-  function drawScore() {
+  function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
@@ -1287,7 +1287,7 @@ export function mountStudio(host, bridge) {
       ui.score.append(scoreCursor)
       written = { score, index, profile: ui.profile.value, colors, width }
       lastBar = null
-      updateTime(tick)
+      if (updateCursor) updateTime(tick)
     }
   }
   function updateProposalPanel() {
@@ -1353,8 +1353,9 @@ export function mountStudio(host, bridge) {
   }
   function chooseTrack(id, at) {
     selectTrack(id, at)
-    render()
-    drawScore()
+    // Read the source width before changing the toolbar and track list.
+    // The width observer handles a different final size after layout.
+    try { drawScore(false) } finally { render() }
   }
   function updateArrangement() {
     if (!song) return

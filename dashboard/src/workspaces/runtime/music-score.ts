@@ -29,15 +29,17 @@ function readSvg(raw: string) {
 
 type System = { node: SVGSVGElement; part: Part; distance: number; prepared?: Element }
 
-function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number, y: number) => void) {
-  const pending = new Set<System>()
+function pendingScore(target: HTMLElement, sheet: Sheet) {
+  const systems: System[] = sheet.parts.map(part => ({ node: frame(part), part, distance: 0 }))
+  const pending = new Set(systems)
   const nearby: System[] = []
-  const page = document.createDocumentFragment()
-  for (const part of sheet.parts) {
-    const node = frame(part)
-    pending.add({ node, part, distance: 0 })
-    page.append(node)
-    onFragment?.(part.x, part.y)
+  function page(onFragment?: (x: number, y: number) => void) {
+    const fragment = document.createDocumentFragment()
+    for (const { node, part } of systems) {
+      fragment.append(node)
+      onFragment?.(part.x, part.y)
+    }
+    return fragment
   }
 
   function fill(system: System) {
@@ -83,8 +85,33 @@ function pendingScore(target: HTMLElement, sheet: Sheet, onFragment?: (x: number
   }
 }
 
+interface Original {
+  target: HTMLElement
+  score: model.Score
+  track: number
+  style: string
+}
+
+function sameLayout(a: Original, b: Original) {
+  return a.target === b.target && a.score === b.score && a.style === b.style
+}
+
+interface PreviousTrack {
+  original: Original
+  sheet: Sheet
+  notation: ReturnType<typeof pendingScore>
+  bars: Map<number, rendering.Bounds>
+}
+
 export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal) {
-  const active = new Map<HTMLElement, { reveal: () => void; close: () => void }>()
+  // One suspended layout, owned by the open original. It has no live
+  // callbacks. A third track, a redraw or closing the viewer releases it.
+  let previous: PreviousTrack | undefined
+  function forget() {
+    previous?.sheet.destroy()
+    previous = undefined
+  }
+  const active = new Map<HTMLElement, { reveal: () => void; close: (incoming?: Original) => void }>()
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
     for (const { target } of entries) {
       if (!(target instanceof HTMLElement)) continue
@@ -93,6 +120,7 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
   })
   signal.addEventListener('abort', () => {
     for (const score of active.values()) score.close()
+    forget()
     resize?.disconnect()
   }, { once: true })
 
@@ -106,16 +134,25 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
     view?: ScoreView,
   ) {
     signal.throwIfAborted()
-    const bars = new Map<number, rendering.Bounds>()
-    const sheet = layoutScore(engine, score, measureScoreRenderWidth(target), profile,
-      resolveAlphaTabThemePalette(target), track, (index, box) => bars.set(index, box), onBeat, view)
+    const width = measureScoreRenderWidth(target), palette = resolveAlphaTabThemePalette(target)
+    // Edited previews can change the score in place or require a new beat
+    // traversal. Only the read-only original switches parts of the same score.
+    const original = target.dataset.el === 'score' && !onBeat && !view
+      ? { target, score, track, style: JSON.stringify([width, profile, palette]) } : undefined
+    const saved = previous && original && sameLayout(previous.original, original)
+      && previous.original.track === track ? previous : undefined
+    if (saved) previous = undefined
+    const bars = saved?.bars ?? new Map<number, rendering.Bounds>()
+    const sheet = saved?.sheet ?? layoutScore(engine, score, width, profile,
+      palette, track, (index, box) => bars.set(index, box), onBeat, view)
 
     try {
-      const next = pendingScore(target, sheet, onFragment)
+      const next = saved?.notation ?? pendingScore(target, sheet)
+      const page = next.page(onFragment)
       next.reveal(!resize)
-      const first = next.page.firstElementChild
-      active.get(target)?.close()
-      target.replaceChildren(next.page)
+      const first = page.firstElementChild
+      active.get(target)?.close(next.remaining ? original : undefined)
+      target.replaceChildren(page)
       if (next.remaining && resize) {
         const ownsPage = () => target.isConnected && first?.parentElement === target
         // Clearing a fixed-size preview need not resize or scroll it. Watch
@@ -125,14 +162,20 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
         })
         let frameId: number | undefined
         let timer: number | undefined
-        const close = () => {
+        const close = (incoming?: Original) => {
           if (frameId !== undefined) cancelAnimationFrame(frameId)
           if (timer !== undefined) window.clearTimeout(timer)
           children.disconnect()
           resize.unobserve(target)
           target.removeEventListener('scroll', reveal)
           active.delete(target)
-          sheet.destroy()
+          if (original && incoming && incoming.track !== original.track && sameLayout(original, incoming) && ownsPage()) {
+            forget()
+            previous = { original, sheet, notation: next, bars }
+          } else {
+            if (previous?.original.target === target) forget()
+            sheet.destroy()
+          }
         }
         // A scroll or frame can arrive before the mutation observer.
         const update = (draw: () => void) => {
@@ -174,7 +217,8 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
         resize.observe(target)
         schedule()
       } else sheet.destroy()
-      return bars
+      // The viewer may expand a multi-measure rest into individual boxes.
+      return original ? new Map(bars) : bars
     } catch (error) {
       sheet.destroy()
       throw error

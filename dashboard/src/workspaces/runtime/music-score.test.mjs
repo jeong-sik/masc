@@ -17,7 +17,9 @@ function setup() {
   })
   const abort = new AbortController()
   const host = document.createElement('div')
-  Object.defineProperties(host, { clientWidth: { value: width }, clientHeight: { value: height, configurable: true } })
+  Object.defineProperties(host, {
+    clientWidth: { value: width, configurable: true }, clientHeight: { value: height, configurable: true },
+  })
   document.body.append(host)
   onTestFinished(() => {
     abort.abort()
@@ -40,6 +42,64 @@ function jump(host, box) {
 function glyphs(root) {
   return [...root.querySelectorAll('text, path')].map(node => [node.textContent, node.getAttribute('d')])
 }
+
+function originalTracks() {
+  const { host, draw, abort } = setup()
+  host.dataset.el = 'score'
+  const score = parseAlphaTexScore(engine, [0, 1, 2].map(i =>
+    '\\track "Part ' + i + '" \\instrument 25 ' + Array(measures).fill(':4 ' + i + '.1 r 0.1 r').join(' | ')).join(' '))
+  const layout = vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'renderScore')
+  const destroy = vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'destroy')
+  function choose(track, profile = 'tab') {
+    host.scrollTop = host.scrollLeft = 0
+    return drawWrittenScore(host, draw, score, track, profile)
+  }
+  return { host, choose, layout, destroy, abort }
+}
+
+it('resumes the last original with its SVG, fresh bar map and unfinished systems', () => {
+  const { host, choose, layout, destroy, abort } = originalTracks()
+  const first = choose(0)
+  const ink = host.querySelector('path')
+  const empty = [...host.children].find(node => !node.hasChildNodes())
+  expect(ink).not.toBeNull()
+  expect(empty).toBeDefined()
+  // A viewer that expands rests may change the returned map.
+  first.clear()
+  choose(1)
+  expect(ink.isConnected).toBe(false)
+  const back = choose(0)
+  expect(layout).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('path')).toBe(ink)
+  expect(back.size).toBe(measures)
+  jump(host, { x: 0, y: parseFloat(empty.style.top) })
+  expect(empty.hasChildNodes()).toBe(true)
+  expect(destroy).not.toHaveBeenCalled()
+
+  choose(2)
+  expect(destroy).toHaveBeenCalledTimes(1)
+  choose(1)
+  expect(layout).toHaveBeenCalledTimes(4)
+  abort.abort()
+  expect(destroy).toHaveBeenCalledTimes(4)
+})
+
+it('discards both layouts on reflow, a profile change or clearing the original', async () => {
+  const { host, choose, layout, destroy } = originalTracks()
+  choose(0)
+  choose(1)
+  Object.defineProperty(host, 'clientWidth', { value: width - 130 })
+  choose(0)
+  expect(destroy).toHaveBeenCalledTimes(2)
+  choose(1)
+  choose(0, 'score')
+  expect(destroy).toHaveBeenCalledTimes(4)
+  choose(1, 'score')
+  host.replaceChildren()
+  await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(6))
+  choose(0, 'score')
+  expect(layout).toHaveBeenCalledTimes(7)
+})
 
 for (const flow of ['page', 'row']) {
   it('keeps the last TAB measure playable before its glyphs are painted in ' + flow, () => {

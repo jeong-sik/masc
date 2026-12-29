@@ -19,6 +19,7 @@ import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { connectorTimelinePath } from '../../routes/paths'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { chatFrame, chatResponse, runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import { makeExample } from '../../test-support/model-settings'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -1228,6 +1229,71 @@ describe('Keeper workspace connector timeline', () => {
     expect(asked.get('keeper')).toBe('engine-01')
     expect(Number(asked.get('until')) - Number(asked.get('from'))).toBe(3600)
     expect(await view.findByText('PR 조회')).toBeTruthy()
+  })
+
+  it('asks the originating Keeper about just the checked approvals and returns to the cited record across filters', async () => {
+    const approved = (id: string, time: number) => ({
+      id, keeper_name: 'unattached', tool_name: 'outside_text_auto', event: 'resolved', turn_id: null,
+      task_id: null, goal_id: null, decision: 'approve', decision_kind: 'approve', decision_reason: null,
+      actor: 'not-part-of-the-question', decision_source: 'auto_judge', resolved_at: time,
+      summary_status: 'not_requested', exact_attempt: { state: 'unbound' },
+    })
+    const posts: RequestInit[] = []
+    network({ extra(url, init) {
+      if (url.pathname === '/api/v1/external-activity/gate') return Response.json(gateSnapshot([], [
+        approved('appr-c', 900), approved('appr-a', 800), approved('appr-b', 850),
+      ]))
+      if (url.pathname !== '/api/v1/keepers/chat/stream') return
+      posts.push(init!)
+      const operationId = JSON.parse(String(init?.body)).request_id
+      return chatResponse([
+        chatFrame(runStarted({ operationId, state: 'Running', queuedCount: 0 })),
+        chatFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'answer-from-keeper' }), chatFrame(runFinished()),
+      ])
+    } })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    const run = within(await view.findByRole('region', { name: /unattached · 자동 승인/ }))
+    const all = run.getByRole('checkbox') as HTMLInputElement
+    fireEvent.click(all)
+    fireEvent.click(run.getByRole('button', { expanded: false }))
+    const middle = run.getByText('appr-b').closest('article')!
+    fireEvent.click(within(middle).getByRole('checkbox'))
+    expect(all.indeterminate).toBe(true)
+    fireEvent.click(view.getByRole('button', { name: 'Keeper에게 묻기' }))
+    const drawer = within(view.getByRole('dialog', { name: 'Keeper에게 묻기' }))
+    const question = drawer.getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.change(question, { target: { value: 'Which were sent?' } })
+    fireEvent.keyDown(question, { key: 'Enter', metaKey: true, isComposing: true })
+    expect(posts).toEqual([])
+    fireEvent.click(drawer.getByRole('button', { name: '보내기' }))
+    await drawer.findByText('answer-from-keeper')
+    expect(posts).toHaveLength(1)
+    const request = JSON.parse(String(posts[0]?.body))
+    expect(request.name).toBe('unattached')
+    expect(request.message).toBe('Which were sent?')
+    expect(request.channel).toBeUndefined()
+    expect(request.admission_intent).toBeUndefined()
+    expect(request.surface_context.fields.map(({ v }: { v: { request_id: string } }) => v.request_id))
+      .toEqual(['appr-a', 'appr-c'])
+    expect(request.surface_context.fields[0].v).toMatchObject({
+      tool: 'outside_text_auto', decision_source: 'auto_judge', outcome: 'approved', at: new Date(800000).toISOString(),
+    })
+    expect(request.surface_context.fields[0].v).not.toHaveProperty('actor')
+    fireEvent.change(question, { target: { value: 'follow-up' } })
+    fireEvent.click(drawer.getByRole('button', { name: '질문 패널 닫기' }))
+    fireEvent.click(view.getByRole('button', { name: '선택 해제' }))
+    const search = view.getByLabelText('Keeper, 서비스, 작업 검색') as HTMLInputElement
+    fireEvent.change(search, { target: { value: 'appr-b' } })
+    await waitFor(() => expect(view.queryByText('appr-a')).toBeNull())
+    fireEvent.click(view.getByRole('button', { name: '질문 다시 열기' }))
+    fireEvent.click(view.getByRole('button', { name: /기록 1 .*원본 보기/ }))
+    expect((await view.findByText('appr-a')).closest('article')?.dataset.cited).toBe('true')
+    fireEvent.click(view.getByRole('button', { name: '대화로 돌아가기' }))
+    expect(search.value).toBe('appr-b')
+    expect(view.queryByText('appr-a')).toBeNull()
+    expect((within(view.getByRole('dialog')).getByRole('textbox') as HTMLTextAreaElement).value).toBe('follow-up')
+    expect(posts).toHaveLength(1)
   })
 
   it('groups an identity Gate by an exact visible projection without inspecting private input', async () => {

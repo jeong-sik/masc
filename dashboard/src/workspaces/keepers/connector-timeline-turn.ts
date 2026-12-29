@@ -1,10 +1,12 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { ChevronRight, Repeat2 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { clock, ServiceMark } from './connector-timeline-event'
+import { ServiceMark } from './connector-timeline-event'
+import { clock } from './connector-timeline-labels'
 import type { TimelineCall } from './connector-timeline-model'
-import type { TurnGroup } from './connector-timeline-turns'
+import type { ApprovalGroup, TurnGroup } from './connector-timeline-turns'
+import { TimelinePick } from './connector-timeline-selection'
 import './connector-timeline-turn.css'
 
 interface Operation {
@@ -47,6 +49,7 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
   return html`<div role="group" className="ct-turn" data-open=${open} aria-label=${`${keeper} · 턴 #${group.turn} · 보이는 호출 ${group.rows.length}건`}>
     <div className="ct-row ct-turn-head" data-flow="tool">
       <div className="ct-line">
+        <${TimelinePick} rows=${group.rows} />
         <time dateTime=${first.instant?.toISOString()}>${first.instant ? clock.format(first.instant) : '—'}</time>
         <button type="button" className="ct-turn-toggle" aria-expanded=${open} aria-controls=${open ? callsId : undefined}
           onClick=${toggle}>
@@ -71,4 +74,36 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
     </div>
     ${open && html`<div id=${callsId} className="ct-turn-calls">${children}</div>`}
   </div>`
+}
+
+export function ApprovalRow({ group, names, open, toggle, children }: {
+  group: ApprovalGroup; names?: ReadonlyMap<string, string>; open: boolean; toggle: () => void; children: ReactNode
+}) {
+  const detailsId = useId()
+  const first = group.rows[0]
+  const keeper = names?.get(first.keeper) ?? first.keeper
+  const times = [first.instant!, group.rows.at(-1)!.instant!].sort((a, b) => a.getTime() - b.getTime())
+  const range = times.map(at => clock.format(at)).join(' – ')
+  const label = '자동 승인 ' + group.rows.length + '건'
+  const action = first.operationLabel ?? first.operation
+  return html`<section className="ct-turn ct-approvals" data-open=${open} aria-label=${keeper + ' · ' + label}>
+    <div className="ct-approval-head">
+      <${TimelinePick} rows=${group.rows} />
+      <button className="ct-turn-toggle" type="button" aria-expanded=${open} aria-controls=${open ? detailsId : undefined}
+        onClick=${toggle}>
+        <${ChevronRight} size=${16} aria-hidden="true" />
+        <span className="ct-approval-clock">${range}</span>
+        <strong>${label}</strong>
+        <span className="ct-approval-tool" data-provider=${first.connection.providerId}>
+          <${ServiceMark} id=${first.connection.providerId} label=${first.connection.providerLabel} />
+          <bdi>${first.connection.providerLabel} · ${action}</bdi>
+        </span>
+        <span className="ct-approval-keeper">
+          <${KeeperBadge} id=${first.keeper} name=${keeper} portrait size="sm" variant="sigil" />
+          <bdi>${keeper}</bdi>
+        </span>
+      </button>
+    </div>
+    ${open && html`<div className="ct-approval-items" id=${detailsId}>${children}</div>`}
+  </section>`
 }

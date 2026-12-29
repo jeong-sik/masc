@@ -1,0 +1,199 @@
+/* One quiet line per automatic decision run. The disclosure and the
+   checkbox are siblings so selecting never opens a decision. */
+.ct-approval-head, .ct-approval-head button, .ct-approval-tool, .ct-approval-keeper,
+.ct-ask-bar, .ct-ask-bar button, .ct-ask-head, .ct-ask-send, .ct-ask-dialog button,
+.ct-attachments > div, .ct-citations, .ct-suggestions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.ct-approval-head { padding-block: var(--sp-2); gap: var(--sp-3); }
+.ct-approval-head .ct-turn-toggle {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2) var(--sp-1);
+  color: var(--fg-1);
+  text-align: start;
+  font-size: var(--fs-14);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.ct-approval-head .ct-turn-toggle:hover { background: var(--ct-wash); }
+.ct-approval-head strong { color: var(--ok-fg); font-weight: 600; }
+.ct-approval-clock, .ct-approval-keeper {
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-13);
+}
+.ct-approval-tool, .ct-approval-keeper { overflow-wrap: anywhere; gap: var(--sp-1); }
+.ct-approval-keeper { margin-inline-start: auto; }
+.ct-approval-keeper :is(.kb-sigil,.kb-portrait) { width: 22px; height: 22px; flex: none; }
+.ct-approval-items { border-inline-start: 2px solid var(--line-1); padding-inline-start: var(--sp-3); margin-inline-start: var(--sp-3); }
+.ct-approval-items > article + article { border-block-start: 1px solid var(--ct-rule); }
+.ct-attach {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  min-height: 28px;
+  flex: none;
+  cursor: pointer;
+}
+.ct-attach input { width: 16px; height: 16px; margin: 0; accent-color: var(--info-fg); cursor: pointer; }
+.ct-attach:has(:disabled), .ct-attach input:disabled { cursor: not-allowed; }
+.ct-attach input:disabled { opacity: .45; }
+.ct-view .ct-chat-msg:has(> .ct-attach) { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: var(--sp-1); }
+.ct-view .ct-conversation .ct-chat-msg > .ct-attach { grid-row: 1; grid-column: 3; align-self: start; }
+.ct-row:has(> .ct-line > .ct-attach :checked), .ct-chat-msg:has(> .ct-attach :checked),
+.ct-approval-head:has(.ct-attach :checked), .ct-conv-head:has(.ct-attach :checked) { background: var(--ct-active); }
+.ct-view [data-cited] { outline: 2px solid var(--info-fg); outline-offset: -2px; background: var(--ct-active); }
+.ct-cited-outside { margin-block: var(--sp-3); }
+.ct-cited-outside > strong { color: var(--info-fg); font-size: var(--fs-13); }
+
+/* Keep the scroll owner and comparison columns in place when docking. */
+.ct-pane:has(> .ct-ask-side) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(22rem, 32%, 29rem);
+  grid-template-rows: auto minmax(min-content, 1fr);
+  align-content: start;
+}
+.ct-pane:has(> .ct-ask-side) > .cf-tabs { grid-column: 1 / -1; }
+.ct-pane:has(> .ct-ask-side) > .ct-view { --ct-gap: var(--sp-4); min-height: 0; }
+.ct-pane:has(> .ct-ask-side) > .ct-view:not([data-layout="stream"]) { box-sizing: border-box; }
+.ct-ask-side {
+  min-width: 0;
+  align-self: start;
+  position: sticky;
+  top: 0;
+  border-inline-start: 1px solid var(--line-1);
+}
+.ct-ask-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  background: color-mix(in srgb, var(--bg-0) 75%, transparent);
+}
+.ct-ask-overlay .ct-ask-dialog {
+  width: min(100%, 34rem);
+  min-width: 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+}
+.ct-ask-overlay .ct-ask-content { height: min(88dvh, 48rem); padding-bottom: env(safe-area-inset-bottom); }
+.ct-ask-bar {
+  position: sticky;
+  bottom: var(--sp-2);
+  z-index: 3;
+  flex-wrap: wrap;
+  flex: none;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--sp-2) auto 0;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-2);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  box-sizing: border-box;
+}
+.ct-ask-owner { max-width: 18rem; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.ct-ask-content {
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.ct-ask-dialog :is(button, textarea) { font-family: inherit; }
+.ct-ask-dialog button, .ct-ask-bar button {
+  min-height: 32px;
+  font-size: var(--fs-13);
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  padding: var(--sp-1) var(--sp-2);
+  gap: var(--sp-1);
+  justify-content: center;
+}
+.ct-ask-dialog button:not(.btn-primary), .ct-ask-bar button { color: var(--info-fg); }
+.ct-ask-dialog button:disabled { opacity: .55; cursor: default; }
+.ct-ask-dialog button:not(.btn-primary):enabled:hover, .ct-ask-bar button:hover { background: var(--bg-3); }
+.ct-ask-bar .ct-ask-open { background: color-mix(in srgb, var(--info-fg) 12%, var(--bg-2)); font-weight: 600; }
+.ct-ask-dialog :is(button, textarea, summary):focus-visible,
+.ct-ask-bar button:focus-visible, .ct-approval-head button:focus-visible, .ct-attach input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.ct-ask-dialog svg { flex: none; }
+.ct-ask-head, .ct-ask-history, .ct-ask-compose { padding: var(--sp-4); }
+.ct-ask-head { border-bottom: 1px solid var(--line-1); }
+.ct-ask-head h2 { margin: 0; font-size: var(--fs-16); font-weight: 650; }
+.ct-ask-head bdi, .ct-ask-hint, .ct-ask-send small { font-size: var(--fs-13); color: var(--fg-2); }
+.ct-ask-head button { margin-inline-start: auto; flex: none; }
+.ct-ask-history, .ct-ask-compose { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.ct-ask-hint { margin: 0; }
+.ct-exchange + .ct-exchange { border-block-start: 1px solid var(--line-1); padding-top: var(--sp-4); margin-top: var(--sp-4); }
+.ct-ask-prompt {
+  white-space: pre-wrap;
+  width: fit-content;
+  margin: 0 0 var(--sp-2) auto;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+  background: color-mix(in srgb, var(--info-fg) 12%, var(--bg-1));
+}
+.ct-citations, .ct-suggestions { flex-wrap: wrap; gap: var(--sp-1); }
+.ct-citations { justify-content: end; margin-bottom: var(--sp-3); }
+.ct-citations button, .ct-suggestions button { border: 1px solid var(--line-1); font-variant-numeric: tabular-nums; }
+.ct-exchange [role="alert"] { color: var(--err-fg); }
+.ct-exchange [role="status"] { color: var(--fg-2); font-size: var(--fs-13); }
+.ct-ask-compose { border-top: 1px solid var(--line-1); max-height: 50dvh; }
+.ct-ask-compose summary { color: var(--fg-2); cursor: pointer; font-size: var(--fs-13); padding-block: var(--sp-1); }
+.ct-attachments { margin-bottom: var(--sp-2); }
+.ct-attachments summary { font-weight: 600; color: var(--info-fg); }
+.ct-attachments > div { justify-content: space-between; }
+.ct-attachments > div button:first-child { text-align: start; color: var(--fg-1); }
+.ct-attachments > div button:last-child { flex: none; }
+.ct-attachments > div span { font-variant-numeric: tabular-nums; color: var(--fg-2); }
+.ct-ask-warning { color: var(--warn-fg); font-size: var(--fs-13); }
+.ct-ask-warning button { display: inline-flex; }
+.ct-ask-compose textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-block: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  resize: vertical;
+}
+.ct-ask-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-12); }
+.ct-ask-send { margin-top: var(--sp-2); justify-content: space-between; }
+.ct-ask-send button { flex: none; }
+@container connector-feed (max-width: 44rem) {
+  .ct-ask-owner { display: none; }
+  .ct-approval-head { align-items: start; gap: var(--sp-1); }
+  .ct-approval-head .ct-turn-toggle { gap: var(--sp-1) var(--sp-2); }
+  .ct-approval-keeper { margin-inline-start: 0; }
+  .ct-approval-items { margin-inline-start: 0; padding-inline-start: var(--sp-2); }
+}
+.ap-shell[data-mobile="true"] .ct-view :is(.ct-attach, .ct-approval-head button, .ct-ask-bar button) {
+  min-height: var(--mobile-touch-target-min);
+  min-width: var(--mobile-touch-target-min);
+}
+.ap-shell[data-mobile="true"] .ct-ask-bar { gap: var(--sp-1); }
+body:has(.ap-shell[data-mobile="true"]) .ct-ask-overlay textarea { font-size: var(--fs-16); }
+body:has(.ap-shell[data-mobile="true"]) .ct-ask-overlay summary { display: list-item; line-height: var(--mobile-touch-target-min); }

@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
+import type { KeeperResolvedApprovalItem } from '../../types/gate'
+import { gatePage } from './connector-decision-model'
+import { ConnectorTimeline } from './connector-timeline'
+import { clock } from './connector-timeline-labels'
+import { connectorCalls, receiptRow, type TimelineRow } from './connector-timeline-model'
+import type { TimelineAccounts } from './connector-timeline-columns'
+import type { KeeperOwnership } from './types'
+
+const accounts: TimelineAccounts = {
+  mine: 'admin', personal: new Map(), nextAccounts: new Map(), operators: new Set(['moss', 'fern']),
+  ownership: new Map<string, KeeperOwnership>([['moss', { kind: 'operator' }], ['fern', { kind: 'operator' }]]),
+}
+function gate(id: string, second: number, patch: Partial<KeeperResolvedApprovalItem> = {}) {
+  const resolved: KeeperResolvedApprovalItem = {
+    id, keeper_name: 'moss', tool_name: 'outside_text_auto', decision: 'approve',
+    decision_raw: 'approve', decision_reason: null, actor: null, decision_source: 'auto_judge',
+    turn_id: null, task_id: null, goal_id: null, resolved_at: new Date(2026, 11, 1, 11, 20, second).toISOString(),
+    summary_status: { status: 'not_requested' }, exact_attempt: { state: 'unbound' }, ...patch,
+  }
+  return gatePage({ queue: [], resolved: { rows: [resolved], partial: false, windowMinutes: 1440 },
+    rowsLeftOut: false }, accounts.operators, []).rows[0]!
+}
+const timeline = (rows: readonly TimelineRow[], roster = accounts) =>
+  html`<${ConnectorTimeline} rows=${rows} accounts=${roster} sources=${[]} renderResult=${() => null} />`
+const first = gate('start', 10)
+const second = gate('second', 12)
+
+describe('Connector timeline questions', () => {
+  beforeEach(() => {
+    authSession.value = makeSignedInSession()
+  })
+  afterEach(() => {
+    cleanup()
+    resetAuthStateForTests()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps a decision boundary even if a filter hides it, and keeps later arrivals out of the selection', async () => {
+    const refused = gate('refused', 14, { decision: 'reject', decision_reason: 'no' })
+    const manual = gate('manual', 18, { decision_source: 'human_operator' })
+    const after = gate('after', 16)
+    const view = render(timeline([second, refused, manual, first, after]))
+    const group = () => within(view.getByRole('region', { name: /moss · 자동 승인/ }))
+    fireEvent.click(group().getByRole('checkbox'))
+    fireEvent.change(view.getByRole('combobox', { name: '활동 상태' }), { target: { value: 'approved' } })
+    await waitFor(() => expect(view.container.querySelector('[data-outcome="rejected"]')).toBeNull())
+    expect((group().getByRole('checkbox') as HTMLInputElement).checked).toBe(true)
+    const later = gate('new', 13)
+    view.rerender(timeline([later, second, refused, after, manual, first]))
+    expect((group().getByRole('checkbox') as HTMLInputElement).indeterminate).toBe(true)
+    fireEvent.click(group().getByRole('button'))
+    const selected = (row: TimelineRow) => (within(view.getByText(clock.format(row.instant!)).closest('article')!)
+      .getByRole('checkbox') as HTMLInputElement).checked
+    expect(selected(first)).toBe(true)
+    expect(selected(second)).toBe(true)
+    expect(selected(later)).toBe(false)
+    expect(selected(after)).toBe(false)
+    expect(selected(manual)).toBe(false)
+  })
+
+  it('does not forward private content across Keepers or grant write access to a reader', () => {
+    const stranger = gate('stranger', 5, { keeper_name: 'fern' })
+    const view = render(timeline([first, stranger]))
+    fireEvent.click(view.getByRole('checkbox', { name: /moss/ }))
+    expect((view.getByRole('checkbox', { name: /fern/ }) as HTMLInputElement).disabled).toBe(true)
+    fireEvent.click(view.getByRole('button', { name: 'Keeper에게 묻기' }))
+    view.rerender(timeline([first, stranger], { ...accounts, ownership: new Map<string, KeeperOwnership>([
+      ['moss', { kind: 'person', ownerAccountId: 'unrelated-account' }], ['fern', { kind: 'unknown' }],
+    ]) }))
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.queryByRole('checkbox')).toBeNull()
+    act(() => { authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' }) })
+    view.rerender(timeline([first, stranger]))
+    expect(view.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('checks an interrupted reply using its exact operation and submits neither hidden rows nor raw call values', async () => {
+    const calls = connectorCalls({ name: 'moss', connections: [
+      { providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } },
+    ] }, [{
+      keeper: 'moss', tool: 'github_get_pr_info', ts: 400, duration_ms: 10, record_kind: 'tool_call',
+      execution_id: 'observed-call', input: { password: 'private-input' }, output: 'private-output', outcome: 'succeeded',
+    }])
+    const chat = receiptRow({
+      id: 'c'.repeat(64), keeper: 'moss', ts: 405, label: null, tenantId: null, service: 'slack', kind: 'post',
+      state: 'not_sent', http: null, message: { status: 'shown', author: null, authorId: null, writer: 'keeper',
+        text: 'private-chat', truncated: false },
+    })
+    const posts: string[] = []
+    let operationId = ''
+    let settled = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/keepers/chat/stream') {
+        posts.push(String(init?.body))
+        operationId = JSON.parse(posts[0]!).request_id
+        return chatResponse([chatFrame(runStarted({ operationId, state: 'Running', queuedCount: 0 }))])
+      }
+      if (operationId && url.pathname === '/api/v1/keepers/moss/chat/operations/' + operationId) {
+        return Response.json({ schema: 'masc.keeper_chat_operation.v1', operation_id: operationId,
+          state: settled ? 'Succeeded' : 'Running' })
+      }
+      if (url.pathname === '/api/v1/keepers/moss/chat/events' && url.searchParams.get('operation_id') === operationId) {
+        return Response.json({ events: settled ? [{ type: 'text_delta', text: 'restored-answer' }, { type: 'run_finished' }] : [] })
+      }
+      return new Response(null, { status: 404 })
+    })
+    const view = render(timeline([...calls, chat, first]))
+    for (const box of view.getAllByRole('checkbox')) fireEvent.click(box)
+    fireEvent.change(view.getByLabelText('Keeper, 서비스, 작업 검색'), { target: { value: 'github' } })
+    fireEvent.click(view.getByRole('button', { name: 'Keeper에게 묻기' }))
+    fireEvent.click(await view.findByRole('button', { name: '현재 목록만 남기기' }))
+    fireEvent.click(view.getByRole('button', { name: '흐름 정리' }))
+    expect(posts).toEqual([])
+    fireEvent.click(view.getByRole('button', { name: '보내기' }))
+    const recover = await view.findByRole('button', { name: '답변 다시 확인' })
+    settled = true
+    fireEvent.click(recover)
+    await view.findByText('restored-answer')
+    expect(posts).toHaveLength(1)
+    const request = JSON.parse(posts[0]!)
+    expect(request.surface_context.fields.map(({ v }: { v: object }) => v)).toEqual([{
+      at: new Date(400000).toISOString(), flow: 'tool', service: 'github', outcome: 'succeeded',
+      tool: 'github_get_pr_info', execution_id: 'observed-call',
+    }])
+    expect(posts[0]).not.toMatch(/private-input|private-output|private-chat/)
+  })
+})

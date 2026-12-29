@@ -14,11 +14,13 @@ import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import {
-  expansionKeys, itemForRow, leadingRow, repeatedCalls, streamItemId, streamItems,
-  type ChatReceiptRow, type StreamGroup, type StreamItem,
+  approvalRuns, expansionKeys, itemForRow, leadingRow, repeatedCalls, streamItemId, streamItems,
+  type StreamGroup, type StreamItem,
 } from './connector-timeline-turns'
 import { ConversationCard } from './connector-conversation-card'
-import { TurnRow } from './connector-timeline-turn'
+import { ApprovalRow, TurnRow } from './connector-timeline-turn'
+import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
+import { QuestionBar, TimelineQuestions } from './connector-timeline-questions'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
@@ -203,14 +205,29 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
   const [cursorRow, setCursorRow] = useState<string | null>(null)
+  const [origin, setOrigin] = useState<string | null>(null)
+  const returnScroll = useRef<{ top: number; left: number; columnTop: number } | null>(null)
   const [expanded, toggleRow, setExpanded] = useExpandedRows()
-  const toggleGroup = (group: StreamGroup) => setExpanded(prev => {
-    const next = new Set(prev)
-    if (!groupOpen(prev, group)) return next.add(group.id)
-    for (const key of expansionKeys(group)) next.delete(key)
-    return next
-  })
+  const toggleGroup = (group: StreamGroup) => {
+    const reading = origin !== null && group.rows.some(row => row.id === origin)
+    if (reading) setOrigin(null)
+    setExpanded(prev => {
+      const next = new Set(prev)
+      if (!reading && !groupOpen(prev, group)) return next.add(group.id)
+      for (const key of expansionKeys(group)) next.delete(key)
+      return next
+    })
+  }
   const [openReceipts, toggleReceipt, setOpenReceipts] = useExpandedRows()
+  const rowOpen = (row: TimelineRow) => row.id === origin || (row.flow === 'in' ? openReceipts : expanded).has(row.id)
+  const toggleDetail = (row: TimelineRow) => {
+    if (row.id === origin) {
+      setOrigin(null)
+      if (!(row.flow === 'in' ? openReceipts : expanded).has(row.id)) return
+    }
+    if (row.flow === 'in') toggleReceipt(row.id)
+    else toggleRow(row.id)
+  }
   const [beforeWaiting, setBeforeWaiting] = useState<TimelineFilters | null>(null)
   const [summaryOpen, setSummaryOpen] = useState(false)
   const summaryKeepers = useMemo(() => sources.map(source => source.name), [sources])
@@ -226,6 +243,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const start = useRef<HTMLDivElement>(null)
   const pendingScroll = useRef(linked)
   const returnToStart = () => {
+    setOrigin(null)
+    returnScroll.current = null
     pendingScroll.current = true
     setLimit(batch)
     setCursorRow(null)
@@ -394,17 +413,46 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     : results.findIndex(row => row.id === cursorRow), [results, cursorRow])
   // Include the selection and its next neighbour so ArrowUp then ArrowDown
   // can return across this boundary. Only paging changes the saved limit.
-  const extent = Math.max(limit, selectedIndex + 2)
+  const originIndex = origin === null ? -1 : results.findIndex(row => row.id === origin)
+  const extent = Math.max(limit, selectedIndex + 2, originIndex + 1)
   const shown = useMemo(() => results.slice(0, extent), [results, extent])
+  const selection = useTimelineSelection(received, shown, accounts)
+  const loadedIds = useMemo(() => new Set(received.map(row => row.id)), [received])
+  const runs = useMemo(() => approvalRuns(received), [received])
   const loadMore = useCallback(() => setLimit(n => Math.max(n, shown.length) + batch), [shown.length])
   // The one-column list shows a turn's calls behind one line; columns keep
   // every call in its own cell so a column stays a column.
   // A direct receipt link always keeps its target at the top level.
-  const items = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(shown, !linked)
-    : shown.map(row => ({ kind: 'row' as const, row })), [mode, shown, linked])
+  const items = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(shown, !linked, runs)
+    : shown.map(row => ({ kind: 'row' as const, row })), [mode, shown, linked, runs])
+  const sourceGroup = origin === null ? -1 : itemForRow(items, origin)
+  const outsideSource = origin && originIndex < 0 ? received.find(row => row.id === origin) : undefined
+  const reveal = (id: string) => {
+    const pane = start.current?.closest('.ct-pane')
+    const columns = start.current?.querySelector('.ct-column-scroll')
+    returnScroll.current ??= { top: pane?.scrollTop ?? 0, left: columns?.scrollLeft ?? 0, columnTop: columns?.scrollTop ?? 0 }
+    setOrigin(id)
+  }
+  // Looking up a citation never changes the saved filters, the selection or
+  // the original disclosure state. A filtered-out source is shown separately.
+  useLayoutEffect(() => {
+    if (!origin) {
+      const saved = returnScroll.current
+      if (!saved) return
+      returnScroll.current = null
+      const pane = start.current?.closest('.ct-pane')
+      const columns = start.current?.querySelector('.ct-column-scroll')
+      if (pane) pane.scrollTop = saved.top
+      if (columns) { columns.scrollLeft = saved.left; columns.scrollTop = saved.columnTop }
+      return
+    }
+    const source = start.current?.querySelector<HTMLElement>('[data-cited]')
+    source?.focus({ preventScroll: true })
+    source?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+  }, [origin, sourceGroup, mode])
   const repeats = useMemo(() => repeatedCalls(results), [results])
   const folded = useMemo(() => new Set(items.flatMap(item =>
-    item.kind === 'turn' && !groupOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded])
+    item.kind === 'turn' && item !== items[sourceGroup] && !groupOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded, sourceGroup])
   const remaining = results.length - shown.length
   // A receipt can arrive, disappear or fold into a thread between keys.
   // Never open the new occupant of an old position.
@@ -490,13 +538,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         event.preventDefault()
         if (event.repeat) return
         if (item.kind !== 'row') toggleGroup(item)
-        else if (item.row.flow === 'in') toggleReceipt(item.row.id)
-        else toggleRow(item.row.id)
+        else toggleDetail(item.row)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focused, navCount, remaining, cursorIndex, items, loadMore])
+  }, [focused, navCount, remaining, cursorIndex, items, loadMore, origin, expanded, openReceipts])
   useLayoutEffect(() => {
     if (!openReceipts.size) return
     const kept = new Set<string>()
@@ -620,8 +667,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService}
     byOccurrence=${timeBasis === 'occurred'} remember=${remember} inKeeperColumn=${mode === 'keeper'}
-    open=${row.flow === 'in' ? openReceipts.has(row.id) : expanded.has(row.id)}
-    toggle=${row.flow === 'in' ? toggleReceipt : toggleRow} />`
+    cited=${row.id === origin} open=${rowOpen(row)} toggle=${() => toggleDetail(row)} />`
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${loadMore}>
     더 보기 · ${remaining}건 남음
   </button>`
@@ -638,6 +684,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             const lead = leadingRow(item)
             const before = items[i - 1]
             const previous = before && leadingRow(before)
+            const open = item.kind !== 'row' && (i === sourceGroup || groupOpen(expanded, item))
             return html`<div key=${streamItemId(item)}>
               ${(!previous || previous.day !== lead.day) && html`<h2 className="ct-day">
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
@@ -655,16 +702,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                     compact=${compact}
                     byOccurrence=${timeBasis === 'occurred'}
                     newestFirst=${!filters.oldest}
-                    open=${groupOpen(expanded, item)}
+                    open=${open}
                     toggle=${() => toggleGroup(item)}
-                    rowOpen=${(row: ChatReceiptRow) => row.flow === 'in' ? openReceipts.has(row.id) : expanded.has(row.id)}
-                    onToggleRow=${(row: ChatReceiptRow) => row.flow === 'in' ? toggleReceipt(row.id) : toggleRow(row.id)}
+                    citedId=${origin} rowOpen=${rowOpen} onToggleRow=${toggleDetail}
                     patch=${patch}
                     onKeeper=${onKeeper}
                   />
-                ` : html`<${TurnRow} group=${item} names=${accounts?.personal}
-                  repeats=${repeats} open=${groupOpen(expanded, item)} toggle=${() => toggleGroup(item)}>
-                  ${item.rows.map(row => renderEvent(row))}
+                ` : html`<${item.kind === 'approvals' ? ApprovalRow : TurnRow} group=${item} names=${accounts?.personal}
+                  repeats=${repeats} open=${open} toggle=${() => toggleGroup(item)}>
+                  ${open && item.rows.map(row => renderEvent(row))}
                 <//>`}
               </div>
             </div>`
@@ -674,6 +720,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         </div>
       `
   return html`
+    <${SelectionContext.Provider} value=${selection}>
     <div className="ct-view" data-focused=${focused} data-layout=${mode} data-more=${moreFilters} data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
@@ -987,7 +1034,16 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
                 : active ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}
+      ${outsideSource && html`<section className="ct-cited-outside"><strong>현재 필터 밖 원본</strong>
+        ${renderEvent(outsideSource)}</section>`}
+      ${origin && !loadedIds.has(origin) && html`<p role="status">원래 기록이 현재 조회 범위에서 벗어났습니다.</p>`}
       ${feed}
+      <${QuestionBar} selection=${selection} shown=${shown} returnToChat=${origin ? () => {
+        setOrigin(null)
+        selection.setOpen(true)
+      } : undefined} />
     </div>
+    <${TimelineQuestions} selection=${selection} view=${start} reveal=${reveal} loaded=${loadedIds} />
+    <//>
   `
 }

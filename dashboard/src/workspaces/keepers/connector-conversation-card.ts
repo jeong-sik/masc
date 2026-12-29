@@ -3,13 +3,15 @@ import { ChevronDown, MessageCircle, Settings2 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { connectorTimelinePath, settingsConnectorsPath } from '../../routes/paths'
-import { clock, MessageLine, ServiceMark } from './connector-timeline-event'
+import { MessageLine, ServiceMark } from './connector-timeline-event'
+import { clock } from './connector-timeline-labels'
 import { MessageSource } from './connector-message-source'
 import { UploadDetails } from './connector-upload-details'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
 import { receiptActions, receiptDelivery, receiptStatus } from './external-activity'
 import type { TimelineFilters } from './connector-timeline-model'
 import type { ChatGroup, ChatReceiptRow } from './connector-timeline-turns'
+import { TimelinePick } from './connector-timeline-selection'
 import './connector-conversation-card.css'
 
 const minuteClock = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -115,6 +117,7 @@ export interface ConversationCardProps {
   readonly compact: boolean
   readonly byOccurrence: boolean
   readonly newestFirst: boolean
+  readonly citedId?: string | null
   readonly open: boolean
   readonly toggle: () => void
   readonly rowOpen: (row: ChatReceiptRow) => boolean
@@ -128,7 +131,7 @@ export interface ConversationCardProps {
  *  3) compact message lines. Collapsed shows the leading row in the timeline sort order;
  *  expanded reads chronologically (oldest top, newest bottom) like chat threads. */
 export function ConversationCard({
-  group, services, names, personal, compact, byOccurrence, newestFirst,
+  group, services, names, personal, compact, byOccurrence, newestFirst, citedId,
   open, toggle, rowOpen, onToggleRow, patch, onKeeper,
 }: ConversationCardProps) {
   const surfaceId = useId()
@@ -171,6 +174,7 @@ export function ConversationCard({
       </div>
       <div className="ct-conv-card">
         <header className="ct-conv-head">
+          <${TimelinePick} rows=${group.rows} />
           <button type="button" className="ct-conv-svc" data-provider=${service}
             aria-label=${serviceLabel + '만 보기'} onClick=${() => patch({ services: [service] })}>
             <${ServiceMark} id=${service} label=${serviceLabel} />
@@ -233,9 +237,11 @@ export function ConversationCard({
                   const receiptTime = row.instant && byOccurrence && row.instant.getTime() !== new Date(r.ts * 1000).getTime()
                     ? new Date(r.ts * 1000) : null
                   return html`
-                    <article key=${row.id} className="ct-chat-msg"
+                    <article key=${row.id} className="ct-chat-msg" data-cited=${row.id === citedId || undefined}
+                      tabIndex=${row.id === citedId ? -1 : undefined}
                       data-flow=${row.flow} data-outcome=${row.outcome}
                       data-tagged=${showStatus || undefined}>
+                      ${open && html`<${TimelinePick} rows=${[row]} />`}
                       ${showStatus && html`
                         <div className="ct-chat-msg-tags">
                           ${rowRole && html`<span className="ct-burst-role">${rowRole}</span>`}

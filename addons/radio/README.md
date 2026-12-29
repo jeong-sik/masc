@@ -1075,6 +1075,27 @@ The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#sil
 [blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
 [freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
 
+#### Check the actual return in the console
+
+Select **Video + sound** or **Radio** in **Check the broadcast**. This plays
+one of the two live HLS outputs on the station computer. It starts only
+when you select it. Use headphones and set **Monitor volume** for this
+player. Hearing the return and the ordinary radio player at the same
+time can produce an echo. The return lags the encoder by several seconds.
+
+**Stop playback** stops this monitor. The sender, the receiver page and
+the HLS links are independent. Changing channels, losing the current
+playlists or leaving the page releases the player and its buffered media.
+Select again to join a new transmission. A stalled player stops after
+12 seconds without playback progress. The studio reports playback when
+the player clock advances. A moving clock cannot confirm audible sound,
+the picture on a remote screen or delivery to a third party.
+
+The console uses the browser's Media Source Extensions with this
+station's fragmented MP4 playlists, or native HLS when the browser lacks
+the required MP4 support in Media Source Extensions. If playback fails,
+open one of the links below the controls in a local HLS player.
+
 #### Measure an aircheck after going off air
 
 To keep the analysis off the playout machine, record without running

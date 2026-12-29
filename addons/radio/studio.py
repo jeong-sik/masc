@@ -25,6 +25,8 @@ FILES = MappingProxyType({
     "/studio/clip.js": ("studio_clip.js", "application/javascript"),
     "/studio/console.js": ("studio.js", "application/javascript"),
     "/studio/monitor.mjs": ("studio_monitor.mjs", "application/javascript"),
+    "/studio/return.mjs": ("studio_return.mjs", "application/javascript"),
+    "/studio/fragments.mjs": ("studio_fragments.mjs", "application/javascript"),
     "/studio/frame.mjs": ("studio_frame.mjs", "application/javascript"),
     "/studio/sources.mjs": ("studio_sources.mjs", "application/javascript"),
     "/studio/layers.mjs": ("studio_layers.mjs", "application/javascript"),

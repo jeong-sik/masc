@@ -1,7 +1,10 @@
+import { returnFeed } from "./return.mjs";
+
 // Paint acknowledgements are cumulative across screens. Publishing a playlist
 // never counts as a viewer, playback, or proof of audible sound.
 export function outputMonitor(t) {
   const $ = id => document.getElementById(id);
+  const monitor = returnFeed(t);
   const enable = $("hls-enable");
   const sample = $("sample");
   const result = $("sample-result");
@@ -138,6 +141,7 @@ export function outputMonitor(t) {
   }
 
   function show(data) {
+    monitor(data?.output?.playlists);
     $("delivery").hidden = !data;
     const output = data?.output;
     $("hls").hidden = !output;

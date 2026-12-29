@@ -14,7 +14,7 @@ async function openStudio(base) {
     { id: 'study', title: 'Study', kind: 'phrase', revision: 'r1', midi,
       ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [guitar] },
     { id: 'clip', title: 'Clip', kind: 'audio', revision: 'r1', source: { name: 'clip.wav' },
-      audio: { sampleRate: 8000, channels: 1, frames: 2, peaks: [[0, 0], [0, 0]],
+      audio: { sampleRate: 8000, channels: 1, frames: 2, peaks: [[-0.5, 0.5], [0, 0]],
         edit: { startFrame: 0, endFrame: 2, gainDb: 0, fadeInFrames: 0, fadeOutFrames: 0 } } },
   ]
   const host = document.createElement('div')
@@ -40,13 +40,14 @@ export const palettes = [
   { id: 'b', background: '#08180c', panel: '#102514', text: '#d5efda', accent: '#c1faff', action: '#f6ffc8' },
 ]
 
-// In the first pixel the roll draws its ruler panel, the track draws
-// its first grid line, and the waveform draws its left selection handle.
+// Sample the ruler panel, the first grid line and the edited signal
+// crossing the center of the waveform. Its selection is a separate layer.
 async function cycle({ host }, { selectors, palettes }) {
   const root = document.documentElement
   const canvases = selectors.map(selector => host.querySelector(selector))
   const read = () => canvases.map(canvas => {
-    const pixel = canvas.getContext('2d').getImageData(0, 0, 1, 1).data
+    const y = canvas.closest('.ms-wave-plot') ? Math.floor(canvas.height / 2) : 0
+    const pixel = canvas.getContext('2d').getImageData(0, y, 1, 1).data
     return '#' + Array.from(pixel, byte => byte.toString(16).padStart(2, '0')).join('')
   })
   const before = read(), samples = []

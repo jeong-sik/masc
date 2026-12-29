@@ -6,6 +6,12 @@ See [악보에서 연주하고 구간별로 작곡하기](../../docs/guides/MUSI
 
 See [GP 기보 편집, 악기 입력과 인쇄](../../docs/guides/MUSIC-STUDIO-GP.md) for written measures, passage editing, voices, techniques, MusicXML and ASCII TAB exchange, GP copies, practice with local backing, MIDI step input, the tuner and print settings. The Dashboard renders the current MIDI mix or one part to WAV. Install matching versions of the Dashboard and the Music add-on to use the GP editor.
 
+## Edit a WAV in the Dashboard
+
+Open a WAV file and drag across the waveform to select a range. Drag either edge to resize the range or Shift-drag to move it without changing its length. Escape cancels the drag. The frame numbers refer to the original recording and the end frame is excluded.
+
+With the waveform focused, use the left and right arrows to move one frame at a time. Hold Shift to move only the end. Z zooms to the selection, then returns to the full waveform. Enter previews the part of the selection inside the current edit. Use **선택 구간으로 자르기** to trim the edit, then save or export. Selecting a range alone leaves the saved audio untouched.
+
 ## Install in a workspace
 
 masc brings the worker (`masc-addon-worker music-studio`), the page of the Dashboard and the programs that read and write songs. The programs need Node.js 22 or newer on the MASC host's `PATH`. Declare the Lane in `.masc/config/lane-addons/music-studio.toml`, or paste the same text into **Lanes → Add-ons**. `--project-root` takes the whole path of the workspace's songs:

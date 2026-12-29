@@ -1,7 +1,7 @@
 (** Read-only collaboration evidence for one closed turn. Each edge
     requires a delegate operation id and a visible peer. The executing
     turn comes from the peer's exact operation result, and a return from
-    the caller's Delegate stimulus. No message, input or reply is exposed. *)
+    the caller's Delegate stimulus. Metadata reads do not load chat. *)
 
 type relation = Dispatched | Received
 type state = Queued | Running | Succeeded | Failed | Cancelled | Unknown
@@ -10,7 +10,8 @@ type execution = {
   opened_at : float;
   closed_at : float;
 }
-type branch = {
+type reply_address
+type branch = private {
   relation : relation;
   peer : string;
   operation_ref : string;
@@ -20,8 +21,9 @@ type branch = {
   settled_at : float option;
   execution : execution option;
   returns : execution list;
+  reply_address : reply_address option;
 }
-type t = { branches : branch list; partial : bool }
+type t = private { branches : branch list; partial : bool }
 
 (** Follow the caller's log back to the selected closed turn, collecting
     only returns for the exact operations it launched. Search each peer
@@ -34,3 +36,11 @@ val read :
   keeper_name:string ->
   turn_ref:Ids.Turn_ref.t ->
   t option
+
+(** On explicit selection, read one redacted terminal reply for an exact
+    successful dispatch. Denied, stale or ambiguous evidence has no text. *)
+val reply_text :
+  config:Workspace.config ->
+  reads_keeper:(string -> bool) ->
+  t -> peer:string -> operation_ref:string -> execution_turn_ref:string ->
+  string option

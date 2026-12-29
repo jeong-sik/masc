@@ -71,6 +71,21 @@ type context_error =
   | Attention_unavailable of Masc.Keeper_external_attention.read_error
   | Inconsistent_origin
 
+type message_origin =
+  { channel_id : string
+  ; ts : string
+  ; team_id : string option
+  ; user_id : string
+  }
+
+val with_recorded_contexts :
+  base_path:string -> keeper_name:string -> ('a * message_origin option) list ->
+  (('a * message_context option) list, context_error) result
+(** Match a turn's inputs to their originals in one attention read. Keep
+    order and check every supplied origin, even for repeated message IDs.
+    No Slack message IDs means no read. An absent original supplies [None].
+    A conflicting origin or an unreadable log fails the entire lookup. *)
+
 val recorded_message_context :
   base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->
   team_id:string option -> user_id:string ->

@@ -370,8 +370,8 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
        | Error (Server_connector_path.Continuation_unread detail) ->
          failed Keeper_chat_operation.Store_unavailable detail
        | Ok () ->
-      (match Server_keeper_chat_operation_input.persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer batch_members with
-       | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
+      (match Server_keeper_chat_operation_input.persist_batch_user_rows ~base_dir:base_path ~keeper_name ~input_marker ~chat_writer batch_members with
+       | Error (kind, detail) -> failed kind detail
        | Ok batch_inputs ->
       let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
       (match operation.input with

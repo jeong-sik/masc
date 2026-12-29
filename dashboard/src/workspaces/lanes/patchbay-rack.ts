@@ -1314,7 +1314,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           tools=${shelf.allTools}
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
           effects=${snapshot?.outsideTextPolicy?.effects ?? NO_NAMES}
-          toolSplit=${toolScope && html`<${SplitFromCable} key=${JSON.stringify([documentKey, cableSignature(selectedCable)])}
+          toolSplit=${toolScope && html`<${SplitFromCable} key=${JSON.stringify([documentKey, selectedCable.id])}
             cable=${selectedCable} scope=${toolScope} />`}
           canListSlackGuests=${isAdmin && !owned && !inWalkthrough}
           slackChannels=${slackChannels.get(keeper ?? '')}

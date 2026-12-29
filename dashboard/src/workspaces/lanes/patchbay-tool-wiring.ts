@@ -9,7 +9,9 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { effectFilterLabel, parseEffectFilter } from '../../patchbay/patchbay-effect-filter'
-import { parseOutJack, type PatchbayCable, type PatchbayJudge, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import {
+  cableSignature, parseGateExpr, parseOutJack, type PatchbayCable, type PatchbayJudge, type PatchbayPatch,
+} from '../../patchbay/patchbay-model'
 import { splitToolScope, type ToolConnection, type ToolSplit } from '../../patchbay/patchbay-tool-branch'
 import { ApprovalEdge } from './patchbay-approval-nodes'
 import { NewJudge, type JudgeEntry } from './patchbay-judges'
@@ -63,7 +65,7 @@ function keeperWires({ patch, peers, effects }: ToolScope, keeper: string) {
     const selected = here.find(row => row.cable.id === id)
     // The effect picker already explains how to repair this wire. Until
     // then we cannot attribute an overlap to any of its neighbours.
-    if (!selected || selected.filter.kind === 'unreadable') return []
+    if (!selected || selected.filter.kind === 'unreadable') return null
     return [...here, ...peersHere].flatMap(row => {
       if (row === selected) return []
       const shared = effects.filter(effect => selected.covers(effect) && row.covers(effect))
@@ -74,10 +76,38 @@ function keeperWires({ patch, peers, effects }: ToolScope, keeper: string) {
   return { match, conflicts }
 }
 
-/** The inspector can enter the same editor from either rack mode. A pick
- *  belongs to this cable, including its filter, condition and original judge. */
-export function SplitFromCable({ scope, cable }: { readonly scope: ToolScope; readonly cable: PatchbayCable }) {
+// Only the picker resets with the cable signature. The status announcing
+// scope changes must survive a check, an uncheck and a change of condition.
+function SplitPicker({ keeper, options, disabled, start }: {
+  readonly keeper: string
+  readonly options: readonly ToolSplit[]
+  readonly disabled: boolean
+  readonly start: RefObject<StartToolSplit | null>
+}) {
   const [picked, pick] = useState('')
+  const plan = options.find(item => item.key === picked)
+  return html`
+    <label>분리할 작업
+      <select className="pb-dsl-select" value=${plan?.effect ?? ''} disabled=${disabled}
+        onChange=${(event: ChangeEvent<HTMLSelectElement>) =>
+          pick(options.find(item => item.effect === event.currentTarget.value)?.key ?? '')}>
+        <option value="">작업 선택</option>
+        ${options.map(item => html`<option key=${item.effect} value=${item.effect}>${approvalRuleLabel(item.effect)}</option>`)}
+      </select>
+    </label>
+    <button type="button" className="pb-btn" disabled=${disabled || !plan}
+      onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+        if (plan && !disabled) start.current?.(keeper, plan, event.currentTarget)
+      }}>분리 미리보기</button>
+  `
+}
+
+function alwaysClosed(cable: PatchbayCable) {
+  return parseGateExpr(cable.gate).kind === 'always_closed'
+}
+
+/** The inspector can enter the same editor from either rack mode. */
+export function SplitFromCable({ scope, cable }: { readonly scope: ToolScope; readonly cable: PatchbayCable }) {
   const from = parseOutJack(cable.fromJack)
   if (from?.owner.kind !== 'keeper' || from.port.kind !== 'tool_input') return null
   const keeper = from.owner.name
@@ -88,33 +118,32 @@ export function SplitFromCable({ scope, cable }: { readonly scope: ToolScope; re
     return candidate?.source.id === cable.id ? [candidate] : []
   })
   const conflicts = wires.conflicts(cable.id)
-  if (!options.length && !conflicts.length) return null
-  const plan = options.find(item => item.key === picked)
+  if (!conflicts) return null
+  const rows = conflicts.map(({ patch, cable: other, shared }) => {
+    const closed = alwaysClosed(other)
+    const overlap = shared ? `작업 겹침 · ${shared.map(approvalRuleLabel).join(' · ')}` : '작업 범위 확인 불가'
+    return { patch, other, closed, label: closed ? `${overlap} · 항상 차단` : overlap }
+  })
+  const gateNote = alwaysClosed(cable) ? '선택한 선을 ‘항상 차단’으로 설정해도 작업 범위는 그대로입니다.'
+    : rows.some(row => row.closed) ? '‘항상 차단’은 실행만 막습니다. 작업 범위는 그대로입니다.' : ''
+  const notice = rows.length
+    ? [...rows.map(({ patch, other, label }) => `${patch.id} · ${other.id} · ${label}.`), gateNote].join(' ').trim()
+    : '현재 작업 목록에서 겹치는 선이 없습니다.'
   const reason = scope.pause ?? (scope.entry.value ? '작성 중인 심판을 먼저 추가하거나 취소하세요.' : null)
   return html`
-    <div className="pb-split-pick">
-      ${options.length > 0 && html`
-        <label>분리할 작업
-          <select className="pb-dsl-select" value=${plan?.effect ?? ''} disabled=${!!reason}
-            onChange=${(event: ChangeEvent<HTMLSelectElement>) =>
-              pick(options.find(item => item.effect === event.currentTarget.value)?.key ?? '')}>
-            <option value="">작업 선택</option>
-            ${options.map(item => html`<option key=${item.effect} value=${item.effect}>${approvalRuleLabel(item.effect)}</option>`)}
-          </select>
-        </label>
-        <button type="button" className="pb-btn" disabled=${!!reason || !plan}
-          onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-            if (plan && !reason) scope.fromCable.current?.(keeper, plan, event.currentTarget)
-          }}>분리 미리보기</button>
-      `}
-      ${conflicts.length > 0 && html`
-        <div className="pb-split-conflicts" role="group" aria-label="함께 확인할 케이블" aria-live="polite">
+    <span className="sr-only" role="status" aria-label="작업 겹침 알림" aria-atomic="true">${notice}</span>
+    ${(options.length > 0 || rows.length > 0) && html`<div className="pb-split-pick">
+      ${options.length > 0 && html`<${SplitPicker} key=${cableSignature(cable)} keeper=${keeper}
+        options=${options} disabled=${!!reason} start=${scope.fromCable} />`}
+      ${rows.length > 0 && html`
+        <div className="pb-split-conflicts" role="group" aria-label="함께 확인할 케이블">
           <strong>${conflicts.some(row => row.shared)
             ? '검토할 호출에서 겹친 작업을 한 선에만 남기세요.'
             : '다른 케이블의 검토 범위를 먼저 확인하세요.'}</strong>
-          ${conflicts.map(({ patch, cable: other, shared }) => html`
+          ${gateNote && html`<span>${gateNote}</span>`}
+          ${rows.map(({ patch, other, label }) => html`
             <div key=${JSON.stringify([patch.id, other.id])}>
-              <span>${shared ? `작업 겹침 · ${shared.map(approvalRuleLabel).join(' · ')}` : '작업 범위 확인 불가'}</span>
+              <span>${label}</span>
               ${patch.id === scope.patch.id ? html`
                 <button type="button" className="pb-btn" disabled=${!!reason}
                   onClick=${() => scope.inspect(other.id)}>이 패치 · ${other.judge || '심판 미지정'} · ${other.id} 열기</button>`
@@ -124,7 +153,7 @@ export function SplitFromCable({ scope, cable }: { readonly scope: ToolScope; re
         </div>
       `}
       ${reason && html`<span>${reason}</span>`}
-    </div>
+    </div>`}
   `
 }
 

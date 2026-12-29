@@ -49,7 +49,7 @@ import type { VirtualListHandle } from '../../components/primitives/virtual-list
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, previewUrl, type PackagePreview } from './addon-attach'
 import { RegistrationPreview } from './addon-registration-preview'
-import { DECLARATION_PATH, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
+import { DECLARATION_PATH, declarationWriteMessage, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import {
@@ -1216,10 +1216,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
         return
       }
       const receipt = res.value
-      const toastText = receipt.unconfirmed === null
-        ? `${receipt.document.fileName} 선언 생성됨`
-        : `${receipt.document.fileName} 선언 생성됨 (디스크 확인 보류: ${receipt.unconfirmed})`
-      pushShellToast(toastText, 'success')
+      const toastText = declarationWriteMessage(receipt, `${receipt.document.fileName} 선언 생성됨`)
+      pushShellToast(toastText, receipt.unconfirmed === null && !receipt.ownerRecheckRequired ? 'success' : 'info')
       setCreateError(null)
       setCreateDraft(null)
       if (context !== launchContext.current) {

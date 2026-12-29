@@ -80,6 +80,13 @@ export interface DeclarationReceipt {
   readonly state: (typeof WRITE_STATES)[number]
   /** null when the write is durable; otherwise why the server could not confirm it. */
   readonly unconfirmed: string | null
+  readonly ownerRecheckRequired: boolean
+}
+
+export function declarationWriteMessage(receipt: DeclarationReceipt, text: string): string {
+  const disk = receipt.unconfirmed === null ? '' : ` 디스크 반영은 확인하지 못했습니다. ${receipt.unconfirmed}`
+  const owner = receipt.ownerRecheckRequired ? ' 현재 파일과 소유자 기록을 다시 확인하세요.' : ''
+  return text + disk + owner
 }
 
 export function decodeDeclarationDocument(raw: unknown, context: string): DeclarationDocument {
@@ -112,8 +119,12 @@ export function decodeDeclarationReceipt(raw: unknown): DeclarationReceipt {
   if (durability !== 'durable' && durability !== 'unconfirmed') {
     throw new Error(`${context}: write.durability ${JSON.stringify(durability)}은(는) 모르는 값입니다.`)
   }
+  if (write.owner_recheck_required !== undefined && !isBoolean(write.owner_recheck_required)) {
+    throw new Error('등록 파일 소유자 확인 여부가 올바르지 않습니다.')
+  }
   return {
     document: decodeDeclarationDocument(record.document, `${context} document`),
+    ownerRecheckRequired: write.owner_recheck_required === true,
     state,
     unconfirmed: durability === 'durable' ? null : typeof write.detail === 'string' ? write.detail : '',
   }

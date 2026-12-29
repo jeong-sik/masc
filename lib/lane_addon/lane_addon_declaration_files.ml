@@ -52,6 +52,9 @@ let read_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
         | Keeper _ | Unauthenticated -> denied) in
     Ok (Lane_addon_declaration.document_to_json document)))
 
+type publication =
+  | Verified of Lane_addon_declaration.receipt
+  | Owner_unconfirmed of Lane_addon_declaration.receipt
 let declaration_writer_key = Eio.Fiber.create_key ()
 let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
   let write = Option.value ~default:Lane_addon_declaration.write
@@ -121,7 +124,7 @@ let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~con
        Reconcile names one again when only one Keeper may read the new ones. *)
     let revoke_owner () = Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~source_path
       |> Result.map_error ownership_error in
-    let* () = match receipt.state with
+    let finish () = match receipt.state with
       | Lane_addon_declaration.Removed -> Lane_addon_instance.offload revoke_owner
       | Created | Saved | Unchanged ->
           let* () = Lane_addon_instance.offload (fun () ->
@@ -130,11 +133,23 @@ let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~con
             then Error (ownership_error "declaration changed before shared ownership withdrawal")
             else revoke_owner ()) in
           authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in
-    m.Lane_addon_instance.configuration_nudge ();
-    Ok receipt))
+    (* File publication precedes the owner ledger. Even an interrupted
+       follow-up must leave the configuration service a reason to reread. *)
+    match Fun.protect ~finally:m.Lane_addon_instance.configuration_nudge finish with
+    | Ok () -> Ok (Verified receipt)
+    | Error _ ->
+        Log.Misc.warn "Lane declaration published but ownership could not be confirmed";
+        Ok (Owner_unconfirmed receipt)))
 
-let save_declaration ?access ~config json =
-  save_declaration_receipt ?access ~config json |> Result.map Lane_addon_declaration.receipt_to_json
+let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json =
+  let* publication = save_declaration_receipt ~access ~config json in
+  match publication with
+  | Verified receipt -> Ok (Lane_addon_declaration.receipt_to_json receipt)
+  | Owner_unconfirmed receipt ->
+      let include_document = match access with
+        | Lane_addon_sources.Operator_configuration -> true
+        | Keeper _ | Unauthenticated -> false in
+      Ok (Lane_addon_declaration.receipt_to_json ~owner_recheck_required:true ~include_document receipt)
 
 (* Explicit removal edits the desired configuration. Otherwise the next
    reconciliation would legitimately create the just-detached observer again. *)

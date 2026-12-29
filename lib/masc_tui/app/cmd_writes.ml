@@ -366,6 +366,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
             read (Wire_addon_detach.decode ~instance_id) |> Result.map (detach_label ~instance_id)
         | Nav.Remove_inactive file ->
             read (Wire_addon_detach.decode_removal file) |> Result.map (function
+              | Wire_addon_detach.Owner_recheck {durable=true} ->
+                  Say.make ~ko:"등록 파일을 삭제했습니다. 소유자 기록을 다시 확인하세요."
+                    ~en:"Declaration removed. Check its ownership record."
+              | Owner_recheck {durable=false} ->
+                  Say.make ~ko:"등록 파일을 삭제했습니다. 디스크 반영과 소유자 기록을 다시 확인하세요."
+                    ~en:"Declaration removed. Check disk durability and ownership."
               | Wire_addon_detach.Durable ->
                   Say.make ~ko:"꺼진 Add-on의 등록 파일을 삭제했습니다."
                     ~en:"Removed the disabled Add-on's declaration."

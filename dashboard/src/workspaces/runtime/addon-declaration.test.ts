@@ -36,6 +36,9 @@ describe('declaration wire', () => {
       state: 'saved', unconfirmed: null, document: { fileName: 'quiz.toml', sourceRevision: 'a'.repeat(64), enabled: true, messages: [] },
     })
     expect(receipt({ state: 'unchanged', durability: 'unconfirmed', detail: 'fsync failed' }).unconfirmed).toBe('fsync failed')
+    expect(receipt({ state: 'removed', durability: 'durable', owner_recheck_required: true })).toMatchObject({
+      state: 'removed', unconfirmed: null, ownerRecheckRequired: true,
+    })
     expect(() => receipt({ state: 'queued', durability: 'durable', detail: null })).toThrow()
   })
 })

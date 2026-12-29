@@ -1882,7 +1882,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
           }
         in
         let invocation =
-          Agent_core.Tool_contract.Invocation.create
+          Agent_core.Tool_contract.Invocation.create_direct
             ~tool_use_id:call_id
             ~turn:turn_count
             ~schedule

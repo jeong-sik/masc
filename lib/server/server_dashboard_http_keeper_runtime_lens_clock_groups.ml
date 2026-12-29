@@ -57,7 +57,6 @@ type clock_group_acc =
 let clock_group_terminal_event group_type event =
   match group_type, event with
   | "turn", ("turn_finished" | "pre_dispatch_blocked") -> true
-  | "tool_batch", "provider_lane_resolved" -> true
   | "checkpoint", "checkpoint_saved" -> true
   | "event_bus_correlation", "event_bus_correlated" -> true
   | _ -> false
@@ -81,7 +80,7 @@ let empty_clock_group ~group_type ~group_id =
   ; event_bus_payload_kinds = empty_ordered_strings
   }
 
-let runtime_lens_clock_groups_json scan =
+let clock_group_jsons scan =
   let update_group (groups, ordered_keys_rev) group_type group_id edge =
     let key = clock_group_key group_type group_id in
     let group, ordered_keys_rev =
@@ -156,7 +155,6 @@ let runtime_lens_clock_groups_json scan =
                (option_int_string (edge_int "keeper_turn_id" edge))
            in
            let state = update_group state "turn" turn_group_id edge in
-           let state = add_if_present state edge "tool_batch" "tool_batch_id" in
            let state = add_if_present state edge "checkpoint" "checkpoint_id" in
            add_if_present state edge "event_bus_correlation" "event_bus_correlation_id")
          (String_map.empty, [])
@@ -183,12 +181,8 @@ let runtime_lens_clock_groups_json scan =
       ; "event_bus_payload_kinds",
         Json_encode.string_list (ordered_strings_to_list group.event_bus_payload_kinds)
       ])
-  |> fun edges -> `List edges
 
-let clock_group_jsons scan =
-  match runtime_lens_clock_groups_json scan with
-  | `List groups -> groups
-  | _ -> []
+let runtime_lens_clock_groups_json scan = `List (clock_group_jsons scan)
 
 let preview_values values =
   let first = List.take 4 values in

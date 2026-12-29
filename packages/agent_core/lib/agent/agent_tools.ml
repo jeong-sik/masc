@@ -1116,6 +1116,7 @@ let execute_scheduled_tool
       ?on_tool_execution_started
       ?on_tool_execution_finished
       ?on_hook_invoked
+      ~batch_id
       ~(schedule : Tool_contract.schedule)
       (tool_use : scheduled_tool_use)
   =
@@ -1149,6 +1150,11 @@ let execute_scheduled_tool
   let invocation=match resolution with
     | Ok (Some durable) -> Execution_agent_scope.bound_invocation durable
     | Ok None | Error _ -> requested_invocation in
+  let invocation =
+    match batch_id with
+    | None -> invocation
+    | Some id -> Tool_contract.Invocation.observe_batch id ~schedule invocation
+  in
   let id = Tool_contract.Invocation.tool_use_id invocation in
   let turn_count = Tool_contract.Invocation.turn invocation in
   let completed_dispatch : tool_dispatch option ref = ref None in
@@ -1626,15 +1632,22 @@ let execute_tools
       Int.compare left_index right_index)
     |> List.map snd
   in
+  let fresh_batch () =
+    match Tool_contract.Batch_id.create () with
+    | Ok id -> Some id
+    | Error detail ->
+      Log.error _log "cannot attribute the scheduled tool batch" [ Log.S ("reason", detail) ];
+      None
+  in
   let run_scoped ~batch_index
       (group : (scheduled_tool_use, Tool_contract.Resource_scope.t) Tool_batch_laws.scoped_group) =
     (* [batch_sizes_indexed] proves that the offset is the list index. *)
-    let sizes = Array.of_list group.batch_sizes in
+    let sizes = Array.of_list group.batch_sizes |> Array.map (fun (_, size) -> fresh_batch (), size) in
     let run node =
-      let _, batch_size = sizes.(node.Tool_batch_laws.batch_offset) in
+      let batch_id, batch_size = sizes.(node.Tool_batch_laws.batch_offset) in
       let schedule = hook_schedule_of_tool_use
           ~batch_index:(batch_index + node.batch_offset) ~batch_size node.value in
-      run_one ~schedule node.value
+      run_one ~batch_id ~schedule node.value
     in
     run_ready_tools ~run group.nodes, batch_index + Array.length sizes
   in
@@ -1645,15 +1658,16 @@ let execute_tools
         match batch with
         | Tool_batch_laws.Serial_batch tool_use ->
           let schedule = hook_schedule_of_tool_use ~batch_index ~batch_size:1 tool_use in
-          [ run_one ~schedule tool_use ], batch_index + 1
+          [ run_one ~batch_id:(fresh_batch ()) ~schedule tool_use ], batch_index + 1
         | Tool_batch_laws.Concurrent_batch tool_uses ->
           let batch_size = List.length tool_uses in
+          let batch_id = fresh_batch () in
           let outcomes = tool_uses
           |> List.map (fun tool_use ->
             let schedule = hook_schedule_of_tool_use ~batch_index ~batch_size tool_use in
             tool_use, schedule)
           |> Eio.Fiber.List.map
-               (fun (tool_use, schedule) -> run_one ~schedule tool_use) in
+               (fun (tool_use, schedule) -> run_one ~batch_id ~schedule tool_use) in
           outcomes, batch_index + 1
         | Tool_batch_laws.Scoped_batch group ->
           run_scoped ~batch_index group

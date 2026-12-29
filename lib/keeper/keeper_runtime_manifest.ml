@@ -66,7 +66,7 @@ let int_field_opt key value =
   | None -> None
 
 let clock_refs ?edge_id ?lane ?source_clock ?observed_at ?started_at
-    ?finished_at ?elapsed_ms ?tool_batch_id ?checkpoint_id
+    ?finished_at ?elapsed_ms ?checkpoint_id
     ?event_bus_correlation_id ?event_bus_run_id ?parent_event_id ?caused_by
     ?logical_seq () =
   `Assoc
@@ -81,7 +81,6 @@ let clock_refs ?edge_id ?lane ?source_clock ?observed_at ?started_at
          string_field_opt "started_at" started_at;
          string_field_opt "finished_at" finished_at;
          int_field_opt "elapsed_ms" elapsed_ms;
-         string_field_opt "tool_batch_id" tool_batch_id;
          string_field_opt "checkpoint_id" checkpoint_id;
          string_field_opt "event_bus_correlation_id" event_bus_correlation_id;
          string_field_opt "event_bus_run_id" event_bus_run_id;
@@ -125,10 +124,6 @@ let context_edge_id ctx event =
   Printf.sprintf "%s:keeper-%s:%s" ctx.manifest_trace_id (turn_label ctx)
     (event_kind_to_string event)
 
-let context_tool_batch_id ctx ?agent_core_turn_count () =
-  Printf.sprintf "%s:keeper-%s:tool-batch-agent_core-%s"
-    ctx.manifest_trace_id (turn_label ctx) (agent_core_turn_label agent_core_turn_count)
-
 let context_checkpoint_id ctx ?agent_core_turn_count () =
   Printf.sprintf "checkpoint:%s:agent_core-%s" ctx.manifest_trace_id
     (agent_core_turn_label agent_core_turn_count)
@@ -136,15 +131,6 @@ let context_checkpoint_id ctx ?agent_core_turn_count () =
 let clock_refs_for_context ctx ~event ?agent_core_turn_count ?elapsed_ms
     ?event_bus_correlation_id ?event_bus_run_id ?parent_event_id ?caused_by
     ?logical_seq () =
-  let tool_batch_id =
-    match event with
-    | Provider_lane_resolved ->
-      Some (context_tool_batch_id ctx ?agent_core_turn_count ())
-    | Turn_started | Phase_gate_decided | Runtime_routed | Runtime_execution_built
-    | Runtime_completed | Runtime_failed | Pre_dispatch_blocked | Context_injected
-    | History_projection_observed | Preparation_observed | Event_bus_correlated | Checkpoint_loaded | Checkpoint_saved
-    | Receipt_appended | Turn_finished -> None
-  in
   let checkpoint_id =
     match event with
     | Checkpoint_loaded
@@ -157,7 +143,7 @@ let clock_refs_for_context ctx ~event ?agent_core_turn_count ?elapsed_ms
   in
   clock_refs ~edge_id:(context_edge_id ctx event)
     ~lane:(clock_lane_of_event event) ~source_clock:(source_clock_of_event event)
-    ?elapsed_ms ?tool_batch_id
+    ?elapsed_ms
     ?checkpoint_id
     ?event_bus_correlation_id ?event_bus_run_id ?parent_event_id ?caused_by
     ?logical_seq ()
@@ -228,7 +214,7 @@ let links_to_json links =
 let decision_public_allowlist =
   StringSet.of_list
     [ "edge_id"; "lane"; "source_clock"; "observed_at"; "started_at"; "finished_at"
-    ; "elapsed_ms"; "tool_batch_id"; "checkpoint_id"
+    ; "elapsed_ms"; "checkpoint_id"
     ; "event_bus_correlation_id"
     ; "event_bus_run_id"; "parent_event_id"; "caused_by"; "logical_seq"
     ; "repair_reason"; "matched_started_ts"
@@ -275,7 +261,7 @@ let intake_source_public_allowlist =
 let clock_refs_public_allowlist =
   StringSet.of_list
     [ "edge_id"; "lane"; "source_clock"; "observed_at"; "started_at"; "finished_at"
-    ; "elapsed_ms"; "tool_batch_id"; "checkpoint_id"
+    ; "elapsed_ms"; "checkpoint_id"
     ; "event_bus_correlation_id"
     ; "event_bus_run_id"; "parent_event_id"; "caused_by"; "logical_seq"
     ]

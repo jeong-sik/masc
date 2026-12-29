@@ -109,6 +109,16 @@ type window =
       between its start and this row is held, and empty. *)
   }
 
+val rows_for_turn :
+  store:Dated_jsonl.t ->
+  keeper_name:string ->
+  trace_id:string ->
+  keeper_turn_id:int ->
+  limit:int ->
+  (window, string) result
+(** Select this Keeper's exact turn even when its calls were interleaved
+    or persisted after the turn ended. Recheck the identity on the ledger. *)
+
 val rows_between :
   store:Dated_jsonl.t ->
   ?keeper_name:string ->

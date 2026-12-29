@@ -1773,6 +1773,65 @@ let test_settings_tree_slides_at_its_last_row () =
         (listed (press_times (List.length last - 1) Keymap.Up at_end)))
     overlay_sizes
 
+let test_pulse_company_readings_survive_refresh () =
+  let amounts = [ "Alpha", 10.23; "Beta", 0.; "Delta", 0.0001234; "Omega", Float.max_float ] in
+  let keepers = List.map (fun (name, _) ->
+    mk_keeper ~name ~company:name ~health:Wire_keepers_roster.Keeper_working ()) amounts in
+  let readings = obs (List.map (fun (name, usd) -> name, Keeper_companies.Measured usd) amounts) in
+  let draw ~cols ~bp ~lang ~stale =
+    let rows = 14 in
+    let model = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang () in
+    let fleet = Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero keepers model.fleet in
+    let model = { model with fleet } in
+    let keeper_costs_24h = if stale then Observed.invalidate readings else readings in
+    let groups = Keeper_companies.group_by_company ~keeper_costs_24h keepers in
+    let grid = Cell_grid.create ~cols ~rows in
+    let rect = Rect.make ~x:0 ~y:0 ~w:cols ~h:rows in
+    Pulse_companies_view.render_companies_panel grid ~cache:(Card.Cache.create ()) ~rect
+      ~theme:(Theme.of_preset model.theme_preset) ~model ~groups ~live_failing_keepers:[]
+      ~resting_keepers:[] ~bp;
+    assert_clean_grid ~label:"company output" grid;
+    (* Read the numeric value from the actual cell stream. An ellipsis in
+       place of a cent or significant digit must not round trip. *)
+    let omitted = ref 0 in
+    let charge y =
+      let glyph x = (Cell_grid.get grid ~x ~y).glyph in
+      let positions = List.init cols Fun.id in
+      let marked symbol =
+        List.exists (fun x -> Cell_grid.glyph_equal (glyph x)
+          (Cell_grid.Utf8 (Glyph.to_utf8 symbol))) positions in
+      match List.find_opt (fun x -> Cell_grid.glyph_equal (glyph x) (Cell_grid.Ascii '$')) positions with
+      | None ->
+        (* Each company has one active Keeper. Headers have no activity fraction. *)
+        if List.exists (fun x -> Cell_grid.glyph_equal (glyph x) (Cell_grid.Ascii '/')) positions then (
+          incr omitted;
+          Alcotest.(check bool) "overflow retains its age" stale (marked Glyph.Transport_stale);
+          Alcotest.(check bool) "an oversized price is explicitly omitted" true (marked Glyph.Ellipsis));
+        None
+      | Some dollar ->
+        Alcotest.(check bool) "price carries its age" stale (marked Glyph.Transport_stale);
+        let digits = Buffer.create 16 in
+        let rec read x =
+          if x >= cols then x
+          else match glyph x with
+            | Cell_grid.Ascii (('0' .. '9' | '.') as c) -> Buffer.add_char digits c; read (x + 1)
+            | Cell_grid.Ascii _ | Empty | Braille _ | Utf8 _ | Continuation -> x
+        in
+        let edge = read (dollar + 1) in
+        Some (float_of_string (Buffer.contents digits), edge)
+    in
+    let values, edges = List.filter_map charge (List.init rows Fun.id) |> List.split in
+    Alcotest.(check int) "only the oversized reading is omitted" 1 !omitted;
+    Alcotest.(check (list (float 0.))) "complete prices including zero and a sub-cent"
+      [10.23; 0.; 0.0001234] values;
+    Alcotest.(check int) "prices end at one column" 1 (List.length (List.sort_uniq Int.compare edges))
+  in
+  List.iter (fun (cols, bp, lang) ->
+    draw ~cols ~bp ~lang ~stale:false;
+    draw ~cols ~bp ~lang ~stale:true)
+    [ 40, Layout.Micro, Say.Lang_ko; 54, Layout.Compact, Say.Lang_en;
+      68, Layout.Standard, Say.Lang_ko; 100, Layout.Wide, Say.Lang_en ]
+
 let test_pulse_selection_scroll_and_velocity_units () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* 1. Companies panel follows selected keeper's company when Companies pane is focused *)
@@ -2934,6 +2993,8 @@ let () =
             `Quick test_pulse_populated_and_empty;
           Alcotest.test_case "a list that was not read is not called empty" `Quick
             test_an_unread_list_is_not_called_empty;
+          Alcotest.test_case "Pulse company prices during refresh"
+            `Quick test_pulse_company_readings_survive_refresh;
           Alcotest.test_case "Pulse selection sync and scroll windows"
             `Quick test_pulse_selection_scroll_and_velocity_units;
           Alcotest.test_case "P1 #3: Pulse highlights collapsed company row correctly"

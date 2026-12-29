@@ -225,48 +225,50 @@ type columns = {
   counts : column option;
   spark : column option;
   infra : column option;
-  output : column;  (** It is set against [right], and never starts before [x]. *)
-  right : int;
+  output : column;
 }
 
 let active_w = 5
 let count_w = 3
 let counts_w = 4 * count_w
 let infra_w = 9
-let output_w = 7
+let name_min = 12
 
-(* A narrow card drops a column rather than cut the name short. *)
-let columns_of ~(inner : Rect.t) ~pad ~compact =
-  let from least w = if inner.w >= least then Some w else None in
-  let counts = from 54 counts_w in
-  let spark =
-    from 44 (if compact || inner.w < 58 then 8 else Int.min 12 (inner.w / 6))
-  in
-  let infra = from 66 infra_w in
+let output_label lang = Say.resolve lang (Say.make ~ko:"성과" ~en:"Output")
+
+(* Spend the available cells on identity, activity and a complete reading
+   before adding the optional columns. Only the rows in view need formatting. *)
+let columns_of ~(inner : Rect.t) ~pad ~compact ~lang rows =
   let gutter = Int.max 2 pad in
-  let taken gap = function None -> 0 | Some w -> w + gap in
-  let beside_name =
-    gutter + 1 + active_w + 1 + taken 2 counts + taken 2 spark + taken 1 infra
-    + output_w + pad
+  let available = Int.max 0 (inner.w - gutter - pad - active_w - 2) in
+  let budget = Int.max 0 (available - name_min) in
+  let output_w =
+    List.fold_left (fun width (_, text) ->
+      let cells = Grapheme.display_width text in
+      if cells > budget then width else Int.max width cells)
+      (Int.min budget (Grapheme.display_width (output_label lang))) rows
   in
+  let take left w gap =
+    if left >= w + gap then Some w, left - w - gap else None, left
+  in
+  let spark_w = if compact then 8 else Int.max 8 (Int.min 12 (inner.w / 6)) in
+  let spark, left = take (budget - output_w) spark_w 2 in
+  let counts, left = take left counts_w 2 in
+  let infra, left = take left infra_w 1 in
   let place x gap = function
     | None -> (None, x)
     | Some w -> (Some { x; w }, x + w + gap)
   in
-  let name = { x = inner.x + gutter; w = Int.max 12 (inner.w - beside_name) } in
+  let name = { x = inner.x + gutter; w = Int.min available name_min + left } in
   let active = { x = name.x + name.w + 1; w = active_w } in
   let counts, x = place (active.x + active.w + 1) 2 counts in
   let spark, x = place x 2 spark in
   let infra, x = place x 1 infra in
-  {
-    name;
-    active;
-    counts;
-    spark;
-    infra;
-    output = { x; w = output_w };
-    right = Rect.right inner - pad;
-  }
+  { name; active; counts; spark; infra; output = { x; w = output_w } }
+
+let right_aligned (column : column) text =
+  let w = Int.min column.w (Grapheme.display_width text) in
+  { x = column.x + column.w - w; w }
 
 (* ---------- Drawing ---------- *)
 
@@ -282,17 +284,16 @@ let draw_header grid ~(inner : Rect.t) ~(theme : Theme.t) ~(model : Model.t) ~co
   let label text (column : column) =
     Pulse_card.put grid ~clip ~x:column.x ~w:column.w ~style text
   in
-  let output = say ~ko:"성과" ~en:"Output" in
-  let output_w = Grapheme.display_width output in
+  let output = output_label model.lang in
   Cell_grid.fill_rect ~clip:inner grid ~rect:clip ~style ();
   label (say ~ko:"조직" ~en:"Company") columns.name;
   label (say ~ko:"활성" ~en:"Act") columns.active;
   Option.iter (label counts_header) columns.counts;
   Option.iter (label "24h") columns.spark;
   Option.iter (label (say ~ko:"인프라" ~en:"Infra")) columns.infra;
-  label output { x = columns.right - output_w; w = output_w }
+  label output (right_aligned columns.output output)
 
-let draw_company grid ~lang ~(theme : Theme.t) ~columns ~sandboxes ~done_24h (row : Pulse_card.row)
+let draw_company grid ~(theme : Theme.t) ~columns ~sandboxes ~output (row : Pulse_card.row)
     (g : Keeper_companies.company_group) =
   let { Pulse_card.clip; bg; focused } = row in
   let status ~bold tone = Typography.status ~bg ~bold theme tone in
@@ -335,12 +336,14 @@ let draw_company grid ~lang ~(theme : Theme.t) ~columns ~sandboxes ~done_24h (ro
   Option.iter draw_counts columns.counts;
   Option.iter draw_spark columns.spark;
   Option.iter (put structure (infra_tag ~sandboxes g)) columns.infra;
-  let output = Grapheme.truncate_to_width ~max_width:columns.output.w (output ~lang ~done_24h g) in
-  let w = Grapheme.display_width output in
-  put
-    (if Observed.is_value g.cost_24h_usd then primary else structure)
-    output
-    { x = Int.max columns.output.x (columns.right - w); w }
+  let output =
+    if Grapheme.display_width output <= columns.output.w then output
+    else if Observed.is_stale g.cost_24h_usd then
+      Glyph.to_utf8 Glyph.Transport_stale ^ " " ^ Glyph.to_utf8 Glyph.Ellipsis
+    else Glyph.to_utf8 Glyph.Ellipsis
+  in
+  put (if Observed.is_value g.cost_24h_usd then primary else structure)
+    output (right_aligned columns.output output)
 
 let chosen_company (model : Model.t) groups =
   let has name (g : Keeper_companies.company_group) =
@@ -360,13 +363,8 @@ let draw_companies grid ~(inner : Rect.t) ~theme ~(model : Model.t) ~groups ~has
     | Layout.Compact | Layout.Micro -> true
     | Layout.Wide | Layout.Standard -> false
   in
-  let columns =
-    columns_of ~inner ~pad:(Layout.card_pad_x_for_width bp inner.w) ~compact
-  in
   let header = inner.h >= 2 in
   let rule = inner.h >= 4 && not compact in
-  if header then draw_header grid ~inner ~theme ~model ~columns;
-  if rule then Card.draw_hairline grid ~rect:inner ~y:(inner.y + 1) ~theme;
   let above = Bool.to_int header + Bool.to_int rule in
   let room = Int.max 0 (inner.h - above) in
   let chosen = chosen_company model groups in
@@ -376,13 +374,22 @@ let draw_companies grid ~(inner : Rect.t) ~theme ~(model : Model.t) ~groups ~has
   in
   let sandboxes = lazy (sandboxes_of model) in
   let done_24h = lazy (Fleet_roster.tasks_done_24h_by model.fleet) in
-  List.drop first groups |> List.take room
-  |> List.iteri (fun i group ->
+  let rows =
+    List.drop first groups |> List.take room
+    |> List.map (fun group -> group, output ~lang:model.lang ~done_24h group)
+  in
+  let columns =
+    columns_of ~inner ~pad:(Layout.card_pad_x_for_width bp inner.w) ~compact
+      ~lang:model.lang rows
+  in
+  if header then draw_header grid ~inner ~theme ~model ~columns;
+  if rule then Card.draw_hairline grid ~rect:inner ~y:(inner.y + 1) ~theme;
+  rows |> List.iteri (fun i (group, output) ->
          let row =
            Pulse_card.row grid ~inner ~theme ~y:(inner.y + above + i)
              ~chosen:(Int.equal (first + i) chosen) ~has_keys
          in
-         draw_company grid ~lang:model.lang ~theme ~columns ~sandboxes ~done_24h row group)
+         draw_company grid ~theme ~columns ~sandboxes ~output row group)
 
 let draw_trouble grid ~(inner : Rect.t) ~theme (tone, text) =
   let y = Rect.bottom inner - 1 in

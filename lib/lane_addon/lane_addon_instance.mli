@@ -150,7 +150,8 @@ type host_listing =
     a continuation is already queued. After a head check, [Resume_tail]
     guarantees one window at the saved cursor. Hints received during the
     check or before the tail starts are served after that window.
-    [revisit] requests a full pass when the listing ends. *)
+    [revisit] requests a full pass when the listing ends. [Resume_tail]
+    always owes this pass, even when no further hint arrived. *)
 
 val exact_retry_at : exact_wait -> float option
 (** Earliest known slot release, or [None] if only a new event can help. *)
@@ -362,8 +363,11 @@ val host_decision : entry -> Lane_host_progress_laws.decision
 val set_host_progress : entry -> Lane_host_progress_laws.state -> unit
 
 val host_event : entry -> Lane_host_progress_laws.event -> unit
+(** An internal [Request] schedules a walk at the saved position. *)
 
 val wake_host : entry -> unit
+(** Use for an external hint that may change earlier requests. Recheck
+    the head as soon as the tail has had its promised turn. *)
 
 val clear_wake : entry -> unit
 

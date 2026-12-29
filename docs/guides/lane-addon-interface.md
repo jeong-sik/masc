@@ -349,7 +349,8 @@ has supplied complete observations. Those remain separate installation and
 coverage states.
 
 `interface.refresh_policy` optionally declares `every_hint` (the default) or
-`source_changes`. The latter opts a package into suppression of equal automatic
-file captures; it never suppresses explicit observation requests. See
-[source refresh semantics](lane-addon-refresh.md) for source interests and the
-limits of this policy.
+`source_changes`. With `source_changes`, the host can skip an automatic
+observation when the captured inputs match the last successful commit.
+The binding must have at least one source and use only `snapshot_file`
+or `lane_output` sources. Explicit observations still run. See
+[source refresh semantics](lane-addon-refresh.md) for how captures are compared.

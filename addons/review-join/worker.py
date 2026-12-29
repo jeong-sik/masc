@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -156,6 +156,21 @@ def join(register: list[dict]) -> list[dict]:
     return [compare(req, by_scope[req.scope]) for _, req in sorted(requests.items())]
 
 
+def overview(results: list[dict], complete: bool) -> dict:
+    # Unknown coverage can never mean an empty backlog.
+    if not complete:
+        return {"counts": None, "total": "확인 불가", "agreed": "집계 보류",
+                "attention": "원장 연결과 내보내기 범위를 확인하세요."}
+    counts = Counter(result["state"] for result in results)
+    return {
+        "counts": {state.value: counts[state.value] for state in State if state != State.UNAVAILABLE},
+        "total": f"{len(results)}건",
+        "agreed": f"{counts[State.READY.value]}건",
+        "attention": (f"대기 {counts[State.WAITING.value]}건 · 반려 {counts[State.REJECTED.value]}건"
+                      f" · 충돌 {counts[State.INVALID.value]}건"),
+    }
+
+
 def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
     if len(sources) != 1:
         raise InvalidInput("bind one complete review register")
@@ -168,13 +183,27 @@ def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
         coverage.update(complete=False, detail=source.detail or str(error))
         results = [{"state": State.UNAVAILABLE.value, "reason": "검토 원장을 확인할 수 없습니다."}]
     now = time.time()
-    rows = [{
-        "id": stable_id(source.source_id, fields),
-        "lane_id": "reviews", "kind": "value", "title": "합의 대조",
-        "observed_at": now, "subject_id": fields.get("case_id", source.source_id),
-        "clock": None, "actor": None, "fields": fields,
-        "evidence": [], "related_ids": [],
-    } for fields in results]
+
+    def row(lane: str, subject: str, title: str, fields: dict) -> dict:
+        return {
+            "id": stable_id(source.source_id, lane, fields),
+            "lane_id": lane, "kind": "value", "title": title,
+            "observed_at": now, "subject_id": subject,
+            "clock": None, "actor": None, "fields": fields,
+            "evidence": [], "related_ids": [],
+        }
+
+    # The overview reads one row per metric. Keep the totals separate from
+    # the review_state port, which reports changes to individual requests.
+    rows = [row("register", source.source_id, "전체 검토 현황", overview(results, coverage["complete"]))]
+    for fields in results:
+        if fields["state"] == State.UNAVAILABLE.value:
+            rows.append(row("reviews", source.source_id, "원장 확인 불가", fields))
+            continue
+        scope = Scope.read(fields)
+        title = (f"{scope.tenant} · {scope.case_id} · {scope.action} · 판본 {scope.revision}"
+                 f" · 정책 {scope.policy} · 요청 {scope.request_id}")
+        rows.append(row("reviews", stable_id(source.source_id, vars(scope)), title, fields))
     return {"rows": rows, "coverage": [coverage]}
 
 

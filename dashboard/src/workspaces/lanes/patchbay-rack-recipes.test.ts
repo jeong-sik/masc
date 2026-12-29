@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { bumpSessionEpoch } from '../../core/auth'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { ROUTE } from '../../routes/paths'
 import { shippedPatchTemplates } from './patchbay-server-presets.test-fixture'
 import {
   blankRackSnapshot, container, makeMockTransport, mountListening, mountRack,
@@ -60,6 +61,7 @@ describe('choosing work recipes in the rack', () => {
     click('recipe-configure')
     expect(q('recipe-panel')).toBeNull()
     expect(q('recipe-from-2')).toHaveProperty('disabled', true)
+    expect(within(q('recipe-apply')!.closest('dialog')!).queryByRole('link')).toBeNull()
     select('recipe-goal', 'pilot')
     select('recipe-to-0', 'group:builders')
     select('recipe-to-1', 'group:reviewers')
@@ -150,7 +152,7 @@ describe('choosing work recipes in the rack', () => {
     const initial = available()
     const next = { current: initial }
     const listener = await mountListening(initial, next)
-    await configure('01')
+    const sheet = await configure('01')
     select('recipe-mode', 'append')
     click('recipe-include-0')
     click('recipe-include-1')
@@ -159,6 +161,9 @@ describe('choosing work recipes in the rack', () => {
     next.current = available(false)
     await listener.send(patchbayChanged())
     await waitFor(() => expect(q('recipe-apply')).toHaveProperty('disabled', true))
+    const setup = sheet.getByRole('link')
+    expect(setup.getAttribute('href')).toBe('#' + ROUTE.lanesAddons)
+    expect(setup.getAttribute('target')).toBe('_blank')
     next.current = { ...initial, patches: [{ ...initial.patches[0]!, revision: 'another' }] }
     await listener.send(patchbayChanged())
     await waitFor(() => expect(q('recipe-from-2')).toHaveProperty('disabled', false))

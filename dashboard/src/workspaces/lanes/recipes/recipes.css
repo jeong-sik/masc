@@ -33,7 +33,7 @@
 .pb-recipes :is(h2, h3) { font-size: var(--font-size-md); letter-spacing: -.025em; }
 .pb-recipes h3 { font-size: var(--font-size-lg); }
 .pb-recipes h4 { font-size: var(--fs-14); }
-.pb-recipes :is(button, input, select, summary, .pb-recipe-check) {
+.pb-recipes :is(a, button, input, select, summary, .pb-recipe-check) {
   min-height: var(--mobile-touch-target-min, 44px);
   min-width: 0;
 }
@@ -64,7 +64,7 @@
   text-overflow: ellipsis;
 }
 .pb-recipes :is(button, summary, select):not(:disabled), .pb-recipe-check { cursor: pointer; }
-.pb-recipes :is(select, input, button, summary, [tabindex]):focus-visible {
+.pb-recipes :is(a, select, input, button, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }

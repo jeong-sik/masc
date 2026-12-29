@@ -34,10 +34,18 @@ def changed(**fields):
     return register
 
 
+def reviews(result):
+    lanes = MANIFEST["world"]["outputs"]["review_state"]["lanes"]
+    return [row for row in result["rows"] if row["lane_id"] in lanes]
+
+
+def totals(result):
+    row, = [row for row in result["rows"] if row["lane_id"] == "register"]
+    return row["fields"]["counts"]
+
+
 def state(result):
-    row, = result["rows"]
-    if row["lane_id"] not in MANIFEST["world"]["outputs"]["review_state"]["lanes"]:
-        raise AssertionError("result is not wired to the review port")
+    row, = reviews(result)
     return row["fields"]
 
 
@@ -65,7 +73,7 @@ class JointReview(unittest.TestCase):
         conflict["observations"].append(changed(decision="reject")["observations"][-1])
         regular, same, invalid, self_review, same_person, broken = read(
             REGISTER, replay, duplicate_role, changed(actor="a"), changed(actor="b"), conflict)
-        self.assertEqual(regular["rows"][0]["id"], same["rows"][0]["id"])
+        self.assertEqual(reviews(regular)[0]["id"], reviews(same)[0]["id"])
         self.assertEqual(state(regular), state(same))
         for result in (invalid, self_review, same_person):
             self.assertEqual(state(result)["state"], "invalid")
@@ -78,13 +86,17 @@ class JointReview(unittest.TestCase):
         other = deepcopy(ambiguous["observations"][0])
         other["record"]["revision"] = "6"
         ambiguous["observations"].append(other)
-        first, *lost, again = read(REGISTER, incomplete, changed(decision="unknown"),
-                                  ambiguous, changed(role=" "), dict(REGISTER, source_id="another"), REGISTER)
+        first, *lost, again, empty = read(REGISTER, incomplete, changed(decision="unknown"),
+                                         ambiguous, changed(role=" "), dict(REGISTER, source_id="another"),
+                                         REGISTER, dict(REGISTER, observations=[]))
         for result in lost:
             self.assertFalse(result["coverage"][0]["complete"])
             self.assertEqual(state(result)["state"], "unavailable")
+            self.assertIsNone(totals(result))
         self.assertEqual(state(again)["state"], "ready")
         self.assertEqual(state(again), state(first))
+        self.assertEqual(reviews(empty), [])
+        self.assertEqual(sum(totals(empty).values()), 0)
 
     def test_two_tenants_can_share_case_and_receipt_numbers(self):
         register = deepcopy(REGISTER)
@@ -92,9 +104,20 @@ class JointReview(unittest.TestCase):
         for item in other["observations"]:
             item["record"]["tenant"] = "west"
         register["observations"].extend(other["observations"])
-        result, = read(register)
-        self.assertEqual({r["fields"]["tenant"]: r["fields"]["state"] for r in result["rows"]},
-                         {"north": "ready", "west": "rejected"})
+        exchanged = deepcopy(register)
+        north, west = [r["record"] for r in exchanged["observations"] if r["record"].get("role") == "finance"]
+        north["decision"], west["decision"] = west["decision"], north["decision"]
+        result, next_result = read(register, exchanged)
+        self.assertEqual(totals(result), {"ready": 1, "rejected": 1, "waiting": 0, "invalid": 0})
+        self.assertEqual(totals(next_result), totals(result))
+        before = {r["fields"]["tenant"]: r for r in reviews(result)}
+        after = {r["fields"]["tenant"]: r for r in reviews(next_result)}
+        self.assertNotEqual(before["north"]["subject_id"], before["west"]["subject_id"])
+        for tenant, prior, current in [("north", "ready", "rejected"), ("west", "rejected", "ready")]:
+            self.assertEqual(before[tenant]["subject_id"], after[tenant]["subject_id"])
+            self.assertEqual(before[tenant]["fields"]["state"], prior)
+            self.assertEqual(after[tenant]["fields"]["state"], current)
+            self.assertNotEqual(before[tenant]["id"], after[tenant]["id"])
 
     def test_lane_output_must_be_the_bound_selection(self):
         spec = {"source_id": "contracts", "kind": "lane_output", "selection": "latest_completed",

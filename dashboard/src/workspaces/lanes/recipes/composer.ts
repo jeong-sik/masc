@@ -2,6 +2,7 @@ import { useMemo, useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { PATCH_SLUG_MAX_LEN } from '../../../lib/patchbay-slug'
 import { describeCableFlow, nextUniqueSlug, parseInJack, parseOutJack, type PatchbayPatch } from '../../../patchbay/patchbay-model'
+import { ROUTE } from '../../../routes/paths'
 import { type Recipe } from './catalog'
 import { CopyText, Guide } from './guide'
 import type { Ports } from './ports'
@@ -106,6 +107,15 @@ export function Composer(props: DraftOptions & {
           </div>
           ${canScope && scope && html`<p>선택한 목표는 작업·검사·검증 판정에만 적용합니다. 도구·게시판·Add-on 알림은 따로 확인하세요.</p>`}
           <p>실제 출력을 고르고 역할마다 받을 곳을 정하세요. ‘전체’는 같은 종류의 모든 사건에 적용됩니다. 목적에 맞지 않는 연결은 체크를 빼세요.</p>
+          ${!ports.from.has('reviews') && active.some(row => row.signal === 'reviews') && html`
+            <div className="pb-recipe-section">
+              <h4>합의 대조를 연결하려면</h4>
+              <p>운영자가 review-join에 원장 한 개를 연결하고 켜야 합니다. 지금은 합의 현황 알림을 빼고 검토 요청부터 연결할 수 있습니다.</p>
+              ${isAdmin && html`<div>
+                <a className="pb-btn" href=${'#' + ROUTE.lanesAddons} target="_blank" rel="noopener">Add-on 설정 열기 ↗</a>
+              </div>`}
+            </div>
+          `}
           ${routes.map(row => html`<${RouteEditor} key=${row.key} row=${row} ports=${ports} recipients=${recipients}
             panel=${panel?.route === row.key} change=${(fields: Partial<Route>) => update(row.key, fields)} />`)}
           <button type="button" className="pb-btn" onClick=${() => setRoutes(rows => [

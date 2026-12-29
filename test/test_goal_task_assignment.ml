@@ -949,10 +949,10 @@ let test_creation_tools_store_the_requested_priority () =
       List.map (fun (t : task) -> t.title, t.priority) backlog.tasks
       |> List.sort Stdlib.compare
     in
-    let declared name path =
+    let declared name property_names =
       let open Yojson.Safe.Util in
       let schema = (Tool_definition_embedded.schema name).Masc_domain.input_schema in
-      List.fold_left (fun value key -> member key value) schema path
+      List.fold_left (fun value key -> member key value) schema property_names
       |> member "properties" |> member "priority" |> member "default" |> to_int
     in
     let expected =

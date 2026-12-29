@@ -1,5 +1,6 @@
 """Read every archived minute independently, and reconstruct the audio as one decode."""
 from array import array
+from title_frames import Titles,FILTER
 from fractions import Fraction
 from pathlib import Path
 from statistics import median
@@ -49,6 +50,7 @@ pictures=0
 sound=0
 tick=Fraction(1,48000)
 result=[]
+titles=Titles(root)
 for i,row in enumerate(rows):
     assert row["name"]=="minute-%02d.mp4"%i and row["minute"]==i+1
     path=media/row["name"]
@@ -77,7 +79,9 @@ for i,row in enumerate(rows):
             packet[kind]["sequence_sha256"]=digest_list(data)
     file=root/"one.sha256"
     subprocess.run([*ff,"-y","-i",str(path),"-map","0:v:0","-an","-vf","scale=64:36:flags=area,format=yuv420p","-fps_mode:v","passthrough",
-        "-c:v","rawvideo","-threads:v","1","-f","framehash","-hash","sha256",str(file)],check=True)
+        "-c:v","rawvideo","-threads:v","1","-f","framehash","-hash","sha256",str(file),
+        "-map","0:v:0","-an","-vf",FILTER,"-c:v","rawvideo","-threads:v","1","-fps_mode:v","passthrough","-f","rawvideo",titles.raw],check=True)
+    titles.minute(i)
     frames=hashes(file)
     assert frames==tv[pictures:pictures+1800] and len(frames)==1800,(i,pictures)
     pictures+=len(frames)
@@ -146,10 +150,11 @@ shift=dict(offset_ms=stats("offset_ms"),between_ms=stats("between_ms"),longest_q
 receipt=dict(air_run=int(run),sha=src,air_driver=meta["head_sha"],minutes=len(rows),bytes=sum(z["bytes"] for z in rows),
     picture_frames=pictures,aac_packets=sound,pcm=continuous,video_sha256=digest_list(tv),aac_sha256=digest_list(aac),
     transitions=shift,processing_seconds=round(time.monotonic()-started,3))
+stamps=None
+audio=read(ref/"transports.json")["srt"]["aac"]["reference"]
 if (ref/"input-events.json").exists():
     stamps=read(ref/"input-events.json")
     origin=read(ref/"origin.json")
-    audio=read(ref/"transports.json")["srt"]["aac"]["reference"]
     assert len(stamps)==len(rows) and stamps[0]["frame"]==0
     assert all(abs(event["playout_s"]-cut["at"])<.001 for event,cut in zip(stamps,cuts,strict=True))
     assert all(abs(event["slot_s"]-stamps[0]["slot_s"]-event["frame"]/30)<.001 for event in stamps)
@@ -172,5 +177,8 @@ if (ref/"input-events.json").exists():
         events={k:spread(k) for k in ("clock_from_cut_ms","observed_from_cut_ms","picture_from_minute_ms","detected_from_minute_ms","detected_after_picture_ms")})
     save("comparison-clock.json",dict(summary=timeline,points=points))
     receipt["timeline"]=timeline
+comparison=titles.compare(out,report,audio,edges,stamps,cuts)
+save("title-frames.json",comparison)
+receipt["decoded_titles"]=comparison["summary"]
 save("summary.json",receipt)
 print("archive",receipt,flush=True)

@@ -36,6 +36,7 @@ on:
           - radio-drained
           - radio-meter
           - radio-credit
+          - radio-length
           - radio-audio
           - radio-latecut
           - radio-sync
@@ -561,7 +562,7 @@ jobs:
           if-no-files-found: error
 
   radio-paths:
-    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme' || inputs.target == 'radio-credit'
+    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme' || inputs.target == 'radio-credit' || inputs.target == 'radio-length'
     name: Measure the public receiver and fallback at playback
     runs-on: ubuntu-24.04
     timeout-minutes: 16
@@ -624,6 +625,7 @@ jobs:
           set -euo pipefail
           umask 077
           driver_name=paths
+          if [[ "$PROBE" == "radio-length" ]]; then driver_name=length; fi
           if [[ "$PROBE" == "radio-reserve" ]]; then driver_name=reserve; fi
           if [[ "$PROBE" == "radio-programme" ]]; then driver_name=programme; fi
           if [[ "$PROBE" == "radio-credit" ]]; then driver_name=credit; fi

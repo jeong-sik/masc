@@ -134,7 +134,7 @@ export function AllowlistTab(): ReactElement {
     pendingRemoveFocusRef.current = null
     if (!isEpochCurrent(pending.epoch) || !canRestoreFocus(pending.origin)) return
     if (pending.nextId !== null) {
-      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-allowlist-id] button')
+      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-allowlist-id] > button')
       const match = buttons
         ? Array.from(buttons).find((btn) => btn.closest<HTMLElement>('[data-allowlist-id]')?.dataset.allowlistId === pending.nextId)
         : undefined

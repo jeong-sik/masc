@@ -1167,7 +1167,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       render(routed(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
-    const btnOf = (id: string) => container.querySelector<HTMLButtonElement>(`[data-invite-id="${id}"] button`)
+    const btnOf = (id: string) => container.querySelector<HTMLButtonElement>(`[data-invite-id="${id}"] > button`)
     await waitFor(() => expect(btnOf('inv-a')).not.toBeNull())
 
     const repeatedEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })

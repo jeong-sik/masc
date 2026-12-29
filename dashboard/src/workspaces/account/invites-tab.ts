@@ -127,7 +127,7 @@ export function InvitesTab(): ReactElement {
     pendingRevokeFocusRef.current = null
     if (!isEpochCurrent(pending.epoch) || !canRestoreFocus(pending.origin)) return
     if (pending.nextId !== null) {
-      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-invite-id] button')
+      const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-invite-id] > button')
       const match = buttons
         ? Array.from(buttons).find((btn) => btn.closest<HTMLElement>('[data-invite-id]')?.dataset.inviteId === pending.nextId)
         : undefined

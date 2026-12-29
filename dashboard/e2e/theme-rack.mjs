@@ -66,9 +66,16 @@ async function checkConnectedLayout(page, patch, size, capture) {
     const socket = name => [...root.querySelectorAll('[data-pb-jack]')]
       .find(node => node.dataset.pbJack === name).getBoundingClientRect()
     const cards = [...root.querySelectorAll('.pb-connected-card')].map(el => el.getBoundingClientRect())
+    const sockets = [...root.querySelectorAll('[data-pb-jack]')].map(el => el.getBoundingClientRect())
     for (const c of cables) {
-      const path = [...root.querySelectorAll('[data-cable-id]')]
-        .find(node => node.dataset.cableId === c.id).querySelector('.pb-cable-core')
+      const wire = [...root.querySelectorAll('[data-cable-id]')].find(node => node.dataset.cableId === c.id)
+      const path = wire.querySelector('.pb-cable-core')
+      const marker = wire.querySelector('.pb-dir-arrow, .pb-stop-mark') ?? root.querySelector('[data-caption-for="' + c.id + '"]')
+      if (!marker) throw Error(c.id + ' has no direction or stop indicator')
+      const box = marker.getBoundingClientRect()
+      if (sockets.some(r => box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top)) {
+        throw Error(c.id + ' direction is hidden behind a socket')
+      }
       const point = fraction => path.getPointAtLength(path.getTotalLength() * fraction).matrixTransform(path.getScreenCTM())
       for (const [pos, jack] of [[0, c.fromJack], [1, c.toJack]]) {
         const box = socket(jack)
@@ -94,6 +101,9 @@ async function checkConnectedLayout(page, patch, size, capture) {
   const initial = await measure()
   const spacing = rack.getByRole('button', { name: '간격', exact: true })
   await spacing.click()
+  await rack.getByRole('button', { name: '곡선', exact: true }).click()
+  await measure()
+  await rack.getByRole('button', { name: '직각', exact: true }).click()
   await rack.getByRole('slider', { name: /좌우 간격/ }).press('ArrowRight')
   await rack.getByRole('slider', { name: /모듈 사이/ }).press('ArrowRight')
   const changed = await measure()
@@ -352,6 +362,16 @@ async function checkOfficeSettings(page, size, capture) {
     await save.click({ trial: true })
     await checkDraftBar(bar, size, 'large')
     await capture(page, size + '-rack-connection-confirm')
+    if (size === 'phone') {
+      const selected = bank.locator('[data-pb-wire="ledger"]')
+      await selected.press('Enter')
+      await bank.locator('[data-caption-for="ledger"]').tap()
+      assert.equal(await selected.getAttribute('aria-pressed'), 'true')
+      assert.ok(await inspector.evaluate(node => node === document.activeElement))
+      await bank.locator('[data-stop-for="docs"]').tap()
+      assert.equal(await bank.locator('[data-pb-wire="docs"]').getAttribute('aria-pressed'), 'true')
+      assert.ok(await inspector.evaluate(node => node === document.activeElement))
+    }
     await gate.selectOption('always_open')
     await when.selectOption('any')
     assert.equal(await goals.count(), 0)
@@ -371,6 +391,9 @@ async function checkOfficeSettings(page, size, capture) {
   const enabled = await power.getAttribute('aria-checked')
   await power.click()
   assert.notEqual(await power.getAttribute('aria-checked'), enabled)
+  const route = page.getByTestId('pb-flow-chip-1')
+  await route.click()
+  await inspector.waitFor()
   await review.press('Enter')
   await comparison.getByRole('button', { name: '저장본으로 되돌리기' }).press('Enter')
   await bar.waitFor({ state: 'detached' })
@@ -381,6 +404,10 @@ async function checkOfficeSettings(page, size, capture) {
     const rect = node.getBoundingClientRect()
     return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
   }), 'After restoring the saved version, the focused heading should be visible')
+  await route.click()
+  await inspector.waitFor()
+  assert.equal(await timing.getByTestId('pb-wake-NOW').getAttribute('aria-pressed'), 'true')
+  await inspector.getByRole('button', { name: '설정 닫기' }).click()
 }
 
 // The long Keeper sends one signal and receives another. A short name

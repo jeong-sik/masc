@@ -73,10 +73,16 @@
 
 /* Keep the full delivery choice above both banks when the space between
    sockets is narrower than its label. The cable keeps its own hit area. */
-.pb-connected .pb-connected-caption {
+.pb-connected-captions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-1);
   grid-column: 1 / -1;
   grid-row: 1;
-  justify-self: center;
+  min-width: 0;
+}
+.pb-connected .pb-connected-caption {
   max-width: 100%;
   min-width: 0;
   height: auto;

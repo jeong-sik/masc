@@ -231,8 +231,12 @@ function acrossColumns(
     const toMid = `M ${xy(from)} L ${xy(mid)}`
     return { pathD: `${toMid} L ${xy(to)}`, toMid, mid, arrow: { ...mid, deg: 0 }, isFeedback: false }
   }
-  const laneOffset = [0, 1, -1, 2, -2][lane % 5]! * Math.min(16, width / 10)
-  const x = (gap.left + gap.right) / 2 + laneOffset
+  // The arrow polygon extends 5.2px forward and 3.8px to either side,
+  // plus its stroke. Leave room even for the two outermost bends.
+  const centre = (gap.labels.left + gap.labels.right) / 2
+  const spread = Math.max(0, (gap.labels.right - gap.labels.left) / 2 - 5)
+  const laneOffset = [0, 1, -1, 2, -2][lane % 5]! * Math.min(16, width / 10, spread / 2)
+  const x = centre + laneOffset
   const dy = to.y - from.y
   const radius = Math.min(14, Math.abs(dy) / 2, width / 8)
   const turn = Math.sign(dy) * radius
@@ -244,13 +248,16 @@ function acrossColumns(
   const finish = step
     ? `V ${fmt(to.y - turn)} Q ${fmt(x)} ${fmt(to.y)} ${fmt(x + radius)} ${fmt(to.y)}`
     : `S ${fmt(x)} ${fmt(to.y)}, ${fmt(gap.right)} ${fmt(to.y)}`
-  // On a short straight cable the usual last-segment arrow would be
-  // underneath the receiving socket. Keep it in the open part of the line.
-  const arrow = dy === 0
-    ? { x: (gap.left + gap.right) / 2, y, deg: 0 }
-    : step
-      ? { x: (x + radius + to.x) / 2, y: to.y, deg: 0 }
-      : cubicPointAndAngle({ x, y }, { x, y: to.y }, { x, y: to.y }, { x: gap.right, y: to.y }, 0.8)
+  // Both shapes cross their midpoint vertically. Use it if the arrow at
+  // the receiving end would disappear under a socket. For a rise shorter
+  // than the arrow itself, keep the direction of the whole line instead.
+  const tail = step
+    ? { x: (x + radius + to.x) / 2, y: to.y, deg: 0 }
+    : cubicPointAndAngle({ x, y }, { x, y: to.y }, { x, y: to.y }, { x: gap.right, y: to.y }, 0.8)
+  const arrow = dy !== 0 && tail.x + 6 <= gap.labels.right
+    ? tail
+    : { x: dy === 0 ? centre : x, y,
+        deg: Math.abs(dy) < 12 ? Math.atan2(dy, width) * 180 / Math.PI : Math.sign(dy) * 90 }
   return { pathD: `${toMid} ${finish} H ${fmt(to.x)}`, toMid, mid: { x, y }, arrow, isFeedback: false }
 }
 
@@ -505,8 +512,9 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       : delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : '잘못된 연결'
     const width = Math.max(54, text.replace(/\s+/g, '').length * 11 + 20) + 14
     const x = clamp(item.mid.x, width / 2, layout.width - width / 2)
-    if (stops.some(({ tag }) => captionsOverlap(tag, { x, y: item.mid.y, width }))) return null
-    return { id: item.cable.id, text, tone: item.tone, x, y: item.mid.y, width, angle: item.arrow.deg }
+    const label = { id: item.cable.id, text, tone: item.tone, x, y: item.mid.y, width, angle: item.arrow.deg }
+    if (fitsBetweenBanks(label) && stops.some(({ tag }) => captionsOverlap(tag, label))) return null
+    return label
   }
   const selection = caption(drawn.find(item => item.isSelected))
   const over = caption(drawn.find(item => item.isHovered && !item.isSelected))
@@ -515,9 +523,12 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   // Only a selection or a preview may add a row. Hovering must never
   // shift the wire away from the pointer. The wire retains its full title.
   const reason = stops.find(entry => entry.separate)
-  const above = reason
-    ? { id: reason.item.cable.id, text: previewStopLabel[reason.stop], tone: 'ochre' }
-    : picked ? null : selection
+  // A preview stays put when the reader selects a different connection.
+  // Its reason and the selected delivery must each open their own cable.
+  const above = [
+    ...(reason ? [{ id: reason.item.cable.id, text: previewStopLabel[reason.stop], tone: 'ochre', stop: true }] : []),
+    ...(selection && !picked ? [{ ...selection, stop: false }] : []),
+  ]
   const overlap = picked && hover && captionsOverlap(picked, hover)
   const hasFocus = drawn.some((item) => item.isSelected || item.isHovered || item.isChipFocused)
 
@@ -726,17 +737,21 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         </g>
       `)}
     </svg>
-    ${above && html`
-      <button type="button" className=${`pb-btn pb-connected-caption pb-cable--${above.tone}`}
-        data-pb-cable-settings-opener="true"
-        onClick=${(event: MouseEvent) => {
-          event.stopPropagation()
-          props.onInspectCable(above.id)
-        }}>
-        <span data-stop-for=${reason ? above.id : undefined}
-          data-caption-for=${reason ? undefined : above.id}>${above.text}</span>
-        <span>연결 보기 <span aria-hidden="true">→</span></span>
-      </button>
+    ${above.length > 0 && html`
+      <div className="pb-connected-captions">
+        ${above.map(label => html`
+          <button key=${label.id} type="button" className=${`pb-btn pb-connected-caption pb-cable--${label.tone}`}
+            data-pb-cable-settings-opener="true"
+            onClick=${(event: MouseEvent) => {
+              event.stopPropagation()
+              props.onInspectCable(label.id)
+            }}>
+            <span data-stop-for=${label.stop ? label.id : undefined}
+              data-caption-for=${label.stop ? undefined : label.id}>${label.text}</span>
+            <span>연결 보기 <span aria-hidden="true">→</span></span>
+          </button>
+        `)}
+      </div>
     `}
   `
 }

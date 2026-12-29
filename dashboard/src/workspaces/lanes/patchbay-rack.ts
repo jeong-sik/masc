@@ -1149,8 +1149,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canPlan) return
     menu.close()
     desk.dropDelete()
-    dropCable()
-    focus.deselectCable()
+    // The summary and the selected cable both belong to the document
+    // being replaced. A stale pin would consume the first click on it.
+    focus.clear()
     if (draft === null) moves.startNew(next)
     else {
       if (cause === 'plan') rememberBeforePlan(draft)

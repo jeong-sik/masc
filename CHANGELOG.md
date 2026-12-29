@@ -2,6 +2,11 @@
 
 ## [0.94.0] - 2026-12-29
 
+### Upgrade notes
+
+- On a supported Apple Silicon Mac with Lima 2, the installer now defaults to `--workspace-pool auto`. It can start a Linux worker VM that stays running (2 CPUs, 3 GiB of RAM, 16 GiB virtual disk). After a successful guest check and configuration save, new Keepers created without sandbox options get offline Firecracker guests on demand. An operator-configured pool and a saved opt-out are respected. Use an explicit sandbox for a Keeper that needs internet access, or install with `--workspace-pool off` to skip automatic provisioning and assignment. (#64519, #64528)
+- An Apple container Keeper may wait for your work-volume choice before its sandbox starts. Keep the original volume if you may roll back to 0.93.0. See the [0.93 to 0.94 upgrade guide (Korean)](https://github.com/jeong-sik/masc/blob/v0.94.0/docs/guides/upgrade-0.93-to-0.94.ko.md) for volume choices and rollback details. (#63116)
+
 ### Added
 
 - The operator tool `masc_sandbox_volume_choose_again` asks again which work volume an Apple container Keeper uses: stay, copy the older volume other workspaces may share, change to another volume of this Keeper that is still there, or start empty. The Keeper goes on with its present volume until the answer, which applies the next time its sandbox starts. When a copy fails or the server stops during it, the Keeper goes on with its present volume and the operator is asked again. No volume a Keeper worked on is deleted and no files are merged.

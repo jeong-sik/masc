@@ -38,18 +38,18 @@ let structured_content_of_result ~protocol (result : Tool_result.result) : Yojso
 (* Every signed-in reader is given this row, and a call can carry words meant for
    one Keeper or one person. So the row names the tool and the task, takes
    nothing else from the request, and of a failure says only that it failed. *)
-let activity_tool_called_payload ~tool_name ~success ~duration_ms ~source arguments =
+let activity_tool_called_payload ~tool_name ~disposition ~duration_ms ~source arguments =
   let task_id =
     Option.bind (Json_util.get_string_nonempty arguments "task_id") (fun task_id ->
       Result.to_option (Validation.Task_id.validate task_id))
   in
   `Assoc
-    [ "tool_name", `String tool_name
-    ; "success", `Bool success
+    (Tool_execution_row.outcome_fields disposition
+     @ [ "tool_name", `String tool_name
     ; "duration_ms", `Int duration_ms
     ; "source", `String source
     ; "task_id", Json_encode.string_opt (Option.map Validation.Task_id.to_string task_id)
-    ]
+    ])
   |> Safe_ops.sanitize_json_utf8
 ;;
 
@@ -580,7 +580,8 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
   let result = retain_runtime_mcp_observation ~keeper_entry ~tool_name:name
       ~arguments ~start_time execution_result in
   let attempts = 1 in
-  let success = not (Tool_result.is_failed result)
+  let disposition = Tool_measurement.disposition result in
+  let wire_ok = not (Tool_result.is_failed result)
   and message = Tool_result.message result
   in
   let duration_ms = int_of_float (Tool_timing.elapsed_ms start_time) in
@@ -644,7 +645,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
    | Some _, None | None, _ -> None
   in
   Audit_log.log_tool_call config
-    ~agent_id:agent_name ~tool_name:name ~success ~error_msg:error_detail
+    ~agent_id:agent_name ~tool_name:name ~disposition ~error_msg:error_detail
     ?trace_id:otel_trace_id ();
   (match failure_observation with
    | None -> ()
@@ -706,7 +707,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
   (* Track tool call in telemetry *)
   (try
      Telemetry_eio.track_tool_called config
-       ~tool_name:telemetry_tool_name ~agent_id:agent_name ~success
+       ~tool_name:telemetry_tool_name ~agent_id:agent_name ~disposition
        ~duration_ms
        ~source:(Tool_registry.string_of_source source)
        ?session_id:telemetry_session_id
@@ -722,7 +723,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
    | exn -> Mcp_server_eio_helpers.log_mcp_exn ~label:"telemetry tracking failed" exn);
 
   (* Otel_metric_store: record errors for failed tool calls *)
-  if not success then
+  if Tool_result.is_failed result then
     Otel_metric_store.record_error ~error_type:name ();
   record_mcp_server_operation_duration result ~duration_ms;
 
@@ -733,7 +734,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
   let activity_payload =
     activity_tool_called_payload
       ~tool_name:name
-      ~success
+      ~disposition
       ~duration_ms
       ~source:(Tool_registry.string_of_source source)
       arguments
@@ -748,7 +749,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
       ~kind:
         (Activity_event_kind.to_string (Tool_execution External_tool_called))
       ~payload:activity_payload
-      ~tags:(if success then ["tool"; "success"] else ["tool"; "failure"])
+      ~tags:["tool"; Tool_execution_row.outcome_tag disposition]
       ())
   with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
     Mcp_server_eio_helpers.log_mcp_exn ~label:"activity graph emit failed" exn);
@@ -770,7 +771,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
   (* The projection the official-client MCP bridge answers with, so both MCP
      servers show a client the same items for the same result. *)
   let content_items, is_error =
-    Runtime_official_client_tool.mcp_tool_result_content ~success ~content:message
+    Runtime_official_client_tool.mcp_tool_result_content ~success:wire_ok ~content:message
       ~content_blocks:(content_blocks_of_result result)
   in
   let structured_content = structured_content_of_result ~protocol result in
@@ -834,16 +835,16 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
         ("_meta", `Assoc (call_meta @ List.filter (fun (key, _) -> not (List.mem_assoc key call_meta)
           && not (String.equal key "io.modelcontextprotocol/serverInfo")) worker_meta))
         :: List.remove_assoc "_meta" fields in
-  let result = make_response ~id (`Assoc result_fields) in
+  let response = make_response ~id (`Assoc result_fields) in
 
-  maybe_emit_resource_notifications ~success ~tool_name:name;
+  maybe_emit_resource_notifications ~success:(Tool_result.is_success result) ~tool_name:name;
 
   (* Log result *)
   let preview =
     String_util.utf8_safe ~max_bytes:83 ~suffix:"..." message |> String_util.to_string
   in
   let preview = String.map (function '\n' -> ' ' | c -> c) preview in
-  let outcome = if success then Tool_result.Ok else Tool_result.Error in
+  let outcome = Tool_measurement.terminal_outcome disposition in
   Log.Mcp.emit (Tool_result.log_level_of_tool_call_outcome outcome)
     ~details:
       (`Assoc
@@ -854,11 +855,12 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
           ("request_id", request_id_json);
           ("session_id", mcp_session_detail);
           ("agent_name", `String agent_name);
-          ("outcome", `String (Tool_result.string_of_tool_call_outcome outcome));
-          ("success", `Bool success);
+          ("outcome", `String status);
+          ("disposition", Tool_measurement.disposition_to_yojson disposition);
+          ("success", Json_encode.bool_opt (Tool_measurement.terminal_success disposition));
           ("duration_ms", `Int duration_ms);
           ("attempts", `Int attempts);
         ])
     (Printf.sprintf "%s -> %s" name preview);
 
-  result
+  response

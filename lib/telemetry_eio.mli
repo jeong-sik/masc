@@ -52,7 +52,7 @@ type event =
     }
   | Tool_called of {
       tool_name : string;
-      success : bool;
+      disposition : Tool_measurement.disposition;
       duration_ms : int;
       agent_id : string option; [@default None]
       source : string option; [@default None]
@@ -77,12 +77,18 @@ type tool_usage_stats = {
   count : int;
   success_count : int;
   failure_count : int;
+  deferred_count : int;
   last_used_at : float option;
 }
 
+type usage_coverage =
+  | Store_missing
+  | Store_unreadable
+  | Scanned of { skipped_rows : int; truncated : bool }
+
 type tool_usage_summary = {
   telemetry_path : string;
-  telemetry_available : bool;
+  coverage : usage_coverage;
   total_calls : int;
   stats_by_tool : (string, tool_usage_stats) Hashtbl.t;
 }
@@ -98,6 +104,10 @@ val event_to_json : event -> Yojson.Safe.t
     payload shape directly. *)
 
 val summarize_tool_usage : config -> tool_usage_summary
+
+val usage_summary_fields : tool_usage_summary -> (string * Yojson.Safe.t) list
+(** Report dropped physical rows and any older data outside the observation
+    window. Counts cover the readable rows only. *)
 
 val tool_usage_fields :
   tool_usage_summary -> string -> (string * Yojson.Safe.t) list
@@ -124,7 +134,7 @@ val track_task_completed :
 val track_tool_called :
   config ->
   tool_name:string ->
-  success:bool ->
+  disposition:Tool_measurement.disposition ->
   duration_ms:int ->
   ?agent_id:string ->
   ?source:string ->
@@ -139,6 +149,6 @@ val track_tool_called :
   ?stderr_excerpt:string ->
   unit ->
   unit
-(** When [success = false] and [error_kind] is provided, additionally
+(** When [disposition = Failed] and [error_kind] is provided, additionally
     emits a paired [Error_occurred] row with a context envelope built
     from the non-empty optional fields (#10358). *)

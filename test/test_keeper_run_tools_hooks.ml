@@ -2373,7 +2373,7 @@ let test_production_post_tool_hook_cancellation_releases_next_completion () =
            ~keeper_turn_id:1
            ~on_tool_executed:
              (fun
-               ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_ ~execution_evidence:_ ~observation:_ ~success:_
+               ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_ ~execution_evidence:_ ~observation:_ ~disposition:_
                ~duration_ms:_ ~provider:_ ~typed_outcome:_ ->
                serialize (fun () ->
                  incr observation_count;
@@ -2510,7 +2510,7 @@ let test_canonical_fact_precedes_stalled_observer () =
               ~trace_id:(keeper_name ^ "-trace") ~keeper_turn_id:19
               ~attribute_tool_input:(fun ~tool_name:_ _ -> incr attributions; !current_attribution)
               ~on_tool_executed:(fun ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_
-                  ~execution_evidence:_ ~observation ~success:_ ~duration_ms:_
+                  ~execution_evidence:_ ~observation ~disposition:_ ~duration_ms:_
                   ~provider:_ ~typed_outcome:_ ->
                 check bool "observer receives captured attribution" true
                   (Option.exists (fun (value : Tool_observation.t) -> value.attribution = captured) observation);

@@ -118,7 +118,7 @@ let make_hooks
         fun ~task_id:_ ~response_id:_ ~ordinal:_ ~model:_ _ -> ())
     ?attribute_tool_input
     ?(on_tool_executed : Tool_call.on_executed =
-        fun ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_ ~execution_evidence:_ ~observation:_ ~success:_
+        fun ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_ ~execution_evidence:_ ~observation:_ ~disposition:_
           ~duration_ms:_ ~provider:_ ~typed_outcome:_ -> ())
     ?tool_result_commit_required
     ?on_tool_result_ready

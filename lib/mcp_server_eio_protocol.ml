@@ -467,10 +467,7 @@ let handle_list_tools_eio
             ~key:tool_usage_meta_key
             (match usage_summary with
              | Some summary ->
-               [ "usageTelemetryAvailable", `Bool summary.telemetry_available
-               ; "usageTelemetryPath", `String summary.telemetry_path
-               ; "usageTotalCalls", `Int summary.total_calls
-               ]
+               Telemetry_eio.usage_summary_fields summary
              | None -> []))
     in
     let result_fields = result_fields @ [ "_meta", `Assoc meta_fields ] in
@@ -675,7 +672,7 @@ let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_sessi
      ]
      @
      match outcome with
-     | Some value -> [ "outcome", `String value ]
+     | Some value -> [ "outcome", `String value; "outcome_scope", `String "protocol" ]
      | None -> [])
 ;;
 

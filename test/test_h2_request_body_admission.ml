@@ -624,7 +624,7 @@ let test_mcp_rbac_refusal_preserves_request_ids () =
   check string "non-public audit identifies the canonical Worker actor"
     (Masc_test_rbac_fixture.worker_actor fx) audit_entry.agent_id;
   check bool "non-public audit records failure" true
-    (match audit_entry.outcome with Masc.Audit_log.Failure _ -> true | Masc.Audit_log.Success -> false);
+    (match audit_entry.outcome with Masc.Audit_log.Failure _ -> true | Masc.Audit_log.Success | Masc.Audit_log.Deferred -> false);
   check string "non-public audit marks its surface" "non_public"
     Yojson.Safe.Util.(audit_entry.details |> member "surface" |> to_string);
   let rejected_request = Yojson.Safe.to_string

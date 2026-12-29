@@ -268,10 +268,17 @@ let tool_call_event (e : Activity_graph.event) : timeline_event =
   let tool_name =
     Safe_ops.json_string ~default:"unknown" "tool_name" e.payload
   in
-  (* The emitter always records success, so a missing or unreadable field
-     means the row is damaged. Defaulting to true rendered such a row as a
-     succeeded call. Carry the uncertainty instead. *)
-  let success = Safe_ops.json_bool_opt "success" e.payload in
+  let disposition = Yojson.Safe.Util.member "disposition" e.payload in
+  let success =
+    match Tool_measurement.disposition_of_yojson disposition with
+    | Ok value -> Tool_measurement.terminal_success value
+    | Error _ ->
+      (* A negative acknowledgement still identifies a failed call. A
+         positive one alone cannot distinguish completion from deferral. *)
+      (match Safe_ops.json_bool_opt "success" e.payload with
+       | Some false -> Some false
+       | Some true | None -> None)
+  in
   let duration_ms =
     Safe_ops.json_int ~default:0 "duration_ms" e.payload
   in
@@ -289,6 +296,7 @@ let tool_call_event (e : Activity_graph.event) : timeline_event =
       `Assoc
         [
           ("tool_name", `String tool_name);
+          ("disposition", disposition);
           ("success", Json_encode.bool_opt success);
           ("duration_ms", `Int duration_ms);
           ("source", Json_encode.string_opt source_str);

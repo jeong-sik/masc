@@ -913,6 +913,7 @@ let a_person_keeps_patches_over_mcp () =
         ( row.agent_id
         , match row.outcome with
           | Masc.Audit_log.Success -> "done"
+          | Masc.Audit_log.Deferred -> "deferred"
           | Masc.Audit_log.Failure reason -> reason ))
     in
     let account browser = User_id.to_string (user_of t browser) in

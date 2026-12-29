@@ -16,7 +16,7 @@ val emit_tool_exec :
   config:Workspace_utils.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   tool_name:string ->
-  success:bool ->
+  disposition:Tool_measurement.disposition ->
   duration_ms:int ->
   typed_outcome:Keeper_tool_outcome.t option ->
   provider:string ->
@@ -34,4 +34,4 @@ val emit_tool_exec :
     never substituted for either turn id. Every signed-in reader is given the
     event, so an outcome that carries text of the call, an error's reason or a
     conflicting resource, is written as null, and so is a [task_id] that is not
-    a well-formed id; [success] still says how the call ended. *)
+    a well-formed id; [disposition] says how the call ended. *)

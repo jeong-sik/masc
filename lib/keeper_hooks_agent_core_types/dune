@@ -5,4 +5,4 @@
  (public_name masc.keeper_hooks_agent_core_types)
  (wrapped false)
  (modules keeper_hooks_agent_core_types)
- (libraries masc.agent_core masc.masc_log masc.types_boundary yojson))
+ (libraries masc.agent_core masc.masc_log masc.types_boundary masc.tool_types yojson))

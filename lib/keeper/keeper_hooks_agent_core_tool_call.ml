@@ -17,7 +17,7 @@ type on_executed =
   progress_io_fingerprints:Keeper_tool_progress_identity.io_fingerprints option ->
   execution_evidence:Yojson.Safe.t option ->
   observation:Tool_observation.t option ->
-  success:bool ->
+  disposition:Tool_measurement.disposition ->
   duration_ms:float ->
   provider:string ->
   typed_outcome:Keeper_tool_outcome.t option ->
@@ -391,11 +391,16 @@ let answered t ~invocation ~tool_name ~input ~(output : Agent_core.Types.tool_re
     ~out_len
     ~outcome:wire_outcome
     ~disposition:carried.disposition;
+  let disposition =
+    match carried.disposition with
+    | Some actual -> Tool_measurement.disposition actual
+    | None -> if succeeded then Tool_measurement.Completed else Tool_measurement.Failed
+  in
   let summary =
     tool_execution_summary
       ~tool_name
       ~model:(current_keeper_model !(t.meta_ref))
-      ~success:succeeded
+      ~disposition
       ~duration_ms
   in
   record_keeper_tool_duration_metric ~keeper_name summary;
@@ -465,7 +470,7 @@ let answered t ~invocation ~tool_name ~input ~(output : Agent_core.Types.tool_re
       ~progress_io_fingerprints
       ~execution_evidence
       ~observation
-      ~success:succeeded
+      ~disposition
       ~duration_ms:summary.duration_ms
       ~provider:summary.provider
       ~typed_outcome

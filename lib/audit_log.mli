@@ -19,6 +19,7 @@ type config = Workspace_utils.config
 
 type outcome =
   | Success
+  | Deferred
   | Failure of string
 
 type gate_audit_decision =
@@ -88,7 +89,7 @@ val log_tool_call :
   config ->
   agent_id:string ->
   tool_name:string ->
-  success:bool ->
+  disposition:Tool_measurement.disposition ->
   error_msg:string option ->
   ?trace_id:string ->
   unit -> unit
@@ -97,7 +98,7 @@ val log_non_public_tool_call :
   config ->
   agent_id:string ->
   tool_name:string ->
-  success:bool ->
+  disposition:Tool_measurement.disposition ->
   error_msg:string option ->
   ?details:Yojson.Safe.t ->
   ?trace_id:string ->

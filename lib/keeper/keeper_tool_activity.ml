@@ -2,7 +2,7 @@ let emit_tool_exec
       ~config
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~tool_name
-      ~success
+      ~disposition
       ~duration_ms
       ~typed_outcome
       ~provider
@@ -21,8 +21,8 @@ let emit_tool_exec
            (Activity_event_kind.to_string (Tool_execution Keeper_in_turn_tool_executed))
          ~payload:
            (`Assoc
-               [ "tool_name", `String tool_name
-               ; "success", `Bool success
+               (Tool_execution_row.outcome_fields disposition
+                @ [ "tool_name", `String tool_name
                ; "duration_ms", `Int duration_ms
                ; ( "typed_outcome"
                  , match typed_outcome with
@@ -51,8 +51,8 @@ let emit_tool_exec
                    |> Option.map Keeper_id.Task_id.to_string
                    |> Json_encode.string_opt )
                ; "source", `String "keeper_in_turn"
-               ])
-         ~tags:[ "tool"; "keeper"; (if success then "success" else "failure") ]
+               ]))
+         ~tags:[ "tool"; "keeper"; Tool_execution_row.outcome_tag disposition ]
          ()
         : Activity_graph.event)
   with

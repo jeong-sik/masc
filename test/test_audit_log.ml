@@ -24,7 +24,7 @@ let test_non_public_details_deduplicate_canonical_keys () =
     (fun () ->
       let config = Workspace.default_config base_dir in
       Audit_log.log_non_public_tool_call config ~agent_id:"codex"
-        ~tool_name:"masc_status" ~success:true ~error_msg:None
+        ~tool_name:"masc_status" ~disposition:Tool_measurement.Deferred ~error_msg:None
         ~details:
           (`Assoc
              [
@@ -38,6 +38,8 @@ let test_non_public_details_deduplicate_canonical_keys () =
         | [ entry ] -> entry
         | _ -> fail "expected one audit entry"
       in
+      check bool "private audit distinguishes deferral" true
+        (entry.outcome = Audit_log.Deferred);
       check string "canonical surface wins" "non_public"
         Yojson.Safe.Util.(entry.details |> member "surface" |> to_string);
       check string "canonical tool name wins" "masc_status"

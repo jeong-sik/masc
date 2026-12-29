@@ -14,10 +14,12 @@
 
 type outcome =
   | Success
+  | Deferred
   | Failure of string
 
 let outcome_status_string = function
   | Success -> "success"
+  | Deferred -> "deferred"
   | Failure _ -> "failure"
 
 type gate_audit_decision =
@@ -109,7 +111,7 @@ let action_to_string = function
   | Custom name -> "custom:" ^ name
 
 let outcome_to_json = function
-  | Success -> `Assoc [("status", `String (outcome_status_string Success))]
+  | (Success | Deferred) as outcome -> `Assoc [("status", `String (outcome_status_string outcome))]
   | Failure reason -> `Assoc [
       ("status", `String (outcome_status_string (Failure reason)));
       ("reason", `String reason);
@@ -172,6 +174,7 @@ let audit_entry_id ~timestamp ~agent_id ~action =
 let audit_severity ~action ~outcome =
   match outcome with
   | Failure _ -> "warn"
+  | Deferred -> "info"
   | Success ->
     (match action with
      | GateDecision (Gate_deny | Gate_unauthorized) -> "warn"
@@ -340,19 +343,22 @@ let log_broadcast config ~agent_id ~message_preview () =
     ~details:(`Assoc [("preview", `String preview)])
     ~outcome:Success ()
 
-let outcome_of ~success ~error_msg =
-  if success then Success else Failure (Option.value error_msg ~default:"unknown")
+let outcome_of ~disposition ~error_msg =
+  match disposition with
+  | Tool_measurement.Completed -> Success
+  | Tool_measurement.Deferred -> Deferred
+  | Tool_measurement.Failed -> Failure (Option.value error_msg ~default:"unknown")
 
-let log_tool_call config ~agent_id ~tool_name ~success ~error_msg ?trace_id () =
+let log_tool_call config ~agent_id ~tool_name ~disposition ~error_msg ?trace_id () =
   log_action config ~agent_id ~action:(ToolCall tool_name) ?trace_id
-    ~outcome:(outcome_of ~success ~error_msg) ()
+    ~outcome:(outcome_of ~disposition ~error_msg) ()
 
 let remove_assoc_keys keys fields =
   List.filter (fun (key, _) -> not (List.mem key keys)) fields
 
-let log_non_public_tool_call config ~agent_id ~tool_name ~success ~error_msg
+let log_non_public_tool_call config ~agent_id ~tool_name ~disposition ~error_msg
     ?(details : Yojson.Safe.t = `Null) ?trace_id () =
-  let outcome = outcome_of ~success ~error_msg in
+  let outcome = outcome_of ~disposition ~error_msg in
   let details =
     match details with
     | `Assoc fields ->

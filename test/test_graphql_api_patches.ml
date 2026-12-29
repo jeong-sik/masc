@@ -1517,6 +1517,7 @@ let patch_rows config =
     , Yojson.Safe.to_string row.details
     , match row.outcome with
       | Masc.Audit_log.Success -> "done"
+      | Masc.Audit_log.Deferred -> "deferred"
       | Masc.Audit_log.Failure reason -> reason ))
 
 (* A deleted patch leaves no file, so the audit rows alone say who removed it

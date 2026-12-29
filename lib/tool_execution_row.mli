@@ -5,6 +5,9 @@
     in the row says who may read them. The writers leave them out. The log still
     holds rows from before they did, so a read that judges no reader asks here. *)
 
+val outcome_fields : Tool_measurement.disposition -> (string * Yojson.Safe.t) list
+val outcome_tag : Tool_measurement.disposition -> string
+
 val is_call_metadata : string * Yojson.Safe.t -> bool
 (** Whether a field of the row's payload is known to hold no text of the call's
     request, result or error. *)

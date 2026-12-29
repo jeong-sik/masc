@@ -504,6 +504,44 @@ let has_field key = function
   | _ -> false
 ;;
 
+let test_deferred_tool_observations () =
+  with_call_tool_state (fun env sw state ->
+    let config = Masc.Mcp_server.workspace_config state in
+    let tool_name = "masc_status" in
+    let start_time = Tool_timing.start () in
+    let response = call_with_result ~env ~sw state
+        (Tool_result.make_deferred ~tool_name ~start_time ()) in
+    check bool "accepted protocol response" false
+      U.(result_fields response |> member "isError" |> to_bool);
+    check string "envelope is open" "deferred"
+      U.(result_envelope response |> member "status" |> to_string);
+    (match Masc_test_deps.Audit_rows.read config
+           |> List.filter (Masc_test_deps.Audit_rows.has_action (Masc.Audit_log.ToolCall tool_name)) with
+     | [ row ] -> check bool "audit preserves deferral" true (row.outcome = Masc.Audit_log.Deferred)
+     | rows -> failf "expected one tool audit, got %d" (List.length rows));
+    let kind = Activity_event_kind.(to_string (Tool_execution External_tool_called)) in
+    (match Public_activity_window.read config with
+     | Error error -> fail (Dated_jsonl.read_error_to_string error)
+     | Ok window ->
+       match List.filter (fun (e : Activity_graph.event) -> String.equal e.kind kind) window.events with
+       | [ row ] ->
+         check yojson "activity has no terminal result" `Null U.(row.payload |> member "success");
+         check string "activity preserves deferral" "deferred"
+           U.(row.payload |> member "disposition" |> to_string);
+         check (list string) "tag is not terminal" [ "deferred"; "tool" ]
+           (List.sort String.compare row.tags)
+       | rows -> failf "expected one tool event, got %d" (List.length rows));
+    let call result = ignore (call_with_result ~env ~sw state result : Yojson.Safe.t) in
+    call (Tool_result.make_ok ~tool_name ~start_time ());
+    call (Tool_result.make_err ~tool_name ~start_time ~class_:Tool_result.Runtime_failure "failed");
+    let usage = Masc.Telemetry_eio.summarize_tool_usage config in
+    let stats = Hashtbl.find usage.stats_by_tool tool_name in
+    check int "one event per dispatch" 3 stats.count;
+    check int "only completed" 1 stats.success_count;
+    check int "only failed" 1 stats.failure_count;
+    check int "deferred separately" 1 stats.deferred_count)
+;;
+
 let test_free_form_failure_text_does_not_control_response () =
   with_call_tool_state (fun env sw state ->
     List.iter
@@ -1604,6 +1642,8 @@ let () =
             test_threads_exact_mcp_invocation_identity;
           test_case "media blocks become MCP items" `Quick test_media_blocks_become_mcp_items;
           test_case "media MCP cannot carry is named" `Quick test_media_mcp_cannot_carry_is_named;
+          test_case "deferred dispatch is accepted and remains open" `Quick
+            test_deferred_tool_observations;
           test_case "the activity row of a call has none of its words" `Quick
             test_the_activity_row_of_a_call_has_none_of_its_words;
           test_case "failure observation follows typed failed payload" `Quick

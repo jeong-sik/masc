@@ -124,18 +124,23 @@ let content ~presentation ~base_path ~keeper_name ~observe ~resolve ~fields (fil
     (* Reading and hashing the stored video may occupy a domain for a
        large upload. The renderer itself runs on the requesting fiber. *)
     let* raw_bytes = Systhread_host.run ~label:__FUNCTION__ raw in
-    let no_frame () =
+    let no_frame reason =
+      (* A converter error may contain a private path or stderr. Keep
+         diagnostics on the host and give the caller the stable reason. *)
+      Log.Keeper.warn ~keeper_name "video poster unavailable: %s"
+        (Keeper_request_failure.sanitize_person_text reason);
       unavailable "A first frame could not be read from this video"
         (data (`Assoc ["status", `String "unavailable"; "reason", `String "video_poster_unavailable"]))
     in
     match extract store ~meta ~raw_bytes with
-    | Error _ -> no_frame ()
+    | Error error -> no_frame (Attachment_store.derivative_error_to_string error)
     | Ok (mime, bytes) ->
       match Keeper_vision_tool.readable_image bytes with
       | Ok image when String.equal mime (Image_format.wire_mime image.format)
                       && String.equal mime "image/png" ->
         image_result ~reading:(`Assoc ["status", `String "poster"; "frame", `String "first"]) image
-      | Ok _ | Error _ -> no_frame ()
+      | Ok _ -> no_frame "poster output was not a PNG of the declared type"
+      | Error error -> no_frame (Keeper_vision_tool.image_refusal_to_string error)
 ;;
 
 let respond ~presentation ~source ~base_path ~keeper_name ~observe ~resolve ~standing ~bound

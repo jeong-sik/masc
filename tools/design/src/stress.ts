@@ -76,16 +76,18 @@ async function change(run: Drawing['run'], stress: Stress, at: string | null, la
 function came(before: Seen, after: Seen): Map<string, string> {
   const wordsIn = ({ nodes, worn: { looks, dresses } }: Seen) => new Map(nodes.map(({ mark, words }): [string, string] => {
     const look = looks[mark], worn = look && dresses[look.dress], styled = [worn?.before, worn?.after].flatMap(part => /"([^"]*)"/.exec(part?.['content'] ?? '')?.[1] ?? [])
-    return [mark, [words, ...styled].filter(text => /[\p{L}\p{N}]/u.test(text)).join(' ')]
+    return [mark, [words, ...styled].filter(text => /\p{L}/u.test(text)).join(' ')]
   }))
   const was = wordsIn(before)
   return new Map([...wordsIn(after)].filter(([mark, words]) => words && words !== was.get(mark)))
 }
 
-/** Words that came in the neighbourhood of a list are its own. Others are said of all lists. */
+/** A list needs its own visible message or an explicit link to one. */
 function answered(lists: readonly Emptied[], words: ReadonlyMap<string, string>): Bare[] {
-  const near = new Set(lists.flatMap(l => l.near)), shared = words.keys().find(mark => !near.has(mark))
-  return lists.map(list => { const at = list.near.find(mark => words.has(mark)) ?? shared; return { ...list, says: at === undefined ? undefined : { at, words: words.get(at)! } } })
+  return lists.map(list => {
+    const at = list.near.find(mark => words.has(mark))
+    return { ...list, says: at === undefined ? undefined : { at, words: words.get(at)! } }
+  })
 }
 
 /** It depends on the words, and those were made by rule. */

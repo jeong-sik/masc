@@ -180,8 +180,8 @@ function Dimensions({ item, move, preview }: { item: MeasuredElement } & Placeme
       display(left, position?.x ?? shiftedPixel(item.x, by?.x ?? 0))
       display(top, position?.y ?? shiftedPixel(item.y, by?.y ?? 0))
     }
-    if (preview) return preview.subscribe(show)
-    show(null)
+    if (!preview) return show(null)
+    return preview.subscribe(show)
   }, [item, preview, by])
   return html`
     <dl className="db-geometry" aria-label="요소 위치와 크기">

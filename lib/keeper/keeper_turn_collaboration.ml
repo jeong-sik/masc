@@ -36,26 +36,6 @@ type t = { branches : branch list; partial : bool }
 let summary (turn : Log_turn.t) =
   { turn_ref = turn.turn_ref; opened_at = turn.opened_at; closed_at = turn.closed_at }
 
-(* Read only complete typed acceptances for this built-in. Never parse
-   agent prose, a prefix of a request, or a tool status lookup as a launch. *)
-let dispatched row =
-  let open Option.Syntax in
-  match Safe_ops.json_member_opt "truncated_to" row with
-  | Some _ -> None
-  | None ->
-    let* output = Safe_ops.json_string_opt "output" row in
-    (* The ledger may replace a large request with a text preview. *)
-    let input =
-      match Safe_ops.json_member_opt "input" row with
-      | Some (`String _) -> None
-      | other -> other
-    in
-    let* receipt = Keeper_delegate_receipt.of_result ~input ~output in
-    (match receipt.admission with
-     | New -> Some (receipt.target, receipt.operation_id)
-     | Existing -> None)
-;;
-
 let readable reads_keeper name =
   Keeper_config.validate_name name && reads_keeper name
 
@@ -65,10 +45,11 @@ let launches ~reads_keeper rows =
         | Recorded_failed | Recorded_deferred -> acc
         | Recorded_malformed | Recorded_unsettled -> keys, true
         | Recorded_succeeded ->
-            match dispatched row with
-            | Some ((peer, _) as key) when readable reads_keeper peer ->
-                Key.add key () keys, partial
-            | Some _ | None -> keys, true)
+            match Keeper_delegate_receipt.of_ledger row with
+            | Some { admission = New; target; operation_id } when readable reads_keeper target ->
+                Key.add (target, operation_id) () keys, partial
+            | Some { admission = Existing; _ } -> acc
+            | Some { admission = New; _ } | None -> keys, true)
     (Key.empty, false) rows
 
 (* A returned answer can be consumed on a much later turn. Scan the log

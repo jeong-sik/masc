@@ -1,5 +1,10 @@
+type delegation =
+  | No_receipt
+  | Receipt of { target : string; operation_id : string; admission : [ `New | `Existing ] }
+
 type outcome =
   | Ok_call
+  | Delegate_call of delegation
   | Posted_call of
       { post : Keeper_surface_post.posted
       ; recorded_at : string option
@@ -66,7 +71,7 @@ let display_calls ~limit turn =
     List.fold_left (fun (n, refusal) (call : call) ->
       match call.outcome with
       | Failed_call _ -> n + 1, Some (n + 1)
-      | Ok_call | Posted_call _ | Deferred_call | Unrecorded_call -> n + 1, refusal)
+      | Ok_call | Delegate_call _ | Posted_call _ | Deferred_call | Unrecorded_call -> n + 1, refusal)
       (0, None) turn.calls
   in
   (* The first call owns one slot. If the newest refusal is outside the
@@ -118,8 +123,15 @@ let provenance_of_row json =
 
    A row that does not say how the call ended is [Unrecorded_call], not a
    refusal: only a refusal carries its input back to the keeper. *)
-let outcome_of_row json =
+let outcome_of_row ~tool json =
   match Tool_result.recorded_call_outcome json with
+  | Tool_result.Recorded_succeeded
+    when String.equal tool (Keeper_tool_name.to_string Keeper_delegate) ->
+    (match Keeper_delegate_receipt.of_ledger json with
+     | None -> Delegate_call No_receipt
+     | Some { target; operation_id; admission } ->
+       let admission = match admission with New -> `New | Existing -> `Existing in
+       Delegate_call (Receipt { target; operation_id; admission }))
   | Tool_result.Recorded_succeeded ->
     (match Keeper_surface_post.recorded_post json with
      | None -> Ok_call
@@ -160,7 +172,7 @@ let call_of_row ~source_position json =
   | None -> None
   | Some tool ->
     Some { tool; input = input_of_row json; provenance = provenance_of_row json;
-           source_position; outcome = outcome_of_row json }
+           source_position; outcome = outcome_of_row ~tool json }
 ;;
 
 type execution_identity = Recorded_trace of string | Unattributed_occurrence of int
@@ -319,7 +331,7 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
            List.fold_left
              (fun by_key (call : call) ->
                 match call.outcome with
-                | Ok_call | Posted_call _ | Deferred_call | Unrecorded_call -> by_key
+                | Ok_call | Delegate_call _ | Posted_call _ | Deferred_call | Unrecorded_call -> by_key
                 | Failed_call detail ->
                   let unknown_turn =
                     match call.provenance.task_id, call.provenance.trace_id with
@@ -409,7 +421,7 @@ let externalize_failures ~base_path ~keeper_name ~tools turns =
     let turns = List.map (fun (turn : turn) ->
       let calls = List.map (fun (call : call) ->
         match call.outcome, call.input with
-        | (Ok_call | Posted_call _ | Deferred_call | Unrecorded_call),
+        | (Ok_call | Delegate_call _ | Posted_call _ | Deferred_call | Unrecorded_call),
           (Arguments _ | Artifact_reference | Unstated_input) -> call
         (* Neither such an input nor its refusal text is rendered, so nothing
            is stored for them. *)

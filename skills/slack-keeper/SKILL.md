@@ -149,6 +149,7 @@ Slack 이 거절한 것은 `Slack API error: invalid_blocks` 로 시작하고 `[
 
 - `keeper_surface_read`에 `surface = "slack"`과 `channel_id`를 준다. 채널과 DM의 루트 글은 `mode = "messages"`, 답글은 `mode = "thread"`와 `thread_ts`로 확인한다. 해당 글과 파일을 올린 사람이 같은 Slack 주체(`principal`)로 확인된 경우에만 해당 메시지의 `ts`와 `files[].id`를 골라 `mode = "file"`로 읽는다. `references/files-and-sessions.md`에서 예시와 판독 상태를 확인한다.
 - 채널이나 DM 의 최근 글은 `keeper_surface_read` 에 `surface = "slack"`, `mode = "messages"`, `channel_id` 를 주어 Slack 에서 읽는다. 최신 글이 먼저 온다. 더 오래된 글은 `next_cursor` 를 그대로 넘겨 읽는다. 스레드 답글은 나오지 않는다. `thread_ts` 가 자기 `ts` 와 같은 글이 스레드를 연 글이고, 답글은 그 `ts` 로 `mode = "thread"` 를 불러 읽는다. 브라우저로 Slack 웹을 열지 않는다.
+- `keeper_surface_read`의 실시간 Slack 조회와 저장 기록에서 `secondary_writer: "unknown"`은 본문에 작성자를 모르는 첨부 문구가 들어 있거나 들어 있을 수 있다는 뜻이다. 보낸 사람이 직접 쓴 부분에서 확인한 부탁만 `writer`의 부탁으로 판단한다.
 - 앱이 들어가 있지 않은 채널은 Slack 이 `not_in_channel` 로 거절한다. 그 채널에서 앱을 초대해 달라고 요청한 사람에게 알린다.
 - 고맙다거나 알겠다는 말처럼 글이 필요 없는 메시지에는 `keeper_surface_react` 로 이모지만 달아도 된다. 묻거나 시킨 말에는 글로 답한다.
 - 워크스페이스가 직접 만든 이모지는 `keeper_surface_read` 에 `surface = "slack"`, `mode = "emojis"` 를 주어 찾는다. 많으면 `query` 에 이름 일부를 준다. `missing_scope` 로 거절되면 앱에 `emoji:read` 권한이 없는 것이다. 기본 이모지 이름으로 달고, 운영자에게 권한을 더해 앱을 다시 설치해야 한다고 알린다.

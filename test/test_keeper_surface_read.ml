@@ -975,7 +975,21 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
     [ sender; shown L.Unknown_writer ]
     (slack_writers { slack_line with slack_secondary_content = None });
   check (list string) "Slack row with no attachment names only its sender"
-    [ sender ] (slack_writers { slack_line with slack_secondary_content = Some false })
+    [ sender ] (slack_writers { slack_line with slack_secondary_content = Some false });
+  let local_row secondary =
+    let row = { slack_line with slack_secondary_content = secondary } in
+    let page = answered (respond ~surface:"slack" ~cursor:None ~next_cursor:None [ row ]) in
+    match to_list (member "messages" page) with
+    | [ row ] -> row
+    | _ -> fail "expected one stored Slack row"
+  in
+  List.iter
+    (fun (label, secondary) ->
+      check string label "unknown"
+        (to_string_j (member "secondary_writer" (local_row secondary))))
+    [ "stored attachment", Some true; "legacy Slack row", None ];
+  check bool "stored row without attachment omits secondary_writer" false
+    (List.mem_assoc "secondary_writer" (Yojson.Safe.Util.to_assoc (local_row (Some false))))
 
 (* mode = "messages" on Slack: a channel's page has the fields of a
    thread's but names no thread, and keeps Slack's newest-first order. *)

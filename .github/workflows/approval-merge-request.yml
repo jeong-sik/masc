@@ -70,7 +70,10 @@ concurrency:
     && github.event.pull_request.state == 'open'
     && (github.event.action != 'submitted' || github.event.review.state != 'commented')
     && (github.event.action != 'edited'
-    || github.event.changes.base != null)))
+    || github.event.changes.base != null)
+    && (github.event.pull_request.auto_merge != null
+    || (github.event.action != 'synchronize'
+    && github.event.review.state != 'changes_requested'))))
     && format('{0}-live', github.event.pull_request.stack.number
     && format('stack-{0}', github.event.pull_request.stack.number)
     || github.event.pull_request.number)
@@ -81,17 +84,27 @@ concurrency:
 jobs:
   request:
     # A comment leaves the last formal decision in place (github-reviews.py).
-    # Keep approvals, change requests and dismissals. A draft's reviews are
-    # read again when it is marked ready. Converting to draft drops the reservation.
+    # Keep approvals and dismissals. A draft's reviews are read again when it
+    # is marked ready. Converting to draft drops the reservation.
     # Only a base edit changes the scope. A merged PR still needs the main
     # build, branch cleanup and linked issue closure.
+    #
+    # Nothing can merge right after a push, whose checks have only begun, or
+    # after a change request. The worker can only withdraw an auto-merge
+    # reservation then, so it is needed only when the PR has one. From 13:00
+    # to 14:30 UTC on 2026-12-29, 89 of 202 requests were such events without
+    # a reservation. Approvals waited behind them: workers made from 13:40 to
+    # 14:20 got a machine after 34 to 48 minutes.
     if: >-
       github.event.action == 'converted_to_draft' ||
       (github.event.pull_request.draft == false &&
        (github.event.pull_request.state == 'open' ||
         (github.event.action == 'closed' && github.event.pull_request.merged == true)) &&
        (github.event.action != 'submitted' || github.event.review.state != 'commented') &&
-       (github.event.action != 'edited' || github.event.changes.base != null))
+       (github.event.action != 'edited' || github.event.changes.base != null) &&
+       (github.event.pull_request.auto_merge != null ||
+        (github.event.action != 'synchronize' &&
+         github.event.review.state != 'changes_requested')))
     # Recording the PR number needs only Python and the artifact action.
     # Leave macOS capacity for older-head cancellation and the merge worker.
     runs-on: ubuntu-24.04

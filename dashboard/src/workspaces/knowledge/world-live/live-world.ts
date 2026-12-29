@@ -7,6 +7,7 @@ import { pictureChoice, reducedMotion, userPrefs } from '../../../lib/user-prefs
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
 import { ROUTE } from '../../../routes/paths'
 import { CuratorConflicts } from '../curator-conflicts'
+import { lastReadLabel } from './current-memory'
 import { Guide, type Citation } from './guide'
 import { draftAfterSelection, memoryRange, type Draft } from './question-target'
 import { Inspector } from './inspector'
@@ -95,8 +96,7 @@ export function LiveWorld(props: LiveWorldProps) {
         <a href=${`#${ROUTE.knowledgeConstitution}?picture=${picture}`}>세계 헌법</a>
         <h1>세계 보기</h1>
         <span className="wl-live" data-connected=${connected && !lastRead}>
-          ${lost ? '연결 끊김 · 마지막 관측' : lastRead
-            ? `마지막 조회 ${new Date(lastRead.at).toLocaleTimeString('ko-KR', { hour12: false })} · ${lastRead.failed ? '갱신 실패' : '갱신 중'}`
+          ${lost ? '연결 끊김 · 마지막 관측' : lastRead ? lastReadLabel(lastRead)
             : connected ? '실시간' : '최근 조회'}
         </span>
         <span className="sr-only" role="status">${lost ? '관측 연결이 끊겼습니다.'

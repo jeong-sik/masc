@@ -198,6 +198,18 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   })
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
   const desk = page.getByRole('region', { name: '공유 기억', exact: true })
+  async function refreshCurrent(during) {
+    heldMap = Promise.withResolvers()
+    try {
+      await notifyAndRead({ dataset: 'world_memory', impact: 'added_only' }, 'MemoryTabWorldMemoryQuery')
+      await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+      await during()
+    } finally {
+      heldMap.resolve()
+      heldMap = undefined
+    }
+    await desk.getByText('조회 완료', { exact: true }).waitFor()
+  }
   const index = desk.getByRole('list', { name: '기록 목록' })
   const searchNow = desk.getByRole('searchbox', { name: '현재 기억 검색' })
   const tide = index.getByRole('button', { name: /썰물 때도 서쪽/ })
@@ -214,7 +226,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
   await page.locator('html[data-dashboard-look="glass"]').waitFor()
   await capture(page, size + '-memory-glass')
   await searchNow.fill('mist')
-  await checkReadingTools({ page, desk, size, capture, search: searchNow })
+  await checkReadingTools({ page, desk, size, capture, search: searchNow, refreshCurrent })
   await tide.click()
   await headline.waitFor()
   const paperNow = desk.getByRole('region', { name: '기억 본문' })
@@ -256,17 +268,10 @@ export async function checkWorld({ page, origin, size, capture, choose, notify }
     assert(!result.detached && !result.hidden, 'The original heading must remain visible')
     assert(result.horizontal <= 1 && result.vertical <= 1, 'The heading moved during a shared memory read')
   }
-  heldMap = Promise.withResolvers()
-  try {
-    await notifyAndRead({ dataset: 'world_memory', impact: 'added_only' }, 'MemoryTabWorldMemoryQuery')
-    await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+  await refreshCurrent(async () => {
     await capture(page, size + '-memory-refresh')
     await sameHeading(false)
-  } finally {
-    heldMap.resolve()
-    heldMap = undefined
-  }
-  await desk.getByText('조회 완료', { exact: true }).waitFor()
+  })
   await sameHeading(true)
   await watch.dispose()
   const choice = desk.getByRole('combobox', { name: '내 표시로 거르기' })

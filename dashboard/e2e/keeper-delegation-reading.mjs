@@ -63,9 +63,17 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'chat'))
   const list = page.getByRole('list', { name: '위임한 작업' })
   await list.waitFor()
-  const summary = page.getByTestId('chat-delegate-card').locator('summary').first()
-  await summary.waitFor()
-  assert.equal(await summary.locator('.kp-block-preview').count(), 0)
+  // The activity group is closed initially. Opening it exposes the three
+  // tool summaries without requesting any of the delegates' answers.
+  const group = page.getByTestId('chat-tool-group')
+  const toggle = group.locator('summary.kp-activity-group-summary')
+  const summaries = group.getByTestId('chat-delegate-card').locator('summary.kp-block-summary')
+  await toggle.click()
+  await summaries.last().waitFor()
+  assert.equal(await summaries.count(), 3)
+  assert.equal(await summaries.locator('.kp-block-preview').count(), 0)
+  await toggle.click()
+  await summaries.first().waitFor({ state: 'hidden' })
   assert.deepEqual(requests, [{ keeper, turn }])
   assert.deepEqual(replies, [])
   assert.deepEqual(await list.getByRole('listitem').evaluateAll(rows => rows.map(row => row.dataset.state)),

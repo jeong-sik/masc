@@ -769,15 +769,15 @@ let test_thread_and_guild_nickname_survive_ingress () =
          ~scope:Keeper_connector_names.Person ~id:first_user)
 ;;
 
-(* A message that does not mention the bot, as the state machine would hand
-   it to the ambient path under the connector policy. *)
-let plain_message ?(guild = true) ?(content = "그냥 말") ?reply_ping ~channel_id ~message_id
-    () =
+(* The structured mentions, authored tokens and reply ping travel separately. *)
+let plain_message ?(guild = true) ?(content = "그냥 말") ?reply_ping
+    ?(mentions = []) ?(bot_author = false) ~channel_id ~message_id () =
   let guild_fields = if guild then [ "guild_id", `String "G123" ] else [] in
   (* A reply to one of the bot's messages, with the reply ping on or off. *)
   let message_type, reply_fields =
     match reply_ping with
-    | None -> 0, []
+    | None ->
+      0, ["mentions", `List (List.map (fun id -> `Assoc ["id", `String id]) mentions)]
     | Some ping ->
       let bot = `Assoc [ "id", `String discord_bot_id ] in
       ( 19
@@ -793,7 +793,8 @@ let plain_message ?(guild = true) ?(content = "그냥 말") ?reply_ping ~channel
        ; "content", `String content
        ; ( "author"
          , `Assoc
-             [ "id", `String "900000000000000007"; "username", `String "operator" ] )
+             [ "id", `String "900000000000000007"; "username", `String "operator"
+             ; "bot", `Bool bot_author ] )
        ]
        @ guild_fields @ reply_fields)
   in
@@ -1022,6 +1023,42 @@ let test_model_control_admission () =
   in
   List.iter (fun stance -> test ~reject:false stance; test ~reject:true stance)
     [Channel_gate_discord_binding.Passive; Wake]
+;;
+
+let test_typed_mention_and_binding_use_the_same_evidence () =
+  let channel_id = "8123" in
+  let binding = row ~trigger:Discord_gateway_state.Mention_only
+      (Channel_gate_discord_binding.Channel channel_id) in
+  let content = "<@!" ^ discord_bot_id ^ "> 확인해 주세요" in
+  let turns = ref [] in
+  with_bound_luna ~rows:[binding] @@ fun ~base_dir ingress ->
+  let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata ~content =
+    turns := (content, List.assoc_opt "discord.explicit_mentions_bot" metadata) :: !turns;
+    Gate_protocol.Reply
+      { content = ""; structured = None; stats = None; message_request = None }
+  in
+  let send ?bot_author mentions message_id =
+    G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
+      ~dispatch_for_delivery
+      (plain_message ~content ~channel_id ~message_id ~mentions ?bot_author ())
+  in
+  send [] "9330";
+  send [discord_bob_id] "9331";
+  send [discord_bot_id] "9332";
+  send ~bot_author:true [discord_bot_id] "9333";
+  fun () ->
+    check (list (pair string (option string))) "one human call addressed to the bound Keeper"
+      ["@luna 확인해 주세요", Some "true"] !turns;
+    let previews =
+      Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"
+      |> List.filter_map (fun (Keeper_external_attention.Recorded item) ->
+        match item.external_message with
+        | Some { message_id = ("9330" | "9331"); _ } -> Some item.content_preview
+        | None | Some _ -> None)
+    in
+    check (list string) "an unconfirmed token did not turn into a Keeper name"
+      [content; content] previews
 ;;
 
 let test_row_stance_decides_an_unmentioned_message () =
@@ -2838,6 +2875,8 @@ let () =
             test_unconfirmed_question_notice
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
+        ; test_case "only a structured and typed mention calls the Keeper" `Quick
+            test_typed_mention_and_binding_use_the_same_evidence
         ; test_case "Discord menu controls never wake a Keeper" `Quick
             test_model_control_admission
         ; test_case "an interrupted lookup warns once and never submits the selection" `Quick

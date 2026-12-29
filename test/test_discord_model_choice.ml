@@ -35,10 +35,10 @@ let fixture () =
   menu, clock, revision, models
 ;;
 
-let send ?(who = origin) ?(reply = Some "99") ?(channel = Some origin.channel)
+let send ?(explicit_mentions_bot = true) ?(who = origin) ?(reply = Some "99") ?(channel = Some origin.channel)
     ?(author = origin.bot) ?(attached = false) ?(human = true) ?(render = Fun.id)
     menu message_id text =
-  Menu.handle menu ~origin:who ~author_is_user_message:human ~message_id
+  Menu.handle menu ~origin:who ~explicit_mentions_bot ~author_is_user_message:human ~message_id
     ~reply_channel:channel ~reply_author:author ~reply_message:reply
     ~has_attachments:attached ~render text
 ;;
@@ -211,7 +211,12 @@ let test_question_and_cancel () =
   notice (send ~reply:(Some "98") menu "14" "/선택 취소");
   notice (send ~reply:(Some "98") menu "15" "/선택 1");
   notice (send ~reply:(Some "98") ~author:None menu "16" "1");
-  let reserved = Menu.reserved menu ~bot:origin.bot in
+  let reserved = Menu.reserved menu ~bot:origin.bot ~explicit_mentions_bot:false in
+  check bool "unconfirmed mention is not a command prefix" false
+    (reserved ~reply_message:None "<@92> /모델 sky");
+  (match send ~reply:None ~explicit_mentions_bot:false menu "17" "<@92> /모델 sky" with
+   | Ordinary -> ()
+   | _ -> fail "an example in the message became a menu");
   check bool "an old prompt can never wake the ambient path" true
     (reserved ~reply_message:(Some "98") "1");
   check bool "a control is reserved without a ping" true

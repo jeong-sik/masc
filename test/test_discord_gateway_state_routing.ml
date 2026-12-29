@@ -157,6 +157,21 @@ let test_ambient_mention_only_plain_message () =
   check bool "ambient delivery for non-mention" true
     (has_emit_ambient effects)
 
+let test_typed_and_structured_mentions_agree () =
+  let check_event content mention_ids expected =
+    let m = connected_with_policy ~policy:S.Mention_only ~bot_user_id:"123" in
+    let effects = step_message m ~author_id:"456" ~content ~mention_ids () in
+    check (pair bool bool) content (expected, not expected)
+      (has_emit_event effects, has_emit_ambient effects)
+  in
+  List.iter (fun content ->
+    check_event content [] false;
+    check_event content ["1234"] false;
+    check_event content ["123"] true)
+    ["hello <@123>"; "hello <@!123>"];
+  List.iter (fun content -> check_event content ["123"] false)
+    ["hello <@1234>"; "hello <@&123>"; "hello"]
+
 (* A message in a channel that is not a thread, replying to an earlier one
    with no typed mention. Says whether it started a turn and whether it was
    delivered as ambient. *)
@@ -940,6 +955,8 @@ let suites =
   ; ( "ambient lane (RFC-0226)"
     , [ test_case "mention_only + plain message => Emit_ambient" `Quick
             test_ambient_mention_only_plain_message
+      ; test_case "a user token and a structured mention must agree" `Quick
+            test_typed_and_structured_mentions_agree
       ; test_case "a reply that pings the bot => Emit_event" `Quick
             test_reply_ping_to_the_bot_starts_a_turn
       ; test_case "other replies => Emit_ambient" `Quick

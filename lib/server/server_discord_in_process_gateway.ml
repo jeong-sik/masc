@@ -913,8 +913,8 @@ let message_starts_turn ~(resolution : State.keeper_binding_resolution)
 (* Mention rendering waits for the channel binding (#51900): one Discord
    application serves every bound channel, so the bot's own mention means the
    Keeper this channel is bound to and is written as that Keeper's name, as on
-   Slack (#28401). Decoding already judged [mentions_bot] on the wire text with
-   the same [bot_user_id]. *)
+   Slack (#28401). Only a bot confirmed by both the structured mentions
+   and the authored text is named in the rendered message. *)
 let render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content =
   let recall scope id =
     Keeper_connector_names.recall ~base_dir ~connector:State.channel ~scope ~id
@@ -1010,7 +1010,10 @@ let accept_message_create
       && current_installation ()
     in
     let post = post ~authorize in
-    let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
+    let render =
+      render_for_keeper ~base_dir ~keeper_name ~resolved_mentions
+        ~bot_user_id:(if explicit_mentions_bot then bot_user_id else None)
+    in
     let authored_content = render raw_content in
     let Discord_gateway_state.{ text; content; rich_omitted } =
       Discord_gateway_state.inbound_body ~max_bytes:(Channel_gate.max_content_length ())
@@ -1170,7 +1173,7 @@ let accept_message_create
             { guild = guild_id; channel = channel_id; keeper = keeper_name
             ; author = author_id; bot = bot_user_id; binding = resolution.bound }
           in
-          match Model_menu.handle menu ~origin ~author_is_user_message ~message_id
+          match Model_menu.handle menu ~origin ~explicit_mentions_bot ~author_is_user_message ~message_id
                   ~reply_channel:message_reference_channel_id
                   ~reply_message:message_reference_message_id
                   ~reply_author:referenced_message_author_id
@@ -1688,7 +1691,7 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
        let control =
          match models with
          | Some { menu; _ } when Model_menu.claimed menu ~message_id -> Claimed
-         | Some routing when Model_menu.reserved routing.menu ~bot:bot_user_id
+         | Some routing when Model_menu.reserved routing.menu ~bot:bot_user_id ~explicit_mentions_bot
              ~reply_message:message_reference_message_id raw_content -> Reserved routing
          | None | Some _ -> Plain
        in
@@ -1718,6 +1721,7 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
              (Option.value deliver ~default:accepted_delivery))
        else (
          let reserved = match control with Plain -> false | Claimed | Reserved _ -> true in
+         let bot_user_id = if explicit_mentions_bot then bot_user_id else None in
          match resolution.stance.Channel_gate_discord_binding.unmentioned with
          | Channel_gate_discord_binding.Ignore ->
            Discord_observability.record_ambient

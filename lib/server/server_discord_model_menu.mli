@@ -27,8 +27,9 @@ val create :
     replacement, including one which leaves the model's name unchanged. *)
 
 val reserved :
-  t -> bot:string option -> reply_message:string option -> string -> bool
+  t -> bot:string option -> explicit_mentions_bot:bool -> reply_message:string option -> string -> bool
 (** Recognize a control or a reply to a menu before the passive/wake split.
+    Only a confirmed explicit mention can be removed as a command prefix.
     This never authorizes it or opens a turn. *)
 
 val notice_posted : t -> string -> unit
@@ -44,7 +45,7 @@ val first_delivery : t -> message_id:string -> bool
     [handle] makes the same claim internally for validated controls. *)
 
 val handle :
-  t -> origin:origin -> author_is_user_message:bool -> message_id:string ->
+  t -> origin:origin -> explicit_mentions_bot:bool -> author_is_user_message:bool -> message_id:string ->
   reply_channel:string option -> reply_author:string option ->
   reply_message:string option -> has_attachments:bool ->
   render:(string -> string) -> string -> response

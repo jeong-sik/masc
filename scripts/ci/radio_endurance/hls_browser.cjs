@@ -33,6 +33,33 @@ async function run(){
   }
   try{
     if(process.env.PUBLIC_RECEIVER)await require('./observe_public.cjs')(browser,out,process.env.PUBLIC_RECEIVER);
+    // Let all four receiver audio clocks demonstrably advance before any
+    // publication. These graphs carry only zero and never feed the detector.
+    const prepared=new Map();
+    state.clocks=[];
+    for(const [name] of media){
+      const p=await view(name);
+      await p.goto(origin+"/listen-test");
+      await p.evaluate(()=>{
+        document.querySelector("button").onclick=async()=>{
+          const ctx=window.prior=new AudioContext({sampleRate:48000});
+          window.epoch=performance.now();
+          const source=window.prime=ctx.createConstantSource();
+          source.offset.value=0;
+          source.connect(ctx.destination);
+          source.start();
+          await ctx.resume();
+        };
+      });
+      prepared.set(name,p);
+    }
+    await Promise.all([...prepared.values()].map(p=>p.click("button")));
+    for(const [name,p] of prepared){
+      await p.waitForFunction(()=>window.prior?.state==="running"&&prior.currentTime>.65);
+      const elapsed=await p.evaluate(()=>({seconds:prior.currentTime,elapsed_ms:performance.now()-epoch}));
+      state.clocks.push({name,...elapsed});
+    }
+    console.error("clocks before start",JSON.stringify(state.clocks));
     const desk=await view("sender");
     await desk.goto(origin+"/studio?ch=main");
     await desk.click("#auto-toggle");await desk.check("#hls-enable");await desk.click("#toggle");
@@ -43,9 +70,8 @@ async function run(){
       if(command==="start"){
         for(const [name,tag] of media){
           const href=await desk.locator("#hls-"+name.replace("steady-","")).getAttribute("href");
-          const p=await view(name);
+          const p=prepared.get(name);
           screens.push({name,tag,p,href});
-          await p.goto(origin+"/listen-test");
           const info=await p.evaluate(({name,tag,href,meter})=>{
             window.trace={name,tag,samples:[],errors:[],events:[],frames:[],frags:[]};
             const m=document.createElement(tag);
@@ -55,7 +81,9 @@ async function run(){
             document.querySelector("h2").textContent="MASC Radio · "+name+" · HLS.js "+Hls.version;
             for (const kind of ["loadedmetadata","waiting","seeking","seeked","playing","stalled","ended","pause","error"])m.addEventListener(kind,()=>trace.events.push({kind,time:m.currentTime,at:when(),audio:window.ctx?.currentTime??0}));
             document.querySelector("button").onclick=async ()=>{
-              const ctx=window.ctx=new AudioContext({sampleRate:48000});
+              const ctx=window.ctx=window.prior;
+              trace.active=ctx.currentTime;
+              window.prime.stop();window.prime.disconnect();
               trace.opened=when();
               try{
                 await ctx.resume();
@@ -141,7 +169,7 @@ async function run(){
         const {samples,events,frames,frags,errors,opened,sync}=trace;
         const first=samples.find(s=>s.hz);
         const tv=player.getVideoPlaybackQuality?.();
-        return {name:trace.name,width:player.videoWidth||0,height:player.videoHeight||0,seconds:player.currentTime,playRate:player.playbackRate,
+        return {name:trace.name,active:trace.active,width:player.videoWidth||0,height:player.videoHeight||0,seconds:player.currentTime,playRate:player.playbackRate,
           ready:player.readyState,frameCallbacks:frames.length,quality:tv&&{total:tv.totalVideoFrames,dropped:tv.droppedVideoFrames},
           loaded:frags.length,opened,sync,events,errors,firstAudio_ms:first?.at-opened,firstVideo_ms:frames[0]?frames[0].at-opened:null,
           waitsAfterFirst:events.filter(e=>e.kind==="waiting"&&e.at>first.at).length,

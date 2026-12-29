@@ -1,6 +1,17 @@
 import Foundation
 
 let umpMessageWordCounts = [1,1,1,2,2,4,1,1,2,2,2,3,3,4,4,4]
+// A driver packet contains complete UMP messages.
+func umpMessages(_ words: [UInt32]) throws -> [[UInt32]] {
+    var messages: [[UInt32]] = [], offset = 0
+    while offset < words.count {
+        let count = umpMessageWordCounts[Int(words[offset] >> 28)]
+        guard offset + count <= words.count else { throw MidiFailure("truncated UMP message") }
+        messages.append(Array(words[offset..<offset + count]))
+        offset += count
+    }
+    return messages
+}
 
 // UMP v1.1.2 Appendix D.1.3: canonical min-center-max upscaling. An inverse
 // is admitted only when every bit agrees; arbitrary precision is never rounded.

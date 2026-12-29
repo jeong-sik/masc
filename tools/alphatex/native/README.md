@@ -28,6 +28,9 @@ of one model in the order they are connected, so their ALSA names are refused.
 A WAV file on Linux holds 4 GB: about three hours of stereo at 48 kHz. A longer
 recording stops with an error and keeps what it has.
 
+MIDI 2.0 ports on Linux need kernel 6.5 and alsa-lib 1.2.10. With an older one
+every port is a MIDI 1.0 port, and the programs refuse what needs MIDI 2.0.
+
 Build the standalone helper with the Xcode command-line tools. The sources and
 frameworks of every helper are in `../native-programs.mjs`:
 

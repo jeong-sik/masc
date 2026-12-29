@@ -9,12 +9,14 @@ private func checked(_ status: Int32, _ operation: String) throws -> Int32 {
     guard status >= 0 else { throw MidiFailure("\(operation): \(String(cString: snd_strerror(status)))") }
     return status
 }
-private func openSequencer(_ name: String, _ streams: Int32, mode: Int32 = 0) throws -> OpaquePointer {
+private func openSequencer(_ name: String, _ streams: Int32, mode: Int32 = 0, midi2: Bool = false) throws -> OpaquePointer {
     var opened: OpaquePointer?
     try checked(snd_seq_open(&opened, "default", streams, mode), "open the ALSA sequencer")
     guard let handle = opened else { throw MidiFailure("the ALSA sequencer did not open") }
-    do { try checked(snd_seq_set_client_name(handle, name), "name the ALSA sequencer client") }
-    catch { snd_seq_close(handle); throw error }
+    do {
+        try checked(snd_seq_set_client_name(handle, name), "name the ALSA sequencer client")
+        if midi2 { try checked(masc_seq_speak_midi2(handle), "use MIDI 2.0") }
+    } catch { snd_seq_close(handle); throw error }
     return handle
 }
 // Other programs cannot see or connect a port of this process.
@@ -92,6 +94,7 @@ private enum SequencerChanges {
 private struct SequencerPort {
     let client: Int32, port: Int32, capability: Int32
     let clientName: String, portName: String, usb: UsbIdentity
+    let wire: UmpNativeProtocol
     var displayName: String { portName.hasPrefix(clientName) ? portName : "\(clientName) \(portName)" }
     func serves(_ kind: MidiEndpointKind) -> Bool {
         let needed = kind == .source ? SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ : SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE
@@ -130,11 +133,12 @@ enum MidiDriver {
             let number = snd_seq_client_info_get_client(client)
             guard number != SND_SEQ_CLIENT_SYSTEM, snd_seq_client_info_get_pid(client) != getpid() else { continue }
             let clientName = String(cString: snd_seq_client_info_get_name(client)), usb = UsbIdentity(card: snd_seq_client_info_get_card(client))
+            let wire: UmpNativeProtocol = masc_seq_midi_version(client) == 2 ? .midi2 : .midi1
             snd_seq_port_info_set_client(port, number); snd_seq_port_info_set_port(port, -1)
             while try more(snd_seq_query_next_port(handle, port)) {
                 let found = SequencerPort(client: number, port: snd_seq_port_info_get_port(port),
                     capability: Int32(bitPattern: snd_seq_port_info_get_capability(port)),
-                    clientName: clientName, portName: String(cString: snd_seq_port_info_get_name(port)), usb: usb)
+                    clientName: clientName, portName: String(cString: snd_seq_port_info_get_name(port)), usb: usb, wire: wire)
                 guard found.capability & SND_SEQ_PORT_CAP_NO_EXPORT == 0 else { continue }
                 ports.append(found)
             }
@@ -188,8 +192,7 @@ enum MidiDriver {
     }
     static func name(_ endpoint: MidiEndpoint) throws -> String { try title(endpoint, \.displayName) }
     static func portName(_ endpoint: MidiEndpoint) throws -> String { try title(endpoint, \.portName) }
-    // This client speaks MIDI 1.0 and the kernel converts for the rest.
-    static func nativeProtocol(_ endpoint: MidiEndpoint) throws -> UmpNativeProtocol { _ = try port(endpoint); return .midi1 }
+    static func nativeProtocol(_ endpoint: MidiEndpoint) throws -> UmpNativeProtocol { try port(endpoint).port.wire }
     static func activeGroups(_ endpoint: MidiEndpoint) throws -> Int32? { nil }
 
     // Opened once by ProcessMidiOutput and kept until the process ends.
@@ -204,10 +207,12 @@ enum MidiDriver {
         lock.lock(); output = created; lock.unlock()
         return 1
     }
-    static func attach(_ port: MidiPort, to endpoint: MidiEndpoint) throws { try openedOutput().attach(SequencerAddress(endpoint)) }
+    static func attach(_ port: MidiPort, to endpoint: MidiEndpoint) throws {
+        try openedOutput().attach(SequencerAddress(endpoint), wire: nativeProtocol(endpoint))
+    }
     static func send(_ words: [UInt32], wire: UmpNativeProtocol, port: MidiPort, to endpoint: MidiEndpoint) throws {
-        guard wire == .midi1 else { throw MidiFailure("this MIDI output speaks MIDI 1.0 only") }
         let output = try openedOutput(), address = try SequencerAddress(endpoint)
+        if wire == .midi2 { try output.send(words, to: address); return }
         for message in try midi1Messages(words) { try output.send(message, to: address) }
     }
     static func send(_ bytes: [UInt8], port: MidiPort, to endpoint: MidiEndpoint) throws {
@@ -215,11 +220,14 @@ enum MidiDriver {
     }
 }
 
+// Two clients: the kernel turns what the MIDI 1.0 one sends into the protocol
+// of the destination, and the MIDI 2.0 one sends words as they are.
 private final class SequencerOutput {
     // Applications expect SysEx in pieces of at most this size.
     private static let exclusivePiece = 256
     private let lock = NSLock(), handle: OpaquePointer, coder: OpaquePointer
     private var ports: [SequencerAddress: Int32] = [:]
+    private var universal: OpaquePointer?, universalPorts: [SequencerAddress: Int32] = [:]
     init(_ changed: @escaping () -> Void) throws {
         let handle = try openSequencer("MASC MIDI output", SND_SEQ_OPEN_OUTPUT)
         do {
@@ -234,13 +242,29 @@ private final class SequencerOutput {
     // Each destination has a port that sends to its subscribers only. The
     // subscription ends with the destination, so nothing reaches a port that
     // takes over the address. It also makes the kernel open a hardware port.
-    func attach(_ address: SequencerAddress) throws {
+    func attach(_ address: SequencerAddress, wire: UmpNativeProtocol) throws {
         lock.lock(); defer { lock.unlock() }
-        let port = try ports[address] ?? openPort(handle, "MASC MIDI output", SND_SEQ_PORT_CAP_READ)
-        ports[address] = port
-        let status = snd_seq_connect_to(handle, port, address.client, address.port)
-        guard status != -EBUSY else { return } // already connected
-        try checked(status, "connect the MIDI destination")
+        ports[address] = try connect(handle, ports[address], address)
+        guard wire == .midi2 else { return }
+        let client = try universal ?? openSequencer("MASC MIDI 2.0 output", SND_SEQ_OPEN_OUTPUT, midi2: true)
+        universal = client
+        universalPorts[address] = try connect(client, universalPorts[address], address)
+    }
+    private func connect(_ client: OpaquePointer, _ opened: Int32?, _ address: SequencerAddress) throws -> Int32 {
+        let port = try opened ?? openPort(client, "MASC MIDI output", SND_SEQ_PORT_CAP_READ)
+        let status = snd_seq_connect_to(client, port, address.client, address.port)
+        guard status != -EBUSY else { return port } // already connected
+        do { try checked(status, "connect the MIDI destination") }
+        catch { if opened == nil { snd_seq_delete_simple_port(client, port) }; throw error }
+        return port
+    }
+    func send(_ words: [UInt32], to address: SequencerAddress) throws {
+        lock.lock(); defer { lock.unlock() }
+        try address.check()
+        guard let universal, let port = universalPorts[address] else { throw MidiFailure("the MIDI destination does not speak MIDI 2.0") }
+        for message in try umpMessages(words) {
+            try checked(masc_seq_send_ump(universal, port, message, Int32(message.count)), "send a MIDI 2.0 message")
+        }
     }
     func send(_ bytes: [UInt8], to address: SequencerAddress) throws {
         lock.lock(); defer { lock.unlock() }
@@ -282,8 +306,8 @@ private final class SequencerReader {
     let handle: OpaquePointer, port: Int32
     // Closing the writing end wakes the thread and ends it.
     private let wake = Pipe()
-    init(name: String) throws {
-        let handle = try openSequencer(name, SND_SEQ_OPEN_DUPLEX, mode: SND_SEQ_NONBLOCK)
+    init(name: String, midi2: Bool = false) throws {
+        let handle = try openSequencer(name, SND_SEQ_OPEN_DUPLEX, mode: SND_SEQ_NONBLOCK, midi2: midi2)
         do {
             try checked(snd_seq_set_client_pool_input(handle, Self.pendingEvents), "size the ALSA input queue")
             port = try openPort(handle, name, SND_SEQ_PORT_CAP_WRITE)
@@ -297,11 +321,29 @@ private final class SequencerReader {
     // Both run on the reading thread. After an error of `receive` or of the
     // sequencer, `failed` is told and nothing else is read.
     func start(receive: @escaping (UnsafePointer<snd_seq_event_t>) throws -> Void, failed: @escaping (Error) -> Void) {
-        let thread = Thread { do { try self.read(receive) } catch { failed(error) } }
+        start(failed) { handle in
+            var event: UnsafeMutablePointer<snd_seq_event_t>?
+            let status = snd_seq_event_input(handle, &event)
+            if status >= 0, let event { try receive(event) }
+            return status
+        }
+    }
+    // For a MIDI 2.0 reader: the sender and the words of each message.
+    func start(receive: @escaping (snd_seq_addr_t, [UInt32]) -> Void, failed: @escaping (Error) -> Void) {
+        start(failed) { handle in
+            var sender = snd_seq_addr_t(), words = [UInt32](repeating: 0, count: 4)
+            let status = masc_seq_read_ump(handle, &sender, &words)
+            if status > 0 { receive(sender, Array(words.prefix(umpMessageWordCounts[Int(words[0] >> 28)]))) }
+            return status
+        }
+    }
+    // `next` reads one event and returns the status of the sequencer.
+    private func start(_ failed: @escaping (Error) -> Void, _ next: @escaping (OpaquePointer) throws -> Int32) {
+        let thread = Thread { do { try self.read(next) } catch { failed(error) } }
         thread.name = "midi-input"
         thread.start()
     }
-    private func read(_ receive: (UnsafePointer<snd_seq_event_t>) throws -> Void) throws {
+    private func read(_ next: (OpaquePointer) throws -> Int32) throws {
         let count = try Int(checked(snd_seq_poll_descriptors_count(handle, Int16(POLLIN)), "count ALSA input descriptors"))
         guard count > 0 else { throw MidiFailure("the ALSA sequencer has no input descriptor") }
         var waiting = [pollfd](repeating: pollfd(), count: count + 1)
@@ -318,12 +360,10 @@ private final class SequencerReader {
                 continue
             }
             if waiting[count].revents != 0 { return }
-            var event: UnsafeMutablePointer<snd_seq_event_t>?
-            let status = snd_seq_event_input(handle, &event)
+            let status = try next(handle)
             if status == -EAGAIN { continue }
             if status == -ENOSPC { throw MidiFailure("MIDI input overran the ALSA queue; input was lost") }
             try checked(status, "read MIDI input")
-            if let event { try receive(event) }
         }
     }
     func close() { try? wake.fileHandleForWriting.close() }
@@ -343,10 +383,16 @@ private final class SequencerInput {
     deinit { snd_midi_event_free(coder) }
     func open(_ source: SequencerAddress) { lock.lock(); streams[source.place] = (source.endpoint, Midi1Stream()); lock.unlock() }
     func forget(_ source: SequencerAddress) { lock.lock(); streams.removeValue(forKey: source.place); lock.unlock() }
+    private func source(_ sender: snd_seq_addr_t) -> UInt32 {
+        SequencerAddress.place(.source, client: Int32(sender.client), port: Int32(sender.port))
+    }
+    func delivery(_ sender: snd_seq_addr_t, _ words: [UInt32]) -> MidiDelivery? {
+        lock.lock(); defer { lock.unlock() }
+        return streams[source(sender)].map { MidiDelivery(source: $0.source, wire: .midi2, packets: [MidiPacket(host: 0, words: words)]) }
+    }
     // nil when the event is not MIDI or its source is not connected.
     func delivery(_ event: UnsafePointer<snd_seq_event_t>) throws -> MidiDelivery? {
-        let sender = event.pointee.source
-        let place = SequencerAddress.place(.source, client: Int32(sender.client), port: Int32(sender.port))
+        let place = source(event.pointee.source)
         lock.lock(); defer { lock.unlock() }
         guard let opened = streams[place] else { return nil }
         let source = opened.source
@@ -372,30 +418,45 @@ private final class SequencerInput {
 // Disconnect can also report an error on the calling thread. After `close`,
 // a delivery already under way can still end.
 final class MidiInputPort {
+    // MIDI 2.0 sources have a reader of their own, which opens with the first.
     private let reader: SequencerReader, input: SequencerInput
-    private let failed: (Error) -> Void
+    private var universal: SequencerReader?, readers: [SequencerAddress: SequencerReader] = [:]
+    private let failed: (Error) -> Void, receive: (MidiDelivery) -> Void
     init(name: String, changed: @escaping () -> Void, failed: @escaping (Error) -> Void, receive: @escaping (MidiDelivery) -> Void) throws {
         let input = try SequencerInput()
         self.input = input
-        self.failed = failed
+        self.failed = failed; self.receive = receive
         reader = try SequencerReader(name: name)
         try SequencerChanges.listen(input, changed)
         reader.start(receive: { event in if let delivery = try input.delivery(event) { receive(delivery) } }, failed: failed)
     }
-    deinit { SequencerChanges.forget(input); reader.close() }
+    deinit { release() }
+    private func openUniversal() throws -> SequencerReader {
+        if let universal { return universal }
+        let created = try SequencerReader(name: "MASC MIDI 2.0 input", midi2: true)
+        created.start(receive: { [input, receive] sender, words in
+            if let delivery = input.delivery(sender, words) { receive(delivery) }
+        }, failed: failed)
+        universal = created
+        return created
+    }
     func connect(_ source: MidiEndpoint) throws {
         let address = try SequencerAddress(source)
+        let reader = try MidiDriver.nativeProtocol(source) == .midi2 ? openUniversal() : reader
         input.open(address)
         do { try reader.connect(address.client, address.port) } catch { input.forget(address); throw error }
+        readers[address] = reader
     }
     func disconnect(_ source: MidiEndpoint) {
         do {
             let address = try SequencerAddress(source)
             input.forget(address)
+            guard let reader = readers.removeValue(forKey: address) else { return }
             let status = snd_seq_disconnect_from(reader.handle, reader.port, address.client, address.port)
             // Missing ports and subscriptions have already been disconnected.
             if status != -ENXIO && status != -ENOENT { try checked(status, "disconnect the MIDI source") }
         } catch { failed(error) }
     }
-    func close() throws { SequencerChanges.forget(input); reader.close() }
+    private func release() { SequencerChanges.forget(input); reader.close(); universal?.close() }
+    func close() throws { release() }
 }

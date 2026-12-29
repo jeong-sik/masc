@@ -74,9 +74,14 @@ type tool_usage_stats = {
   last_used_at: float option;
 }
 
+type usage_coverage =
+  | Store_missing
+  | Store_unreadable
+  | Scanned of { skipped_rows : int; truncated : bool }
+
 type tool_usage_summary = {
   telemetry_path: string;
-  telemetry_available: bool;
+  coverage: usage_coverage;
   total_calls: int;
   stats_by_tool: (string, tool_usage_stats) Hashtbl.t;
 }
@@ -124,27 +129,23 @@ let get_telemetry_store config =
 
 let telemetry_eio_surface = "telemetry_eio"
 
-let observe_telemetry_drop ~reason =
+let observe_telemetry_drop ~count ~reason =
   Otel_metric_store.inc_counter Otel_metric_store.metric_persistence_read_drops
-    ~labels:[ ("surface", telemetry_eio_surface); ("reason", reason) ]
+    ~labels:[ ("surface", telemetry_eio_surface); ("reason", reason) ] ~delta:(float_of_int count)
     ()
 
-let report_telemetry_drop ~reason ~path ~detail =
+let report_telemetry_drop ~count ~reason ~path ~detail =
   let reason_wire = Read_drop_reason.to_wire reason in
   Safe_ops.report_persistence_read_drop
-    ~on_drop:(fun () -> observe_telemetry_drop ~reason:reason_wire)
+    ~on_drop:(fun () -> observe_telemetry_drop ~count ~reason:reason_wire)
     ~surface:telemetry_eio_surface ~reason ~path ~detail
 
-(* Per-row decode. Reporting a drop only logs and bumps a counter, with no
-   quota or early stop, so this is safe to run under a newest-first scan. *)
-let parse_event_record (json : Yojson.Safe.t) : event_record option =
-  match event_record_of_yojson json with
-  | Ok record -> Some record
-  | Error msg ->
-      report_telemetry_drop
-        ~reason:Read_drop_reason.Invalid_payload
-        ~path:"<in-memory>" ~detail:msg;
-      None
+type unreadable = Invalid_json | Invalid_record
+
+let parse_entry = function
+  | Dated_jsonl.Parsed json ->
+      Result.map_error (fun _ -> Invalid_record) (event_record_of_yojson json)
+  | Dated_jsonl.Malformed_json _ -> Error Invalid_json
 
 let event_to_json event =
   let record = {
@@ -162,10 +163,38 @@ let track config event : unit =
       ~scope:`Workspace `Telemetry)
     (fun () -> Dated_jsonl.append store (event_to_json event))
 
-(** Read all current date-split events. *)
-let read_all_events config : event_record list =
-  let store = get_telemetry_store config in
-  Dated_jsonl.filter_map_recent store 100_000 ~f:parse_event_record
+let recent_events store =
+  let path = Dated_jsonl.base_dir store in
+  let limit = 100_000 in
+  match Dated_jsonl.map_recent_entries_result store (limit + 1) ~f:parse_entry with
+  | Error reason ->
+      report_telemetry_drop ~count:1 ~reason:Read_drop_reason.Entry_load_error ~path
+        ~detail:(Dated_jsonl.read_error_to_string reason);
+      Store_unreadable, []
+  | Ok [] when not (Sys.file_exists path) -> Store_missing, []
+  | Ok entries ->
+      let truncated, entries =
+        match entries with
+        | _ :: rest when List.length entries > limit -> true, rest
+        | [] | _ :: _ -> false, entries
+      in
+      let invalid_json, invalid_records, events =
+        List.fold_left (fun (syntax, schema, events) -> function
+          | Ok record -> syntax, schema, record :: events
+          | Error Invalid_json -> syntax + 1, schema, events
+          | Error Invalid_record -> syntax, schema + 1, events)
+          (0, 0, []) entries
+      in
+      let report count reason =
+        if count > 0 then
+          report_telemetry_drop ~count ~reason ~path
+            ~detail:(Printf.sprintf "%d unreadable telemetry rows" count)
+      in
+      report invalid_json Read_drop_reason.Json_syntax_error;
+      report invalid_records Read_drop_reason.Invalid_payload;
+      Scanned { skipped_rows = invalid_json + invalid_records; truncated }, List.rev events
+
+let read_all_events config = snd (recent_events (get_telemetry_store config))
 
 (* ── Tool usage summary cache ──────────────────────────────────────
    The dashboard refreshes Tool Monitor / Fleet Health / Tool Quality
@@ -197,10 +226,9 @@ let summarize_tool_usage config : tool_usage_summary =
          && now -. entry.cached_at < tool_usage_cache_ttl ->
       clone_tool_usage_summary entry.cached_summary
   | _ ->
-      let telemetry_available = Sys.file_exists telemetry_path in
+      let coverage, records = recent_events store in
       let stats_by_tool = Hashtbl.create 32 in
       let total_calls = ref 0 in
-      let records = read_all_events config in
       List.iter (fun (record : event_record) ->
         match record.event with
         | Tool_called { tool_name; disposition; _ } ->
@@ -212,7 +240,7 @@ let summarize_tool_usage config : tool_usage_summary =
       ) records;
       let summary = {
         telemetry_path;
-        telemetry_available;
+        coverage;
         total_calls = !total_calls;
         stats_by_tool;
       } in
@@ -220,17 +248,41 @@ let summarize_tool_usage config : tool_usage_summary =
         (Some { telemetry_path; cached_summary = summary; cached_at = now });
       clone_tool_usage_summary summary
 
+let coverage_fields = function
+  | Store_missing -> [ "usageCoverage", `String "missing" ]
+  | Store_unreadable -> [ "usageCoverage", `String "unreadable" ]
+  | Scanned { skipped_rows; truncated } ->
+      [ "usageCoverage", `String (if skipped_rows > 0 || truncated then "partial" else "complete")
+      ; "usageSkippedRows", `Int skipped_rows
+      ; "usageTruncated", `Bool truncated ]
+
+let count_field coverage n =
+  match coverage with
+  | Store_missing | Store_unreadable -> `Null
+  | Scanned _ -> `Int n
+
+let usage_summary_fields (summary : tool_usage_summary) =
+  let available =
+    match summary.coverage with
+    | Store_missing | Store_unreadable -> false
+    | Scanned { skipped_rows; truncated } -> skipped_rows = 0 && not truncated
+  in
+  [ "usageTelemetryAvailable", `Bool available
+  ; "usageTelemetryPath", `String summary.telemetry_path
+  ; "usageTotalCalls", count_field summary.coverage summary.total_calls ]
+  @ coverage_fields summary.coverage
+
 let tool_usage_fields summary tool_name =
   let stats =
     match Hashtbl.find_opt summary.stats_by_tool tool_name with
     | Some stats -> stats
     | None -> empty_tool_usage_stats
   in
-  [
-    ("usageCount", `Int stats.count);
-    ("usageSuccessCount", `Int stats.success_count);
-    ("usageFailureCount", `Int stats.failure_count);
-    ("usageDeferredCount", `Int stats.deferred_count);
+  coverage_fields summary.coverage @ [
+    ("usageCount", count_field summary.coverage stats.count);
+    ("usageSuccessCount", count_field summary.coverage stats.success_count);
+    ("usageFailureCount", count_field summary.coverage stats.failure_count);
+    ("usageDeferredCount", count_field summary.coverage stats.deferred_count);
     ("usageLastUsedAt",
      match stats.last_used_at with
      | Some timestamp -> `Float timestamp

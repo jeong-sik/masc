@@ -2464,6 +2464,20 @@ let test_handle_request_tools_list_include_usage_metadata () =
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let config = Masc.Mcp_server.workspace_config state in
+  let store = Dated_jsonl.open_store
+      (Dated_jsonl.Store.at (Workspace_utils.dated_store_root config) Dated_jsonl.Store.Root.Telemetry) in
+  let tool_name = "masc_status" in
+  let previous_call success =
+    Dated_jsonl.append store
+      (`Assoc [ "timestamp", `Float (Time_compat.now ());
+                "event", `List [ `String "Tool_called"; `Assoc
+                  [ "tool_name", `String tool_name; "success", `Bool success; "duration_ms", `Int 2 ] ] ])
+  in
+  previous_call true;
+  previous_call false;
+  Masc.Telemetry_eio.track_tool_called config ~tool_name ~duration_ms:1
+    ~disposition:Tool_measurement.Deferred ();
   let request = Yojson.Safe.to_string (`Assoc [
     ("jsonrpc", `String "2.0");
     ("id", `Int 121);
@@ -2479,10 +2493,15 @@ let test_handle_request_tools_list_include_usage_metadata () =
   in
   Alcotest.(check bool) "usage counters are not result members" true
     (not (List.mem_assoc "usageTotalCalls" result_fields));
-  Alcotest.(check bool) "usage telemetry availability exposed" true
-    (Yojson.Safe.Util.member "usageTelemetryAvailable" result_usage <> `Null);
-  Alcotest.(check bool) "usage total exposed" true
-    (Yojson.Safe.Util.member "usageTotalCalls" result_usage <> `Null);
+  let field key = Yojson.Safe.Util.member key result_usage in
+  Alcotest.(check bool) "not a complete observation" false
+    (Yojson.Safe.Util.to_bool (field "usageTelemetryAvailable"));
+  Alcotest.(check string) "coverage reaches tools/list" "partial"
+    (Yojson.Safe.Util.to_string (field "usageCoverage"));
+  Alcotest.(check int) "unreadable rows are counted" 2
+    (Yojson.Safe.Util.to_int (field "usageSkippedRows"));
+  Alcotest.(check int) "new call is counted once" 1
+    (Yojson.Safe.Util.to_int (field "usageTotalCalls"));
   let first_tool =
     match tools_from_response response with
     | tool :: _ -> tool
@@ -2493,6 +2512,8 @@ let test_handle_request_tools_list_include_usage_metadata () =
     |> Yojson.Safe.Util.member "_meta"
     |> Yojson.Safe.Util.member Masc.Mcp_server.tool_usage_meta_key
   in
+  Alcotest.(check string) "the tool marks its counts as partial too" "partial"
+    Yojson.Safe.Util.(first_tool_usage |> member "usageCoverage" |> to_string);
   Alcotest.(check bool) "per-tool usage count exposed" true
     (Yojson.Safe.Util.member "usageCount" first_tool_usage <> `Null);
   (* Present-but-null when the tool was never called, so this asserts the key

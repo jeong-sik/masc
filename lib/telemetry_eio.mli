@@ -81,9 +81,14 @@ type tool_usage_stats = {
   last_used_at : float option;
 }
 
+type usage_coverage =
+  | Store_missing
+  | Store_unreadable
+  | Scanned of { skipped_rows : int; truncated : bool }
+
 type tool_usage_summary = {
   telemetry_path : string;
-  telemetry_available : bool;
+  coverage : usage_coverage;
   total_calls : int;
   stats_by_tool : (string, tool_usage_stats) Hashtbl.t;
 }
@@ -99,6 +104,10 @@ val event_to_json : event -> Yojson.Safe.t
     payload shape directly. *)
 
 val summarize_tool_usage : config -> tool_usage_summary
+
+val usage_summary_fields : tool_usage_summary -> (string * Yojson.Safe.t) list
+(** Report dropped physical rows and any older data outside the observation
+    window. Counts cover the readable rows only. *)
 
 val tool_usage_fields :
   tool_usage_summary -> string -> (string * Yojson.Safe.t) list

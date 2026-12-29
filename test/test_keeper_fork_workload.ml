@@ -87,6 +87,83 @@ let compared_batches () =
    | _ -> Alcotest.fail "the trial did not record all three configurations in order")
 ;;
 
+let audit_orders ~case ~run_trial ~records ~blind =
+  let module J = Yojson.Safe.Util in
+  let field json name = J.member name json in
+  let string json name = field json name |> J.to_string in
+  let int json name = field json name |> J.to_int in
+  let elements json name = field json name |> J.to_list in
+  let change json key value = `Assoc ((key,value) :: List.remove_assoc key (J.to_assoc json)) in
+  let observations = ref records and candidates = ref blind and next = ref 0 in
+  for trial = 2 to Array.length comparison_orders do
+    let new_candidate_id () = incr next; Printf.sprintf "id-%d" !next in
+    run_trial ~trial ~new_candidate_id
+      ~record:(fun row -> observations := row :: !observations)
+      ~blind:(fun row -> candidates := row :: !candidates)
+  done;
+  let observations = !observations in
+  let reviews = List.map (fun candidate ->
+    let id = string candidate "candidate_id" in
+    let row = List.find (fun row -> string row "arm_id" = id) observations in
+    let at = J.to_float (field row "input_ready_at") +. 60. in
+    `Assoc ["case_id", field candidate "case_id"; "candidate_id", `String id;
+           "candidate_sha256", `String (F.digest candidate); "reviewer", `String "second reader";
+           "review_id", `String ("review/" ^ id); "rubric", `String "counts-v1";
+           "evidence_ref", `String ("score/" ^ id); "blind", `Bool true;
+           "decision", `String (if id = "opaque-z" then "rejected" else "accepted");
+           "decided_at", `Float at]) !candidates in
+  let receipt ~retry id =
+    let attempt suffix =
+      `Assoc ["provider_request_id", `String (id ^ suffix); "model", `String "fixture";
+             "uncached_input_tokens", `Int 1; "cache_read_tokens", `Int 1;
+             "cache_write_tokens", `Int 2; "output_tokens", `Int 2] in
+    let attempts = if retry then [attempt "/1"; attempt "/2"] else [attempt "/1"] in
+    `Assoc ["request_id", `String id; "receipt_ref", `String ("ledger/" ^ id);
+           "attempt_count", `Int (List.length attempts); "attempts", `List attempts] in
+  let usage =
+    List.concat_map (fun row -> List.map (fun start ->
+        receipt ~retry:(string row "arm_id" = "opaque-z") (string start "request_id"))
+        (elements row "worker_starts")) observations
+    @ List.map (fun review -> receipt ~retry:false (string review "review_id")) reviews in
+  let evaluate = Keeper_fork_evidence_score.evaluate ~case in
+  let full = require (evaluate ~observations ~reviews ~usage) in
+  let single report = List.find (fun row -> string row "mode" = "single-request")
+      (elements report "modes") in
+  let count = Alcotest.(check int) in
+  count "all six orders have complete receipts" 6 (int full "complete_triples");
+  count "each approved batch counted once" 5 (int (single full) "accepted");
+  count "rejected batch retained" 1 (int (single full) "rejected");
+  count "cache, retry, review and rejected batch included" 78 (int (single full) "known_tokens");
+  Alcotest.(check (float 0.001)) "time spent on the rejected batch counts" 72000.
+    (J.to_float (field (single full) "ms_per_accepted"));
+  Alcotest.(check (float 0.001)) "tokens per approval" 15.6
+    (J.to_float (field (single full) "tokens_per_accepted"));
+  let withheld label evidence =
+    let report = require evidence in
+    count label 5 (int report "complete_triples");
+    List.iter (fun mode ->
+      if field mode "ms_per_accepted" <> `Null || field mode "tokens_per_accepted" <> `Null
+      then Alcotest.fail "a partial trial produced a comparison") (elements report "modes") in
+  withheld "a missing worker receipt" (evaluate ~observations ~reviews ~usage:(List.tl usage));
+  withheld "undeclared cost of an outstanding attempt"
+    (evaluate ~observations ~reviews ~usage:(change (List.hd usage) "attempt_count" (`Int 3)
+                                        :: List.tl usage));
+  let reject label result =
+    match result with Error _ -> () | Ok _ -> Alcotest.fail label in
+  let first = List.hd reviews in
+  let bad_review key value = evaluate ~observations ~usage
+      ~reviews:(change first key value :: List.tl reviews) in
+  reject "an unrelated grade was counted" (bad_review "candidate_sha256" (`String (F.digest `Null)));
+  reject "a timestamp before intake was counted" (bad_review "decided_at" (`Float 1.));
+  reject "a disclosed arm was graded" (bad_review "blind" (`Bool false));
+  reject "one position counted twice" (evaluate ~observations:(List.hd observations :: observations)
+                                      ~reviews ~usage);
+  reject "one usage receipt counted twice" (evaluate ~observations ~reviews ~usage:(List.hd usage :: usage));
+  let partial = require (evaluate ~observations:records ~reviews:[] ~usage:[]) in
+  count "an ungraded answer remains outstanding" 1 (int (single partial) "unscored");
+  count "the remaining five orders stay in the denominator" 5 (int (single partial) "missing")
+;;
+
 type fixture_mode = Healthy | Refusal | Harness_failure | Request_timeout
 
 let evidence_case mode =
@@ -112,6 +189,8 @@ let evidence_case mode =
   let sample = Alcotest.(check (list string)) in
   let text = Alcotest.(check string) in
   let compute ~base_path:_ (row : S.row) =
+    if row.input.task <> None || row.input.basis <> None || row.input.persona <> ""
+    then Alcotest.fail "evidence trials inherited an unrelated scenario";
     let context = Yojson.Safe.from_string row.input.context in
     let draft text = Ok F.{text;runtime="lab.fixture";input_tokens=Some 4;output_tokens=Some 2} in
     match field context "stages" with
@@ -173,8 +252,10 @@ let evidence_case mode =
   let deadline_s = match mode with
     | Request_timeout -> Some 1.5
     | Healthy | Refusal | Harness_failure -> None in
-  Keeper_fork_evidence_trial.run ?deadline_s env ~case ~trial:1 ~new_candidate_id ~worker
-    ~record ~blind:(fun row -> blind := row :: !blind);
+  let run_trial ~trial ~new_candidate_id ~record ~blind =
+    Keeper_fork_evidence_trial.run ?deadline_s env ~case ~trial ~new_candidate_id ~worker
+      ~run_id:"batch" ~runtime:"lab.fixture" ~max_output_tokens:64 ~record ~blind in
+  run_trial ~trial:1 ~new_candidate_id ~record ~blind:(fun row -> blind := row :: !blind);
   let records = List.rev !records and blind = List.rev !blind in
   let deliveries = List.concat_map (fun row -> elements row "deliveries") records in
   let receipts = List.map (fun row -> string row "parent_queue_receipt") deliveries in
@@ -195,6 +276,8 @@ let evidence_case mode =
     (List.map (fun row -> string row "candidate_id") blind);
   if mode = Request_timeout then (
     let timed_out = List.find (fun row -> string row "status" = "timed-out") records in
+    sample "the unfinished worker's receipt can still be requested" ["one";"two"]
+      (List.map (fun row -> string row "call_id") (elements timed_out "worker_starts"));
     sample "the timed-out arm preserves the answer admitted before the timeout" ["one"]
       (List.map (fun row -> string row "call_id") (elements timed_out "deliveries"));
     match !stalled_workspace with
@@ -208,7 +291,17 @@ let evidence_case mode =
     text "the final answer alone is available for review" "13" (string row "text");
     sample "blind review exposes only case, candidate and content"
       ["candidate_id"; "case_id"; "text"]
-      (J.keys row |> List.sort String.compare)) blind
+      (J.keys row |> List.sort String.compare)) blind;
+  match mode with
+  | Healthy -> audit_orders ~case ~run_trial ~records ~blind
+  | Refusal | Harness_failure | Request_timeout ->
+    let summary = require (Keeper_fork_evidence_score.evaluate ~case ~observations:records
+                              ~reviews:[] ~usage:[]) in
+    let serial = List.find (fun row -> string row "mode" = "serial-forks")
+        (elements summary "modes") in
+    Alcotest.(check int) "a failed run stays in its own denominator" 1
+      (J.to_int (field serial "failed"));
+    Alcotest.(check int) "missing orders stay distinct" 5 (J.to_int (field serial "missing"))
 ;;
 
 let () =

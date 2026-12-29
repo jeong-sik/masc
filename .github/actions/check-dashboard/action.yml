@@ -81,5 +81,7 @@ runs:
           echo "No added or modified dashboard files for Vitest. Static checks completed."
           exit 0
         fi
+        # Each test file has a process and a DOM of its own. Vitest runs as
+        # many files at a time as the runner has cores.
         pnpm exec vitest related --run --config vitest.config.ts \
-          --no-file-parallelism --maxWorkers=1 --passWithNoTests "${changed[@]}"
+          --passWithNoTests "${changed[@]}"

@@ -18,7 +18,7 @@ import { UploadDetails } from './connector-upload-details'
 import { MessageSource } from './connector-message-source'
 import { MessageBody } from './connector-message-body'
 import { Clamped } from './connector-clamp'
-import { TimelinePick } from './connector-timeline-selection'
+import { TimelineStamp } from './connector-timeline-selection'
 
 const outcomeIcon = {
   waiting: Clock3, judging: CircleDashed, queued: Clock3, answered: CircleCheck, approved: CircleCheck,
@@ -177,16 +177,17 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
     <article className="ct-row" data-cited=${cited || undefined} tabIndex=${outcome === 'waiting' || cited ? -1 : undefined} aria-current=${selected ? 'location' : undefined}
       data-kbd-cursor=${cursor || undefined} data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
-        <${TimelinePick} rows=${[row]} />
-        <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>
-          ${receipt && instant && !selected
-            ? html`<a className="ct-receipt-link"
-                href=${'#' + connectorTimelinePath({ kind: 'receipt', id: receipt.id }, personal)}
-                title=${receiptTime ? '수신 시각 기준 · ' + receiptTime.toLocaleString('ko-KR') : '이 기록부터 수발신 보기'}
-                aria-label=${receiptTime ? `${label} · 수신 시각 ${clock.format(receiptTime)} 기준으로 이 기록 보기`
-                  : `${label} · ${clock.format(instant)}부터 수발신 보기`}>${clock.format(instant)}</a>`
-            : instant ? clock.format(instant) : '—'}
-        </time>
+        <${TimelineStamp} rows=${[row]}>
+          <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>
+            ${receipt && instant && !selected
+              ? html`<a className="ct-receipt-link"
+                  href=${'#' + connectorTimelinePath({ kind: 'receipt', id: receipt.id }, personal)}
+                  title=${receiptTime ? '수신 시각 기준 · ' + receiptTime.toLocaleString('ko-KR') : '이 기록부터 수발신 보기'}
+                  aria-label=${receiptTime ? `${label} · 수신 시각 ${clock.format(receiptTime)} 기준으로 이 기록 보기`
+                    : `${label} · ${clock.format(instant)}부터 수발신 보기`}>${clock.format(instant)}</a>`
+              : instant ? clock.format(instant) : '—'}
+          </time>
+        <//>
         ${selected && html`<span className="ct-selected-label">선택한 기록</span>`}
         <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
           onClick=${() => patch({ services: [connection.providerId] })}>

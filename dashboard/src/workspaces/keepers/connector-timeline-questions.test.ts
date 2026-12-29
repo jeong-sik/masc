@@ -65,6 +65,30 @@ describe('Connector timeline questions', () => {
     expect(selected(manual)).toBe(false)
   })
 
+  it('keeps a thread selection separate from the disclosure and from later replies', () => {
+    const message = (id: string, ts: number) => receiptRow({
+      id: id.repeat(64), keeper: 'moss', ts, label: 'desk', tenantId: 'T1', service: 'slack', kind: 'message',
+      state: 'received', http: null, message: { status: 'shown', author: '하늘', authorId: 'U1', writer: 'sender',
+        text: id, truncated: false, context: { kind: 'thread', id: 'e'.repeat(64) } },
+    })
+    const original = [message('a', 400), message('b', 405)]
+    const view = render(timeline(original))
+    const thread = () => within(view.getByRole('region', { name: /^스레드 / }))
+    fireEvent.click(thread().getByRole('checkbox'))
+    expect(thread().getByRole('button', { expanded: false })).toBeTruthy()
+    view.rerender(timeline([...original, message('c', 410)]))
+    expect(thread().getByRole('checkbox')).toHaveProperty('indeterminate', true)
+    fireEvent.click(thread().getByRole('button', { expanded: false }))
+    const attached = (id: string) => within(thread().getByText(id).closest('article')!).getByRole('checkbox')
+    expect(attached('b')).toHaveProperty('checked', true)
+    expect(attached('c')).toHaveProperty('checked', false)
+    fireEvent.click(attached('a'))
+    fireEvent.click(thread().getByRole('button', { name: '스레드 접기' }))
+    expect(thread().getByRole('checkbox')).toHaveProperty('indeterminate', true)
+    fireEvent.click(thread().getByRole('checkbox'))
+    expect(thread().getByRole('checkbox')).toHaveProperty('checked', true)
+  })
+
   it('does not forward private content across Keepers or grant write access to a reader', () => {
     const stranger = gate('stranger', 5, { keeper_name: 'fern' })
     const view = render(timeline([first, stranger]))

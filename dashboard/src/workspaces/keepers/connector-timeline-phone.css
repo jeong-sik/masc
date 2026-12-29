@@ -36,3 +36,4 @@
   width: var(--mobile-touch-target-min);
   height: var(--mobile-touch-target-min);
 }
+.ap-shell[data-mobile="true"] .ct-view { --ct-hit: var(--mobile-touch-target-min); }

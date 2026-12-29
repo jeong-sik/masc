@@ -26,9 +26,11 @@
 .ct-turn-ops span { color: var(--ct-muted); font-variant-numeric: tabular-nums; }
 .ct-line .ct-turn-repeat { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--warn-fg); }
 .ct-line .ct-turn-failed { color: var(--err-fg); }
-.ct-turn-calls {
-  margin-inline-start: 5.8rem;
+.ct-turn-calls, .ct-approval-items {
+  margin-inline-start: var(--sp-3);
   padding-inline-start: var(--sp-3);
   border-inline-start: 2px solid var(--line-1);
 }
-.ap-shell[data-mobile="true"] .ct-turn-calls { margin-inline-start: 0; }
+@container connector-feed (max-width: 44rem) {
+  .ct-turn-calls, .ct-approval-items { margin-inline-start: 0; padding-inline-start: var(--sp-2); }
+}

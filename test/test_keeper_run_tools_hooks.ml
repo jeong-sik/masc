@@ -1948,10 +1948,14 @@ let test_projection_failure_keeps_execution_and_wire_outcomes_separate () =
        Eio_main.run @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);
        Log.init ~base_path ();
+       let keeper_name = "projection-failure" and trace_id = "projection-failure-trace" in
+       let config = Masc.Workspace.default_config base_path in
+       let masc_root = Masc.Workspace.masc_dir config in
+       let trajectory_acc = Trajectory.create_accumulator ~masc_root ~keeper_name ~trace_id () in
        let hooks =
          Masc.Keeper_hooks_agent_core.make_hooks
-           ~config:(Masc.Workspace.default_config base_path)
-           ~meta_ref:(ref (make_meta "projection-failure"))
+           ~config ~trajectory_acc
+           ~meta_ref:(ref (make_meta keeper_name))
            ~turn_ctx_cell:(Log.create_turn_ctx_cell ())
            ~trace_id:"projection-failure-trace"
            ~keeper_turn_id:1
@@ -2008,7 +2012,32 @@ let test_projection_failure_keeps_execution_and_wire_outcomes_separate () =
          "error"
          (row |> member "wire_outcome" |> to_string);
        check bool "completed execution has no fabricated failure class" true
-         (row |> member "failure_class" = `Null))
+         (row |> member "failure_class" = `Null);
+       let emit planned_index disposition =
+         let invocation = Agent_core.Tool_contract.Invocation.create
+             ~tool_use_id:"same-provider-label" ~turn:1
+             ~completion:Agent_core.Tool_contract.Continue_after_success
+             ~schedule:{ planned_index; batch_index=planned_index; batch_size=1;
+                         execution_mode=Agent_core.Tool_contract.Serial } in
+         Masc.Keeper_tool_invocation.carry invocation (fun carried ->
+           { carried with disposition = Some disposition });
+         ignore (post_tool_use (Agent_core.Hooks.PostToolUse
+            { invocation; tool_name="keeper_artifact_transfer"; input=`Assoc []
+            ; output=Ok { Agent_core.Types.content="ack"; content_blocks=None; _meta=None }
+            ; result_bytes=3; duration_ms=1. }))
+       in
+       emit 1 (Tool_result.Deferred ());
+       emit 2 (Tool_result.Failed Tool_result.Policy_rejection);
+       (match Trajectory.finalize trajectory_acc Trajectory.Completed with
+        | Trajectory.Finalized _ -> ()
+        | Trajectory.Finalization_pending _ -> fail "missing trajectory");
+       let stats = Trajectory_tool_activity.read ~masc_root ~keeper_name ~since:0. ~retain_since:0. in
+       match stats.tools with
+       | [ t ] ->
+         check (list int) "handler disposition takes precedence over delivery"
+           [3; 1; 1; 1; 0]
+           [t.call_count; t.success_count; t.deferred_count; t.failure_count; t.unknown_count]
+       | _ -> fail "expected one projected tool")
 ;;
 
 let rejected_rows_for ?on_tool_result_ready ?(tool_name = "keeper_broadcast") ~stage () =

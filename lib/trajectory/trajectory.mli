@@ -12,6 +12,9 @@ type tool_call_entry = {
   result : string option;
   duration_ms : int;
   error : string option;
+  disposition : Tool_measurement.disposition option;
+      (** The execution outcome. A trace without this observation is unknown,
+          even if its response carried no error. *)
   execution_id : string option;
       (** Minted at the dispatch boundary. The tool_calls row for the same
           execution carries the same value. *)
@@ -71,6 +74,14 @@ val entry_to_json :
 val tool_call_entry_of_json : Yojson.Safe.t -> tool_call_entry option
 (** [None] when a member that [entry_to_json] writes is missing or has another
     JSON type. *)
+
+type trajectory_line_decode_result =
+  | Parsed_line of trajectory_line
+  | Skipped_line
+  | Malformed_line
+
+val trajectory_line_of_json : Yojson.Safe.t -> trajectory_line_decode_result
+(** Decode one JSON row. Only a summary is intentionally skipped. *)
 
 (** {1 Persistence} *)
 

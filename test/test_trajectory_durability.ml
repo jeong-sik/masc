@@ -16,7 +16,7 @@ let create ?on_flush_error root trace_id =
 let entry tool_name : T.tool_call_entry =
   { ts=1.; ts_iso="2026-10-16T00:00:00Z"; turn=1; tool_name
   ; args=`Assoc []; result=Some "ok"; duration_ms=1
-  ; error=None; execution_id=None }
+  ; error=None; disposition=Some Completed; execution_id=None }
 
 let record acc name =
   match T.record_entry acc (entry name) with

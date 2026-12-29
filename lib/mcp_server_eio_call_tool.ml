@@ -221,7 +221,7 @@ let record_runtime_mcp_keeper_trajectory
     ~(arguments : Yojson.Safe.t)
     ~(endpoint : string option)
     ~(message : string)
-    ~(success : bool)
+    ~(disposition : Tool_measurement.disposition)
     ~(duration_ms : int)
     ~(execution_id : Ids.Execution_id.t) : unit =
   let trace_id = Option.value ~default:"runtime-mcp" ctx.trace_id in
@@ -246,7 +246,11 @@ let record_runtime_mcp_keeper_trajectory
       ?runtime_profile:ctx.runtime_profile
       ()
   in
-  let error = if success then None else Some safe_output in
+  let error =
+    match disposition with
+    | Tool_measurement.Failed -> Some safe_output
+    | Completed | Deferred -> None
+  in
   let action_radius =
     Keeper_runtime_contract.action_radius_json
       ~tool_name
@@ -268,6 +272,7 @@ let record_runtime_mcp_keeper_trajectory
       result = Some safe_output;
       duration_ms;
       error;
+      disposition = Some disposition;
       execution_id = Some (Ids.Execution_id.to_string execution_id);
     }
   in
@@ -333,17 +338,8 @@ let record_runtime_mcp_keeper_tool_trace
       entry
       ~arguments
   in
-  let success =
-    match disposition with
-    | Tool_result.Completed _ | Tool_result.Deferred _ -> true
-    | Tool_result.Failed _ -> false
-  in
-  let wire_outcome =
-    match disposition with
-    | Tool_result.Completed _ -> Tool_result.Ok
-    | Tool_result.Deferred _ -> Tool_result.Unknown
-    | Tool_result.Failed _ -> Tool_result.Error
-  in
+  let measured = Tool_measurement.disposition disposition in
+  let wire_outcome = Tool_measurement.terminal_outcome measured in
   let endpoint =
     Keeper_tool_call_endpoint.named_by_logged_call ~base_path:entry.base_path
       ~keeper_name:ctx.keeper_name ~tool_name arguments
@@ -401,7 +397,7 @@ let record_runtime_mcp_keeper_tool_trace
        ~arguments
        ~endpoint
        ~message
-       ~success
+       ~disposition:measured
        ~duration_ms
        ~execution_id
    with

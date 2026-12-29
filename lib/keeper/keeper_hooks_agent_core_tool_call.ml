@@ -280,7 +280,7 @@ let trajectory_duration_ms duration_ms =
   else max 1 (int_of_float (Float.round duration_ms))
 ;;
 
-let add_to_trajectory t (trajectory : Trajectory.accumulator) ~shown_output ~succeeded
+let add_to_trajectory t (trajectory : Trajectory.accumulator) ~shown_output ~disposition
       (row : Keeper_tool_call_row.call)
   =
   let keeper_name = row.keeper_name in
@@ -289,7 +289,11 @@ let add_to_trajectory t (trajectory : Trajectory.accumulator) ~shown_output ~suc
       ( Observability_redact.redact_input_json row.input
       , Observability_redact.redact_preview ~max_len:4000 shown_output ))
   in
-  let error = if succeeded then None else Some safe_output in
+  let error =
+    match disposition with
+    | Tool_measurement.Failed -> Some safe_output
+    | Completed | Deferred -> None
+  in
   let now = Time_compat.now () in
   let entry : Trajectory.tool_call_entry =
     { ts = now
@@ -300,6 +304,7 @@ let add_to_trajectory t (trajectory : Trajectory.accumulator) ~shown_output ~suc
     ; result = Some safe_output
     ; duration_ms = trajectory_duration_ms row.duration_ms
     ; error
+    ; disposition = Some disposition
     ; execution_id = Option.map Ids.Execution_id.to_string row.execution_id
     }
   in
@@ -460,7 +465,7 @@ let answered t ~invocation ~tool_name ~input ~(output : Agent_core.Types.tool_re
     ~must_land:(Option.is_some observation || not (List.is_empty carried.artifacts))
     row;
   Option.iter
-    (fun trajectory -> add_to_trajectory t trajectory ~shown_output ~succeeded row)
+    (fun trajectory -> add_to_trajectory t trajectory ~shown_output ~disposition row)
     t.trajectory;
   try
     t.on_executed

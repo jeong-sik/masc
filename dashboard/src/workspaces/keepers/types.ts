@@ -560,14 +560,16 @@ export interface KeeperToolCallsData extends KeeperToolSource {
 export interface KeeperToolStatsData extends KeeperToolSource {
   readonly keeper: string
   readonly window_hours: number
-  readonly total_entries: number
+  readonly total_entries: number | null
   readonly tools: readonly {
     readonly name: string
-    readonly call_count: number
-    readonly success_count: number
-    readonly failure_count: number
-    readonly avg_duration_ms: number
-    readonly p95_duration_ms: number
+    readonly call_count: number | null
+    readonly success_count: number | null
+    readonly failure_count: number | null
+    readonly deferred_count: number | null
+    readonly unknown_count: number | null
+    readonly avg_duration_ms: number | null
+    readonly p95_duration_ms: number | null
   }[]
 }
 

@@ -3975,6 +3975,8 @@ type KeeperToolHourlyBucket {
   hour: String!
   callCount: Int!
   errorCount: Int!
+  deferredCount: Int!
+  unknownCount: Int!
 }
 
 type KeeperToolStat {
@@ -3982,6 +3984,8 @@ type KeeperToolStat {
   callCount: Int!
   successCount: Int!
   failureCount: Int!
+  deferredCount: Int!
+  unknownCount: Int!
   avgDurationMs: Int!
   p95DurationMs: Int!
   maxDurationMs: Int!

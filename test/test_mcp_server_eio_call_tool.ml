@@ -1335,6 +1335,19 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
       check (list string) "sse names the call and nothing it was given or answered"
         [ "disposition"; "duration_ms"; "keeper_turn_id"; "name"; "tool_name"; "ts_unix"; "type" ]
         (List.sort String.compare (U.keys sse_payload));
+      let record disposition =
+        Masc.Mcp_server_eio_call_tool.record_runtime_mcp_keeper_tool_trace
+          entry ~tool_name:"tool_execute" ~arguments:(`Assoc []) ~message:"ack"
+          ~disposition ~execution_id:(Ids.Execution_id.generate ()) ~duration_ms:1
+      in
+      record (Tool_result.Completed ());
+      record (Tool_result.Deferred ());
+      let stats = Trajectory_tool_activity.read ~masc_root ~keeper_name ~since:0. ~retain_since:0. in
+      (match stats.tools with
+       | [ t ] ->
+         check (list int) "runtime MCP records the same three dispositions" [3; 1; 1; 1; 0]
+           [t.call_count; t.success_count; t.deferred_count; t.failure_count; t.unknown_count]
+       | _ -> fail "expected runtime MCP trajectory outcomes");
       let reference = Tool_blob_store.put_durable
           (Tool_blob_store.create ~base_path) ~bytes:"retained native observation"
           ~mime:"application/vnd.masc.browser-scene+json" in

@@ -53,6 +53,8 @@ type keeper_tool_stat_row = {
   call_count : int;
   success_count : int;
   failure_count : int;
+  deferred_count : int;
+  unknown_count : int;
   avg_duration_ms : int;
   p95_duration_ms : int;
   max_duration_ms : int;
@@ -63,6 +65,8 @@ type keeper_tool_hourly_bucket = {
   hour : string;
   call_count : int;
   error_count : int;
+  deferred_count : int;
+  unknown_count : int;
 }
 
 type keeper_tool_stats = {
@@ -86,6 +90,16 @@ let decode_tool_stat_row (t : Keeper_tool_stats_graphql_t.tool) =
   let* failure_count =
     nonnegative ~what:"keeperToolStats failureCount" t.failure_count
   in
+  let* deferred_count =
+    nonnegative ~what:"keeperToolStats deferredCount" t.deferred_count
+  in
+  let* unknown_count =
+    nonnegative ~what:"keeperToolStats unknownCount" t.unknown_count
+  in
+  let* () =
+    if call_count - success_count - failure_count - deferred_count = unknown_count
+    then Ok () else Error "keeperToolStats outcomes disagree with callCount"
+  in
   let* avg_duration_ms =
     nonnegative ~what:"keeperToolStats avgDurationMs" t.avg_duration_ms
   in
@@ -101,6 +115,8 @@ let decode_tool_stat_row (t : Keeper_tool_stats_graphql_t.tool) =
       call_count;
       success_count;
       failure_count;
+      deferred_count;
+      unknown_count;
       avg_duration_ms;
       p95_duration_ms;
       max_duration_ms;
@@ -115,7 +131,15 @@ let decode_hourly_bucket (b : Keeper_tool_stats_graphql_t.bucket) =
   let* error_count =
     nonnegative ~what:"keeperToolStats errorCount" b.error_count
   in
-  Ok { hour; call_count; error_count }
+  let* deferred_count =
+    nonnegative ~what:"keeperToolStats deferredCount" b.deferred_count
+  in
+  let* unknown_count =
+    nonnegative ~what:"keeperToolStats unknownCount" b.unknown_count
+  in
+  if call_count - error_count - deferred_count < unknown_count
+  then Error "keeperToolStats hourly outcomes exceed callCount"
+  else Ok { hour; call_count; error_count; deferred_count; unknown_count }
 
 let decode_keeper_tool_stats json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in

@@ -93,8 +93,8 @@ val record_runtime_mcp_keeper_tool_trace :
     internally (so callers do not need to pre-thread it),
     appends to the runtime-MCP trajectory log, emits the
     exact-disposition SSE payload, and bumps the trajectory-coverage
-    counter. Binary observation formats derive their [success]
-    projection only at this boundary. Retained receipt append failures propagate; subsequent trajectory/SSE
+    counter. The trajectory retains the execution disposition, including
+    deferrals. Retained receipt append failures propagate. Subsequent trajectory/SSE
     telemetry failures are best-effort and cannot invalidate the committed receipt. *)
 
 (** {1 [tools/call] dispatcher} *)

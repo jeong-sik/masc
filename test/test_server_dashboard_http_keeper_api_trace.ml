@@ -132,7 +132,9 @@ let test_chat_trace_window_preserves_payload_and_snapshot () =
         ; tool_name = "tool-" ^ string_of_int index
         ; args = if index = 30 then `String "plain args" else `Assoc [ "index", `Int 1 ]
         ; result = Some (if index = 31 then "plain result" else "{\"ok\":true}")
-        ; duration_ms = index; error = None; execution_id = Some ("execution-" ^ string_of_int index)
+        ; duration_ms = index; error = None
+        ; disposition = (match index with 30 -> Some Deferred | 31 -> None | _ -> Some Completed)
+        ; execution_id = Some ("execution-" ^ string_of_int index)
         } : T.tool_call_entry)) in
     let path = T.trajectory_path masc_root keeper_name trace_id in
     Fs_compat.mkdir_p (Filename.dirname path);
@@ -150,6 +152,8 @@ let test_chat_trace_window_preserves_payload_and_snapshot () =
        (match trace with
         | Keeper_chat_blocks.Trace_tool first :: Keeper_chat_blocks.Trace_tool second :: _ ->
           check string "first retained step" "tool-30" first.name;
+          check bool "deferred is pending" true (first.status = Some Keeper_chat_blocks.Trace_tool_pending);
+          check bool "legacy uncertainty survives" true (second.status = None);
           check bool "a text argument stays text" true (first.args = Some (`String "plain args"));
           check bool "invalid result JSON stays literal" true (second.result = Some (`String "plain result"))
         | _ -> fail "expected retained tool steps")

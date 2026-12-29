@@ -5,6 +5,7 @@ import type {
 } from '../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { ApiError } from '../core/transport'
 import { unixSecondsToDate } from '../lib/format-time'
+import { isCount } from '../lib/type-guards'
 import { decodeUndeliveredReason, type CableUndeliveredReason } from '../lib/patchbay-delivery'
 import { err, ok, type Result } from '../lib/result'
 import type { PatchbayCableWaiting } from './patchbay-model'
@@ -172,7 +173,7 @@ export function decodeTurnHistory(keeper: string, queued: boolean, history: Turn
     } else {
       if (!current) return err(malformed)
       const { turnRef: ref, startedAt: start, wakeSource: source, pendingTools } = current
-      if (!ref?.trim() || !validTurnTime(start) || !Number.isSafeInteger(pendingTools) || pendingTools < 0
+      if (!ref?.trim() || !validTurnTime(start) || !isCount(pendingTools)
         || (source !== 'DIRECT_REQUEST' && source !== 'CADENCE' && source !== 'QUEUED_INPUT')) return err(malformed)
       if (running) {
         if (source !== 'QUEUED_INPUT' || ref !== running.ref || start !== running.start) return err(malformed)

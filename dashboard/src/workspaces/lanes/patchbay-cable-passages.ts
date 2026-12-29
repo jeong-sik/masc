@@ -167,7 +167,10 @@ type Load =
   | { readonly kind: 'follow'; readonly cursor: string }
   | { readonly kind: 'older'; readonly lines: CablePassageLines; readonly line: CablePassageLine }
 
-const turnReads = ['connector_turns', 'patchbay'] as const
+// A Gate request may be the first notice after receipt. Recheck the
+// queued event on the same coalesced read before looking up approvals.
+const turnReads = ['connector_turns', 'patchbay', 'gate_queue', 'cable_queue_sample'] as const
+const noSelection = [] as const
 
 /** The strip's 통과 기록 button and, while open, the list under the strip's controls.
  *  Mount it with the log key from savedPassageRoute so a different session,
@@ -259,7 +262,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
   const current = state.kind === 'read' && state.outcome.kind === 'lines' ? state.outcome : null
   const anchor = page.cursors.at(-1) ?? current?.currentCursor
   const waiting = choice && current?.newest.some(line => line.event?.ref === choice.event
-    && line.keeperName === choice.keeper && line.at === choice.at && line.inQueue === true)
+    && line.keeperName === choice.keeper && line.at === choice.at && line.inQueue === true && line.event.history)
   // Keep the page pinned across appends. A burst during an in-flight read
   // needs one trailing read, not a stream of aborts or a lost close.
   const follow = useCallback(() => {
@@ -269,7 +272,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
     if (document.visibilityState === 'hidden') dirty.current = true
     else readNow(choice, page, { kind: 'follow', cursor: anchor })
   }, [live, choice, anchor, waiting, readNow, page])
-  useFollowedReads(turnReads, follow)
+  useFollowedReads(live && choice?.keeper ? turnReads : noSelection, follow, choice?.keeper)
   useEffect(() => {
     if (dirty.current) follow()
     const resume = () => { if (dirty.current && document.visibilityState !== 'hidden') follow() }
@@ -362,7 +365,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
               ${reread}
               ${visible.length === 0
                 ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
-                : html`<span>같은 사건을 받은 기록입니다. 대기 중인 사건도 열람할 수 있는 최근 턴에서 이전 시도를 확인합니다.</span>`}
+                : html`<span>대기 시간은 마지막 조회 기준입니다. 이 사건을 받은 턴의 승인 요청과 판정은 6단계에서 확인합니다.</span>`}
               <details><summary>사건 참조값 보기</summary><code>${event}</code></details>
             </div>
           `}

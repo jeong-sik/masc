@@ -8,7 +8,9 @@ import { followReads, type RereadCause, type ServerRead } from './observer-notic
  * selected by then. A stream that comes back maybe behind says so once, so that is read at once. `reads` is a module
  * constant.
  */
-export function useFollowedReads(reads: readonly ServerRead[], reread: (cause: RereadCause) => void) {
+export function useFollowedReads(
+  reads: readonly ServerRead[], reread: (cause: RereadCause) => void, keeper?: string | null,
+) {
   const epoch = sessionEpoch.value
   const read = useEffectEvent((cause: RereadCause) => {
     if (isEpochCurrent(epoch)) reread(cause)
@@ -23,12 +25,12 @@ export function useFollowedReads(reads: readonly ServerRead[], reread: (cause: R
     const stopFollowing = followReads(reads, (_due, cause) => {
       if (cause === 'maybe_behind') readNow(cause)
       else timer ??= setTimeout(readNow, WORK_READ_COALESCE_MS, cause)
-    })
+    }, keeper)
     return () => {
       stopFollowing()
       clearTimeout(timer)
     }
-  }, [epoch, reads])
+  }, [epoch, reads, keeper])
 }
 
 const UNNAMED: readonly ServerRead[] = []

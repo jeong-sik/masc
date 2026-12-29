@@ -129,7 +129,12 @@ describe('following a saved Keeper input to its own turn', () => {
     await act(async () => release())
     await waitFor(() => expect(read).toHaveBeenCalledTimes(4))
     expect(log.getByRole('alert').textContent).toContain('interrupted')
-    expect(log.getByRole('region', { name: '실행 기록' })).toBeTruthy()
+    const run = within(log.getByRole('region', { name: '실행 기록' }))
+    expect(approvals).not.toHaveBeenCalled()
+    expect(calls).not.toHaveBeenCalled()
+    expect(run.queryByRole('list', { name: '승인과 도구의 시간순 기록' })).toBeNull()
+    await act(async () => { fireEvent.change(run.getByRole('combobox'), { target: { value: attempt.ref } }) })
+    await waitFor(() => expect(approvals.mock.calls.map(c => c[1])).toEqual([attempt.ref]))
     await reconnect()
     await waitFor(() => expect(log.queryByRole('alert')).toBeNull())
     expect(calls).toHaveBeenCalledTimes(1)
@@ -139,6 +144,7 @@ describe('following a saved Keeper input to its own turn', () => {
     await reconnect()
     await waitFor(() => expect(log.queryByRole('button', { name: '기준 해제' })).toBeNull())
     if (scope === 'cable') expect(log.queryByRole('region', { name: '실행 기록' })).toBeNull()
+    await reconnect()
     expect(read.mock.calls.slice(1).map(c => c[7]?.page?.cursor)).toEqual(Array(5).fill('pinned'))
     await press(log.getByTestId('pb-cable-passages-reread'))
     await log.findByRole('region', { name: '실행 기록' })
@@ -222,7 +228,7 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(read.mock.calls.at(-1)?.[6]).toBeUndefined()
   })
 
-  it('follows a queued delivery through close, then retires the live passage read', async () => {
+  it.each(['keeper_turns', 'gate_queue', 'keeper_runtime_trace', 'keeper_queue'])('follows a queued delivery on %s through close, then stops', async topic => {
     let phase: 'queued' | 'running' | 'closed' = 'queued'
     const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>().mockImplementation(async () => {
       const line: CablePassageLine = { at, subjectKey: 'queued', keeperName: keeper, channelId: null,
@@ -251,7 +257,9 @@ describe('following a saved Keeper input to its own turn', () => {
     const notice = { ...patchbayChanged(), data: { type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
       topic: 'keeper_turns', ts_unix: at } }
     phase = 'running'
-    await send(notice)
+    const first = { ...notice, data: { ...notice.data, topic, scope: topic === 'gate_queue' ? 'workspace' : ['keeper', keeper] } }
+    await send(first)
+    await send(first)
     await waitFor(() => expect(approvals.mock.calls.map(c => c[1])).toEqual([attempt.ref]))
     expect(observed.isConnected).toBe(false)
     const order = rack.getByRole('list', { name: '이 사건의 실행 순서' })
@@ -269,18 +277,20 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(read).toHaveBeenCalledTimes(4)
   })
 
-  it('leaves a held row separate from its previous attempt when selected', async () => {
+  it.each([false, true])('keeps the pending row reachable when a selected attempt expires=%s', async expires => {
+    let retained = true
     const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>().mockImplementation(async () => {
       const line: CablePassageLine = { at, subjectKey: 'retry', keeperName: keeper, channelId: null,
         outcome: { kind: 'delivered' }, inQueue: true, event: { ref: event, verificationId: null,
-          history: { keeper, running: null, attempts: [attempt], boundary: 'LOG_START',
+          history: { keeper, running: null, attempts: retained ? [attempt] : [], boundary: 'LOG_START',
             sample: { kind: 'waiting', observedAt: at + 16, other: null } } } }
       return ok({ kind: 'lines', newest: [line], total: 1, waiting: null, unreadQueues: [], currentCursor: 'pin' })
     })
     const base = snapshot()
     const calls = vi.fn<PassageEvidence['calls']>().mockResolvedValue(null)
     const approvals = vi.fn<PassageEvidence['approvals']>().mockResolvedValue(null)
-    await mountListening(base, { current: base }, undefined, { cablePassages: read, passageEvidence: { calls, approvals } })
+    const { send } = await mountListening(base, { current: base }, undefined,
+      { cablePassages: read, passageEvidence: { calls, approvals } })
     const rack = within(container)
     await press(rack.getByRole('button', { name: '기록으로 따라가기' }))
     await press(await rack.findByRole('button', { name: 'retry' }))
@@ -294,8 +304,16 @@ describe('following a saved Keeper input to its own turn', () => {
     await waitFor(() => expect(approvals.mock.calls.map(c => c[1])).toEqual([attempt.ref]))
     expect(calls.mock.calls.map(c => c[1].ref)).toEqual([attempt.ref])
     expect(elapsed().querySelector('time')).toBeNull()
-    await act(async () => { fireEvent.change(choice, { target: { value: '' } }) })
-    expect(elapsed().textContent).toContain('이전 시도 종료 후 6초')
+    if (expires) {
+      retained = false
+      await send({ ...patchbayChanged(), data: { type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+        topic: 'keeper_turns', ts_unix: at } })
+      await waitFor(() => expect(choice).toHaveProperty('value', ''))
+      expect(trace.queryByRole('region', { name: '전달과 처리 시간' })).toBeNull()
+    }
+    const pending = within(choice).getByRole('option', { name: /대기열 상태/ }) as HTMLOptionElement
+    await act(async () => { fireEvent.change(choice, { target: { value: pending.value } }) })
+    expect(elapsed().textContent).toContain(expires ? '턴 시작 대기 16초' : '이전 시도 종료 후 6초')
     expect(elapsed().querySelector('time')?.dateTime).toBe(new Date((at + 16) * 1000).toISOString())
     expect(approvals).toHaveBeenCalledTimes(1)
   })

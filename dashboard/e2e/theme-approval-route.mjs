@@ -167,7 +167,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
             boundary: 'LOG_START', waitCoverage: 'REACHED_DELIVERY', runningSince: active ? 1782522102 : null,
             runningRef: active ? turnRef : null, before: null, queueSample,
             overlaps: [
-              { activity: 'TOOL_RESULT', turn: { turnRef: 'sample#5', openedAt: 1782522077, closedAt: 1782522083,
+              { activity: 'NO_STIMULUS', turn: { turnRef: 'sample#5', openedAt: 1782522077, closedAt: 1782522083,
                 callsUntil: 1782522084, outcome: 'COMPLETED' } },
               { activity: 'SCHEDULED', turn: { turnRef: 'sample#6', openedAt: 1782522084, closedAt: 1782522101,
                 callsUntil: 1782522102, outcome: 'COMPLETED' } },
@@ -182,7 +182,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
       if (stage === 'active') return answer({ dashboardGate: {
         approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [{
           keeperName: keeper, approvalId: 'checked', origin: { turnRef }, toolName: 'outside_text_auto',
-          heldTool: 'keeper_surface_post', requestedAt: 1782522109, phase: 'HUMAN_REQUIRED', waitsForPerson: true,
+          heldTool: 'keeper_surface_post', requestedAt: 1782522109, phase: 'JUDGING', waitsForPerson: false,
         }] },
         recentResolved: { __typename: 'DashboardGateRecentResolvedReady', items: [],
           page: { windowMinutes: 10080, truncated: false, scanExhausted: false } },
@@ -421,7 +421,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   assert.deepEqual([read.patchId, read.cableId, read.fromJack, read.toJack], [patch.id, 'called', fromJack, toJack])
   await reveal(page.getByTestId('pb-cable-passages'))
   await capture(page, size + '-cable-trace')
-  const prior = wait.getByRole('button', { name: /도구 결과 #5/ })
+  const prior = wait.getByTitle('sample#5')
   await prior.click()
   const observed = wait.getByRole('region', { name: '겹친 턴의 근거' })
   await observed.getByText('reference_lookup').waitFor()

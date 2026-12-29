@@ -24,7 +24,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i))) {
   const host = document.createElement('div')
   let capture
   Object.defineProperties(host, {
-    clientWidth: { writable: true, value: 550 }, clientHeight: { writable: true, value: 320 },
+    clientWidth: { writable: true, value: 550 }, clientHeight: { writable: true, configurable: true, value: 320 },
     scrollTop: { writable: true, value: 0 }, scrollLeft: { writable: true, value: 0 },
     setPointerCapture: { value(id) { capture = id } },
     hasPointerCapture: { value(id) { return capture === id } },
@@ -156,6 +156,36 @@ it('scrolls past bar 12, keeps the clicked head and range in place, and restores
   expect(host.scrollTop).toBe(position)
   expect(actions.seek).not.toHaveBeenCalled()
   expect(host.querySelector('.ms-sheet')).toBe(sheet)
+})
+
+it('draws only the row of an edited note again, as a score opened with the edit has it', () => {
+  const { host, draw, hit, initial } = editor()
+  const rows = () => [...host.querySelectorAll('.ms-sheet-system')]
+  const before = rows(), untouched = hit(0)
+  draw({ picked: new Set(['n0', 'n4']) })
+  const notes = initial.track.notes.map(n => n.id === 'n4' ? { ...n, pitch: 65 } : n)
+  draw(part(notes))
+  const after = rows()
+  expect(after).toHaveLength(before.length)
+  expect(after.map((row, i) => row === before[i])).toEqual(after.map(row => !row.querySelector('[data-bar="5"]')))
+  expect(after.some(row => row.querySelector('[data-bar="5"]'))).toBe(true)
+  expect(hit(0)).toBe(untouched)
+  expect(hit(0).closest('.is-picked')).toBeTruthy()
+  expect(hit(4).closest('.is-picked')).toBeTruthy()
+  const fresh = editor(notes)
+  fresh.draw({ picked: new Set(['n0', 'n4']) })
+  expect(host.innerHTML).toBe(fresh.host.innerHTML)
+})
+
+it('asks for the size of the page once for an edit, and not at all as the music plays on', () => {
+  const { host, surface, draw, initial } = editor()
+  let asked = 0
+  const { clientHeight } = host
+  Object.defineProperty(host, 'clientHeight', { configurable: true, get() { asked++; return clientHeight } })
+  draw(part(initial.track.notes.map(n => n.id === 'n0' ? { ...n, pitch: 65 } : n)))
+  expect(asked).toBe(1)
+  for (let tick = 0; tick < 4 * ticks; tick += 240) surface.position(tick, true)
+  expect(asked).toBe(1)
 })
 
 it('colors a shared stem for all its notes, a slash for any of them, and clears the last modifier pick', () => {

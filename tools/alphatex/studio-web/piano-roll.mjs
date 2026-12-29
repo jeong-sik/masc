@@ -391,8 +391,12 @@ export function arrangementView(root, ruler, palette, actions) {
   }
   function paintRows(changed, gridChanged) {
     if (!changed.length && !gridChanged) return
-    // Read the layout once before touching any canvas backing dimensions.
-    const sizes = changed.map(row => row.canvas.getBoundingClientRect())
+    // Read the layout once before touching any canvas backing dimensions, and only for
+    // a lane without a size. The observer takes the sizes away when the lanes change.
+    const sizes = changed.map(row => {
+      if (!row.size?.width) row.size = row.canvas.getBoundingClientRect()
+      return row.size
+    })
     // The ruler and lanes share a grid except for the scrollbar width.
     const grids = new Map()
     const marks = width => {
@@ -403,10 +407,13 @@ export function arrangementView(root, ruler, palette, actions) {
     changed.forEach((row, i) => paintLane(row, sizes[i], marks))
   }
   function repaint() {
+    for (const row of rows.values()) row.size = undefined
     paintRows([...rows.values()], true)
   }
+  // The scrollbar of a longer track list narrows the lanes, but not the ruler.
   const resize = new ResizeObserver(repaint)
   resize.observe(ruler)
+  resize.observe(list)
   return {
     list,
     draw,

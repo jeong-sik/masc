@@ -82,20 +82,33 @@ export function scoreSurface(host, actions) {
     const { row } = target
     return { ...target, margin: x < row.left || x > row.bars.at(-1).right || y < row.top || y > row.bottom }
   }
+  // To tell a size the browser first lays out all that has changed, and that takes far
+  // longer than drawing. One reading serves until the next drawing, scroll or resize.
+  let view
+  const look = () => view ??= { left: host.scrollLeft, top: host.scrollTop, width: host.clientWidth, height: host.clientHeight }
+  function scrollTo(top) {
+    look()
+    host.scrollTop = top
+    view.top = host.scrollTop
+  }
   function reveal(left, row, note) {
-    const { scale } = state
+    const { scale } = state, seen = look()
     const padding = 20, x = left * scale, top = row.top * scale, bottom = row.bottom * scale
-    if (x < host.scrollLeft + padding) host.scrollLeft = x - padding
-    else if (x > host.scrollLeft + host.clientWidth - padding) host.scrollLeft = x + padding - host.clientWidth
-    if (bottom - top <= host.clientHeight) {
-      if (top < host.scrollTop || bottom > host.scrollTop + host.clientHeight) host.scrollTop = top
+    const aside = x < seen.left + padding ? x - padding
+      : x > seen.left + seen.width - padding ? x + padding - seen.width : seen.left
+    if (aside !== seen.left) {
+      host.scrollLeft = aside
+      seen.left = host.scrollLeft
+    }
+    if (bottom - top <= seen.height) {
+      if (top < seen.top || bottom > seen.top + seen.height) scrollTo(top)
     } else {
       // On a short screen the complete system may not fit. Stay on the
       // chosen staff when the player or the insertion point changes rows.
       const tab = activePart === 'tab' && page.tab
       const y = scale * (page.compact ? row.bottomLine : tab ? stringY(row, note && fingerOf(note) || 1)
         : staffY(row, note ? page.written(note).degree : 4))
-      if (y < host.scrollTop + padding || y > host.scrollTop + host.clientHeight - padding) host.scrollTop = y - host.clientHeight / 2
+      if (y < seen.top + padding || y > seen.top + seen.height - padding) scrollTo(y - seen.height / 2)
     }
   }
   function showHead() {
@@ -132,9 +145,14 @@ export function scoreSurface(host, actions) {
       note.tick >= start && note.tick <= end).sort((a, b) => a.tick - b.tick)
   }
   function visible() {
-    return score.visible(host.scrollTop / state.scale, (host.scrollTop + host.clientHeight) / state.scale)
+    const { top, height } = look()
+    return score.visible(top / state.scale, (top + height) / state.scale)
   }
   function scroll() {
+    view = undefined
+    showPages()
+  }
+  function showPages() {
     if (!score || host.hidden) return
     const next = visible()
     if (page === next) return
@@ -154,7 +172,7 @@ export function scoreSurface(host, actions) {
     const place = locate(tick)
     if (place) {
       reveal(xAt(place.bar, tick), place.row, note)
-      scroll()
+      showPages()
     }
   }
   function position(tick, follow = false) {
@@ -179,16 +197,17 @@ export function scoreSurface(host, actions) {
     return y < place.row.top + 30 || y > place.row.tabTop - 20
   }
   function draw(next) {
+    view = undefined
     const changed = !state || state.song.id !== next.song.id || state.track.id !== next.track.id
     // A selection updates the toolbar and the editor in the same event.
     // ResizeObserver supplies the new width after their layout is final.
     const resized = state && (state.scale !== next.scale || state.profile !== next.profile ||
-      !pointing && width !== host.clientWidth)
+      !pointing && width !== look().width)
     const rebuild = changed || resized || state.pages !== next.pages || state.bars !== next.bars ||
       state.track !== next.track || state.fretboard !== next.fretboard || state.instrument !== next.instrument ||
       state.sections !== next.sections || state.song.midi !== next.song.midi || state.song.ppq !== next.song.ppq ||
       state.song.meters !== next.song.meters || state.song.sheet?.clock !== next.song.sheet?.clock || needsSpace(next.entry)
-    const anchor = resized && page.rows.find(row => row.bottom * state.scale >= host.scrollTop)?.bars[0].startTick
+    const anchor = resized && page.rows.find(row => row.bottom * state.scale >= look().top)?.bars[0].startTick
     const previous = state && (lead() ?? state.entry)
     const seek = playhead !== next.tick
     if (changed || state.profile !== next.profile) {
@@ -199,7 +218,10 @@ export function scoreSurface(host, actions) {
         ? '1~7로 음을 고르세요. +와 -는 반음, 대괄호는 옥타브 이동입니다. Enter로 입력하고 0으로 쉽니다.'
         : activePart === 'slash' ? '슬래시를 끌면 음높이를 유지한 채 박이 바뀝니다. Enter로 입력합니다.'
           : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter나 화살표로 입력합니다. 마디는 드래그로 고릅니다.')
-      if (changed) host.scrollTop = host.scrollLeft = 0
+      if (changed) {
+        host.scrollTop = host.scrollLeft = 0
+        view = undefined
+      }
     }
     if (drag && (rebuild || next.busy)) cancel()
     state = next
@@ -207,13 +229,18 @@ export function scoreSurface(host, actions) {
     const selected = lead() ?? state.entry
     if (rebuild || selected !== previous || next.busy) typed = undefined
     if (rebuild) {
-      width = host.clientWidth
-      score = scoreLayout(state, width / state.scale)
+      width = look().width
+      score = scoreLayout(state, width / state.scale, score)
+      // The place in a longer page can be past the end of this one.
+      const end = Math.max(0, score.height * state.scale - view.height)
+      if (view.top > end) view.top = end
       page = visible()
-      const paper = document.createDocumentFragment()
-      drawing = paintScore(paper, page, state)
-      host.replaceChildren(paper)
-      scroll()
+      if (drawing && !changed && !resized) drawing.update(page, state)
+      else {
+        const paper = document.createDocumentFragment()
+        drawing = paintScore(paper, page, state)
+        host.replaceChildren(paper)
+      }
     } else {
       drawing.pick(state.picked)
       drawing.highlight(state.range)
@@ -231,7 +258,8 @@ export function scoreSurface(host, actions) {
   // A taller pane reveals more rows without changing the line breaks.
   // Use the same window of rows as a wheel gesture at this position.
   const viewport = new ResizeObserver(() => {
-    if (width === host.clientWidth) scroll()
+    view = undefined
+    if (width === look().width) showPages()
   })
   viewport.observe(host)
   lifetime.signal.addEventListener('abort', () => viewport.disconnect())
@@ -496,11 +524,11 @@ export function scoreSurface(host, actions) {
       return
     }
     if (key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown') {
-      const height = host.clientHeight
+      const { top: from, height } = look()
       const end = Math.max(0, score.height * state.scale - height)
       const by = key === 'PageUp' ? -height : height
-      const top = key === 'Home' ? 0 : key === 'End' ? end : constrain(host.scrollTop + by, 0, end)
-      if (top === host.scrollTop) return
+      const top = key === 'Home' ? 0 : key === 'End' ? end : constrain(from + by, 0, end)
+      if (top === from) return
       e.preventDefault()
       host.scrollTop = top
       scroll()

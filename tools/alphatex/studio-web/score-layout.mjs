@@ -383,17 +383,47 @@ function preceding(spans, value, field) {
   return spans[low]
 }
 
+// Everything but the notes and the entry that the look of a page follows from.
+const settingOf = ({ song, pages, sections, profile, track, instrument }, width) =>
+  [width, pages, sections, profile, song.id, song.midi, song.ppq, song.meters, song.sheet?.clock, track.id, track.channel,
+    instrument.clef, instrument.capo, instrument.tuning.join()]
+const sameItems = (a, b) => a.length === b.length && a.every((item, i) => item === b[i])
+const sameFinger = (a, b) => a === b || !!a && !!b && a.string === b.string && a.fret === b.fret
+// Notes are never changed in place, so a note is compared as a whole.
+function alike(a, b) {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || 'pitch' in a) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key => alike(a[key], b[key]))
+}
+
 // All full pages between two changes of meter, sounding notes or
 // key have equal dimensions. Measure one of them, then lay out its siblings
 // only as they enter view. A single distant MIDI event or held chord need
-// not create thousands of rest or continuation pages.
-export function scoreLayout(state, width) {
+// not create thousands of rest or continuation pages. An edit changes few of
+// them. The others keep the size, and the rows in view the row, that they
+// have in the `previous` layout.
+export function scoreLayout(state, width, previous) {
   const { pages, track, entry } = state
   if (!pages) {
     const layout = scorePage(state, width)
     return { height: layout.height, visible: () => layout, at: () => layout }
   }
-  const style = scoreStyle(state)
+  const style = scoreStyle(state), { fingers } = style
+  const setting = settingOf(state, width)
+  const before = previous?.kept && sameItems(previous.kept.setting, setting) ? previous.kept : null
+  const sameNotes = (a, b) => sameItems(a, b) && a.every(note => sameFinger(before.fingers.get(note.id), fingers.get(note.id)))
+  const drawn = new Map([...before?.mounted.values() ?? []].flatMap(block => block.rows.map(row => [row.top, row])))
+  const fingered = row => row.bars.every(bar => bar.columns.every(column => column.heads.every(({ note }) =>
+    sameFinger(before.fingers.get(note.id), fingers.get(note.id)))))
+  function keepRows(block) {
+    if (!drawn.size) return block
+    return { ...block, rows: block.rows.map(row => {
+      const old = drawn.get(row.top)
+      return old && alike(old, row) && fingered(row) ? old : row
+    }) }
+  }
+  const holds = (at, { startTick }, { endTick }) => !!at && at.tick >= startTick && at.tick < endTick
   const cuts = new Set(pages.cuts)
   function isolate(tick) {
     const index = pages.indexAt(tick)
@@ -419,10 +449,13 @@ export function scoreLayout(state, width) {
     const from = bars[0].startTick, until = bars.at(-1).endTick
     sounding = sounding.filter(note => endOf(note) > from)
     while (next < notes.length && notes[next].tick < until) sounding.push(notes[next++])
-    const first = layout(bars, sounding)
+    const old = before?.spans.get(index)
+    const same = old && sameNotes(old.sounding, sounding) &&
+      !holds(entry, bars[0], bars.at(-1)) && !holds(before.entry, bars[0], bars.at(-1))
+    const first = same ? old : layout(bars, sounding)
     // Keep the dimensions for scrolling, not every engraved column.
-    spans.push({ index, top: height, height: first.height, sounding })
-    if (!index) mounted.set(index, first)
+    spans.push({ index, top: height, height: first.height, width: first.width, sounding })
+    if (!index && !same) mounted.set(index, keepRows(first))
     widest = Math.max(widest, first.width)
     height += first.height * (sorted[i + 1] - index)
   }
@@ -433,7 +466,7 @@ export function scoreLayout(state, width) {
   function place(index) {
     if (mounted.has(index)) return mounted.get(index)
     const span = preceding(spans, index, 'index')
-    return placePage(layout(pages.bars(index), span.sounding), span.top + (index - span.index) * span.height)
+    return keepRows(placePage(layout(pages.bars(index), span.sounding), span.top + (index - span.index) * span.height))
   }
   let view, first, last
   function visible(top, bottom) {
@@ -457,5 +490,5 @@ export function scoreLayout(state, width) {
     const index = pages.indexAt(tick)
     return index === null ? null : place(index)
   }
-  return { height, visible, at }
+  return { height, visible, at, kept: { setting, fingers, entry, mounted, spans: new Map(spans.map(span => [span.index, span])) } }
 }

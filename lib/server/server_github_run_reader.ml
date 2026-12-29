@@ -108,7 +108,7 @@ let failure_of_rest : Pulls.rest_failure -> Watch.read_failure = function
 
 let install () =
   Atomic.set Workspace_hooks.schedule_github_reader_fn (fun config ->
-    match Pulls.rest_reader ~config with
+    match Pulls.rest_reader_declaration ~config with
     | Ok () -> Ok ()
     | Error failure ->
       let failure = failure_of_rest failure in

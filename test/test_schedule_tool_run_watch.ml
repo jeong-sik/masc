@@ -1243,6 +1243,19 @@ let test_a_watch_no_read_can_end_is_refused () =
   @@ fun () ->
   let run_watch = Watch.watch_field, `String run_url in
   let commit_watch = Checks.watch_field, `String commit_url in
+  let check_admission label expected =
+    let result =
+      dispatch config ~name:"masc_schedule_list" [ "owner", `String "self"; "limit", `Int 1 ]
+    in
+    check_success label result;
+    let data = Tool_result.data result in
+    check bool label expected
+      Yojson.Safe.Util.(data |> member "can_request_github_watch" |> to_bool);
+    List.iter (fun secret ->
+      check bool "the listing carries no reader details" false
+        (String_util.contains_substring (Yojson.Safe.to_string data) secret))
+      [ "github-reader-token"; "gho_reader"; "ghe.example" ]
+  in
   let create extra =
     dispatch config ~name:create_name (create_fields ~message:"check" ~extra ())
   in
@@ -1259,6 +1272,7 @@ let test_a_watch_no_read_can_end_is_refused () =
   let refused label (field, _ as watch) call =
     check_refused (label ^ " " ^ field) ~mentioning:[ field; "github_token_file" ] (call [ watch ])
   in
+  check_admission "empty list without a reader" false;
   List.iter
     (fun watch ->
       refused "create" watch create;
@@ -1269,8 +1283,24 @@ let test_a_watch_no_read_can_end_is_refused () =
   List.iter (fun watch -> refused "update" watch update) [ run_watch; commit_watch ];
   check string "the stored row is as it was" "check" (message_of (stored_exn config "watched"));
   declare_github_token_file config;
+  check_admission "reader declared after first listing" true;
   check_success "once a token file is declared" (update [ run_watch ]);
   check string "the run is waited for" run_url
+    (describe_watch (watch_of_row (stored_exn config "watched")));
+  (* A missing token can be transient. A conflicting host rules out a
+     github.com watch even while the credential is being replaced. *)
+  let base_path = config.Workspace.base_path in
+  Sys.remove (Filename.concat base_path "github-reader-token");
+  check_admission "admission promises no token availability" true;
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Out_channel.with_open_text path (fun channel ->
+    Printf.fprintf channel
+      "[repositories]\ngithub_token_file = %S\ngithub_host = \"ghe.example\"\ngraphql_url = \"https://ghe.example/api/graphql\"\n"
+      (Filename.concat base_path "github-reader-token"));
+  check_refused "recheck after a change since listing"
+    ~mentioning:[ Checks.watch_field; "github.com" ] (update [ commit_watch ]);
+  check_admission "a reader on another host cannot watch github.com" false;
+  check string "a refused replacement preserves the previous run" run_url
     (describe_watch (watch_of_row (stored_exn config "watched")))
 ;;
 

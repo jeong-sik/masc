@@ -93,6 +93,7 @@ inbox. A reply to the original conversation needs wake now or at_tick."""
 name = "until_github_run"
 type = "string"
 description = """
+Use when masc_schedule_list reports can_request_github_watch=true. \
 A GitHub Actions run URL: https://github.com/<owner>/<repo>/actions/runs/<id>, \
 optionally followed by /attempts/<n>. The wake comes when that run completes, \
 whatever its conclusion, or at the due time, whichever is first. The due time \
@@ -106,6 +107,7 @@ wake comes early and says so. Works with recurrence_kind one_shot only."""
 name = "until_github_checks"
 type = "string"
 description = """
+Use when masc_schedule_list reports can_request_github_watch=true. \
 A GitHub commit URL: https://github.com/<owner>/<repo>/commit/<40 hexadecimal \
 digits>. The wake comes when every returned run of a push, pull_request or \
 workflow_run event has completed, whatever the conclusions, or at the due time, \

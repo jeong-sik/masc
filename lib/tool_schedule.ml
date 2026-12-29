@@ -715,11 +715,15 @@ let validate_watch_recurrence ~payload ~recurrence =
    pass would give the watch up and wake the Keeper at once, right after the
    call that asked to wait. An account taken away later still ends the watch
    that way. *)
+let github_watch_admission config =
+  (Atomic.get Workspace_hooks.schedule_github_reader_fn) config
+;;
+
 let validate_watch_reader ctx ~watch =
   match watch with
   | None -> Ok ()
   | Some field ->
-    (Atomic.get Workspace_hooks.schedule_github_reader_fn) ctx.config
+    github_watch_admission ctx.config
     |> Result.map_error (fun reason ->
       Printf.sprintf
         "%s: the server cannot read GitHub runs (%s). Leave %s out: the wake then comes at \
@@ -1904,7 +1908,9 @@ let handle_list ~keeper_caller ~tool_name ~start_time ctx args =
           in
           ok ~tool_name ~start_time
             (`Assoc
-              ([ "status", `String "ok" ]
+              ([ "status", `String "ok"
+               ; "can_request_github_watch", `Bool (Result.is_ok (github_watch_admission ctx.config))
+               ]
                @ owner_filter_fields owner
                @ [ "limit", `Int limit
                  ; "schedules", `List (List.map (schedule_summary_json state) page)

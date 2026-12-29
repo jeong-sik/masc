@@ -333,6 +333,32 @@ it('takes hold of the element under the pointer as soon as it is pressed, withou
   expect(readings).toHaveLength(1)
 })
 
+it('keeps a second tap on the picture from activating the button that appeared there', async () => {
+  const { page } = await openPicture()
+  const tap = (node: HTMLElement, at: number, dx = 0) => {
+    const point = mouse(195, 550)
+    const click = createEvent.click(node, { ...point, clientX: point.clientX + dx, detail: 1 })
+    Object.defineProperty(click, 'timeStamp', { value: at })
+    fireEvent(node, click)
+  }
+  tap(page, 100)
+  const move = await screen.findByRole('button', { name: '배치·부품 제안' })
+  const code = screen.getByRole('button', { name: '코드 연결' })
+  tap(code, 125)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(studio.calls.some(call => call.kind === 'element_sources')).toBe(false)
+  tap(move, 132, 1)
+  expect(screen.queryByRole('group', { name: '배치와 부품 제안' })).toBeNull()
+  // The rest of the inspector is already interactive.
+  tap(move, 146, 40)
+  await proposal()
+  await press('제안 취소')
+  tap(screen.getByRole('button', { name: '코드 연결' }), 350)
+  await screen.findByLabelText('화면 코드')
+  expect(studio.calls.filter(call => call.kind === 'element_sources')).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+})
+
 it('carries an element from where it is pressed, and proposes the move only when it is let go', async () => {
   const { page, readings } = await openPicture()
   await press('확대 50%')

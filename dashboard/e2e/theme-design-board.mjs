@@ -128,6 +128,25 @@ async function dragProposal(page, size, grip, shift) {
   }
 }
 
+// Enter on Close returns focus to the opener. Its repeat must not open
+// the same panel again, but a fresh press should still work.
+async function closeAndReopen(page, panel, name, opener) {
+  await panel.getByRole('button', { name, exact: true }).focus()
+  await page.keyboard.down('Enter')
+  try {
+    await panel.waitFor({ state: 'detached' })
+    const focused = opener.and(page.locator(':focus'))
+    await focused.waitFor()
+    await page.keyboard.down('Enter')
+    assert.equal(await panel.count(), 0, name + ' must stay closed while Enter is held')
+    assert.equal(await focused.count(), 1)
+  } finally {
+    await page.keyboard.up('Enter')
+  }
+  await page.keyboard.press('Enter')
+  await panel.waitFor()
+}
+
 async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
   const component = 'components/Schedule.tsx'
   const sources = new Map([
@@ -477,7 +496,7 @@ async function carryToEdge({ page, picture, heading, shot, hold }) {
 // At 400% the page can scroll with the editor closed. Dropping the title
 // while still scrolling makes the editor take the space under the pointer.
 async function dropWhileScrolling(page, picture, heading, shot) {
-  await page.keyboard.press('=')
+  await page.getByRole('region', { name: '시안', exact: true }).press('=')
   await page.waitForFunction(width => document.querySelector('figure[data-draft="1"] img.db-page').clientWidth === width,
     shot.width * 4, { timeout: 5000 })
   const start = await picture.evaluate((image, heading) => {
@@ -796,7 +815,15 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(await said.getByRole('link', { name: '대화 보기' }).getAttribute('href'), '#' + keeperPath(owner, 'chat'))
   assert.deepEqual(words().map(({ keeper, state }) => [keeper, state]), [[owner, 'Queued']])
   assert(words()[0].message.includes(`${design}/1#${heading.mark}`) && words()[0].message.includes('더 크게'))
-  await press('코드 연결')
+  const sourceButton = said.getByRole('button', { name: '코드 연결' })
+  if (size === 'desktop') {
+    await closeAndReopen(page, said, '그만두기', savedPin)
+    await sourceButton.press('Enter')
+    await dialog.getByLabel('동작 코드', { exact: true }).waitFor()
+    await closeAndReopen(page, dialog, '닫기', sourceButton)
+  } else {
+    await sourceButton.click()
+  }
   assert.equal(await dialog.getByLabel('동작 코드', { exact: true }).inputValue(), behaviorCode)
   await dialog.getByRole('button', { name: '닫기' }).click()
   assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
@@ -990,8 +1017,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.getByRole('link', { name: `${remark.who}의 메모 보기: ${remark.say}` }).waitFor()
   await capture(page, size + '-design-story')
   await checkPublishedFiles({ page, size, capture, studio, files, kept })
-  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
-  await decoded(primary)
+  // The comparison link already opened this draft. Navigating to the same
+  // URL can reload the document while it is refreshing the saved pins.
+  assert.equal(page.url(), origin + '/dashboard/#' + designDraftLink(installation, design, 1))
   await primary.getByRole('button', { name: `${remark.who}의 말: ${remark.say}` }).click()
   await said.getByText(remark.who + ' ·').waitFor()
   await capture(page, size + '-design-keeper-word')

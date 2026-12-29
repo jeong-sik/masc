@@ -8,7 +8,7 @@ import { edgesFrom, openPull, type Pointer, type Pull } from './design-edge'
 import type { Point } from './design-elements'
 import { boxOn, nameOf, shiftedPixel, type Inspection } from './design-inspect'
 import { received } from './design-leaf'
-import { pointOn, revealAfterLayout } from './design-pin-handle'
+import { pointOn, type Reveal } from './design-pin-handle'
 import type { Shelf } from './design-pictures'
 import './design-arrange.css'
 
@@ -160,8 +160,9 @@ export function InTheAir({ shelf, item, shot, by, scale }: {
     </span>`
 }
 
-export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
+export function MoveHandle({ shelf, arrangement, shot, at, scale, reveal }: {
   shelf: Shelf; arrangement: Arrangement; shot: Shot; at: Point; scale: number
+  reveal: Reveal
 }) {
   const { target, edit } = arrangement
   const piece = useRef<HTMLButtonElement>(null)
@@ -179,12 +180,12 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale }: {
     // should hand the arrow keys to the selected element.
     if (piece.current?.ownerDocument.activeElement?.matches('.db-words')) return release
     piece.current?.focus({ preventScroll: true })
-    const stop = revealAfterLayout(grip.current)
+    const stop = reveal(grip.current)
     return () => {
       stop?.()
       release()
     }
-  }, [arrangement])
+  }, [arrangement, reveal])
   const current = edit.value
   if (!current) return null
   const down = (event: PointerEvent<HTMLButtonElement>) => {

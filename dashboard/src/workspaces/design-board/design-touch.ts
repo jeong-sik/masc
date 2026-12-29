@@ -16,6 +16,23 @@ import type { Pinning } from './design-pinning'
 /** A press that goes no further than this, in pixels of the screen, is a click. */
 const STILL = 4
 
+export type Tap = Pointer & { readonly timeStamp: number }
+
+// A double tap on the picture can land on a button that just appeared
+// under the finger. A tap elsewhere, or a keyboard press, is deliberate.
+const SECOND_TAP_MS = 200
+export function guardSecondTap(first: Tap | undefined) {
+  if (!first) return
+  return (event: MouseEvent<HTMLElement>) => {
+    if (!event.detail || event.timeStamp - first.timeStamp >= SECOND_TAP_MS) return
+    const button = event.target instanceof Element && event.target.closest('button')
+    if (!button || !event.currentTarget.contains(button)) return
+    if (Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) >= STILL) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
 interface Press {
   readonly pointer: number
   readonly page: HTMLElement
@@ -203,7 +220,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
           if (!held.item) {
             const by = distance(held.press)
             hand.value = DONE
-            if (by) put({ draft, ...held.press.place }, by)
+            if (by) put({ draft, ...held.press.place }, { page: held.press.page, by })
             return
           }
         }
@@ -212,7 +229,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
         if (now === null) return
         const { item, press: { place }, by } = now
         hand.value = DONE
-        put({ draft, ...place, picked: item.mark }, by.peek())
+        put({ draft, ...place, picked: item.mark }, { page: now.press.page, by: by.peek() })
       },
       // A press that has gone nowhere ends with its click.
       onLostPointerCapture(event: PointerEvent<HTMLElement>) {
@@ -226,7 +243,10 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
         hand.value = EMPTY
         if (kind === 'done') return
         const place = under(event)
-        if (place !== null) put({ draft, ...place })
+        if (place === null) return
+        const { clientX, clientY, timeStamp } = event
+        const tap = event.detail ? { clientX, clientY, timeStamp } : undefined
+        put({ draft, ...place }, { page: event.currentTarget, tap })
       },
     },
   }

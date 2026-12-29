@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the compute Lane over a forced SSH command and two real KVM guests."""
+"""Verify that a Keeper can run three KVM guests through a two-slot worker."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import argparse
 import base64
 from contextlib import ExitStack, contextmanager
 import getpass
-from hashlib import md5
+from hashlib import md5, sha256
 import json
 import os
 from pathlib import Path
@@ -174,46 +174,62 @@ UsePAM yes
         capacity = call("compute_profiles", {})["structuredContent"]["capacity"]
         assert capacity["available_cpus"] == 2 and capacity["available_memory_mib"] == 1024, capacity
         assert not inventory()
+        # The first two jobs use the skill's commands on a common artifact.
+        # Keep their VMs alive while we observe the third waiting for capacity.
+        sample = b"parallel input\n"
+        checks = [
+            ("digest", ["sha256sum", "sample"], "shared", sha256(sample).hexdigest().encode() + b"  sample\n"),
+            ("bytes", ["stat", "-c", "%s", "sample"], "shared", f"{len(sample)}\n".encode()),
+            ("copy", ["cat", "sample"], "separate", b"next wave"),
+        ]
         group = call("compute_group_submit", {"request_id": "compare", "jobs": [
-            {"name": letter, "profile": "linux", "argv": ["/bin/sh", "-c", "cat input > report && sleep 8"],
-             "inputs": [{"path": "input", "artifact": "fixture-" + letter}], "outputs": ["report"]}
-            for letter in "ab"
+            {"name": name, "profile": "linux",
+             "argv": ["/bin/sh", "-c", '"$@" > report && sleep 8', "check", *command],
+             "inputs": [{"path": "sample", "artifact": reference}], "outputs": ["report"]}
+            for name, command, reference, _ in checks
         ]}, {
-            "fixture-" + letter: {"mime_type": "text/plain", "data": base64.b64encode(letter.encode()).decode()}
-            for letter in "ab"
+            key: {"mime_type": "text/plain", "data": base64.b64encode(data).decode()}
+            for key, data in (("shared", sample), ("separate", b"next wave"))
         })["structuredContent"]
         jobs = [member["job_id"] for member in group["jobs"]]
 
         def status(job):
             return call("compute_status", {"job_id": job})["structuredContent"]
 
+        def group_status():
+            return call("compute_group_status", {"group_id": group["group_id"]})["structuredContent"]
+
         try:
             guests = await_result(lambda: (rows if len(rows := inventory()) == 2
                                            and all(row["status"]["state"] == "running" for row in rows) else None))
         except AssertionError as error:
             raise AssertionError(f"both VMs were never running: {[status(job) for job in jobs]}") from error
-        assert len({row["generation"] for row in guests}) == 2, guests
-        for job, letter in zip(jobs, "ab", strict=True):
+        running = group_status()
+        assert {row["id"] for row in guests} == {"compute-" + job for job in jobs[:2]}, guests
+        assert running["jobs"][2]["phase"] == "queued" and running["jobs"][2]["guest"] is None, running
+        for job, (_, _, _, expected) in zip(jobs, checks, strict=True):
             row = await_result(lambda: (current if (current := status(job))["phase"] == "finished" else None))
             assert row["outcome"] == "succeeded", row
             result = call("compute_result_file", {"job_id": job, "name": "files/report"})
-            assert base64.b64decode(result["content"][1]["resource"]["blob"]) == letter.encode(), result
+            assert base64.b64decode(result["content"][1]["resource"]["blob"]) == expected, result
         assert not inventory(), "compute VMs are still allocated"
-        final = call("compute_group_status", {"group_id": group["group_id"]})["structuredContent"]
+        final = group_status()
         assert final["finished"] and final["outcome"] == "succeeded", final
-        assert {row["guest"] for row in final["jobs"]} == {row["generation"] for row in guests}, final
+        generations = {row["guest"] for row in final["jobs"]}
+        assert len(generations) == 3 and None not in generations, final
+        assert {row["guest"] for row in final["jobs"][:2]} == {row["generation"] for row in guests}, final
         free = call("compute_profiles", {})["structuredContent"]["capacity"]
         assert free == capacity, free
         listed = operator_call("jobs", {})["jobs"]
         assert {row["job_id"] for row in listed if row["owner"] == "smoke-keeper"} == set(jobs), listed
         report = operator_call("file", {"job_id": jobs[0], "name": "files/report"})
-        assert base64.b64decode(report["data"]) == b"a", report
+        assert base64.b64decode(report["data"]) == checks[0][3], report
         configured = operator_call("settings", {})
         updated = operator_call("save_settings", {"revision": configured["revision"],
                                                   "settings": {**configured["settings"], "max_queued": 4}})
         assert updated["settings"]["max_queued"] == 4
         assert operator_call("settings", {})["settings"] == updated["settings"]
-        print("Compute PASS: one Keeper group, two concurrent Firecracker guests, retained output and full release.")
+        print("Compute PASS: two concurrent guests, one queued then started, three verified files and full release.")
         print("Compute operator PASS: separate forced SSH identity listed jobs, retrieved output and saved limits.")
 
 

@@ -99,15 +99,19 @@ def deliver(forward, route: Route, completion: dict):
 
 def watch(forward, routes: list[Route], stopped: Event, *, operator):
     keepers = [route.keeper for route in routes]
+    batch_unavailable = False
     while not stopped.is_set():
         try:
             pending = operator.call("", "completions", {"keepers": keepers}).get("completions")
             if not isinstance(pending, dict):
                 raise InvalidInput("Invalid compute completion batch")
-        except InvalidInput:
-            logging.warning("Compute batch read failed. Check the worker and operator connection.")
+        except InvalidInput as error:
+            if not batch_unavailable:
+                logging.warning("Compute batch read failed. %s", error)
+            batch_unavailable = True
             stopped.wait(5)
             continue
+        batch_unavailable = False
         delivered = False
         for route in routes:
             if stopped.is_set():

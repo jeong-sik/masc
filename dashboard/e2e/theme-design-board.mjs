@@ -93,6 +93,21 @@ async function openForInput(board, selector, open) {
   }
 }
 
+// The heading on the fixture is white on navy. Look inside the first
+// third of its box, clear of the outline and the handle in the middle.
+function titleShows(pixels, image, heading, scale, dots) {
+  const { data, channels, width } = pixels
+  const x = offset => Math.round((image.x + (heading.x + offset) * scale) * dots)
+  const y = offset => Math.round((image.y + (heading.y + offset) * scale) * dots)
+  for (let row = y(5); row < y(heading.h - 5); row++) {
+    for (let col = x(5); col < x(heading.w / 3); col++) {
+      const at = channels * (row * width + col)
+      if (data[at] > 200 && data[at + 1] > 200 && data[at + 2] > 200) return true
+    }
+  }
+  return false
+}
+
 /** Waits until a piece lies this far from the hole it left. It is a little larger while it is held, so its middle counts. */
 async function waitForPiece(page, shift) {
   const seen = await page.waitForFunction(({ x, y }) => {
@@ -976,6 +991,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
+  const opening = await capture(page, size + '-design-grip')
+  const dots = await page.evaluate(() => devicePixelRatio)
+  const pixels = readDesignArea(opening, size + '-design-grip', page.viewportSize(), dots)
+  assert(titleShows(pixels, await picture.boundingBox(), heading, zoom, dots),
+    'Opening the move handle must leave the title visible before the first move')
   // Send arrows to the actual focus owner, without focusing the handle in the test.
   await grip.and(page.locator(':focus')).waitFor()
   await page.keyboard.press('ArrowRight')

@@ -82,7 +82,9 @@ export function readDesignArea(png, label, clip, dots) {
   return pixels
 }
 
-export async function checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor }) {
+export async function checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor, trial }) {
+  const short=trial.height==='short'
+  page.setDefaultTimeout(10000)
   const label = `${size}-${journey}`
   const installation = 'studio', design = 'slow-bread', owner = 'bakery'
   const [frame, drawnIn, setTo] = size === 'phone' ? ['390', 'light', 'dark'] : ['1440 dark', 'dark', 'light']
@@ -90,7 +92,7 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   await page.setContent(pageWith('', words))
   const letter = await page.locator('b').boundingBox()
   // As the engine draws a wide page, with one point for a pixel on every screen.
-  const picture = await page.screenshot({ fullPage: true, scale: 'css' })
+  const picture = await page.screenshot({ fullPage: true, scale: 'css',...(short?{clip:{x:0,y:0,width:1440,height:256}}:{}) })
   // Whoever looks at it has set the opposite of both.
   await page.emulateMedia({ colorScheme: setTo, reducedMotion: 'reduce' })
   const { width, height } = readPng(picture)
@@ -101,7 +103,7 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     installation,
     files: new Map([[shot.picture, { type: 'image/png', bytes: picture }], [itsPage, { type: 'text/html', bytes: text }]]),
     designs: [{
-      design, owner, brief: '동네 빵집', rounds: [], frames: [frame], drafts: [aDraft(1, [shot], { who: owner, page: itsPage })],
+      design, owner, brief: '동네 빵집', rounds: [], frames: [frame], drafts:[2,1].map(i=>aDraft(i,[shot],{who:owner,...(short?{}:{page:itsPage})})),
     }],
   })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
@@ -115,11 +117,45 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     await route.fulfill({ status: result.status, json: await result.json() })
   })
 
-  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
+  await page.setViewportSize({width:short?1652:1840,height:920})
+  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1,{compare:2}))
   const board = page.locator('.db-room')
   const stage = board.locator('.db-stage')
   const drawn = board.locator('figure[data-draft="1"] img.db-page')
   await drawn.evaluate(image => image.decode())
+  const second=board.locator('figure[data-draft="2"] img.db-page')
+  await second.evaluate(image=>image.decode())
+  const press=name=>board.getByRole('button',{name,exact:true}).click()
+  await board.getByRole('button',{name:'나란히',pressed:true}).waitFor()
+  await stage.evaluate((s,mode)=>{
+    if(mode==='force')s.style.overflowY='scroll'
+    else if(mode==='thin'){s.style.overflowY='auto';s.style.scrollbarWidth='thin'}
+    else if(mode==='native')s.style.overflowY='auto'
+  },trial.mode)
+  if(short){
+    const observe=(name,n=6)=>stage.evaluate(async (s,{name,n})=>{
+      const frames=[]
+      for(let at=0;at<n;at++){
+        await new Promise(requestAnimationFrame)
+        const box=s.querySelector('img.db-page').getBoundingClientRect()
+        frames.push([s.offsetWidth,s.clientWidth,s.hasAttribute('data-zoomed'),box.left,box.width,s.scrollHeight-s.clientHeight])
+      }
+      return {name,frames}
+    },{name,n})
+    const sizes=[]
+    for(const label of ['나란히','겹쳐 비교']){
+      await press(label)
+      sizes.push(await observe(label+' initial'))
+      await stage.evaluate(s=>s.style.flex='0 0 210px')
+      sizes.push(await observe(label+' short'))
+      await stage.evaluate(s=>s.style.removeProperty('flex'))
+    }
+    await press('나란히')
+    await press('확대 50%')
+    sizes.push(await observe('edge',18))
+    console.info('SIDE_SHORT '+JSON.stringify({...trial,sizes}))
+    return
+  }
   // The blank page in mobile WebKit still fits a wide desktop viewport.
   // Read the ratio only after the dashboard has applied its viewport meta.
   const dots = await page.evaluate(() => window.devicePixelRatio)
@@ -136,6 +172,49 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   }
   /** The browser has drawn what was asked of it. */
   const settled = () => page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)) }))
+
+  if(!short){
+    const rows=[]
+    for(const zoom of ['맞춤','200%','400%']){
+      if(zoom==='200%')await press('확대 200%')
+      if(zoom==='400%'){await stage.focus();await page.keyboard.press('=')}
+      await settled()
+      const offset=await stage.evaluate(s=>{
+        s.scrollLeft=(s.scrollWidth-s.clientWidth)/2
+        s.scrollTop=.36*(s.scrollHeight-s.clientHeight)
+        return {left:s.scrollLeft,top:s.scrollTop,bar:s.offsetWidth-s.clientWidth,overflow:getComputedStyle(s).overflowY}
+      })
+      await settled()
+      const ready=await page.waitForFunction(()=>{
+        const pages=[...document.querySelectorAll('.db-pane')]
+        return pages.length===2&&pages.every(p=>[...p.querySelectorAll('.db-near-window')].some(n=>getComputedStyle(n).visibility==='visible'&&n.style.top!=='0px'))
+      },null,{timeout:3500}).catch(()=>null)
+      await ready?.dispose()
+      const info=await stage.evaluate(s=>[...s.querySelectorAll('.db-pane')].map(p=>{
+        const box=p.querySelector('.db-page').getBoundingClientRect()
+        return {left:box.left,width:box.width,top:box.top,frames:[...p.querySelectorAll('.db-near-window>iframe')].map(f=>({
+          start:parseFloat(f.parentElement.style.top)/(box.width/1440),y:f.contentWindow.scrollY,
+          away:f.contentDocument?.querySelector('footer')?.hasAttribute('data-db-away'),nav:f.contentDocument?.querySelector('nav')?.getBoundingClientRect().top
+        }))}
+      }))
+      const clip=await stage.evaluate(s=>{const b=s.getBoundingClientRect();return {x:Math.round(b.x)+10,y:Math.round(b.y)+10,width:s.clientWidth-60,height:s.clientHeight-60}})
+      const read=async()=>readPng(await page.screenshot({fullPage:true,clip,caret:'initial'}))
+      const img=await read()
+      const visibility=value=>stage.evaluate((s,value)=>s.querySelectorAll('.db-near').forEach(n=>n.style.visibility=value),value)
+      await visibility('hidden')
+      await settled()
+      const plain=await read()
+      await visibility('')
+      await settled()
+      const fields=apart([img,plain],40*deviceScaleFactor)
+      const p95=fields[Math.floor(fields.length*.95)],max=fields.at(-1)
+      const row={...trial,zoom,offset,info,p95,max}
+      console.info('SIDE_TALL '+JSON.stringify(row))
+      rows.push(row)
+    }
+    assert(rows.every(r=>r.p95<8&&r.max<48&&r.info.every(p=>p.frames.some(f=>f.y===900&&f.nav===-900&&f.away))),'The second part must start at 900 and align with its picture')
+    return
+  }
 
   if (size === 'phone') {
     await board.getByRole('button', { name: '확대 200%' }).click()

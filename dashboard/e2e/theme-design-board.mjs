@@ -3,7 +3,7 @@ import { buffer } from 'node:stream/consumers'
 import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
+import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
@@ -290,6 +290,10 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const designs = [kept]
   const studio = designStudio({ installation, files, pinTarget, designs })
   const messages = [], inspections = []
+  const chats = keeperChats()
+  // A word on a picture is a message of its own, and has the number of the word. The other messages are requests.
+  const isWord = id => id.startsWith('design-word.')
+  const words = () => [...chats.kept].filter(([id]) => isWord(id)).map(([, message]) => message)
   const goalId = 'weekend-league'
   // A draft already names its author. Only the roster can say whether a
   // message may be addressed to them. Exercise both response orders.
@@ -324,11 +328,17 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     const result = await studio.fetch(request.url(), { body: request.postData() })
     await route.fulfill({ status: result.status, json: await result.json() })
   })
-  await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/chat/stream', async route => {
-    const body = route.request().postDataJSON()
-    messages.push(body)
-    const stream = chatResponse([chatFrame(runStarted({ operationId: body.request_id, state: 'Queued', queuedCount: 1 }))])
-    await route.fulfill({ contentType: 'text/event-stream', body: Buffer.from(await stream.arrayBuffer()) })
+  await page.route(url => url.origin === origin && url.pathname.startsWith('/api/v1/keepers/'), async route => {
+    const request = route.request()
+    const answer = chats.fetch(request.url(), { body: request.postData() })
+    if (answer === undefined) return route.fallback()
+    if (new URL(request.url()).pathname === '/api/v1/keepers/chat/stream') {
+      const body = request.postDataJSON()
+      if (!isWord(body.request_id)) messages.push(body)
+    }
+    await route.fulfill({
+      status: answer.status, contentType: answer.headers.get('content-type'), body: Buffer.from(await answer.arrayBuffer()),
+    })
   })
   await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
   const board = page.locator('.db-room')
@@ -465,12 +475,23 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const savedPin = primary.locator('button.db-pin[data-way=kept]')
   await savedPin.click()
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  // The Keeper that drew the picture has the word already, with the address of the heading.
+  const said = board.getByRole('group', { name: '남긴 말' })
+  const arrived = said.getByText(`${owner}에게 보냈습니다.`, { exact: true })
+  await arrived.waitFor()
+  await capture(page, size + '-design-word')
+  assert.equal(await said.getByRole('link', { name: '대화 보기' }).getAttribute('href'), '#' + keeperPath(owner, 'chat'))
+  assert.deepEqual(words().map(({ keeper, state }) => [keeper, state]), [[owner, 'Queued']])
+  assert(words()[0].message.includes(`${design}/1#${heading.mark}`) && words()[0].message.includes('더 크게'))
   await press('코드 연결')
   assert.equal(await dialog.getByLabel('동작 코드', { exact: true }).inputValue(), behaviorCode)
   await dialog.getByRole('button', { name: '닫기' }).click()
   assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
+  const cancelled = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/cancel'))
   await press('빼기')
   await savedPin.waitFor({ state: 'detached' })
+  await cancelled
+  assert.deepEqual(words().map(({ state }) => state), ['Cancelled'], 'A word that is taken back must not reach the Keeper')
   if (size === 'desktop') {
     const select = await observeGesture(board)
     try {
@@ -532,9 +553,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const [original, moved] = studio.calls.filter(action => action.kind === 'pin')
   for (const key of ['draft', 'frame', 'picture', 'x', 'y']) assert.equal(moved[key], original[key])
   assert.equal(moved.say, suggestion + '\n더 크게')
-  assert.equal(messages.length, 0)
   await savedPin.click()
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  await arrived.waitFor()
+  assert.equal(words().length, 2)
+  assert(words()[1].message.includes(suggestion))
+  assert.equal(messages.length, 0)
   await press('그만두기')
   await properties.waitFor({ state: 'hidden' })
   assert(await board.getByRole('button', { name: '더 보기', exact: true }).isVisible())
@@ -602,10 +626,24 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(studio.answers.length, 0)
   console.info(size, 'design comparison, import and revision passed')
 
+  // What another Keeper said of the draft has its name, in the history and on the picture.
+  const remark = {
+    id: 90, who: 'mist', draft: 1, frame: shot.frame, picture: shot.picture, x: 40, y: Math.round(heading.y + heading.h + 60),
+    say: '장소가 시각보다 먼저 보여야 합니다', at: kept.drafts[0].at,
+  }
+  kept.pins = [...kept.pins, remark]
   await page.goto(origin + '/dashboard/#' + designStoryLink(installation, design))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
+  await board.getByRole('link', { name: `${remark.who}의 메모 보기: ${remark.say}` }).waitFor()
   await capture(page, size + '-design-story')
   await checkPublishedFiles({ page, size, capture, studio, files, kept })
+  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
+  await decoded(primary)
+  await primary.getByRole('button', { name: `${remark.who}의 말: ${remark.say}` }).click()
+  await said.getByText(remark.who + ' ·').waitFor()
+  await capture(page, size + '-design-keeper-word')
+  assert.equal(words().length, 2, 'Nobody is sent the words of a Keeper')
+  console.info(size, 'words of a person went to the Keeper, and those of a Keeper stayed on the picture')
   if (size === 'desktop') await scrollHistory({ page, board, installation, designs, cards, capture })
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())

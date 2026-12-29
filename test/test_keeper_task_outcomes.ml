@@ -1225,20 +1225,26 @@ let test_contract_done_submits_for_verification () =
           fail
             ("claim failed: " ^ Masc_domain.masc_error_to_string error));
        let meta = keeper_meta () in
-       ignore
-         (Task.handle_keeper_task_tool
-            ~config
-            ~meta
-            ~name:"keeper_task_done"
-            ~args:
-              (`Assoc
-                [ "task_id", `String "task-001"
-                ; "result", `String "implementation complete"
-                ; "evidence_refs", `List [ `String "note:commit abc123" ]
-                ]));
+       let capture =
+         Task.handle_keeper_task_tool ~config ~meta ~name:"keeper_task_done"
+           ~args:
+             (`Assoc
+               [ "task_id", `String "task-001"
+               ; "result", `String "implementation complete"
+               ; "evidence_refs", `List [ `String "note:commit abc123" ]
+               ])
+         |> Yojson.Safe.from_string |> U.member "evidence_capture"
+       in
        match Masc.Workspace.get_tasks_raw config with
-       | [ { task_status = Masc_domain.AwaitingVerification _;
+       | [ { task_status = Masc_domain.AwaitingVerification { verification_id; _ };
              handoff_context = Some (Masc_domain.Handoff_decoded handoff); _ } ] ->
+         (* This hook accepts the write without creating a readable request. *)
+         check (pair string string) "missing diagnostics preserve the committed identity"
+           ("task-001", verification_id)
+           U.(capture |> member "task_id" |> to_string,
+              capture |> member "verification_id" |> to_string);
+         check bool "the capture warning stays visible" true
+           (U.member "diagnostics_unavailable" capture <> `Null);
          check string "result preserved as summary"
            "implementation complete" handoff.summary;
          check (list string) "evidence preserved"
@@ -1261,8 +1267,11 @@ let test_done_receipt_is_bound_to_the_captured_request () =
     let meta = keeper_meta () in
     let agent_name = "task-create-test" in
     ignore (Masc.Workspace.bind_session config ~agent_name ~capabilities:[] ());
-    (match Masc.Workspace.claim_task_r config ~agent_name ~task_id:"task-001" () with
-     | Ok _ -> () | Error err -> fail (Masc_domain.masc_error_to_string err));
+    let claim task_id =
+      match Masc.Workspace.claim_task_r config ~agent_name ~task_id () with
+      | Ok _ -> () | Error err -> fail (Masc_domain.masc_error_to_string err)
+    in
+    claim "task-001";
     let prepared = ref [] in
     Atomic.set Workspace_hooks.verification_prepare_request_fn
       (fun config ~task_id ~assignee ~verification_id ~claim:_ -> Ok (fun ~task:_ ->
@@ -1284,19 +1293,32 @@ let test_done_receipt_is_bound_to_the_captured_request () =
     Atomic.set Workspace_hooks.verification_notify_submit_fn
       (fun _ ~task:_ ~assignee:_ ~verification_id ~claim:_ ->
         ignore (Masc.Verification.delete_request base_path verification_id));
-    let submit () =
+    let submit task_id =
       Task.handle_keeper_task_tool ~config ~meta ~name:"keeper_task_done"
-        ~args:(`Assoc ["task_id", `String "task-001";
+        ~args:(`Assoc ["task_id", `String task_id;
           "result", `String "ready for review";
           "evidence_refs", `List [`String "artifact:evidence/missing"]])
       |> Yojson.Safe.from_string in
-    let first = submit () in
-    let second = submit () in
+    let first = submit "task-001" in
+    let second = submit "task-001" in
+    ignore (Masc_test_deps.add_task config ~title:"second report" ~priority:1 ~description:"");
+    claim "task-002";
+    let other = submit "task-002" in
     let ids = List.map (fun receipt ->
       check string "submission remains completed" "completed"
         U.(receipt |> member "disposition" |> to_string);
       let capture = U.member "evidence_capture" receipt in
       let id = U.(capture |> member "verification_id" |> to_string) in
+      let args = `Assoc [ "task_id", U.member "task_id" capture;
+                          "verification_id", `String id ] in
+      (match Masc.Task.Tool.dispatch { config; agent_name = "reader"; sw = None }
+               ~name:"masc_task_history" ~args with
+       | Some result when Tool_result.is_success result ->
+         check (list string) "the receipt alone retrieves exactly its own submission" [id]
+           U.(Tool_result.data result |> member "changes" |> to_list
+              |> List.map (fun event -> event |> member "verification_id" |> to_string))
+       | Some result -> fail (Tool_result.message result)
+       | None -> fail "task history was not routed");
       let diagnostics = U.(capture |> member "diagnostics" |> to_list) in
       let expected = "private artifact body " ^ id in
       (match U.(capture |> member "text_files" |> to_list) with
@@ -1315,8 +1337,8 @@ let test_done_receipt_is_bound_to_the_captured_request () =
         U.(List.hd diagnostics |> member "reason" |> member "detail" |> to_string);
       check bool "artifact body never enters receipt" false
         (Astring.String.is_infix ~affix:"private artifact body" (Yojson.Safe.to_string capture));
-      id) [first; second] in
-    check (list string) "each resubmission returns its own captured id"
+      id) [first; second; other] in
+    check (list string) "each submission returns its own captured id"
       (List.rev !prepared) ids;
     check bool "resubmission creates a different request" true
       (List.nth ids 0 <> List.nth ids 1))
@@ -1971,7 +1993,7 @@ let () =
             `Quick test_done_missing_evidence_refs_emits_typed_error
         ; test_case "rejected done (failed transition) emits typed Error (D1)"
             `Quick test_done_failed_transition_emits_typed_error
-        ; test_case "submission receipt stays bound across notifications and resubmissions" `Quick
+        ; test_case "submission receipts find their Task across notifications and resubmissions" `Quick
             test_done_receipt_is_bound_to_the_captured_request
         ; test_case "contract done submits for verification"
             `Quick test_contract_done_submits_for_verification

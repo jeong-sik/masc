@@ -9,8 +9,9 @@ artifact:<producer-root-relative-path>, note:<text>, board:<post-id>, \
 task:<task-id>, or check:<run-id>. Artifact paths include the checkout prefix: a file at \
 repo/evidence/build.log is artifact:repo/evidence/build.log even with Execute \
 cwd=repo. The response evidence_capture names this saved request. Its text_files \
-list gives file sizes and full hashes. Cite them with verification_id. Inline \
-text uses content_sha256 only for comparing versions. Stored text uses sha256, \
+list gives file sizes and full hashes. Use the returned task_id and \
+verification_id together for masc_task_history. Inline text uses \
+content_sha256 only for comparing versions. Stored text uses sha256, \
 which also opens the blob with keeper_artifact_read. Check \
 diagnostics for unreadable artifacts and check runs that saw different files. \
 Files and collaboration sources are captured at submission; \

@@ -7,7 +7,8 @@ cancel, or release. Ownership is exact and cannot be overridden by caller \
 arguments. Completion requires the assignee to submit evidence, then wait \
 for an authenticated human-operator or typed auto-judge verdict outside this \
 tool. Approve/reject are deliberately unavailable here. \
-Supports expected_version CAS."""
+A submission returns evidence_capture with the task_id and verification_id \
+for masc_task_history. Supports expected_version CAS."""
 defer_loading = true
 
 [[params]]

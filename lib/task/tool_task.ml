@@ -155,7 +155,8 @@ let handle_transition ~tool_name ~start_time ctx args =
         ~base_path:ctx.config.base_path ~request_id:verification_id
         ~task_id ~worker:assignee with
         | Ok receipt -> receipt
-        | Error reason -> `Assoc ["verification_id", `String verification_id;
+        | Error reason ->
+          `Assoc ["task_id", `String task_id; "verification_id", `String verification_id;
             "diagnostics_unavailable", `String
               (Workspace_verification_store.evidence_access_failure_to_string
                 ~request_id:verification_id reason)]

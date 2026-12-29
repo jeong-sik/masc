@@ -74,17 +74,22 @@ export type Reply<T> = Result<T, string>
 /** What became of an act. After `lost` it may be done or not, and the next reading of the design says which. */
 export type Became<T> =
   | { readonly kind: 'done'; readonly value: T }
-  | { readonly kind: 'refused' | 'lost'; readonly say: string }
+  | { readonly kind: 'refused'; readonly say: string }
+  /** `isLate`: no answer came in time, and a shorter one still may. */
+  | { readonly kind: 'lost'; readonly say: string; readonly isLate: boolean }
 
 /** Sends one action. `null` when this session may not ask any more. */
 export type Post = (action: Readonly<Record<string, unknown>>) => Promise<Result<unknown, ApiError> | null>
 
 const refused = (more = '') => ({ kind: 'refused', say: `디자인 스튜디오가 거절했습니다.${more}` }) as const
-const lost = (say: string) => ({ kind: 'lost', say }) as const
+const lost = (say: string, isLate = false) => ({ kind: 'lost', say, isLate }) as const
 
 function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unknown) => T): Became<T> {
   if (answer === null) return lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.')
-  if (!answer.ok) return answer.error.kind === 'validation' ? refused() : lost('디자인 스튜디오와 이어지지 않았습니다.')
+  if (!answer.ok) {
+    const { kind } = answer.error
+    return kind === 'validation' ? refused() : lost('디자인 스튜디오와 이어지지 않았습니다.', kind === 'timeout' || kind === 'network')
+  }
   const { value } = answer
   const unread = lost('디자인 스튜디오의 답을 읽지 못했습니다.')
   if (!isRecord(value)) return unread
@@ -107,15 +112,15 @@ function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unkno
 /** One call without an answer must not hold up all the others. It is not taken back: the studio may still do it. */
 function inTime<T>(answer: Promise<Became<T>>): Promise<Became<T>> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(lost('디자인 스튜디오가 답하지 않습니다.')), DEFAULT_POST_TIMEOUT_MS)
+    const timer = setTimeout(() => resolve(lost('디자인 스튜디오가 답하지 않습니다.', true)), DEFAULT_POST_TIMEOUT_MS)
     void answer.then(resolve, reject).finally(() => clearTimeout(timer))
   })
 }
 
 const replyOf = <T>(became: Became<T>): Reply<T> => (became.kind === 'done' ? ok(became.value) : err(became.say))
 
-/** Brings kept files that somebody wants. What it reads goes beside the questions, which wait for each other. */
-export type Errand = (read: Line['read']) => Promise<void>
+/** Brings kept files that somebody wants. What it asks goes beside the questions, which wait for each other. */
+export type Errand = (ask: <K extends keyof Readings>(kind: K, fields: Readings[K]) => Promise<Became<Results[K]>>) => Promise<void>
 
 export interface Line {
   read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
@@ -165,11 +170,10 @@ export function openLine(post: Post): Line {
       busy = false
     }
   }
-  const beside: Line['read'] = async (kind, fields) => replyOf(await send(kind, fields))
   async function sendOut(errand: Errand) {
     errands += 1
     try {
-      await errand(beside)
+      await errand(send)
     } finally {
       errands -= 1
       fill()

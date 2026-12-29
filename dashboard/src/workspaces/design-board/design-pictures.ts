@@ -41,7 +41,7 @@ interface Coming {
   got: number
   /** Nothing of it is to be asked for now: a piece is on its way, or all of them are here and are checked and decoded. */
   busy: boolean
-  /** It was among several that were asked for together, and no answer came. */
+  /** It was among several that were asked for together, and no answer came in time. */
   alone: boolean
 }
 
@@ -167,24 +167,25 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = 
     if (page !== undefined) {
       const { sha, file } = first
       file.busy = true
-      return async (read) => {
-        const reply = await read('page', { design: page.design, draft: page.draft, from: file.got })
-        if (reply.ok) take(sha, file, reply.value)
-        else settle(sha, failed(reply.error))
+      return async (ask) => {
+        const became = await ask('page', { design: page.design, draft: page.draft, from: file.got })
+        if (became.kind === 'done') take(sha, file, became.value)
+        else settle(sha, failed(became.say))
       }
     }
     const asked = first.file.alone ? [first]
       : waiting.filter(({ sha, file }) => !pages.has(sha) && !file.alone).slice(0, PICTURES_AT_ONCE)
     for (const { file } of asked) file.busy = true
-    return async (read) => {
-      const reply = await read('pictures', { of: asked.map(({ sha, file }) => ({ sha, from: file.got })) })
-      if (!reply.ok) {
-        // Over a slow line a large answer can come too late where a small one still comes in time.
-        if (asked.length === 1) settle(first.sha, failed(reply.error))
-        else for (const { file } of asked) { file.alone = true; file.busy = false }
+    return async (ask) => {
+      const became = await ask('pictures', { of: asked.map(({ sha, file }) => ({ sha, from: file.got })) })
+      if (became.kind !== 'done') {
+        // Over a slow line a large answer can come too late where a small one still comes in time. Whoever was refused
+        // several of them would be refused each.
+        if (became.kind === 'lost' && became.isLate && asked.length > 1) for (const { file } of asked) { file.alone = true; file.busy = false }
+        else for (const { sha } of asked) settle(sha, failed(became.say))
         return
       }
-      const answers = new Map(reply.value.pictures.map(one => [one.sha, one]))
+      const answers = new Map(became.value.pictures.map(one => [one.sha, one]))
       for (const { sha, file } of asked) {
         const answer = answers.get(sha)
         if (answer === undefined) {

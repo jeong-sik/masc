@@ -107,7 +107,7 @@ it('comes to an end when the answers leave out what was asked for first', async 
   expect(questions).toBeLessThanOrEqual(shas.length)
 })
 
-it('asks for each picture by itself after a question about several was lost, and fails only what is lost again', async () => {
+it('asks for each picture by itself after the answer about several came too late, and fails only what is late again', async () => {
   const bytes = [1, 2, 3].map(n => Uint8Array.of(n))
   const shas = await Promise.all(bytes.map(one => sha256(one)))
   const late: ApiError = { kind: 'timeout', status: null, code: 'request_timeout', message: 'Request timed out', retryable: true }
@@ -125,6 +125,18 @@ it('asks for each picture by itself after a question about several was lost, and
   shelf.want(shas)
   await waitFor(() => expect(shas.map(sha => shelf.picture(sha).value.kind)).toEqual(['here', 'failed', 'here']))
   expect(asked).toEqual([shas, ...shas.map(sha => [sha])])
+})
+
+it('does not ask once more for pictures that the server refuses', async () => {
+  const busy: ApiError = { kind: 'server', status: 429, code: 'rate_limited', message: 'Too many requests', retryable: false }
+  let questions = 0
+  const line = openLine(async () => { questions += 1; return err(busy) })
+  const shelf = openShelf(line)
+  const shas = ['a', 'b', 'c'].map(letter => letter.repeat(64))
+
+  shelf.want(shas)
+  await waitFor(() => expect(shas.map(sha => shelf.picture(sha).value.kind)).toEqual(['failed', 'failed', 'failed']))
+  expect(questions).toBe(1)
 })
 
 it('asks for several pictures before one has come, each once, and sends what a person does beside them', async () => {

@@ -67,6 +67,13 @@ val load_captured_with_source_result :
   select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
   (captured_row list * Keeper_chat_history_page.source option, strict_decode_error) result
 
+val load_for_audit :
+  base_dir:string -> keeper_name:string ->
+  (chat_message list * (string * string) option, strict_decode_error) result
+(** All readable complete rows and, if a row was rejected, its first
+    location and the file fingerprint from that same read. Incomplete tails
+    and file-level errors refuse the read. Only for non-mutating comparisons. *)
+
 val load_all_result :
   base_dir:string -> keeper_name:string ->
   (chat_message list, strict_decode_error) result

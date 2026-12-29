@@ -25,7 +25,7 @@ type verdict =
   | Journal_unsupported_version of Keeper_chat_event_log.version_mismatch
   | Journal_corrupt of string
   | Store_unreadable of string
-  | Store_corrupt of string
+  | Store_corrupt of { location : string; fingerprint : string }
   | Liveness_unknown of string
 [@@deriving show, eq]
 
@@ -46,10 +46,16 @@ let verdict_label = function
   | Liveness_unknown _ -> "liveness_unknown"
 ;;
 
-let needs_retry = function
-  | Liveness_unknown _ | Journal_unreadable _ | Store_unreadable _ | Store_corrupt _ -> true
+type retry_when = Next_pass | After_edit of string
+
+let retry_when = function
+  | Liveness_unknown _ | Journal_unreadable _ | Store_unreadable _ -> Some Next_pass
+  | Store_corrupt {fingerprint; _} -> Some (After_edit fingerprint)
   | Match | Results_cut_by_stop _ | Mismatch _ | Journal_missing | Journal_truncated
-  | Journal_unsupported_version _ | Journal_corrupt _ -> false
+  | Journal_unsupported_version _ | Journal_corrupt _ -> None
+;;
+
+let needs_retry verdict = Option.is_some (retry_when verdict)
 ;;
 
 type operation_liveness =
@@ -59,7 +65,7 @@ type operation_liveness =
   | Cancelled_in_queue
   | Registry_unanswered of string
 
-module Audited = Set.Make (struct
+module Key = struct
     type t = string * string
 
     let compare (left_keeper, left_operation) (right_keeper, right_operation) =
@@ -67,7 +73,9 @@ module Audited = Set.Make (struct
       | 0 -> String.compare left_operation right_operation
       | order -> order
     ;;
-  end)
+end
+module Audited = Set.Make (Key)
+module Retry = Map.Make (Key)
 
 let is_surface_post_row ~first_ts ~last_ts (row : Store.chat_message) =
   Store.Role.equal row.role Store.Role.Assistant
@@ -639,11 +647,32 @@ let join_rows ~operation_id entries all =
   dedupe_by_id (transcript_rows @ key_or_ref_rows @ window_rows)
 ;;
 
-(* Shared core: journal entries already read, store rows already loaded. The
-   sweep calls this once per journal file against a per-keeper row list loaded
-   once per pass. *)
-let audit_entries ~interrupted ~operation_id ~entries ~rows =
-  compare ~interrupted entries (join_rows ~operation_id entries rows)
+(* A dropped row can explain an absence. A broken journal sequence, two
+   different texts actually present, and excess executions can still be
+   compared on the surviving rows. Never assert a missing row on a partial
+   transcript. *)
+let audit_entries ~interrupted ~operation_id ~entries ~rows ~gap =
+  let joined = join_rows ~operation_id entries rows in
+  let result = compare ~interrupted entries joined in
+  match gap, result with
+  | Some (location, fingerprint), Mismatch issues ->
+    let proven = function
+      | Missing_terminal_row -> false
+      | Seq_gap -> true
+      | Terminal_outcome | Assistant_text -> Option.is_some (terminal_result_row joined)
+      | Tool_rows ->
+        let expected = journaled_executions entries in
+        let actual = List.filter_map (fun (row : Store.chat_message) ->
+          Option.map Ids.Execution_id.to_string row.execution_id) joined in
+        let count id = List.fold_left (fun n x -> if String.equal id x then n+1 else n) 0 in
+        List.exists (fun id -> count id actual > count id expected) actual in
+    (match List.filter proven issues with
+     | [] -> Store_corrupt { location; fingerprint }
+     | confirmed -> Mismatch confirmed)
+  | None, Mismatch _
+  | (None | Some _), (Match | Results_cut_by_stop _ | Journal_missing | Journal_unreadable _
+    | Journal_truncated | Journal_unsupported_version _ | Journal_corrupt _
+    | Store_unreadable _ | Store_corrupt _ | Liveness_unknown _) -> result
 ;;
 
 let audit_loaded ~interrupted ~operation_id ~rows entries =
@@ -651,12 +680,8 @@ let audit_loaded ~interrupted ~operation_id ~rows entries =
   | None -> Journal_truncated
   | Some _ ->
     match Lazy.force rows with
-    | Ok rows -> audit_entries ~interrupted ~operation_id ~entries ~rows
-    | Error (error : Store.strict_decode_error) ->
-      (match error.cause with
-       | Store.Unreadable_file _ -> Store_unreadable (Store.strict_decode_error_to_string error)
-       | Invalid_surface _ | Unknown_speaker_authority _ | Missing_speaker_authority
-       | Invalid_row_contract _ -> Store_corrupt error.location)
+    | Ok (rows, gap) -> audit_entries ~interrupted ~operation_id ~entries ~rows ~gap
+    | Error error -> Store_unreadable (Store.strict_decode_error_to_string error)
 ;;
 
 (* Read-only: [read_journal_path_result] creates nothing on disk, unlike
@@ -670,7 +695,7 @@ let audit_operation ~base_dir ~keeper_name ~operation_id =
   | Error (Journal.Journal_corrupt detail) -> Journal_corrupt detail
   | Error (Journal.Journal_unsupported_version version) -> Journal_unsupported_version version
   | Ok entries ->
-    let rows = lazy (Store.load_all_result ~base_dir ~keeper_name) in
+    let rows = lazy (Store.load_for_audit ~base_dir ~keeper_name) in
     audit_loaded ~interrupted:false ~operation_id ~rows entries
 ;;
 
@@ -749,8 +774,9 @@ let folder_names ~kind folder =
 let candidates ~base_dir ~lookback_sec ~audited ~retry =
   let root = Journal.events_dir ~base_dir in
   match folder_names ~kind:`Events_root root with
-  | Error root -> [], [ root ]
+  | Error root -> [], [ root ], retry
   | Ok keeper_names ->
+    let waiting = ref Retry.empty in
     let now = Unix.gettimeofday () in
     (* The lookback selects files, never verdicts: [audited] lives in process
        memory, so without it the first pass after a restart would re-read
@@ -766,7 +792,7 @@ let candidates ~base_dir ~lookback_sec ~audited ~retry =
       (* Its age is unknown; reading it says why. *)
       | exception Unix.Unix_error _ -> true
     in
-    let candidate ~keeper_name ~dir file =
+    let candidate ~keeper_name ~dir ~source file =
       let operation_id = Filename.remove_extension file in
       let path = Filename.concat dir file in
       (* [sanitize_namespace_segment] is not idempotent for
@@ -776,20 +802,32 @@ let candidates ~base_dir ~lookback_sec ~audited ~retry =
       if (not (Filename.check_suffix file ".jsonl"))
          || (not (stem_is_canonical operation_id))
          || Audited.mem (keeper_name, operation_id) audited
-         || not (Audited.mem (keeper_name, operation_id) retry || within_lookback path)
       then None
-      else Some { keeper_name; operation_id; path }
+      else
+        let key = keeper_name, operation_id in
+        match Retry.find_opt key retry with
+        | None when not (within_lookback path) -> None
+        | Some (After_edit fingerprint as watch) when Lazy.force source = Some fingerprint ->
+          waiting := Retry.add key watch !waiting;
+          None
+        | None | Some Next_pass | Some (After_edit _) -> Some { keeper_name; operation_id; path }
     in
     let candidates, unlisted =
       List.partition_map
         (fun keeper_name ->
            let dir = Filename.concat root keeper_name in
            match folder_names ~kind:`Root_entry dir with
-           | Ok files -> Either.Left (List.filter_map (candidate ~keeper_name ~dir) files)
+           | Ok files ->
+             let source = lazy (
+               let path = Store.chat_path ~base_dir ~keeper_name in
+               match Keeper_chat_history_page.inspect_source ~path with
+               | Error _ -> None
+               | Ok source -> Some (Keeper_chat_history_page.source_fingerprint source)) in
+             Either.Left (List.filter_map (candidate ~keeper_name ~dir ~source) files)
            | Error unlisted -> Either.Right unlisted)
         keeper_names
     in
-    List.concat candidates, unlisted
+    List.concat candidates, unlisted, !waiting
 ;;
 
 module Keeper_store_map = Map.Make (String)
@@ -805,7 +843,7 @@ let audit_answered ~base_dir ~audited answered =
            match Keeper_store_map.find_opt keeper_name stores with
            | Some rows -> stores, rows
            | None ->
-             let rows = lazy (Store.load_all_result ~base_dir ~keeper_name) in
+             let rows = lazy (Store.load_for_audit ~base_dir ~keeper_name) in
              Keeper_store_map.add keeper_name rows stores, rows
          in
          match
@@ -841,11 +879,11 @@ type pass =
   { verdicts : (string * string * verdict) list
   ; unlisted : unlisted_folder list
   ; audited : Audited.t
-  ; retry : Audited.t
+  ; retry : retry_when Retry.t
   }
 
-let sweep ?(retry=Audited.empty) ~base_dir ~lookback_sec ~liveness ~audited () =
-  let candidates, unlisted =
+let sweep ?(retry=Retry.empty) ~base_dir ~lookback_sec ~liveness ~audited () =
+  let candidates, unlisted, waiting =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       candidates ~base_dir ~lookback_sec ~audited ~retry)
   in
@@ -860,17 +898,19 @@ let sweep ?(retry=Audited.empty) ~base_dir ~lookback_sec ~liveness ~audited () =
     (* Keep unanswered reads across discovery windows. A successfully listed
        folder with no matching journal ends the retry when retention removes it. *)
     let root = Journal.events_dir ~base_dir in
-    let blocked = Audited.filter (fun (keeper, _) ->
-      List.exists (fun {folder; _} ->
-        String.equal folder root || String.equal folder (Filename.concat root keeper)) unlisted)
-        retry in
+    let blocked = Retry.fold (fun ((keeper, _) as key) watch acc ->
+      if List.exists (fun {folder; _} ->
+        String.equal folder root || String.equal folder (Filename.concat root keeper)) unlisted
+      then Retry.add key watch acc else acc) retry waiting in
     let running = List.fold_left (fun waiting ({keeper_name; operation_id; _}, live) ->
       match live with
-      | Turn_running when Audited.mem (keeper_name, operation_id) retry ->
-        Audited.add (keeper_name, operation_id) waiting
+      | Turn_running when Retry.mem (keeper_name, operation_id) retry ->
+        Retry.add (keeper_name, operation_id) Next_pass waiting
       | Turn_running | Turn_settled | Turn_interrupted | Cancelled_in_queue | Registry_unanswered _ ->
         waiting) blocked answered in
     let retry = List.fold_left (fun waiting (keeper, op, verdict) ->
-      if needs_retry verdict then Audited.add (keeper, op) waiting else waiting) running verdicts in
+      match retry_when verdict with
+      | Some watch -> Retry.add (keeper, op) watch waiting
+      | None -> waiting) running verdicts in
     { verdicts; unlisted; audited; retry })
 ;;

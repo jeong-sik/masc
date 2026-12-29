@@ -844,6 +844,13 @@ val captured_row_message : captured_row -> chat_message
 val captured_row_to_json : captured_row -> Yojson.Safe.t
 val captured_row_of_json : Yojson.Safe.t -> (captured_row, string) result
 
+val load_for_audit :
+  base_dir:string -> keeper_name:string ->
+  (chat_message list * (string * string) option, strict_decode_error) result
+(** All readable complete rows and, if a row was rejected, its first
+    location and the file fingerprint from that same read. Incomplete tails
+    and file-level errors refuse the read. Only for non-mutating comparisons. *)
+
 val load_all_result :
   base_dir:string -> keeper_name:string ->
   (chat_message list, strict_decode_error) result

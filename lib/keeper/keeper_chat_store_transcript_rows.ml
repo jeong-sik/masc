@@ -172,7 +172,7 @@ let captured_row_of_json json =
 
 (* Decoding uses the trimmed slice. A capture must instead keep all bytes
    of its source line, including surrounding whitespace but excluding LF. *)
-let collect_strict_rows ~path ~redaction rows ~collect =
+let collect_strict_rows ?on_invalid ~path ~redaction rows ~collect =
   let len = String.length rows in
   let rec loop pos line_no acc =
     if pos >= len
@@ -194,13 +194,21 @@ let collect_strict_rows ~path ~redaction rows ~collect =
             ~position:(Line_number line_no)
             (decode_slice ~file_path:path rows ~off:left ~len:(right - left))
         with
-        | `Unreadable error -> Error error
+        | `Unreadable error ->
+          (match on_invalid with
+           | None -> Error error
+           | Some note -> note error; loop next_pos (line_no + 1) acc)
         | `Message message ->
           (match collect ~start:pos ~stop:line_end message acc with
            | Ok next -> loop next_pos (line_no + 1) next
            | Error cause -> Error (unreadable ~path ~position:(Line_number line_no) cause))))
   in
   loop 0 1 []
+;;
+
+let parse_audit_rows ~on_invalid ~path ~redaction rows =
+  collect_strict_rows ~on_invalid ~path ~redaction rows
+    ~collect:(fun ~start:_ ~stop:_ message acc -> Ok (message :: acc))
 ;;
 
 let parse_transcript_rows_result ~path ~redaction rows =

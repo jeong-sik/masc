@@ -27,17 +27,19 @@ let journaled ~seq ~ts event : L.journaled_event = { seq; ts; event }
 
 (* The canonical successful turn: run_started -> deltas -> tool result ->
    reply_details -> text_message_end -> run_finished. *)
-let match_events =
+let successful_events ~reply =
   [ E.Run_started { run_id = "run-1"; thread_id = "thread-1" }
   ; E.Text_message_start { message_id = "msg-1"; role = E.Assistant }
   ; E.Text_delta {text="hello"; response=Server_text}
   ; E.Tool_result_ready
       { occurrence; tool_call_id = Some "tc-1"; execution_id; is_error = None }
   ; E.Reply_details
-      { terminal_stream_scope = None; reply = "done"; turn_outcome = Outcome.Visible_reply; turn_ref }
+      { terminal_stream_scope = None; reply; turn_outcome = Outcome.Visible_reply; turn_ref }
   ; E.Text_message_end
   ; E.Run_finished { run_id = "run-1" }
   ]
+
+let match_events = successful_events ~reply:"done"
 
 let entries_from first_seq events =
   List.mapi
@@ -790,7 +792,7 @@ let test_retry_until_transcript_is_readable () =
     Unix.mkdir path 0o700;
     let first = sweep ~liveness:settled base_dir in
     let unresolved (pass : Audit.pass) =
-      Alcotest.(check bool) "unresolved" true (Audit.Audited.mem key pass.retry);
+      Alcotest.(check bool) "unresolved" true (Audit.Retry.mem key pass.retry);
       Alcotest.(check bool) "not done" false (Audit.Audited.mem key pass.audited) in
     unresolved first;
     (match first.verdicts with
@@ -811,21 +813,30 @@ let test_retry_until_transcript_is_readable () =
     (match partial.verdicts with
      | [(_, _, Audit.Store_unreadable _)] -> ()
      | _ -> Alcotest.fail "partial tail after matching rows was ignored");
-    Fs_compat.save_file path (valid ^ "invalid row\n");
+    Fs_compat.save_file path "invalid row\n";
     let corrupt = again partial in
     unresolved corrupt;
     (match corrupt.verdicts with
      | [(_, _, Audit.Store_corrupt _)] -> ()
      | _ -> Alcotest.fail "invalid complete row not distinguished from incomplete tail");
-    Fs_compat.save_file path valid;
-    let recovered = again corrupt in
+    let waiting = again corrupt in
+    unresolved waiting;
+    Alcotest.(check int) "unchanged damage stays silent" 0 (List.length waiting.verdicts);
+    let old_row = {|{"id":"kind-retired","role":"assistant","content":"old","ts":2.0,"kind":"reply"}|} in
+    Fs_compat.save_file path (old_row ^ "\n" ^ valid);
+    let recovered = again waiting in
     Alcotest.(check (list (triple string string verdict))) "same operation recovered"
       [keeper_name, operation_id, Audit.Match] recovered.verdicts;
-    Alcotest.(check bool) "consumed" true (Audit.Audited.is_empty recovered.retry);
+    Alcotest.(check bool) "consumed" true (Audit.Retry.is_empty recovered.retry);
     Alcotest.(check bool) "final" true (Audit.Audited.mem key recovered.audited);
     Alcotest.(check int) "no duplicate report" 0 (List.length (again recovered).verdicts);
     Sys.remove journal;
-    Alcotest.(check bool) "retention drops retry" true (Audit.Audited.is_empty (again first).retry))
+    Alcotest.(check bool) "retention drops retry" true (Audit.Retry.is_empty (again first).retry);
+    let operation_id = "wrong-answer" in
+    write_journal ~base_dir ~keeper_name ~operation_id (successful_events ~reply:"different");
+    match Audit.audit_operation ~base_dir ~keeper_name ~operation_id with
+    | Audit.Mismatch issues when List.mem Audit.Assistant_text issues -> ()
+    | other -> Alcotest.failf "retired row hid a readable mismatch: %s" (Audit.show_verdict other))
 
 let test_sweep_audits_each_operation_once () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-once" in

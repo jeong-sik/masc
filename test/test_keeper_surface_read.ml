@@ -535,15 +535,15 @@ let test_upload_belongs_to_the_exact_live_message () =
      check (option string) "the reply has a sender" (Some "U2") message.user_id;
      check string "the reply's file" "F2" file.if_id;
      check bool "an inline reference alone has no file creator" true
-       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown) file
-        = Masc.Outside_text_laws.Unknown_writer)
+       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Slack_user_kind.Unknown) file
+        = Outside_text_laws.Unknown_writer)
    | Error _ -> fail "expected an inline upload");
   (match find "1.000001" "F1" with
    | Ok (message, file) ->
      check (option string) "the message sharer" (Some "U1") message.user_id;
      check bool "the file writer is its creator in the creator's workspace" true
-       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown) file
-        = Masc.Outside_text_laws.Slack_account (Some "T2", "U2"))
+       (TR.file_writer ~kind_of:(fun ~user_id:_ -> Slack_user_kind.Unknown) file
+        = Outside_text_laws.Slack_account (Some "T2", "U2"))
    | Error _ -> fail "expected an unthreaded root upload");
   check bool "the parent cannot lend its upload to a reply" true
     (find "1.000002" "F1" = Error TR.File_not_on_message);
@@ -559,7 +559,7 @@ let test_upload_belongs_to_the_exact_live_message () =
 ;;
 
 let test_slack_file_details_distinguish_failure_from_unknown_creator () =
-  let module L = Masc.Outside_text_laws in
+  let module L = Outside_text_laws in
   let listed_file = Option.get (Slack_file_object.decode (`Assoc ["id", `String "F1"])) in
   let module Files = Masc.Keeper_slack_inbound_files in
   let sender = L.Slack_account (Some "T1", "U1") in
@@ -568,7 +568,7 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
       let describe ~token:_ ~file_id:_ =
         Result.map_error (fun error -> Files.Lookup_failed error) detail in
       Files.For_testing.inspect ~base_path:"." ~token:"fixture" ~keeper_name:"fixture"
-        ~file_writer:(TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown))
+        ~file_writer:(TR.file_writer ~kind_of:(fun ~user_id:_ -> Slack_user_kind.Unknown))
         ~describe ~download:(fun ~authorize:_ ~token:_ ~url:_ ~max_bytes:_ ->
           fail "metadata should not download") listed_file
     in

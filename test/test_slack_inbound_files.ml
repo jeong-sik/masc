@@ -588,7 +588,7 @@ let test_inspected_slack_upload_uses_one_current_file () =
     (Result.is_error (selected.read ~authorize_writer:(fun () -> false)));
   check int "the private address was not used" 0 (List.length !transfers);
   let held = Result.get_ok (selected.read ~authorize_writer:(fun () -> true)) in
-  check (list (pair string string)) "creator and download use the same files.info"
+  check (list pair) "creator and download use the same files.info"
     [token, "F1"] !calls;
   check int "one transfer" 1 (List.length !transfers);
   let sha256 = Result.get_ok (Attachment_store.parse_id held.id) in

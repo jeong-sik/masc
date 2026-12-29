@@ -592,13 +592,13 @@ let test_v25_data_pipeline_decoders () =
                     },
                     "cost24hUsd": null
                   },
-                  "groups": null
+                  "keeperDirectory": { "groups": [{ "group": null, "keeperCount": 1, "keepers": ["alpha"] }] }
                 }
               }
             }|}))
   in
-  Alcotest.(check bool) "unavailable groups are not an empty directory" true
-    (Option.is_none uncounted_shell.groups);
+  Alcotest.(check bool) "missing Task counts do not erase Keeper membership" true
+    (Option.is_some uncounted_shell.groups);
   let coverage = Option.get (Observed.to_option uncounted_shell.scorecard_24h.turns_coverage) in
   Alcotest.(check (option (list int))) "the scorecard owns its complete pulse trend"
     (Some (List.init Wire_turn_pulse.pulse_window_slots_24h

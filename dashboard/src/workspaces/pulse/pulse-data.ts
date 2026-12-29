@@ -107,9 +107,6 @@ const pulseDataShellQuery = graphql`
         project
         version
       }
-      counts {
-        configuredKeepers
-      }
       scorecard24h {
         tasksDone24h
         tasksAwaitingVerification
@@ -130,10 +127,13 @@ const pulseDataShellQuery = graphql`
         verificationsPassed24h
         verificationsRejected24h
       }
-      groups {
-        group
-        keeperCount
-        keepers
+      keeperDirectory {
+        configuredKeepers
+        groups {
+          group
+          keeperCount
+          keepers
+        }
       }
     }
   }
@@ -157,16 +157,19 @@ export function mapRelayPulseShell(
   shell: PulseDataShellQuery$data['dashboardShell'] | null | undefined,
 ): Result<PulseShellSnapshot, ApiError> {
   if (
-    !shell || !isRecord(shell.status) || !isRecord(shell.counts) || !isRecord(shell.scorecard24h)
-    || (shell.groups !== null && !Array.isArray(shell.groups as unknown))
-    || (shell.groups === null) !== (shell.counts.configuredKeepers === null)
-    || (shell.counts.configuredKeepers !== null
-      && (!Number.isSafeInteger(shell.counts.configuredKeepers) || (shell.counts.configuredKeepers ?? -1) < 0))
+    !shell || !isRecord(shell.status) || !isRecord(shell.scorecard24h)
   ) {
     return err(decodeFailed('Query.dashboardShell 응답 형식이 잘못되었습니다.', 'invalid_dashboard_shell'))
   }
+  const directory = shell.keeperDirectory
+  if (directory !== null && (
+    !isRecord(directory) || !Array.isArray(directory.groups as unknown)
+    || !Number.isSafeInteger(directory.configuredKeepers) || directory.configuredKeepers < 0
+  )) {
+    return err(decodeFailed('Invalid Keeper directory', 'invalid_dashboard_shell'))
+  }
   const groups: DashboardShellGroup[] = []
-  for (const row of shell.groups ?? []) {
+  for (const row of directory?.groups ?? []) {
     if (
       !isRecord(row)
       || !(row.group === null || (typeof row.group === 'string' && row.group.trim().length > 0))
@@ -189,14 +192,14 @@ export function mapRelayPulseShell(
   const coverage = raw == null ? null : {
     ...raw, latestKnownSince: raw.latestKnownSince ?? null, observedTurns: raw.observedTurns ?? null,
   }
-  if (!validTurnCoverage(total, coverage) || (shell.groups === null && coverage !== null)) {
+  if (!validTurnCoverage(total, coverage) || (directory === null && coverage !== null)) {
     return err(decodeFailed('턴 수와 관측 범위가 일치하지 않습니다.', 'invalid_dashboard_shell'))
   }
   return ok({
     generated_at: asNonEmptyString(shell.generatedAt),
     project: asNonEmptyString(shell.status.project),
     version: asNonEmptyString(shell.status.version),
-    configured_keepers: asFiniteNumber(shell.counts.configuredKeepers),
+    configured_keepers: directory?.configuredKeepers ?? null,
     scorecard: {
       tasks_done_24h: asFiniteNumber(scorecard.tasksDone24h),
       tasks_awaiting_verification: asFiniteNumber(scorecard.tasksAwaitingVerification),
@@ -208,7 +211,7 @@ export function mapRelayPulseShell(
       verifications_passed_24h: asFiniteNumber(scorecard.verificationsPassed24h),
       verifications_rejected_24h: asFiniteNumber(scorecard.verificationsRejected24h),
     },
-    groups: shell.groups === null ? null : groups,
+    groups: directory === null ? null : groups,
   })
 }
 

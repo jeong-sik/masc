@@ -88,13 +88,12 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
         dashboardShell: {
           generatedAt: '2026-12-07T00:00:00Z',
           status: { project: 'masc', version: null },
-          counts: { configuredKeepers: 0 },
           scorecard24h: {
             turns24h: null, turns24hCoverage: null, tasksDone24h: null, tasksInProgress: null, tasksAwaitingVerification: null,
             verificationsPassed24h: null, verificationsRejected24h: null,
             unansweredRejections: null, oldestUnansweredRejectionAt: null,
           },
-          groups: [],
+          keeperDirectory: { configuredKeepers: 0, groups: [] },
         },
       })
     case 'PulseDataWorldMemoryQuery':

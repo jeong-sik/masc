@@ -729,7 +729,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.1.0' },
-              counts: { configuredKeepers: 2 },
               scorecard24h: {
                 tasksDone24h: 9,
                 tasksAwaitingVerification: 2,
@@ -741,7 +740,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 verificationsPassed24h: null,
                 verificationsRejected24h: null,
               },
-              groups: [{ group: 'Core', keeperCount: 2, keepers: ['code-reviewer-sister', 'e-masc-the-leader'] }],
+              keeperDirectory: { configuredKeepers: 2, groups: [{ group: 'Core', keeperCount: 2, keepers: ['code-reviewer-sister', 'e-masc-the-leader'] }] },
             },
           },
         })
@@ -1023,7 +1022,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: { configuredKeepers: 0 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -1035,7 +1033,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 verificationsPassed24h: null,
                 verificationsRejected24h: null,
               },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 0, groups: [] },
             },
           },
         })
@@ -1221,9 +1219,8 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: { configuredKeepers: 1 },
               scorecard24h: { ...NO_REJECTIONS, unansweredRejections: null },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 1, groups: [] },
             },
           },
         })
@@ -1344,9 +1341,8 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: null },
-              counts: { configuredKeepers: 0 },
               scorecard24h: own.scorecard ?? NO_REJECTIONS,
-              groups: [],
+              keeperDirectory: { configuredKeepers: 0, groups: [] },
             },
           },
         })
@@ -2297,7 +2293,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { configuredKeepers: 2 },
               scorecard24h: {
                 tasksDone24h: 3,
                 tasksAwaitingVerification: 1,
@@ -2309,7 +2304,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 verificationsPassed24h: 5,
                 verificationsRejected24h: 1,
               },
-              groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] }],
+              keeperDirectory: { configuredKeepers: 2, groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] }] },
             },
           },
         })
@@ -2386,7 +2381,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { configuredKeepers: 1 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -2398,7 +2392,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 verificationsPassed24h: 0,
                 verificationsRejected24h: 0,
               },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 1, groups: [] },
             },
           },
         })
@@ -2497,7 +2491,6 @@ describe('PulseWorkspace DOM Integration', () => {
             dashboardShell: {
               generatedAt: '2026-12-07T00:00:00Z',
               status: { project: 'masc', version: '0.12.0' },
-              counts: { configuredKeepers: 1 },
               scorecard24h: {
                 tasksDone24h: 0,
                 tasksAwaitingVerification: 0,
@@ -2509,7 +2502,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 verificationsPassed24h: 0,
                 verificationsRejected24h: 0,
               },
-              groups: [],
+              keeperDirectory: { configuredKeepers: 1, groups: [] },
             },
           },
         })

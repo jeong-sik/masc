@@ -52,6 +52,6 @@ type dashboard_shell = {
 val decode_dashboard_shell :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (dashboard_shell, string) result
 (** Decode a GraphQL [Query.dashboardShell] response ([status],
-    [scorecard24h], [groups]) via {!Planning_graphql_normalize} and
+    [scorecard24h], [keeperDirectory]) via {!Planning_graphql_normalize} and
     {!Dashboard_shell_graphql_j}. A number the server could not count is
     unreported. *)

@@ -168,7 +168,10 @@ let test_generated_queries_and_get_paths () =
     (vars_json |> member "cursor" |> to_string)
 
 let test_live_dashboard_shell_roundtrip () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
+  let file = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha" in
+  let dir = Filename.dirname file in
+  Fs_compat.mkdir_p dir;
   ignore
     (Masc_test_deps.add_task config ~title:"Shell live task" ~priority:1
        ~description:"counted by the Shell");
@@ -185,7 +188,17 @@ let test_live_dashboard_shell_roundtrip () =
     (Observed.to_option shell.scorecard_24h.tasks_todo);
   Alcotest.(check (option int)) "scorecard turns_24h is not observed" None
     (Observed.to_option shell.scorecard_24h.turns_24h);
-  Alcotest.(check int) "no groups" 0 (List.length shell.groups)
+  Alcotest.(check bool) "empty directory read" true (shell.groups = Some []);
+  Sys.rename dir (dir ^ ".unavailable");
+  let missing =
+    ok_or_fail "decode the independent shell fields"
+      (Wire_dashboard_shell.decode_dashboard_shell ~observed_at
+         (exec_get_path ~config Wire_dashboard_shell.dashboard_shell_path))
+  in
+  Alcotest.(check bool) "missing directory has no known membership" true
+    (Option.is_none missing.groups);
+  Alcotest.(check (option int)) "the Task remains visible" (Some 1)
+    (Observed.to_option missing.scorecard_24h.tasks_todo)
 
 let test_live_dashboard_shell_counts_every_finished_task () =
   with_workspace @@ fun ~base_path:_ ~config ->

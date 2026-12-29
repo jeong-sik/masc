@@ -228,10 +228,18 @@ let read_scorecard shell =
 
 (* ── groups ─────────────────────────────────────────────────── *)
 
-let read_groups shell =
+let read_directory shell =
   Option.map
-    (fun snapshot -> Keeper_types_profile.snapshot_keeper_groups snapshot (declared_names snapshot))
+    (fun snapshot ->
+      let names = declared_names snapshot in
+      List.length names, Keeper_types_profile.snapshot_keeper_groups snapshot names)
     (Eio.Lazy.force shell.declared)
+
+(* [groups] and [configuredKeepers] are non-null in deployed queries.
+   When they are selected their answer must be a measurement or an error.
+   A reader needing independent counts can select [keeperDirectory]. *)
+let require_declarations value =
+  Option.to_result ~none:(Gql_field_error.failed "Keeper declarations unavailable") value
 
 (* ── GraphQL types ──────────────────────────────────────────── *)
 
@@ -261,7 +269,8 @@ let counts_typ () =
       [ required "agents" (fun counts -> counts.agents)
       ; field "tasks" Schema.int (fun (counts : counts) -> counts.tasks)
       ; required "keepers" (fun counts -> counts.keepers)
-      ; field "configuredKeepers" Schema.int (fun (counts : counts) -> counts.configured_keepers)
+      ; Schema.io_field "configuredKeepers" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+          ~resolve:(fun _ (counts : counts) -> require_declarations counts.configured_keepers)
       ]
 
 let assignee_tasks_typ () =
@@ -343,9 +352,19 @@ let shell_typ () =
     let pool_name = "Graphql_dashboard_shell." ^ name in
     Schema.io_field name ~typ ~args:Arg.[]
       ~resolve:(fun _ (shell : shell) ->
-        Ok (Domain_pool_ref.submit_io_or_inline ~name:pool_name (fun () -> read shell)))
+        Domain_pool_ref.submit_io_or_inline ~name:pool_name (fun () -> read shell))
   in
-  let member name typ read = read_field name (Schema.non_null typ) read in
+  let member name typ read =
+    read_field name (Schema.non_null typ) (fun shell -> Ok (read shell))
+  in
+  let group_list = Schema.list (Schema.non_null (group_typ ())) in
+  let directory =
+    Schema.obj "DashboardShellKeeperDirectory"
+      ~fields:
+        [ required "configuredKeepers" Schema.int fst
+        ; required "groups" group_list snd
+        ]
+  in
   Schema.obj "DashboardShell"
     ~fields:
       [ required "generatedAt" Schema.string (fun shell ->
@@ -354,7 +373,9 @@ let shell_typ () =
       ; member "paths" (paths_typ ()) read_paths
       ; member "counts" (counts_typ ()) read_counts
       ; member "scorecard24h" (scorecard_typ ()) read_scorecard
-      ; read_field "groups" (Schema.list (Schema.non_null (group_typ ()))) read_groups
+      ; read_field "groups" (Schema.non_null group_list) (fun shell ->
+          require_declarations (Option.map snd (read_directory shell)))
+      ; read_field "keeperDirectory" directory (fun shell -> Ok (read_directory shell))
       ]
 
 let make_field ~authorize =

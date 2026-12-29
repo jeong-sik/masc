@@ -12,4 +12,7 @@ val make_field :
   ('ctx, unit) Gql_field_error.Schema.field
 (** Build [Query.dashboardShell: DashboardShell!] once with the schema. The
     caller authorizes every read before any workspace state is read. A number
-    that could not be counted is null, and the log says why. *)
+    that could not be counted is null, and the log says why.
+    [keeperDirectory] is null when the declarations cannot be listed.
+    Queries requiring non-null [groups] or [counts.configuredKeepers]
+    receive a field error in that case. *)

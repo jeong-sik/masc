@@ -111,6 +111,10 @@ let shell_query =
         keeperCount
         keepers
       }
+      keeperDirectory {
+        configuredKeepers
+        groups { group keeperCount keepers }
+      }
     }
   }|}
 
@@ -216,6 +220,11 @@ let test_each_read_answers_from_its_sources () =
     (card next "tasksTodo" |> to_int);
   Alcotest.(check int) "it counts the declared Keepers" 2
     (count next "configuredKeepers");
+  let directory = member "keeperDirectory" next in
+  Alcotest.(check int) "configured count shares the same directory" 2
+    (directory |> member "configuredKeepers" |> to_int);
+  Alcotest.(check bool) "both selections report the same groups" true
+    (member "groups" directory = member "groups" next);
   Alcotest.(check int) "none of them runs" 0 (count next "keepers");
   let coverage = card next "turns24hCoverage" in
   Alcotest.(check (option int)) "a partial roster has no total" None
@@ -273,11 +282,23 @@ let test_complete_and_refused_declarations () =
   let dir = Filename.dirname path in
   Sys.rename dir (dir ^ ".moved");
   Out_channel.with_open_bin dir (fun out -> output_string out "no directory");
-  let shell = read_shell ~config in
+  List.iter (fun selection ->
+    let response = exec_ok ~config ("{ dashboardShell { " ^ selection ^ " } }") in
+    Alcotest.(check bool) "required declarations produce a field error" true
+      (response |> member "errors" |> to_list <> []))
+    [ "groups { group }"; "counts { configuredKeepers }" ];
+  let response = exec_ok ~config
+    {|{ dashboardShell {
+          keeperDirectory { configuredKeepers groups { keepers } }
+          counts { tasks }
+          scorecard24h { turns24h turns24hCoverage { observedKeepers } }
+        } }|} in
+  Alcotest.(check bool) "optional directory doesn't suppress other measurements" true
+    (member "errors" response = `Null);
+  let shell = response |> member "data" |> member "dashboardShell" in
+  Alcotest.(check bool) "unreadable directory has no snapshot" true
+    (member "keeperDirectory" shell = `Null);
   let counts = member "counts" shell in
-  Alcotest.(check bool) "unreadable declarations are not zero Keepers" true
-    (member "configuredKeepers" counts = `Null);
-  Alcotest.(check bool) "group membership unavailable" true (member "groups" shell = `Null);
   Alcotest.(check int) "independent count retained" 0 (member "tasks" counts |> to_int);
   let unavailable = member "scorecard24h" shell in
   Alcotest.(check bool) "an unreadable roster has no coverage" true

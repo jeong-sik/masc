@@ -34,11 +34,11 @@ let test_wire_fleet () =
               },
               "cost24hUsd": null
             },
-            "groups": [
+            "keeperDirectory": { "groups": [
               { "group": "review", "keeperCount": 2, "keepers": ["review-alpha", "review-beta"] },
               { "group": "wkbl", "keeperCount": 1, "keepers": ["wkbl-growth"] },
               { "group": null, "keeperCount": 1, "keepers": ["unassigned"] }
-            ]
+            ] }
           }
         }
       }|}

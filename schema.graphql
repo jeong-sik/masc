@@ -1331,7 +1331,8 @@ type DashboardShell {
   paths: DashboardShellPaths!
   counts: DashboardShellCounts!
   scorecard24h: DashboardShellScorecard!
-  groups: [DashboardShellGroup!]
+  groups: [DashboardShellGroup!]!
+  keeperDirectory: DashboardShellKeeperDirectory
 }
 
 type DashboardShellAssigneeTasks {
@@ -1343,7 +1344,7 @@ type DashboardShellCounts {
   agents: Int!
   tasks: Int
   keepers: Int!
-  configuredKeepers: Int
+  configuredKeepers: Int!
 }
 
 union DashboardShellDiskFilesystem = DashboardShellDiskFilesystemMeasured | DashboardShellDiskFilesystemProbeError
@@ -1383,6 +1384,11 @@ type DashboardShellGroup {
   group: String
   keeperCount: Int!
   keepers: [String!]!
+}
+
+type DashboardShellKeeperDirectory {
+  configuredKeepers: Int!
+  groups: [DashboardShellGroup!]!
 }
 
 type DashboardShellPaths {

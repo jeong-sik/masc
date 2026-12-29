@@ -137,11 +137,11 @@ let decode_dashboard_shell_group
     | Some raw ->
         let trimmed = String.trim raw in
         if String.equal trimmed "" then
-          Error "field \"dashboardShell.groups[].group\" must not be blank"
+          Error "field \"dashboardShell.keeperDirectory.groups[].group\" must not be blank"
         else Ok (Some trimmed)
   in
   let* keeper_count =
-    shell_nonneg_int ~field:"dashboardShell.groups[].keeperCount" g.keeper_count
+    shell_nonneg_int ~field:"dashboardShell.keeperDirectory.groups[].keeperCount" g.keeper_count
   in
   Ok { group; keeper_count; keepers = g.keepers }
 
@@ -173,10 +173,13 @@ let decode_dashboard_shell ~observed_at json =
       shell.scorecard_24h.tasks_done_24h_by_assignee
   in
   let* groups =
-    match shell.groups with
+    match shell.keeper_directory with
+    | None when Observed.is_value scorecard_24h.turns_coverage ->
+        Error "turn coverage requires a readable Keeper directory"
     | None -> Ok None
-    | Some rows ->
-        Result.map Option.some (decode_list "dashboardShell.groups" decode_dashboard_shell_group rows)
+    | Some directory ->
+        Result.map Option.some
+          (decode_list "dashboardShell.keeperDirectory.groups" decode_dashboard_shell_group directory.groups)
   in
   Ok
     {

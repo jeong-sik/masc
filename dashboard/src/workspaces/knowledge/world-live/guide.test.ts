@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { makeSignedInSession } from '../../../test-support/auth-session'
-import { Guide, type Citation, type Draft } from './guide'
+import { Guide, type Citation } from './guide'
+import type { Draft } from './question-target'
 import type { District, RecordView, Scene } from './scene'
 
 const reviewed = (text: string, sources = [1]) => Response.json({

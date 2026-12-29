@@ -1,11 +1,11 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type Ref, type SubmitEvent, type SyntheticEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ChangeEvent, type Dispatch, type Ref, type SetStateAction, type SubmitEvent, type SyntheticEvent } from 'react'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { PERIOD_WORDS } from '../../../components/common/period-switch'
-import { timeWindow, type TimeWindow } from '../../../core/time-window'
 import { formatTimeHmMs, formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
-import { description, endedTurns, evidence, materials, narrate, sameRecord, sameScene, type Mode, type Selection, type Story } from './narration'
+import { description, endedTurns, materials, narrate, sameScene, type Mode, type Selection, type Story } from './narration'
+import { bind, checkTarget, memoryRange, type Draft } from './question-target'
 import { observedChanges, PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
 import type { LiveWorldProps } from './use-scene'
 
@@ -28,39 +28,6 @@ interface Edition {
   readonly count: number
   readonly gaps: readonly Place[]
   readonly memoryPeriod: Scene['memory']['memoryPeriod']
-}
-
-export interface Draft {
-  readonly words: string
-  readonly target: {
-    readonly pick: Selection
-    readonly records: readonly RecordView[]
-    readonly range?: TimeWindow | 'current'
-  } | null
-}
-
-export function memoryRange(scene: Scene): TimeWindow | 'current' {
-  return scene.memory.memoryScope === 'current' ? 'current' : timeWindow.value
-}
-
-function bind(scene: Scene, pick: Selection | null, rows: readonly RecordView[]): Draft['target'] {
-  if (pick?.collection) return { pick, records: [], range: memoryRange(scene) }
-  if (!pick || !rows[0]) return null
-  return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
-}
-
-export function retarget(scene: Scene, pick: Selection, words: string): Draft {
-  return { words, target: words.trim() ? bind(scene, pick, evidence(scene, pick)) : null }
-}
-
-// Offer the edited version of the same record first. If it disappeared,
-// offer the current lead by name. Neither can replace the draft on its own.
-function alternative(scene: Scene, requested: Selection | null, rows: readonly RecordView[], moved: boolean) {
-  if (!requested) return []
-  if (requested.collection) return moved ? rows : []
-  if (moved && rows.length > 0) return rows
-  if (requested.compareTo || (!moved && requested.key !== null)) return []
-  return evidence(scene, { place: requested.place, key: null })
 }
 
 function Scope({ gaps }: { gaps: readonly Place[] }) {
@@ -167,16 +134,17 @@ interface Props extends Pointer {
   readonly scene: Scene
   readonly pick: Selection | null
   readonly draft: Draft | null
-  readonly compose: (draft: Draft | null) => void
+  readonly compose: Dispatch<SetStateAction<Draft | null>>
+  readonly returnTo?: (pick: Selection) => void
   readonly theme: string
   readonly speaker: string
   readonly connected: boolean
   readonly lost: boolean
 }
 
-export function Guide({ scene, pick: requested, draft, compose, theme, speaker, connected, lost, point, anchor, limits, lastRead }: Props) {
+export function Guide({ scene, pick: requested, draft, compose, returnTo, theme, speaker, connected, lost, point, anchor, limits, lastRead }: Props) {
   const [reader] = useState(currentSessionEpoch)
-  const [mode, setMode] = useState<Mode>('observe')
+  const [mode, setMode] = useState<Mode>(draft?.mode ?? 'observe')
   const words = draft?.words ?? ''
   const target = draft?.target
   const pick = target?.pick ?? requested
@@ -190,9 +158,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
   const { rows, gaps, memoryPeriod } = material
   const range = memoryRange(scene)
   const collectionName = range === 'current' ? '현재 공유 기억 전체' : `최근 ${PERIOD_WORDS[range]} 변경 전체`
-  const moved = target?.range !== undefined ? target.range !== range
-    : target?.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i])) ?? false
-  const fresh = target ? alternative(scene, requested, rows, moved) : []
+  const { moved, fresh, origin } = checkTarget(scene, target, requested, rows)
   const rebind = fresh[0] && (moved || fresh[0].key !== rows[0]?.key)
   const checkingMemory = lastRead && (!pick || pick.place === 'memory')
   const ready = !lost && !checkingMemory && !moved && rows.length > 0
@@ -223,6 +189,10 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       const result = await narrate(material, `${theme} · ${speaker}`, mode, question, signal)
       if (!wanted()) return
       if (result.ok) {
+        if (question && draft && target?.pick.place === 'memory') {
+          // The response may arrive after the next question was started.
+          compose(current => current === draft ? { ...current, answered: true } : current)
+        }
         const catalog = pick ? null : scene
         setLast({ reported: question === null ? catalog : null, at: started })
         setEdition({ story: result.value, count: rows.length, gaps, mode, started, question, memoryPeriod })
@@ -282,7 +252,9 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
         <label className="wl-imagine"><input type="checkbox" checked=${mode === 'imagine'} disabled=${loading}
           onChange=${(event: ChangeEvent<HTMLInputElement>) => {
             setAutomatic(false)
-            setMode(event.currentTarget.checked ? 'imagine' : 'observe')
+            const next = event.currentTarget.checked ? 'imagine' : 'observe'
+            setMode(next)
+            if (draft) compose({ ...draft, mode: next, answered: false })
             setEdition(null)
             setProblem(null)
           }} /> 가정해 보기</label>
@@ -292,7 +264,9 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
         : '새 기억을 확인한 뒤 질문할 수 있습니다.'}</small>`
         : checking ? html`<small className="wl-subject" id="wl-subject">질문할 기록을 다시 확인하고 있습니다.</small>`
         : moved ? html`<small className="wl-subject wl-warning" id="wl-subject" role="status">
-        작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.
+        ${origin ? `${origin.label}에 쓰던 질문입니다. 읽는 기록과 질문 대상이 다릅니다.`
+          : pick?.collection ? '작성할 때와 기억 목록이나 조회 범위가 달라졌습니다. 대상을 확인해야 보낼 수 있습니다.'
+            : '작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.'}
       </small>` : pick?.collection && rows.length > 0 ? html`<small className="wl-subject" id="wl-subject">
         기억 ${rows.length}건에서 질문에 맞는 근거를 찾습니다. 다른 장소의 기록은 보내지 않습니다.
       </small>` : pick && !rows[0] ? html`<small className="wl-subject" id="wl-subject">
@@ -307,7 +281,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
           : pick?.compareTo ? '그 뒤로 어떻게 달라졌어?' : '여기서 지금 무슨 일이 일어나고 있어?'}
         onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => {
           const value = event.currentTarget.value
-          compose({ words: value, target: value.trim() ? target ?? bind(scene, pick, rows) : null })
+          compose({ words: value, mode, target: value.trim() ? target ?? bind(scene, pick, rows) : null })
         }} />
       ${limits && tooLong && html`<small role="alert" className="wl-warning" id="wl-question-limit">
         질문을 ${limits.questionChars}자 이내로 줄여 주세요. 입력한 내용은 그대로 두었습니다.
@@ -318,9 +292,11 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
           ${mode === 'imagine' ? '가상 장면 보기' : !blank ? '물어보기' : pick?.compareTo ? '변화 해설' : '지금 해설'}
         </button>
       </div>
-      ${rebind && fresh[0] && html`<button type="button" className="btn-ghost btn-sm wl-retarget"
+      ${!checkingMemory && origin && returnTo && html`<button type="button" className="btn-ghost btn-sm"
+        onClick=${() => returnTo(origin.pick)}>원래 기록으로</button>`}
+      ${!checkingMemory && rebind && fresh[0] && html`<button type="button" className="btn-ghost btn-sm wl-retarget"
           disabled=${loading || lost} onClick=${() => {
-            compose({ words, target: bind(scene, requested, fresh) })
+            compose({ words, mode, target: bind(scene, requested, fresh) })
             setEdition(null)
             setProblem(null)
           }}>질문 대상 변경 · ${requested?.collection ? collectionName : `${fresh[0].title} · ${fresh[0].line}`}</button>`}

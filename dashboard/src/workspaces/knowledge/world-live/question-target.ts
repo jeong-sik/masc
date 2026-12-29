@@ -1,0 +1,77 @@
+import { timeWindow, type TimeWindow } from '../../../core/time-window'
+import { evidence, sameRecord, type Mode, type Selection } from './narration'
+import type { RecordView, Scene } from './scene'
+
+type Period = Scene['memory']['memoryPeriod']
+
+export interface Draft {
+  readonly words: string
+  readonly answered?: boolean
+  readonly mode?: Mode
+  readonly target: {
+    readonly pick: Selection
+    readonly records: readonly RecordView[]
+    readonly range?: TimeWindow | 'current'
+    readonly period?: Period
+    readonly partial?: boolean
+  } | null
+}
+
+export function memoryRange(scene: Scene): TimeWindow | 'current' {
+  return scene.memory.memoryScope === 'current' ? 'current' : timeWindow.value
+}
+
+/** A collection is exactly the read the author saw, not a moving time window. */
+export function bind(scene: Scene, pick: Selection | null, rows: readonly RecordView[]): Draft['target'] {
+  if (pick?.collection) return {
+    pick, records: rows, range: memoryRange(scene), period: scene.memory.memoryPeriod, partial: scene.memory.partial,
+  }
+  if (!pick || !rows[0]) return null
+  return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
+}
+
+export function retarget(scene: Scene, pick: Selection, draft: Draft): Draft {
+  const { words, mode } = draft
+  return { words, mode, target: words.trim() ? bind(scene, pick, evidence(scene, pick)) : null }
+}
+
+function samePeriod(a: Period, b: Period) {
+  return a?.bounds.from_unix === b?.bounds.from_unix && a?.bounds.to_unix === b?.bounds.to_unix
+    && a?.missing === b?.missing
+}
+
+function changed(scene: Scene, target: NonNullable<Draft['target']>, rows: readonly RecordView[]) {
+  if (!target.pick.collection) {
+    // A current claim's immutable version includes its direct edges and the
+    // revision at the other end of each edge. Their rendering order can vary.
+    return target.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i]))
+  }
+  if (target.range !== memoryRange(scene) || !samePeriod(target.period, scene.memory.memoryPeriod)
+    || target.partial !== scene.memory.partial || target.records.length !== rows.length) return true
+  const current = new Map(rows.map(row => [row.key, row]))
+  return target.records.some(record => {
+    const latest = current.get(record.key)
+    return !latest || !sameRecord(record, latest)
+  })
+}
+
+// Only offer text obtained from the current, authorized read. Keeping a
+// draft after a withdrawal never permits displaying its former subject.
+export function checkTarget(scene: Scene, target: Draft['target'] | undefined,
+  requested: Selection | null, rows: readonly RecordView[]) {
+  if (!target) return { moved: false, fresh: [] }
+  const edited = changed(scene, target, rows)
+  if (!requested) return { moved: edited, fresh: [] }
+  const original = target.pick
+  const elsewhere = requested.place === 'memory' && original.place === 'memory' && !requested.collection
+    && !original.collection && requested.key !== null
+    && (requested.key !== original.key || requested.compareTo !== original.compareTo)
+  if (elsewhere) return {
+    moved: true, fresh: evidence(scene, requested),
+    origin: !edited && rows[0] ? { pick: original, label: rows[0].publicRef ?? rows[0].title } : null,
+  }
+  if (requested.collection || (edited && rows.length)) return { moved: edited, fresh: edited ? rows : [] }
+  if (requested.compareTo || (!edited && requested.key !== null)) return { moved: edited, fresh: [] }
+  // A post may have been withdrawn, or a newer post may now lead its place.
+  return { moved: edited, fresh: evidence(scene, { place: requested.place, key: null }) }
+}

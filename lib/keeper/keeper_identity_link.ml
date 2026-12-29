@@ -132,7 +132,7 @@ let one_service ~base_path ~keeper_name ~dashboard_url ~off_rows (provider : Pro
       | Profile_unavailable -> "The Keeper's profile could not be read. Check its configuration."
       | Catalog_unavailable -> "The saved catalog cannot offer tools. Check it on the dashboard."
       | Offered _ ->
-        "Use the exact names offered in this turn. Load deferred names with keeper_tool_search. A changed connection takes effect next turn. The saved catalog does not prove a live call succeeded."
+        "Use only tools offered this turn. Call a tool directly when its schema is present. If only its name is offered, load that exact name first. A changed connection takes effect next turn. The saved catalog does not prove a live call succeeded."
     in
     let sentences =
       [next]

@@ -21,11 +21,11 @@ them, and a message whose thread_ts equals its own ts opens a thread to read \
 with mode='thread'. With mode='templates' and surface='slack', it lists the \
 templates keeper_surface_post can fill: each one's id, what it is for, its \
 slots and an example of their values. Use mode='file' for an earlier upload \
-from the Slack principal or the current Discord sender in this same channel. \
+posted and uploaded by the same Slack principal, or from the current Discord sender in this channel. \
 Pass the exact channel_id, message_id, file_id \
 and, on Slack, thread_ts from the live read. Check reading.status for text, \
 an image, a pending or unavailable reading, video reference or metadata only. \
-Another writer's file returns metadata without a download. A Slack message lists \
+A re-share or unverified uploader yields metadata without a download. A Slack message lists \
 its files (id, name, mimetype, size; not their contents) and its reactions \
 (name, count, users; count is complete, users may not be), and its 'writer': \
 how its writer stands to the person this turn works for ('principal' is that \

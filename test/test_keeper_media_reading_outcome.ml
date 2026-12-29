@@ -323,11 +323,12 @@ let test_connector_read_observes_the_declared_reader () = with_fixture (fun base
     Ok (Keeper_chat_attachment.of_meta ~name:(Some "source.pdf") meta)
   in
   let read observe =
-    let result = Keeper_surface_file_content.respond ~source:Slack ~base_path:base
+    let identity = Outside_text_laws.Slack_account (Some "T1", "U17") in
+    let result = Keeper_surface_file_content.respond ~source:(Slack {sender=identity}) ~base_path:base
         ~keeper_name:keeper ~observe
         ~resolve:(fun ~kind:_ ~media_type:_ -> fail "a declared reader fell through to the builtin")
         ~standing:(fun () -> Outside_text_writer.Principal) ~bound:(fun () -> true)
-        ~identity:(Outside_text_laws.Slack_account (Some "T1", "U17"))
+        ~identity
         ~coordinates:["mode", `String "file"] ~metadata:(`Assoc ["id", `String "F17"]) ~download in
     Yojson.Safe.Util.member "reading" (Yojson.Safe.from_string result.raw_output)
   in

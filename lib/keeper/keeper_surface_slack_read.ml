@@ -130,17 +130,18 @@ let slack_writer_lookup ~base_dir ~token ~authorize =
   kind_of, user_name_of, fun () -> List.rev !missed
 ;;
 
+let file_writers ~base_dir ~token ~authorize message =
+  let kind_of, _, _ = slack_writer_lookup ~base_dir ~token ~authorize in
+  (Keeper_slack_thread_read.message_writer ~kind_of message,
+   Keeper_slack_thread_read.file_writer ~kind_of)
+;;
+
 (* One page of Slack messages for a Keeper: the channel chosen as for a
    reaction, the bot token of the Keeper's own app, the writers' workspaces
    filled in,
    each writer's standing to the turn's [principal], and [fields] of the page.
    [what] names the read in the log and in the error; [scope] adds what the
    log line needs beyond the channel. *)
-let file_writer ~base_dir ~token ~authorize file =
-  let kind_of, _, _ = slack_writer_lookup ~base_dir ~token ~authorize in
-  Keeper_slack_thread_read.file_writer ~kind_of file
-;;
-
 let slack_page_read ~base_dir ~(meta : keeper_meta) ~continuation_channel ~principal
     ~what ~scope ~requested_channel ~limit ~fetch ~fields =
   with_slack_read ~keeper:meta.name ~continuation_channel ~what @@ fun ~token ~authorize ->

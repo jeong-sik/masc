@@ -60,13 +60,23 @@ val slack_file_of_object : Slack_file_object.t -> Keeper_chat_operation_payload.
 (** Normalize a file object for metadata capture or download. A blank string, a
     negative size and an absent field are [None]. *)
 
-val read_file :
+type inspection_error =
+  | Lookup_failed of Slack_rest_client.error
+  | Invalid_details of failure
+
+type inspection = private
+  { uploader : Outside_text_writer.identity
+  ; read : authorize_writer:(unit -> bool) -> (Keeper_chat_store.attachment, failure) result
+  }
+
+val inspect_file :
   base_path:string -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   keeper_name:string -> token:string -> authorize:(unit -> bool) ->
-  created_by:string -> Slack_file_object.t ->
-  (Keeper_chat_store.attachment, failure) result
-(** Read one previously selected, authorized upload with the same budgets
-    as a new turn. The lookup pins a new file to the requesting Keeper. *)
+  file_writer:(Slack_file_object.t -> Outside_text_writer.identity) ->
+  Slack_file_object.t -> (inspection, inspection_error) result
+(** Ask [files.info] once for the creator and current file. Keep its URL
+    inside [read]. Only a verified uploader may authorize the byte transfer.
+    Both requests share a deadline. *)
 
 val load
   :  base_path:string
@@ -83,6 +93,14 @@ val load
     is also logged as a warning, with the file's ID and declared type. *)
 
 module For_testing : sig
+  val inspect :
+    base_path:string -> keeper_name:string -> token:string ->
+    file_writer:(Slack_file_object.t -> Outside_text_writer.identity) ->
+    describe:(token:string -> file_id:string -> (Slack_file_object.t, inspection_error) result) ->
+    download:(authorize:(unit -> bool) -> token:string -> url:string -> max_bytes:int ->
+      (Slack_rest_client.downloaded_file, failure) result) ->
+    Slack_file_object.t -> (inspection, inspection_error) result
+
   val resolve
     :  token:(unit -> (string, string) result)
     -> describe:(token:string -> file_id:string -> (Slack_file_object.t, failure) result)

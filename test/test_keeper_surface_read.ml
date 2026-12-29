@@ -561,21 +561,29 @@ let test_upload_belongs_to_the_exact_live_message () =
 let test_slack_file_details_distinguish_failure_from_unknown_creator () =
   let module L = Masc.Outside_text_laws in
   let listed_file = Option.get (Slack_file_object.decode (`Assoc ["id", `String "F1"])) in
+  let module Files = Masc.Keeper_slack_inbound_files in
+  let sender = L.Slack_account (Some "T1", "U1") in
   let run detail =
-    Masc.Keeper_surface_file_read.with_slack_file_details listed_file
-      ~describe:(fun () -> detail)
-      ~respond:(fun file ->
-        let identity = TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown) file in
+    let inspect () =
+      let describe ~token:_ ~file_id:_ =
+        Result.map_error (fun error -> Files.Lookup_failed error) detail in
+      Files.For_testing.inspect ~base_path:"." ~token:"fixture" ~keeper_name:"fixture"
+        ~file_writer:(TR.file_writer ~kind_of:(fun ~user_id:_ -> Masc.Slack_user_kind.Unknown))
+        ~describe ~download:(fun ~authorize:_ ~token:_ ~url:_ ~max_bytes:_ ->
+          fail "metadata should not download") listed_file
+    in
+    Masc.Keeper_surface_file_read.with_slack_file_details ~inspect
+      ~respond:(fun identity download ->
         let standing () =
           match identity with
           | L.Unknown_writer -> Masc.Outside_text_writer.Standing L.Unknown
           | _ -> Masc.Outside_text_writer.Standing L.Guest
         in
-        Masc.Keeper_surface_file_content.respond ~source:Slack ~base_path:"." ~keeper_name:"fixture"
+        Masc.Keeper_surface_file_content.respond ~source:(Slack {sender}) ~base_path:"." ~keeper_name:"fixture"
           ~observe:(fun _ -> fail "metadata should not start a reader")
           ~resolve:(fun ~kind:_ ~media_type:_ -> fail "metadata should not resolve a reader")
-          ~standing ~bound:(fun () -> true) ~identity ~coordinates:[] ~metadata:(TR.file_json file)
-          ~download:(fun ~authorize_writer:_ -> fail "metadata should not download"))
+          ~standing ~bound:(fun () -> true) ~identity ~coordinates:[]
+          ~metadata:(TR.file_json listed_file) ~download)
   in
   let output (result : Masc.Keeper_tool_execution.t) =
     Yojson.Safe.from_string result.raw_output
@@ -584,14 +592,18 @@ let test_slack_file_details_distinguish_failure_from_unknown_creator () =
   check string "a failed Slack lookup returns a tool error" "error"
     (to_string_j (member "status" (output failed)));
   check bool "a failed lookup names no writer" true (Option.is_none failed.read_writers);
+  let limited = run (Error (Rest.Http_status { code = 429; body = "retry" })) in
+  check string "rate limiting stays actionable" "rate_limited"
+    (to_string_j (member "error_code" (output limited)));
   let check_metadata label detail expected =
     let result = run (Ok detail) in
     check string label "metadata_only"
       (to_string_j (member "status" (member "reading" (output result))));
     check bool "successful lookup records the resolved writer" true
-      (result.read_writers = Some [ expected ])
+      (result.read_writers = Some [ sender; expected ])
   in
-  check_metadata "known creator" { listed_file with if_creator = Some ("U2", Some "T2") }
+  check_metadata "known creator" { listed_file with
+      if_creator = Some (Slack_file_object.User {user_id = "U2"; team_id = Some "T2"}) }
     (L.Slack_account (Some "T2", "U2"));
   check_metadata "missing creator" listed_file L.Unknown_writer
 ;;

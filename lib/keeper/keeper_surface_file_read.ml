@@ -92,16 +92,16 @@ let coordinates { location; channel_id; message_id; file_id } =
       ["surface", `String "slack"; "thread_ts", `String (Slack_ts.to_string thread_ts)]
 ;;
 
-let with_slack_file_details ~describe ~respond (file : Slack_file_object.t) =
-  let details =
-    match file.if_creator, file.if_access with
-    | Some _, (None | Some Slack_file_object.Visible) -> Ok file
-    | None, (None | Some (Visible | Check_file_info | Unknown_access _))
-    | Some _, Some (Check_file_info | Unknown_access _) -> describe ()
-  in
-  match details with
-  | Ok file -> respond file
-  | Error error -> Keeper_surface_slack_read.slack_read_error ~what:"file" error
+let with_slack_file_details ~inspect ~respond =
+  match inspect () with
+  | Error (Slack.Lookup_failed error) ->
+    Keeper_surface_slack_read.slack_read_error ~what:"file" error
+  | Error (Invalid_details failure) ->
+    let code, detail = slack_failure failure in
+    Call.discord_tool_error ~code detail
+  | Ok (inspected : Slack.inspection) ->
+    respond inspected.uploader (fun ~authorize_writer ->
+      inspected.read ~authorize_writer |> Result.map_error slack_failure)
 ;;
 
 let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channel
@@ -113,12 +113,13 @@ let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channe
         ~gate_context:None ~continuation_channel () in
     Keeper_media_reading_producer.observe producer
   in
+  let standing identity () =
+    let facts = Writer.read_facts (Runtime_account_access.keeper_access_environment ())
+        ~keeper:keeper_name in
+    Writer.writer facts principal identity
+  in
   let respond ~source ~bound ~identity ~metadata ~download =
-    let standing () =
-      let facts = Writer.read_facts (Runtime_account_access.keeper_access_environment ())
-          ~keeper:keeper_name in
-      Writer.writer facts principal identity
-    in
+    let standing = standing identity in
     Keeper_surface_file_content.respond ~source ~base_path ~keeper_name ~observe
       ~resolve:(Keeper_media_reading.production_readers ~base_path
         ~account_request:(Runtime_account_access.keeper_tool_request ~keeper_name))
@@ -139,22 +140,20 @@ let read ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation_channe
            Call.discord_tool_error ~code:Tool_args.Not_found "No such message in that Slack thread"
          | Error File_not_on_message ->
            Call.discord_tool_error ~code:Tool_args.Not_found "No such upload on that Slack message"
-         | Ok (_, listed_file) ->
-           let describe () =
-             Slack_rest_client.files_info ~clock ~token ~authorize ~file_id ()
+         | Ok (message, listed_file) ->
+           let sender, file_writer = Keeper_surface_slack_read.file_writers ~base_dir:base_path
+               ~token ~authorize message in
+           let reply identity download =
+             respond ~source:(Slack {sender}) ~bound:authorize ~identity
+               ~metadata:(Thread.file_json listed_file) ~download
            in
-           with_slack_file_details listed_file ~describe ~respond:(fun file ->
-             let identity = Keeper_surface_slack_read.file_writer ~base_dir:base_path
-                 ~token ~authorize file in
-             let download ~authorize_writer =
-               let permitted () = authorize () && authorize_writer () in
-               match file.if_creator with
-               | None -> Error (Tool_args.Permission_denied, "The Slack file has no verified creator")
-               | Some (created_by, _) ->
-                 Slack.read_file ~base_path ~clock ~keeper_name ~token ~authorize:permitted ~created_by file
-                 |> Result.map_error slack_failure
-             in
-             respond ~source:Slack ~bound:authorize ~identity ~metadata:(Thread.file_json file) ~download))
+           if not (authorize ()) || standing sender () <> Writer.Principal then
+             reply Outside_text_laws.Unknown_writer (fun ~authorize_writer:_ ->
+               Error (Tool_args.Permission_denied, "The Slack uploader could not be verified"))
+           else
+             with_slack_file_details ~respond:reply ~inspect:(fun () ->
+               Slack.inspect_file ~base_path ~clock ~keeper_name ~token ~authorize ~file_writer
+                 listed_file))
   | Discord_message ->
     match Channel.discord_read ~base_path ~meta ~continuation_channel ~requested:(Some channel_id),
           Call.discord_token () with

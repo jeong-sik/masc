@@ -1,7 +1,7 @@
 (** Give a model one verified historical upload. The reader gets a
     read-only view of this file, even when its store contains other files. *)
 type source =
-  | Slack
+  | Slack of { sender : Outside_text_writer.identity }
   | Discord of { channel_id : string; route : Keeper_continuation_channel.t option }
 
 val respond :
@@ -16,7 +16,9 @@ val respond :
   download:(authorize_writer:(unit -> bool) ->
     (Keeper_chat_store.attachment, Tool_args.error_code * string) result) ->
   Keeper_tool_execution.t
-(** Slack requires the turn's principal. Discord requires the user of
+(** [identity] names the file creator. On Slack both the message sender
+    and the uploader must be the principal's same verified account.
+    Discord requires the user of
     this admitted Discord message and the very same channel. This does
     not change the writer's standing. Check access again before projecting
     and releasing bytes. During transfer the connector checks its own

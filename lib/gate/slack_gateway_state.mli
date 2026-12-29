@@ -44,7 +44,7 @@ type file_access = Slack_file_object.access =
 (** A file on an inbound message: {!Slack_file_object.t}. *)
 type inbound_file = Slack_file_object.t =
   { if_id : string
-  ; if_creator : (string * string option) option
+  ; if_creator : Slack_file_object.creator option
   ; if_name : string option
   ; if_mimetype : string option
   ; if_size : int option

@@ -4,7 +4,7 @@ module Tool = Keeper_tool_execution
 module Writer = Outside_text_writer
 
 type source =
-  | Slack
+  | Slack of { sender : Outside_text_writer.identity }
   | Discord of { channel_id : string; route : Keeper_continuation_channel.t option }
 
 (* Discord has no link to a MASC person. Its gateway records who opened
@@ -12,7 +12,11 @@ type source =
    that room, never a change in trust for the text or subsequent actions. *)
 let may_read source identity ~standing =
   match source with
-  | Slack -> standing () = Writer.Principal
+  | Slack {sender} ->
+    (match identity with
+     | Outside_text_laws.Slack_account (Some _, _) -> identity = sender && standing () = Writer.Principal
+     | Slack_account (None, _) | Discord_account _ | Masc_person _ | Bot_app _
+     | Operator_console | Workspace | Unknown_writer | Web_domain _ | Addon_output _ -> false)
   | Discord { channel_id; route = Some (Keeper_continuation_channel.Discord route) } ->
     String.equal route.channel_id channel_id
     && Option.fold ~none:false ~some:Discord_wire.Snowflake.is_valid route.reply_to_message_id
@@ -114,5 +118,11 @@ let respond ~source ~base_path ~keeper_name ~observe ~resolve ~standing ~bound
   in
   match result with
   | Error failure -> fail failure
-  | Ok answer -> Tool.with_read_writers [identity] answer
+  | Ok answer ->
+    let writers =
+      match source with
+      | Slack {sender} when sender <> identity -> [sender; identity]
+      | Slack _ | Discord _ -> [identity]
+    in
+    Tool.with_read_writers writers answer
 ;;

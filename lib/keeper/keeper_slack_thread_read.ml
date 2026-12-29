@@ -104,12 +104,15 @@ let user_writer ~user_id kind =
 ;;
 
 let file_writer ~kind_of (file : Slack_file_object.t) =
-  match file.if_creator with
-  | Some (user_id, Some team_id) when Keeper_surface_post.valid_slack_user_id user_id ->
-    Outside_text_writer.slack_writer ~team_id:(Some team_id) ~user_id:(Some user_id) ~bot_id:None
-  | Some (user_id, None) when Keeper_surface_post.valid_slack_user_id user_id ->
-    user_writer ~user_id (kind_of ~user_id)
-  | Some _ | None -> Outside_text_laws.Unknown_writer
+  match file.if_access, file.if_creator with
+  | Some (Check_file_info | Unknown_access _), (Some _ | None) -> Outside_text_laws.Unknown_writer
+  | (Some Visible | None), Some (Bot id) -> Outside_text_laws.Bot_app id
+  | (Some Visible | None), Some (User { user_id; team_id })
+    when Keeper_surface_post.valid_slack_user_id user_id ->
+    (match team_id with
+     | Some team -> Outside_text_laws.Slack_account (Some team, user_id)
+     | None -> user_writer ~user_id (kind_of ~user_id))
+  | (Some Visible | None), (Some (User _) | None) -> Outside_text_laws.Unknown_writer
 ;;
 
 let message_writer ~kind_of (message : Rest.history_message) =

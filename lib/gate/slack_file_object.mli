@@ -9,12 +9,19 @@ type access =
   | Check_file_info  (** Slack Connect: metadata needs a separate files.info call. *)
   | Unknown_access of string
 
+type creator =
+  | User of { user_id : string; team_id : string option }
+  | Bot of string
+(** From Slack's [user], [user_team], [bot_id] and [bot_user_id].
+    [source_team] is the origin of the file, not its creator's identity.
+    https://docs.slack.dev/reference/objects/file-object/ *)
+
 (** Slack guarantees only [id]: [name] may be null for unnamed files, and
     [permalink]/[url_private]/[url_private_download] need the files:read
     scope. Everything else is therefore optional rather than required. *)
 type t =
   { if_id : string
-  ; if_creator : (string * string option) option
+  ; if_creator : creator option
   ; if_name : string option
   ; if_mimetype : string option
   ; if_size : int option  (** Bytes. *)

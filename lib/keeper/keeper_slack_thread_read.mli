@@ -48,12 +48,14 @@ val with_writer_teams :
 val file_writer :
   kind_of:(user_id:string -> Slack_user_kind.t) ->
   Slack_file_object.t -> Outside_text_writer.identity
+(** The uploader on the Slack file, using [users.info] only when the
+    uploader's own workspace is absent. Never substitute the sharer. *)
 
 val message_writer :
   kind_of:(user_id:string -> Slack_user_kind.t) ->
   Slack_rest_client.history_message ->
   Outside_text_writer.identity
-(** The writer of one message's text and files
+(** The writer of one message's text
     ({!Outside_text_writer.slack_writer}). A message with neither a [bot_id]
     nor a workspace is the user [kind_of] says: a bot's is [Bot_app] of its
     user id. *)

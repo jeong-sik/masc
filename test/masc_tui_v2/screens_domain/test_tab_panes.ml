@@ -329,12 +329,10 @@ let addons_and_browser (runtime : Runtime_state.t) =
     }
   in
   let tabs : Wire_browser_lane.browser_tabs_response =
-    {
-      client_id = Some (client_name 0);
+    Wire_browser_lane.Tabs_read {
+      client_id = (client_name 0); space_id = None;
       tabs = List.init rows_in_list tab;
-      complete = true;
-      unavailable_count = 0;
-      error = None;
+      coverage = All_tabs;
     }
   in
   let packages : Wire_lane_addon_packages.addon_package_catalog =

@@ -425,8 +425,8 @@ let test_ux_batch4_knowledge_runtime_infra () =
   in
   let tabs m rows = reply m (Msg.Reply_browser_tabs {
     client_id = br_client.client_id;
-    result = Ok { client_id = Some br_client.client_id; tabs = rows;
-                  complete = true; unavailable_count = 0; error = None } })
+    result = Ok (Wire_browser_lane.Tabs_read
+      { client_id = br_client.client_id; space_id = None; tabs = rows; coverage = All_tabs }) })
   in
   let request m =
     let reading, commands = step m (char_key "t") in
@@ -460,6 +460,48 @@ let test_ux_batch4_knowledge_runtime_infra () =
     (List.exists (function
        | Cmd.Open_external_url url -> String.equal (url :> string) "https://b.test/after"
        | _ -> false) commands);
+
+  let receive m result = reply m (Msg.Reply_browser_tabs {
+    client_id = br_client.client_id; result = Ok result }) in
+  let partial client_id space_id rows =
+    Wire_browser_lane.Tabs_read { client_id; space_id; tabs = rows; coverage = Partial_tabs 1 }
+  in
+  let first_only = receive reading (partial br_client.client_id None [first]) in
+  Alcotest.(check (option int)) "readable tabs remain selectable" (Some first.id)
+    (selected first_only);
+  List.iter (fun result ->
+    let model = receive reading result in
+    Alcotest.(check (option int)) "unread or mismatched tabs cannot retain the old target"
+      None (selected model);
+    let _, commands = step model (char_key "o") in
+    Alcotest.(check bool) "no navigation to an unconfirmed tab" false
+      (List.exists (function Cmd.Open_external_url _ -> true | _ -> false) commands))
+    [ partial "different" None [first]; partial br_client.client_id (Some 2) [first];
+      partial br_client.client_id None []; Wire_browser_lane.Tabs_refused None; Tabs_deferred ];
+  let replacement = { br_client with space = Some { space_id = 2; space_name = "new" } } in
+  let replace m = reply m (Msg.Reply_browser_lane (Ok { br_lane with clients = [replacement] })) in
+  let slot (m : Model.t) =
+    Runtime_browser_store.browser_tabs_for ~client_id:br_client.client_id m.runtime in
+  List.iter (fun result ->
+    let held = receive reading result in
+    Alcotest.(check bool) "status retained on the same browser" true
+      (Observed.is_value (slot (reply held (Msg.Reply_browser_lane (Ok br_lane)))));
+    Alcotest.(check bool) "a replacement does not inherit a previous refusal or deferral"
+      false (Observed.is_value (slot (replace held))))
+    [ Wire_browser_lane.Tabs_refused None; Tabs_deferred ];
+  let moved = replace first_only in
+  Alcotest.(check (option int)) "reusing a client ID cannot transfer a tab to another space"
+    None (selected moved);
+  let next = receive (request moved) (partial br_client.client_id (Some 2) [first]) in
+  Alcotest.(check (option int)) "the new space has its own read" (Some first.id) (selected next);
+
+  let ambiguous = reply next (Msg.Reply_browser_lane (Ok {
+    br_lane with clients = [br_client; replacement]; client_count = 2 })) in
+  Alcotest.(check (option int)) "an ambiguous ID cannot retain the previous tab"
+    None (selected ambiguous);
+  let ambiguous_read = receive ambiguous (partial br_client.client_id None [first]) in
+  Alcotest.(check (option int)) "an ambiguous ID cannot be used to select a connection"
+    None (selected ambiguous_read);
 
   (* UX-34: Single-member succession chain is not expandable via Space; [g] jumps Home on Memory *)
   let solo_chain_post : Wire_board.board_post =

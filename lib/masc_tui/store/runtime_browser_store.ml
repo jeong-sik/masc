@@ -1,12 +1,50 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let client_space (client : Wire_browser_lane.browser_client_row) =
+  Option.map (fun (space : Wire_browser_lane.browser_space_ref) -> space.space_id) client.space
+
+module Clients = Runtime_state.String_map
+
+type connection = Unique of int option | Ambiguous
+
+(* The tab cache is keyed by client ID. Reused or ambiguous IDs must not
+   transfer a previous selection to another space. *)
+let connections (lane : Wire_browser_lane.browser_lane_status) =
+  List.fold_left (fun ids (client : Wire_browser_lane.browser_client_row) ->
+    let binding =
+      if Clients.mem client.client_id ids then Ambiguous else Unique (client_space client)
+    in
+    Clients.add client.client_id binding ids) Clients.empty lane.clients
+
+let matches connections ~client_id (resp : Wire_browser_lane.browser_tabs_response) =
+  match Clients.find_opt client_id connections with
+  | None | Some Ambiguous -> false
+  | Some (Unique space) ->
+      (match resp with
+       | Tabs_read { client_id = source; space_id; _ } ->
+           String.equal source client_id && Option.equal Int.equal space space_id
+       | Tabs_refused _ | Tabs_deferred -> true)
+
 let apply_browser_lane ~observed_at lane t =
-  {
-    t with
-    Runtime_state.browser_lane =
-      Observed.settle (Observed.answer ~observed_at lane) t.Runtime_state.browser_lane;
-  }
+  let browser_lane =
+    Observed.settle (Observed.answer ~observed_at lane) t.Runtime_state.browser_lane
+  in
+  let previous = Option.fold ~none:Clients.empty ~some:connections
+      (Observed.to_option t.Runtime_state.browser_lane) in
+  let live = connections lane in
+  let browser_tabs =
+    (* A refusal, pending read or transport failure has no space of its
+       own, so compare the connections that held the slot. *)
+    Clients.filter (fun client_id slot ->
+      match Clients.find_opt client_id previous, Clients.find_opt client_id live with
+      | Some (Unique before), Some (Unique after) ->
+          Option.equal Int.equal before after
+          && Option.fold ~none:true ~some:(matches live ~client_id) (Observed.to_option slot)
+      | (None | Some Ambiguous), _ | Some (Unique _), (None | Some Ambiguous) -> false)
+      t.Runtime_state.browser_tabs
+  in
+  { t with Runtime_state.browser_lane; browser_tabs }
 
 let tab_slot ~client_id t =
   match Runtime_state.String_map.find_opt client_id t.Runtime_state.browser_tabs with
@@ -88,10 +126,10 @@ let tabs_from read t =
   | None -> []
   | Some cl -> (
       match Observed.to_option (read ~client_id:cl.client_id t) with
-      | None -> []
-      | Some (resp : Wire_browser_lane.browser_tabs_response) ->
+      | None | Some (Wire_browser_lane.Tabs_deferred | Tabs_refused _) -> []
+      | Some (Tabs_read { tabs; _ }) ->
           let q = String.trim t.Runtime_state.filter_query in
-          if String.equal q "" then resp.tabs
+          if String.equal q "" then tabs
           else
             List.filter
               (fun (tb : Wire_browser_lane.browser_tab_row) ->
@@ -101,7 +139,7 @@ let tabs_from read t =
                 match tb.label with
                 | Some l -> Text_util.contains_ci ~needle:q l
                 | None -> false)
-              resp.tabs)
+              tabs)
 
 let filtered_browser_tabs t = tabs_from browser_tabs_for t
 
@@ -111,7 +149,7 @@ let selected_tab t items =
 
 let selected_browser_tab t = selected_tab t (filtered_browser_tabs t)
 
-let apply_browser_tabs ~observed_at ~client_id resp t =
+let settle_browser_tabs ~observed_at ~client_id resp t =
   let selected_client_matches =
     match selected_browser_client t with
     | Some cl -> String.equal cl.client_id client_id
@@ -156,6 +194,14 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
       Runtime_state.browser_tab_selected_index = idx;
       browser_tab_scroll_offset = scroll;
     }
+
+let apply_browser_tabs ~observed_at ~client_id resp t =
+  match Observed.to_option t.Runtime_state.browser_lane with
+  | Some lane when matches (connections lane) ~client_id resp ->
+      settle_browser_tabs ~observed_at ~client_id resp t
+  | None | Some _ ->
+      mark_browser_tabs_failed ~at:observed_at ~client_id
+        ~reason:"Refresh the browser client list, then read tabs again. The connection changed." ~retryable:false t
 
 let apply_browser_scene ~observed_at ~tab_id sc t =
   {

@@ -433,11 +433,9 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     }
   in
   let many_tabs : Wire_browser_lane.browser_tabs_response =
-    {
-      client_id = Some "ego-client-00";
-      complete = true;
-      unavailable_count = 0;
-      error = None;
+    Wire_browser_lane.Tabs_read {
+      client_id = "ego-client-00"; space_id = Some 1;
+      coverage = All_tabs;
       tabs =
         List.init 25 (fun i : Wire_browser_lane.browser_tab_row ->
             {

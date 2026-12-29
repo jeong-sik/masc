@@ -9,6 +9,8 @@ val apply_browser_lane :
 val browser_tabs_for :
   client_id:string -> Runtime_state.t -> Wire_browser_lane.browser_tabs_response Observed.t
 
+(** A result from a different client or browser space cannot replace the
+    selection. Deferred and refused replies give no selectable tabs. *)
 val apply_browser_tabs :
   observed_at:Clock.Mono.t ->
   client_id:string ->

@@ -448,7 +448,9 @@ export function TasksTab(props: TasksTabProps) {
     pendingDeleteFocusRef.current = null
     if (selectedTaskId !== targetId) return
     const btn = deleteButtonRef.current
-    if (btn?.isConnected && !btn.disabled && canRestoreFocus(btn)) {
+    if (!btn?.isConnected || btn.disabled) return
+    const detailPane = btn.closest('.md-detail')
+    if (canRestoreFocus(btn) || (detailPane !== null && deepestActiveElement() === detailPane)) {
       btn.focus()
     }
   }, [deleteAskedFor, busyAction, selectedTaskId])

@@ -288,7 +288,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         className="dtable-scroll ap-scroll-shadow"
         style=${scrollStyle}
         tabIndex=${0}
-        role="region"
+        role="group"
         aria-label=${props.caption ?? '데이터 표'}
       >
         <table className="dtable" data-sized=${sized ? 'true' : undefined}>

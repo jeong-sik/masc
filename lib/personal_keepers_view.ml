@@ -22,20 +22,25 @@ let load state user_id = of_owned (Authz_keeper.owned state user_id)
 
 module K = Authz_record.Kind
 
-let changes_the_list = function
-  (* [load] reads no block. *)
-  | Authz_zone.Held | Authz_zone.Stopped (_ : Authz_zone.uncertain) -> false
+let changes_personal_keepers = function
+  (* A hold can stop the owner acting. The publication does not name
+     its subject, so shared records need a fresh visibility check. *)
+  | Authz_zone.Held -> true
+  | Authz_zone.Stopped (_ : Authz_zone.uncertain) -> false
   | Authz_zone.Recorded kind ->
     (match kind with
      (* The person made a Keeper, gave it a Runtime or set who reads it. *)
      | K.Keeper -> true
+     (* [Keeper_access.shared_by_its_owner] depends on [Authz_state.acts].
+        The reader setting alone does not say if the pool can read it. *)
+     | K.Principal | K.Revocation_cancel -> true
      (* A Keeper of the operator is on no person's list. *)
      | K.Operator_keeper -> false
      (* A Keeper keeps its owner, and the Runtime it was given stays in its
         record after that Runtime can no longer be used. *)
-     | K.Principal | K.Admission -> false
+     | K.Admission -> false
      | K.Provider_account | K.Purge | K.Runtime -> false
-     | K.Runtime_grant | K.Permission_revocation | K.Revocation_cancel -> false
+     | K.Runtime_grant | K.Permission_revocation -> false
      (* Who may read the list, and who else talks to a Keeper on it. *)
      | K.Invite | K.Registration | K.Session | K.Pat | K.Admin_assignment -> false
      | K.Permission_set | K.Permission_set_attachment -> false
@@ -51,5 +56,5 @@ let changes_the_list = function
 ;;
 
 let subscribe_changed changed =
-  Authz_zone.subscribe (fun publication -> if changes_the_list publication then changed ())
+  Authz_zone.subscribe (fun publication -> if changes_personal_keepers publication then changed ())
 ;;

@@ -1301,10 +1301,9 @@ let hub_keeper_events_reach_only_their_readers () =
             (List.length (frames_with admin_observer fleet_chat))))))
 ;;
 
-(* The screens that show a person's Keepers read the list again when a change
-   of it is heard. A Keeper made and a change of its readers are, and the list
-   holds the change by then. A Keeper made a second time writes no record, and
-   a record of another kind changes no Keeper: neither is heard. *)
+(* A shared Keeper's records leave the pool when the owner stops acting
+   even though the list still says Shared_pool. A repeated make and an
+   unrelated registration must not interrupt readers. *)
 let a_change_of_a_persons_keepers_is_heard () =
   with_installation (fun t ->
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
@@ -1314,14 +1313,22 @@ let a_change_of_a_persons_keepers_is_heard () =
       "the Admin joins"
       200
       (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-    let csrf = csrf_of t admin in
-    let user_id = user_of t admin in
+    let admin_csrf = csrf_of t admin in
+    let (_ : string) =
+      registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":583232}|})
+    in
+    let owner = fresh_browser () in
+    Alcotest.(check int) "the owner joins" 200 (sign_in t owner ~user_id:583232).status;
+    let csrf = csrf_of t owner in
+    let user_id = user_of t owner in
     let listed () =
-      Masc.Personal_keepers_view.load
-        (Authz_zone.snapshot t.routes.R.zone).Authz_zone.state
-        user_id
+      let state = (Authz_zone.snapshot t.routes.R.zone).Authz_zone.state in
+      Masc.Personal_keepers_view.load state user_id
       |> List.map (fun (keeper : Masc.Personal_keepers_view.keeper) ->
-        keeper.keeper_id, Authz_keeper_event.readers_to_string keeper.readers)
+        ( keeper.keeper_id
+        , Authz_keeper_event.readers_to_string keeper.readers
+        , Masc.Keeper_access.check ~state ~caller:Operator_keeper_turn ~scope:Private_read
+            ~keeper:keeper.engine_name ))
     in
     let heard = ref [] in
     let unsubscribe =
@@ -1331,7 +1338,7 @@ let a_change_of_a_persons_keepers_is_heard () =
       let post path body =
         let reply =
           send
-            admin
+            owner
             router
             ~meth:"POST"
             ~path
@@ -1343,13 +1350,27 @@ let a_change_of_a_persons_keepers_is_heard () =
       let make () = post Masc.Auth_preview_keeper.keepers_path {|{"keeper_id":"keeper-1"}|} in
       make ();
       make ();
-      let (_ : string) = registration_of (register t admin ~csrf {|{"provider":"github","user_id":7}|}) in
+      let (_ : string) = registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":7}|}) in
       post
         Masc.Auth_preview_keeper.readers_path
         {|{"keeper_id":"keeper-1","readers":"shared_pool"}|};
-      Alcotest.(check (list (list (pair string string))))
-        "each change is heard once, with the list it made"
-        [ [ "keeper-1", "owner_only" ]; [ "keeper-1", "shared_pool" ] ]
+      let change_owner action =
+        let reply =
+          send admin router ~meth:"POST"
+            ~path:("/api/v1/auth/members/" ^ User_id.to_string user_id ^ "/" ^ action)
+            ~headers:(changing ~csrf:admin_csrf ())
+        in
+        Alcotest.(check int) (action ^ ": " ^ reply.body) 200 reply.status
+      in
+      change_owner "disable";
+      change_owner "enable";
+      Alcotest.(check (list (list (triple string string bool))))
+        "each change is heard with the visibility already in force"
+        [ [ "keeper-1", "owner_only", false ]
+        ; [ "keeper-1", "shared_pool", true ]
+        ; [ "keeper-1", "shared_pool", false ]
+        ; [ "keeper-1", "shared_pool", true ]
+        ]
         (List.rev !heard)))
 ;;
 

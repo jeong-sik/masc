@@ -1710,6 +1710,7 @@ export function mountStudio(host, bridge) {
     waveExport?.destroy()
     notePlayer.stop()
     stop(false)
+    playback.reset()
     backing.project(s.id, s.source?.data)
     waveEditor?.deactivate()
     if (song?.id !== s.id || song.revision !== s.revision || song.source?.data !== s.source?.data) {

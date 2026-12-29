@@ -89,7 +89,7 @@ export function normalizeParts(parts) {
   })
 }
 
-function trackId(kind, index, channel) {
+export function trackId(kind, index, channel) {
   return kind === 'gp' ? 'track-' + index : 'track-' + index + '-' + channel
 }
 

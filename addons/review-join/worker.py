@@ -113,11 +113,14 @@ def records(binding: dict, source: Source) -> list[dict]:
 
 
 def compare(request: Request, reviews: list[Review]) -> dict:
-    by_role = {review.role: review for review in reviews}
+    # An export has no decision order. Even an invalid role must report
+    # the same missing and rejected roles when the rows are rearranged.
+    roles = {review.role for review in reviews}
+    active = {review.role for review in reviews if review.decision != Decision.WITHDRAW}
     actors = {review.actor for review in reviews}
-    missing = [role for role in request.roles if role not in by_role or by_role[role].decision == Decision.WITHDRAW]
-    rejected = sorted(r.role for r in reviews if r.decision == Decision.REJECT)
-    if set(by_role).difference(request.roles) or len(by_role) != len(reviews):
+    missing = [role for role in request.roles if role not in active]
+    rejected = sorted({r.role for r in reviews if r.decision == Decision.REJECT})
+    if roles.difference(request.roles) or len(roles) != len(reviews):
         state, reason = State.INVALID, "필수 역할과 검토 내역이 맞지 않거나 한 역할의 결정이 여럿입니다."
     elif request.requester in actors or len(actors) != len(reviews):
         state, reason = State.INVALID, "신청자와 검토자 또는 검토자끼리 겹칩니다."

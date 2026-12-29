@@ -80,6 +80,33 @@ class JointReview(unittest.TestCase):
         self.assertFalse(broken["coverage"][0]["complete"])
         self.assertEqual(state(broken)["state"], "unavailable")
 
+    def test_conflicting_role_replays_do_not_change_the_reported_review(self):
+        cases = [
+            ("agree", "withdraw", [], []),
+            ("reject", "withdraw", [], ["finance"]),
+            ("reject", "reject", [], ["finance"]),
+            ("withdraw", "withdraw", ["finance"], []),
+        ]
+        sources = []
+        for first, second, _, _ in cases:
+            register = changed(decision=first)
+            extra = changed(decision=second, actor="d", receipt="F8")["observations"][-1]
+            register["observations"].append(extra)
+            sources.extend((register, dict(register, observations=register["observations"][::-1])))
+        results = iter(read(*sources, REGISTER))
+        for first, second, missing, rejected in cases:
+            original, reordered = next(results), next(results)
+            with self.subTest(decisions=(first, second)):
+                for result in (original, reordered):
+                    self.assertTrue(result["coverage"][0]["complete"])
+                    self.assertEqual(state(result)["state"], "invalid")
+                    self.assertEqual(totals(result)["invalid"], 1)
+                    self.assertEqual(state(result)["missing"], missing)
+                    self.assertEqual(state(result)["rejected"], rejected)
+                    self.assertEqual(state(result)["receipts"], ["F7", "F8", "L7"])
+                self.assertEqual(reviews(original)[0]["id"], reviews(reordered)[0]["id"])
+        self.assertEqual(state(next(results))["state"], "ready")
+
     def test_source_loss_replaces_the_previous_ready_view_and_recovers(self):
         incomplete = dict(REGISTER, complete=False, detail="upstream offline")
         ambiguous = deepcopy(REGISTER)

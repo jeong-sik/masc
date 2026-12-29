@@ -61,6 +61,8 @@ export type RecordView = {
   readonly detail?: string | null
   readonly at: number | null
   readonly href: string
+  /** The entry that wrote this current version, independent of the period. */
+  readonly changeHref?: string
   /** A precise revision for an answer, or its current neighbour on the graph. */
   readonly versionHref?: string
   readonly editions?: string

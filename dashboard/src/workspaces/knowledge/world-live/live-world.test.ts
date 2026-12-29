@@ -297,6 +297,23 @@ it('opens a single recorded event outside the period without substituting a pres
   expect(host.requests).toEqual([])
 })
 
+it.each(['wrong number', 'extra undated change'])('rejects a numbered read with a %s before filtering dates', async problem => {
+  resetRouterForTests(worldMemoryEventHref(2).slice(1))
+  const { view, log, host, click } = openWorld()
+  await view.findByRole('heading', { name: '부두 개방' })
+  log.returned = () => problem === 'wrong number' ? log.changes.slice(0, 1) : log.changes
+  if (problem === 'extra undated change') log.recordedAt = row => row.seq === 1 ? null : row.recordedAt
+  click('다시 읽기')
+  const paper = within(view.getByRole('region', { name: '기억 본문' }))
+  await paper.findByText(/기억을 읽지 못했습니다/)
+  expect(paper.queryByRole('heading')).toBeNull()
+  expect(paper.queryByRole('button', { name: '기록 링크 복사' })).toBeNull()
+  expect(log.askedChanges()).toEqual([2, 2])
+  expect(log.faults).toEqual([])
+  expect(host.maps).toEqual([])
+  expect(host.requests).toEqual([])
+})
+
 it('rejects a malformed event link before dispatching a log or map request', async () => {
   resetRouterForTests(MEMORY_HISTORY_PATH + '&change=0')
   const { view, host, log } = openWorld()
@@ -362,6 +379,47 @@ it('opens current memory alone, keeps the chosen sentence across sections and se
   ])
   expect(JSON.stringify(host.requests)).not.toMatch(/mist|분류 원문|점검은 정오/)
   expect(view.queryByRole('button', { name: /근거 .* 지도에서 보기/ })).toBeNull()
+})
+
+it('follows the exact writing of a current claim and restores its own filtered list without losing a draft', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { view, host, log, click } = openWorld({ initial: { claims: [
+    { claimId: 'wf-1', revision: 2, updatedSeq: 2, claim: '부두 개방', supportingKeepers: ['tide'] },
+    { claimId: 'wf-2', revision: 3, updatedSeq: 0, claim: '부두 개방', supportingKeepers: ['mist'] },
+  ] } })
+  const index = () => within(view.getByRole('list', { name: '기록 목록' }))
+  await view.findByRole('heading', { name: '부두 개방' })
+  fireEvent.click(index().getByRole('button', { name: /mist/ }))
+  const write = () => view.queryByRole('link', { name: /이 판의 변경 보기/ })
+  expect(write()).toBeNull()
+  expect(view.queryByRole('button', { name: '이 판 링크 복사' })).toBeNull()
+  fireEvent.change(view.getByRole('searchbox'), { target: { value: 'tide' } })
+  fireEvent.click(index().getByRole('button', { name: /tide/ }))
+  expect(log.operations).toEqual([])
+  const words = '부두를 열어도 될까요?'
+  click('AI에 질문')
+  fireEvent.change(view.getByRole('textbox'), { target: { value: words } })
+  const address = write()!.getAttribute('href')!
+  expect(address).toBe(worldMemoryEventHref(2))
+  const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+  try {
+    click('이 판 링크 복사')
+    expect(new URL(copy.mock.calls[0]![0]).hash).toBe(address)
+  } finally { copy.mockRestore() }
+  act(() => { navigate(address.slice(1)) })
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(log.askedChanges()).toEqual([2])
+  expect(log.askedPeriods()).toEqual([])
+  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  const back = view.getByRole('link', { name: '← 현재 기억으로' }).getAttribute('href')!
+  expect(back).toBe('#' + ROUTE.knowledgeMemory)
+  act(() => { navigate(back.slice(1)) })
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(document.activeElement).toBe(index().getByRole('button', { name: /tide/, pressed: true }))
+  expect(view.getByRole('searchbox')).toHaveProperty('value', 'tide')
+  expect(view.getByRole('textbox')).toHaveProperty('value', words)
+  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', false)
+  expect(host.requests).toEqual([])
 })
 
 it('keeps the range draft on the desk and opens a replacement at the same time as confirming it', async () => {

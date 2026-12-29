@@ -69,6 +69,8 @@ export function SharedMemory(props: Reader) {
   const scene = useMemo(() => forReading(memory), [memory])
   const [draft, compose] = useState<Draft | null>(null)
   const singleOpen = useRef(false)
+  const [previousList, rememberList] = useState<ReaderSection>('history')
+  const origin = sections.find(([id]) => id === previousList) ?? sections[1]
   const [positions] = useState(() => new Map<ReaderSection, { filter: string; count: number }>())
   const [picks, remember] = useState<Partial<Record<ReaderSection, Selection>>>({})
   const district = useMemo(() => section !== 'conflicts' ? memory : {
@@ -79,6 +81,7 @@ export function SharedMemory(props: Reader) {
   const pin = sequence === undefined ? picks[section] : undefined
   const pick: Selection = pin ?? (first ? choose(first) : { place: 'memory', key: null })
   useLayoutEffect(() => {
+    if (sequence === undefined) rememberList(section)
     if (sequence === undefined && !pin && first) remember(all => ({ ...all, [section]: choose(first) }))
   }, [section, sequence, first, pin])
   function change(next: Selection) {
@@ -111,13 +114,14 @@ export function SharedMemory(props: Reader) {
     <p className="wl-hint">${sequence === undefined ? notes[section]
       : `r${sequence} · 조회 기간과 관계없이 이 변경 한 건만 확인합니다.`}</p>
     <${Pages} key=${sequence ?? section} ...${props} district=${district} scene=${scene} pick=${pick} change=${change}
-      draft=${draft} compose=${compose} positions=${positions} singleOpen=${singleOpen} />
+      draft=${draft} compose=${compose} positions=${positions} singleOpen=${singleOpen} origin=${origin} />
     ${section === 'conflicts' && html`<div className="wl-conflicts"><${CuratorConflicts} /></div>`}
   </section>`
 }
 
 interface PagesProps extends LiveWorldProps {
   readonly section: ReaderSection
+  readonly origin: typeof sections[number]
   readonly singleOpen: RefObject<boolean>
   readonly positions: Map<ReaderSection, { filter: string; count: number }>
   readonly district: District
@@ -128,7 +132,9 @@ interface PagesProps extends LiveWorldProps {
   readonly compose: Dispatch<SetStateAction<Draft | null>>
 }
 
-function Pages({ section, sequence, district, scene, pick, change, limits, lastRead, draft, compose, positions, singleOpen }: PagesProps) {
+function Pages({
+  section, sequence, district, scene, pick, change, limits, lastRead, draft, compose, positions, singleOpen, origin,
+}: PagesProps) {
   const history = section === 'history'
   const exact = sequence !== undefined
   const searchRef = useRef<HTMLInputElement>(null)
@@ -159,9 +165,9 @@ function Pages({ section, sequence, district, scene, pick, change, limits, lastR
   useLayoutEffect(() => {
     // A numbered link replaces Pages, including the link that had focus.
     if (exact) scroll.ref.current?.focus()
-    else if (history && singleOpen.current) requested.current = 'resume'
+    else if (singleOpen.current) requested.current = 'resume'
     singleOpen.current = exact
-  }, [exact, history, singleOpen, scroll.ref])
+  }, [exact, singleOpen, scroll.ref])
   useLayoutEffect(() => {
     const move = requested.current
     if (!move) return
@@ -193,7 +199,7 @@ function Pages({ section, sequence, district, scene, pick, change, limits, lastR
           searchRef=${searchRef} results=${results} empty=${section === 'conflicts' ? '원장에 연결된 충돌이 없습니다.' : undefined} />`}
         <div className="wl-detail">
           <div className="wl-flex wl-options">
-            ${exact ? html`<a href=${'#' + MEMORY_HISTORY_PATH}>← 변경 이력으로</a>` : html`
+            ${exact ? html`<a href=${'#' + origin[2]}>← ${origin[1]}${origin[0] === 'conflicts' ? '로' : '으로'}</a>` : html`
             <button type="button" ref=${back} className="btn-ghost btn-sm wr-back"
               onClick=${() => { requested.current = 'list'; showPaper(false) }}>← 목록으로</button>
             <small>${index < 0 ? '선택한 기록' : `${index + 1} / ${found.length}`}</small>
@@ -220,7 +226,8 @@ function Pages({ section, sequence, district, scene, pick, change, limits, lastR
                 : html`<p className="wl-empty">${problem}</p>
                     ${history && html`<a href=${'#' + ROUTE.knowledgeMemory}>현재 기억 보기 →</a>`}`}
             ${focus && html`<button type="button" className="btn-ghost btn-sm"
-              disabled=${!!lastRead} onClick=${() => { void copyRecordLink(focus.href) }}>기록 링크 복사</button>`}
+              disabled=${!!lastRead} onClick=${() => { void copyRecordLink(focus.changeHref ?? focus.href) }}>
+              ${history ? '기록 링크 복사' : focus.changeHref ? '이 판 링크 복사' : '지도 링크 복사'}</button>`}
             ${history && focus && (comparison || pick.compareTo) && html`<div className="wr-compare">
               ${pick.compareTo && (comparison ? html`
                 <small>후속 변경 · ${comparison.line} ${timestamp(comparison)}</small>

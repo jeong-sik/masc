@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { isWorldMemorySequence, worldMemoryEventHref, worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import type { WorldEdgeKind } from '../memory-graph-model'
 import type { WorldMemoryNow } from '../world-memory-chronology-model'
 import { worldMemoryHash } from '../world-memory-location'
@@ -37,7 +38,7 @@ export function currentMemory(now: WorldMemoryNow): District {
   const records: RecordView[] = []
   const recent = [...now.claims.values()].sort((a, b) =>
     (b.updatedSeq ?? 0) - (a.updatedSeq ?? 0) || (a.claimId < b.claimId ? -1 : a.claimId > b.claimId ? 1 : 0))
-  for (const { claimId, claim, stage, revision, supportingKeepers, category } of recent) {
+  for (const { claimId, claim, stage, revision, updatedSeq, supportingKeepers, category } of recent) {
     if (revision === null || revision < 1) continue
     const links = (peers.get(claimId) ?? []).sort((a, b) => a.seq - b.seq)
     records.push({
@@ -46,6 +47,10 @@ export function currentMemory(now: WorldMemoryNow): District {
       title: claim, line: [`현재 기억 · ${revision}판`, ...supportingKeepers].join(' · '),
       detail: [stage, category?.replaceAll('_', ' ')].filter(Boolean).join(' · '),
       at: null, peers: links, href: worldMemoryHash({ kind: 'claim', id: claimId }),
+      ...(isWorldMemorySequence(updatedSeq) && {
+        changeHref: worldMemoryEventHref(updatedSeq),
+        versionHref: worldMemoryReplyHref({ factId: claimId, revision, updatedSeq }),
+      }),
     })
   }
   const missing = now.claims.size - records.length

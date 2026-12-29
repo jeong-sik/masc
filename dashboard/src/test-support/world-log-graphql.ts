@@ -71,6 +71,8 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
     observerLimits: exampleObserverLimits,
     /** The nullable GraphQL field is projected after selecting events by log time or revision. */
     recordedAt: (change: LoggedChange): number | null => change.recordedAt,
+    /** A malformed answer can contain a different change or an extra row. */
+    returned: (selected: readonly LoggedChange[]): readonly LoggedChange[] => selected,
     endTotal: null as number | null,
     missingEvidence: 0,
     retainedFromSeq: null as number | null,
@@ -113,9 +115,9 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
         retrievalHeat: log.retrievalHeat,
         missingEvidence: log.missingEvidence,
         retainedFromSeq: log.retainedFromSeq,
-        changes: log.changes.filter(({ seq, recordedAt }) => start === null
+        changes: log.returned(log.changes.filter(({ seq, recordedAt }) => start === null
           ? seq >= (fromRev ?? 0) && seq <= (toRev ?? log.observedRev)
-          : recordedAt >= start && recordedAt <= end)
+          : recordedAt >= start && recordedAt <= end))
           .map(change => ({ ...change, recordedAt: log.recordedAt(change) })),
       }
     },

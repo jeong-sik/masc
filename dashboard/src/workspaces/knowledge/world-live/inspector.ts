@@ -106,6 +106,7 @@ export function Selected({ scene, row, select, reader = false, exact = false }: 
       })}
     </div>`}
     <div className="wl-actions">
+      ${reader && row.changeHref && html`<a href=${row.changeHref}>이 판의 변경 보기 →</a>`}
       ${!exact && html`<a href=${scene[row.place].reportRead ? undefined : row.href}
          aria-disabled=${!!scene[row.place].reportRead}>${reader
            ? row.state === 'current' ? '관계 지도에서 열기' : '이 변경만 열기'

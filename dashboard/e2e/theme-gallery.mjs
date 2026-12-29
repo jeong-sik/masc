@@ -200,7 +200,6 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       })
     }
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture })
-    if (journey === 'world') return await checkWorld({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
@@ -224,6 +223,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       else await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
+    if (journey === 'world') return await checkWorld({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
     const addApprovalGate = journey === 'flows' ? await withFlowReadings(page, origin) : null

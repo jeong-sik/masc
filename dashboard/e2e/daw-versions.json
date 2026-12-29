@@ -1,0 +1,217 @@
+{
+  "base": "17152cac84b67e685ec058943f6b7481f56faab3",
+  "head": "cabec81081e7c34518e747ad0c534d1f7f761fab",
+  "files": {
+    "piano-roll.mjs": {
+      "base": "57ac17278eede8fa5d496800f87f96fb7b7f94ec",
+      "change": "8232cbce4c4614719242ed99d7bbb530bddeb1e6",
+      "table": [
+        [
+          890,
+          2,
+          "        if (drag?.change) readout.preview(state, drag.kind, drag.change(drag.note))"
+        ],
+        [
+          878,
+          1
+        ],
+        [
+          864,
+          6
+        ],
+        [
+          841,
+          4,
+          "        Escape: () => { if (!endDrag()?.moved) actions.pick([], false) } }[name]"
+        ],
+        [
+          770,
+          5
+        ],
+        [
+          746,
+          4
+        ],
+        [
+          711,
+          7,
+          "    if (drag.kind === 'frame') {"
+        ],
+        [
+          696,
+          5
+        ],
+        [
+          672,
+          2,
+          "      actions.seek(Math.round(p.time))"
+        ],
+        [
+          586,
+          18
+        ],
+        [
+          421,
+          2,
+          "  cursor.hidden = frame.hidden = true",
+          "  container.append(canvas, cursor, frame, head, zoomKeys)"
+        ],
+        [
+          416,
+          1
+        ]
+      ]
+    },
+    "roll-readout.css": {
+      "base": "e6e7a61390388c3af6e76763aae1439e3a67ce62",
+      "change": "6060c8227ff5226cb8039b3b96dfbbdb37c4c444",
+      "table": [
+        [
+          0,
+          5
+        ]
+      ]
+    },
+    "roll-readout.mjs": {
+      "base": "3928054169248ef75e94cffcaee43a5f0ae6034e",
+      "change": "eeda3b754ccc7ebe5a6285e9d0b0bb3e61aabe8d",
+      "table": [
+        [
+          49,
+          10
+        ],
+        [
+          34,
+          1,
+          "    writeLabel(when, pos.bar + '마디 ' + pos.beat + '박' + (offset ? ' +' + offset + '틱' : ''))"
+        ],
+        [
+          32,
+          0,
+          "    const pos = state.meter(tick)",
+          "    const offset = tick - pos.barStart - (pos.beat - 1) * pos.beatTicks"
+        ],
+        [
+          19,
+          5
+        ]
+      ]
+    },
+    "score-tools.mjs": {
+      "base": "f594c5340853d328c39639da9ecbd8822b3e3764",
+      "change": "4b3101dc9db4ca343e22ff6aeaeb6852ac71fbb6",
+      "table": [
+        [
+          30,
+          1,
+          "    <button data-tool=\"loop\" aria-pressed=\"false\" title=\"선택한 마디를 처음부터 반복 재생\">↻ 선택 반복</button>"
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "022766fbd5fb7ebfedfd89f34c8bd997d238ade9",
+      "change": "4743c1d043cd0e8e14190f7803fc97a9030e2e8c",
+      "table": [
+        [
+          2522,
+          9
+        ],
+        [
+          2395,
+          1,
+          "        setLoop(null)"
+        ],
+        [
+          2380,
+          2
+        ],
+        [
+          1353,
+          12
+        ],
+        [
+          1293,
+          1
+        ],
+        [
+          984,
+          7
+        ],
+        [
+          981,
+          2,
+          "    const after = before && lead()",
+          "    if (after && (before.tick !== after.tick || before.pitch !== after.pitch))"
+        ],
+        [
+          977,
+          3,
+          "    const before = !next.audioEdit && view === 'roll' && lead()"
+        ],
+        [
+          841,
+          1,
+          "    loop() {",
+          "      if (!range) return",
+          "      const { startTick, endTick } = range",
+          "      if (loop?.startTick === startTick && loop.endTick === endTick) {",
+          "        setLoop(null)",
+          "        return",
+          "      }",
+          "      ui.loopA.value = startTick / song.ppq",
+          "      ui.loopB.value = endTick / song.ppq",
+          "      setLoop({ startTick, endTick })",
+          "      seek(startTick)",
+          "      if (mode === 'idle') play()",
+          "    },"
+        ],
+        [
+          704,
+          13,
+          "    seek: value => { picked = []; seek(value) },"
+        ],
+        [
+          701,
+          1
+        ],
+        [
+          693,
+          1
+        ],
+        [
+          560,
+          8
+        ],
+        [
+          553,
+          3,
+          "    adjust()"
+        ],
+        [
+          540,
+          5,
+          "  function setLoop(range) {"
+        ],
+        [
+          520,
+          2,
+          "      ui.loopA.value = startTick / song.ppq",
+          "      ui.loopB.value = endTick / song.ppq",
+          "      setLoop({ startTick, endTick })",
+          "      seek(startTick)"
+        ],
+        [
+          500,
+          2,
+          "    const a = Math.round(Number(ui.loopA.value) * song.ppq),",
+          "      b = Math.round(Number(ui.loopB.value) * song.ppq)"
+        ],
+        [
+          7,
+          1,
+          "import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'"
+        ]
+      ]
+    }
+  }
+}

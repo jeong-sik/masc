@@ -47,9 +47,15 @@ it('checks the stage to restore on a pause or block and on return', () => {
   expect(phaseReceipt(reply('resume', dropped, { noop: false }), paused, { action: 'resume' })).toBe('unconfirmed')
 })
 
-it('accepts a changed reopen response without a noop field only when the goal returns to execution', () => {
+it('requires an explicit transition result for reopening even when the Goal is executing', () => {
   const before = { id, phase: 'Completed', resumePhase: null } as const
   const request = { action: 'reopen' } as const
-  expect(phaseReceipt(reply('reopen', { id, phase: 'executing' }), before, request)).toBe('applied')
-  expect(phaseReceipt(reply('reopen', dropped), before, request)).toBe('unconfirmed')
+  const goal = { id, phase: 'executing' }
+  expect(phaseReceipt(reply('reopen', goal, { noop: false }), before, request)).toBe('applied')
+  expect(phaseReceipt(reply('reopen', goal, { noop: true }), before, request)).toBe('unchanged')
+  for (const invalid of [{}, { noop: null }, { noop: 0 }, { noop: 'false' }]) {
+    expect(phaseReceipt(reply('reopen', goal, invalid), before, request)).toBe('unconfirmed')
+  }
+  expect(phaseReceipt(reply('reopen', dropped, { noop: false }), before, request)).toBe('unconfirmed')
+  expect(phaseReceipt(reply('reopen', goal, { noop: false }), before, { ...request, note: reason })).toBe('unconfirmed')
 })

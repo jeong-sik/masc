@@ -46,8 +46,7 @@ export function phaseReceipt(
   if (!step.ok || !matchesChange(before, request.action, step.value)) return 'unconfirmed'
   // Repeating a change leaves the original operator's note in place.
   if (result.noop === true) return 'unchanged'
-  // finish_goal_reopen omits noop on a successful reopening.
-  if (result.noop !== false && !(request.action === 'reopen' && result.noop === undefined)) return 'unconfirmed'
+  if (result.noop !== false) return 'unconfirmed'
   if (request.note !== undefined && goal.last_review_note !== request.note) return 'unconfirmed'
   return 'applied'
 }

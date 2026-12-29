@@ -1258,6 +1258,7 @@ let finish_goal_reopen ~actor ~tool_name ~start_time (ctx : context) ~note goal 
       ok_result ~tool_name ~start_time
         ([ "goal_id", `String goal_id
          ; "action", `String (Goal_phase.action_to_string Goal_phase.Reopen)
+         ; "noop", `Bool false
          ; "goal", Goal_store.goal_to_yojson goal
          ; "effect_delivery", delivery
          ]

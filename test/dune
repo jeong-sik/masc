@@ -4581,7 +4581,7 @@
 
 (rule
  (alias runtest-test_setup_cli)
- (deps test_setup_cli.py ../bin/main_eio.exe
+ (deps test_setup_cli.py ../bin/main_eio.exe ../config/runtime.toml
        hold_workspace_announcement.exe
        (source_tree ../scripts/fixtures/release-evidence))
  (action

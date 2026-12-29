@@ -160,6 +160,28 @@ let test_system_one_refuses_invalid_routes () =
     ]
 ;;
 
+(* v0.93.1 shipped these same settings under [typesafeai], even on an
+   installation that never enabled a decision account. *)
+let test_restart_checks_the_model_reader_before_replacing () =
+  let current = Fs_compat.load_file (Filename.concat (repo_root ()) "config/runtime.toml") in
+  let previous = String_util.replace_substring
+      ~needle:"[system_one]" ~by:"[typesafeai]" current in
+  let check_replacement text =
+    with_temp_runtime_toml text (fun config_path ->
+      let before = Runtime.runtime_state () in
+      let result = Runtime_model_catalog_boot.check_replacement ~config_path in
+      check bool "restart preflight publishes nothing" true (Runtime.runtime_state () == before);
+      result)
+  in
+  (match check_replacement previous with
+   | Error _ -> ()
+   | Ok () -> fail "restart would shut down a workspace the replacement cannot load");
+  List.iter (fun text -> match check_replacement text with
+    | Ok () -> ()
+    | Error detail -> failf "valid workspace or initial setup blocked: %s" detail)
+    [ current; "[system_one]\nenabled = false\n" ]
+;;
+
 let test_system_one_refuses_a_stray_key () =
   system_one_rejects ~what:"a stray [system_one] key"
     "[system_one]\nabsorb_gate = true\n" "unknown [system_one] key \"absorb_gate\"";
@@ -359,6 +381,8 @@ let suites =
       ; test_case "reads destinations written as table headers" `Quick
             test_system_one_reads_destinations_written_as_table_headers
       ; test_case "refuses invalid routes at their TOML path" `Quick test_system_one_refuses_invalid_routes
+      ; test_case "restart checks the model reader before replacing" `Quick
+            test_restart_checks_the_model_reader_before_replacing
       ; test_case "refuses a stray key" `Quick test_system_one_refuses_a_stray_key
       ; test_case "reads integer confidence floor boundaries" `Quick
             test_system_one_reads_integer_confidence_floor_boundaries

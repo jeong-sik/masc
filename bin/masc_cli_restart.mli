@@ -15,8 +15,9 @@ val cmd : int Cmdliner.Cmd.t
     stores whose policy can refuse boot and loads the settings the
     replacement's boot loads, its runtime.toml and this command's environment,
     by the function that boot uses ({!Keeper_runtime_config.load_and_apply}).
-    Then it judges the login
-    clients of the workspace's config.json as that boot judges them
+    It checks the model settings with {!Runtime_model_catalog_boot.check_replacement}
+    so a refused file cannot silently leave the replacement without Keepers.
+    Then it judges the login clients of the workspace's config.json as that boot judges them
     ({!Server_account_login.judge_boot}): built from this environment and the
     files they name, and their redirects compared with the base URL those
     settings give. Any of these refusals leaves the server running.

@@ -913,13 +913,20 @@ named on that record's `fresh state:` line. Removing them discards the request,
 its execution proof and its slot observations. Remove only those files and
 run `validate-stores` again before starting the new server.
 
-When switching to a build with [System One routes](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one),
-rename `[typesafeai]` to `[system_one]` in `runtime.toml` and any
-`[[typesafeai.destinations]]` headers to `[[system_one.destinations]]` as
-part of the upgrade. Keep all settings together, especially `excluded_keepers`
-and the opt-ins. Remove `absorb_gate` if present. A file with the old header
-is refused. Run `masc doctor --base-path <base-path>` with the new build
-before starting it.
+**Before replacing the executable**, check the workspace file
+`<base-path>/.masc/config/runtime.toml`. The v0.93.1 default file includes
+`[typesafeai]` even if you never configured a decision key. A build with
+[System One routes](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
+refuses that header. Starting it directly with this file opens model setup
+without starting any Keepers.
+
+Rename the table to `[system_one]` and any `[[typesafeai.destinations]]`
+headers to `[[system_one.destinations]]`. Preserve the servers, key variable
+names, opt-ins and `excluded_keepers`. Remove `absorb_gate` if present.
+Run `masc doctor --base-path <base-path>` with the new build before starting
+it. Its `masc restart` leaves the current server running if the replacement
+would reject the model configuration. Workspaces awaiting their first
+model can still restart into setup.
 
 To go from `v0.88.0` to `v0.89.0`, follow
 [the ordered upgrade guide (Korean)](guides/upgrade-0.88-to-0.89.ko.md). Some of

@@ -38,6 +38,7 @@ type refusal =
       }
   | Replacement_stores_refused of Store_boot.refusal list
   | Replacement_runtime_toml_refused of Keeper_runtime_config.load_failure
+  | Replacement_models_refused of string
   | Replacement_login_refused of Server_account_login.boot_refusal
   | Stop_refused of Upgrade.account_stop_refusal
   | Log_unopenable of { path : string; reason : string }
@@ -247,6 +248,10 @@ let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = functio
     ^ Keeper_runtime_config.load_failure_to_string failure
     ^ "\nFix the file or the variable and run restart again. The changelog's Upgrade notes \
        name the keys a release stops reading."
+  | Replacement_models_refused detail ->
+    "Restart left the running server in place. The replacement would start without \
+     Keepers because it cannot load the model settings.\n" ^ detail
+    ^ "\nCorrect runtime.toml before running restart again."
   | Replacement_login_refused (Server_account_login.Config_refused refusal) ->
     "Restart left the running server in place because the replacement would refuse to \
      start on the workspace's config.json:\n"
@@ -454,15 +459,18 @@ let accepted_quarantine_lines = function
    the ones its boot loads, by the same function, and boot stops on the same
    refusal ([Server_runtime_bootstrap.apply_runtime_toml]). Removing a key from
    the build is a hard cut, and a workspace file written by an older build may
-   still hold it. What boot only degrades on, a runtime or Skill table it
-   refuses, still starts a server whose settings can fix it, so it is not
-   judged here. The values stay in this process, which later reads the base
-   URL from them; none is written into the environment the replacement
-   gets. *)
+   still hold it. The model reader is separate. If it refuses the file,
+   the replacement would come up in setup with no running Keepers. Check
+   that before the stop, using boot's tolerance for degraded accounts and
+   workspaces with no model yet. Neither check writes to the workspace. *)
 let check_replacement_runtime_toml ~base_path =
-  Keeper_runtime_config.load_and_apply ~base_path
-  |> Result.map (fun (_ : int) -> ())
-  |> Result.map_error (fun failure -> Replacement_runtime_toml_refused failure)
+  let* (_ : int) =
+    Keeper_runtime_config.load_and_apply ~base_path
+    |> Result.map_error (fun failure -> Replacement_runtime_toml_refused failure)
+  in
+  let config_path = Keeper_runtime_config.toml_path ~base_path in
+  Runtime_model_catalog_boot.check_replacement ~config_path
+  |> Result.map_error (fun detail -> Replacement_models_refused detail)
 
 (* The replacement's boot builds the login clients of config.json from its
    environment, compares their redirects with the base URL, and stops on a

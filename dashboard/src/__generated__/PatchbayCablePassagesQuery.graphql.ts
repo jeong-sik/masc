@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<ebad49cb0a6ef726d083afc5bafcae6a>>
- * @relayHash c1032e52f0e6021d836a4a4e8d475482
+ * @generated SignedSource<<961d7d4e3f8a4c29569a6eb80a9541ea>>
+ * @relayHash cf00720b64de829a52eee5782303fc00
  * @lightSyntaxTransform
  */
 
@@ -8,13 +8,14 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d39f30a966eefc2f23be0d01daf8c7168969681b9373d02ccbff738e4267ee7e
+// @relayRequestID 4103749fc95d1b0a43d1d584eceb38893fe5c9cdddda7c966831e39c184f4346
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
 export type PatchbayCableTurnActivity = "APPROVAL" | "BOARD" | "COLLABORATION" | "CONNECTOR" | "MIXED" | "NO_STIMULUS" | "OTHER" | "PATCHBAY" | "SCHEDULED" | "TASK" | "TOOL_RESULT" | "%future added value";
 export type PatchbayCableTurnBoundary = "LOG_START" | "READ_ERROR" | "WINDOW_LIMIT" | "%future added value";
 export type PatchbayCableWaitCoverage = "CLOCK_CONFLICT" | "EARLIER_NEEDED" | "NOT_MEASURED" | "REACHED_DELIVERY" | "%future added value";
+export type PatchbayCableWakeSource = "CADENCE" | "DIRECT_REQUEST" | "QUEUED_INPUT" | "%future added value";
 export type PatchbayPassageOutcome = "ALREADY_HELD" | "DELIVERED" | "UNDELIVERED" | "%future added value";
 export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "OWNER_MISMATCH" | "PATCH_OWNER_INACTIVE" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "WRITER_FILTERED" | "%future added value";
 export type PatchbayPassagePageInput = {
@@ -72,6 +73,15 @@ export type PatchbayCablePassagesQuery$data = {
             readonly turnRef: string;
           };
         }>;
+        readonly queueSample: {
+          readonly current: {
+            readonly pendingTools: number;
+            readonly startedAt: number;
+            readonly turnRef: string;
+            readonly wakeSource: PatchbayCableWakeSource;
+          } | null | undefined;
+          readonly observedAt: number;
+        } | null | undefined;
         readonly runningRef: string | null | undefined;
         readonly runningSince: number | null | undefined;
         readonly waitCoverage: PatchbayCableWaitCoverage;
@@ -154,14 +164,15 @@ v9 = {
   "name": "outcome",
   "storageKey": null
 },
-v10 = [
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "turnRef",
-    "storageKey": null
-  },
+v10 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "turnRef",
+  "storageKey": null
+},
+v11 = [
+  (v10/*:: as any*/),
   {
     "alias": null,
     "args": null,
@@ -185,7 +196,7 @@ v10 = [
   },
   (v9/*:: as any*/)
 ],
-v11 = [
+v12 = [
   {
     "alias": null,
     "args": [
@@ -349,6 +360,57 @@ v11 = [
                   {
                     "alias": null,
                     "args": null,
+                    "concreteType": "PatchbayCableQueueSample",
+                    "kind": "LinkedField",
+                    "name": "queueSample",
+                    "plural": false,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "observedAt",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "PatchbayCableObservedTurn",
+                        "kind": "LinkedField",
+                        "name": "current",
+                        "plural": false,
+                        "selections": [
+                          (v10/*:: as any*/),
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "startedAt",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "wakeSource",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "pendingTools",
+                            "storageKey": null
+                          }
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
                     "kind": "ScalarField",
                     "name": "runningSince",
                     "storageKey": null
@@ -403,7 +465,7 @@ v11 = [
                         "kind": "LinkedField",
                         "name": "turn",
                         "plural": false,
-                        "selections": (v10/*:: as any*/),
+                        "selections": (v11/*:: as any*/),
                         "storageKey": null
                       }
                     ],
@@ -416,7 +478,7 @@ v11 = [
                     "kind": "LinkedField",
                     "name": "attempts",
                     "plural": true,
-                    "selections": (v10/*:: as any*/),
+                    "selections": (v11/*:: as any*/),
                     "storageKey": null
                   }
                 ],
@@ -508,7 +570,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v11/*:: as any*/),
+    "selections": (v12/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -527,19 +589,19 @@ return {
     ],
     "kind": "Operation",
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v11/*:: as any*/)
+    "selections": (v12/*:: as any*/)
   },
   "params": {
-    "cacheID": "c1032e52f0e6021d836a4a4e8d475482",
-    "id": "d39f30a966eefc2f23be0d01daf8c7168969681b9373d02ccbff738e4267ee7e",
+    "cacheID": "cf00720b64de829a52eee5782303fc00",
+    "id": "4103749fc95d1b0a43d1d584eceb38893fe5c9cdddda7c966831e39c184f4346",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n  $pinnedKeeper: String\n  $page: PatchbayPassagePageInput\n  $earlier: PatchbayEarlierTurnsInput\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent, page: $page, earlier: $earlier) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      currentCursor\n      nextCursor\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          runningSince\n          runningRef\n          boundary\n          waitCoverage\n          before\n          overlaps {\n            activity\n            turn {\n              turnRef\n              openedAt\n              closedAt\n              callsUntil\n              outcome\n            }\n          }\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      pinnedKeeperReadable(keeperName: $pinnedKeeper)\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n  $historyForEvent: String\n  $pinnedKeeper: String\n  $page: PatchbayPassagePageInput\n  $earlier: PatchbayEarlierTurnsInput\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, historyForEvent: $historyForEvent, page: $page, earlier: $earlier) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      currentCursor\n      nextCursor\n      newest {\n        at\n        subjectKey\n        verificationId\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnHistory {\n          queueSample {\n            observedAt\n            current {\n              turnRef\n              startedAt\n              wakeSource\n              pendingTools\n            }\n          }\n          runningSince\n          runningRef\n          boundary\n          waitCoverage\n          before\n          overlaps {\n            activity\n            turn {\n              turnRef\n              openedAt\n              closedAt\n              callsUntil\n              outcome\n            }\n          }\n          attempts {\n            turnRef\n            openedAt\n            closedAt\n            callsUntil\n            outcome\n          }\n        }\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      pinnedKeeperReadable(keeperName: $pinnedKeeper)\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "77595b55eb275da7e0a14ccb3344b550";
+(node as any).hash = "a2ba4a55fa63fa0c808b71d6fa1f0da5";
 
 export default node;

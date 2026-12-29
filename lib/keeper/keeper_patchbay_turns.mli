@@ -11,6 +11,18 @@ type attempt = {
 type boundary = Log_start | Window_limit | Read_error
 type wait_coverage = Reached_delivery | Earlier_needed | Clock_conflict | Not_measured
 type running = { running_ref : Ids.Turn_ref.t; started_at : float }
+type wake_source = Direct_request | Cadence | Queued_input
+type observed_turn = { run : running; wake_source : wake_source; pending_tools : int }
+type queue_state = Waiting of observed_turn option | Receiving of observed_turn
+type queue_sample = { observed_at : float; state : queue_state }
+
+(** A queue sample belongs to one recipient at one read. [Receiving] requires
+    an exact cable event id in that turn's wake. [Waiting None] means the
+    row was present without an observed current turn, not that the Keeper
+    was idle. No input, arguments or approval details accompany another turn. *)
+val current : queue_sample -> observed_turn option
+val receiving : queue_sample -> running option
+
 type activity =
   | Scheduled | Tool_result | Approval | Connector | Patchbay | Collaboration
   | Board | Task | Other | No_stimulus | Mixed
@@ -33,6 +45,9 @@ type history = {
   overlaps : overlap list;
   (** Other turns intersecting the interval from delivery to a receiving
       attempt on the same Keeper. Temporal evidence only, never a cause. *)
+  sample : queue_sample option;
+  (** Only for the selected, still queued recipient on the newest turn
+      page. A closed turn or failed log read suppresses a stale sample. *)
   active : running option;
   (** A close for this same turn supersedes a stale registry observation. *)
 }
@@ -51,7 +66,7 @@ val for_lines :
   selection:selection ->
   config:Workspace.config ->
   reads_keeper:(string -> bool) ->
-  pending:running option Patchbay_passage.Row_map.t ->
+  pending:queue_sample option Patchbay_passage.Row_map.t ->
   Patchbay_passage.t list ->
   Patchbay_passage.t -> observation
 

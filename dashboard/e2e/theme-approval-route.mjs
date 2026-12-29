@@ -34,6 +34,8 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   let invalidMode = phone
   let readCatalog = false
   const passageReads = []
+  const gateReads = []
+  let stage = 'queued'
   const eventRef = 'a'.repeat(64)
   const approvalRef = 'c'.repeat(64)
   const turnRef = 'sample#7'
@@ -141,32 +143,50 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false,
           eventRef: other.event, verificationId: null, turnHistory: vars.historyForEvent !== other.event ? null : {
             boundary: 'WINDOW_LIMIT', waitCoverage: 'REACHED_DELIVERY', runningSince: null,
-            runningRef: null, before: 'outside-delivery', overlaps: [],
+            runningRef: null, before: 'outside-delivery', queueSample: null, overlaps: [],
             attempts: [{ turnRef: other.ref, openedAt: other.opened, closedAt: other.closed, callsUntil: other.closed + 1,
               outcome: 'COMPLETED' }],
           },
         }],
       } })
-      return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', pinnedKeeperReadable, total: 12, waiting: null,
+      const queued = stage === 'queued'
+      const active = stage === 'active'
+      const queueSample = queued ? { observedAt: 1782522094, current: {
+        turnRef: 'sample#6', startedAt: 1782522084, wakeSource: 'QUEUED_INPUT', pendingTools: 2,
+      } } : active ? { observedAt: 1782522109, current: {
+        turnRef, startedAt: 1782522102, wakeSource: 'QUEUED_INPUT', pendingTools: 1,
+      } } : null
+      return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', pinnedKeeperReadable, total: 12,
+        waiting: queueSample ? { rowCount: 1, oldestAt: 1782522080 } : null,
         currentCursor: older ? 'older' : 'recent', nextCursor: older ? null : 'older',
         unreadQueues: [], newest: [{ at: 1782522080, subjectKey: 'channel-review-sample',
           channelId: older && found ? channel.mappingId : null, keeperName: keeper,
-          outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false, eventRef,
+          outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: queueSample !== null, eventRef,
           verificationId: null,
           turnHistory: vars.historyForEvent !== eventRef ? null : {
-            boundary: 'LOG_START', waitCoverage: 'REACHED_DELIVERY', runningSince: null, runningRef: null, before: null,
+            boundary: 'LOG_START', waitCoverage: 'REACHED_DELIVERY', runningSince: active ? 1782522102 : null,
+            runningRef: active ? turnRef : null, before: null, queueSample,
             overlaps: [
-              { activity: 'TOOL_RESULT', turn: { turnRef: 'sample#5', openedAt: 1782522077, closedAt: 1782522083,
+              { activity: 'NO_STIMULUS', turn: { turnRef: 'sample#5', openedAt: 1782522077, closedAt: 1782522083,
                 callsUntil: 1782522084, outcome: 'COMPLETED' } },
               { activity: 'SCHEDULED', turn: { turnRef: 'sample#6', openedAt: 1782522084, closedAt: 1782522101,
                 callsUntil: 1782522102, outcome: 'COMPLETED' } },
-            ],
-            attempts: [{ turnRef, openedAt: 1782522102, closedAt: 1782522110,
+            ].slice(0, queued ? 1 : 2),
+            attempts: queueSample ? [] : [{ turnRef, openedAt: 1782522102, closedAt: 1782522110,
               callsUntil: 1782522111, outcome: 'COMPLETED' }],
           },
         }] } })
     }
     if (op === 'PatchbayTurnApprovalsQuery') {
+      gateReads.push(vars.turn.turnRef)
+      if (stage === 'active') return answer({ dashboardGate: {
+        approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [{
+          keeperName: keeper, approvalId: 'checked', origin: { turnRef }, toolName: 'outside_text_auto',
+          heldTool: 'keeper_surface_post', requestedAt: 1782522109, phase: 'JUDGING', waitsForPerson: false,
+        }] },
+        recentResolved: { __typename: 'DashboardGateRecentResolvedReady', items: [],
+          page: { windowMinutes: 10080, truncated: false, scanExhausted: false } },
+      } })
       if (vars.turn.turnRef === other.ref) return answer({ dashboardGate: {
         approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] },
         recentResolved: { __typename: 'DashboardGateRecentResolvedReady', items: [],
@@ -331,7 +351,35 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   await foundRow.click()
   const trace = page.getByRole('region', { name: '실행 기록', exact: true })
   const events = trace.getByRole('list', { name: '승인과 도구의 시간순 기록' })
+  const progress = trace.getByRole('region', { name: '전달과 처리 시간' })
+  const occupant = progress.getByRole('group', { name: '조회 시점의 Keeper' })
+  const reread = log.getByTestId('pb-cable-passages-reread')
+  const fit = () => trace.evaluate(root => [...root.querySelectorAll('section, header, li'), root]
+    .every(el => el.scrollWidth <= el.clientWidth + 1))
+  await occupant.waitFor()
+  assert.deepEqual([gateReads, callReads], [[], []], 'The other turn never supplies approvals or results')
+  assert.equal(await events.count(), 0)
+  assert.equal(await progress.locator('time').getAttribute('datetime'), new Date(1782522094 * 1000).toISOString())
+  const queueParts = await progress.locator('.pb-wait-bar').evaluate(bar => [...bar.children].map(node =>
+    [node.dataset.part, ...[node.offsetLeft, node.offsetWidth].map(n => Math.round(n * 14 / bar.clientWidth))]))
+  assert.deepEqual(queueParts, [['busy', 0, 3], ['ongoing', 4, 10]])
+  assert.ok(await fit(), 'The queued receipt and current work fit the trace')
+  await reveal(phone ? progress : trace)
+  await capture(page, size + '-run-queued')
+  stage = 'active'
+  await reread.click()
+  await events.getByRole('link').waitFor()
+  assert.ok(decodeURIComponent(await events.getByRole('link').getAttribute('href')).includes('checked'))
+  assert.equal(await occupant.count(), 0)
+  assert.deepEqual([gateReads, callReads], [[turnRef], []])
+  assert.equal(await progress.locator('time').getAttribute('datetime'), new Date(1782522109 * 1000).toISOString())
+  assert.ok(await fit(), 'The active receipt and its approval fit the trace')
+  await reveal(phone ? trace.locator('[data-stage="request"]') : trace)
+  await capture(page, size + '-run-active')
+  stage = 'closed'
+  await reread.click()
   await events.getByText('keeper_surface_read', { exact: true }).waitFor()
+  assert.equal(await progress.locator('time').count(), 0, 'Closing the event retires the queue sample')
   await events.getByRole('listitem').filter({ hasText: '후속 도구 결과' }).getByText('keeper_surface_post', { exact: true }).waitFor()
   // The requests are independent. Check their identities and multiplicity,
   // then check the rendered chronology against the actual event clocks.
@@ -373,7 +421,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
   assert.deepEqual([read.patchId, read.cableId, read.fromJack, read.toJack], [patch.id, 'called', fromJack, toJack])
   await reveal(page.getByTestId('pb-cable-passages'))
   await capture(page, size + '-cable-trace')
-  const prior = wait.getByRole('button', { name: /도구 결과 #5/ })
+  const prior = wait.getByTitle('sample#5')
   await prior.click()
   const observed = wait.getByRole('region', { name: '겹친 턴의 근거' })
   await observed.getByText('reference_lookup').waitFor()

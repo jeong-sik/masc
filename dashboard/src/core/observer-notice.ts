@@ -8,6 +8,7 @@
  * `lib/sse_event/sse_event.atd`.
  */
 
+import { isRecord } from '../lib/type-guards'
 import { subscribeObserverFrames, subscribeObserverReconnect } from './observer'
 
 /** A server read that is sent again when a notice names it. */
@@ -56,6 +57,8 @@ export type ServerRead =
   | 'candle_shop_receipts'
   /** The finished turns that used a connected service, `Query.connectorTurns`. */
   | 'connector_turns'
+  /** The selected Keeper's pending cable row and observed turn, Query.patchbayCablePassages. */
+  | 'cable_queue_sample'
   /** What the turn that took an answer did, `KeeperAskAnswered.turn` and `toolResults`. */
   | 'ask_followup'
   /** The published artifacts, `Query.publishedArtifacts`, and one of them with its text, revisions and share state. */
@@ -83,7 +86,7 @@ type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 export const TOPIC_READS: ReadsByName = {
   logs: [],
   keeper_row: ['pulse_keepers'],
-  keeper_runtime_trace: [],
+  keeper_runtime_trace: ['cable_queue_sample'],
   keeper_sandbox: [],
   keeper_turns: ['connector_turns', 'ask_followup'],
   keeper_memory_health: ['world_writers'],
@@ -111,9 +114,9 @@ export const TOPIC_READS: ReadsByName = {
   tool_approval_waits: ['tool_approvals'],
   tool_approval_mode: ['tool_approval_modes'],
   keeper_asks: ['keeper_asks'],
-  // The REST composite holds the queue depth, which no read here selects. A schedule's page and history
-  // show what each Keeper's queue holds for it (`schedule_wake_evidence.ml`).
-  keeper_queue: ['schedules'],
+  // A schedule reads its held rows. A selected cable reads the
+  // corresponding event's own membership through acknowledgement.
+  keeper_queue: ['schedules', 'cable_queue_sample'],
   gate_queue: ['gate_queue'],
   // The approval rules and both Gate modes.
   gate_policy: ['gate_policy'],
@@ -231,9 +234,16 @@ export type RereadCause =
 export function followReads(
   reads: readonly ServerRead[],
   reread: (due: readonly ServerRead[], cause: RereadCause) => void,
+  keeper?: string | null,
 ): () => void {
-  const unsubscribeFrames = subscribeObserverFrames((frame) => {
-    const notice = readNotice(frame.data)
+  const unsubscribeFrames = subscribeObserverFrames(({ data }) => {
+    const notice = readNotice(data)
+    // Only an explicit, different Keeper on a known topic rules out
+    // a change. Workspace notices, unknown names and gaps still reach us.
+    if (keeper && notice.kind === 'reads' && isRecord(data) && data.type === 'workspace_dataset_changed'
+      && data.dataset === 'dashboard_observation'
+      && Array.isArray(data.scope) && data.scope[0] === 'keeper'
+      && typeof data.scope[1] === 'string' && data.scope[1].length > 0 && data.scope[1] !== keeper) return
     const due = notice.kind === 'unknown_name' ? reads : reads.filter((read) => notice.reads.includes(read))
     if (due.length > 0) reread(due, 'changed')
   })

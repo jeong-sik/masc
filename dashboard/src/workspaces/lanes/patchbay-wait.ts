@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { PassageAttempt, PassageTurnHistory, WaitOverlap } from '../../patchbay/cable-passages'
 import { coversDelivery, waitBreakdown } from '../../patchbay/run-replay'
-import { formatTimeHms } from '../../lib/format-time'
+import { formatDateTimeKo, formatTimeHms, unixSecondsToDate } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { turnOutcomeLabel } from '../keepers/turn-outcome'
 import type { PassageEvidence, RunCall } from '../../patchbay/passage-evidence'
@@ -58,49 +58,78 @@ function PriorTurn({ read, keeper, turn }: {
   `
 }
 
+const wakeNames = { DIRECT_REQUEST: '직접 요청', CADENCE: '자율 주기', QUEUED_INPUT: '대기열 입력' }
+
 export function WaitBreakdown({ received, turn, history, read }: {
   readonly read?: PassageEvidence
   readonly received: number
-  readonly turn: Turn
+  readonly turn?: Turn
   readonly history: PassageTurnHistory
 }) {
   const [expanded, expand] = useState<string | null>(null)
-  const index = turn.closed ? history.attempts.findIndex(a => a.ref === turn.ref) : history.attempts.length
+  const sample = !turn ? history.sample?.kind === 'waiting' ? history.sample : null
+    : !turn.closed && turn.ref === history.running?.ref && history.sample?.kind === 'receiving' ? history.sample : null
+  const neighbour = sample?.kind === 'waiting' ? sample.other : null
+  const stop = turn?.start ?? sample?.observedAt
+  if (stop === undefined) return null
+  const index = turn?.closed ? history.attempts.findIndex(a => a.ref === turn.ref) : history.attempts.length
   const previous = history.attempts[index - 1]
   const start = previous?.end ?? received
-  const wait = waitBreakdown(start, turn.start, history.overlaps ?? [])
-  const runtime = turn.closed && turn.closed.end >= turn.start ? turn.closed.end - turn.start : null
-  if (history.waitCoverage === 'CLOCK_CONFLICT') {
+  const wait = waitBreakdown(start, stop, history.overlaps ?? [], neighbour?.start)
+  const endedAt = turn?.closed?.end ?? (sample?.kind === 'receiving' ? sample.observedAt : null)
+  const runtime = endedAt !== null && endedAt >= stop ? endedAt - stop : null
+  if (history.waitCoverage === 'CLOCK_CONFLICT' || (sample && sample.observedAt < stop)
+    || (neighbour && previous && neighbour.start < previous.end)
+    || (sample?.kind === 'waiting' && history.overlaps?.some(o => o.turn.end > stop))) {
     return html`<p role="note">수신 전 기록의 시각이 순서와 맞지 않아 대기 구간과 모의 결과를 표시하지 않습니다.</p>`
   }
   if (!wait || start < received || (previous && previous.end < previous.start)) {
     return html`<p role="note">기록 시각이 역전되어 대기를 계산하지 않았습니다.</p>`
   }
-  const { total, occupied, other, rows } = wait
+  const { total, occupied, other, rows, ongoing } = wait
+  const label = turn ? previous ? '재시도 대기' : '전달부터 시작까지'
+    : previous ? '이전 시도 종료 후' : '턴 시작 대기'
   const selected = rows.find(row => row.turn.ref === expanded)?.turn
   const duration = total + (runtime ?? 0)
   const width = (span: number) => duration > 0 ? span * 100 / duration + '%' : '0%'
   return html`
     <section className="pb-wait" aria-label="전달과 처리 시간">
       <header>
-        <strong>${previous ? '재시도 대기' : '전달부터 시작까지'} ${seconds(total)}</strong>
-        <span>${previous ? '앞선 시도 종료' : '전달'} ${formatTimeHms(start)} → 시작 ${formatTimeHms(turn.start)}</span>
-        <strong>턴 처리 ${runtime === null ? turn.closed ? '시간 역전' : '진행 중' : seconds(runtime)}</strong>
+        <strong>${label} ${seconds(total)}</strong>
+        <span>${previous ? '앞선 시도 종료' : '전달'} ${formatTimeHms(start)}${turn && ` → 시작 ${formatTimeHms(stop)}`}</span>
+        ${sample && html`<time dateTime=${unixSecondsToDate(sample.observedAt).toISOString()}>
+          ${formatDateTimeKo(sample.observedAt, true)} 조회
+        </time>`}
+        ${turn && html`<strong>${sample ? '진행 중 · 경과' : '턴 처리'} ${runtime === null ? turn.closed ? '시간 역전' : '진행 중' : seconds(runtime)}</strong>`}
       </header>
       <div className="pb-wait-bar" aria-hidden="true">
         ${rows.map(({ from, to, turn }) => html`
           <i key=${turn.ref} data-part="busy" style=${{ left: width(from - start), width: width(to - from) }} />
         `)}
+        ${ongoing > 0 && html`<i data-part="ongoing" style=${{ left: width(total - ongoing), width: width(ongoing) }} />`}
         ${runtime !== null && html`<i data-part="run" style=${{ left: width(total), width: width(runtime) }} />`}
       </div>
       <div className="pb-wait-key">
         <span data-part="busy">다른 턴과 겹침 ${seconds(occupied)}</span>
         <span>겹침 미확인 ${seconds(other)}</span>
-        <span data-part="run">선택한 턴</span>
+        ${turn && html`<span data-part="run">선택한 턴</span>`}
       </div>
+      ${sample?.kind === 'waiting' && html`
+        <div className="pb-wait-details" role="group" aria-label="조회 시점의 Keeper">
+          ${neighbour ? html`
+            <header>
+              <strong title=${neighbour.ref}>다른 턴 ${neighbour.ref.slice(neighbour.ref.lastIndexOf('#'))} · ${wakeNames[neighbour.source]}</strong>
+              <span>${formatTimeHms(neighbour.start)} 시작 · 대기와 ${seconds(ongoing)} 겹침</span>
+              <strong>도구 결과 대기 ${neighbour.pendingTools}건</strong>
+            </header>
+            <p>이 도구 수는 다른 턴의 조회 시점 기록입니다. 대기 원인은 확인되지 않았습니다.</p>
+          ` : html`<p>조회 시점에 같은 Keeper에서 진행 중인 턴을 확인하지 못했습니다.</p>`}
+          ${previous && html`<p>직전 시도 · ${turnOutcomeLabel(previous.outcome)}. 처리 시도에서 승인과 결과를 볼 수 있습니다.</p>`}
+        </div>
+      `}
       ${rows.length > 0 && html`
         <details open>
-          <summary>겹친 턴 ${rows.length}건 · ${names[rows[0]!.activity]}${rows.length > 1 ? ' 등' : ''}</summary>
+          <summary>${neighbour ? '이미 끝난 겹친 턴' : '겹친 턴'} ${rows.length}건 · ${names[rows[0]!.activity]}${rows.length > 1 ? ' 등' : ''}</summary>
           <table aria-label="대기 중 겹친 턴">
             <thead><tr><th>입력과 결과</th><th>대기와 겹친 구간</th><th>시간</th></tr></thead>
             <tbody>

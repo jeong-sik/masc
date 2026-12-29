@@ -14,6 +14,17 @@ type attempt = {
 type boundary = Log_start | Window_limit | Read_error
 type wait_coverage = Reached_delivery | Earlier_needed | Clock_conflict | Not_measured
 type running = { running_ref : Ids.Turn_ref.t; started_at : float }
+type wake_source = Direct_request | Cadence | Queued_input
+type observed_turn = { run : running; wake_source : wake_source; pending_tools : int }
+type queue_state = Waiting of observed_turn option | Receiving of observed_turn
+type queue_sample = { observed_at : float; state : queue_state }
+
+let current sample =
+  match sample.state with Waiting turn -> turn | Receiving turn -> Some turn
+
+let receiving sample =
+  match sample.state with Waiting _ -> None | Receiving turn -> Some turn.run
+
 type activity =
   | Scheduled | Tool_result | Approval | Connector | Patchbay | Collaboration
   | Board | Task | Other | No_stimulus | Mixed
@@ -33,6 +44,7 @@ type history = {
   wait_coverage : wait_coverage;
   before : string option;
   overlaps : overlap list;
+  sample : queue_sample option;
   active : running option;
 }
 type latest = Unobserved | Unreadable | Running of running | Finished of attempt
@@ -190,19 +202,28 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
       | [], Read_error -> Unreadable
       | [], (Log_start | Window_limit) -> Unobserved
     in
-    let latest =
-      match Rows.find_opt key pending with
-      | Some (Some running) ->
-          (* The log can close a turn before the registry clears it.
-             A retry at the same time still has its own reference. *)
-          if List.exists (fun a -> Ids.Turn_ref.equal a.turn_ref running.running_ref) attempts
-          then last
-          else Running running
-      | Some None -> Unobserved
-      | None -> last
+    let held = Rows.find_opt key pending in
+    let observed =
+      match window with
+      | Selected { before = None; _ } -> Option.join held
+      | Selected { before = Some _; _ } | Recent -> None
     in
-    let active =
-      match latest with Running turn -> Some turn | Finished _ | Unreadable | Unobserved -> None
+    (* A close may have reached the log between reading the queue and
+       clearing the registry. Check all closes, even for another turn
+       with no cable stimuli. A retry has its own reference. *)
+    let closed =
+      Option.fold ~none:false ~some:(fun turn ->
+        List.exists (fun (t : Log_turn.t) ->
+          Ids.Turn_ref.equal t.turn_ref turn.run.running_ref) turns)
+        (Option.bind observed current)
+    in
+    let active = if closed then None else Option.bind observed receiving in
+    let sample = if closed || boundary = Read_error then None else observed in
+    let latest =
+      match active, held with
+      | Some turn, _ -> Running turn
+      | None, Some _ when not closed -> Unobserved
+      | None, _ -> last
     in
     let overlaps, wait_coverage =
       match window with
@@ -213,7 +234,12 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
              page. Keep every intersecting turn through the page end,
              even after a prior attempt and on pages with none. The
              selected attempt clips this interval after pages are joined. *)
-          let until = if Option.is_some resume then None else last_start attempts active in
+          let until =
+            match resume, sample, active with
+            | Some _, _, _ -> None
+            | None, Some snapshot, None -> Some snapshot.observed_at
+            | None, _, _ -> last_start attempts active
+          in
           let overlaps =
             if Option.is_none resume && Option.is_none until then []
             else overlapping ~event ~received ~until turns
@@ -221,7 +247,7 @@ let read ~config ~source ~pending ~include_history ~window keeper_name events an
           overlaps, wait_coverage ~boundary ~received ~until ~preceding ~following_start turns
     in
     let history =
-      if include_history then Some { attempts; boundary; wait_coverage; active; before; overlaps } else None
+      if include_history then Some { attempts; boundary; wait_coverage; active; sample; before; overlaps } else None
     in
     Rows.add key { latest; history } rows
   in
@@ -259,9 +285,10 @@ let for_lines ~selection ~config ~reads_keeper ~pending lines =
     | Some ((name, event) as key) ->
         if not (selected name event && Keeper_config.validate_name name && reads_keeper name) then state
         else match Rows.find_opt key pending with
-          | Some (Some running) when not include_history ->
-              asked, Rows.add key (summary (Running running)) active
-          | Some None when not include_history -> state
+          | Some sample when not include_history ->
+              (match Option.bind sample receiving with
+               | Some running -> asked, Rows.add key (summary (Running running)) active
+               | None -> state)
           | Some _ | None ->
               let add_event prior = Some (Events.add event (Option.value ~default:Events.empty prior)) in
               By_name.update name add_event asked, active

@@ -80,15 +80,24 @@ function Recipient(props: RecipientProps) {
   const turns: Turn[] = (history?.attempts ?? []).map(turn => ({ ref: turn.ref, start: turn.start, closed: turn }))
   if (history?.running) turns.push({ ...history.running, closed: null })
   const picked = props.choice.attempt
-  const turn = picked === null ? turns.at(-1) : turns.find(t => t.ref === picked)
+  // Queue membership survives both a failed read and an earlier attempt.
+  // Never substitute a closed attempt for a missing current observation.
+  const queued = props.line.inQueue === true && !history?.running
+  const turn = picked === null ? (queued ? undefined : turns.at(-1)) : turns.find(t => t.ref === picked)
   const missing = picked !== null && !turn
+  const options = turns.length + Number(queued) + Number(missing)
+  const chosen = missing ? '' : turn?.ref ?? 'queued'
   return html`
     ${missing && html`<p role="status">선택한 시도를 현재 기록에서 확인할 수 없습니다.</p>`}
-    ${(turns.length > 1 || (missing && turns.length > 0)) && html`
+    ${options > 1 && html`
       <label>처리 시도
-        <select className="pb-dsl-select" value=${turn?.ref ?? ''}
-          onChange=${(e: ChangeEvent<HTMLSelectElement>) => props.choose(passageChoice(props.line, e.currentTarget.value))}>
+        <select className="pb-dsl-select" value=${chosen}
+          onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+            const next = turns.find(t => t.ref === e.currentTarget.value)
+            if (next || queued) props.choose(passageChoice(props.line, next?.ref ?? null))
+          }}>
           ${missing && html`<option value="" disabled>시도 선택</option>`}
+          ${queued && html`<option value="queued">대기열 상태 · ${history?.sample ? '마지막 조회' : '미확인'}</option>`}
           ${turns.map((item, i) => html`
             <option key=${item.ref} value=${item.ref}>
               ${i + 1} · ${formatDateTimeKo(item.start, true)} · ${item.closed ? turnOutcomeLabel(item.closed.outcome) : '진행 중'}
@@ -116,11 +125,11 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose, live
   const ended = Boolean(closed)
   useFollowedReads(queueReads, () => {
     if (live && ref) refresh()
-  })
+  }, keeper)
   useFollowedReads(turnReads, () => {
     if (live && gate?.rows.some(row => row.kind === 'decided' && row.decision === 'approve'
       && row.continuation && row.continuation.attempts.length === 0)) refresh()
-  })
+  }, keeper)
   useEffect(() => {
     if (!keeper || !ref) return
     const controller = new AbortController()
@@ -138,8 +147,14 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose, live
   const held = line.outcome.kind === 'already_held'
   const tools = new Set([...(calls?.entries ?? []), ...(gate?.rows ?? [])].map(row => row.tool))
   const noTurn = !delivered ? '해당 없음' : '미확인'
-  const status = line.inQueue === true ? '대기열에 있음' : noTurn
-  const empty = { value: noTurn, tone: 'unknown' } as const
+  const history = line.event?.history
+  const heldAtRead = !turn && choice.attempt === null && line.inQueue === true
+  const queued = heldAtRead && history?.sample?.kind === 'waiting'
+  const status = heldAtRead ? '대기열에 있음' : noTurn
+  const empty = { value: queued ? history.attempts.length ? '다음 턴 미확인' : '턴 시작 전' : noTurn, tone: 'unknown' } as const
+  const progress = turn && !closed && history?.sample?.kind === 'receiving' ? history.sample : null
+  const request = [...tools].join(' · ')
+  const pending = progress?.pendingTools ? `결과 대기 ${progress.pendingTools}건` : ''
   return html`
     <${RunOrder} observed=${true} values=${{
       input: { value: line.channelId ? `${source} · ${channelText(line.channelId, names)}` : source },
@@ -147,16 +162,20 @@ function RunAttempt({ line, from, label, names, read, turn, choice, choose, live
         : held ? '이미 받은 사건' : '통과', tone: delivered ? 'ok' : 'wait' },
       delivery: { value: delivered ? keeper ?? '수신자 미확인' : held ? '중복 전달 없음' : '전달 안 됨' },
       start: turn ? { value: [formatTimeHms(turn.start), elapsed && `전달 ${elapsed}`].filter(Boolean).join(' · ') }
-        : { value: status, tone: 'unknown' },
-      request: turn ? { value: [...tools].join(' · ') || (gate === undefined || (closed && calls === undefined) ? '조회 중' : '확인된 도구 없음') } : empty,
-      approval: turn ? approvalSummary(gate) : empty,
+        : { value: status, tone: heldAtRead ? 'wait' : 'unknown' },
+      request: turn ? { value: [request, pending].filter(Boolean).join(' · ')
+        || (gate === undefined || (closed && calls === undefined) ? '조회 중' : progress ? '조회 시 결과 대기 0건' : '확인된 도구 없음') } : empty,
+      approval: turn ? approvalSummary(gate) : queued ? { value: '승인 요청 후 확인' } : empty,
       result: !turn ? empty : closed ? callSummary(calls) : { value: '턴 종료 후 조회', tone: 'wait' },
       end: !turn ? empty : closed
         ? { value: `${formatTimeHms(closed.end)} · ${turnOutcomeLabel(closed.outcome)}` }
         : { value: '진행 중', tone: 'wait' },
     }} />
-    ${turn && line.event?.history && html`
-      <${WaitBreakdown} read=${read} received=${line.at} turn=${turn} history=${line.event.history} />
+    ${heldAtRead && !queued && html`<p role="note">
+      현재 턴을 확인할 수 없습니다.${history?.attempts.length ? ' 처리 시도에서 이전 턴의 승인과 결과를 확인하세요.' : ''}
+    </p>`}
+    ${(turn || queued) && history && html`
+      <${WaitBreakdown} read=${read} received=${line.at} turn=${turn} history=${history} />
     `}
     ${turn && keeper && html`
       <${TurnEvents} keeper=${keeper} turn=${turn} gate=${gate} calls=${calls} read=${read}

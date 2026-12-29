@@ -217,7 +217,7 @@ type cable_lines_view = {
 type passages = {
   passage_reading : (Patchbay_passage_store.reading, string) result;
   rows_waiting : (Patchbay_passage.waitings, string) result;
-  rows_pending : Keeper_patchbay_turns.running option Patchbay_passage.Row_map.t;
+  rows_pending : Keeper_patchbay_turns.queue_sample option Patchbay_passage.Row_map.t;
       (* The rows the queues that were read hold, by Keeper and event id. *)
   queues_unread : StringSet.t;
       (* The Keepers whose queue was not read. *)
@@ -254,33 +254,59 @@ let pending_with_turn ~base_path keeper_name =
   with
   | Error _ as error -> error
   | Ok queue ->
-      let turn =
-        Option.bind (Keeper_registry.get ~base_path keeper_name) (fun (entry : Keeper_registry.registry_entry) ->
-            match entry.current_turn_observation, Patchbay_keeper_delivery.cable_turn entry with
-            | Some observed, Some turn ->
-                let running_ref = Ids.Turn_ref.make
-                    ~trace_id:(Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id)
-                    ~absolute_turn:observed.turn_id in
-                Some (turn.event_ids, { Keeper_patchbay_turns.running_ref; started_at = turn.turn_started_at })
-            | None, _ | Some _, None -> None)
+      let module Turns = Keeper_patchbay_turns in
+      let entry = Keeper_registry.get ~base_path keeper_name in
+      let observed_at = Time_compat.now () in
+      (* The queue is an immutable value. If it changed while we inspected
+         the registry, keep the original row membership but don't join it
+         to a turn observed against another queue. *)
+      let consistent =
+        Option.fold ~none:true
+          ~some:(fun (e : Keeper_registry.registry_entry) -> Atomic.get e.event_queue == queue)
+          entry
       in
-      let running event_id =
-        match turn with
-        | Some (events, active) when List.exists (String.equal event_id) events -> Some active
-        | Some _ | None -> None
+      let current =
+        Option.bind entry (fun (e : Keeper_registry.registry_entry) ->
+          Option.map (fun (turn : Keeper_registry.turn_observation) ->
+            let running_ref = Ids.Turn_ref.make
+                ~trace_id:(Keeper_id.Trace_id.to_string e.meta.runtime.trace_id)
+                ~absolute_turn:turn.turn_id in
+            let wake_source, events =
+              match turn.wake with
+              | Chat_request -> Turns.Direct_request, StringSet.empty
+              | Proactive_tick -> Turns.Cadence, StringSet.empty
+              | Woken payloads ->
+                  Turns.Queued_input,
+                  StringSet.of_list (List.filter_map Patchbay_keeper_delivery.cable_event_id payloads)
+            in
+            let run = { Turns.running_ref; started_at = turn.started_at } in
+            events, { Turns.run; wake_source; pending_tools = turn.active_tool_count })
+            e.current_turn_observation)
+      in
+      let snapshot event_id =
+        if not consistent then None
+        else
+          let state =
+            match current with
+            | Some (events, turn) when StringSet.mem event_id events -> Turns.Receiving turn
+            | Some (_, turn) -> Turns.Waiting (Some turn)
+            | None -> Turns.Waiting None
+          in
+          Some { Turns.observed_at; state }
       in
       Ok
         (List.filter_map
            (fun (stimulus : Keeper_event_queue.stimulus) ->
              Option.map
                (fun event_id ->
-                 let active = running event_id in
+                 let sample = snapshot event_id in
+                 let active = Option.bind sample Turns.receiving in
                  {
                    Patchbay_passage.keeper = keeper_name;
                    event_id;
                    arrived_at = stimulus.arrived_at;
                    turn_started_at = Option.map (fun (a : Keeper_patchbay_turns.running) -> a.started_at) active;
-                 }, active)
+                 }, sample)
                (Patchbay_keeper_delivery.cable_event_id stimulus.payload))
            (Keeper_event_queue.to_list queue))
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -315,8 +341,8 @@ let load_passages_for ~(config : Workspace_utils.config) ~recipients : passages 
         rows_waiting = Patchbay_passage_store.waiting ~masc_root ~pending:(List.map fst pending);
         rows_pending =
           List.fold_left
-            (fun rows ((row : Patchbay_passage.queued_row), active) ->
-              Patchbay_passage.Row_map.add (row.keeper, row.event_id) active rows)
+            (fun rows ((row : Patchbay_passage.queued_row), sample) ->
+              Patchbay_passage.Row_map.add (row.keeper, row.event_id) sample rows)
             Patchbay_passage.Row_map.empty pending;
         queues_unread;
       }

@@ -5439,6 +5439,13 @@ enum PatchbayCableGeometry {
   FEEDBACK
 }
 
+type PatchbayCableObservedTurn {
+  turnRef: String!
+  startedAt: Float!
+  wakeSource: PatchbayCableWakeSource!
+  pendingTools: Int!
+}
+
 type PatchbayCablePassage {
   undelivered: [PatchbayUndelivered!]!
   waiting: PatchbayCableWaiting
@@ -5481,6 +5488,11 @@ type PatchbayCablePassageLinesUnreadable {
   detail: String!
 }
 
+type PatchbayCableQueueSample {
+  observedAt: Float!
+  current: PatchbayCableObservedTurn
+}
+
 type PatchbayCableTurn {
   keeperName: String!
   startedAt: Float!
@@ -5520,6 +5532,7 @@ type PatchbayCableTurnHistory {
   waitCoverage: PatchbayCableWaitCoverage!
   before: String
   overlaps: [PatchbayCableTurnOverlap!]!
+  queueSample: PatchbayCableQueueSample
   runningSince: Float
   runningRef: String
 }
@@ -5540,6 +5553,12 @@ type PatchbayCableWaiting {
   rowCount: Int!
   oldestAt: Float
   turns: [PatchbayCableTurn!]!
+}
+
+enum PatchbayCableWakeSource {
+  DIRECT_REQUEST
+  CADENCE
+  QUEUED_INPUT
 }
 
 type PatchbayCheckRun {

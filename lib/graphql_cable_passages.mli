@@ -100,7 +100,7 @@ type cable_lines_view = {
 type passages = {
   passage_reading : (Patchbay_passage_store.reading, string) result;
   rows_waiting : (Patchbay_passage.waitings, string) result;
-  rows_pending : Keeper_patchbay_turns.running option Patchbay_passage.Row_map.t;
+  rows_pending : Keeper_patchbay_turns.queue_sample option Patchbay_passage.Row_map.t;
       (* The rows the queues that were read hold, by Keeper and event id. *)
   queues_unread : Set.Make(String).t;
       (* The Keepers whose queue was not read. *)

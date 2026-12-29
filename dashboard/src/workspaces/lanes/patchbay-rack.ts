@@ -111,7 +111,6 @@ import {
   addonKey,
   clonePatch,
   groupNames,
-  walkKey,
   NO_CABLES,
   NO_PATCHES,
   NO_UTILITIES,
@@ -126,17 +125,14 @@ import { firstOnRack, useKeptEdits, useRestoredPatch, useShownPatchReport } from
 import { useRackSandbox } from './patchbay-rack-sandbox'
 import { usePatchSaves, type LatestRack } from './patchbay-rack-save'
 import { rackScopeOf, type RackMode, type RackView } from './patchbay-rack-scope'
-import { BottomShelf, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
+import { BottomShelf, shelfJacks, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
 import { useRackSignals } from './patchbay-rack-signals'
 import { PreviewBranches, TracePicker, WiringGuide } from './patchbay-rack-workspace'
 import { useRackSnapshot } from './patchbay-rack-snapshot'
 import { drawnCableStates, patchListLines, readPatchStatus } from './patchbay-rack-status'
 import { useRackSync } from './patchbay-rack-sync'
 import { useRackWrites } from './patchbay-rack-writes'
-import { groupCard, groupSeats, groupSummary, keeperBayPorts, type ChannelWiring } from './patchbay-receiver-strips'
-import { utilityBayPorts, walkBayPorts } from './patchbay-logic-strips'
-import { fusionBayPorts } from './patchbay-source-strips'
-import { onlyReviews } from './patchbay-walk-card'
+import { groupCard, groupSeats, groupSummary } from './patchbay-receiver-strips'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { shelfLayoutSignature } from './patchbay-shelf-layout'
 import { useShelfModules, workspaceKeepers } from './patchbay-shelf-modules'
@@ -558,8 +554,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     groups,
     keeperNames: workspaceKeeperNames,
     rackMode: shown.mode,
-    category: view.category,
-    toolFilter: view.toolFilter,
+    // In the connected layout the category filters wires. Search still offers the full shelf.
+    category: connected ? 'all' : view.category,
+    toolFilter: connected ? '' : view.toolFilter,
     walkthrough,
     handoffOnly: practice === 'course-1',
     writesWalks: walkVocabulary !== null,
@@ -853,8 +850,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     },
     onClose: keeperCard.close,
   }
-  const addonCardOf = (addon: PatchbayAddonPort) =>
-    addonCard(addon, webhooks.byModule.get(addonKey(addon)) ?? null, cables, wiredJacks, view.expanded.has(addonKey(addon)))
+  const addonCardOf = (addon: PatchbayAddonPort, expanded = view.expanded.has(addonKey(addon))) =>
+    addonCard(addon, webhooks.byModule.get(addonKey(addon)) ?? null, cables, wiredJacks, expanded)
   const groupCardOf = (group: PatchbayGroup) =>
     groupCard(group, roleByGroupId?.get(group.id), view.quorumOf(group.id), cables, wiredJacks)
   // The modules whose summary opens on hover, as the shelves draw them.
@@ -874,7 +871,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const qualificationOf = (required: readonly string[], name: string) => memberQualification(required, identityRead, name)
   const walkFormShown = walkVocabulary !== null && walkFormOpen
   const canWireChannels = canBeginCable && !inWalkthrough && (isAdmin || owned)
-  const channelWiring: ChannelWiring = !canWireChannels ? 'none' : isAdmin ? 'operator' : 'owner'
   const shelfCommon = {
     modules: shelf,
     jacks,
@@ -952,7 +948,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         keeperCards.onToggle(key)
       },
     },
-    channelWiring,
+    channelWiring: !canWireChannels ? 'none' : isAdmin ? 'operator' : 'owner',
     keepersTitleRef: keepersTitle.titleRef,
     keeperApproval: approvalPath && transport.approvalRoute ? {
       keepers: new Set(approvalPath.sources.map(({ rule }) => rule.keeper)),
@@ -1407,30 +1403,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
       begin=${connection.begin}
       connect=${connection.connect}
       drop=${dropCable}
-      openShelves=${openShelves}
-      options=${(direction: 'in' | 'out') => {
-        const walks = draft?.walks ?? []
-        const cards = [
-          ...groups.map(groupCardOf),
-          ...(snapshot?.availableAddons ?? []).map(addonCardOf),
-          keeperBayPorts(shelf.directKeepers, groups, cables, wiredJacks, channelWiring),
-          ...utilities.map(utility => utilityBayPorts(utility, wiredJacks)),
-          ...walks.filter(walk => wiredModuleKeys.has(walkKey(walk.id)) || !onlyReviews(walk, walks, cables))
-            .map(walk => walkBayPorts(walk.id, wiredJacks)),
-          ...[...new Set(utilities.filter(isFusionSeat).map(seat => seat.fusionPreset))]
-            .map(id => fusionBayPorts(id, wiredJacks)),
-        ]
-        return direction === 'out'
-          ? [
-              ...cables.map(c => c.fromJack),
-              ...(snapshot?.outJacks ?? []).map(out => out.jack),
-              ...cards.flatMap(card => card.outPorts.map(port => port.jack)),
-            ]
-          : [
-              ...cables.map(c => c.toJack),
-              ...cards.flatMap(card => card.inPorts.map(port => port.jack)),
-            ]
+      openShelves=${() => {
+        openShelves()
+        rackTitleRef.current?.focus()
       }}
+      options=${(direction: 'in' | 'out') => shelfJacks(direction, topShelf, bottomShelf, snapshot?.outJacks ?? [])}
     />
   `
 

@@ -1,5 +1,5 @@
 /** The same two presses as on the rack, with a searchable list of jacks. */
-import { useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { rejectReasonCode, SILENT_JACK_REASON } from '../../patchbay/patchbay-model'
 import type { RackJacks } from './patchbay-jack-bay'
@@ -17,26 +17,28 @@ interface WirePickerProps {
   readonly openShelves: () => void
 }
 
-function WireOptions({ menu, jacks, options, label, begin, connect, drop, openShelves }: WirePickerProps) {
+function WireOptions({ menu, jacks, options, label, begin, connect, drop, openShelves, close }: WirePickerProps & { close: () => void }) {
   const [query, search] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const from = jacks.armed
   const title = from === null ? '내보낼 잭 검색' : '받는 잭 검색'
-  useLayoutEffect(() => { field.current?.focus({ preventScroll: true }) }, [from])
+  // The dialog focuses its container in a layout effect when opening from the keyboard.
+  useEffect(() => { field.current?.focus({ preventScroll: true }) }, [from])
   const term = query.trim().normalize().toLowerCase()
-  const matches = [...new Set(options(from === null ? 'out' : 'in'))].flatMap(jack => {
-    const text = label(jack)
-    if (term && !`${text} ${jack}`.normalize().toLowerCase().includes(term)) return []
-    const check = jacks.checkTarget(jack)
-    const refusal = check && !check.ok ? rejectReasonCode(check.reason)
-      : from === null && inactiveOutput(jack, jacks.producedByJack) ? SILENT_JACK_REASON : null
-    return [{ jack, text, refusal }]
-  }).sort((a, b) => Number(a.refusal !== null) - Number(b.refusal !== null))
+  const choices = useMemo(() => [...new Set(options(from === null ? 'out' : 'in'))]
+    .map(jack => {
+      const text = label(jack)
+      const check = jacks.checkTarget(jack)
+      const refusal = check && !check.ok ? rejectReasonCode(check.reason)
+        : from === null && inactiveOutput(jack, jacks.producedByJack) ? SILENT_JACK_REASON : null
+      return { jack, text, refusal, searchText: `${text} ${jack}`.normalize().toLowerCase() }
+    }).sort((a, b) => Number(a.refusal !== null) - Number(b.refusal !== null)), [from, jacks, label, options])
+  const matches = term ? choices.filter(option => option.searchText.includes(term)) : choices
   const pick = (jack: string) => {
     if (from === null) {
       // Picking up a cable closes the rack's other menus. Keep this one for its second step.
       if (begin(jack)) menu.onOpenChange('connect', true)
-    } else if (connect(from, jack)) menu.close()
+    } else if (connect(from, jack)) close()
   }
   return html`
     ${from !== null && html`
@@ -52,7 +54,8 @@ function WireOptions({ menu, jacks, options, label, begin, connect, drop, openSh
         <button type="button" key=${jack} title=${jack} className="pb-pop-item" disabled=${refusal !== null}
           data-testid=${`pb-wire-option-${jack}`} onClick=${() => pick(jack)}>
           ${text}
-          <small className="pb-pop-desc">${refusal ?? jack}</small>
+          <small className="pb-pop-desc">${jack}</small>
+          ${refusal !== null && html`<small className="pb-port-refusal">${refusal}</small>`}
         </button>
       `)}
       ${matches.length === 0 && html`<p role="status" className="pb-pop-desc">일치하는 잭이 없습니다.</p>`}
@@ -68,7 +71,7 @@ export function WirePicker(props: WirePickerProps) {
     <${RackMenu} menu=${props.menu} name="connect" role="dialog" align="right"
       triggerClassName="pb-btn" triggerTestId="pb-connect-search" triggerLabel=${label} ariaLabel=${label}
       popoverClassName="pb-popover pb-popover--wide pb-popover--filter">
-      ${() => html`<${WireOptions} key=${from ?? ''} ...${props} />`}
+      ${({ close }: { close: () => void }) => html`<${WireOptions} key=${from ?? ''} ...${props} close=${close} />`}
     <//>
   `
 }

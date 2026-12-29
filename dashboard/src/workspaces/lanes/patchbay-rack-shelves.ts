@@ -7,14 +7,16 @@ import type { JackShelf } from './patchbay-cables-svg'
 import { FaultZone } from './patchbay-fault-zone'
 import type { RackJacks, StripLook } from './patchbay-jack-bay'
 import type { KeeperCards } from './patchbay-keeper-cards'
-import { UtilityStrip, WalkStrip } from './patchbay-logic-strips'
+import { UtilityStrip, utilityBayPorts, WalkStrip, walkBayPorts } from './patchbay-logic-strips'
 import {
   nextUniqueSlug,
+  parseOutJack,
   type GateEvalContext,
   type PatchbayAddonPort,
   type PatchbayCable,
   type PatchbayGateState,
   type PatchbayGroup,
+  type PatchbayOutJack,
   type PatchbaySnapshot,
   type PatchbayUtility,
   type PatchbayWalk,
@@ -22,6 +24,8 @@ import {
 } from '../../patchbay/patchbay-model'
 import type { SummaryTriggerProps } from './patchbay-module-summary'
 import {
+  CONNECTOR_OUT_PORTS,
+  OPERATOR_OUT_PORTS,
   fusionKey,
   groupKey,
   keeperKey,
@@ -33,6 +37,7 @@ import {
 } from './patchbay-rack-helpers'
 import {
   GroupStrip,
+  keeperBayPorts,
   KeepersStrip,
   type ChannelWiring,
   type GroupCard,
@@ -43,13 +48,15 @@ import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
 import type { ShelfModules } from './patchbay-shelf-modules'
 import type { ShelfView } from './patchbay-shelf-view'
-import { DomainStrip, FusionStrip, ScheduleStrip, ToolsStrip } from './patchbay-source-strips'
+import {
+  DomainStrip, domainBayPorts, FusionStrip, fusionBayPorts, ScheduleStrip, scheduleBayPorts, ToolsStrip, toolBayPorts,
+} from './patchbay-source-strips'
 import { WalkCreateForm, type WalkChange } from './patchbay-walk-form'
 import type { WalkLaw } from '../../patchbay/patchbay-walk-law'
 
 /** What the Add-on cards of either shelf need. */
 export interface AddonShelf {
-  readonly cardOf: (addon: PatchbayAddonPort) => AddonCard
+  readonly cardOf: (addon: PatchbayAddonPort, expanded?: boolean) => AddonCard
   /** The running installation behind a card, or null. */
   readonly installedOf: (addon: PatchbayAddonPort) => PatchbayAddonPort | null
   readonly isAdmin: boolean
@@ -346,6 +353,43 @@ export interface BottomShelfProps extends ShelfProps {
   readonly keeperApproval?: { readonly keepers: ReadonlySet<string>; readonly open: () => void }
   /** Makes the workspace's first Keeper; null when the shelf offers no place for it. */
   readonly onCreateFirstKeeper: (() => void) | null
+}
+
+/** Search the expanded shelves, including unfinished controls in the draft and saved ends
+ *  whose installations are gone. Only the open picker needs to enumerate these ports. */
+export function shelfJacks(direction: 'in' | 'out', top: TopShelfProps, bottom: BottomShelfProps,
+  offered: readonly PatchbayOutJack[]) {
+  const { modules, cables, jacks, addons } = top
+  const { wired } = jacks
+  const cards = [
+    ...bottom.allGroups.map(bottom.groups.cardOf),
+    ...modules.allAddons.map(addon => addons.cardOf(addon, true)),
+    keeperBayPorts(modules.directKeepers, bottom.allGroups, cables, wired, bottom.channelWiring),
+    ...modules.utilities.map(utility => utilityBayPorts(utility, wired)),
+    ...modules.walks.flatMap(walk => walkBayPorts({
+      walk, walks: top.walks.all, cables, jacks, wired: modules.wired.has(walkKey(walk.id)),
+    }) ?? []),
+    ...modules.fusions.map(id => fusionBayPorts(id, wired)),
+  ]
+  if (direction === 'in') return [
+    ...cables.map(cable => cable.toJack),
+    ...cards.flatMap(card => card.inPorts.map(port => port.jack)),
+  ]
+  return [
+    ...cables.map(cable => cable.fromJack),
+    // The server lists channel and tool events for every Keeper. Only keeperBayPorts
+    // knows which ones this reader can wire on this patch.
+    ...offered.flatMap(({ jack }) => {
+      const out = parseOutJack(jack)
+      if (out?.owner.kind === 'keeper'
+        && (CONNECTOR_OUT_PORTS.includes(out.portName) || OPERATOR_OUT_PORTS.includes(out.portName))) return []
+      return [jack]
+    }),
+    ...cards.flatMap(card => card.outPorts.map(port => port.jack)),
+    ...domainBayPorts({ sources: modules.sources, jacks, cables }).map(port => port.jack),
+    ...modules.schedules.flatMap(id => scheduleBayPorts(id, wired).map(port => port.jack)),
+    ...toolBayPorts({ tools: modules.allTools, jacks, cables }).map(port => port.jack),
+  ]
 }
 
 export function BottomShelf(props: BottomShelfProps) {

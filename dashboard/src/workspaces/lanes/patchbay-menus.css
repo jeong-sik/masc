@@ -192,7 +192,7 @@
 }
 
 .pb-port-options .pb-pop-item:disabled { opacity: 1; color: var(--pb-muted); }
-.pb-port-options .pb-pop-item:disabled small { color: var(--pb-ochre); }
+.pb-port-refusal { color: var(--pb-ochre); }
 
 /* ── Quiet Flat Buttons & Segmented Controls ────────────────────────── */
 

@@ -325,12 +325,17 @@ describe('보기 and 편집', () => {
     expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', true)
 
     await press('pb-connect-search')
+    expect(document.activeElement).toBe(rack.getByRole('searchbox', { name: '내보낼 잭 검색' }))
     await press(`pb-wire-option-${from}`)
-    expect(onRack(`pb-wire-option-${patch.cables[0]!.toJack}`)).toHaveProperty('disabled', true)
+    const alreadyWired = onRack(`pb-wire-option-${patch.cables[0]!.toJack}`)
+    expect(alreadyWired).toHaveProperty('disabled', true)
+    expect(alreadyWired?.textContent).toContain(patch.cables[0]!.toJack)
     const query = rack.getByRole('searchbox', { name: '받는 잭 검색' })
+    expect(document.activeElement).toBe(query)
     await act(async () => { fireEvent.input(query, { target: { value: 'MUSIC' } }) })
     expect(onRack(`pb-wire-option-${patch.cables[0]!.toJack}`)).toBeNull()
     await press(`pb-wire-option-${extra}`)
+    expect(document.activeElement).toBe(onRack('pb-connect-search'))
     expect(onRack('patchbay-armed-strip')).toBeNull()
     expect(onRack(`pb-jack-${extra}`)?.dataset.wired).toBe('true')
     expect(onRack('patchbay-cable-strip')).not.toBeNull()
@@ -346,6 +351,9 @@ describe('보기 and 편집', () => {
   it.each([
     ['utility:release-gate.out.fire', 'keeper:music-keeper.in.inbox'],
     ['keeper:wkbl-data.out.connector_message', 'keeper:wkbl-data.in.connector_turn'],
+    ['keeper:wkbl-data.out.tool_input', 'keeper:wkbl-data.in.tool_run'],
+    ['schedule:morning.out.tick', 'keeper:music-keeper.in.inbox'],
+    ['tool:masc_transition.out.succeeded', 'keeper:music-keeper.in.inbox'],
   ])('wires an unused endpoint from connected-only search: %s', async (from, to) => {
     const snapshot = handoffSnapshot()
     const patch = snapshot.patches[0]!
@@ -354,6 +362,7 @@ describe('보기 and 편집', () => {
       outJacks: [...snapshot.outJacks, { jack: 'keeper:wkbl-data.out.connector_message', produced: true }],
       patches: [{
         ...patch,
+        mounted: ['schedule:morning'],
         utilities: [{ id: 'release-gate', kind: 'GATE', gate: 'true', branches: [] }],
         cables: [...patch.cables, { ...patch.cables[0]!, id: 'gate-input', toJack: 'utility:release-gate.in.trigger' }],
       }, ...snapshot.patches.slice(1)],
@@ -372,6 +381,46 @@ describe('보기 and 편집', () => {
     expect(onRack(`pb-wire-option-${to}`)).toHaveProperty('disabled', false)
     await press(`pb-wire-option-${to}`)
     expect(onRack(`pb-jack-${to}`)?.dataset.wired).toBe('true')
+  })
+
+  it.each([false, true])('limits Keeper ports in the catalog to those on the shelf for a member (owned: %s)', async (owned) => {
+    const snapshot = handoffSnapshot()
+    const access = { editable: true, deletable: true, owner: owned ? { id: 'me', mine: true } : null }
+    const channel = 'keeper:wkbl-data.out.connector_message'
+    const tool = 'keeper:wkbl-data.out.tool_input'
+    await mountRack({
+      ...snapshot, patches: [{ ...snapshot.patches[0]!, access }],
+      outJacks: [channel, tool].map(jack => ({ jack, produced: true })),
+    }, { isAdmin: false })
+    await startEditing(container)
+    const rack = within(container)
+    await press('pb-connect-search')
+    expect(onRack(`pb-wire-option-${tool}`)).toBeNull()
+    expect(onRack(`pb-wire-option-${channel}`) !== null).toBe(owned)
+    await press('pb-wire-option-domain:tasks.out.task_submitted')
+    expect(onRack('pb-wire-option-keeper:wkbl-data.in.tool_run')).toBeNull()
+    expect(onRack('pb-wire-option-keeper:wkbl-data.in.connector_turn') !== null).toBe(owned)
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: '전체 모듈 펼치기' })) })
+    expect(document.activeElement).toBe(rack.getByRole('heading', { name: '배선 랙' }))
+    expect(onRack('pb-all-modules')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onRack('patchbay-armed-strip')).not.toBeNull()
+    await press('pb-jack-keeper:music-keeper.in.inbox')
+    expect(onRack('pb-jack-keeper:music-keeper.in.inbox')?.dataset.wired).toBe('true')
+  })
+
+  it('stays on the full shelves when rewiring after removing the last cable', async () => {
+    const snapshot = handoffSnapshot()
+    const patch = snapshot.patches[0]!
+    const cable = patch.cables[0]!
+    await mountRack({ ...snapshot, patches: [{ ...patch, cables: [cable] }] })
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-cable-unplug')
+    expect(onRack('pb-connected')).toBeNull()
+    await press(`pb-jack-${cable.fromJack}`)
+    await press('pb-jack-keeper:music-keeper.in.inbox')
+    expect(onRack('pb-jack-keeper:music-keeper.in.inbox')?.dataset.wired).toBe('true')
+    expect(onRack('pb-all-modules')?.getAttribute('aria-pressed')).toBe('true')
   })
 
   it('searches goals by title and ID, keeps both ends of matching wires and recovers an empty selection', async () => {

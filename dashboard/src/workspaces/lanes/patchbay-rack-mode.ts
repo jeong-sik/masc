@@ -21,6 +21,10 @@ export function useRackMode(input: {
   const [chosen, setChosen] = useState(initial)
   const current = chosen.key === shownKey ? chosen : initial
   if (chosen.key !== shownKey) setChosen(initial)
+  else if (input.patch.cableCount === 0 && (current.connected.edit || current.connected.view)) {
+    // Removing the last cable opens the shelves. Stay there when the next cable is plugged in.
+    setChosen({ ...current, connected: { view: false, edit: false } })
+  }
   const mode = input.viewOnly ? 'view' : current.mode
   const canFocus = !input.patch.sandbox && input.patch.cableCount > 0
   return {

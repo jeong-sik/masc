@@ -56,8 +56,12 @@ export interface WalkStripProps {
   readonly onRemove: () => void
 }
 
-export function walkBayPorts(id: string, wired: RackJacks['wired']) {
-  const address = walkKey(id)
+export function walkBayPorts({ walk, walks, cables, jacks, wired: hasCable }:
+  Pick<WalkStripProps, 'walk' | 'walks' | 'cables' | 'jacks' | 'wired'>) {
+  // A walk used only for review takes no cable. Keep a jack a cable already touches.
+  if (!hasCable && onlyReviews(walk, walks, cables)) return null
+  const address = walkKey(walk.id)
+  const { wired } = jacks
   const input = bayInPort(wired, address, 'run', portLabelOn('walk', 'run'), 'blue')
   const out = WALK_OUT_PORTS.map((port) => bayOutPort(wired, address, port, portLabelOn('walk', port), 'blue'))
   return { inPorts: [input], outPorts: out }
@@ -66,10 +70,7 @@ export function walkBayPorts(id: string, wired: RackJacks['wired']) {
 export function WalkStrip(props: WalkStripProps) {
   const { walk, walks, cables, look, jacks, vocabulary, refusedFor } = props
   const address = walkKey(walk.id)
-  const ports = walkBayPorts(walk.id, jacks.wired)
-  // A walk that only reviews is run by the walk it reviews and takes no cable, so its strip offers no jack
-  // unless a cable already touches one.
-  const takesCables = !onlyReviews(walk, walks, cables) || props.wired
+  const ports = walkBayPorts(props)
   // A walk another walk or an answer cable names as its reviewer is in use though no cable touches it.
   const reviews = isReviewer(walk, walks, cables)
   return html`
@@ -100,7 +101,7 @@ export function WalkStrip(props: WalkStripProps) {
           </ul>
         `}
       </div>
-      ${takesCables && html`
+      ${ports && html`
         <${JackBay} shelf="top" module=${`walk ${walk.id}`} ...${ports} jacks=${jacks} />
       `}
     </article>`

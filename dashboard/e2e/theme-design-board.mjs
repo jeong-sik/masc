@@ -8,6 +8,7 @@ import { measuredIn, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
 import { readDesignArea } from './theme-design-near.mjs'
 import { focusTransfers, observeGesture } from './studio-gesture.mjs'
+import { measurePanel } from './design-panel-clock.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -552,8 +553,26 @@ async function focusedInStage(page, selector) {
   }
 }
 
-export async function checkDesignBoard({ page, origin, size, capture }) {
+export async function checkDesignBoard({ page, origin, size, capture, trial }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
+  if(!trial){
+    page.on("console",m=>{if(m.text().startsWith("LAST_RESIZES "))console.info(m.text())})
+    await page.addInitScript(()=>{
+      const last=[],name=n=>n.tagName+" "+String(n.className).slice(0,100)
+      const Native=window.ResizeObserver
+      window.ResizeObserver=class extends Native {
+        constructor(fn){
+          const site=Error().stack?.split("\n").slice(0,3).map(t=>t.slice(0,144))
+          super((entries,obs)=>{
+            last.push({time:Math.round(performance.now()),site,items:entries.slice(0,4).map(e=>[name(e.target),e.contentRect.width,e.contentRect.height])})
+            if(last.length>8)last.shift()
+            return fn.call(obs,entries,obs)
+          })
+        }
+      }
+      window.addEventListener("error",e=>{if(e.message?.includes("ResizeObserver"))console.info("LAST_RESIZES "+JSON.stringify({at:location.hash,last}))})
+    })
+  }
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
@@ -626,6 +645,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const decoded = locator => locator.locator('img.db-page[src]').evaluate(image => image.decode())
   const primary = board.locator('figure[data-draft="1"]')
   await decoded(primary)
+  if(trial)return measurePanel({page,trial,primary,board,card:cards[0],press,studio})
   await press('구현 링크 추가')
   const built = 'https://league.example.org/games'
   await board.getByLabel('구현 화면 주소').fill(built)
@@ -753,6 +773,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
   const firstTip = await openForInput(board, '.db-arrange-toggle', () => picture.click({ position: point }))
+  console.info('FIRST_TIP '+JSON.stringify({size,firstTip,point}))
   // Browser clicks and the position on the original sheet each round to pixels.
   assert(firstTip && Math.abs(firstTip.x - point.x) < 2 && Math.abs(firstTip.y - point.y) < 2,
     'The pin tip must mark the clicked position as soon as the editor opens')
@@ -921,6 +942,19 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     // and the pin that the click left there does not stand in the way.
     const drawn = await picture.boundingBox()
     const x = drawn.x + point.x, y = drawn.y + point.y
+    await picture.evaluate(p=>{
+      const read=p.getBoundingClientRect
+      let event=[],trace=window.dragTrace=[]
+      for(const key of ['pointerdown','pointermove','pointerup','click']) window.addEventListener(key,e=>{
+        event=[e.type,e.clientX,e.clientY,e.target.className]
+      },true)
+      p.getBoundingClientRect=function(){
+        const r=read.call(this)
+        if(trace.length<60)trace.push([...event,r.left,r.top,r.width])
+        return r
+      }
+      window.dropTrace=()=>{delete p.getBoundingClientRect;return trace}
+    })
     await page.mouse.move(x, y)
     await primary.locator('.db-selection-box[data-over]').waitFor()
     await capture(page, size + '-design-over')
@@ -939,6 +973,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       await capture(page, size + '-design-carried')
     } finally {
       await page.mouse.up()
+      console.info('SHIFT_AFTER_FIT '+JSON.stringify({x,y,zoom,trace:await page.evaluate(()=>window.dropTrace())}))
     }
     await proposal.getByRole('status').getByText(heading.reads).waitFor()
     await waitForPiece(page, shift)

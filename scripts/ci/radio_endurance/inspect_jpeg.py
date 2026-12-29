@@ -29,6 +29,19 @@ def channels(path):
         data[track]=dict(count=len(packets),first_us=round(1e6*packets[0]["pts"]*unit),
            stop_us=round(1e6*(packets[-1]["pts"]+packets[-1]["duration"])*unit),gaps=gap,stream=stream)
     return data
+def spectrum(samples):
+    # Each 10 ms spans exactly five periods of the 500 Hz control.
+    import cmath,math
+    template=[cmath.exp(-2j*math.pi*j*500/48000) for j in range(480)]
+    data=[]
+    for i in range(0,len(samples)-479,480):
+        y=samples[i:i+480]
+        strength=sum(p*p for p in y)
+        known=abs(sum(a*b for a,b in zip(y,template)))**2*2/(480*max(1,strength))
+        z=sum(a<=0<b for a,b in zip(y,y[1:]))
+        data.append(dict(ms=i//48,rms=round(10*math.log10(max(1,strength)/480/32768**2),3),energy=round(known,6),rises=z))
+    usable=[q for q in data if q["energy"]>=.95 and q["rms"]>-60]
+    return dict(blocks=len(data),first=data[:8],last=data[-4:],known=len(usable),weak_or_different=[q for q in data if q["energy"]<.95 or q["rms"]<=-60][:18])
 def inspect(file,seconds):
     command=["ffmpeg","-v","error","-nostdin","-xerror","-filter_threads","1","-threads","1","-i",file]
     raw=subprocess.check_output([*command,"-map","0:v:0","-vf","scale=64:36:flags=area",
@@ -46,7 +59,7 @@ def inspect(file,seconds):
     strict=abs(hz-500)<2 and abs(len(samples)-48000*seconds)<=1024
     print(file.name,round(hz,4),len(samples),rates,info,strict,flush=True)
     return dict(length=file.stat().st_size,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),frames=len(v),
-        sample_count=len(samples),strict=strict,track=info,per_second=rates,hz=round(hz,3),equal_neighbors=sum(x[5]==y[5] for x,y in zip(entries,entries[1:])))
+        sample_count=len(samples),energy=spectrum(samples),strict=strict,track=info,per_second=rates,hz=round(hz,3),equal_neighbors=sum(x[5]==y[5] for x,y in zip(entries,entries[1:])))
 assert len(summary["rows"])==12
 for i,t in enumerate(summary["rows"]):
     assert t["trial"]=="%02d"%(i+1)

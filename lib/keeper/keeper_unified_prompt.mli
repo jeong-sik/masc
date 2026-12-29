@@ -337,7 +337,8 @@ val build_prompt :
 module For_testing : sig
   val board_event_fields :
     Keeper_world_observation.pending_board_event -> (string * string) list
-  (** Structured Board observation immediately before prompt-field quoting. *)
+  (** Structured observation immediately before prompt-field quoting.
+      Of the rows in Board Activity only actual Board events expose [post_id]. *)
 
   val scheduled_wake_fields :
     occurrence_id:string ->

@@ -291,6 +291,10 @@ let test_external_attention_projects_to_prompt_event () =
   check bool "post kind remains context" true
     (ev.WO.post_kind = Masc.Board.Human_post);
   let prompt_fields = Masc.Keeper_unified_prompt.For_testing.board_event_fields ev in
+  check (option string) "connector attention keeps its event key" (Some ev.WO.post_id)
+    (List.assoc_opt "event_id" prompt_fields);
+  check (option string) "a human message on a connector supplies no Board target" None
+    (List.assoc_opt "post_id" prompt_fields);
   check string "world prompt carries the whole message" message
     (List.assoc "content" prompt_fields);
   check string "world prompt carries typed workspace" "guild-1"

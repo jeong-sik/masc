@@ -758,7 +758,10 @@ let test_completion_observation_survives_tool_reply approved () =
       (Json.member "role" newest = `String "user"
        && String.starts_with ~prefix:"[system context] " carrier);
     List.iter (fun marker -> check bool "every request retains exact authority correlation" true
-      (contains ~needle:marker carrier)) [task_id;verification_id;post_id;"fixture-operator";"human_operator"];
+      (contains ~needle:marker carrier))
+      [task_id;verification_id;"event_id=\"" ^ post_id ^ "\"";"fixture-operator";"human_operator"];
+    check bool "neither provider round offers the verdict as a Board target" false
+      (contains ~needle:("post_id=\"" ^ post_id ^ "\"") carrier);
     check bool "the verdict kind is preserved" true
       (contains ~needle:(if approved then "Approved Task Outcomes" else "Completion Authority Decisions") carrier);
     check bool "the System holds no authority event" false (contains ~needle:verification_id system);

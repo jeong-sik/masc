@@ -4,6 +4,7 @@ module View = World_memory_view
 module Diff = Memory_diff_projection
 module Changes = World_memory_changes
 module Numbers = Map.Make (Int)
+module Positions = Set.Make (Int)
 module Facts = Set_util.StringMap
 module Ids = Set_util.StringSet
 
@@ -45,9 +46,15 @@ type item =
 
 type t = item Numbers.t
 type error = Invalid | Changed | Unavailable
+type coverage = Catalog | Used of int list
+
+(* [None] watches the entire scene. A selector's choice can narrow the
+   content to check, never the read permissions or the initial counts. *)
+let watched positions n =
+  match positions with None -> true | Some set -> Positions.mem n set
+;;
 
 let find items n = Numbers.find_opt n items
-let equal = Numbers.equal (fun (left : item) right -> left = right)
 let missing_relation = Numbers.exists (fun _ item -> item.missing_relation)
 
 let can_compare items ~earlier ~later =
@@ -113,7 +120,7 @@ let history ~reads_keeper ~base_path wanted =
 (* Adding a contradiction does not increment either fact's revision.
    Check membership against the same authorized snapshot as the text.
    A pinned question must not grow to include unrelated facts. *)
-let covers_view ~focus ~wanted ~items ~facts ~edges =
+let covers_view ~positions ~focus ~wanted ~items ~facts ~edges =
   match Option.bind focus (find items) with
   | Some { version = Some (id, _); _ } ->
     let adjacent ids (edge : World.world_edge) =
@@ -123,17 +130,26 @@ let covers_view ~focus ~wanted ~items ~facts ~edges =
     in
     let needed = List.fold_left adjacent (Ids.singleton id) edges in
     Ids.cardinal needed = Facts.cardinal wanted && Ids.for_all (fun id -> Facts.mem id wanted) needed
-  | Some { version = None; _ } | None -> List.length facts = Facts.cardinal wanted
+  | Some { version = None; _ } | None ->
+    (match positions with
+     | None -> List.length facts = Facts.cardinal wanted
+     | Some selected ->
+       (* A new fact outside the original scene is harmless unless it has
+          a direct relation to the material that is about to be used. *)
+       List.for_all (fun (edge : World.world_edge) ->
+         match Facts.find_opt edge.from_fact_id wanted, Facts.find_opt edge.to_fact_id wanted with
+         | Some (n, _), None | None, Some (n, _) -> not (Positions.mem n selected)
+         | Some _, Some _ | None, None -> true) edges)
 ;;
 
-let current ~reads_keeper ~base_path ~focus wanted =
+let current ~reads_keeper ~base_path ~positions ~focus wanted =
   let* view = View.read ~reads_keeper ~base_path |> Result.map_error (fun _ -> Unavailable) in
   match view with
   | View.Missing -> Error Changed
   | Available { facts; edges; _ } ->
     let add items (fact : World.world_fact) =
       match Facts.find_opt fact.fact_id wanted with
-      | Some (n, revision) when revision = fact.revision ->
+      | Some (n, revision) when revision = fact.revision || not (watched positions n) ->
         let item =
           { state = World.lifecycle_to_string fact.lifecycle; title = fact.claim
           ; detail = Keeper_memory_os_types.category_to_string fact.category; context = None
@@ -145,7 +161,7 @@ let current ~reads_keeper ~base_path ~focus wanted =
     in
     let items = List.fold_left add Numbers.empty facts in
     if Numbers.cardinal items <> Facts.cardinal wanted
-       || not (covers_view ~focus ~wanted ~items ~facts ~edges)
+       || not (covers_view ~positions ~focus ~wanted ~items ~facts ~edges)
     then Error Changed
     else (
       let connect items (edge : World.world_edge) =
@@ -163,13 +179,13 @@ let current ~reads_keeper ~base_path ~focus wanted =
       Ok (List.fold_left connect items edges))
 ;;
 
-let read ~base_path ~reads_keeper ~focus references =
+let resolve ~base_path ~reads_keeper ~focus ~positions references =
   let rec collect changes facts = function
     | [] ->
       (match Numbers.is_empty changes, Facts.is_empty facts with
        | true, true -> Ok Numbers.empty
        | false, true -> history ~reads_keeper ~base_path changes
-       | true, false -> current ~reads_keeper ~base_path ~focus facts
+       | true, false -> current ~reads_keeper ~base_path ~positions ~focus facts
        | false, false -> Error Invalid)
     | (n, Change seq) :: rest ->
       if Numbers.mem seq changes then Error Invalid
@@ -179,4 +195,24 @@ let read ~base_path ~reads_keeper ~focus references =
       else collect changes (Facts.add id (n, revision) facts) rest
   in
   collect Numbers.empty Facts.empty references
+;;
+
+let read ~base_path ~reads_keeper ~focus references =
+  resolve ~base_path ~reads_keeper ~focus ~positions:None references
+;;
+
+let recheck ~base_path ~reads_keeper ~focus references previous coverage =
+  let positions = match coverage, focus with
+    | Catalog, _ | Used _, Some _ -> None
+    | Used ns, None -> Some (Positions.of_list ns)
+  in
+  let* items = resolve ~base_path ~reads_keeper ~focus ~positions references in
+  let agrees n before =
+    match find items n with
+    | None -> false
+    | Some after when watched positions n -> before = after
+    | Some after ->
+      String.equal before.state after.state && before.missing_relation = after.missing_relation
+  in
+  if Numbers.for_all agrees previous then Ok () else Error Changed
 ;;

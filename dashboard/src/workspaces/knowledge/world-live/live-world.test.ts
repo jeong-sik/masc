@@ -467,6 +467,10 @@ it('withholds unreviewed text and citations outside the selected evidence', asyn
     await view.findByText(error)
     expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
   }
+  host.answer = async () => Response.json({ error: 'invalid evidence', code: 'invalid_request' }, { status: 400 })
+  click('지금 해설')
+  await view.findByText(/화면을 새로고침하고 다시 선택/)
+  expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
 })
 
 it('sends only a visible post and its last reply, and withdraws the answer with the post', async () => {

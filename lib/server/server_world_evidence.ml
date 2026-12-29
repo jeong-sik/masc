@@ -48,6 +48,7 @@ type verdict = Supported | Unsupported | Insufficient
 
 type 'a step =
   { prompt : string
+  ; coverage : Ledger.coverage
   ; message : string
   ; schema : Yojson.Safe.t
   ; decode : Yojson.Safe.t -> ('a, string) result
@@ -78,7 +79,7 @@ let nonblank json name =
 ;;
 
 (* A protected value can cross the cut. Always mask a complete field first. *)
-let fit text = String_util.(utf8_truncate ~max_chars:720 ~suffix:"…" text |> to_string)
+let excerpt text = String_util.(utf8_truncate ~max_chars:720 ~suffix:"…" text |> to_string)
 
 let optional name encode = function
   | None -> []
@@ -128,13 +129,13 @@ let observation kind json =
   if not (List.for_all String.is_valid_utf_8 (title :: List.filter_map Fun.id [ ref_id; actor ]))
   then Error "invalid world record"
   else (
-    let field value = string (fit (mask value)) in
+    let field value = string (excerpt (mask value)) in
     let heading =
       [ "kind", string (kind_name kind); "state", string state; "title", field title ]
       @ optional "ref" field ref_id @ optional "actor" field actor
       @ optional "at" integer at @ optional "next" integer next
     in
-    Ok (Observed { kind; state; heading; text = fit text; next; relations = [] }))
+    Ok (Observed { kind; state; heading; text = excerpt text; next; relations = [] }))
 ;;
 
 let record json =
@@ -145,7 +146,9 @@ let record json =
 ;;
 
 let memory (item : Ledger.item) =
-  let field value = string (fit (mask value)) in
+  (* The store already bounds claims. The last clause may carry the
+     exception to a rule, including on the opposing or previous side. *)
+  let field value = string (mask value) in
   let link (link : Ledger.link) =
     `Assoc
       [ "from", integer link.source; "to", integer link.target
@@ -165,7 +168,7 @@ let memory (item : Ledger.item) =
     @ (match item.supporters with [] -> [] | names -> [ "supporters", `List (List.map field names) ])
     @ (match item.links with [] -> [] | links -> [ "relations", `List (List.map link links) ])
   in
-  { kind = Memory; state = item.state; heading; text = fit (mask item.detail)
+  { kind = Memory; state = item.state; heading; text = mask item.detail
   ; next = None; relations = item.links }
 ;;
 
@@ -343,7 +346,7 @@ let sources_property =
   "sources", `Assoc [ "type", string "array"; "items", `Assoc [ "type", string "integer" ] ]
 ;;
 
-let step scene ~prompt ~stage ~input ~properties decode =
+let step scene ~coverage ~prompt ~stage ~input ~properties decode =
   let names = List.map fst properties in
   let schema =
     `Assoc
@@ -356,12 +359,12 @@ let step scene ~prompt ~stage ~input ~properties decode =
     let* _ = Fields.object_fields ~context:stage ~required:names json in
     decode json
   in
-  { prompt; message; schema; decode }
+  { prompt; coverage; message; schema; decode }
 ;;
 
 let select scene { first; last } =
   let headings = List.init (last - first + 1) (fun i -> numbered scene ~details:false (first + i)) in
-  step scene ~prompt:Prompt_names.world_observer_select ~stage:"select"
+  step scene ~coverage:Ledger.Catalog ~prompt:Prompt_names.world_observer_select ~stage:"select"
     ~input:[ "catalog", `List headings ] ~properties:[ sources_property ]
     (citation_numbers ~allowed:(fun n -> n >= first && n <= last))
 ;;
@@ -384,7 +387,7 @@ let narrate scene selected =
     else List.init (Array.length scene.rows) succ
   in
   let allowed = Positions.of_list selected in
-  step scene ~prompt:Prompt_names.world_observer ~stage:"narrate"
+  step scene ~coverage:(Ledger.Used selected) ~prompt:Prompt_names.world_observer ~stage:"narrate"
     ~input:[ evidence scene selected ]
     ~properties:[ "text", `Assoc [ "type", string "string" ]; sources_property ]
     (fun json ->
@@ -412,7 +415,7 @@ let review scene draft =
       ; "enum", `List (List.map string [ "supported"; "unsupported"; "insufficient" ])
       ]
   in
-  step scene ~prompt:Prompt_names.world_observer_review ~stage:"review"
+  step scene ~coverage:(Ledger.Used draft.selected) ~prompt:Prompt_names.world_observer_review ~stage:"review"
     ~input
     ~properties:[ "verdict", verdict ]
     (fun json ->

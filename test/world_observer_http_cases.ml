@@ -273,5 +273,42 @@ let run ~base_path ~serve ~configure ~ask =
   ignore (request 409 (scene [ memory 7 ]) []);
   on_response := (function 2 -> ignore (put other.fact_id "new wording") | _ -> ());
   ignore (request 409 (scene ~focus:(`Int 1) [ current other ])
-    [ narrate "이전 문장" [ 1 ]; supported ])
+    [ narrate "이전 문장" [ 1 ]; supported ]);
+  on_response := ignore;
+  (* The two legal claims share a long prefix. The only thing that
+     distinguishes them is the last sentence. *)
+  let berths = List.init 45 (fun i -> Printf.sprintf "Berth %d opens at noon." (i + 1))
+      |> String.concat " " in
+  let prior = put "wf-rule" (berths ^ " Closed on Sundays.") in
+  let rule = put prior.fact_id (berths ^ " Also open on Sundays.") in
+  let _, sent = request 200 (scene [ change rule ])
+      [ select [ 1 ]; narrate "일요일에도 개방합니다." [ 1 ]; supported ] in
+  List.iter (fun input ->
+    let key = if field "stage" input = "select" then "catalog" else "evidence" in
+    let row = List.hd (entries key input) in
+    check string "the exception remained in the new version" rule.claim (field "title" row);
+    check string "the old restriction remained distinct" prior.claim (field "previous_claim" row)) sent;
+  let unrelated () = put other.fact_id "unrelated edit" in
+  let added () = put "wf-notice" "Today's weather" in
+  let start = put other.fact_id "unrelated notice" in
+  let scene_at_selection = scene [ current rule; current start ] in
+  on_response := (function
+    | 1 -> ignore (unrelated ())
+    | 2 -> ignore (added ())
+    | _ -> ());
+  let answer, calls = request 200 scene_at_selection
+    [ select [ 1 ]; narrate "일요일도 개방" [ 1 ]; supported ] in
+  check (list int) "an unrelated edit does not cancel the chosen rule" [ 1 ] (ids "selected" answer);
+  List.iter (fun call ->
+    let count = List.hd (entries "counts" call) in
+    check int "counts stay attached to the original read" 2 (Json.(member "count" count |> to_int))) calls;
+  let fresh = scene [ current rule; current (unrelated ()); current (added ()) ] in
+  on_response := (function
+    | 1 ->
+      let new_fact = put "wf-new-warning" "Sundays are for maintenance" in
+      ignore (Masc.World_memory_facts.add_edge ~base_path ~now:220. ~actor:"writer"
+        ~from_fact_id:new_fact.fact_id ~to_fact_id:rule.fact_id ~kind:Contradicts ~reason:"closed"
+        |> written)
+    | _ -> ());
+  ignore (request 409 fresh [ select [ 1 ] ])
 ;;

@@ -143,7 +143,8 @@ let call ~net ~clock ~base_path ~slots ~check (step : _ Evidence.step) =
 ;;
 
 let observe ~base_path ~net ~clock ~slots ~check scene =
-  let ask step = call ~net ~clock ~base_path ~slots ~check step in
+  let ask (step : _ Evidence.step) =
+    call ~net ~clock ~base_path ~slots ~check:(fun () -> check step.coverage) step in
   let rec choose page =
     match ask (Evidence.select scene page) with
     | Ok (runtime, ns) -> Ok ([ runtime ], ns)
@@ -167,10 +168,11 @@ let observe ~base_path ~net ~clock ~slots ~check scene =
   let* narrator, draft = ask (Evidence.narrate scene selected) in
   (* Each walk has released its seat before the next begins. A well-formed
      negative verdict is terminal, never a reason to shop for another vote. *)
-  let* reviewer, verdict = ask (Evidence.review scene draft) in
+  let review = Evidence.review scene draft in
+  let* reviewer, verdict = ask review in
   match verdict with
   | Evidence.Supported ->
-    let+ () = check () |> Result.map_error (fun error -> Refused error) in
+    let+ () = check review.coverage |> Result.map_error (fun error -> Refused error) in
     Evidence.publish ~selectors ~narrator ~reviewer draft
   | Evidence.Unsupported -> Error (Refused (withheld "해설과 인용한 기록이 맞지 않아 답을 표시하지 않았습니다."))
   | Evidence.Insufficient -> Error (Refused (withheld "인용한 기록만으로는 답을 뒷받침할 수 없습니다. 다른 근거를 골라 보세요."))
@@ -179,13 +181,13 @@ let observe ~base_path ~net ~clock ~slots ~check scene =
 let invalid _ = Refusal.make Refusal.Code.Invalid_request "장면과 질문을 확인해 주세요."
 let changed () = withheld "선택한 기억이 달라졌거나 확인되지 않습니다. 다시 읽은 뒤 질문해 주세요."
 
-let read_memory ~base_path ~(caller : Auth_gate.authenticated) ~focus references =
+let with_memory ~(caller : Auth_gate.authenticated) read =
   Eio.Fiber.check ();
   match Access.active_binding_state ~permission:Masc_domain.CanAdmin caller.binding with
   | None -> Error (withheld "해설을 요청할 권한을 확인할 수 없습니다.")
   | Some state ->
     let reads_keeper keeper = Access.can_read_keeper_private ~state caller ~keeper in
-    Ledger.read ~base_path ~reads_keeper ~focus references
+    read ~reads_keeper
     |> Result.map_error (function
       | Ledger.Invalid -> invalid ()
       | Changed -> changed ()
@@ -196,14 +198,14 @@ let answer ~base_path ~caller body =
   let* request = Evidence.read body |> Result.map_error invalid in
   let references = Evidence.references request in
   let focus = Evidence.focus request in
-  let read () = read_memory ~base_path ~caller ~focus references in
-  let* ledger = read () in
+  let* ledger = with_memory ~caller (fun ~reads_keeper ->
+    Ledger.read ~base_path ~reads_keeper ~focus references) in
   let* scene = Evidence.prepare request ledger |> Result.map_error invalid in
   (* A model can wait for a seat, retry on another provider or finish after
      access was withdrawn. Never replace an old question's evidence in place. *)
-  let check () =
-    let* current = read () in
-    if Ledger.equal ledger current then Ok () else Error (changed ())
+  let check coverage =
+    with_memory ~caller (fun ~reads_keeper ->
+      Ledger.recheck ~base_path ~reads_keeper ~focus references ledger coverage)
   in
   let* order =
     Runtime_order_slots.resolve ~order:None

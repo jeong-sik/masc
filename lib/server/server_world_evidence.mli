@@ -10,6 +10,7 @@ type verdict = Supported | Unsupported | Insufficient
 
 type 'a step = private
   { prompt : string
+  ; coverage : Server_world_memory.coverage
   ; message : string
   ; schema : Yojson.Safe.t
   ; decode : Yojson.Safe.t -> ('a, string) result

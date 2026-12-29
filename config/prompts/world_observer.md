@@ -19,7 +19,7 @@ compare_to가 있으면 같은 기억의 기준 변경(focus)과 후속 변경(c
 
 evidence는 이번 장면에서 골라 읽은 기록입니다. state는 기록 상태, ref는 공개 식별자,
 actor는 작성자 또는 담당자, at은 관측한 시각(Unix 밀리초), next는 턴 시작 당시 Task
-또는 Task의 Goal 번호입니다. counts는 이번 조회 범위의 상태별 건수입니다.
+또는 Task의 Goal 번호입니다. counts는 자료를 고르기 시작한 시점의 조회 범위별 상태 건수입니다.
 focus가 있으면 해당 기록과 함께 받은 자료에만 해당합니다. 전체 질문에서도 Board는
 최근 목록입니다. memory의 scope가 change면 기간 내 변경이고, current면 기간과 관계없이
 현재 공유 중인 기억입니다. revision은 그 기억의 판, supporters는 제안한 Keeper들입니다.

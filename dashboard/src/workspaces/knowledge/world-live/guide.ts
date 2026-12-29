@@ -183,6 +183,7 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
         if (result.error.status === 413) setProblem(rows.length === 1
           ? '이 기록과 질문이 전송 한도를 넘습니다. 질문을 줄이거나 더 짧은 기록을 골라 주세요.'
           : '자료가 너무 큽니다. 기록을 하나 고르거나 더 짧은 질문을 보내 주세요.')
+        else if (result.error.status === 400) setProblem('질문이나 기록의 형식을 확인할 수 없습니다. 화면을 새로고침하고 다시 선택해 주세요.')
         else if (result.error.kind === 'conflict_cas' || result.error.kind === 'decode') setProblem(result.error.message)
         else setProblem('해설을 받지 못했습니다. 기록과 원문은 계속 볼 수 있습니다.')
       }
@@ -286,7 +287,9 @@ export function Guide({ scene, pick: requested, draft, compose, theme, speaker, 
       ? '서버가 현재 공유 중인 기억과 판, 제안한 Keeper, 연결을 원장에서 확인합니다. '
       : '서버가 변경 번호로 당시 기록을 원장에서 확인합니다. ')}
       ${!pick && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
-      ${pick ? '선택한 기록과 연결 자료' : '선별한 기록'}의 제목과 발췌(각 720자 이내), 질문으로 해설과 근거 검토를 따로 요청합니다.
+      ${(!pick || pick.place === 'memory') && '기억의 문장은 비밀값을 가린 후 전체를 사용합니다. '}
+      ${(!pick || pick.place !== 'memory') && '다른 장소의 제목과 발췌는 각각 720자 이내입니다. '}
+      ${pick ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.
       ${!pick && ' 실시간 해설은 변경 시 분당 최대 한 번 요청합니다. '}외부 모델에 자료가 전송될 수 있고 여러 번의 호출로 비용이 발생할 수 있습니다.</small>
   </section>`
 }

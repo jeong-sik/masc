@@ -42,7 +42,16 @@ val read :
 val find : t -> int -> item option
 (** The item at this position in the original scene, if it was a memory. *)
 
-val equal : t -> t -> bool
+type coverage = Catalog | Used of int list
+
+val recheck :
+  base_path:string -> reads_keeper:(string -> bool) -> focus:int option ->
+  (int * reference) list -> t -> coverage -> (unit, error) result
+(** All original positions must still be readable with the same state for
+    the counts. Once selection is complete, require the exact wording and
+    connections only of the positions used, including counterevidence.
+    A pinned question always checks its full neighbourhood. *)
+
 val missing_relation : t -> bool
 val can_compare : t -> earlier:int -> later:int -> bool
 (** Both changes wrote the same fact, in increasing sequence and revision. *)

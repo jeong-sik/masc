@@ -11,7 +11,7 @@ operator_surface: primary
 각 기록의 n은 이번 요청에서만 쓰는 번호입니다. state가 기록의 상태이고,
 next는 턴 시작 당시 Task 또는 Task의 Goal 번호입니다. 활동이나 도구 호출만으로
 성공이나 완료가 입증되지 않습니다. 작성자의 주장, 실제 관측, 인과관계를 구별하세요.
-건수는 counts의 조회 범위에만 적용됩니다. Board는 최근 목록입니다. memory의 scope가
+건수는 자료 선택을 시작한 시점의 counts에만 적용됩니다. Board는 최근 목록입니다. memory의 scope가
 change면 기간 내 변경이고 current면 현재 공유 중인 기억입니다. supporters는 제안자입니다.
 previous_claim은 바뀌기 전 문장 또는 구체화의 원문이고 opposing_claim은 상충하는 문장입니다.
 relations에 contradicts로 연결된 기억이 서로 충돌합니다. counterevidence는 초안이 인용하지

@@ -366,7 +366,7 @@ class Firecracker:
                               ["/usr/bin/sync", "-f", "/masc-work"], cancellation=Cancellation(),
                               timeout=15, starting=starting)
         if result.trailer["timed_out"]:
-            raise Refusal("guest syncfs timed out on /masc-work")
+            raise WorkspaceSyncFailed("guest syncfs timed out on /masc-work")
         if not result.ok:
             raise WorkspaceSyncFailed("guest syncfs exited unsuccessfully on /masc-work")
 

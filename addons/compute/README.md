@@ -157,15 +157,17 @@ the guest. The SSH master can stay connected across VM stops. Every active
 command holds a lease until its channel closes. Background processes outside
 that channel cannot hold the VM. Keep important files in the work directory.
 Memory, temporary files and running processes disappear on stop. If the
-agent has died, the worker logs unconfirmed writeback and preserves the
-disk for journal recovery. Check recent output before using it. A live
-agent reporting a writeback error holds its slot through the retry.
+agent is unreachable, reports an I/O error or times out during a flush,
+the worker retains the disk and logs unconfirmed
+writeback even after it releases the VM. Check recent output against its
+source or rebuild it. A later successful sync cannot restore lost bytes.
 
 The command holds its normal Keeper timeout. The worker reserves the same
 CPU and memory for a workspace as for a job of that profile, once per VM.
 Other work can reclaim an idle workspace before its idle interval ends.
-Cold starts leave room for queued jobs. On a worker restart each leftover
-guest holds its actual CPU and memory while the worker reclaims it, even if
+Cold starts leave room for queued jobs that fit after idle VMs return.
+On a worker restart each leftover guest holds its actual CPU and memory
+while the worker reclaims it, even if
 its profile has changed. Other work can use the remaining capacity.
 When all capacity is active, a new workspace request can be refused before
 the shim receives input. The job queue remains available. An interrupted
@@ -182,6 +184,18 @@ workspace inventory is keyed by the absolute worker state directory with
 state_dir=/home/compute/.local/state/masc-compute
 workspace=$(printf '%s' "$state_dir/workspaces" | md5sum | cut -d' ' -f1)
 masc-firecracker list --workspace "$workspace"
+```
+
+If a release remains unconfirmed, inspect the worker logs, free space and
+the current generation. The worker keeps retrying while it holds that
+slot. For a stuck VM, stop new requests, verify no channels are in use
+and check the generation again. As a last resort the operator can remove
+only that generation. This can lose unwritten data. The work volume stays
+on disk and the next release attempt can return the slot.
+
+```sh
+masc-firecracker delete --force --workspace "$workspace" --keeper builder \
+  --generation "$generation" builder
 ```
 
 To verify a rollout, write a file in the new Keeper, wait for the workspace

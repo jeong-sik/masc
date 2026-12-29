@@ -8,12 +8,12 @@ from dataclasses import dataclass, replace
 from enum import Enum, auto
 from http.client import HTTPException
 import logging
-from threading import Condition, Thread
+from threading import Condition, Thread, current_thread
 import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import GuestHandshakeTimeout, GuestTransportError, Profile, WorkspaceSyncFailed
+from compute_guest import GuestTransportError, Profile, WorkspaceSyncFailed
 
 
 @dataclass(frozen=True)
@@ -59,19 +59,22 @@ class Idle:
     since: float
 
 
-def flush_workspace(backend: Backend, name: str, guest: dict) -> bool:
+class Writeback(Enum):
+    NOT_REQUIRED = auto()
+    CONFIRMED = auto()
+    UNCONFIRMED = auto()
+
+
+def flush_workspace(backend: Backend, name: str, guest: dict) -> Writeback:
     try:
         backend.sync_guest(guest, starting=False)
-    except GuestHandshakeTimeout:
-        # No command was sent. Keep the guest and retry the readiness check.
-        raise
-    except (GuestTransportError, WorkspaceSyncFailed) as error:
-        # Keep the disk for recovery. Another sync can miss an error that the
-        # filesystem already reported, so it cannot confirm this writeback.
+    except (GuestTransportError, WorkspaceSyncFailed, OSError) as error:
+        # Another syncfs on a new descriptor can succeed after an I/O
+        # error without recovering the lost data. Never clear this result.
         logging.warning("Workspace %s generation %s writeback unconfirmed: %s",
                         name, guest["generation"], error)
-        return False
-    return True
+        return Writeback.UNCONFIRMED
+    return Writeback.CONFIRMED
 
 
 @dataclass
@@ -98,7 +101,26 @@ class Workspaces:
         self.changed = changed
         self.allocations: dict[str, Allocation] = {}
         self.stopping = False
-        self.recoveries: list[Thread] = []
+        self.recoveries: set[Thread] = set()
+
+    def _recover_async(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
+        # Called under the condition. The reservation stays visible while a
+        # recovery runs, without tying an SSH request to its retry loop.
+        def recover():
+            try:
+                self._release(name, entry, backend, flush=flush)
+            finally:
+                with self.changed:
+                    self.recoveries.discard(current_thread())
+                    self.changed.notify_all()
+
+        thread = Thread(target=recover, name="recover-" + name)
+        thread.start()
+        self.recoveries.add(thread)
+
+    def wait_for_recovery(self):
+        with self.changed:
+            self.changed.wait_for(lambda: not self.recoveries)
 
     def recover(self, prior: list[PriorGuest]):
         # Install every reservation before the job scheduler starts. A slow
@@ -107,14 +129,16 @@ class Workspaces:
             for row in prior:
                 entry = Allocation(row.cpus, row.memory_mib, Phase.RELEASING, row.guest, users=0)
                 self.allocations[row.name] = entry
-                thread = Thread(target=self._release, name="recover-" + row.name,
-                                args=(row.name, entry, row.backend), kwargs={"flush": row.running})
-                self.recoveries.append(thread)
-                thread.start()
+                self._recover_async(row.name, entry, row.backend, flush=row.running)
 
     def reserved(self) -> tuple[int, int]:
         return (sum(a.cpus for a in self.allocations.values()),
                 sum(a.memory_mib for a in self.allocations.values()))
+
+    def reclaimable(self) -> tuple[int, int]:
+        entries = [a for a in self.allocations.values()
+                   if a.phase == Phase.RELEASING or (a.phase == Phase.READY and a.idle is not None)]
+        return sum(a.cpus for a in entries), sum(a.memory_mib for a in entries)
 
     def make_room(self, cpus: int, memory: int) -> bool:
         """Under the scheduler lock, ask only sufficiently many idle guests to yield."""
@@ -165,14 +189,14 @@ class Workspaces:
             raise Refusal("workspace service is stopping")
 
     def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
-        writeback_confirmed = None
+        # Readiness and sync already have their own deadlines. Only repeat
+        # the generation-pinned teardown if its result was unconfirmed.
+        writeback = (flush_workspace(backend, name, entry.guest)
+                     if flush and entry.guest is not None else Writeback.NOT_REQUIRED)
         while True:
             try:
-                if flush and entry.guest is not None:
-                    writeback_confirmed = flush_workspace(backend, name, entry.guest)
-                    flush = False
                 backend.release_guest(name, entry.guest)
-            except (GuestHandshakeTimeout, HTTPException, OSError, ValueError):
+            except (HTTPException, OSError, ValueError):
                 logging.exception("Workspace %s release unconfirmed, retaining capacity", name)
                 with self.changed:
                     entry.phase = Phase.UNCONFIRMED
@@ -183,8 +207,9 @@ class Workspaces:
                 with self.changed:
                     del self.allocations[name]
                     self.changed.notify_all()
-                if writeback_confirmed is False:
-                    logging.warning("Workspace %s released with writeback unconfirmed, work disk retained", name)
+                if writeback == Writeback.UNCONFIRMED:
+                    logging.warning("Workspace %s released with writeback unconfirmed, inspect the work disk", name,
+                                    extra={"writeback": writeback})
                 else:
                     logging.info("Workspace %s released, work disk retained", name)
                 return
@@ -194,18 +219,21 @@ class Workspaces:
             entry.users -= 1
             if entry.users:
                 return
-            if entry.phase == Phase.READY:
-                stamp = entry.idle = Idle(time.monotonic())
-                self.changed.notify_all()
-                self.changed.wait_for(
-                    lambda: entry.idle is not stamp or entry.phase == Phase.RELEASING or self.stopping,
-                    timeout=spec.idle_sec,
-                )
-                if entry.idle is not stamp:
-                    return
-            flush = entry.phase != Phase.STARTING
+            if entry.phase != Phase.READY:
+                flush = entry.phase != Phase.STARTING
+                entry.phase = Phase.RELEASING
+                self._recover_async(name, entry, backend, flush=flush)
+                return
+            stamp = entry.idle = Idle(time.monotonic())
+            self.changed.notify_all()
+            self.changed.wait_for(
+                lambda: entry.idle is not stamp or entry.phase == Phase.RELEASING or self.stopping,
+                timeout=spec.idle_sec,
+            )
+            if entry.idle is not stamp:
+                return
             entry.phase = Phase.RELEASING
-        self._release(name, entry, backend, flush=flush)
+        self._release(name, entry, backend, flush=True)
 
     @contextmanager
     def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend) -> Iterator[dict]:

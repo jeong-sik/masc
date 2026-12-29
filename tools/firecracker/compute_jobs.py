@@ -260,8 +260,7 @@ class Jobs:
         with self.changed:
             self.changed.wait_for(lambda: not self.active)
         self.scheduler.join()
-        for thread in self.workspaces.recoveries:
-            thread.join()
+        self.workspaces.wait_for_recovery()
         self.db.close()
 
     @contextmanager
@@ -323,11 +322,15 @@ class Jobs:
         # job asked us to free. Keep spare CPU and RAM available to others.
         with self.changed:
             cpus, memory = self.free_resources()
-            pending = self.db.execute("""
-                SELECT COALESCE(sum(cpus), 0), COALESCE(sum(memory_mib), 0)
-                FROM jobs WHERE phase=?
-            """, (Phase.QUEUED,)).fetchone()
-            return cpus - pending[0], memory - pending[1]
+            yielding_cpus, yielding_memory = self.workspaces.reclaimable()
+            # A queued job larger than the available and reclaimable slots
+            # cannot use them yet. Leave those slots open for smaller work.
+            for row in self.db.execute("SELECT cpus, memory_mib FROM jobs WHERE phase=? ORDER BY rowid",
+                                       (Phase.QUEUED,)):
+                if row[0] <= cpus + yielding_cpus and row[1] <= memory + yielding_memory:
+                    cpus -= row[0]
+                    memory -= row[1]
+            return cpus, memory
 
     def available_profiles(self) -> dict:
         with self.changed:

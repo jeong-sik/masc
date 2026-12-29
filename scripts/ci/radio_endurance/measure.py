@@ -117,6 +117,7 @@ async def serve(station,client,children):
               "latest_bytes":[tv[3],radio[3]],"files":len(sizes),"bytes":sum(sizes),
               "rss_kib":peak(Path("/proc",str(child.pid))),"confirmed":row["viewers"],"painted":row["painted"],
               "last_interval":row["output"].get("last_interval"),
+              "input_cap":row["output"].get("input_fps_limit"),"reductions":row["output"].get("input_reductions"),
               "encoder_late_ms":row["output"].get("encoder_late_ms"),"worst_encoder_late_ms":row["output"].get("max_encoder_late_ms"),
               "largest_jpeg_bytes":row.get("largest_jpeg_bytes"),"jpeg_limit_bytes":row.get("jpeg_limit_bytes"),
               "ack_ms":row["paint_delay_ms"],"accepted":row["accepted"],"held":row["output"]["held_frames"],
@@ -169,7 +170,14 @@ async def serve(station,client,children):
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(observe())
             tasks.create_task(trouble())
+        tail=time.monotonic()
         assert await asyncio.wait_for(recorder.wait(),90)==0
+        experiment["analysis_and_tail_s"]=round(time.monotonic()-tail,3)
+        final=await transmission("main")
+        end=final["output"]
+        assert end["state"]=="live" and end["playlists"]==mainlinks
+        experiment["after_analysis"]={k:v for k,v in end.items() if k!="playlists"}
+        save("failure.json",experiment)
         report=json.loads((out/"recording/measurement.json").read_text())
         for ch in owned: assert station.store.current_segment(ch)["id"]==owned[ch]
         node.stdin.write(b"finish\n")

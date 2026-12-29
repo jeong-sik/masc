@@ -87,7 +87,7 @@ async def trial(home,profile):
     pcm=array("h",run("-i",str(tv),"-map","0:a","-f","s16le","pipe:1"))
     def cycles(at):
         return sum(x<=0<y for x,y in pairwise(pcm[at*48000:(at+1)*48000]))
-    start,stop=(3.052,3.070) if fps==12 else (3.038,3.046)
+    start,stop={12:(3.052,3.070),24:(3.038,3.046),30:(3.036,3.040)}[fps]
     cut=fps*3
     details.update(decoded_frames=len(rgb),colors=rgb[cut-1:cut+2],first_hz=cycles(1),next_hz=cycles(8),
                    middle_peak=max(map(abs,pcm[round(start*48000):round(stop*48000)])))
@@ -99,9 +99,10 @@ async def trial(home,profile):
     assert details["middle_peak"]<8 and enc.slate_frames==1
     if row:=details["observed_interval"]:
         assert row=={"seconds":2,"end_frame":4*fps,"fresh":1,"slate":1,"held":2*fps-2,"silent":1},row
-for profile in ("studio","hd"):
-    if profile=="hd":
-        out=out/"hd"
+root=out
+for profile in ("studio","hd","full-hd"):
+    if profile!="studio":
+        out=root/profile
         out.mkdir()
         details={}
     with tempfile.TemporaryDirectory() as tmp:

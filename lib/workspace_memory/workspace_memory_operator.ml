@@ -3,27 +3,13 @@ module Owners = Map.Make (String)
 
 open Result.Syntax
 
-let reader () =
-  let caller = Keeper_access.Operator_keeper_turn in
-  let scope = Keeper_access_scope.Private_read in
-  match Runtime_account_access.keeper_access_environment () with
-  | Runtime_account_access.No_keeper_access -> Error "Keeper access is unavailable"
-  | Test_operator_access -> Ok (fun keeper -> Keeper_access.check_in_process ~caller ~scope ~keeper)
-  | Multi_account_zone zone ->
-    match Authz_zone.read zone with
-    | Error reason -> Error (Keeper_access.refusal_to_string (Keeper_access.Unjudged reason))
-    | Ok trusted ->
-      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-      Ok (fun keeper -> Keeper_access.check ~state ~caller ~scope ~keeper)
-;;
-
 type t = bool Owners.t
 
 let allowed scope keeper = Owners.find_opt keeper scope = Some true
 let ledger scope raw = Ledger.for_reader ~reads_keeper:(allowed scope) raw
 
 let capture (raw : Ledger.reconciliation) =
-  let* reads = reader () in
+  let* reads = Keeper_access.operator_reader () in
   let add scope fact =
     let keeper = Ledger.fact_keeper_id fact in
     if Owners.mem keeper scope then scope else Owners.add keeper (reads keeper) scope
@@ -54,7 +40,7 @@ let capture (raw : Ledger.reconciliation) =
 ;;
 
 let confirm scope =
-  let* reads = reader () in
+  let* reads = Keeper_access.operator_reader () in
   if Owners.for_all (fun keeper prior -> Bool.equal (reads keeper) prior) scope then Ok ()
   else Error "workspace memory reader permissions changed"
 ;;

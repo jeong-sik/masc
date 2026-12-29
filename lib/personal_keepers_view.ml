@@ -22,11 +22,13 @@ let load state user_id = of_owned (Authz_keeper.owned state user_id)
 
 module K = Authz_record.Kind
 
-let changes_personal_keepers = function
+type audience = Personal_list | Shared_reader
+
+let changes_keepers audience = function
   (* A hold can stop the owner acting. The publication does not name
      its subject, so shared records need a fresh visibility check. *)
   | Authz_zone.Held -> true
-  | Authz_zone.Stopped (_ : Authz_zone.uncertain) -> false
+  | Authz_zone.Stopped (_ : Authz_zone.uncertain) -> audience = Shared_reader
   | Authz_zone.Recorded kind ->
     (match kind with
      (* The person made a Keeper, gave it a Runtime or set who reads it. *)
@@ -35,7 +37,7 @@ let changes_personal_keepers = function
         The reader setting alone does not say if the pool can read it. *)
      | K.Principal | K.Revocation_cancel -> true
      (* A Keeper of the operator is on no person's list. *)
-     | K.Operator_keeper -> false
+     | K.Operator_keeper -> audience = Shared_reader
      (* A Keeper keeps its owner, and the Runtime it was given stays in its
         record after that Runtime can no longer be used. *)
      | K.Admission -> false
@@ -55,6 +57,9 @@ let changes_personal_keepers = function
      | K.Local_recovery -> false)
 ;;
 
-let subscribe_changed changed =
-  Authz_zone.subscribe (fun publication -> if changes_personal_keepers publication then changed ())
+let subscribe audience changed =
+  Authz_zone.subscribe (fun publication -> if changes_keepers audience publication then changed ())
 ;;
+
+let subscribe_changed = subscribe Personal_list
+let subscribe_reader_changes = subscribe Shared_reader

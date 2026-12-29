@@ -458,9 +458,9 @@ let test_search_reset_and_retry () =
 ;;
 
 let test_operator_scope_for_both_steps () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
     let module Rbac = Masc_test_rbac_fixture in
-    Rbac.with_fixture ~base_path ~operator_keepers:["pilot"; "harbor"] (fun people ->
+    Rbac.with_fixture ~base_path ~operator_keepers:["pilot"; "harbor"] @@ fun people ->
       let person = "worker-keeper" and keeper_id = "keeper-w" in
       Rbac.create_person_keeper people ~owner:people.worker_user_id ~keeper_id ~engine_name:person;
       let set readers =
@@ -498,7 +498,7 @@ let test_operator_scope_for_both_steps () =
       commit_facts ~base_path ~keeper_id:"pilot" [published];
       commit_facts ~base_path ~keeper_id:person [private_claim];
       commit_facts ~base_path ~keeper_id:"unregistered" ["berth"];
-      run_scene ~sw ~clock ~base_path ~config (fun () ->
+      run_scene ~sw ~clock ~base_path ~config @@ fun () ->
         check bool "no other readable source means no search" true (Atomic.get searches = []);
         check (list (list string)) "only operator-readable subjects" [[published]] (assigned ());
         after_pass ~clock base_path (fun () ->
@@ -519,7 +519,11 @@ let test_operator_scope_for_both_steps () =
           (List.hd (Atomic.get requests));
         let ledger = get (Ledger.load ~base_path) in
         check int "the reader projection never replaces the full ledger" 4
-          (List.length (Ledger.dispositions ledger)))))
+          (List.length (Ledger.dispositions ledger));
+        after_pass ~clock base_path (fun () ->
+          Rbac.register_operator_keeper people "unregistered");
+        check (list string) "operator registration wakes the previously unreadable source"
+          ["berth"] (List.hd (List.rev (assigned ())))
 ;;
 
 let test_search_lane_replaced () =

@@ -233,6 +233,12 @@ val caller_of_keeper_turn : string -> caller
     memory that Keepers share asks it for each Keeper a fact came from. *)
 val reads_in_turn_of : string -> string -> bool
 
+(** One synchronous read of the common operator Keeper scope for a scheduled
+    job. Uses [Private_read] for [Operator_keeper_turn], independent of any
+    administrator's personal Keepers. An uncertain zone returns an error.
+    Discard the reader after projection and ask again before dispatch. *)
+val operator_reader : unit -> (string -> bool, string) result
+
 (** Why an operator's editor does not open a Keeper's definition. *)
 type definition_refusal =
   | Persons_keeper  (** Only the owner sets the definition of a Person Keeper. *)

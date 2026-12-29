@@ -1155,11 +1155,8 @@ let listen_for_readers ~sw owner =
   let signal () =
     if not (Atomic.exchange pending true) then Eio.Semaphore.release changed
   in
-  let unsubscribe_people = Personal_keepers_view.subscribe_changed signal in
-  let unsubscribe_operators = Authz_zone.subscribe (function
-    | Authz_zone.Recorded Authz_record.Kind.Operator_keeper | Stopped _ -> signal ()
-    | Held | Recorded _ -> ()) in
-  Eio.Switch.on_release sw (fun () -> unsubscribe_people (); unsubscribe_operators ());
+  let unsubscribe = Personal_keepers_view.subscribe_reader_changes signal in
+  Eio.Switch.on_release sw unsubscribe;
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec wait () =
       Eio.Semaphore.acquire changed;

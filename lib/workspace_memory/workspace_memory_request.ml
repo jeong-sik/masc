@@ -374,7 +374,8 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
         in
         match prepare ~search:Selected_only ~pending:batch.selected ~measure with
         | Error (Exceeds_frame _ | Measure_failed _) -> originals ()
-        | Error _ as error -> error
+        | Error (Render_failed _ | Index_unavailable _ | Invalid_batch _ | Invalid_size _) as error ->
+          error
         | Ok None -> Ok None
         | Ok (Some subset) ->
           match search_prompt subset with

@@ -37,7 +37,7 @@ let project (snapshot : Changes.balance_snapshot) =
 (* The facts and their change evidence come from one SQLite read transaction. *)
 let read ~base_path =
   let open Result.Syntax in
-  let* reads_keeper = Workspace_memory_operator.reader () in
+  let* reads_keeper = Keeper_access.operator_reader () in
   match Changes.read_balance_snapshot ~reads_keeper ~base_path with
   | Ok snapshot -> Ok (project snapshot)
   | Error (World_memory_db.Db_unavailable _) -> Error "World Memory database is unavailable"

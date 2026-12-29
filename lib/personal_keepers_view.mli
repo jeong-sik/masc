@@ -27,3 +27,8 @@ val of_owned : (Authz_types.Keeper_id.t * Authz_keeper_state.keeper) list -> kee
     [changed] runs on the writer inside the zone, so it must not block or
     suspend. *)
 val subscribe_changed : (unit -> unit) -> unit -> unit
+
+(** A reader of the shared pool must also observe Operator Keeper
+    registration and a stopped authorization store. The callback has the
+    same non-blocking contract as {!subscribe_changed}. *)
+val subscribe_reader_changes : (unit -> unit) -> unit -> unit

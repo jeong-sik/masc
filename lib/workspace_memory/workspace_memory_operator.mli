@@ -1,10 +1,6 @@
 (** Keeper authority of a workspace job that serves the operator across
     sessions. An individual administrator's private Keepers are not included. *)
 
-val reader : unit -> (string -> bool, string) result
-(** One synchronous read of the published authorization state. An uncertain
-    zone is an error, not evidence that any source disappeared. *)
-
 type t
 
 val capture :

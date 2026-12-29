@@ -346,6 +346,84 @@ def tables(document: dict[str, object]) -> list[dict[str, object]]:
     return found
 
 
+def without_media(node: object, held: list[dict[str, object]]) -> object:
+    """[node] without the tables and pictures inside it. They go to [held] in their order."""
+    match node:
+        case dict():
+            return {key: without_media(value, held) for key, value in node.items()}
+        case list():
+            kept: list[object] = []
+            for item in node:
+                match item:
+                    case {"t": "Image"}:
+                        held.append({"t": "Para", "c": [item]})
+                    case {"t": "Table" | "Figure"}:
+                        held.append(item)
+                    case _:
+                        kept.append(without_media(item, held))
+            return kept
+        case _:
+            return node
+
+
+def has_words(node: object) -> bool:
+    match node:
+        case {"t": "Str" | "Code" | "CodeBlock" | "Math"}:
+            return True
+        case dict():
+            return any(map(has_words, node.values()))
+        case list():
+            return any(map(has_words, node))
+        case _:
+            return False
+
+
+def slide_blocks(blocks: list[dict[str, object]]) -> Iterator[dict[str, object]]:
+    def text(found: list[dict[str, object]]) -> str:
+        return " ".join(plain(Reader(lambda _: False).blocks(found)).split())
+
+    for block in blocks:
+        match block:
+            case {"t": "Div", "c": [_, list(inner)]}:
+                yield from slide_blocks(inner)
+            case {"t": "Figure", "c": [_, [_, list(caption)], list(inner)]}:
+                yield from slide_blocks(caption)
+                said = text(caption)
+                for part in slide_blocks(inner):
+                    match part:
+                        # A slide shows the alternative text under its picture.
+                        case {"t": "Para", "c": [{"t": "Image", "c": [shape, list(alt), target]}]} if (
+                            text([{"t": "Plain", "c": alt}]) == said
+                        ):
+                            yield {"t": "Para", "c": [{"t": "Image", "c": [shape, [], target]}]}
+                        case _:
+                            yield part
+            case {"t": "Para" | "Plain", "c": [{"t": "Image"} as picture]}:
+                yield {"t": "Para", "c": [picture]}
+            case _:
+                held: list[dict[str, object]] = []
+                rest = without_media(block, held)
+                if not held:
+                    yield block
+                    continue
+                if isinstance(rest, dict) and has_words(rest):
+                    yield rest
+                yield from slide_blocks(held)
+
+
+def slides(document: dict[str, object]) -> dict[str, object]:
+    """The same document with each table and picture as a block of its own.
+
+    pandoc leaves one out of its slides, without a word, when a list, a
+    quotation, a figure or a line of text holds it. Here it follows its holder.
+    """
+    match document:
+        case {"blocks": list(blocks)}:
+            return {**document, "blocks": list(slide_blocks(blocks))}
+        case _:
+            raise ValueError("expected a pandoc document")
+
+
 def with_embedded_pictures(node: object, pictures: dict[str, str]) -> object:
     """The same document with the data URI of each picture in place of its path."""
     match node:

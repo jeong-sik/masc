@@ -365,6 +365,44 @@ class PageTests(unittest.TestCase):
         ]}
         self.assertEqual([sheet["name"] for sheet in page_blocks.tables(document)], ["Sheet 1", "지점별", "요약"])
 
+    def test_a_slide_gets_each_table_and_picture_as_its_own_block(self) -> None:
+        def picture(name: str, alt: str = "") -> dict[str, object]:
+            return {"t": "Image", "c": [["", [], []], words(alt), [f"media/{name}.png", ""]]}
+
+        def figure(caption: str, *inner: dict[str, object]) -> dict[str, object]:
+            return {"t": "Figure", "c": [["", [], []], [None, [para(caption)]], list(inner)]}
+
+        def seen(blocks: list[dict[str, object]]) -> list[object]:
+            shown: list[object] = []
+            for block in blocks:
+                match block:
+                    case {"t": "Para", "c": [{"t": "Image", "c": [_, alt, [path, _]]}]}:
+                        shown.append((path, "".join(word["c"] for word in alt)))
+                    case {"t": "Table"}:
+                        shown.append([[cell[0]["c"][0]["c"] for cell in row] for row in page_blocks.table_rows(block)])
+                    case _:
+                        shown += self.lines(block)
+            return shown
+
+        held = table([(1, 1, "값")])
+        in_cell = table([(1, 1, "칸")])
+        in_cell["c"][4][0][3][0][1][0][4].append({"t": "Plain", "c": [picture("cell")]})
+        for name, block, expected in (
+            ("chart", figure("건수", {"t": "Plain", "c": [picture("chart", "건수")]}, para("원본"), held),
+             ["건수", ("media/chart.png", ""), "원본", [["값"]]]),
+            ("captioned picture", figure("설명", {"t": "Plain", "c": [picture("a", "다른 말")]}),
+             ["설명", ("media/a.png", "다른 말")]),
+            ("list", {"t": "BulletList", "c": [[para("가"), held], [para("나")]]}, ["- 가", "- 나", [["값"]]]),
+            ("gallery", {"t": "BulletList", "c": [[{"t": "Plain", "c": [picture("a")]}], [{"t": "Plain", "c": [picture("b")]}]]},
+             [("media/a.png", ""), ("media/b.png", "")]),
+            ("quotation", {"t": "BlockQuote", "c": [held]}, [[["값"]]]),
+            ("line of text", {"t": "Para", "c": [*words("앞"), picture("a"), *words("뒤")]}, ["앞뒤", ("media/a.png", "")]),
+            ("table cell", in_cell, [[["칸"]], ("media/cell.png", "")]),
+        ):
+            with self.subTest(name):
+                document = page_blocks.slides({"meta": {}, "blocks": [block, para("끝")]})
+                self.assertEqual(seen(document["blocks"]), [*expected, "끝"])
+
     def test_an_html_file_holds_its_stored_pictures_and_no_others(self) -> None:
         known, unknown = "a" * 64, "b" * 64
         with tempfile.TemporaryDirectory() as directory:

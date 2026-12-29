@@ -107,9 +107,12 @@ class DraftRoundtrip(unittest.TestCase):
             self.assertIn(color * 8, pixels, f"the page's {name} is not on the PDF")
         for name in ("page.docx.md", "page.pptx.md", "page.hwpx.md", "page.hwp.md", "page.md"):
             text = (root / name).read_text(encoding="utf-8")
+            # The reader of a slide puts a space between a number and the Korean after it.
+            joined = "".join(text.split())
             with self.subTest(name):
-                for word in ("운영 보고", "지점별", "서울", "12", "접힌 설명", "그림을 불러오지 못했습니다", "월별 건수", "11월"):
-                    self.assertIn(word, text)
+                # Only the table behind the chart has a row for October.
+                for word in ("운영보고", "지점별", "서울", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월"):
+                    self.assertIn(word, joined)
                 self.assertNotIn("매출12억", text)
                 self.assertNotIn("스크립트", text)
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
@@ -129,7 +132,7 @@ class DraftRoundtrip(unittest.TestCase):
         page = (root / "page.html").read_text(encoding="utf-8")
         self.assertIn("data:image/png;base64,", page)
         self.assertNotIn("/api/v1/attachments/", page)
-        for name, folder in (("page.docx", "word/media/"), ("page.hwpx", "BinData/")):
+        for name, folder in (("page.docx", "word/media/"), ("page.pptx", "ppt/media/"), ("page.hwpx", "BinData/")):
             with zipfile.ZipFile(root / name) as document:
                 pictures = [entry for entry in document.namelist() if entry.startswith(folder)]
             self.assertEqual(len(pictures), 3, f"{name}: {pictures}")

@@ -122,6 +122,9 @@ it.each([404, 403])('goes along with the answer when the conversation lookup ret
   await press('화면')
   await press('더 크게')
   await waitFor(() => expect(pending()).toEqual([]))
+  await press('남긴 말: 더 크게')
+  await screen.findByText(/답을 맡기면 함께 갑니다/)
+  await press('그만두기')
   await press('이대로 좋습니다')
   await press('맡기기')
 
@@ -134,19 +137,26 @@ it.each([404, 403])('goes along with the answer when the conversation lookup ret
 })
 
 it.each([
-  { state: 'Queued', brings: false },
+  { state: 'Queued', readable: true, brings: false },
+  // It was seen to go before the person lost the way into that conversation.
+  { state: 'Queued', readable: false, brings: false },
   // Nobody has heard of it, and it still lies on the picture.
-  { state: 'Cancelled', brings: true },
-] as const)('asks what became of the message of a word before an answer brings it: $state', async ({ state, brings }) => {
+  { state: 'Cancelled', readable: true, brings: true },
+] as const)('brings a word with the answer unless its message does: $state, readable $readable', async ({ state, readable, brings }) => {
   openDraft()
   await leave('더 크게')
   await waitFor(() => expect(sent()).toHaveLength(1))
   sent()[0]!.state = state
   const round = aRound('slow-bread', 3, { 4: shots }, [4], { at: bread.pins![0]!.at })
   bread.rounds = [round]
+  way = (url, init) => (!readable && url.includes('/chat/operations/')
+    ? Response.json({ error: 'forbidden' }, { status: 403 }) : chats.fetch(url, init))
 
   cleanup()
   openAt(designQuestionLink(board, round))
+  await press('남긴 말: 더 크게')
+  await screen.findByText(brings ? /답을 맡기면 함께 갑니다/ : /miller에게 보냈습니다/)
+  await press('그만두기')
   await press('이대로 좋습니다')
   await press('맡기기')
 

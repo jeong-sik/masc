@@ -74,7 +74,7 @@ export function answersFor(
 }
 
 /** The words that people left on the pictures, for an answer that brings them along. */
-export interface LeftWords {
+interface LeftWords {
   /** Those of them that nothing else brings to a Keeper. */
   unsent(design: Design, pins: readonly Pin[]): Promise<Result<readonly Pin[], string>>
   /** They went with an answer, and nothing else is to bring them. */

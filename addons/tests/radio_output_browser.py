@@ -216,6 +216,7 @@ class OutputExercise:
             master_pin = pins[0]
         layout = 'audio = "stereo"\n' if self.channels == 2 else ""
         self.profile.write_text(f'[channels.main]\nprofile = "{self.format}"\n{layout}approved_sha256 = {json.dumps(pins)}\n')
+        self.grant = self.profile.read_text()
         self.profile.chmod(0o600)
         local = "local:" + hashlib.sha256(b"studio test path").hexdigest()
         self.track = "calibrate01"
@@ -245,6 +246,13 @@ class OutputExercise:
         await self.relay.start_server()
         await asyncio.wait_for(self.relay.app[SCHEDULE_CHECKED].wait(), 5)
         return origin
+
+    def change_grant(self, restore: bool) -> None:
+        if restore:
+            self.profile.write_text(self.grant)
+        else:
+            keep = hashlib.sha256((self.home / "test_announcer.mp3").read_bytes()).hexdigest()
+            self.profile.write_text(self.grant.partition("approved_sha256")[0] + f'approved_sha256 = ["{keep}"]\n')
 
     async def stage(self, action: str) -> None:
         show = action != "clear"

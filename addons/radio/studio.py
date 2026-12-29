@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import secrets
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import TypeGuard
@@ -144,6 +146,13 @@ def install(
     studios = Studios(on_air, clock)
     checking = asyncio.Lock()
     automatic = _auto_bundle(file)
+    revision_key = secrets.token_bytes(32)
+
+    def input_revision(channel: str, permit: Permit) -> str:
+        # The console needs to recognise a changed grant without seeing
+        # filenames, approved digests, or an identifier usable across restarts.
+        fields = (channel, *map(str, permit.channel.format().values()), *sorted(permit.channel.approved))
+        return hashlib.blake2s("\0".join(fields).encode(), key=revision_key, digest_size=16).hexdigest()
 
     def require_local(request: web.Request) -> None:
         if not direct(request):
@@ -174,6 +183,7 @@ def install(
             "auto_scenes": bool(automatic),
             "simulcast": "available" if isinstance(permission, Permit) else permission,
             "profile": permission.channel.format() if isinstance(permission, Permit) else None,
+            "input_revision": input_revision(channel, permission) if isinstance(permission, Permit) else None,
             "transmission": room.readings() if room else None,
         })
 
@@ -224,7 +234,8 @@ def install(
                     or (programme.until is not None and clock() >= programme.until)):
                 raise web.HTTPConflict()
             return web.json_response({
-                "channel": channel, "segment": programme.fields["segment"], "at": at, **result,
+                "channel": channel, "segment": programme.fields["segment"], "at": at,
+                "input_revision": input_revision(channel, permit), **result,
             }, headers={"Cache-Control": "no-store"})
 
     async def connect(request: web.Request) -> web.WebSocketResponse:

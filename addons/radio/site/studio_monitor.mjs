@@ -7,11 +7,12 @@ export function outputMonitor(t) {
   const result = $("sample-result");
   let selection, pending;
 
-  function clearSample() {
+  function clearSample(disable = true) {
     selection = null;
     pending?.abort();
     pending = null;
-    sample.disabled = true;
+    sample.disabled = disable;
+    sample.removeAttribute("aria-disabled");
     result.textContent = "";
     result.removeAttribute("data-signal");
   }
@@ -28,21 +29,38 @@ export function outputMonitor(t) {
 
   sample.onclick = async () => {
     if (!selection || pending) return;
-    const { channel, segment } = selection;
+    const { channel, segment, revision } = selection;
     const controller = new AbortController();
     pending = controller;
     const timeout = setTimeout(() => controller.abort(), 8000);
-    sample.disabled = true;
+    // Keep keyboard focus while the outstanding request owns the button.
+    sample.setAttribute("aria-disabled", "true");
     result.removeAttribute("data-signal");
     result.textContent = t("Measuring input…", "입력 확인 중…");
     try {
       const response = await fetch("/studio/signal?ch=" + encodeURIComponent(channel), {
         cache: "no-store", signal: controller.signal, headers: { "X-Studio-Check": "input" },
       });
-      if (!response.ok) throw new Error();
+      if (pending !== controller) return;
+      if (!response.ok) {
+        switch (response.status) {
+          case 403:
+            result.textContent = t("Check the channel's HLS approval.", "이 채널의 HLS 송출 승인을 확인하세요.");
+            return;
+          case 409:
+            result.textContent = t("Another check or sender is active, or the item changed. Try again.",
+              "다른 점검이나 송출이 진행 중이거나 편성이 바뀌었습니다. 다시 시도하세요.");
+            return;
+          case 503:
+            result.textContent = t("The decoder did not respond. Check FFmpeg and try again.",
+              "디코더가 응답하지 않습니다. FFmpeg를 확인하고 다시 시도하세요.");
+            return;
+          default: throw new Error();
+        }
+      }
       const data = await response.json();
       if (pending !== controller) return;
-      if (data.channel !== channel || data.segment !== segment) throw new Error();
+      if (data.channel !== channel || data.segment !== segment || data.input_revision !== revision) throw new Error();
       result.textContent = data.peak_dbfs ? levels(data) : sound(data.sound);
       result.toggleAttribute("data-signal", data.sound === "air" && data.peak_dbfs.every(v => v !== null));
     } catch {
@@ -52,7 +70,7 @@ export function outputMonitor(t) {
       clearTimeout(timeout);
       if (pending === controller) {
         pending = null;
-        sample.disabled = false;
+        sample.removeAttribute("aria-disabled");
       }
     }
   };
@@ -60,16 +78,15 @@ export function outputMonitor(t) {
   const size = p => p.width + " × " + p.height + " · " + p.fps + " fps · "
     + (p.channels === 2 ? t("Stereo", "스테레오") : t("Mono", "모노"));
 
-  function offer(mode, picture, programme) {
+  function offer(mode, picture, programme, revision) {
     $("hls-profile").textContent = picture ? size(picture) : "";
     const available = mode === "available";
     const { channel, segment, start, until } = programme;
-    const key = JSON.stringify([channel, segment, start, until, picture]);
+    const key = JSON.stringify([channel, segment, start, until, revision]);
     if (!available || key !== selection?.key) {
-      clearSample();
+      clearSample(!available);
       if (available) {
-        selection = { key, channel, segment };
-        sample.disabled = false;
+        selection = { key, channel, segment, revision };
       }
     }
     $("hls-choice").hidden = !available;

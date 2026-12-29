@@ -271,8 +271,12 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #hls-sound[data-sound] { color: var(--gold); }
 #hls-sound[data-sound=air] { color: var(--mint); }
 #hls-sound, #hls-choice p { margin-top: 4px; }
-#input-check { border-top: 1px solid var(--edge); padding-top: 10px; margin-top: 10px; }
-#sample { font-size: .85rem; padding: 6px 10px; margin-right: 6px; }
+#input-check { border-top: 1px solid var(--edge); padding-top: 10px; margin-top: 10px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+#sample { font-size: .85rem; padding: 6px 10px; }
+#sample[aria-disabled] { opacity: .65; cursor: progress; }
+#input-check > span { margin: 0; }
+#input-check #sample-result { width: 100%; }
 #sample-result { color: var(--gold); font-variant-numeric: tabular-nums; }
 #sample-result:empty { display: none; }
 #sample-result[data-signal] { color: var(--mint); }

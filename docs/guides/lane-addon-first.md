@@ -404,6 +404,10 @@ Add-on 화면은 그 까닭을 **모델 연결 미설정**이나 **모델 연결
 - Keeper 구독은 `lane-subscriptions.toml`의 `keeper_name`, `run_id`,
   `installation_id`, `output_id`로 지정합니다. `read`와 `acknowledge`는
   읽은 receipt의 처리이지 결과의 정확성이나 프로젝트 완료 승인이 아닙니다.
+  수동으로 붙인 워커는 선언을 통한 구독 대상에서 빠집니다. 보관 기록이 손상돼도
+  어느 실행 그룹과 설치에 속하는지 알면 해당 설치만 보류합니다. 파일명과 인스턴스가
+  다르거나 선언의 소속을 확정할 수 없으면 구독 조회와 읽음 확인, 자동 깨우기 후보
+  확인을 보류합니다. 기록을 복구하면 기존에 읽은 위치부터 이어갑니다.
 - `[world.actions] tool = "lane_act"`와 `contributions = ["observe", "act"]`는
   명시적인 쓰기 동작이 필요할 때만 추가합니다. observation이나 presentation은
   이 권한을 부여하지 않습니다.

@@ -309,36 +309,47 @@ module Producers = struct
     installations = Hashtbl.create 16;
     unavailable = Hashtbl.create 0;
   }
-  let address value =
-    let* run = get "run_id" text value in
-    let* owner = field "configuration" value in
-    let* id = get "id" text owner in
-    Ok (run, id)
+  let unattributed = "a retained binding could not be attributed to one installation"
+
+  (* A manual worker has no subscription address. A malformed declaration
+     could be a second producer, so never drop it as though it were manual.
+     Only identity fields need to be unique to locate a damaged record. *)
+  let identify value =
+    let* fields = object_ value in
+    let identity = List.filter (function
+      | ("instance_id" | "run_id" | "configuration"), _ -> true
+      | _ -> false) fields in
+    let* () = Lane_addon_json.unique identity in
+    let* instance = Lane_addon_json.text identity "instance_id" in
+    match List.assoc_opt "configuration" identity with
+    | None | Some `Null -> Ok (instance, None)
+    | Some owner ->
+        let* run = Lane_addon_json.text identity "run_id" in
+        let* owner = object_ owner in
+        let ids = List.filter (fun (key, _) -> String.equal key "id") owner in
+        let* () = Lane_addon_json.unique ids in
+        let* id = Lane_addon_json.text ids "id" in
+        Ok (instance, Some (run, id))
 
   let load store =
     let* reading = Store.read_bindings store in
     let index = empty () in
     let* () = Masc_result_list.iter (fun value ->
-      let* instance = get "instance_id" text value in
+      let* instance, address = identify value |> Result.map_error (fun _ -> unattributed) in
       Hashtbl.add index.instances instance value;
-      Result.iter (fun key -> Hashtbl.add index.installations key instance) (address value);
+      Option.iter (fun key -> Hashtbl.add index.installations key instance) address;
       Ok ()) reading.readable in
     let* () = Masc_result_list.iter (fun (issue : Store.unreadable_binding) ->
       (* Isolate a bad sequence only when the record unambiguously names
          both its own file and its installation. *)
       let located =
         let* value = Option.to_result ~none:issue.detail issue.contents in
-        let* fields = object_ value in
-        let* () = Lane_addon_json.unique fields in
-        let* owner = field "configuration" value in
-        let* owner_fields = object_ owner in
-        let* () = Lane_addon_json.unique owner_fields in
-        let* key = address value in
-        let* id = get "instance_id" text value in
+        let* id, address = identify value in
+        let* key = Option.to_result ~none:issue.detail address in
         if String.equal issue.path (Filename.concat (Store.root store) (Store.binding_path id))
         then Ok (key, id, value) else Error issue.detail in
       match located with
-      | Error _ -> Error "a retained binding could not be attributed to one installation"
+      | Error _ -> Error unattributed
       | Ok (key, id, value) ->
           Hashtbl.add index.instances id value;
           Hashtbl.replace index.unavailable key ();
@@ -359,7 +370,12 @@ module Producers = struct
                 (* A denied worker is invisible. If we cannot decide who
                    may read it, we cannot choose a different live owner. *)
                 (match authorized with
-                 | Ok () -> collect (value :: acc) rest
+                 | Ok () ->
+                     (* Once the address and reader are known, an ambiguous
+                        phase or sequence affects only this installation. *)
+                     let* fields = object_ value in
+                     let* () = Lane_addon_json.unique fields in
+                     collect (value :: acc) rest
                  | Error (Lane_addon_operation.Policy_rejected _ | Request_rejected _) -> collect acc rest
                  | Error (Authorization_unread _ | Runtime_failed _) -> Error "subscribed installation unavailable")
             | [] | _ :: _ :: _ -> Error "subscribed installation unavailable"

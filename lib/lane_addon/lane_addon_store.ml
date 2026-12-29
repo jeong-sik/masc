@@ -1501,7 +1501,8 @@ let read_binding_file path =
          | exception Yojson.Json_error detail -> unreadable detail
          | json ->
              (match binding_sequence json with
-              | Ok (_, _, _) -> Ok json
+              | Ok (id, _, _) when Filename.basename path = Filename.basename (binding_path id) -> Ok json
+              | Ok _ -> unreadable ~contents:json "binding filename does not match its instance identity"
               | Error detail -> unreadable ~contents:json detail))) with
   | Ok json -> Some (Ok json)
   | Error None -> None

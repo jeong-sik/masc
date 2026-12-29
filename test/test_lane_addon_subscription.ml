@@ -376,6 +376,55 @@ let broken_binding_isolated_by_installation () = with_workspace (fun config ->
     (ack config pending |> ok |> member "acknowledged" |> Yojson.Safe.Util.to_bool);
   check (list string) "acknowledged output no longer wakes" [] (wakes ()))
 
+let producer_address_must_be_known () = with_workspace (fun config ->
+  ignore (operator_call config (`Assoc ["operation",`String "save";
+    "subscriptions",`List [with_wake true subscription]]) |> ok);
+  let retained = store config in
+  producer retained "current" 1;
+  append retained "current" 1;
+  let read () = call config "researcher" (args "read") in
+  let pending = receipt (read () |> ok) in
+  let wake () = S.unread_wake_candidates ~config in
+  let save_peer fields =
+    Store.save_binding retained ~instance_id:"peer"
+      (`Assoc (["instance_id",`String "peer"; "observation_seq",`Int 0] @ fields)) |> ok_str in
+  let accessible () =
+    check bool "the same receipt is still unread" true (receipt (read () |> ok) = pending);
+    check (list string) "only the declared worker wakes" ["current"]
+      (wake () |> ok_str |> List.map (fun (c : S.wake_candidate) -> c.instance_id)) in
+  let refused () =
+    check bool "no guessed reader" true (Result.is_error (read ()));
+    check bool "no cursor advance" true (Result.is_error (ack config pending));
+    check bool "no guessed wake" true (Result.is_error (wake ()));
+    check bool "the turn sees the lookup failure" true
+      (Result.is_error (S.observe ~config ~keeper_name:"researcher")) in
+  let run = "run_id", `String "study" in
+  let owner = "configuration", `Assoc ["id",`String "documents"] in
+  List.iter (fun fields -> save_peer fields; accessible ())
+    [[run]; [run; "configuration",`Null]];
+  List.iter (fun fields -> save_peer fields; refused ())
+    [[owner]; ["run_id",`String " "; owner]; [run; "configuration",`Assoc []];
+     [run; "configuration",`Null; owner]; ["run_id",`String "other"; run; owner];
+     [run; "configuration",`Assoc ["id",`String "other"; "id",`String "documents"]]];
+  Store.remove_binding retained ~instance_id:"peer" |> ok_str;
+  let path id = Filename.concat (Store.root retained) (Store.binding_path id) in
+  let original = Fs_compat.load_file (path "current") |> Yojson.Safe.from_string in
+  let ambiguous = `Assoc (Yojson.Safe.Util.to_assoc original @ ["observation_seq",`Int 2]) in
+  Store.save_binding retained ~instance_id:"current" ambiguous |> ok_str;
+  check bool "a duplicated sequence blocks this read" true (Result.is_error (read ()));
+  check bool "a duplicated sequence blocks this acknowledgement" true (Result.is_error (ack config pending));
+  check bool "a known installation fault leaves the wake scan available" true (wake () |> ok_str = []);
+  Store.save_binding retained ~instance_id:"current" original |> ok_str;
+  (* With no file at the original path there is no duplicate id to catch
+     the mismatch. The wrong file alone must not authorize the receipt. *)
+  Sys.rename (path "current") (path "peer");
+  refused ();
+  Sys.rename (path "peer") (path "current");
+  accessible ();
+  check bool "the original receipt still settles after repair" true
+    (ack config pending |> ok |> member "acknowledged" |> Yojson.Safe.Util.to_bool);
+  check bool "the acknowledged output is quiet" true (wake () |> ok_str = []))
+
 let cursor_publication_requires_durable_visibility () = with_workspace (fun config ->
   ignore (operator_call config (`Assoc ["operation",`String "save";
     "subscriptions",`List [with_wake true subscription]]) |> ok);
@@ -846,6 +895,8 @@ let () = run "Lane subscription use" ["operator scenarios",[
   test_case "private producer enforces durable owner and verified access" `Quick private_producer_requires_real_owner_access;
   test_case "staged cursor publication survives durability failure and exact retry" `Quick cursor_publication_requires_durable_visibility;
   test_case "a damaged binding blocks only the installation it identifies" `Quick broken_binding_isolated_by_installation;
+  test_case "a malformed subscription address cannot stand for a manual worker" `Quick
+    producer_address_must_be_known;
   test_case "producer lifecycle must decode before reading or acknowledging" `Quick producer_phase_preserves_position;
   test_case "cursor identity and incomplete source remain distinct" `Quick cursor_identity_and_incomplete_source;
   test_case "reference discovery, explicit reading and durable acknowledgement" `Quick read_ack_and_restart;

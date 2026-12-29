@@ -357,8 +357,9 @@ type unreadable_binding = { path : string; detail : string; contents : Yojson.Sa
 type binding_reading = { readable : Yojson.Safe.t list; unreadable : unreadable_binding list }
 val read_bindings : t -> (binding_reading, string) result
 (** Reads every binding file on its own. A file that is not JSON, is not an
-    object, or lacks an instance id or sequence is listed in [unreadable] and
-    does not hide its siblings. The result is [Error] only when the directory
+    object, lacks an instance id or sequence, or names a different instance
+    from its filename is listed in [unreadable] and does not hide its
+    siblings. The result is [Error] only when the directory
     cannot be listed or synced. Confirms containing-directory durability after
     capturing records/absence, including cold reads used to authorize
     reconciliation. A binding's sequence is its instance's committed

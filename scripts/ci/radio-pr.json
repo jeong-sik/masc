@@ -17,6 +17,7 @@
     "addons/tests/test_radio_broadcast_station.py"
   ],
   "inputs": [
+    ".github/workflows/pr-type-check.yml",
     "addons/protocol.py",
     "addons/tests/radio_page.py",
     "addons/tests/radio_report.test.cjs",
@@ -33,6 +34,7 @@
     "scripts/lib/stable_executable.py",
     "scripts/lib/radio-source-id.sh",
     "scripts/radio-ctl.py",
+    "scripts/ci/dune_deps.py",
     "scripts/ci/run_radio_tests.py",
     "scripts/ci/run_tests_without_skips.py"
   ],

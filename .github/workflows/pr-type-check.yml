@@ -353,13 +353,12 @@ jobs:
           export GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C "$work" fetch -q --depth=2 --filter=blob:none origin "$GITHUB_SHA"
-          # Read the selector, Dune dependency helper and radio inputs from the
-          # same merge commit as the workflow and both test jobs.
+          # Read the selector and radio inputs from the same merge commit as
+          # the workflow and both test jobs.
           decider="$RUNNER_TEMP/pr-source-changes"
           mkdir -p "$decider"
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
-          git -C "$work" show "$GITHUB_SHA:scripts/ci/dune_deps.py" > "$decider/dune_deps.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
           # A late lookup can expand the top's comparison. It cannot turn
           # this run into a skipped layer. Keep the direct diff until a

@@ -9,7 +9,7 @@ import { rereadMountedViews } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
-import { MEMORY_JOB_PATH } from '../../routes/paths'
+import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
@@ -189,6 +189,33 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     classification = { kind: 'drained' }
     rereadMountedViews()
     await vi.waitFor(() => expect(view.queryByText(/the ledger is locked/)).toBeNull())
+  })
+
+  it('uses the active route for the map, list and jobs on the same screen across session changes', async () => {
+    resetRouterForTests(MEMORY_ANALYSIS_PATH)
+    serveWorld(() => ({ claims: [{ claimId: 'stable', claim: 'Shared text' }] }), fakeWorldLog())
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const exit = () => view.queryByRole('button', { name: '← 기억 목록으로' })
+    const list = await view.findByRole('region', { name: '공유 기억 읽기' })
+    expect(exit()).toBeNull()
+    act(() => { navigate(MEMORY_RELATIONS_PATH) })
+    expect(exit()).toBeTruthy()
+    expect(view.queryByRole('region', { name: '공유 기억 읽기' })).toBeNull()
+    act(() => { navigate(MEMORY_JOB_PATH) })
+    expect(exit()).toBeNull()
+    act(() => { navigate(MEMORY_RELATIONS_PATH) })
+    expect(exit()).toBeTruthy()
+    act(() => { bumpSessionEpoch() })
+    expect(exit()).toBeTruthy()
+    act(() => { navigate(MEMORY_ANALYSIS_PATH) })
+    expect(exit()).toBeNull()
+    await openDive(container)
+    expect(window.location.hash).toBe('#' + MEMORY_RELATIONS_PATH)
+    fireEvent.click(exit()!)
+    expect(window.location.hash).toBe('#' + MEMORY_ANALYSIS_PATH)
+    expect(list.isConnected).toBe(false)
+    expect(view.getByRole('region', { name: '공유 기억 읽기' })).toBeTruthy()
   })
 
   it('reads changes per claim and opens its exact map or recorded version on demand', async () => {
@@ -854,12 +881,17 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(log.faults).toEqual([])
   })
 
-  it('reads the changes on the way to the memory, and not for a link the reader only points at', async () => {
+  it('preloads the chronology for analysis but skips it for reading and hovering', async () => {
     const log = fakeWorldLog()
     serveWorld(() => ({}), log)
     navigate('/knowledge/memory')
     const { preloadSubroute: preload } = workspaceEntry(currentRoute.peek())
 
+    await preload?.('memory', 'link_reached')
+    expect(log.asked).toEqual([])
+    await preload?.('memory', 'navigation')
+    expect(log.asked).toEqual([])
+    navigate(MEMORY_ANALYSIS_PATH)
     await preload?.('memory', 'link_reached')
     expect(log.asked).toEqual([])
     await preload?.('memory', 'navigation')
@@ -1045,8 +1077,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(reopened.getByRole('combobox', { name: '현재 기억의 카테고리' })).toHaveProperty('value', 'fact')
     expect(readPage(reopened)).toBe('13–14 / 14')
 
-    bumpSessionEpoch()
-    await openDive(container)
+    act(() => { bumpSessionEpoch() })
+    await within(container).findByRole('button', { name: '← 기억 목록으로' })
     await vi.waitFor(() => {
       const next = within(within(view.getByTestId('world-mg-shell'))
         .getByRole('region', { name: '공유 기억 연대기' }))
@@ -1144,8 +1176,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(roster).toHaveBeenCalledTimes(1))
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-replacement' })
     active = Promise.resolve(['replacement-birch', 'replacement-elm'])
-    bumpSessionEpoch()
-    await openDive(container)
+    act(() => { bumpSessionEpoch() })
+    await within(container).findByRole('button', { name: '← 기억 목록으로' })
     const view = within(container)
     await vi.waitFor(() => expect(view.queryByRole('region', { name: PRIVATE_COMPARE })).toBeNull())
     const reopened = await openKeeperComparison(container)

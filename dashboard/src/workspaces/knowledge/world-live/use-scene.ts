@@ -12,8 +12,8 @@ import { useRunningTurns } from '../../runtime/use-running-turns'
 import { executionKey, loadTaskSources, planningKey, useWorkTaskSources, type ExecutionTasks, type PlanningTasks } from '../../work/task-sources'
 import { useBoardNotices } from '../board/board-notices'
 import type { WorldMemoryChronology, WorldMemoryNow } from '../world-memory-chronology-model'
-import { currentMemory } from './current-memory'
-import { archive, board, candle, goals, keepers, tasks, unread, type District, type MemoryScope, type Scene } from './scene'
+import { useMemoryDistrict } from './current-memory'
+import { board, candle, goals, keepers, tasks, type MemoryScope, type Scene } from './scene'
 import { readSquare } from './world-board'
 
 const LEDGER = ['candle_ledger'] as const
@@ -44,7 +44,7 @@ function useSnapshot<T>(fetch: (signal: AbortSignal) => Promise<Result<T, ApiErr
   return [value, read] as const
 }
 
-export function useScene({ memory, current, lastRead, onRefresh }: LiveWorldProps, scope: MemoryScope) {
+export function useScene(props: LiveWorldProps) {
   const { turns, previews } = useRunningTurns()
   useWorkTaskSources(true)
   const execution = resourceCache.observe<ExecutionTasks>(executionKey).value
@@ -64,17 +64,12 @@ export function useScene({ memory, current, lastRead, onRefresh }: LiveWorldProp
     turn: useMemo(() => keepers({ turns, previews }), [turns, previews]),
     task: useMemo(() => tasks(execution), [execution]),
     goal: useMemo(() => goals(planning), [planning]),
-    memory: useMemo<District>(() => {
-      const snapshot = scope === 'current'
-        ? typeof current === 'string' ? { ...unread(current), memoryScope: scope } : currentMemory(current)
-        : typeof memory === 'string' ? unread(memory) : archive(memory)
-      return lastRead ? { ...snapshot, onlyAdditions: true } : snapshot
-    }, [memory, current, scope, lastRead]),
+    memory: useMemoryDistrict(props),
     board: useMemo(() => board(posts), [posts]),
     candle: useMemo(() => candle(digest, opening), [digest, opening]),
   }
   function refresh() {
-    onRefresh()
+    props.onRefresh()
     void loadKeeperRoster('manual')
     void loadTaskSources('manual')
     readPosts()

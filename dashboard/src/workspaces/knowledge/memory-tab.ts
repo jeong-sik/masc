@@ -62,7 +62,8 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
-import { MEMORY_JOB_PATH, MEMORY_SECTION_QUERY, ROUTE } from '../../routes/paths'
+import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH, MEMORY_SECTION_QUERY, ROUTE } from '../../routes/paths'
+import { navigate } from '../../routes/router'
 import { jobWords } from '../models/words'
 import { readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
 import { normalizeCategory, prepareWorldRelationGraph, type WorldMemoryEdge } from './memory-graph-model'
@@ -93,7 +94,7 @@ import { WorldMemoryLinkContext } from './world-memory-reply-link'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
 import { WorldMemoryReading } from './world-memory-reading'
-import { readWorldMemoryLocation, type WorldMemoryLocation, worldMemoryHash } from './world-memory-location'
+import { memorySurface, readWorldMemoryLocation, type ReaderSection, type WorldMemoryLocation, worldMemoryHash } from './world-memory-location'
 import {
   emptyWorldMemoryScope,
   hasWorldMemoryFilter,
@@ -134,6 +135,9 @@ const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 // subscribes only to changes of the shared store.
 const WRITER_READS: readonly ServerRead[] = ['world_writers']
 const WITH_WRITERS = { key: 'kn:memory:world', topics: [...WORLD_MEMORY_TOPICS, ...noticeNamesFor(WRITER_READS)] }
+const sharedMemory = createPreloadableLazy<LiveWorldProps & { section: ReaderSection }>(
+  async () => (await import('./world-live/shared-memory')).SharedMemory,
+)
 const liveWorld = createPreloadableLazy<LiveWorldProps>(async () => (await import('./world-live/live-world')).LiveWorld)
 
 const diffFragment = graphql`
@@ -519,10 +523,10 @@ async function readCurrent(signal: AbortSignal): Promise<Result<CurrentReading, 
   })
 }
 
-function LiveMemoryTab() {
+function ReadingTab({ section }: { section: ReaderSection | 'live' }) {
   const root = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(root)
-  const reader = useWorldReader(readCurrent)
+  const reader = useWorldReader(readCurrent, section === 'live' ? undefined : section === 'history' ? 'changes' : 'current')
   useLayoutEffect(() => {
     // A later refusal or removal in this reader supersedes the closed
     // analysis view, even on a quick return within its TTL.
@@ -530,18 +534,19 @@ function LiveMemoryTab() {
     forgetWorldAnalysis()
   }, [])
   return html`<div ref=${root} className="kn-scroll-body">
-    <${Suspense} fallback=${html`<p role="status">세계 지도를 펼치는 중…</p>`}>
-      <${liveWorld.Component} ...${reader} />
+    <${Suspense} fallback=${html`<p role="status">${section === 'live' ? '세계 지도를 펼치는 중…' : '공유 기억을 여는 중…'}</p>`}>
+      ${section === 'live' ? html`<${liveWorld.Component} ...${reader} />`
+        : html`<${sharedMemory.Component} ...${reader} section=${section} />`}
     <//>
   </div>`
 }
 
 export function MemoryTab(props: WorkspaceViewProps) {
-  const { route } = props
-  const query = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
-  if (canAccessMemberWorkspace(authSession.value) && query?.[MEMORY_SECTION_QUERY] === 'live'
-    && !query.claim && !query.keeper) return html`<${LiveMemoryTab} key=${sessionEpoch.value} />`
-  return html`<${MemoryAnalysis} ...${props} />`
+  const section = memorySurface(props.route)
+  if (canAccessMemberWorkspace(authSession.value) && section !== 'analysis') {
+    return html`<${ReadingTab} key=${sessionEpoch.value} section=${section} />`
+  }
+  return html`<${MemoryAnalysis} key=${sessionEpoch.value} ...${props} />`
 }
 
 function MemoryAnalysis(props: WorkspaceViewProps) {
@@ -579,8 +584,6 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
   const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
   /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
   const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
-  const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
-  const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob
   const opener = useRef<HTMLButtonElement | null>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
   const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
@@ -633,6 +636,8 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
     activeReplyLink && askedChange?.context === replyContext ? askedChange.change : null, chronology, worldNow,
   )
   const worldLocation = readWorldMemoryLocation(route)
+  const diving = canReadMember && !showsMemoryJob && (memoryQuery?.[MEMORY_SECTION_QUERY] === 'relations'
+    || !!worldLocation || !!routeLink)
   const linkedKind = worldLocation?.kind
   const linkedId = worldLocation?.id
   const lastLinkedLocation = useRef<(WorldMemoryLocation & { epoch: number }) | null>(null)
@@ -756,8 +761,6 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
     const openedLink = { link: routeLink, epoch }
     consumedLink.current = openedLink
     setReplyContext(openedLink)
-    // The link's claim and recorded change live on the map, which the dive view shows.
-    setDiveEpoch(epoch)
     const claimId = world.claims.some((claim) => claim.claimId === routeLink.claimId) ? routeLink.claimId : null
     setMemorySelection({ claimId, change: null, replyLink: routeLink })
     if (claimId) focusGraphClaim(claimId)
@@ -786,8 +789,6 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
     }
     if (!linkedId || !linkedKind || linkedTargetAvailable !== true) return
     lastLinkedLocation.current = { id: linkedId, kind: linkedKind, epoch }
-    // A link names a claim or a Keeper scope on the map, which lives in the dive view.
-    setDiveEpoch(epoch)
     if (linkedKind === 'claim') {
       openGraphClaim(linkedId)
     } else {
@@ -807,7 +808,7 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
   const openReadingDive = (button: HTMLButtonElement, claim?: WorldClaimRow, event?: WorldMemoryChronicleEvent) => {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
     opener.current = button
-    setDiveEpoch(epoch)
+    navigate(MEMORY_RELATIONS_PATH)
     setChronologyRequest({ sequence: 0, byView: {} })
     if (claim) {
       setGraphScope(current => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
@@ -1093,6 +1094,9 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
         </p>
       `}
 
+      ${canReadMember && !showsMemoryJob && html`<div className="wm-dive-bar">
+        <a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← 공유 기억으로</a>
+      </div>`}
       <div ref=${readingRegion} hidden=${diving || showsMemoryJob}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
           chronology=${chronology} window=${activeWin} historyStatus=${historyStatus}
@@ -1102,7 +1106,7 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
       </div>
       ${diving && html`
       <div className="wm-dive-bar">
-        <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
+        <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => navigate(MEMORY_ANALYSIS_PATH)}>← 기억 목록으로</button>
         ${world && html`<a className="btn-ghost" href=${`#${MEMORY_JOB_PATH}`}>${resolveCopy(jobWords('librarian_memory').name)} →</a>`}
         <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
       </div>

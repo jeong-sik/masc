@@ -6,8 +6,8 @@
  *   the flow chart and the list of changes each read their own part of that one answer.
  * - World Briefing + Claims `DataTable`.
  * - Memories that contradict each other, side by side.
- * - How the job that picks what a Keeper remembers stands for each Keeper (`memory-job-state.ts`), alone on the
- *   screen at `?section=writers` (`MEMORY_JOB_PATH`).
+ * - At `?section=writers` (`MEMORY_JOB_PATH`), the shared Curator and
+ *   the writers for individual Keepers have independent status reads.
  */
 
 import { graphql, useFragment } from 'react-relay'
@@ -73,7 +73,7 @@ import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-vi
 import { BoardPostMemories } from './board-post-memories'
 import { CuratorConflicts } from './curator-conflicts'
 import { CuratorStatus } from './curator-status'
-import { MemoryJobState } from './memory-job-state'
+import { MemoryJobSection, MemoryJobState } from './memory-job-state'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import { askWorldMemoryChange, useWorldMemoryChange, type WorldMemoryChangeRef } from './world-memory-change'
@@ -136,7 +136,8 @@ const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 // The analytical view includes the writer status. The separate reader
 // subscribes only to changes of the shared store.
 const WRITER_READS: readonly ServerRead[] = ['world_writers']
-const WITH_WRITERS = { key: 'kn:memory:world', topics: [...WORLD_MEMORY_TOPICS, ...noticeNamesFor(WRITER_READS)] }
+const JOB_READS: readonly ServerRead[] = [...WORLD_MEMORY_READS, ...WRITER_READS]
+const WITH_WRITERS = { key: 'kn:memory:world', topics: noticeNamesFor(JOB_READS) }
 const sharedMemory = createPreloadableLazy<LiveWorldProps & { section: ReaderSection }>(
   async () => (await import('./world-live/shared-memory')).SharedMemory,
 )
@@ -548,6 +549,7 @@ function ReadingTab({ section, sequence }: { section: ReaderSection | 'live'; se
 export function MemoryTab(props: WorkspaceViewProps) {
   const section = memorySurface(props.route)
   if (canAccessMemberWorkspace(authSession.value) && section !== 'analysis') {
+    if (section === 'writers') return html`<${MemoryJobs} key=${sessionEpoch.value} />`
     const value = props.route.query.change
     const sequence = value === undefined ? undefined : readWorldMemoryEvent(value)
     if (sequence === null || (sequence !== undefined && section !== 'history')) {
@@ -559,6 +561,35 @@ export function MemoryTab(props: WorkspaceViewProps) {
     return html`<${ReadingTab} key=${sessionEpoch.value} section=${section} sequence=${sequence} />`
   }
   return html`<${MemoryAnalysis} key=${sessionEpoch.value} ...${props} />`
+}
+
+/** The Curator can explain a failed inventory even when no writer rows
+ * can be loaded. Opening these two jobs needs no map or change history. */
+function MemoryJobs() {
+  const world = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(WITH_WRITERS.key).value
+  const late = useLateRead(world)
+  useEffect(() => { void loadWorld('mount') }, [])
+  useFollowedReads(JOB_READS, () => { void loadWorld('sse') })
+  useEffect(() => {
+    if (world.kind === 'value' && !world.stale) markViewSynced()
+  }, [world])
+  return html`
+    <div className="kn-scroll-body">
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
+      <div className="wm-dive-bar"><a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← ${resolveCopy(NAV_SUBTAB_COPY.memory)}</a></div>
+      <${MemoryJobSection} job="workspace_memory_curator">
+        <${CuratorStatus} />
+      <//>
+      ${world.kind === 'value' && html`
+        <${MemoryJobState} writers=${world.data.world.writers} onActed=${() => {
+          resourceCache.invalidateTopics(['memory', ...WORLD_MEMORY_TOPICS])
+          return loadWorld('manual')
+        }} />
+      `}
+      <${ReadState} reads=${[{ label: 'Keeper별 기억 정리', observation: world, late }]}
+        onReread=${() => loadWorld('manual')} />
+    </div>
+  `
 }
 
 function MemoryAnalysis(props: WorkspaceViewProps) {
@@ -594,8 +625,6 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
     return kind === 'contradicts' && from && to ? [{ reason, sides: [from, to] }] : []
   }), [worldEdges, worldNow])
   const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
-  /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
-  const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
   const opener = useRef<HTMLButtonElement | null>(null)
   const returnButton = useRef<HTMLButtonElement>(null)
   const linkClaim = memoryQuery?.keeper ? undefined : memoryQuery?.claim
@@ -648,7 +677,7 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
     activeReplyLink && askedChange?.context === replyContext ? askedChange.change : null, chronology, worldNow,
   )
   const worldLocation = readWorldMemoryLocation(route)
-  const diving = canReadMember && !showsMemoryJob && (memoryQuery?.[MEMORY_SECTION_QUERY] === 'relations'
+  const diving = canReadMember && (memoryQuery?.[MEMORY_SECTION_QUERY] === 'relations'
     || !!worldLocation || !!routeLink)
   const linkedKind = worldLocation?.kind
   const linkedId = worldLocation?.id
@@ -1091,25 +1120,16 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
         </p>
       `}
 
-      ${showsMemoryJob && html`
-        <div className="wm-dive-bar"><a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← ${resolveCopy(NAV_SUBTAB_COPY.memory)}</a></div>
-        ${world && html`
-          <${MemoryJobState} key=${epoch} writers=${world.writers} onActed=${() => {
-            resourceCache.invalidateTopics(['memory', ...WORLD_MEMORY_TOPICS])
-            return rereadWithRequests('manual')
-          }} />
-        `}
-      `}
-      ${!showsMemoryJob && failingJobs > 0 && html`
+      ${failingJobs > 0 && html`
         <p className="kn-notice kn-notice--warn">
           <a href=${`#${MEMORY_JOB_PATH}`}>기억 정리에 오류가 난 Keeper ${failingJobs}명 보기 →</a>
         </p>
       `}
 
-      ${canReadMember && !showsMemoryJob && html`<div className="wm-dive-bar">
+      ${canReadMember && html`<div className="wm-dive-bar">
         <a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← 공유 기억으로</a>
       </div>`}
-      <div ref=${readingRegion} hidden=${diving || showsMemoryJob}>
+      <div ref=${readingRegion} hidden=${diving}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
           chronology=${chronology} window=${activeWin} historyStatus=${historyStatus}
           currentStatus=${worldObs.kind === 'value' ? 'ready' : worldObs.kind === 'loading' ? 'loading'
@@ -1243,7 +1263,7 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
         </section>
       `}
 
-      ${canReadMember && worldObs.kind === 'value' && html`<${CuratorStatus} key=${epoch} readAt=${worldObs.updatedAt} />`}
+      ${canReadMember && html`<${CuratorStatus} key=${epoch} />`}
 
         <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`
@@ -1345,10 +1365,10 @@ function MemoryAnalysis(props: WorkspaceViewProps) {
       <${ReadState}
         reads=${[
           { label: '공유 기억', observation: worldObs, late: worldLate },
-          ...(showsMemoryJob ? [] : [{
+          {
             label: `${period} 변경 기록`, observation: diffObs, late: diffLate,
             retained: diffObs.kind !== 'value' && diffOpening.kind === 'readable',
-          }]),
+          },
         ]}
         onReread=${() => rereadWithRequests('manual')}
       />

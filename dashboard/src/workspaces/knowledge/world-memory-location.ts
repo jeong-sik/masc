@@ -4,7 +4,7 @@ export type ReaderSection = 'current' | 'history' | 'conflicts'
 
 /** Existing claim (including exact historical versions) and Keeper links
  * belong to the analysis screen. Never reinterpret a partial version link. */
-export function memorySurface(route: ResolvedRoute): ReaderSection | 'live' | 'analysis' {
+export function memorySurface(route: ResolvedRoute): ReaderSection | 'live' | 'analysis' | 'writers' {
   if (route.workspace !== 'knowledge' || route.subroute !== 'memory') return 'analysis'
   const { claim, claim_revision, claim_seq, keeper, section } = route.query
   if (claim !== undefined || keeper !== undefined || claim_revision !== undefined || claim_seq !== undefined) return 'analysis'
@@ -13,6 +13,7 @@ export function memorySurface(route: ResolvedRoute): ReaderSection | 'live' | 'a
     case 'current': return 'current'
     case 'history':
     case 'conflicts':
+    case 'writers':
     case 'live': return section
     default: return 'analysis'
   }

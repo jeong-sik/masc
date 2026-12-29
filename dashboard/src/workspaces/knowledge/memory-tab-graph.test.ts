@@ -9,7 +9,7 @@ import { rereadMountedViews } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
-import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH } from '../../routes/paths'
+import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH, MEMORY_RELATIONS_PATH, modelJobPath } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
@@ -176,7 +176,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.unstubAllGlobals()
   })
 
-  it('asks how the sorting went with every reading, also one that finds the same memories', async () => {
+  it('reads the Curator on reconnect even when the shared memory is unchanged', async () => {
     let classification: Record<string, string> = { kind: 'host_failed', detail: 'the ledger is locked' }
     serveWorld(() => ({ claims: [{ claimId: 'stable', claim: 'Active shared text' }] }),
       fakeWorldLog(), undefined, () => ({
@@ -818,6 +818,58 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     nextChoice.focus()
     await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
     expect(document.activeElement).toBe(nextChoice)
+  })
+
+  it('opens the shared job while the writer read fails and retries just the failed status', async () => {
+    resetRouterForTests(MEMORY_JOB_PATH)
+    const slot = 'knowledge-fixture-measured'
+    const started = '2026-12-29T03:10:30.000Z'
+    const status = vi.fn<() => Response>()
+      .mockImplementationOnce(() => jsonResponse({ error: 'temporarily unavailable' }, 503))
+      .mockImplementationOnce(() => jsonResponse({ owner: {
+        pending: false, set_aside: 0, last_pass: null,
+        activity: { kind: 'walking_lane', facts: 2, since: started, visit: { kind: 'search' },
+          stage: { kind: 'measuring', slot_id: slot } },
+      } }))
+      .mockImplementation(() => jsonResponse({ owner: { phase: 'reading' } }))
+    const writers = vi.fn(() => jsonResponse({ error: 'writer store unavailable' }, 503))
+    const requests = vi.fn<typeof fetch>(async input => {
+      if (pathname(input) === CURATOR_PATH) return status()
+      if (isWorldMemoryGraphql(input)) return writers()
+      return jsonResponse({ error: 'unexpected query' }, 404)
+    })
+    globalThis.fetch = requests
+    await workspaceEntry(currentRoute.peek()).preloadSubroute?.('memory', 'navigation')
+    renderInShell(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const job = await view.findByRole('region', { name: '공유 기억 정리' })
+    expect(within(job).getByRole('link').getAttribute('href')).toBe('#' + modelJobPath('workspace_memory_curator'))
+    const retry = await within(job).findByRole('button')
+    await vi.waitFor(() => expect(resourceCache.peek('kn:memory:world')?.kind).toBe('failed'))
+    expect(job.querySelector('.kn-notice--warn')).not.toBeNull()
+    expect(status).toHaveBeenCalledTimes(1)
+    const reads = writers.mock.calls.length
+    expect(reads).toBeGreaterThan(0)
+    fireEvent.click(retry)
+    await vi.waitFor(() => expect(job.querySelector('code')?.textContent).toBe(slot))
+    expect(job.querySelector('time')?.dateTime).toBe(started)
+    expect(job.querySelector('.kn-notice--warn')).toBeNull()
+    expect(writers).toHaveBeenCalledTimes(reads)
+    expect(status).toHaveBeenCalledTimes(2)
+    act(() => {
+      authSession.value = makeSignedInSession({ role: 'worker', accountId: 'next-reader' })
+      bumpSessionEpoch()
+    })
+    const next = view.getByRole('region', { name: '공유 기억 정리' })
+    expect(job.isConnected).toBe(false)
+    await within(next).findByRole('status')
+    expect(within(next).queryByRole('link')).toBeNull()
+    expect(next.querySelector('time, code, data')).toBeNull()
+    const scopedReads = status.mock.calls.length
+    act(() => { rereadMountedViews() })
+    await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(scopedReads + 1))
+    await within(next).findByRole('status')
+    expect(requests.mock.calls.every(([input]) => isWorldMemoryGraphql(input) || pathname(input) === CURATOR_PATH)).toBe(true)
   })
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {

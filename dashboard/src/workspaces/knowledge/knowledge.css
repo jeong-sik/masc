@@ -518,6 +518,18 @@
   min-width: 0;
 }
 
+/* A longer answer or a warning must not move the refresh target. */
+.kn-curator-status {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid transparent;
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+
 .kn-curator-status > span,
 .kn-curator-status code,
 .kn-board-reference code {

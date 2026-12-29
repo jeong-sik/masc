@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
 import { TimeAgo } from '../../components/common/time-ago'
-import { type ApiError, apiReadOnce } from '../../core/transport'
+import { useFollowedReads } from '../../core/followed-reads'
+import type { ServerRead } from '../../core/observer-notice'
+import { apiReadOnce } from '../../core/transport'
 import { html } from '../../lib/html'
-import type { Result } from '../../lib/result'
-import { useLatestRead } from '../../lib/use-request'
 import { Schema } from '../../lib/wire-schema'
+import { useSnapshot } from './use-snapshot'
 
 const PATH = '/api/v1/dashboard/workspace-memory-curator'
+const CURATOR_READS: readonly ServerRead[] = ['memory_curator']
 
 const CoverageSchema = Schema.Struct({
   original_only: Schema.NonNegativeInt,
@@ -191,39 +192,29 @@ const phaseWords: Record<Summary['phase'], string> = {
   recording: '공유 기억 정리 결과를 기록하고 있습니다.',
 }
 
-/**
- * One line: what the job that sorts the shared memory is doing, and how its
- * last pass ended. It reads again with each reading of the shared memory, whose
- * time is `readAt`: a pass that failed leaves that memory as it was.
- */
-export function CuratorStatus({ readAt }: { readonly readAt: number }) {
-  const { run, loading } = useLatestRead()
-  const [snapshot, setSnapshot] = useState<{
-    readonly readAt: number
-    readonly answer: Result<Answer, ApiError>
-  } | null>(null)
-  const refresh = useCallback(() => {
-    void run(async (signal, wanted) => {
-      const answer = await apiReadOnce({ method: 'GET', path: PATH, cache: 'no-store' }, { signal, decode })
-      if (wanted()) setSnapshot({ readAt, answer })
-    })
-  }, [run, readAt])
-  useEffect(refresh, [refresh])
+function readStatus(signal: AbortSignal) {
+  return apiReadOnce<Answer>({ method: 'GET', path: PATH, cache: 'no-store' }, { signal, decode })
+}
 
-  if (snapshot === null) return null
-  const busy = snapshot.readAt !== readAt || loading
+// A pass can change without a World write. Both views follow this read
+// directly, even on reconnect when the map may fail to load. A diagnostic
+// may no longer belong to this reader, so clear it for every fresh read.
+export function CuratorStatus() {
+  const [reading, refresh] = useSnapshot(readStatus)
+  useFollowedReads(CURATOR_READS, refresh)
+  const busy = reading.kind === 'loading'
   const line = (words: unknown, well = true) => html`
     <p className=${well ? 'kn-curator-status kn-row-meta' : 'kn-curator-status kn-notice kn-notice--warn'} aria-busy=${busy}>
       <span>${words}</span>
       <button type="button" className="btn-ghost kn-btn-compact" aria-disabled=${busy} onClick=${busy ? undefined : refresh}
         aria-label="공유 기억 정리 상태 새로고침">상태 새로고침</button>
     </p>`
-  // An earlier diagnostic may no longer belong to the reader. Withdraw
-  // it in the render that requests a fresh observation, before the effect.
   if (busy) return line('공유 기억 정리 상태를 확인하고 있습니다.')
-  const reading = snapshot.answer
-  if (!reading.ok) return line(`공유 기억 정리의 상태를 읽지 못했습니다: ${reading.error.message}`, false)
-  const { owner } = reading.value
+  if (reading.kind !== 'value') {
+    const detail = reading.kind === 'failed' ? reading.error.message : reading.reason
+    return line(`공유 기억 정리 상태를 읽지 못했습니다. ${detail ?? ''}`, false)
+  }
+  const { owner } = reading.data
   if (owner === null) return line('이 서버에는 지금 공유 기억을 정리하는 작업이 없습니다.')
   if ('phase' in owner) return line(html`<span role="status">${phaseWords[owner.phase]}</span>`)
   const last = owner.last_pass

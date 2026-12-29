@@ -549,6 +549,7 @@ type owner =
   ; mutable stopped : bool
   ; mutable wake : unit Eio.Promise.u option
   ; changed : Eio.Condition.t
+  ; status_changed : unit -> unit
   ; mutable idle_checkpoint : idle_checkpoint
   ; mutable idle_waiters : idle_result Eio.Promise.u list
   ; mutable memory : Narrowing.memory
@@ -570,7 +571,8 @@ let current (owner : owner) pass stores =
 ;;
 
 let set_activity (owner : owner) activity =
-  Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity)
+  Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity);
+  owner.status_changed ()
 ;;
 
 let run_reconciliation ~base_path keepers =
@@ -959,31 +961,40 @@ type refresh = Workspace_memory_refresh.t = Queued | No_owner | Unavailable of s
 (* The caller holds [owner.mutex]. A wake queued before the pass runs combines
    with this one (RFC curator §4.4). *)
 let queue owner (reason : Narrowing.wake) =
+  let prior = owner.pending in
   owner.pending
   <- Some
-       (match owner.pending with
+       (match prior with
         | None -> reason
-        | Some queued -> Narrowing.combine_wake queued reason)
+        | Some queued -> Narrowing.combine_wake queued reason);
+  let resolver = owner.wake in
+  owner.wake <- None;
+  Some (reason, Option.is_none prior, resolver)
 ;;
 
-(* Four paths wake the owner: a Keeper Memory commit, a change of its lane, an
-   ask to start over, and the maintenance tick. Only the tick is [Tick]. *)
+(* Publish after releasing the owner lock. Only the first queued wake
+   changes the visible pending flag. Later writes can still invalidate
+   different inputs to the request waiting for capacity. *)
+let signal_wake owner = function
+  | None -> No_owner
+  | Some (reason, first, resolver) ->
+    Option.iter (fun resolver -> Eio.Promise.resolve resolver ()) resolver;
+    (match reason with
+     | Narrowing.Commit -> Eio.Condition.broadcast owner.changed
+     | Tick -> ());
+    if first then owner.status_changed ();
+    Queued
+;;
+
 let wake ?(lane_changed = false) owner reason =
-  let queued, resolver =
+  let queued =
     Stdlib.Mutex.protect owner.mutex (fun () ->
-      if owner.stopped then false, None
+      if owner.stopped then None
       else (
         if lane_changed && owner.in_flight then owner.lane_changed <- true;
-        queue owner reason;
-        let resolver = owner.wake in
-        owner.wake <- None;
-        true, resolver))
+        queue owner reason))
   in
-  Option.iter (fun resolver -> Eio.Promise.resolve resolver ()) resolver;
-  (match reason with
-   | Narrowing.Commit -> Eio.Condition.broadcast owner.changed
-   | Tick -> ());
-  if queued then Queued else No_owner
+  signal_wake owner queued
 ;;
 
 (* The Memory store increments snapshot.revision
@@ -993,24 +1004,19 @@ let wake ?(lane_changed = false) owner reason =
    in_flight_revisions is cleared so any subsequent commit wakes a fresh pass. *)
 let wake_for_commit owner (event : Keeper_memory_commit_notifications.event) =
   let key = event.keeper_id, event.store in
-  let should_wake, resolver =
+  let queued =
     Stdlib.Mutex.protect owner.mutex (fun () ->
-      if owner.stopped then false, None
+      if owner.stopped then None
       else if owner.in_flight
               && Hashtbl.find_opt owner.in_flight_revisions key = Some event.revision
-      then false, None
+      then None
       else (
         Hashtbl.replace owner.in_flight_revisions key event.revision;
         if owner.in_flight then
           owner.changed_during_read <- Stores.add key owner.changed_during_read;
-        queue owner Narrowing.Commit;
-        let resolver = owner.wake in
-        owner.wake <- None;
-        true, resolver))
+        queue owner Narrowing.Commit))
   in
-  Option.iter (fun resolver -> Eio.Promise.resolve resolver ()) resolver;
-  if should_wake then Eio.Condition.broadcast owner.changed;
-  if should_wake then Queued else No_owner
+  signal_wake owner queued
 ;;
 
 let realpath_offloaded path = io (fun () -> Unix.realpath path)
@@ -1274,6 +1280,8 @@ let start ~sw ~config =
     ; stopped = false
     ; wake = None
     ; changed = Eio.Condition.create ()
+    ; status_changed = (fun () ->
+        Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Memory_curator)
     ; idle_checkpoint = ref ()
     ; idle_waiters = []
       (* No lane is read yet: the first pass's lane generation differs and
@@ -1316,7 +1324,9 @@ let start ~sw ~config =
       resolve_idle_waiters waiters;
       unsubscribe_commits ();
       unsubscribe_lane ();
-      Stdlib.Mutex.protect owners_mutex (fun () -> Hashtbl.remove owners base_path));
+      Stdlib.Mutex.protect owners_mutex (fun () -> Hashtbl.remove owners base_path);
+      owner.status_changed ());
+    owner.status_changed ();
     Eio.Fiber.fork_daemon ~sw (fun () ->
       (* Only the admitted owner can classify a prepared batch as abandoned.
          Run recovery in the owner's switch. Cancellation of the starter
@@ -1359,6 +1369,7 @@ let start ~sw ~config =
               if Option.is_none owner.pending then owner.idle_checkpoint <- ref ();
               take_idle_waiters owner)
           in
+          owner.status_changed ();
           resolve_idle_waiters waiters;
           drain ()
       in

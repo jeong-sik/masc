@@ -943,6 +943,8 @@ let apply_observation_changed ~now (m : Model.t)
   | `Host_disk -> apply_host_disk_invalidation m
   | `Provider_accounts -> reread_provider_accounts m
   | `Personal_keepers -> reread_personal_keepers m
+  (* Only the dashboard reads the workspace Curator's live status. *)
+  | `Memory_curator -> (m, [])
   | `Scheduled_automation -> reread_scheduled_automation m
   | `Tools | `Tool_metrics -> View_fetches.tool_metrics_changed m
   | `Published_artifacts | `Artifact_checks ->

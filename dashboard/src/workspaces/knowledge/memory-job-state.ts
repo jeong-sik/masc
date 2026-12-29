@@ -3,9 +3,10 @@
  * and what an admin can do about one.
  */
 
+import type { ReactNode } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { canManageWorkspaceContent } from '../../core/auth'
+import { authSession, canAccessAdmin, canManageWorkspaceContent } from '../../core/auth'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { modelJobPath } from '../../routes/paths'
@@ -15,6 +16,31 @@ import { MemoryActButtons, MemoryActPanel, stopWords, useMemoryActs, type Memory
 import { formatBytes, type LibrarianWriterRow, type LibrarianWriters, type MemoryWriterState } from './types'
 
 const JOB = 'librarian_memory'
+
+export function MemoryJobSection({ job, badges, children }: {
+  readonly job: typeof JOB | 'workspace_memory_curator'
+  readonly badges?: ReactNode
+  readonly children: ReactNode
+}) {
+  const { name, about } = jobWords(job)
+  const session = authSession.value
+  return html`
+    <section className="kn-section" aria-label=${resolveCopy(name)}>
+      <div className="kn-section-head">
+        <h2 className="kn-section-title">${resolveCopy(name)}</h2>
+        ${badges}
+      </div>
+      <p className="flex flex-wrap gap-3">
+        ${about !== null && html`<span>${resolveCopy(about)}</span>`}
+        ${canAccessAdmin(session) && html`<a href=${`#${modelJobPath(job)}`}>${canManageWorkspaceContent(session)
+          ? say('이 작업의 모델 바꾸기 →', 'Change the model of this job →')
+          : say('이 작업의 모델 보기 →', 'View the model of this job →')}</a>`}
+        ${job === JOB && html`<${SettingsLink} page="memory" section="made" />`}
+      </p>
+      ${children}
+    </section>
+  `
+}
 
 interface StateWords {
   readonly words: BilingualCopy
@@ -60,7 +86,6 @@ export function MemoryJobState({ writers, onActed }: {
   readonly onActed: () => Promise<unknown>
 }) {
   const acts = useMemoryActs({ canAct: canManageWorkspaceContent, onActed })
-  const { name, about } = jobWords(JOB)
   const columns: readonly DataTableColumn<LibrarianWriterRow>[] = [
     {
       id: 'keeper',
@@ -83,25 +108,16 @@ export function MemoryJobState({ writers, onActed }: {
     }] : []),
   ]
 
+  const badges = html`<div className="kn-chips">
+    ${writers === null
+      ? html`<span className="kn-badge kn-badge--idle">${say('이 서버에서 돌지 않음', 'Not run by this server')}</span>`
+      : html`
+        ${writers.errorCount > 0 && html`<span className="kn-badge kn-badge--err">${say('오류', 'Errors')} ${writers.errorCount}</span>`}
+        ${writers.warnCount > 0 && html`<span className="kn-badge kn-badge--warn">${say('경고', 'Warnings')} ${writers.warnCount}</span>`}
+      `}
+  </div>`
   return html`
-    <section className="kn-section" aria-label=${resolveCopy(name)}>
-      <div className="kn-section-head">
-        <h3 className="kn-section-title">${resolveCopy(name)}</h3>
-        <div className="kn-chips">
-          ${writers === null
-            ? html`<span className="kn-badge kn-badge--idle">${say('이 서버에서 돌지 않음', 'Not run by this server')}</span>`
-            : html`
-              ${writers.errorCount > 0 && html`<span className="kn-badge kn-badge--err">${say('오류', 'Errors')} ${writers.errorCount}</span>`}
-              ${writers.warnCount > 0 && html`<span className="kn-badge kn-badge--warn">${say('경고', 'Warnings')} ${writers.warnCount}</span>`}
-            `}
-        </div>
-      </div>
-      <p className="flex flex-wrap gap-3">
-        ${about !== null && html`<span>${resolveCopy(about)}</span>`}
-        <a href=${`#${modelJobPath(JOB)}`}>${say('이 작업의 모델 바꾸기 →', 'Change the model of this job →')}</a>
-        <${SettingsLink} page="memory" section="made" />
-      </p>
-
+    <${MemoryJobSection} job=${JOB} badges=${badges}>
       <${MemoryActPanel} acts=${acts} />
 
       ${writers !== null && html`
@@ -110,10 +126,10 @@ export function MemoryJobState({ writers, onActed }: {
           columns=${columns}
           getRowId=${(row: LibrarianWriterRow) => row.keeper}
           initialSort=${{ id: 'state' }}
-          caption=${resolveCopy(name)}
+          caption=${resolveCopy(jobWords(JOB).name)}
           emptyLabel=${say('아직 이 작업을 시작한 Keeper가 없습니다.', 'No Keeper has started this job yet.')}
         />
       `}
-    </section>
+    <//>
   `
 }

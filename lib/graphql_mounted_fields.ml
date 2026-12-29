@@ -77,6 +77,7 @@ let patch_caller ~field ctx =
   |> Result.to_option
 
 let keeper_turn_outcome_typ = Graphql_connector_turns.make_outcome_typ ()
+let turn_history_typ = Graphql_patchbay.make_turn_history_typ ~outcome_typ:keeper_turn_outcome_typ
 
 let patch_change_of_live (live : Graphql_request_context.live_ctx) =
   { Graphql_patchbay.config = live.workspace_config
@@ -88,6 +89,7 @@ let patch_change_of_live (live : Graphql_request_context.live_ctx) =
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~outcome_typ:keeper_turn_outcome_typ
+    ~history_typ:turn_history_typ
     ~authorize_read:(fun ctx ->
       Result.map
         (fun live ->
@@ -402,7 +404,7 @@ let published_artifact_node =
    administrators. The decision route on each visible request also
    controls access to the original input. The write checks it again. *)
 let dashboard_gate_fields =
-  Graphql_dashboard_gate.make_fields ~keeper:Graphql_entity_graph.keeper_edge
+  Graphql_dashboard_gate.make_fields ~history_typ:turn_history_typ ~keeper:Graphql_entity_graph.keeper_edge
     ~authorize:(fun ctx ~parent ~field ->
       let open Result.Syntax in
       let* live = Graphql_field_permissions.authorize_entry ctx ~parent ~field in

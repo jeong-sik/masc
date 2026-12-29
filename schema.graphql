@@ -1233,6 +1233,7 @@ type DashboardGateResolvedApproval {
   resolvedAt: Float!
   turnId: Int
   turnRef: String
+  continuationHistory: PatchbayCableTurnHistory
   taskId: String
   goalId: String
   actor: String
@@ -1269,6 +1270,11 @@ type DashboardGateSummaryPending {
 }
 
 union DashboardGateSummaryStatus = DashboardGateSummaryAvailable | DashboardGateSummaryFailed | DashboardGateSummaryNotRequested | DashboardGateSummaryPending
+
+input DashboardGateTurnInput {
+  keeperName: String!
+  turnRef: String!
+}
 
 type DashboardLogEntry {
   seq: Int!
@@ -6741,7 +6747,7 @@ type Query {
   scheduledAutomation(activeOnly: Boolean, cursor: String, payloadTarget: String, scheduleId: String): ScheduledAutomationResult!
   publishedArtifacts: PublishedArtifactsResult!
   publishedArtifact(artifactId: String!, expectedBasePath: String, expectedMascRoot: String, revision: Int): PublishedArtifactResult!
-  dashboardGate(force: Boolean, limit: Int, windowMinutes: Int): DashboardGate!
+  dashboardGate(forTurn: DashboardGateTurnInput, force: Boolean, limit: Int, windowMinutes: Int): DashboardGate!
   sandboxes: SandboxFleetResult!
   keeperSandbox(keeper: String!): KeeperSandboxResult!
   keepers(fresh: Boolean, limit: Int, name: String, offset: Int): KeeperRosterPage!

@@ -56,8 +56,58 @@ type patch_change = {
   actor : string;
 }
 
+let make_turn_history_typ (type ctx)
+    ~(outcome_typ : (ctx, Keeper_turn_log.outcome option) Schema.typ) =
+  let module Turns = Keeper_patchbay_turns in
+  let attempt_typ =
+    Schema.obj "PatchbayCableTurnAttempt"
+      ~fields:
+        [ Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> Ids.Turn_ref.to_string a.turn_ref)
+        ; Schema.field "openedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.opened_at)
+        ; Schema.field "closedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.closed_at)
+        ; Schema.field "callsUntil" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) ->
+              Keeper_turn_log_finished.calls_until ~opened_at:a.opened_at ~closed_at:a.closed_at)
+        ; Schema.field "outcome" ~typ:(Schema.non_null outcome_typ) ~args:Arg.[]
+            ~resolve:(fun _ (a : Turns.attempt) -> a.outcome)
+        ]
+  in
+  let boundary_typ =
+    Schema.enum "PatchbayCableTurnBoundary"
+      ~values:
+        [ Schema.enum_value "LOG_START" ~value:Turns.Log_start
+        ; Schema.enum_value "WINDOW_LIMIT" ~value:Turns.Window_limit
+        ; Schema.enum_value "READ_ERROR" ~value:Turns.Read_error
+        ]
+  in
+  let history_typ =
+    Schema.obj "PatchbayCableTurnHistory"
+      ~fields:
+        [ Schema.field "attempts"
+            ~doc:"Closed turns for this recipient and event, oldest observed first in log order."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null attempt_typ))) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.attempts)
+        ; Schema.field "boundary"
+            ~doc:"Where the reverse scan stopped. WINDOW_LIMIT means the scan read its full window, even if there are no older turns."
+            ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) -> history.boundary)
+        ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) ->
+              Option.map (fun (turn : Turns.running) -> turn.started_at) history.active)
+        ; Schema.field "runningRef" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (history : Turns.history) ->
+              Option.map (fun (turn : Turns.running) ->
+                Ids.Turn_ref.to_string turn.running_ref) history.active)
+        ]
+  in
+  history_typ
+
 let make_fields (type ctx)
     ~(outcome_typ : (ctx, Keeper_turn_log.outcome option) Schema.typ)
+    ~(history_typ : (ctx, Keeper_patchbay_turns.history option) Schema.typ)
     ~(authorize_read :
        ctx ->
        ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
@@ -1863,50 +1913,6 @@ let make_fields (type ctx)
            Graphql_cable_passages.all_of_passage_line_outcome)
   in
   let module Turns = Keeper_patchbay_turns in
-  let attempt_typ =
-    Schema.obj "PatchbayCableTurnAttempt"
-      ~fields:
-        [ Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (a : Turns.attempt) -> Ids.Turn_ref.to_string a.turn_ref)
-        ; Schema.field "openedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
-            ~resolve:(fun _ (a : Turns.attempt) -> a.opened_at)
-        ; Schema.field "closedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
-            ~resolve:(fun _ (a : Turns.attempt) -> a.closed_at)
-        ; Schema.field "callsUntil" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
-            ~resolve:(fun _ (a : Turns.attempt) ->
-              Keeper_turn_log_finished.calls_until ~opened_at:a.opened_at ~closed_at:a.closed_at)
-        ; Schema.field "outcome" ~typ:(Schema.non_null outcome_typ) ~args:Arg.[]
-            ~resolve:(fun _ (a : Turns.attempt) -> a.outcome)
-        ]
-  in
-  let boundary_typ =
-    Schema.enum "PatchbayCableTurnBoundary"
-      ~values:
-        [ Schema.enum_value "LOG_START" ~value:Turns.Log_start
-        ; Schema.enum_value "WINDOW_LIMIT" ~value:Turns.Window_limit
-        ; Schema.enum_value "READ_ERROR" ~value:Turns.Read_error
-        ]
-  in
-  let history_typ =
-    Schema.obj "PatchbayCableTurnHistory"
-      ~fields:
-        [ Schema.field "attempts"
-            ~doc:"Closed turns for this recipient and event, oldest observed first in log order."
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null attempt_typ))) ~args:Arg.[]
-            ~resolve:(fun _ (history : Turns.history) -> history.attempts)
-        ; Schema.field "boundary"
-            ~doc:"Where the reverse scan stopped. WINDOW_LIMIT means the scan read its full window, even if there are no older turns."
-            ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
-            ~resolve:(fun _ (history : Turns.history) -> history.boundary)
-        ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (history : Turns.history) ->
-              Option.map (fun (turn : Turns.running) -> turn.started_at) history.active)
-        ; Schema.field "runningRef" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (history : Turns.history) ->
-              Option.map (fun (turn : Turns.running) ->
-                Ids.Turn_ref.to_string turn.running_ref) history.active)
-        ]
-  in
   let turn_of (view : Graphql_cable_passages.passage_line_view) = view.turn.latest in
   let passage_line_typ =
     Schema.obj "PatchbayCablePassageLine"

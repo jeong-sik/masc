@@ -34,3 +34,14 @@ val for_lines :
   pending:running option Patchbay_passage.Row_map.t ->
   Patchbay_passage.t list ->
   Patchbay_passage.t -> observation
+
+(** Closed turns that took a Gate decision as a [Hitl] stimulus. Scan once
+    for the selected Keeper's visible approval ids. A continuation can take
+    more than one decision, and taking a decision does not prove execution.
+    Unrequested ids and unreadable Keepers have no history. *)
+val for_approvals :
+  config:Workspace.config ->
+  reads_keeper:(string -> bool) ->
+  keeper_name:string ->
+  approval_ids:string list ->
+  string -> history option

@@ -32,8 +32,14 @@ type patch_change = {
   actor : string;
 }
 
+(** One schema type for the turns that received an event or a Gate decision. *)
+val make_turn_history_typ :
+  outcome_typ:('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ ->
+  ('ctx, Keeper_patchbay_turns.history option) Gql_field_error.Schema.typ
+
 val make_fields :
   outcome_typ:('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ ->
+  history_typ:('ctx, Keeper_patchbay_turns.history option) Gql_field_error.Schema.typ ->
   authorize_read:
     ('ctx ->
     ( Workspace_utils.config * Lane_addon_visibility.reader * string list,

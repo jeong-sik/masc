@@ -87,13 +87,19 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
   if (typeof line.eventRef !== 'string' || !line.eventRef.trim()) return err(malformed)
   if (line.turnHistory === null) return ok(null)
   if (!line.turnHistory || !line.keeperName || line.outcome !== 'DELIVERED') return err(malformed)
-  const { runningSince, runningRef, boundary, attempts } = line.turnHistory
+  return decodeTurnHistory(line.keeperName, line.inQueue === true, line.turnHistory)
+}
+
+export function decodeTurnHistory(keeper: string, queued: boolean, history: NonNullable<WireLine['turnHistory']>):
+  Result<PassageTurnHistory, string> {
+  const malformed = '신호를 받은 턴의 상태를 확인할 수 없습니다.'
+  const { runningSince, runningRef, boundary, attempts } = history
   if (boundary !== 'LOG_START' && boundary !== 'WINDOW_LIMIT' && boundary !== 'READ_ERROR') return err(malformed)
   if (runningSince === undefined || runningRef === undefined || (runningSince === null) !== (runningRef === null)) {
     return err(malformed)
   }
   const running = runningSince === null || runningRef === null ? null : { ref: runningRef, start: runningSince }
-  if (running && (!running.ref?.trim() || !validTurnTime(running.start) || line.inQueue !== true)) return err(malformed)
+  if (running && (!running.ref?.trim() || !validTurnTime(running.start) || !queued)) return err(malformed)
   const seen = new Set(running ? [running.ref] : [])
   const turns: PassageAttempt[] = []
   for (const { turnRef: ref, openedAt: start, closedAt: end, callsUntil: until, outcome } of attempts) {
@@ -102,7 +108,7 @@ function decodeHistory(line: WireLine): Result<PassageTurnHistory | null, string
     seen.add(ref)
     turns.push({ ref, start, end, until, outcome })
   }
-  return ok({ keeper: line.keeperName, running, boundary, attempts: turns })
+  return ok({ keeper, running, boundary, attempts: turns })
 }
 
 function undeliveredReason(raw: WireLine['undelivered']): Result<CableUndeliveredReason, string> {

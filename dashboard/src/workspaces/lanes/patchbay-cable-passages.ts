@@ -15,7 +15,7 @@
  * read; the list says both, since its counts depend on them.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type {
   CablePassageLine, CablePassageOutcome, CablePassagesOutcome, ReadCablePassages,
 } from '../../patchbay/cable-passages'
@@ -26,7 +26,7 @@ import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { PassageTurnDetail } from './patchbay-passage-turn'
-import { RunTrace } from './patchbay-run-trace'
+import { passageChoice, RunTrace } from './patchbay-run-trace'
 import { channelText, type ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { formatRelativeTimeKo, parseInJack } from '../../patchbay/patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedBeyondLogText } from './patchbay-queued-rows'
@@ -161,18 +161,20 @@ export interface CablePassageLogProps {
 export function CablePassageLog(props: CablePassageLogProps) {
   const { patchId, cableId, fromJack, toJack, read, startOpen } = props
   const [state, setState] = useState<LogState>({ kind: 'closed' })
-  const [event, selectEvent] = useState<string | null>(null)
+  const [choice, choose] = useState<ReturnType<typeof passageChoice>>(null)
+  const event = choice?.event ?? null
+  const listId = useId()
   const pending = useRef<AbortController | null>(null)
   useEpochAdvance(sessionEpoch.value, () => {
     pending.current?.abort()
-    selectEvent(null)
+    choose(null)
     setState({ kind: 'closed' })
   })
   // A read still out when the strip closes must not answer into a closed strip.
   useEffect(() => () => pending.current?.abort(), [])
 
-  const readNow = useCallback((...history: [] | [string]) => {
-    selectEvent(history[0] ?? null)
+  const readNow = useCallback((selection: ReturnType<typeof passageChoice> = null) => {
+    choose(selection)
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
@@ -184,7 +186,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
       toJack,
       CABLE_PASSAGES_SHOWN,
       controller.signal,
-      ...history,
+      ...(selection ? [selection.event] : []),
     ).then((res) => {
       if (controller.signal.aborted) return
       setState(res.ok ? { kind: 'read', outcome: res.value } : { kind: 'failed', error: res.error })
@@ -239,7 +241,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           ${event !== null && html`
             <div className="pb-passage-selection">
               <strong>이 케이블에서 같은 사건을 받은 기록</strong>
-              <button type="button" className="pb-btn" onClick=${() => selectEvent(null)}>전체 기록 보기</button>
+              <button type="button" className="pb-btn" onClick=${() => choose(null)}>전체 기록 보기</button>
               ${visible.length === 0
                 ? html`<span role="status">이 사건이 최근 통과 기록 목록을 벗어났습니다.</span>`
                 : html`<span>같은 사건을 받은 기록입니다. 대기 중인 사건도 열람할 수 있는 최근 턴에서 이전 시도를 확인합니다.</span>`}
@@ -249,8 +251,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
           ${props.evidence && event === null && html`
             <p className="pb-cable-passages-note pb-run-pick">사건을 선택하면 해당 턴의 승인과 실행 결과까지 볼 수 있습니다.</p>
           `}
-          ${props.evidence && event !== null && visible.length > 0 && html`
-            <${RunTrace} key=${event} read=${props.evidence} lines=${visible} from=${fromJack}
+          ${props.evidence && choice && visible.length > 0 && html`
+            <${RunTrace} key=${choice.event} read=${props.evidence} lines=${visible} from=${fromJack}
+              choice=${choice} choose=${choose}
               label=${props.fromLabel ?? fromJack} names=${props.channelNames} />
           `}
           <ol className="pb-cable-passages-list">
@@ -259,6 +262,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
               // The record says the row was added. While the queue still holds it the line says so, in the
               // tone of work under way: a running turn may be reading it.
               const queued = line.inQueue === true
+              const id = `${listId}-${index}`
               return html`
                 <li
                   key=${index}
@@ -269,7 +273,8 @@ export function CablePassageLog(props: CablePassageLogProps) {
                 >
                   ${line.event && event === null ? html`
                     <button type="button" className="pb-cable-passage-subject"
-                      title="이 사건의 전달과 처리 보기" onClick=${() => readNow(line.event!.ref)}>
+                      title="이 사건의 전달과 처리 보기" aria-describedby=${`${id}-keeper ${id}-state ${id}-at`}
+                      onClick=${() => readNow(passageChoice(line))}>
                       ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
                     </button>
                   ` : html`
@@ -277,11 +282,11 @@ export function CablePassageLog(props: CablePassageLogProps) {
                       ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
                     </span>
                   `}
-                  <span className="pb-cable-passage-keeper">${line.keeperName ?? ''}</span>
-                  <span className="pb-cable-passage-outcome" data-tone=${queued ? 'info' : outcomeTone}>
+                  <span id=${id + '-keeper'} className="pb-cable-passage-keeper">${line.keeperName ?? ''}</span>
+                  <span id=${id + '-state'} className="pb-cable-passage-outcome" data-tone=${queued ? 'info' : outcomeTone}>
                     ${queued ? QUEUED_ROWS_TEXT.inQueue : outcomeLabel}
                   </span>
-                  <span className="pb-cable-passage-at">${props.evidence
+                  <span id=${id + '-at'} className="pb-cable-passage-at">${props.evidence
                     ? formatDateTimeKo(line.at, true) : formatRelativeTimeKo(line.at, props.nowSec)}</span>
                   ${event !== null && line.event && html`
                     <div className="pb-passage-trace">
@@ -328,7 +333,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
           className="pb-btn pb-btn--sm pb-cable-passages-reread"
           data-testid="pb-cable-passages-reread"
           disabled=${state.kind === 'reading'}
-          onClick=${() => event === null ? readNow() : readNow(event)}
+          onClick=${() => readNow(choice)}
         >
           ${CABLE_PASSAGES_TEXT.reread}
         </button>

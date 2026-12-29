@@ -7,8 +7,10 @@
 
 (** Per-Keeper access for one [Query.dashboardGate] request. Every row of
     [approvalQueue], [recentResolved], and [approvalRules] is filtered through
-    [reads_keeper]. A resolved approval's [turnRef] only identifies the
-    recorded physical turn on its request. The [decision_route] of a visible request determines who
+    [reads_keeper]. [forTurn] selects one authorized Keeper and narrows
+    queue and decisions to its exact request origin before pagination.
+    Only this read looks up closed continuations by those decision ids.
+    The [decision_route] of a visible request determines who
     can act on it and whether to expose its unmasked [originalInputJson]. *)
 type authorized =
   { config : Workspace.config
@@ -18,10 +20,11 @@ type authorized =
   }
 
 val make_fields :
+  history_typ:('ctx, Keeper_patchbay_turns.history option) Gql_field_error.Schema.typ ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
   keeper:('ctx, 'keeper) Graphql_node_ref.pointed ->
   ('ctx, unit) Gql_field_error.Schema.field list
-(** [make_fields ~authorize ~keeper] returns [[ dashboardGate ]].
+(** [make_fields ~history_typ ~authorize ~keeper] returns [[ dashboardGate ]].
     [authorize] must enforce [CanReadState] before accessing workspace Gate
     state, pass the caller's per-Keeper read judge as [reads_keeper], and pass
     {!Keeper_approval_reviewer.route} as [decision_route]. Only the dashboard

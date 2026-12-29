@@ -163,6 +163,7 @@ type resolved_approval =
   ; resolved_at : float
   ; turn_id : int option
   ; turn_ref : Ids.Turn_ref.t option
+  ; continuation_history : Keeper_patchbay_turns.history option
   ; task_id : string option
   ; goal_id : string option
   ; actor : string option
@@ -444,6 +445,7 @@ let decode_resolved_row (json : Yojson.Safe.t) : (resolved_approval, string) res
       ; resolved_at
       ; turn_id
       ; turn_ref
+      ; continuation_history = None
       ; task_id
       ; goal_id
       ; actor
@@ -551,13 +553,17 @@ let read_hitl_status ~force ~base_path : hitl_status =
   }
 ;;
 
-let read_approval_queue ~base_path ~now_ts ~reads_keeper ~decision_route : queue_result =
+let read_approval_queue ~base_path ~now_ts ~reads_keeper ~turn_ref ~decision_route : queue_result =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries ->
     let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
     let shown =
       List.filter
-        (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
+        (fun (entry : Rules_types.pending_approval) ->
+           reads_keeper entry.keeper_name &&
+           match turn_ref with
+           | None -> true
+           | Some wanted -> Option.exists (Ids.Turn_ref.equal wanted) entry.origin.turn_ref)
         entries
     in
     let shown_input access (entry : Rules_types.pending_approval) =
@@ -673,27 +679,41 @@ let resolved_unavailable ~base_path (error : Audit.read_error) =
 
 (* The decisions of the Keepers this reader may read. The bounds count their
    rows alone, so neither the counts nor the cut-off tell of anyone else's. *)
-let read_recent_resolved_of ~base_path ~now_ts ~limit ~window_minutes ~reads_keeper :
+let read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper ~for_turn :
     resolved_result =
+  let base_path = config.Workspace.base_path in
   let history =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Audit.list_recent_resolved_where
-        ~base_path ~now_ts ~reads_keeper ~limit ~window_minutes
-      |> decode_history)
+      let* page =
+        Audit.list_recent_resolved_where ~base_path ~now_ts ~reads_keeper
+          ~turn_ref:(Option.map snd for_turn) ~limit ~window_minutes
+        |> decode_history
+      in
+      match for_turn with
+      | None -> Ok page
+      | Some (keeper_name, _) ->
+        let history_for =
+          Keeper_patchbay_turns.for_approvals ~config ~reads_keeper ~keeper_name
+            ~approval_ids:(List.map (fun (row : resolved_approval) -> row.approval_id) page.items)
+        in
+        let items = List.map (fun (row : resolved_approval) ->
+          { row with continuation_history = history_for row.approval_id }) page.items in
+        Ok { page with items })
   in
   match history with
   | Ok value -> Resolved_ready value
   | Error error -> resolved_unavailable ~base_path error
 ;;
 
-let read_snapshot { config; reads_keeper; decision_route } ~limit ~window_minutes ~force :
+let read_snapshot { config; reads_keeper; decision_route } ~for_turn ~limit ~window_minutes ~force :
     gate_snapshot =
   Eio_guard.check_if_ready ();
   let base_path = config.Workspace.base_path in
   let now_ts = Unix.gettimeofday () in
-  let approval_queue = read_approval_queue ~base_path ~now_ts ~reads_keeper ~decision_route in
+  let approval_queue = read_approval_queue ~base_path ~now_ts ~reads_keeper ~decision_route
+      ~turn_ref:(Option.map snd for_turn) in
   let recent_resolved =
-    read_recent_resolved_of ~base_path ~now_ts ~limit ~window_minutes ~reads_keeper
+    read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper ~for_turn
   in
   let approval_rules =
     match read_approval_rules ~force ~base_path with
@@ -717,6 +737,7 @@ let read_snapshot { config; reads_keeper; decision_route } ~limit ~window_minute
 (* ── GraphQL schema construction ─────────────────────────────────────────── *)
 
 let make_fields (type ctx)
+    ~(history_typ : (ctx, Keeper_patchbay_turns.history option) Schema.typ)
     ~(authorize :
        ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
     ~(keeper : (ctx, _) Graphql_node_ref.pointed) :
@@ -1711,6 +1732,10 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : resolved_approval) -> Option.map Ids.Turn_ref.to_string r.turn_ref)
+        ; Schema.field "continuationHistory"
+            ~doc:"Closed turns of this Keeper that took this approval id. Only available for a forTurn read."
+            ~typ:history_typ ~args:Arg.[]
+            ~resolve:(fun _ (r : resolved_approval) -> r.continuation_history)
         ; Schema.field "taskId"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -2005,6 +2030,11 @@ let make_fields (type ctx)
         ]
   in
 
+  let turn_input =
+    Arg.obj "DashboardGateTurnInput"
+      ~fields:Arg.[ arg "keeperName" ~typ:(non_null string); arg "turnRef" ~typ:(non_null string) ]
+      ~coerce:(fun name reference -> name, reference)
+  in
   let dashboard_gate_field =
     Schema.io_field "dashboardGate"
       ~typ:(Schema.non_null dashboard_gate_typ)
@@ -2013,15 +2043,31 @@ let make_fields (type ctx)
           [ arg "force" ~typ:bool
           ; arg "limit" ~typ:int
           ; arg "windowMinutes" ~typ:int
+          ; arg "forTurn" ~typ:turn_input
           ]
-      ~resolve:(fun info () force limit window_minutes ->
+      ~resolve:(fun info () force limit window_minutes for_turn ->
         let* auth =
           authorize info.Schema.ctx ~parent:"Query" ~field:"dashboardGate"
         in
+        let* auth, for_turn =
+          match for_turn with
+          | None -> Ok (auth, None)
+          | Some (name, reference) ->
+            let* () = Graphql_keeper_access.readable ~reads_keeper:auth.reads_keeper name in
+            (match Ids.Turn_ref.of_string reference with
+             | None -> Error (Gql_field_error.Failed "forTurn requires a valid turnRef")
+             | Some turn ->
+               let reads_keeper keeper = String.equal keeper name && auth.reads_keeper keeper in
+               Ok ({ auth with reads_keeper }, Some (name, turn)))
+        in
         let force = Option.value force ~default:false in
         let limit = resolve_limit limit in
-        let window_minutes = resolve_window_minutes window_minutes in
-        Ok (read_snapshot auth ~limit ~window_minutes ~force))
+        let window_minutes =
+          match for_turn, window_minutes with
+          | Some _, None -> Audit.recent_resolved_max_window_minutes
+          | (None, _ | Some _, Some _) -> resolve_window_minutes window_minutes
+        in
+        Ok (read_snapshot auth ~for_turn ~limit ~window_minutes ~force))
   in
   [ dashboard_gate_field ]
 ;;

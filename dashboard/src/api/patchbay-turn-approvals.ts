@@ -3,14 +3,15 @@
 import { graphql } from 'relay-runtime'
 import type { PatchbayTurnApprovalsQuery } from '../__generated__/PatchbayTurnApprovalsQuery.graphql'
 import { fetchRelaySnapshot } from '../core/relay-environment'
+import { decodeTurnHistory, type PassageTurnHistory } from '../patchbay/cable-passages'
 import type { ApprovalQueuePhase, GateDecisionSource } from '../types/gate'
 import { mapRelayApprovalQueuePhase, mapRelayDecisionKind, mapRelayDecisionSource } from './dashboard-gate-read'
 
-// No inputs, prompts or decision text. Do not retain the other Keepers'
-// decisions in the dashboard store or HTTP cache.
+// The server scopes both reads before pagination. The browser still
+// verifies each witness and keeps the turn identity out of the URL.
 const query = graphql`
-  query PatchbayTurnApprovalsQuery {
-    dashboardGate {
+  query PatchbayTurnApprovalsQuery($turn: DashboardGateTurnInput!) {
+    dashboardGate(forTurn: $turn) {
       approvalQueue {
         __typename
         ... on DashboardGateApprovalQueueReady {
@@ -38,6 +39,12 @@ const query = graphql`
             resolvedAt
             decisionKind
             decisionSource
+            continuationHistory {
+              boundary
+              runningSince
+              runningRef
+              attempts { turnRef openedAt closedAt callsUntil outcome }
+            }
           }
           page { windowMinutes truncated scanExhausted }
         }
@@ -52,7 +59,8 @@ export type TurnApproval = {
   readonly at: number
 } & (
   | { readonly kind: 'pending'; readonly phase: ApprovalQueuePhase; readonly person: boolean }
-  | { readonly kind: 'decided'; readonly decision: 'approve' | 'reject'; readonly source: GateDecisionSource }
+  | { readonly kind: 'decided'; readonly decision: 'approve' | 'reject'; readonly source: GateDecisionSource
+      readonly continuation: PassageTurnHistory | null }
 )
 
 export interface TurnApprovals {
@@ -63,7 +71,8 @@ export interface TurnApprovals {
 }
 
 export async function readTurnApprovals(keeper: string, ref: string, signal: AbortSignal): Promise<TurnApprovals | null> {
-  const result = await fetchRelaySnapshot<PatchbayTurnApprovalsQuery>(query, {}, { signal, noStore: true })
+  const result = await fetchRelaySnapshot<PatchbayTurnApprovalsQuery>(query,
+    { turn: { keeperName: keeper, turnRef: ref } }, { signal, privateVariables: true })
   if (!result.ok) return null
   const { approvalQueue, recentResolved } = result.value.dashboardGate
   const rows = new Map<string, TurnApproval>()
@@ -96,7 +105,10 @@ export async function readTurnApprovals(keeper: string, ref: string, signal: Abo
       const source = mapRelayDecisionSource(item.decisionSource)
       const tool = item.heldTool ?? item.toolName
       if (!decision || !source || !item.approvalId || !tool || !Number.isFinite(item.resolvedAt)) { partial = true; continue }
-      rows.set(item.approvalId, { kind: 'decided', id: item.approvalId, tool, at: item.resolvedAt, decision, source })
+      const decoded = item.continuationHistory && decodeTurnHistory(keeper, false, item.continuationHistory)
+      const continuation = decoded?.ok && !decoded.value.attempts.some(turn => turn.ref === ref) ? decoded.value : null
+      rows.set(item.approvalId, { kind: 'decided', id: item.approvalId, tool, at: item.resolvedAt,
+        decision, source, continuation })
     }
   }
   return { rows: [...rows.values()], queueRead, windowMinutes, partial }

@@ -258,6 +258,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
   const approvalRouteRef = useRef<HTMLElement>(null)
+  const approvalStepRef = useRef<HTMLButtonElement>(null)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
   const closeFullscreen = useCallback(() => setFullscreen(false), [])
@@ -1201,6 +1202,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const beginTrace = (cable: PatchbayCable | null) => {
     if (forms.keepBeforeMove({ keepsRule: true })) return
     closeGuide()
+    if (rackView === 'diagram') showRackView('shelf')
     focusTracePicker.current = true
     setTraceAt(deckScene)
     if (cable) selectCable(cable.id)
@@ -1444,7 +1446,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
               <${TracePicker} choices=${traceChoices}
                 picked=${selected?.id ?? null}
                 pickerRef=${tracePickerRef}
-                onPick=${selectCable}
+                onPick=${(id: string) => {
+                  if (rackView === 'diagram') showRackView('shelf')
+                  dropCable()
+                  selectCable(id)
+                }}
               />
             `}
             ${tracing && inspecting && passages && html`
@@ -1459,6 +1465,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 groups=${groupNameById} utilities=${utilById}
                 names=${guideCable ? channelNamesFor(guideCable) : undefined}
                 onTrace=${() => beginTrace(guideCable)}
+                policyRef=${approvalStepRef}
                 onPolicy=${approvalPath && transport.approvalRoute ? () => approvalRouteRef.current?.focus() : undefined} />
             `}
             ${rackView === 'stage' && html`
@@ -1619,6 +1626,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 read=${transport.approvalRoute}
                 refreshToken=${props.refreshToken}
                 routeRef=${approvalRouteRef}
+                returnToOrder=${routes.length > 0 ? () => approvalStepRef.current?.focus() : undefined}
                 editsRules=${editsRules}
                 replyAction=${showReply}
                 onShowRules=${snapshot?.outsideTextPolicy && draft && (editsRules

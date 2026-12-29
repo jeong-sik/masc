@@ -231,6 +231,8 @@ val attached_tools_json :
     A provider declared [callback = "loopback"] or [callback = "https"]
     carries its own [callback: {kind: "loopback" | "https", url | problem}].
 
+    A listing shares the default catalog between the service and its account
+    row. The index of other Keepers' catalogs lasts for this request only.
     [reads_keeper] says whose private records the reader may read. The other
     Keepers named here, those attached to the same provider ([also_on]) and
     those that use a shared login, are only the ones it admits, so an empty

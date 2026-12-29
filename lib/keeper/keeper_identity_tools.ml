@@ -86,8 +86,7 @@ let attached_accounts ~base_path ~keeper_name ~provider_id =
    declared provider instead would be a failed open per (Keeper, provider)
    pair. An entry named like an account that is not a folder is not one masc
    wrote, as in [accounts_in]. *)
-let attached_provider_ids ~base_path ~keeper_name =
-  let dir = keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname in
+let provider_ids_in dir =
   let provider_ids entries =
     List.filter_map
       (fun entry ->
@@ -122,6 +121,12 @@ let attached_provider_ids ~base_path ~keeper_name =
   Ok (List.sort_uniq String.compare (provider_ids entries @ in_account_folders))
 ;;
 
+let attached_provider_ids ~base_path ~keeper_name =
+  provider_ids_in (catalogs_dir ~base_path ~keeper_name)
+;;
+
+module Holders = Map.Make (String)
+
 (* Which Keepers have a catalog for this provider.
 
    Read off the catalogs directory rather than the roster, because a catalog
@@ -129,20 +134,36 @@ let attached_provider_ids ~base_path ~keeper_name =
    nothing to report, and one whose name left the roster still has whatever
    it was given. The names are the directories masc wrote, which is the
    keeper name put through [Workspace_utils.safe_filename]. *)
-let keepers_with ~base_path ~provider_id ~excluding =
+let keepers_with ~base_path ~excluding =
   let root = Filename.concat (identity_dir ~base_path) catalogs_dirname in
-  match Sys.readdir root with
-  | exception Sys_error _ -> []
-  | entries ->
-    Array.to_list entries
-    |> List.filter (fun keeper ->
-         (not (String.equal keeper (Workspace_utils.safe_filename excluding)))
-         (* A Keeper whose directory cannot be read is not counted: this
-            answers "who else holds it", and the Keeper's own screen is
-            where its unreadable store is reported. *)
-         && (match accounts_in ~dir:(Filename.concat root keeper) ~provider_id with
-             | Ok (_ :: _) -> true
-             | Ok [] | Error _ -> false))
+  let excluded = Workspace_utils.safe_filename excluding in
+  let add ((holders, incomplete) as acc) keeper =
+    if String.equal keeper excluded then acc
+    else
+      let dir = Filename.concat root keeper in
+      match provider_ids_in dir with
+      | Ok ids ->
+        let record by_id id =
+          Holders.update id (function None -> Some [keeper] | Some names -> Some (keeper :: names)) by_id
+        in
+        List.fold_left record holders ids, incomplete
+      | Error _ -> holders, (keeper, dir) :: incomplete
+  in
+  let holders, incomplete =
+    match Sys.readdir root with
+    | exception Sys_error _ -> Holders.empty, []
+    | entries -> Array.fold_left add (Holders.empty, []) entries
+  in
+  fun ~provider_id ->
+    let known = Option.value (Holders.find_opt provider_id holders) ~default:[] in
+    (* An unlistable account folder need not hide a different account.
+       Keep the individual presence check for these directories only. *)
+    List.fold_left
+      (fun names (keeper, dir) ->
+        match accounts_in ~dir ~provider_id with
+        | Ok (_ :: _) -> keeper :: names
+        | Ok [] | Error _ -> names)
+      known incomplete
     |> List.sort String.compare
 ;;
 

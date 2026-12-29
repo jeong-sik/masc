@@ -335,10 +335,24 @@ let test_listing_names_every_account () =
   check (result (list string) string) "has the service among its attachments"
     (Ok [ provider.Provider.id ])
     (Identity_tools.attached_provider_ids ~base_path ~keeper_name:only_work);
-  check bool "is a Keeper that holds the provider" true
-    (List.mem only_work
-       (Identity_tools.keepers_with ~base_path ~provider_id:provider.Provider.id
-          ~excluding:keeper));
+  let holders () = Identity_tools.keepers_with ~base_path ~excluding:keeper in
+  let before = holders () in
+  let other = "account-fixture-also" in
+  let figma = provider_or_fail "figma" in
+  save_catalog ~base_path ~keeper_name:other ~provider ~account:Account.default ();
+  save_catalog ~base_path ~keeper_name:other ~provider ~account:work ();
+  save_catalog ~base_path ~keeper_name:only_work ~provider:figma ~account:work ();
+  let after = holders () in
+  check (list string) "the previous listing saw only a named account"
+    [only_work] (before ~provider_id:provider.id);
+  check (list string) "a different service cannot enter the previous listing"
+    [] (before ~provider_id:figma.id);
+  check (list string) "the next listing names the other Keepers once each, sorted"
+    [other; only_work] (after ~provider_id:provider.id);
+  check (list string) "only one also holds Figma" [only_work] (after ~provider_id:figma.id);
+  Sys.remove
+    (Identity_tools.catalog_path ~base_path ~keeper_name:only_work ~provider_id:figma.id ~account:work);
+  check (list string) "a new request observes a detach" [] (holders () ~provider_id:figma.id);
   (* A directory masc did not write, under a name an account cannot have,
      holding a file that would be a catalog if the name were an account. *)
   let stray =

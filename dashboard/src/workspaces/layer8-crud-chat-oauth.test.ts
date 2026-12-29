@@ -6,7 +6,7 @@ import {
   makeKeepersRosterGqlEnvelope,
 } from '../test-support/keepers-graphql'
 import { html } from '../lib/html'
-import { act, fireEvent, render, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -741,6 +741,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     const oauthLoginBodies: unknown[] = []
     let savedSlackApp = false
     let attachedSlack = false
+    let slackStatusReads = 0
     let attachedGithub = false
     let githubStreamCalled = false
 
@@ -791,6 +792,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         })
       }
       if (url === '/api/v1/keepers/oauth/attempt-status?keeper=sangsu&provider=slack&attempt_id=att-1') {
+        slackStatusReads++
         return jsonResponse({
           kind: attachedSlack ? 'completed' : 'awaiting_consent',
           tool_discovery: { kind: 'discovered', count: 1 },
@@ -834,54 +836,52 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       provider: 'slack', client_id: 'my-slack-client-id', client_secret: 'fixture-secret', scopes: 'search:read.public',
     }]))
     expect(ui.queryByRole('button', { name: 'Slack Keeper 연결' })).toBeNull()
-    releaseClient()
-    await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))
+    await act(async () => { releaseClient() })
+    await waitFor(() => expect(clientForm.isConnected).toBe(false))
 
     // Open the Slack popup and wait for the current server attempt to complete.
     const connectSlack = await ui.findByRole('button', { name: 'Slack Keeper 연결' })
     expect(oauthLoginBodies).toEqual([])
     expect(window.open).not.toHaveBeenCalled()
-    fireEvent.click(connectSlack)
-    await flushUi(40)
+    await act(async () => { fireEvent.click(connectSlack) })
+    await waitFor(() => expect(popupMock.location.href).toBe('https://slack.com/oauth/v2/authorize?state=st-1'))
     expect(oauthLoginBodies).toEqual([{ provider: 'slack' }])
-    expect(popupMock.location.href).toBe('https://slack.com/oauth/v2/authorize?state=st-1')
 
-    // Ignored: missing keeper/provider
-    window.dispatchEvent(new MessageEvent('message', {
-      origin: window.location.origin,
-      source: popupMock as unknown as Window,
-      data: { type: 'masc:oauth-complete', ok: true },
-    }))
-    await flushUi(20)
+    const signal = (subject: { keeper?: string; provider?: string }) => act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: popupMock as unknown as Window,
+        data: { type: 'masc:oauth-complete', ok: true, ...subject },
+      }))
+    })
+    const before = slackStatusReads
+    await signal({})
+    expect(slackStatusReads).toBe(before)
     expect(popupMock.close).not.toHaveBeenCalled()
 
-    // The popup signal wakes the status read for att-1.
+    // Only a matching signal wakes the status read for att-1.
     attachedSlack = true
-    window.dispatchEvent(new MessageEvent('message', {
-      origin: window.location.origin,
-      source: popupMock as unknown as Window,
-      data: { type: 'masc:oauth-complete', ok: true, keeper: 'sangsu', provider: 'slack' },
-    }))
-    await flushUi(50)
+    await signal({ keeper: 'sangsu', provider: 'slack' })
+    await ui.findByRole('button', { name: 'Slack 연결 해제' })
+    expect(slackStatusReads).toBeGreaterThan(before)
     expect(popupMock.close).toHaveBeenCalled()
     expect(container.textContent).toContain('연결됨 · 도구 1개')
 
     // Click GitHub OAuth Connect -> streams /github-login SSE + waits for event:complete + chains /oauth-login {provider:'github'}!
-    fireEvent.click(await ui.findByRole('button', { name: 'GitHub 연결' }))
-    await flushUi(60)
+    const connectGitHub = await ui.findByRole('button', { name: 'GitHub 연결' })
+    await act(async () => { fireEvent.click(connectGitHub) })
+    await waitFor(() => expect(oauthLoginBodies).toContainEqual({ provider: 'github' }))
     expect(githubStreamCalled).toBe(true)
-    expect(oauthLoginBodies).toContainEqual({ provider: 'github' })
     expect(ui.getByTestId('keeper-config-oauth-flow').textContent).toContain('GHAB-5678')
 
     // Flow 3: AccountWorkspace sign-in link preserves ?return_to=%2Fdashboard%23%2Faccount
-    authSession.value = makeSignedOutSession({ google: true, github: true, local_operator: false })
     render(null, { container })
+    authSession.value = makeSignedOutSession({ google: true, github: true, local_operator: false })
     render(
       html`<${AccountWorkspace} subroute="profile" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
-    await flushUi(20)
-    const signInLink = container.querySelector('[data-testid="account-oauth-signin-link"]') as HTMLAnchorElement
+    const signInLink = await ui.findByTestId('account-oauth-signin-link')
     expect(signInLink.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23%2Faccount')
   })
 
@@ -1143,8 +1143,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         })
       })
       await vi.waitFor(() => expect([id.value, secret.value, scopes.value]).toEqual([web.client_id, web.client_secret, '']))
-      if (edit === 'limit' || edit === 'clear') fireEvent.input(scopes, { target: { value: 'mail.readonly' } })
-      if (edit === 'clear') fireEvent.input(scopes, { target: { value: '' } })
+      if (edit === 'limit') fireEvent.input(scopes, { target: { value: 'mail.readonly' } })
+      if (edit === 'clear') fireEvent.click(app.getByRole('checkbox', { name: '서비스가 공개한 전체 권한 요청' }))
       if (edit === 'invalid-file') {
         await act(async () => {
           fireEvent.change(app.getByLabelText('Google OAuth JSON 불러오기'), {

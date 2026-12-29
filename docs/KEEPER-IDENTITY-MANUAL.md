@@ -305,10 +305,10 @@ Keeper's tool permissions.
    and writes have separate [scope requirements](https://docs.slack.dev/ai/slack-mcp-server/#oauth-scopes-needed-on-user-token-for-different-tools).
 4. Copy the Client ID and Client Secret from **Basic Information** into the
    **앱 설정** form. Enter the selected scopes, space separated, and press
-   **공용 앱 저장**. A new app with no scopes or explicitly clearing the field
-   requests the advertised set. For the same account and Client ID, untouched
-   scopes retain the existing restrictions and a blank secret keeps the
-   stored secret. A different ID needs its own secret. Incomplete updates
+   **공용 앱 저장**. A new app with no scopes requests the advertised set.
+   For the same account and Client ID, an empty scope field retains existing
+   restrictions. Choose **서비스가 공개한 전체 권한 요청** to remove the restriction.
+   A blank secret keeps the stored secret. A different ID needs its own secret. Incomplete updates
    leave the previous registration in place. Saving the app only prepares
    sign-in. Press **Keeper 연결**, verify the workspace, account and consent
    screen, then authorize.
@@ -342,6 +342,17 @@ no longer prompt for those reads. Include `sends_to_network` in that rule
 if you require approval. This also applies to other network reads covered
 by the same rule. The declaration grants no Slack scopes.
 
+**Repairing an app**
+
+When an account uses the default app, **다시 로그인** opens **default**
+if that app needs repair. Check the account name before saving. A missing
+secret can be filled in while keeping the same app's scope restrictions.
+If MASC cannot read the app file, it cannot preserve any fields. Enter the
+new Client ID and Client Secret, then enter specific scopes or explicitly
+select **서비스가 공개한 전체 권한 요청** and choose **공용 앱 교체**.
+This changes the shared registration. Choose **Keeper 연결** or
+**다시 로그인** separately to authorize the account.
+
 **2. Google Workspace personal setup**
 
 1. Open the Keeper's **Settings → Messengers, Services & Secrets** and select **App settings** on any
@@ -357,8 +368,8 @@ by the same rule. The declaration grants no Slack scopes.
    account files are rejected. Manual entry is available if you have no file.
 4. Press **공용 앱 저장** or **앱 저장**. An import with untouched scopes preserves
    existing restrictions for the same account and client ID. New apps with
-   no scopes and explicitly cleared scopes request all permissions published
-   by each service. A custom scope list applies across the account's Google
+   no scopes and **서비스가 공개한 전체 권한 요청** request all permissions
+   published by each service. A custom scope list applies across the account's Google
    services. Review the permissions when connecting each service.
 5. For an existing project adding [Google Tasks](https://developers.google.com/workspace/tasks/guides/configure-mcp-server),
    enable `tasksmcp.googleapis.com`. Try `list_task_lists` after connecting.

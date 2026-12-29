@@ -807,9 +807,9 @@ export function saveKeeperOAuthClient(params: {
   /** The account the app is filed under; absent is `default`. */
   readonly account?: string
   readonly clientId: string
-  /** Left out when blank. The stored secret is never shown again, so a blank
-   *  field means "unchanged": the server keeps the secret this client id has. */
-  readonly clientSecret?: string
+  /** A blank field preserves the stored secret. Only an explicit choice of
+   * a public app during recovery sends a present, empty secret. */
+  readonly clientSecret?: string | null
   /** Send explicitly edited scopes, including blank to ask for all published
    *  scopes. Omit for an untouched import or a form without a scope field so
    *  the server keeps this client ID's existing restrictions. */
@@ -820,7 +820,8 @@ export function saveKeeperOAuthClient(params: {
     client_id: params.clientId.trim(),
     ...accountFields(params.account?.trim()),
   }
-  if (params.clientSecret?.trim()) body.client_secret = params.clientSecret.trim()
+  if (params.clientSecret === null) body.client_secret = ''
+  else if (params.clientSecret?.trim()) body.client_secret = params.clientSecret.trim()
   if (params.scopes !== undefined) body.scopes = params.scopes.trim()
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/client', body)
 }

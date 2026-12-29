@@ -421,9 +421,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
     // Named accounts and expired logins can reach this point without the default connect button.
-    if (appSetupNeeded(prov, account)) {
-      setOauthError(`${accountLabel(prov, account)} 로그인 전에 앱 설정을 확인하세요.`)
-      openClient(prov, document.activeElement instanceof HTMLButtonElement ? document.activeElement : null, account)
+    const setup = appSetupNeeded(prov, account)
+    if (setup) {
+      setOauthError(`${accountLabel(prov, account)} 로그인에 쓰는 ${setup.account} 앱 설정을 확인하세요.`)
+      openClient(prov, document.activeElement instanceof HTMLButtonElement ? document.activeElement : null, setup.account)
       return
     }
     oauthFlowRef.current?.cancel()
@@ -847,7 +848,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       <div className="ap-service-actions">
                         ${prov.login_kept_here && html`
                           ${setup && html`<span className="ap-service-note">
-                            ${setup === 'problem' ? '기본 앱 설정을 확인하세요.' : '기본 계정으로 연결하려면 먼저 앱을 등록하세요.'}
+                            ${setup.state === 'problem' ? '기본 앱 설정을 확인하세요.' : '기본 계정으로 연결하려면 먼저 앱을 등록하세요.'}
                           </span>`}
                           <button
                             type="button"

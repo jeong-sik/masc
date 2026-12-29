@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeProviderApps } from '../../lib/oauth-provider-apps'
+import { appSetupNeeded, decodeProviderApps } from '../../lib/oauth-provider-apps'
 import { appNoteFor } from './keeper-identity-accounts'
 
 describe('appNoteFor', () => {
@@ -32,6 +32,15 @@ describe('appNoteFor', () => {
   it('says nothing when no app is on file, where the login registers its own client', () => {
     expect(appNoteFor([app('default', 'none')], 'work')).toBeNull()
     expect(appNoteFor([], 'work')).toBeNull()
+  })
+})
+
+describe('appSetupNeeded', () => {
+  it('distinguishes a missing named registration from an incomplete listing and optional app setup', () => {
+    const apps = decodeProviderApps([{ account: 'default', app_state: { kind: 'none' } }])
+    expect(appSetupNeeded({ apps }, 'work')).toBeUndefined()
+    expect(appSetupNeeded({ apps, app_requirement: 'client_id' }, 'work')).toEqual({ account: 'work', state: 'none' })
+    expect(appSetupNeeded({ apps, app_requirement: 'client_id', apps_problem: 'unreadable' }, 'work')).toBeUndefined()
   })
 })
 

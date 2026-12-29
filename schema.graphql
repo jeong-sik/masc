@@ -2529,6 +2529,11 @@ enum KeeperAskMode {
   MULTI
 }
 
+type KeeperAskOlderCount {
+  keeperName: String!
+  count: Int!
+}
+
 type KeeperAskOpen {
   open: Boolean!
 }
@@ -2586,6 +2591,7 @@ type KeeperAskWithdrawn {
 type KeeperAsksList {
   returned: Int!
   asks: [KeeperAsk!]!
+  olderByKeeper: [KeeperAskOlderCount!]!
 }
 
 type KeeperAsksNotFound {
@@ -6839,7 +6845,7 @@ type Query {
   boardSubBoards: BoardSubBoardsResult!
   boardPost(id: String!): BoardPostResult!
   boardPosts(after: String, excludeSuperseded: Boolean, excludeSystem: Boolean, first: Int!, hearth: String, query: String, sortBy: BoardSortOrder!): BoardPostConnection!
-  keeperAsks(includeResolved: Boolean, keeper: String): KeeperAsksResult!
+  keeperAsks(includeResolved: Boolean, keeper: String, resolvedWithinMinutes: Int): KeeperAsksResult!
   scheduledAutomation(activeOnly: Boolean, cursor: String, payloadTarget: String, scheduleId: String): ScheduledAutomationResult!
   publishedArtifacts: PublishedArtifactsResult!
   publishedArtifact(artifactId: String!, expectedBasePath: String, expectedMascRoot: String, revision: Int): PublishedArtifactResult!

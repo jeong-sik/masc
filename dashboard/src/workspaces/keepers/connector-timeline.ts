@@ -25,6 +25,7 @@ import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity
 import type { FailureRange, TimelinePeriod } from './connector-call-window'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
+import { DecisionCoverage } from './connector-decision-coverage'
 import type { DecisionControls } from './connector-decision-read'
 import type { ChannelSelection } from './connector-activity-read'
 import { channels, isChannel, isTenantChannel, providerAliases, providers, type WebhookVisibility } from './external-activity'
@@ -1053,6 +1054,13 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <option value="hidden">원문 전용 숨김${hiddenRawTools.length > 0 ? ` · ${hiddenRawTools.length.toLocaleString()}건` : ''}</option>
             </select>
           </label>`}
+        ${decisions && !linked && (!filters.flow || filters.flow === 'decision') && html`
+          <${DecisionCoverage} controls=${decisions} rows=${results} filters=${filters}
+            onHistory=${() => {
+              decisions.setIncludeEarlier(!decisions.includeEarlier)
+              returnToStart()
+            }}
+            onReject=${() => patch({ outcome: filters.outcome === 'rejected' ? undefined : 'rejected' })} />`}
         ${notice}
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
       </div>

@@ -392,6 +392,33 @@
 .ct-notice summary, .ct-notice .ct-partial { color: var(--warn-fg); }
 .ct-notice summary { cursor: pointer; }
 .ct-notice details > div { padding-inline-start: var(--sp-3); }
+.ct-decision-coverage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  max-width: 100%;
+}
+.ct-decision-coverage :is(summary, button) {
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+.ct-notice .ct-decision-coverage summary { color: var(--ct-muted); }
+.ct-decision-coverage :is(summary, button):hover { background: var(--ct-wash); }
+.ct-decision-coverage button[aria-pressed="true"] { background: var(--ct-active); }
+.ct-decision-coverage button[aria-disabled="true"] { color: var(--ct-muted); cursor: progress; }
+.ct-decision-coverage details[open] { flex-basis: 100%; }
+.ct-decision-coverage dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-4);
+  margin: 0;
+  padding-inline: var(--sp-2);
+  font-variant-numeric: tabular-nums;
+}
+.ct-decision-coverage dd { margin: 0; color: var(--fg-1); }
+.ct-decision-coverage p { margin: var(--sp-2); }
 @container connector-feed (max-width: 52rem) {
   .ct-controls { position: relative; }
   .ct-panel { position: static; margin-top: var(--sp-2); overscroll-behavior: auto; }

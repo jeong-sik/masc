@@ -60,7 +60,7 @@ function mountCards({ queue = [], identity = [], input = '{}', original, owners 
       return Response.json({ decision: 'approve', settled: false, remembered: false })
     }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return Response.json({
-      data: { keeperAsks: { __typename: 'KeeperAsksList', returned: asks.length, asks } },
+      data: { keeperAsks: { __typename: 'KeeperAsksList', returned: asks.length, olderByKeeper: [], asks } },
     })
     return Response.json({ data: { keeperToolApprovals: approvals } })
   }))

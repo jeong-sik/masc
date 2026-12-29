@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<cc1da3d8304d3547c0251f1a2df88d9d>>
- * @relayHash 23c661947c4f9b67968b46956ec3c42d
+ * @generated SignedSource<<32a16f8fc588bfff3f74e253fb642c84>>
+ * @relayHash 2c163364c9a2880979b1a519e31db2e4
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,14 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID f68cace83d6654188923e436cf10b0c9e5bd2fa9bdd6023758d23f14195379ee
+// @relayRequestID 32e9baa6aea273cb134a3e1a646135ca171865a0bfb68eec8172b122e8c73009
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAskMode = "MULTI" | "SINGLE" | "%future added value";
 export type KeeperAskReturnsTo = "DISCORD_CONVERSATION" | "ELSEWHERE" | "KEEPER" | "SLACK_CONVERSATION" | "SLACK_DIRECT_MESSAGE" | "%future added value";
-export type ConnectorQuestionsQuery$variables = Record<PropertyKey, never>;
+export type ConnectorQuestionsQuery$variables = {
+  resolvedWithinMinutes?: number | null | undefined;
+};
 export type ConnectorQuestionsQuery$data = {
   readonly keeperAsks: {
     readonly __typename: "KeeperAsksList";
@@ -58,6 +60,10 @@ export type ConnectorQuestionsQuery$data = {
       readonly returnsTo: KeeperAskReturnsTo;
       readonly taskId: string | null | undefined;
     }>;
+    readonly olderByKeeper: ReadonlyArray<{
+      readonly count: number;
+      readonly keeperName: string;
+    }>;
     readonly returned: number;
   } | {
     // This will never be '%other', but we need some
@@ -71,14 +77,28 @@ export type ConnectorQuestionsQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = {
+var v0 = [
+  {
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "resolvedWithinMinutes"
+  }
+],
+v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v1 = [
+v2 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "keeperName",
+  "storageKey": null
+},
+v3 = [
   {
     "alias": null,
     "args": [
@@ -86,6 +106,11 @@ v1 = [
         "kind": "Literal",
         "name": "includeResolved",
         "value": true
+      },
+      {
+        "kind": "Variable",
+        "name": "resolvedWithinMinutes",
+        "variableName": "resolvedWithinMinutes"
       }
     ],
     "concreteType": null,
@@ -93,7 +118,7 @@ v1 = [
     "name": "keeperAsks",
     "plural": false,
     "selections": [
-      (v0/*:: as any*/),
+      (v1/*:: as any*/),
       {
         "kind": "InlineFragment",
         "selections": [
@@ -102,6 +127,25 @@ v1 = [
             "args": null,
             "kind": "ScalarField",
             "name": "returned",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "KeeperAskOlderCount",
+            "kind": "LinkedField",
+            "name": "olderByKeeper",
+            "plural": true,
+            "selections": [
+              (v2/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "count",
+                "storageKey": null
+              }
+            ],
             "storageKey": null
           },
           {
@@ -126,13 +170,7 @@ v1 = [
                 "name": "askId",
                 "storageKey": null
               },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "keeperName",
-                "storageKey": null
-              },
+              (v2/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -272,7 +310,7 @@ v1 = [
                 "name": "resolution",
                 "plural": false,
                 "selections": [
-                  (v0/*:: as any*/),
+                  (v1/*:: as any*/),
                   {
                     "kind": "InlineFragment",
                     "selections": [
@@ -340,37 +378,37 @@ v1 = [
         "abstractKey": null
       }
     ],
-    "storageKey": "keeperAsks(includeResolved:true)"
+    "storageKey": null
   }
 ];
 return {
   "fragment": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
     "name": "ConnectorQuestionsQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v3/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "ConnectorQuestionsQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "23c661947c4f9b67968b46956ec3c42d",
-    "id": "f68cace83d6654188923e436cf10b0c9e5bd2fa9bdd6023758d23f14195379ee",
+    "cacheID": "2c163364c9a2880979b1a519e31db2e4",
+    "id": "32e9baa6aea273cb134a3e1a646135ca171865a0bfb68eec8172b122e8c73009",
     "metadata": {},
     "name": "ConnectorQuestionsQuery",
     "operationKind": "query",
-    "text": "query ConnectorQuestionsQuery {\n  keeperAsks(includeResolved: true) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      asks {\n        id\n        askId\n        keeperName\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query ConnectorQuestionsQuery(\n  $resolvedWithinMinutes: Int\n) {\n  keeperAsks(includeResolved: true, resolvedWithinMinutes: $resolvedWithinMinutes) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      olderByKeeper {\n        keeperName\n        count\n      }\n      asks {\n        id\n        askId\n        keeperName\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5628794a6f10b952deaa966f065c0b14";
+(node as any).hash = "e9083f6ac960c1d832380503fa243619";
 
 export default node;

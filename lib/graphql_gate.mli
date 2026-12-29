@@ -44,7 +44,9 @@ val make_bundle :
     constructing the schema. [authorize] must enforce
     [Graphql_field_permissions.field_permissions] before any store read runs. [keeperAsks]
     filters every single-keeper and fleet result through [reads_keeper] on the
-    calling fiber.
+    calling fiber. With [includeResolved] and a positive [resolvedWithinMinutes],
+    the list includes all open questions and recent answers and withdrawals.
+    [olderByKeeper] counts the other closed questions for each readable Keeper.
     [scheduledAutomation] holds the schedules {!Tool_schedule.schedule_readable_by}
     lets [caller] read, and takes its counts, targets and cursor from those
     alone. The id of any other schedule answers as an id nobody has. *)

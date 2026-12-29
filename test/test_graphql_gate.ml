@@ -185,6 +185,12 @@ let test_keeper_asks_authz () =
     (exec_ok ~config ~reads_keeper:(Fun.const true)
        {|{ keeperAsks(keeper: "   ") { __typename } }|}
     |> error_messages);
+  List.iter (fun query ->
+    let errors = exec_ok ~config ~reads_keeper:(Fun.const true) query |> error_messages in
+    Alcotest.(check bool) "a window requires resolved history and a positive duration" true (errors <> []))
+    [ "{ keeperAsks(resolvedWithinMinutes: 1) { __typename } }"
+    ; "{ keeperAsks(includeResolved: true, resolvedWithinMinutes: 0) { __typename } }"
+    ];
   (* Denied keeper returns auth error without leaking existence. *)
   Alcotest.(check (list string))
     "unauthorized keeper denied"
@@ -270,6 +276,11 @@ let test_keeper_asks_name_where_the_answer_returns () =
             , row |> member "returnsTo" |> to_string ))
           rows))
 
+let q_single =
+  mk_question ~id:"q2" ~header:"Confirm" ~prompt:"Proceed?"
+    ~mode:Keeper_ask.Single ~free_text:Keeper_ask.Choices_only
+    ~choices:[ mk_choice ~id:"yes" ~label:"Yes" () ]
+
 let test_keeper_asks_single_and_fleet_lifecycle () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
@@ -281,11 +292,6 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
         [ mk_choice ~id:"c1" ~label:"Canary" ~description:"5% first" ()
         ; mk_choice ~id:"c2" ~label:"Direct" ()
         ]
-  in
-  let q_single =
-    mk_question ~id:"q2" ~header:"Confirm" ~prompt:"Proceed?"
-      ~mode:Keeper_ask.Single ~free_text:Keeper_ask.Choices_only
-      ~choices:[ mk_choice ~id:"yes" ~label:"Yes" () ]
   in
   let ask_open =
     mk_ask ~ask_id:"ask-open" ~keeper_name:"alpha" ~asked_at:1000.0
@@ -431,6 +437,61 @@ let test_keeper_asks_single_and_fleet_lifecycle () =
   Alcotest.(check (list string)) "fleet sorted owners" [ "alpha"; "beta" ]
     (fleet_all |> member "asks" |> to_list
     |> List.map (fun r -> r |> member "keeperName" |> to_string))
+
+let test_keeper_asks_resolution_window () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let record keeper_name ask_id =
+    let ask = mk_ask ~ask_id ~keeper_name ~asked_at:1000. ~questions:[ q_single ] () in
+    ok_or_fail "record question" (Keeper_ask_store.record_ask ~base_path ask)
+  in
+  let withdraw keeper_name ask_id now =
+    record keeper_name ask_id;
+    match Keeper_ask_store.withdraw ~base_path ~keeper_name ~ask_id ~reason:"withdrawn" ~now with
+    | Ok () -> ()
+    | Error err -> Alcotest.fail (Keeper_ask_store.withdraw_failure_to_string err)
+  in
+  record "alpha" "open";
+  let responder =
+    { Keeper_ask.surface = Surface_ref.Dashboard { session_id = Some "s1" }
+    ; actor_id = Some "op-1"
+    ; display_name = Some "Op"
+    }
+  in
+  let answer ask_id now =
+    record "alpha" ask_id;
+    match Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path ~keeper_name:"alpha" ~ask_id
+            ~submissions:[ "q2", Keeper_ask.Chose { choice_ids = [ "yes" ] } ] ~responder ~now with
+    | Ok _ -> ()
+    | Error err -> Alcotest.fail (Keeper_ask_store.answer_failure_to_string err)
+  in
+  withdraw "beta" "private" 1020.;
+  withdraw "alpha" "closed" 1030.;
+  answer "old-answer" 1040.;
+  let now = Time_compat.now () in
+  answer "new-answer" now;
+  withdraw "alpha" "recent" now;
+  let read args =
+    exec_ok ~config ~reads_keeper:(String.equal "alpha")
+      ("{ keeperAsks(includeResolved: true" ^ args
+       ^ ") { ... on KeeperAsksList { returned asks { askId } olderByKeeper { keeperName count } } } }")
+    |> member "data" |> member "keeperAsks"
+  in
+  List.iter (fun selector ->
+    let page = read (selector ^ ", resolvedWithinMinutes: 1440") in
+    Alcotest.(check int) "all open and two recent resolutions" 3 (page |> member "returned" |> to_int);
+    Alcotest.(check (list string)) "use the answer or withdrawal time"
+      [ "new-answer"; "open"; "recent" ]
+      (page |> member "asks" |> to_list |> List.map (fun r -> r |> member "askId" |> to_string)
+       |> List.sort String.compare);
+    Alcotest.(check (list (pair string int))) "only the reader's earlier counts"
+      [ "alpha", 2 ]
+      (page |> member "olderByKeeper" |> to_list
+       |> List.map (fun r -> r |> member "keeperName" |> to_string, r |> member "count" |> to_int)))
+    [ ""; ", keeper: \"alpha\"" ];
+  let history = read "" in
+  Alcotest.(check int) "existing callers can read all five" 5 (history |> member "returned" |> to_int);
+  Alcotest.(check int) "no omitted rows" 0 (List.length (history |> member "olderByKeeper" |> to_list))
 
 let test_keeper_asks_unreadable_log_sanitizes_host_paths () =
   let open Yojson.Safe.Util in
@@ -1270,6 +1331,8 @@ let () =
         ; Alcotest.test_case
             "single-keeper, includeResolved, all 3 resolutions, and fleet filtering"
             `Quick test_keeper_asks_single_and_fleet_lifecycle
+        ; Alcotest.test_case "a resolution window retains every open question"
+            `Quick test_keeper_asks_resolution_window
         ; Alcotest.test_case "keeperAsks names where the answer returns"
             `Quick test_keeper_asks_name_where_the_answer_returns
         ; Alcotest.test_case "unreadable ask log returns sanitized unavailable"

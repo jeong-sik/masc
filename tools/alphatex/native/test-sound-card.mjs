@@ -10,8 +10,8 @@ try {
   const main = join(root, 'main.swift')
   await writeFile(main, `import Foundation
 
-func card(_ index: Int32, _ id: String, _ name: String, usb: String = "") -> SoundCard {
-    SoundCard(index: index, id: id, name: name, usb: UsbIdentity(value: usb, label: usb))
+func card(_ index: Int32, _ id: String, _ name: String, usb: String? = nil) -> SoundCard {
+    SoundCard(index: index, id: id, name: name, usb: usb.map { UsbIdentity.connection(value: $0, label: $0) } ?? .elsewhere)
 }
 func refused(_ uid: String, _ cards: [SoundCard], _ line: UInt = #line) {
     do { let found = try SoundCard.find(uid, in: { cards }); preconditionFailure("line \\(line): opened \\(found.pcm)") } catch {}
@@ -35,6 +35,11 @@ refused("plughw:CARD=Device,DEV=0", [board, first])
 refused("hw:1,0", [board, first])
 refused(ids[0], [first, card(2, "Device_1", "USB Audio", usb: "A")])
 refused("usb:", [first])
+// Nothing tells this one from the next device of its model.
+let hidden = SoundCard(index: 3, id: "Device_2", name: "USB Audio", usb: .unknown)
+precondition(!ids.contains(hidden.uid(device: 0)))
+refused(hidden.uid(device: 0), [board, first, hidden])
+refused("plughw:CARD=Device_2,DEV=0", [hidden])
 // A card that is not on USB keeps its name, and the system its default.
 try opens(board.uid(device: 3), "plughw:CARD=PCH,DEV=3", [first, board])
 refused(board.uid(device: 3), [first])

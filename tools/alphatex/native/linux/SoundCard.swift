@@ -7,9 +7,9 @@ struct SoundCard {
     let index: Int32, id: String, name: String, usb: UsbIdentity
     private static let usbKey = "usb:", cardKey = "CARD=", deviceKey = ",DEV="
     private var identity: String {
-        guard !usb.value.isEmpty else { return "plughw:\(Self.cardKey)\(id)" }
+        guard usb != .elsewhere else { return "plughw:\(Self.cardKey)\(id)" }
         var digest = Digest()
-        digest.update(Data("\(name)\0\(usb.value)".utf8))
+        digest.update(Data("\(name)\0\(usb.key)".utf8))
         return Self.usbKey + digest.finish().prefix(8).map { String(format: "%02x", $0) }.joined()
     }
     func uid(device: Int32) -> String { "\(identity)\(Self.deviceKey)\(device)" }
@@ -21,6 +21,7 @@ struct SoundCard {
         if uid.hasPrefix(usbKey) {
             guard let end = uid.range(of: deviceKey) else { throw AudioFailure("invalid sound device ID \(uid)") }
             let found = try connected().filter { $0.identity == uid[..<end.lowerBound] }
+            if let card = found.first, card.usb == .unknown { throw AudioFailure(UsbIdentity.refusal(card.name)) }
             guard found.count < 2 else {
                 throw AudioFailure("two sound cards named \(found[0].name) report one serial number; leave just the intended one connected")
             }
@@ -33,7 +34,7 @@ struct SoundCard {
         }
         let id = uid[start.upperBound...].prefix { $0 != "," }
         guard let card = try connected().first(where: { $0.id == id }) else { throw gone }
-        guard card.usb.value.isEmpty else {
+        guard card.usb == .elsewhere else {
             throw AudioFailure("\(card.name) is a USB device, whose ALSA name can move to another one; select it by its ID in the device list")
         }
         return (card, uid)

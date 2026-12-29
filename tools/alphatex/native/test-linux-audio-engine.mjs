@@ -15,6 +15,7 @@ try {
 // Time is counted in frames of the device. It runs dry before a wait or a
 // write, and after its next \`prepare\` the queue ends \`away\` frames later
 // than the block that was due then.
+// Like the real one it holds three periods, and starts when they are full.
 final class AlsaPlayback: @unchecked Sendable {
     enum Room { case ready, waiting, broken }
     enum Trouble { case none, atWait(away: Int), atWrite(away: Int) }
@@ -23,11 +24,13 @@ final class AlsaPlayback: @unchecked Sendable {
     var late: (Int) -> Int = { _ in 0 } // how much later than it is a block reads
     var atBlock: (number: Int, run: () -> Void)?
     private(set) var heard = [Float](repeating: 0, count: 40000)
-    private var end = 0, writes = 0, away: Int?, spent = false
+    private var end = 0, writes = 0, away: Int?, spent = false, queued = 0, running = false
     init(_ trouble: Trouble, block: Int) { self.trouble = trouble; self.block = block }
-    func prepare() throws { end += away ?? 0; away = nil }
+    func prepare() throws { end += away ?? 0; away = nil; queued = 2 * period; running = false }
+    func start() throws { running = true }
     func waitForPeriod() throws -> Room {
         if away != nil { return .broken }
+        precondition(running || queued <= 2 * period, "the device waits for a period that no longer fits")
         if let atBlock, atBlock.number == writes { self.atBlock = nil; atBlock.run() }
         guard end + 2 * period < heard.count else { done.signal(); Thread.sleep(forTimeInterval: 0.001); return .waiting }
         if case .atWait(let frames) = trouble, writes == block, !spent { spent = true; away = frames; return .broken }
@@ -37,7 +40,8 @@ final class AlsaPlayback: @unchecked Sendable {
     func write(_ samples: UnsafePointer<Float>, frames: Int) throws -> Bool {
         if case .atWrite(let away) = trouble, writes == block, !spent { spent = true; self.away = period + away; return false }
         for frame in 0..<frames { heard[end + frame] = samples[frame * channels] }
-        end += frames; writes += 1
+        end += frames; writes += 1; queued += frames
+        if queued >= 3 * period { running = true }
         return true
     }
     func drop() {}

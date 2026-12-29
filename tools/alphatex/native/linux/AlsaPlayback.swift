@@ -83,6 +83,11 @@ final class AlsaPlayback {
         let frames = (bufferFrames / period - 1) * period
         guard try write([Float](repeating: 0, count: frames * channels), frames: frames) else { throw AudioFailure("audio output stopped before it started") }
     }
+    // Starts the device before its queue is full.
+    func start() throws {
+        guard snd_pcm_state(handle) == SND_PCM_STATE_PREPARED else { return }
+        try audioChecked(snd_pcm_start(handle), "start audio output")
+    }
     // Discards what has not been heard.
     func drop() { snd_pcm_drop(handle) }
     enum Room { case ready, waiting, broken }

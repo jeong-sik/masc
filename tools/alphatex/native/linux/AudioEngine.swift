@@ -315,7 +315,9 @@ final class AVAudioEngine {
                 let late = Int(((Double(reading) - Double(next)) * playback.rate / 1e9).rounded())
                 // A computer that wakes up finds sound that was never heard.
                 guard late >= 0 else {
-                    if try !playback.write(silence, frames: min(-late, frames)) { try playback.prepare() }
+                    // Less than a period does not fill the queue, and only a
+                    // full one starts the device by itself.
+                    if try playback.write(silence, frames: min(-late, frames)) { try playback.start() } else { try playback.prepare() }
                     continue
                 }
                 for source in sources { source.skip(late, from: start, rate: playback.rate) }

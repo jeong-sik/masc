@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import json
 import math
@@ -400,31 +401,41 @@ def overlap_hash(
     return digest.hexdigest()
 
 
-def compare_audio(paths: dict[str, Path], report: dict, origins: dict[str, str]) -> dict:
-    pcm_equal = report["tv"]["pcm_s16le_sha256"] == report["radio"]["pcm_s16le_sha256"]
-    result: dict = {"match": False, "method": "pcm", "pcm_equal": pcm_equal}
+def source_clock(origins: dict[str, str]) -> tuple[dict, dict[str, str]]:
+    """Check the original starts while there is still time to record again."""
     try:
         first = {key: first_audio(log) for key, log in origins.items()}
-        starts = {key: row[0] for key, row in first.items()}
-        offset = starts["tv"] - starts["radio"]
-        result.update(start_samples=starts, tv_minus_radio_samples=offset)
-        if offset == 0:
+    except ValueError as exc:
+        return {"error": str(exc)}, {}
+    starts = {key: row[0] for key, row in first.items()}
+    offset = starts["tv"] - starts["radio"]
+    timing: dict = {"start_samples": starts, "tv_minus_radio_samples": offset}
+    # A rolling playlist may have an additional leading audio block.
+    # Never search for a better offset in the recorded content.
+    if offset not in (0, 1024):
+        timing["error"] = "The HLS windows are out of step. Retry the recording in a new directory."
+    elif offset and first["tv"][2] != first["radio"][2]:
+        timing["error"] = "Different AAC decoder configurations"
+    return timing, {key: row[1] for key, row in first.items()}
+
+
+def compare_audio(paths: dict[str, Path], report: dict, origins: dict[str, str]) -> dict:
+    pcm_equal = report["tv"]["pcm_s16le_sha256"] == report["radio"]["pcm_s16le_sha256"]
+    timing, first = source_clock(origins)
+    result: dict = {"match": False, "method": "pcm", "pcm_equal": pcm_equal, **timing}
+    if "error" in timing:
+        return {**result, "method": "unverified"}
+    try:
+        if timing["tv_minus_radio_samples"] == 0:
             result["match"] = pcm_equal
             return result
-        # After the initial HLS segment rolls out, a picture boundary can
-        # leave one extra AAC block at the front of the audio-only window.
-        # Never search for a better offset in the recorded content.
-        if offset != 1024:
-            raise ValueError("The HLS windows are out of step. Retry the recording in a new directory.")
-        if first["tv"][2] != first["radio"][2]:
-            raise ValueError("Different AAC decoder configurations")
         audio = {key: next(s for s in report[key]["streams"] if s["codec_type"] == "audio") for key in paths}
         common = int(audio["radio"]["nb_read_frames"]) - 1
         tail = int(audio["tv"]["nb_read_frames"]) - common
         if common <= 0 or tail not in (0, 1):
             raise ValueError("Unexpected number of unpaired AAC blocks")
         result.update(method="aac_overlap", common_packets=common, radio_prefix_packets=1, tv_tail_packets=tail)
-        hashes = {key: overlap_hash(path, audio[key], first[key][1], skip=int(key == "radio"), length=common)
+        hashes = {key: overlap_hash(path, audio[key], first[key], skip=int(key == "radio"), length=common)
                   for key, path in paths.items()}
         result.update(packet_sequence_sha256=hashes, match=hashes["tv"] == hashes["radio"])
     except (OSError, ValueError) as exc:
@@ -434,6 +445,7 @@ def compare_audio(paths: dict[str, Path], report: dict, origins: dict[str, str])
 
 _RECORDINGS = {"tv": "tv.mp4", "radio": "radio.m4a"}
 _RECEIPT = "capture.json"
+_COUNTERS = ("frames", "held_frames", "slate_frames", "silent_blocks")
 
 
 def digest(file: Path) -> str:
@@ -450,12 +462,29 @@ def receipt_hash(recording: dict) -> str:
 
 def publish(directory: Path, files: dict[str, str]) -> None:
     # Publish complete files without replacing an earlier report or following
-    # a link at the destination. Concurrent analysts contend on the first link.
+    # a link at the destination.
     with TemporaryDirectory(dir=directory) as tmp:
         for name, content in files.items():
             (Path(tmp) / name).write_text(content, encoding="utf-8")
         for name in files:
             os.link(Path(tmp) / name, directory / name)
+
+
+def final_status(port: int, channel: str, base: str, before: dict) -> dict:
+    # The station may already be offline when both transfers return.
+    # Keep the two files measurable, but never join counters across publishers.
+    result: dict = {"publisher_check": "unavailable", "output_frames": [before["frames"], None],
+                    "while_recording": None}
+    try:
+        session, after = current(port, channel)
+        if session != base:
+            return {**result, "publisher_check": "changed"}
+        if any(type(after[k]) is not int or after[k] < before[k] for k in _COUNTERS):
+            return result
+    except (OSError, ValueError, HTTPException, KeyError, TypeError, AttributeError):
+        return result
+    return {"publisher_check": "confirmed", "output_frames": [before["frames"], after["frames"]],
+            "while_recording": {key: after[key] - before[key] for key in _COUNTERS}}
 
 
 async def capture(port: int, channel: str, seconds: int, directory: Path) -> dict:
@@ -472,9 +501,7 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> dic
         # Report failed renditions together. A cancelled peer is not
         # another failed capture and partial files are never measured.
         raise RuntimeError(". ".join(dict.fromkeys(map(str, failures.exceptions)))) from None
-    session, after = current(port, channel)
-    if session != base:
-        raise RuntimeError("The studio changed publishers during capture")
+    final = final_status(port, channel, base, before)
     # Preserve the source clock before any potentially lengthy analysis.
     # Never store the studio URLs, port, output grants or publisher token.
     recording = {
@@ -485,12 +512,8 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> dic
         },
         "observed": {
             "started": start.isoformat(), "channel": channel, "seconds_requested": seconds,
-            "output_frames": [before["frames"], after["frames"]],
-            # The recorder starts inside the live window. These observations
-            # cover the wall interval, not the PTS range in the saved files.
-            "while_recording": {
-                key: after[key] - before[key] for key in ("frames", "held_frames", "slate_frames", "silent_blocks")
-            },
+            # Wall observations can start later than the first live segment in the files.
+            **final,
             "capture_seconds": {name: job.result()[0] for name, job in jobs.items()},
         },
     }
@@ -517,16 +540,20 @@ def read_capture(directory: Path) -> dict:
             raise ValueError("Invalid recording dimensions")
         start, end = meta["output_frames"]
         counts = meta["while_recording"]
-        if (any(type(v) is not int or v < 0 for v in (start, end, counts["frames"], counts["held_frames"],
-                                                      counts["slate_frames"], counts["silent_blocks"]))
-                or end - start != counts["frames"]):
-            raise ValueError("Inconsistent station counters")
+        if type(start) is not int or start < 0:
+            raise ValueError("Invalid initial frame count")
+        if meta["publisher_check"] == "confirmed":
+            values = [end, *(counts[key] for key in _COUNTERS)]
+            if any(type(v) is not int or v < 0 for v in values) or end - start != counts["frames"]:
+                raise ValueError("Inconsistent station counters")
+        elif meta["publisher_check"] not in ("changed", "unavailable") or end is not None or counts is not None:
+            raise ValueError("Cannot attribute the final counters to this publisher")
         for key in _RECORDINGS:
             elapsed = meta["capture_seconds"][key]
             if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed < 0:
                 raise ValueError("Invalid capture duration")
             if not isinstance(rec["files"][key]["first_aac"], str):
-                raise ValueError("Missing source packet information")
+                raise TypeError("Missing source packet information")
     except (KeyError, ValueError, TypeError, OverflowError, RecursionError) as exc:
         raise ValueError("Invalid or changed capture.json") from exc
     for key, name in _RECORDINGS.items():
@@ -535,10 +562,40 @@ def read_capture(directory: Path) -> dict:
     return receipt
 
 
-def analyze(directory: Path, receipt: dict, *, offline: bool) -> None:
-    for name in ("measurement.json", "index.html"):
-        if os.path.lexists(directory / name):
-            raise ValueError(f"Already contains {name}. Copy capture.json and both recordings to a new folder.")
+def require_publisher(status: str) -> None:
+    if status != "confirmed":
+        raise RuntimeError(f"Publisher {status} at the final status check. Kept files for inspection only.")
+
+
+def describe(receipt: dict) -> None:
+    record = receipt["recording"]
+    clock, _ = source_clock({k: value["first_aac"] for k, value in record["files"].items()})
+    check = record["observed"]["publisher_check"]
+    print(json.dumps({"status": "captured", "capture_sha256": receipt["sha256"], "analyzed": False,
+                      "publisher_check": check, "source_clock": clock}))
+    require_publisher(check)
+    if "error" in clock:
+        raise RuntimeError(clock["error"])
+
+
+def analyze(directory: Path, receipt: dict | None = None) -> None:
+    # A killed analyst must not leave a lock file or make another analyst
+    # decode the same inputs just to find that the result already exists.
+    folder = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("An analysis is already running for this recording") from exc
+        for name in ("measurement.json", "index.html"):
+            if os.path.lexists(directory / name):
+                raise ValueError(f"Already contains {name}. Copy capture.json and both recordings to a new folder.")
+        evaluate(directory, receipt or read_capture(directory), offline=receipt is None)
+    finally:
+        os.close(folder)
+
+
+def evaluate(directory: Path, receipt: dict, *, offline: bool) -> None:
     measured_at = time.monotonic()
     recording = receipt["recording"]
     observations, files = recording["observed"], recording["files"]
@@ -562,12 +619,14 @@ def analyze(directory: Path, receipt: dict, *, offline: bool) -> None:
         raise ValueError("The recording or its receipt changed during analysis")
     report["audio_comparison"] = comparison
     report["audio_match"] = comparison["match"]
+    report["capture_verified"] = report["publisher_check"] == "confirmed" and comparison["match"]
     report["measurement_seconds"] = round(time.monotonic() - measured_at, 3)
     summary = json.dumps(report, indent=2, allow_nan=False)
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     page = page.replace("/*MEASUREMENT*/", summary.replace("<", "\\u003c"))
     publish(directory, {"index.html": page, "measurement.json": summary + "\n"})
     print(summary)
+    require_publisher(report["publisher_check"])
     if not report["audio_match"]:
         raise RuntimeError(comparison.get("error", "TV and radio audio differs. Check both recordings."))
 
@@ -594,15 +653,15 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         if args.analyze:
-            analyze(args.analyze, read_capture(args.analyze), offline=True)
+            analyze(args.analyze)
         elif args.out or args.capture_only:
             if args.seconds is None:
                 cli.error("Recording requires --seconds")
             receipt = asyncio.run(capture(args.port, args.channel, args.seconds, args.out or args.capture_only))
             if args.out:
-                analyze(args.out, receipt, offline=False)
+                analyze(args.out, receipt)
             else:
-                print(json.dumps({"status": "captured", "capture_sha256": receipt["sha256"], "analyzed": False}))
+                describe(receipt)
         else:
             kind, receiver = ("srt", args.srt_port) if args.srt_port is not None else ("rtmp", args.rtmp_port)
             asyncio.run(relay(args.port, args.channel, args.seconds, kind, receiver))

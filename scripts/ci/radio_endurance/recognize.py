@@ -65,4 +65,4 @@ for name,row in checks.items():
 write("recognition.json",dict(source=cue["sha"],programme=cue["run"],viewer=os.environ["AIR_RUN"],
     recording_sha256=digest(recording),wav_sha256=digest(audio),reference_characters=len(reference),
     recognizer=os.environ["ASR_VERSION"],weights=os.environ["WEIGHTS"],models=checks))
-assert len(script)==5 and all(s["text"] for s in checks.values())
+assert len(script)==(12 if (root/"streams.json").is_file() else 5) and all(s["text"] for s in checks.values())

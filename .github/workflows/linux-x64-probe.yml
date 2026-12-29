@@ -665,7 +665,7 @@ jobs:
     if: inputs.target == 'radio-viewer'
     name: Play both received files from the offline screening copy
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 19
     permissions:
       actions: read
       contents: read
@@ -700,18 +700,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/proof"
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 260 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk zip pulseaudio
           view="$RUNNER_TEMP/proof/masc-radio"
           python3 -B driver/scripts/ci/radio_endurance/replay.py "$RUNNER_TEMP/original" "$view"
           cd dashboard
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium
+          engines=(chromium)
+          viewer=replay
+          if test -s "$view/streams.json"; then
+            engines+=(firefox webkit)
+            viewer=feature
+          fi
+          pnpm exec playwright install --with-deps "${engines[@]}"
           { node --version; python3 --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
           cd ..
           git -C driver rev-parse HEAD > "$RUNNER_TEMP/proof/viewer-source.txt"
-          node driver/scripts/ci/radio_endurance/replay.cjs "$view" "$RUNNER_TEMP/proof"
+          pulseaudio --start --exit-idle-time=-1
+          pactl list short sinks >> "$RUNNER_TEMP/proof/environment.txt"
+          node "driver/scripts/ci/radio_endurance/$viewer.cjs" "$view" "$RUNNER_TEMP/proof"
           cd "$RUNNER_TEMP/proof"
           zip -qr0 masc-radio.zip masc-radio
           unzip -tq masc-radio.zip
@@ -1164,7 +1172,7 @@ jobs:
           done
           echo '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b  ggml-small.bin' | sha256sum -c -
           echo '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2  ggml-large-v3-turbo-q5_0.bin' | sha256sum -c -
-      - name: Compare full-track outputs with the five utterances after decoding
+      - name: Compare unprompted full-track outputs with the original utterances after decoding
         run: |
           set -euo pipefail
           python3 -u -B scripts/ci/radio_endurance/recognize.py "$RUNNER_TEMP/input/masc-radio" "$RUNNER_TEMP/build/bin/whisper-cli" "$RUNNER_TEMP" "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof/results.txt"

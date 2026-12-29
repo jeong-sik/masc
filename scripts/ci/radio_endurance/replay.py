@@ -30,7 +30,8 @@ matches = load("received.json")
 turns = load("script.json")
 actions = load("takes.json")
 ancestors = matches["voice_waveforms"]
-assert len(ancestors) == len(turns) == len(actions["actions"]) == 5
+feature = (source / "streams.json").is_file()
+assert len(ancestors) == len(turns) == len(actions["actions"]) == (12 if feature else 5)
 assert not actions["errors"]
 for track,filename in (("tv","tv.mp4"), ("radio","radio.m4a")):
     copy("recording/"+filename)
@@ -44,6 +45,21 @@ def signal(name):
 
 track = signal("tv.mp4")
 assert track == signal("radio.m4a") and len(track)//2 == matches["matching_pcm"]
+if feature:
+    compare=load("streams.json")
+    copy("streams.json")
+    pcm_hash=hashlib.sha256(track).hexdigest()
+    for name in ("tv","radio","srt","rtmp"):
+        received=compare["media"][name]
+        assert received["pcm"]==pcm_hash and received["samples"]==matches["matching_pcm"]
+        if name in ("srt","rtmp"):
+            path=recording/(name+".mp4")
+            shutil.copyfile(source/name/"received.mp4",path)
+            original=compare["protocols"][name]
+            assert original["checked"]["verified"] and original["exit"]==0
+            assert original["checked"]["receivers"][0]["sha256"]==received["sha256"]
+            assert hashlib.sha256(path.read_bytes()).hexdigest()==received["sha256"]
+            assert signal(name+".mp4")==track
 pcm = array("h",track)
 assert sys.byteorder == "little"
 stereo = [(abs(a) + abs(b))/2 for a,b in zip(pcm[::2],pcm[1::2])]
@@ -75,12 +91,12 @@ for i,line in enumerate(turns):
 (show/"speakers.ko.vtt").write_text("\n".join(vtt)+"\n")
 video=next(s for s in raw["tv"]["streams"] if s["codec_type"]=="video")
 when=datetime.datetime.fromisoformat(raw["started"]).astimezone(datetime.timezone(datetime.timedelta(hours=9)))
-data=dict(station="MASC Radio",name="새벽 산책",chapters=chapters,recorded=when.strftime("%Y. %m. %d · %H:%M KST"),
+data=dict(station="MASC Radio",name="방송실의 두 사람" if feature else "새벽 산책",chapters=chapters,recorded=when.strftime("%Y. %m. %d · %H:%M KST"),
     sha=sha,driver=trial,run=os.environ["AIR_RUN"],pcm=matches["matching_pcm"],
     pcm_sha=hashlib.sha256(track).hexdigest(),media=raw["tv"],radio=raw["radio"],
     video=video,actual_capture=raw["while_recording"])
 text=json.dumps(data,allow_nan=False,ensure_ascii=False,indent=2)
 (show/"cues.json").write_text(text+"\n")
-template=Path(__file__).with_name("replay.html").read_text()
+template=Path(__file__).with_name("feature.html" if feature else "replay.html").read_text()
 (show/"index.html").write_text(template.replace("/*REPLAY_DATA*/",text.replace("<","\\u003c")))
 print(dict(when=data["recorded"],source=sha,pcm=data["pcm_sha"],video=video,chapters=[(k["from_s"],k["to_s"]) for k in chapters]))

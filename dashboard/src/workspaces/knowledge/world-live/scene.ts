@@ -231,13 +231,18 @@ function change(event: WorldMemoryChronicleEvent): RecordView {
 
 export function archive(history: WorldMemoryChronology): District {
   const { events, missingEvidence, rangeStartSec, rangeEndSec } = history
+  let first: number | null = null
+  let last: number | null = null
+  let gaps = 0
+  for (const event of events) {
+    if (first === null || event.timestampSec < first) first = event.timestampSec
+    if (last === null || event.timestampSec > last) last = event.timestampSec
+    if (missingRelation(event)) gaps++
+  }
   const memoryPeriod = rangeStartSec === null || rangeEndSec === null ? undefined : {
     bounds: { from_unix: rangeStartSec, to_unix: rangeEndSec },
-    first: events.at(-1)?.timestampSec ?? null,
-    last: events[0]?.timestampSec ?? null,
-    missing: missingEvidence,
+    first, last, missing: missingEvidence,
   }
-  const gaps = events.filter(missingRelation).length
   const notes = []
   if (!memoryPeriod) notes.push('변경 기록의 조회 기간을 확인할 수 없습니다.')
   if (missingEvidence) notes.push(`이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.`)

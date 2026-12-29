@@ -177,24 +177,24 @@ let load_with_request ~request_from_body ~store ~scope ~request_id =
 let load ~store ~scope ~request_id =
   load_with_request ~store ~scope ~request_id
     ~request_from_body:(fun record body -> request_of_body ~request_digest:record.Record.request_digest body)
-let discover ~store ~scope =
+let fold ~store ~scope ~init ~f =
   let* () = validate_identity ["scope",scope] in
-  let unavailable value = Result.map_error (fun detail -> Store_unavailable detail) value in
-  let* rows = Lane_addon_store.tool_request_owner_inventory store ~scope |> unavailable in
-  let rec decode_all records = function
-    | [] -> Ok (List.rev records)
-    | (name,json) :: rest ->
-      let* request_id = (match json with
-        | `Assoc fields -> (match List.assoc_opt "request_id" fields with
-            | Some (`String value) when String.trim value <> "" -> Ok value
-            | _ -> Error "missing original request ID")
-        | _ -> Error "invalid original request record") |> unavailable in
-      let* () = if String.equal name (Agent_core_sha256.hex request_id ^ ".json") then Ok ()
-        else Error (Store_unavailable "original request filename does not match its ID") in
-      let* record = decode_record ~scope ~request_id json |> unavailable in
-      decode_all (record :: records) rest in
-  (* One job for the whole inventory, not one per record. *)
-  Domain_pool_ref.submit_cpu_or_inline ~name:decode_job (fun () -> decode_all [] rows)
+  let record_of ~file_name json =
+    let* request_id = match json with
+      | `Assoc fields -> (match List.assoc_opt "request_id" fields with
+          | Some (`String value) when String.trim value <> "" -> Ok value
+          | _ -> Error "missing original request ID")
+      | _ -> Error "invalid original request record" in
+    let* () = if String.equal file_name (Agent_core_sha256.hex request_id ^ ".json") then Ok ()
+      else Error "original request filename does not match its ID" in
+    decode_record ~scope ~request_id json in
+  Lane_addon_store.fold_tool_request_owner_inventory store ~scope ~init ~f:(fun acc ~file_name json ->
+      let+ record = record_of ~file_name json in
+      f acc record)
+  |> Result.map_error (fun detail -> Store_unavailable detail)
+let discover ~store ~scope =
+  fold ~store ~scope ~init:[] ~f:(fun records record -> record :: records)
+  |> Result.map List.rev
 let decode_published ~directory_name ~file_name json =
   let field key = match json with
     | `Assoc fields -> (match List.assoc_opt key fields with
@@ -216,10 +216,8 @@ type observation = { records : Record.t list; issues : observation_issue list }
 (* Unlike strict discovery, a verified file's malformed JSON or owner schema is
    reported alongside other records. Filesystem/durability errors and a valid
    claimed scope or key that differs from its physical name remain failures. *)
-let observe ~store ~scope =
+let observe ~store ~scope ~keep =
   let* () = validate_identity ["scope",scope] in
-  let* entries = Lane_addon_store.observe_tool_request_owner_metadata store ~scope
-    |> Result.map_error (fun detail -> Store_unavailable detail) in
   let field name = function
     | `Assoc fields -> (match List.assoc_opt name fields with
         | Some (`String value) when String.trim value <> "" -> Some value
@@ -237,21 +235,22 @@ let observe ~store ~scope =
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> false)
         fields
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false in
-  let rec collect records issues = function
-    | [] -> Ok {records=List.rev records; issues=List.rev issues}
-    | Lane_addon_store.Malformed_owner_json :: rest ->
-      collect records (Malformed_owner_metadata::issues) rest
-    | Published_owner_metadata (file_name,json) :: rest ->
+  let malformed seen = Ok {seen with issues=Malformed_owner_metadata :: seen.issues} in
+  let collect seen = function
+    | Lane_addon_store.Malformed_owner_json -> malformed seen
+    | Published_owner_metadata (file_name,json) ->
       if identity_conflicts file_name json
-      then Error (Store_unavailable "observed original metadata does not match its scope or filename")
+      then Error "observed original metadata does not match its scope or filename"
       else (match field "scope" json, field "request_id" json with
        | Some _, Some request_id ->
          (match decode_record ~scope ~request_id json with
-           | Ok record -> collect (record::records) issues rest
-           | Error _ -> collect records (Malformed_owner_metadata::issues) rest)
-       | None, (Some _ | None) | Some _, None ->
-         collect records (Malformed_owner_metadata::issues) rest) in
-  Domain_pool_ref.submit_cpu_or_inline ~name:decode_job (fun () -> collect [] [] entries)
+           | Ok record -> Ok (if keep record then {seen with records=record :: seen.records} else seen)
+           | Error _ -> malformed seen)
+       | None, (Some _ | None) | Some _, None -> malformed seen) in
+  Lane_addon_store.fold_observed_tool_request_owner_metadata store ~scope
+    ~init:{records=[];issues=[]} ~f:collect
+  |> Result.map (fun seen -> {records=List.rev seen.records;issues=List.rev seen.issues})
+  |> Result.map_error (fun detail -> Store_unavailable detail)
 
 module Published_reader = struct
   type verified = { bytes : string; request : Yojson.Safe.t }

@@ -1130,23 +1130,27 @@ let tool_request_owner_entry name =
   if Fs_compat.is_atomic_orphan_name name then Staged_entry
   else if Filename.check_suffix name ".json" then Record_entry
   else Unknown_entry
-let tool_request_owner_inventory_with ~after_listing ~sync_file ~sync_parent t ~scope =
+(* [f] takes each record before the next file is read, so a scope of thousands
+   of records never has more than one record's JSON alive. *)
+let fold_tool_request_owner_inventory_with ~after_listing ~sync_file ~sync_parent t ~scope ~init ~f =
   let* result = with_tool_request_owner_scope ~sync_parent t ~scope
     (fun ~owner_uid held names ->
       after_listing (Fs_compat.owned_inventory_root_path held);
-      let rec read records = function
-        | [] -> Ok (List.rev records)
-        | name :: rest ->
-          match tool_request_owner_entry name with
-          | Staged_entry -> read records rest
+      let rec read acc = function
+        | [] -> Ok acc
+        | file_name :: rest ->
+          match tool_request_owner_entry file_name with
+          | Staged_entry -> read acc rest
           | Unknown_entry -> Error "unknown entry in original request namespace"
           | Record_entry ->
-            let* json = read_owned_tool_request ~sync_file ~sync_parent ~owner_uid held name in
-            read ((name,json) :: records) rest in
-      read [] names) in
-  Ok (match result with None -> [] | Some records -> records)
-let tool_request_owner_inventory = tool_request_owner_inventory_with
-  ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
+            let* json = read_owned_tool_request ~sync_file ~sync_parent ~owner_uid held file_name in
+            let* acc = f acc ~file_name json in
+            read acc rest in
+      read init names) in
+  Ok (Option.value result ~default:init)
+let fold_tool_request_owner_inventory t ~scope ~init ~f =
+  fold_tool_request_owner_inventory_with ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync
+    ~sync_parent:Unix.fsync t ~scope ~init ~f
 
 (* The records [choose] names out of a scope's directory, each with the body it
    names, under one hold of the scope's serializer, so no writer runs between
@@ -1233,15 +1237,15 @@ type owner_metadata_observation =
    Only parsing of bytes that passed the same owned/durable read may become an
    individual issue; any filesystem or directory verification error remains
    an error for the entire observation. *)
-let observe_tool_request_owner_metadata_with ~after_listing ~sync_file ~sync_parent t ~scope =
+let fold_observed_tool_request_owner_metadata_with ~after_listing ~sync_file ~sync_parent t ~scope ~init ~f =
   let* result = with_tool_request_owner_scope ~sync_parent t ~scope
     (fun ~owner_uid held names ->
       after_listing (Fs_compat.owned_inventory_root_path held);
-      let rec read records = function
-        | [] -> Ok (List.rev records)
+      let rec read acc = function
+        | [] -> Ok acc
         | name :: rest ->
           match tool_request_owner_entry name with
-          | Staged_entry -> read records rest
+          | Staged_entry -> read acc rest
           | Unknown_entry -> Error "unknown entry in original request namespace"
           | Record_entry ->
             let stem = Filename.chop_suffix name ".json" in
@@ -1251,11 +1255,13 @@ let observe_tool_request_owner_metadata_with ~after_listing ~sync_file ~sync_par
               let* bytes = read_owned_tool_request_bytes ~sync_file ~sync_parent ~owner_uid held name in
               let record = try Published_owner_metadata (name, Yojson.Safe.from_string bytes)
                 with Yojson.Json_error _ -> Malformed_owner_json in
-              read (record :: records) rest in
-      read [] names) in
-  Ok (match result with None -> [] | Some records -> records)
-let observe_tool_request_owner_metadata = observe_tool_request_owner_metadata_with
-  ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
+              let* acc = f acc record in
+              read acc rest in
+      read init names) in
+  Ok (Option.value result ~default:init)
+let fold_observed_tool_request_owner_metadata t ~scope ~init ~f =
+  fold_observed_tool_request_owner_metadata_with ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync
+    ~sync_parent:Unix.fsync t ~scope ~init ~f
 
 let fold_tool_request_owner_inventory_all t ~init ~f =
   let blocking () = protect (fun () ->
@@ -1828,8 +1834,8 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
     :: List.remove_assoc "message" (List.remove_assoc "keeper_artifact" fields))))
 
 module For_testing = struct
-  let tool_request_owner_inventory = tool_request_owner_inventory_with
-  let observe_tool_request_owner_metadata = observe_tool_request_owner_metadata_with
+  let fold_tool_request_owner_inventory = fold_tool_request_owner_inventory_with
+  let fold_observed_tool_request_owner_metadata = fold_observed_tool_request_owner_metadata_with
   let remove_binding = remove_binding_with
   let binding_inventory = binding_inventory_with
   let issue_detail = issue_detail

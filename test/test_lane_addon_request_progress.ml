@@ -283,7 +283,7 @@ let test_fiber_with_a_domain_pool_loads_the_same_record () = with_store (fun roo
 let test_fiber_with_a_domain_pool_decodes_records_on_the_pool () = with_store (fun _root store ->
   owned (retain store);
   let discovered () = owned (Owner.discover ~store ~scope) in
-  let observed () = (owned (Owner.observe ~store ~scope)).Owner.records in
+  let observed () = (owned (Owner.observe ~store ~scope ~keep:(fun _ -> true))).Owner.records in
   let outside = discovered () in
   Alcotest.(check int) "one record outside Eio" 1 (List.length outside);
   Alcotest.(check bool) "observe agrees outside Eio" true (observed () = outside);

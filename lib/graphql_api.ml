@@ -1126,7 +1126,7 @@ let execution =
           | Error msg -> Error msg
           | Ok live ->
               let base_path = live.Graphql_request_context.workspace_config.base_path in
-              Graphql_workspace_memory.ledger_read ~base_path
+              Graphql_workspace_memory.ledger_read ~info ~base_path
                 ~reads_keeper:live.Graphql_request_context.sources.reads_keeper
               |> Result.map_error Gql_field_error.failed)
     ; keeper_tool_approvals_query_field

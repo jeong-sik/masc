@@ -49,7 +49,9 @@ async function readPages<Page extends { readonly next_offset?: number }, T>(
     const reply = await read(offset)
     const before = into.peek()
     if (!reply.ok) {
-      into.value = before.kind === 'known' ? { ...before, trouble: reply.error } : { kind: 'failed', say: reply.error }
+      into.value = before.kind === 'known' && !reply.discardPrevious
+        ? { ...before, trouble: reply.error }
+        : { kind: 'failed', say: reply.error }
       return
     }
     value = join(value, reply.value)

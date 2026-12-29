@@ -178,6 +178,28 @@ it('keeps only a visited history and picks up new branches on returning to it', 
   expect(list.isConnected).toBe(false)
 })
 
+it.each([
+  { code: 'missing', status: 200, retainsCards: false },
+  { code: 'forbidden', status: 403, retainsCards: false },
+  { code: 'unavailable', status: 200, retainsCards: true },
+])('refreshes retained history after a $code reading', async ({ code, status, retainsCards }) => {
+  await openStory()
+  const card = screen.getByRole('link', { name: '시안 2 보기' })
+  act(() => { navigate(designDraftLink(board, bread.design, 2)) })
+  await screen.findByRole('link', { name: '내력으로 돌아가기' })
+  between = (path, body) => {
+    if (path !== '/api/v1/lane-addons/operator') return undefined
+    const { action } = body.arguments as { action?: { kind?: string } }
+    if (action?.kind !== 'design') return undefined
+    return Promise.resolve(new Response(JSON.stringify({
+      status: 'failed_before_effect', result: { code, message: '내력을 읽을 수 없습니다.' },
+    }), { status, headers: { 'Content-Type': 'application/json' } }))
+  }
+  act(() => { navigate(designStoryLink(board, bread.design)) })
+  await screen.findByRole('alert')
+  expect(card.isConnected).toBe(retainsCards)
+})
+
 it('says of a question that the answer was handed in, until the studio has it', async () => {
   bread.rounds = [aRound('slow-bread', 1, { 1: shot(1), 2: shot(2) }, [2, 1])]
   openQuestion()

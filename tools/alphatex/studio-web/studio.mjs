@@ -7,14 +7,14 @@ import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound,
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName, rollRows } from './piano-roll.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
-import { trackPanel } from './track-panel.mjs'
+import { trackPanel, trackChoice } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, transformed } from './score-draft.mjs'
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
-import { noteById, notesFor } from './note-index.mjs'
+import { noteById, notesFor, noteInView } from './note-index.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
 import { GpBinarySource, gpBinaryFile, isPowerTab, parseAlphaTex, powerTabPreview, scoreExtensions, scoreSource } from './score-formats.mjs'
@@ -158,7 +158,7 @@ export function mountStudio(host, bridge) {
       </section>
       <section class="ms-edit-zone">
         <div class="ms-editor-bar">
-          <h3 data-el="trackName"></h3>
+          <h3 data-el="trackHeading"><span data-el="trackName"></span><select data-el="trackChoice" aria-label="편집 트랙" title="편집할 트랙 선택" hidden></select></h3>
           <div class="ms-sound"><select data-el="program" aria-label="악기"></select>
             <label>볼륨 <input data-el="level" type="range" min="0" max="127"><output data-el="levelText"></output></label>
             <label>좌우 <input data-el="pan" type="range" min="0" max="127"><output data-el="panText"></output></label></div>
@@ -665,6 +665,11 @@ export function mountStudio(host, bridge) {
     },
   })
   const panel = trackPanel(ui, arrangement)
+  const showTrack = trackChoice(ui, id => {
+    if (busy) return
+    chooseTrack(id)
+    panel.followChoice()
+  })
   const sourceViewport = originalViewport(ui.score)
   const rows = () => rollRows(octaves)
   const centered = pitch => clamp(pitch + octaves * 6, rows() - 1, 127)
@@ -1494,10 +1499,10 @@ export function mountStudio(host, bridge) {
     diagnostic('context_menu', 'ok', 'arrangement_selection')
     return true
   }
-  function selectTrack(id, at = tick) {
+  function selectTrack(id, at) {
     if (selectedTrack !== id) {
       anchor = null
-      rangeAnchor = rangeFocus = at
+      rangeAnchor = rangeFocus = at ?? tick
       ui.score.scrollTop = ui.score.scrollLeft = 0
       stopTake()
     }
@@ -1505,8 +1510,13 @@ export function mountStudio(host, bridge) {
     picked = []
     entry = null
     if (view === 'source' && (draft.parts.includes(track()) || !score)) view = 'score'
-    const n = track()?.notes[0]
-    if (track()?.channel === 9 && octaves === 2) high = 55
+    const current = track()
+    const page = song.ppq * span()
+    // A lane click will move the playhead. The toolbar and track names
+    // instead keep the page the musician was editing, even if scrolled.
+    const from = at != null && (at < first || at >= first + page) ? Math.floor(at / page) * page : first
+    const n = current && noteInView(current.notes, from, from + page, at ?? tick)
+    if (current?.channel === 9 && octaves === 2 && (!n || (n.pitch >= 31 && n.pitch <= 55))) high = 55
     else if (n) high = centered(n.pitch)
   }
   function chooseTrack(id, at) {
@@ -1625,8 +1635,9 @@ export function mountStudio(host, bridge) {
     }
     timing = scoreSong(song, draft)
     keepPicked()
-    writeLabel(ui.trackName, track()?.name ?? '')
-    ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
+    const tracks = all(), selected = track()
+    showTrack(tracks, selected, busy)
+    ui.trackHeading.style.setProperty('--track', trackColor(Math.max(0, tracks.indexOf(selected))))
     drawSound()
     writeLabel(ui.count, String(all().length))
     ui.undo.disabled = busy || !past.length

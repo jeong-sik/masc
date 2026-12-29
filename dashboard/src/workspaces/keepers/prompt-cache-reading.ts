@@ -80,15 +80,17 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   })
   if (reading?.state === 'unresolved') return requestOnly(unresolvedReasons[reading.reason])
   if (reading?.state === 'unreadable') return requestOnly('집계 기록을 확인할 수 없습니다.')
+  if (reading?.state === 'unreported' && measured?.scope === 'per_request') {
+    return requestOnly('턴 합계 기록이 없어 마지막 요청만 표시합니다.')
+  }
   if (reading?.state !== 'measured') return requestOnly()
   if (!reading.runtime_id.trim() || (record && reading.runtime_id !== record.runtime_profile)) {
     return requestOnly('집계와 턴 기록의 런타임을 확인할 수 없습니다.')
   }
-  // A resumed client can echo its previous request without adding any
-  // input. Its non-empty "last" cannot be a cache hit for the current turn.
-  if (reading.scope === 'conversation_delta' && reading.position === 'resumed'
-    && cacheInputCounts(reading)?.inputTokens === 0) {
-    return { ...requestOnly('재개한 세션에서 입력이 늘지 않아 읽기 비율을 계산할 수 없습니다.'), main: null, record: null }
+  // Old deltas predate the fresh/resumed field. A confirmed zero increase
+  // rules out a positive request in this turn regardless of that field.
+  if (reading.scope === 'conversation_delta' && cacheInputCounts(reading)?.inputTokens === 0) {
+    return { ...requestOnly('세션의 입력 증가분이 0토큰이라 읽기 비율을 계산할 수 없습니다.'), main: null, record: null }
   }
   const main = point(scope(reading), reading)
   const first = reading.first_request ? point('첫 실측 요청', reading.first_request) : null

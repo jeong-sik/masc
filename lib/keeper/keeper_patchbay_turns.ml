@@ -11,17 +11,9 @@ type attempt = {
   outcome : Keeper_turn_log.outcome;
 }
 
-type t =
-  | Unobserved
-  | Unreadable
-  | Running of float
-  | Finished of attempt
-
 type boundary = Log_start | Window_limit | Read_error
 
-type history = { attempts : attempt list; boundary : boundary; current : t }
-
-let current = function None -> Unobserved | Some history -> history.current
+type history = { attempts : attempt list; boundary : boundary; running_since : float option }
 
 let event_of : Keeper_turn_log.stimulus -> string option = function
   | Patchbay_event { event } -> Some event
@@ -67,17 +59,8 @@ let read ~config ~pending keeper_name events answers =
   let observe event rows =
     let key = keeper_name, event in
     let attempts = Option.value ~default:[] (Rows.find_opt key found) in
-    let current =
-      match Rows.find_opt key pending with
-      | Some (Some at) -> Running at
-      | Some None -> Unobserved
-      | None ->
-          (match List.rev attempts, boundary with
-           | latest :: _, _ -> Finished latest
-           | [], Read_error -> Unreadable
-           | [], (Log_start | Window_limit) -> Unobserved)
-    in
-    Rows.add key { current; attempts; boundary } rows
+    let running_since = Option.join (Rows.find_opt key pending) in
+    Rows.add key { attempts; boundary; running_since } rows
   in
   Events.fold observe events answers
 

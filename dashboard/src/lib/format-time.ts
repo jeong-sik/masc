@@ -226,7 +226,7 @@ export function formatTimeAgo(ts: string | number): string {
 
 /** Format any date value (ISO string, unix seconds, or null) as Korean localized datetime.
  *  Returns '--' for null/empty, raw value for invalid dates. */
-export function formatDateTimeKo(value: string | number | null): string {
+export function formatDateTimeKo(value: string | number | null, withSeconds = false): string {
   if (value === null || value === '') return '--'
   try {
     const d = typeof value === 'number' ? unixSecondsToDate(value) : new Date(value)
@@ -237,6 +237,7 @@ export function formatDateTimeKo(value: string | number | null): string {
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      second: withSeconds ? '2-digit' : undefined,
     })
   } catch {
     return String(value)

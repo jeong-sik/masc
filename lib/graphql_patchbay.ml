@@ -1897,10 +1897,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null boundary_typ) ~args:Arg.[]
             ~resolve:(fun _ (history : Turns.history) -> history.boundary)
         ; Schema.field "runningSince" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (history : Turns.history) ->
-              match history.current with
-              | Running at -> Some at
-              | Unobserved | Unreadable | Finished _ -> None)
+            ~resolve:(fun _ (history : Turns.history) -> history.running_since)
         ]
   in
   let passage_line_typ =

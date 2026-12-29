@@ -10,9 +10,9 @@ function attemptLink(keeper: string, attempt: PassageAttempt) {
   })
   return html`
     <li key=${attempt.ref}>
-      <time>${formatDateTimeKo(attempt.start)}</time>
+      <time>${formatDateTimeKo(attempt.start, true)}</time>
       <span aria-hidden="true">→</span>
-      <time>${formatDateTimeKo(attempt.end)}</time>
+      <time>${formatDateTimeKo(attempt.end, true)}</time>
       <a href=${'#' + href} aria-label=${`${turnOutcomeLabel(attempt.outcome)} 기록 ${attempt.ref}`}>
         ${turnOutcomeLabel(attempt.outcome)} 기록
       </a>

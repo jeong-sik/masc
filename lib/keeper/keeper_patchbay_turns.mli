@@ -8,25 +8,16 @@ type attempt = {
   outcome : Keeper_turn_log.outcome;
 }
 
-type t =
-  | Unobserved
-  | Unreadable
-  | Running of float
-  | Finished of attempt
-
 type boundary = Log_start | Window_limit | Read_error
 
 type history = {
   attempts : attempt list; (** Oldest first in log order, once per turn. *)
   boundary : boundary;
-  current : t; (** The queue takes precedence over the newest closed turn. *)
+  running_since : float option; (** Start time from the queue, if taken. *)
 }
 
-val current : history option -> t
-(** No history gives [Unobserved]. *)
-
 (** The selected lines and the latest {!Keeper_turn_log_finished.page_size}
-    finished turns per recipient. A missing match stays [Unobserved], even
+    finished turns per recipient. A missing match contributes no attempt, even
     if the actual event is further back. A Keeper the reader cannot see has
     no turn evidence and no turn log scan. The returned function checks the
     delivery outcome and both parts of the key, including the Keeper.

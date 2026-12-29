@@ -16,39 +16,30 @@ let union_facets ~own ~others =
   List.sort_uniq String.compare (own @ added)
 ;;
 
-(* The shared claims that the sources of a fact's proposers name. *)
-let named_claims ~(shared_claim : shared_claims) (fact : world_fact) =
-  List.filter_map
-    (fun (proposal : proposal) ->
-       shared_claim ~keeper_id:proposal.keeper_id ~source_fact_ids:proposal.source_fact_ids)
-    (proposals_of_provenance fact.provenance)
-;;
-
 let is_claim (a : shared_claim) (b : shared_claim) = String.equal a.claim_id b.claim_id
+
+let common_claim ~resolve = function
+  | [] -> None
+  | first :: rest ->
+    Option.bind (resolve first) (fun claim ->
+      if List.for_all (fun source -> Option.exists (is_claim claim) (resolve source)) rest
+      then Some claim
+      else None)
+;;
 
 (* A fact keyed on its text, not on a shared claim. *)
 let is_text_fact (fact : world_fact) =
   String.equal fact.fact_id (fact_id_of_claim ~scope:fact.scope ~claim:fact.claim)
 ;;
 
-type text_fact =
-  { fact : world_fact
-  ; named : shared_claim list
-  }
-
-let text_facts ~shared_claim active =
-  List.filter is_text_fact active
-  |> List.map (fun fact -> { fact; named = named_claims ~shared_claim fact })
-;;
-
-(* Whether the fact folds into [shared]'s fact, which shows [claim]: its
-   sources name that claim and no other, or name none and it holds [claim]. *)
-let folds_into ~scope ~claim ~shared { fact; named } =
-  fact.scope = scope
-  &&
-  match named with
-  | [] -> String.equal fact.claim claim
-  | _ :: _ -> List.for_all (is_claim shared) named
+(* A World fact carries all its proposers into the new fact. Every one
+   needs support for that same move, even if the wording already matches. *)
+let proposed_claim ~(shared_claim : shared_claims) (fact : world_fact) =
+  let resolve (p : proposal) =
+    shared_claim ~keeper_id:p.keeper_id ~source_fact_ids:p.source_fact_ids
+  in
+  if is_private_scope fact.scope then None
+  else common_claim ~resolve (proposals_of_provenance fact.provenance)
 ;;
 
 (* Writes one fact out of the stored one, a promotion, and the facts that fold
@@ -111,7 +102,7 @@ let each_in_order f items =
 (* A promotion and the text facts whose sources the shared ledger classified
    into one claim join that claim's fact, which shows [claim]. [None] when that
    fact is terminal or nobody proposes it. *)
-let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_claim) ~text_facts
+let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_claim) ~folding
       ~scope ~claim ~facets ~category =
   let fact_id = fact_id_of_shared_claim ~scope ~claim_id:shared.claim_id in
   let* stored = World_memory_rows.fact db ~fact_id in
@@ -121,10 +112,6 @@ let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_clai
       shared.claim_id fact_id (lifecycle_to_string stored.lifecycle);
     Ok None
   | Some _ | None ->
-    let folding =
-      List.filter (folds_into ~scope ~claim ~shared) text_facts
-      |> List.map (fun { fact; named = _ } -> fact)
-    in
     let* joined =
       put_joined ?promotion db ~now ~actor ~fact_id ~stored ~proposal ~folding
         ~corroborated:shared.corroborated ~scope ~claim ~facets ~category
@@ -137,21 +124,11 @@ let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_clai
        Some (fact, edges))
 ;;
 
-(* A promotion that names no shared claim joins the fact that shows its text: a
-   shared claim's fact, or the one keyed on the text. An id is a cut hash, so a
-   fact under that key can hold another claim; it is not written over. *)
-let join_text ~promotion db ~now ~actor ~proposal ~active ~scope ~claim ~facets ~category =
-  let shows_text (fact : world_fact) =
-    fact.scope = scope && String.equal fact.claim claim && not (is_text_fact fact)
-  in
-  let* fact_id, stored =
-    match List.find_opt shows_text active with
-    | Some fact -> Ok (fact.fact_id, Some fact)
-    | None ->
-      let fact_id = fact_id_of_claim ~scope ~claim in
-      let+ stored = World_memory_rows.fact db ~fact_id in
-      fact_id, stored
-  in
+(* Exact World identity is local to an unclassified statement. Never
+   search the text displayed by an independently identified ledger claim. *)
+let join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~category =
+  let fact_id = fact_id_of_claim ~scope ~claim in
+  let* stored = World_memory_rows.fact db ~fact_id in
   match stored with
   | Some stored when not (is_active_lifecycle stored.lifecycle) -> Ok None
   | Some stored when stored.scope <> scope || not (String.equal stored.claim claim) ->
@@ -172,13 +149,18 @@ let apply_one db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write
   let shared =
     if is_private_scope scope then None else shared_claim ~keeper_id ~source_fact_ids
   in
-  let* active = World_memory_rows.facts ~include_inactive:false db in
   match shared with
   | Some shared ->
+    let* active = World_memory_rows.facts ~include_inactive:false db in
+    let folding =
+      List.filter (fun (fact : world_fact) ->
+        fact.scope = scope && is_text_fact fact
+        && Option.exists (is_claim shared) (proposed_claim ~shared_claim fact)) active
+    in
     join_shared_claim ~promotion db ~now ~actor ~proposal:(Some proposal) ~shared
-      ~text_facts:(text_facts ~shared_claim active) ~scope ~claim ~facets ~category
+      ~folding ~scope ~claim ~facets ~category
   | None ->
-    join_text ~promotion db ~now ~actor ~proposal ~active ~scope ~claim ~facets ~category
+    join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~category
 ;;
 
 let within_batch_limit items =
@@ -210,79 +192,51 @@ let apply ~base_path ~now ~keeper_id ~shared_claim items =
       facts, List.concat edges, digest, digest_changed))
 ;;
 
-(* The shared claim a workspace fact stands for, when its sources name exactly
-   one: a text fact, or the fact of that claim. *)
-let claim_to_fold ~shared_claim (fact : world_fact) =
-  if is_private_scope fact.scope
-  then None
-  else (
-    match named_claims ~shared_claim fact with
-    | [] -> None
-    | named :: others ->
-      let own = fact_id_of_shared_claim ~scope:fact.scope ~claim_id:named.claim_id in
-      if List.for_all (is_claim named) others
-         && (is_text_fact fact || String.equal fact.fact_id own)
-      then Some named
-      else None)
-;;
-
 module Claim_map = Map.Make (struct
     type t = string * string
-
-    let compare (scope, claim) (other_scope, other_claim) =
-      match String.compare scope other_scope with
-      | 0 -> String.compare claim other_claim
-      | order -> order
-    ;;
+    let compare = Stdlib.compare
   end)
 
-(* Each claim of a scope with the latest fact that stands for it. *)
+type group =
+  { shared : shared_claim
+  ; latest : world_fact
+  ; earlier : world_fact list
+  }
+
+(* Resolve each fact once. A confirmed source belongs to one group, so
+   folding a group cannot take a text fact away from another group. *)
 let claims_to_fold ~shared_claim active =
-  List.fold_left
-    (fun claims (fact : world_fact) ->
-       match claim_to_fold ~shared_claim fact with
-       | None -> claims
-       | Some shared ->
-         Claim_map.update
-           (scope_to_string fact.scope, shared.claim_id)
-           (function
-             | Some (_, (latest : world_fact)) as kept
-               when latest.updated_seq >= fact.updated_seq -> kept
-             | Some _ | None -> Some (shared, fact))
-           claims)
-    Claim_map.empty active
-  |> Claim_map.bindings
-  |> List.map snd
+  let add groups (fact : world_fact) =
+    match proposed_claim ~shared_claim fact with
+    | None -> groups
+    | Some shared ->
+      let text = is_text_fact fact in
+      let own = fact_id_of_shared_claim ~scope:fact.scope ~claim_id:shared.claim_id in
+      if not (text || String.equal fact.fact_id own) then groups
+      else
+        Claim_map.update (scope_to_string fact.scope, shared.claim_id) (fun previous ->
+          let group = Option.value previous ~default:{ shared; latest = fact; earlier = [] } in
+          let latest = if fact.updated_seq > group.latest.updated_seq then fact else group.latest in
+          let earlier = if text then fact :: group.earlier else group.earlier in
+          Some { shared; latest; earlier }) groups
+  in
+  List.fold_left add Claim_map.empty active |> Claim_map.bindings |> List.map snd
 ;;
 
-let without_superseded edges text_facts =
-  List.filter
-    (fun { fact; named = _ } ->
-       not
-         (List.exists
-            (fun (edge : world_edge) -> String.equal edge.to_fact_id fact.fact_id)
-            edges))
-    text_facts
-;;
-
-(* The facts are read once. A join changes no text fact but those it
-   supersedes, so what is left of the list is what a new read would give. *)
 let fold_on db ~now ~shared_claim =
   let* active = World_memory_rows.facts ~include_inactive:false db in
-  let* edges, (_ : text_fact list) =
+  let* edges =
     List.fold_left
-      (fun folded (shared, (fact : world_fact)) ->
-         let* edges, text_facts = folded in
+      (fun result { shared; latest; earlier } ->
+         let* edges = result in
          let+ joined =
-           join_shared_claim db ~now ~actor:curator ~proposal:None ~shared ~text_facts
-             ~scope:fact.scope ~claim:fact.claim ~facets:fact.facets ~category:fact.category
+           join_shared_claim db ~now ~actor:curator ~proposal:None ~shared ~folding:(List.rev earlier)
+             ~scope:latest.scope ~claim:latest.claim ~facets:latest.facets ~category:latest.category
          in
          match joined with
-         | None -> edges, text_facts
-         | Some ((_ : world_fact), added) ->
-           List.rev_append added edges, without_superseded added text_facts)
-      (Ok ([], text_facts ~shared_claim active))
-      (claims_to_fold ~shared_claim active)
+         | None -> edges
+         | Some ((_ : world_fact), added) -> List.rev_append added edges)
+      (Ok []) (claims_to_fold ~shared_claim active)
   in
   let+ (_ : world_digest), digest_changed = World_memory_digest.commit_on db ~now ~actor:curator in
   List.rev edges, digest_changed

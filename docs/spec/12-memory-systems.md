@@ -299,6 +299,24 @@ classifications and missing join targets. New groups take stable IDs from
 their founding source identities. Later changes in support preserve the ID.
 Existing IDs and older single-source conflict entries remain readable.
 
+For a World promotion to join a ledger claim, every source ID supplied by
+the proposing Keeper must belong to that one claim. An earlier World fact
+can transfer its supporters only when the same condition holds for every
+proposer. A missing classification, exclusion, conflict or split across
+claims leaves the fact on its own. A later classification can establish
+the link and allow the transfer. This check runs on new writes and folds.
+It does not reclassify or remove old support.
+
+Unclassified World statements keep their existing identity by scope and
+exact text. This still deduplicates identical statements within a scope.
+Their wording cannot confer membership of a ledger claim. A terminal
+World identity remains terminal.
+
+If a new fact disagrees with a previously classified neighbour, the model
+can join a visible conflict or form one from selected sources. It cannot
+move an unselected neighbour out of its existing group. Separate claims
+may therefore retain a disagreement without a recorded conflict relation.
+
 The file uses strict atomic replacement and strict schema decoding. Malformed
 state is an error; a missing file reads as empty.
 

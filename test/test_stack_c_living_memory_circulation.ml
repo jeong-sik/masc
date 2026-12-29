@@ -1281,10 +1281,11 @@ let test_world_promotions_join_their_ledger_claim () =
   and delta = pending "keeper-delta" "Nightly batch starts at 03:00 KST"
   and solo = pending "keeper-alpha" "Reviews name the head they read"
   and echo = pending "keeper-beta" "A review names the head it read" in
-  let promote ~now (p : Ledger.pending_fact) =
+  let promote ?(also = []) ~now (p : Ledger.pending_fact) =
     let keeper_id = match p.fact with Ledger.Ordinary { keeper_id; _ } | Ledger.Source_bound { keeper_id; _ } -> keeper_id in
     let promo : Masc.Librarian_lifecycle.world_promotion =
-      { source_fact_ids = [ memory_id p.claim ]; scope; claim = p.claim; category = Types.Fact; facets = [ "nightly" ]; receipt = None }
+      { source_fact_ids = List.map memory_id (p.claim :: also); scope; claim = p.claim
+      ; category = Types.Fact; facets = [ "nightly" ]; receipt = None }
     in
     match WM_curator.process_promotions_sync ~base_path:root ~now ~keeper_id [ promo ] with
     | Ok _ -> ()
@@ -1324,25 +1325,51 @@ let test_world_promotions_join_their_ledger_claim () =
     (WM_types.lifecycle_to_string (get nightly).lifecycle);
   check string "gamma's text fact is superseded by the claim's fact" "superseded"
     (WM_types.lifecycle_to_string (get text_id).lifecycle);
-  check string "an unclassified fact with the promoted text folds in too" "superseded"
+  check string "an earlier unclassified fact with identical wording stays independent" "working"
     (WM_types.lifecycle_to_string (get zeta_text_id).lifecycle);
   promote ~now:300.0 beta;
   let joined = get nightly in
   check string "the claim's fact shows the latest promotion's text" beta.claim joined.claim;
-  check (list string) "every proposer stays in the provenance"
-    [ "keeper-alpha"; "keeper-beta"; "keeper-gamma"; "keeper-zeta" ] (List.sort String.compare (keepers joined));
-  (* delta's source is never classified, but its text is the claim's text. *)
+  check (list string) "only proposers whose sources name the claim belong to it"
+    [ "keeper-alpha"; "keeper-beta"; "keeper-gamma" ] (List.sort String.compare (keepers joined));
   promote ~now:350.0 delta;
-  check bool "an unclassified promotion of the claim's text makes no second fact" true
-    (Option.is_none
-       (find_fact ~base_path:root
-          ~fact_id:(WM_types.fact_id_of_claim ~scope:scope_v ~claim:delta.claim)));
-  check bool "an unclassified promotion of the claim's text joins the claim's fact" true
-    (List.mem "keeper-delta" (keepers (get nightly)));
+  let delta_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:delta.claim in
+  check (list string) "a later exact match keeps its own sources" [ "keeper-delta" ]
+    (keepers (get delta_text));
+  check int "a matching sentence does not revise the identified claim"
+    joined.revision (get nightly).revision;
   promote ~now:400.0 solo;
   let reviews = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "Reviews name the head they read") in
   check string "a corroborated claim one Keeper proposed is Consolidated" "consolidated"
-    (WM_types.lifecycle_to_string (get reviews).lifecycle)
+    (WM_types.lifecycle_to_string (get reviews).lifecycle);
+  (* A source with no decision, an excluded one, a conflict or a second
+     claim cannot be discarded in order to find a single known claim. *)
+  let mixed = pending "keeper-mixed" "The job runs overnight" in
+  let omitted = pending "keeper-mixed" "An unverified schedule" in
+  let dispute = pending "keeper-mixed" "The schedule is suspended" in
+  let counter = pending "keeper-mixed" "The schedule is still active" in
+  let different = pending "keeper-mixed" "Reviews identify their source" in
+  let ledger =
+    match Ledger.apply ledger ~selected:[ mixed; omitted; dispute; counter; different ]
+      [ { fact = mixed.fact; decision = Ledger.Join_claim (claim_id alpha.claim) }
+      ; { fact = omitted.fact; decision = Ledger.Exclude "unconfirmed" }
+      ; { fact = dispute.fact; decision = Ledger.Create_conflict "Schedule status" }
+      ; { fact = counter.fact; decision = Ledger.Join_new_conflict dispute.fact }
+      ; { fact = different.fact; decision = Ledger.Join_claim (claim_id solo.claim) } ] with
+    | Ok value -> value
+    | Error err -> fail (Ledger.apply_error_to_string err)
+  in
+  (match Ledger.save ~base_path:root ledger with Ok () -> () | Error detail -> fail detail);
+  List.iteri (fun i extra ->
+    promote ~now:(410. +. float_of_int i) ~also:[extra] mixed;
+    check int "a partial mapping never grants support" joined.revision (get nightly).revision)
+    [ "cannot find this source"; omitted.claim; dispute.claim; different.claim ];
+  let mixed_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:mixed.claim in
+  check (list string) "the separate fact retains all its sources"
+    (List.sort String.compare (List.map memory_id
+       [ mixed.claim; "cannot find this source"; omitted.claim; dispute.claim; different.claim ]))
+    (List.concat_map (fun (p : WM_types.proposal) -> p.source_fact_ids)
+       (WM_types.proposals_of_provenance (get mixed_text).provenance))
 
 (* After the ledger records a classification, the World facts promoted
    before it fold into their claim's fact without a new promotion, and a
@@ -1398,12 +1425,18 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   (* gamma and beta promote before the ledger classified their sources. *)
   promote ~now:100.0 gamma;
   promote ~now:110.0 beta;
+  let early = pending "keeper-dawn" "The nightly batch starts at three in Korea" in
+  let waiting = pending "keeper-noon" early.claim in
+  promote ~now:115.0 early;
+  promote ~now:120.0 waiting;
+  let paired_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:early.claim in
   let gamma_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:gamma.claim
   and beta_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:beta.claim in
   let ledger =
-    apply Ledger.empty ~selected:[ gamma; beta; solo ]
+    apply Ledger.empty ~selected:[ gamma; beta; solo; early ]
       [ { Ledger.fact = gamma.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
       ; { Ledger.fact = beta.fact; decision = Ledger.Join_new_claim gamma.fact }
+      ; { Ledger.fact = early.fact; decision = Ledger.Join_new_claim gamma.fact }
       ; { Ledger.fact = solo.fact; decision = Ledger.Create_claim "Reviews name the head they read" } ]
   in
   save ledger;
@@ -1421,6 +1454,8 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   let edges, changed = fold ~now:200.0 in
   check bool "the fold changes the digest" true changed;
   check int "the fold supersedes both earlier text facts" 2 (List.length edges);
+  check bool "one unclassified proposer blocks the transfer of a shared text fact" true
+    (WM_types.is_active_lifecycle (get paired_text).lifecycle);
   let joined = get nightly in
   check string "two Keepers' earlier facts fold into a Canonical claim fact" "canonical"
     (WM_types.lifecycle_to_string joined.lifecycle);
@@ -1436,8 +1471,16 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   check bool "a second fold with the same ledger changes nothing" false changed;
   check int "a second fold adds no edge" 0 (List.length edges);
   (* echo joins the reviews claim: the ledger now counts two Keepers. *)
-  save (apply ledger ~selected:[ echo ] [ { Ledger.fact = echo.fact; decision = Ledger.Join_claim reviews_claim } ]);
-  let (_ : WM_types.world_edge list * bool) = fold ~now:300.0 in
+  save (apply ledger ~selected:[ echo; waiting ]
+    [ { Ledger.fact = echo.fact; decision = Ledger.Join_claim reviews_claim }
+    ; { Ledger.fact = waiting.fact; decision = Ledger.Join_claim (claim_id "The nightly job runs at 03:00 KST") } ]);
+  let additions, _ = fold ~now:300.0 in
+  check (list (pair string string)) "agreement of both proposers now permits the transfer"
+    [ nightly, paired_text ]
+    (List.map (fun (e : WM_types.world_edge) -> e.from_fact_id, e.to_fact_id) additions);
+  check (list string) "the completed group receives both proposers together"
+    [ "keeper-beta"; "keeper-dawn"; "keeper-gamma"; "keeper-noon" ]
+    (WM_types.keepers_of_provenance (get nightly).provenance);
   check string "a claim fact follows the ledger's corroboration without a promotion" "consolidated"
     (WM_types.lifecycle_to_string (get reviews).lifecycle)
 ;;

@@ -117,14 +117,18 @@ const openDraft = () => {
   return readings
 }
 
-/** A draft whose picture has come. The pointer is on it, and so are the measured boxes. */
-const openPicture = async () => {
+/** A draft whose picture has arrived before any element measurements. */
+const unloadedElements = async () => {
   const open = pictures.openShelf
   const here = signal<pictures.Picture>({ kind: 'here', url: 'blob:bread', points: 780 })
   vi.spyOn(pictures, 'openShelf').mockImplementation((line, decode) => ({ ...open(line, decode), picture: () => here }))
   const readings = openDraft()
   const page = await screen.findByAltText('시안 4 시안')
   const capture = vi.spyOn(page, 'setPointerCapture').mockImplementation(() => undefined)
+  return { page, readings, capture }
+}
+const openPicture = async () => {
+  const { page, readings, capture } = await unloadedElements()
   fireEvent.pointerEnter(page)
   await waitFor(() => {
     fireEvent.pointerMove(page, mouse(195, 550))
@@ -143,6 +147,100 @@ const release = (page: HTMLElement, at: ReturnType<typeof mouse>) => {
   fireEvent.click(page, at)
 }
 const proposal = () => screen.findByRole('group', { name: '배치와 부품 제안' })
+const position = () => Array.from(screen.getByLabelText('요소 위치와 크기').querySelectorAll('data'), node => Number(node.value))
+
+it('can select a small element by name and keeps its drawing coordinates distinct from the pin and the screen', async () => {
+  const { readings } = await unloadedElements()
+  expect(readings).toHaveLength(0)
+  await press('요소 속성')
+  const select = await screen.findByRole('combobox', { name: '시안 4 요소 선택' })
+  fireEvent.change(select, { target: { value: title!.mark } })
+  await screen.findByRole('button', { name: '느린빵', pressed: true })
+  expect(position()).toEqual([title!.x, title!.y])
+  expect(sentPins()).toHaveLength(0)
+  await press('화면')
+  expect(position()).toEqual([root!.x, root!.y])
+  await press('느린빵')
+  screen.getByRole('button', { name: '배치·부품 제안' }).focus()
+  await press('배치·부품 제안')
+  const handle = screen.getByRole('button', { name: '선택한 요소 이동' })
+  expect(document.activeElement).toBe(handle)
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown', shiftKey: true })
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+  expect(position()).toEqual([title!.x - 1, title!.y + 10])
+  await press('제안 취소')
+  expect(position()).toEqual([title!.x, title!.y])
+  expect(readings).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+  await press('더 크게')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, picked: title!.mark, x: 158, y: 559 }]))
+})
+
+it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves the first press across a slow read (%s)', async phase => {
+  const { page } = await unloadedElements()
+  let finish!: (reply: Response) => void
+  const answer = new Promise<Response>(resolve => { finish = resolve })
+  let reads = 0
+  between = (_, body) => {
+    if (kindOf(body) !== 'elements') return undefined
+    reads++
+    return answer
+  }
+  fireEvent.pointerEnter(page)
+  fireEvent.pointerDown(page, mouse(195, 550, 1))
+  fireEvent.pointerMove(page, mouse(215, 600, 1))
+  await waitFor(() => expect(reads).toBe(1))
+  if (phase !== 'held') release(page, mouse(215, 610))
+  if (phase === 'dismissed') fireEvent.keyDown(document.body, { key: 'Escape' })
+  if (phase === 'replaced') fireEvent.click(page, mouse(210, 700))
+  const note = phase === 'released' || phase === 'cancelled'
+    ? screen.getByRole<HTMLTextAreaElement>('textbox', { name: '직접 쓰기' })
+    : null
+  if (note) {
+    note.focus()
+    fireEvent.input(note, { target: { value: '작성 중인 메모' } })
+    note.setSelectionRange(2, 2)
+    fireEvent.keyDown(note, { key: 'Enter' })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '남기기' }).disabled).toBe(true)
+    expect(sentPins()).toHaveLength(0)
+    if (phase === 'cancelled') await press('이동 취소')
+    else fireEvent.compositionStart(note)
+  }
+  await act(async () => finish(measured()))
+  if (phase === 'cancelled') {
+    await screen.findByRole('button', { name: '느린빵', pressed: true })
+    expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
+    await press('남기기')
+    await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 550, say: '작성 중인 메모' }]))
+    expect(reads).toBe(1)
+    return
+  }
+  if (phase === 'held') {
+    fireEvent.pointerMove(page, mouse(215, 604, 1))
+    expect(lifted()).toBeTruthy()
+    release(page, mouse(215, 610))
+  }
+  if (phase === 'held' || phase === 'released') {
+    await proposal()
+    if (note) {
+      expect(document.activeElement).toBe(note)
+      expect(note.value).toBe('작성 중인 메모')
+      expect(note.selectionStart).toBe(2)
+      fireEvent.keyDown(note, { key: 'Enter', isComposing: true, keyCode: 229 })
+      fireEvent.compositionEnd(note)
+    }
+    expect(position()).toEqual([title!.x + 20, title!.y + 60])
+    expect(sentPins()).toHaveLength(0)
+    await press('제안 남기기')
+    await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, x: 195, y: 550, picked: title!.mark }]))
+  } else {
+    if (phase === 'replaced') expect(position()).toEqual([root!.x, root!.y])
+    else expect(box()).toBeNull()
+    expect(screen.queryByRole('button', { name: '선택한 요소 이동' })).toBeNull()
+    expect(sentPins()).toHaveLength(0)
+  }
+  expect(reads).toBe(1)
+})
 
 it('takes hold of the element under the pointer as soon as it is pressed, without asking the studio', async () => {
   const { page, readings } = await openPicture()

@@ -74,6 +74,19 @@
   pointer-events: none;
 }
 
+.db-drag-at {
+  position: absolute;
+  max-width: min(100%, 12em);
+  padding: var(--sp-1) var(--sp-2);
+  background: #ffce47;
+  color: #251600;
+  border-radius: 4px;
+  font-size: var(--fs-14);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 /* Let go, it drops back onto the page. */
 .db-move-box {
   position: absolute;

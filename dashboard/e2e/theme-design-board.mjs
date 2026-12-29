@@ -35,10 +35,14 @@ async function card(page, colour, title) {
   // sample markup. The application receives the public projection of its boxes.
   const heading = await box.locator('h1').evaluate(element => {
     const style = getComputedStyle(element)
-    const { x, y, width, height } = element.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    // Match readNodes in tools/design/src/eyes/nodes.ts. A 24px inset can
+    // otherwise arrive as 23.999998px on a scaled WebKit viewport.
+    const tenth = n => Math.round(n * 10) / 10
     return {
       mark: 'e2', within: 'e1', tag: 'h1', words: element.textContent, reads: element.textContent,
-      x, y, w: width, h: height, size: parseFloat(style.fontSize), weight: Number(style.fontWeight),
+      x: tenth(rect.left + scrollX), y: tenth(rect.top + scrollY), w: tenth(rect.width), h: tenth(rect.height),
+      size: parseFloat(style.fontSize), weight: Number(style.fontWeight),
       family: style.fontFamily, ink: '#ffffff',
     }
   })
@@ -566,11 +570,43 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   if (size === 'phone') await press('시안 1 보기')
   const { heading, shot } = cards[0]
   const picture = primary.locator('img.db-page')
+  const properties = board.getByRole('region', { name: '요소 속성' })
+  const coordinates = async (dx = 0, dy = 0) => {
+    const position = properties.locator('.db-geometry')
+    const result = await position.evaluate(panel => {
+      const visible = [...panel.querySelectorAll('data')].map(value => {
+        const rect = value.getBoundingClientRect()
+        const area = value.closest('.db-hand').getBoundingClientRect()
+        if (!rect.width || rect.left < area.left || rect.right > area.right
+          || rect.top < area.top || rect.bottom > area.bottom) throw Error('An element coordinate was clipped')
+        return Number(value.innerText)
+      })
+      return visible
+    })
+    assert.deepEqual(result, [heading.x + dx, heading.y + dy],
+      'Show the original element position plus the move, independent of the pin and zoom')
+  }
+  // Choosing from the list and clicking the picture must inspect the same
+  // box, even with an unrelated imported reference in the other pane.
+  await press('요소 속성')
+  const picker = board.getByRole('region', { name: '요소 선택' })
+  const chooseElement = picker.getByRole('combobox', { name: '시안 1 요소 선택' })
+  await chooseElement.locator('option[value="' + heading.mark + '"]').waitFor({ state: 'attached' })
+  assert.equal(await picker.getByRole('combobox').count(), 1)
+  await capture(page, size + '-design-picker')
+  await chooseElement.selectOption(heading.mark)
+  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  await coordinates()
+  assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 0)
+  await press('그만두기')
+  await picker.waitFor()
+  await press('요소 속성')
+  await picker.waitFor({ state: 'detached' })
   const scale = (await picture.boundingBox()).width / shot.width
   const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
   await picture.click({ position: point })
-  const properties = board.getByRole('region', { name: '요소 속성' })
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+  await coordinates()
   assert((await properties.innerText()).includes(heading.size + 'px'))
   assert.equal(await properties.locator('.db-contrast dd').innerText(), '14.71∶1')
   assert(await properties.locator('dd').evaluateAll(fields =>
@@ -711,16 +747,24 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     }
     await proposal.getByRole('status').getByText(heading.reads).waitFor()
     await waitForPiece(page, shift)
+    await coordinates(Math.round(shift.x / zoom), Math.round(shift.y / zoom))
     await press('그만두기')
     await properties.waitFor({ state: 'detached' })
   }
   await picture.click({ position: point })
   await press('배치·부품 제안')
   const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
+  // Send arrows to the actual focus owner, without focusing the handle in the test.
+  await grip.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowRight')
+  await coordinates(1, 0)
+  await page.keyboard.press('ArrowLeft')
+  await coordinates()
   const proposed = board.getByRole('button', { name: '제안 남기기' })
   assert(await proposed.isDisabled())
   await dragProposal(page, size, grip, shift)
   await waitForPiece(page, shift)
+  await coordinates(Math.round(shift.x / zoom), Math.round(shift.y / zoom))
   assert.equal(readings.filter(picture => picture === shot.picture).length, 1,
     'One answer of the studio serves every press, pin and move on a picture')
   await board.getByRole('combobox', { name: '그룹과 겹치는 순서' }).selectOption('front')

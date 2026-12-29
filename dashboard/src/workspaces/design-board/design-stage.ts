@@ -27,6 +27,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['H', '핀 숨기기 · 보이기'],
   ['+ / - / 0', '확대 · 축소 · 맞춤'],
   ['⌘ · Ctrl + 휠', '가리킨 곳에서 확대 · 축소'],
+  ['요소 선택', '시안을 누르거나 요소 속성에서 선택'],
   ['요소 끌기', '옮길 자리 제안 (Esc 취소)'],
   ['?', '단축키 안내 열기 · 닫기'],
 ]
@@ -251,6 +252,9 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     </button>`
 }
 
+/** The comparison behind the curtain is visible but cannot take a pin. */
+export const selectableSheets = ({ overlayPair, standing }: Stand) => overlayPair ? [overlayPair[1]] : standing
+
 export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, children }: {
   shelf: Shelf
   sheets: readonly Sheet[]
@@ -271,7 +275,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   const primarySheet = primaryIndex !== undefined ? sheets[primaryIndex] : undefined
   const seams = view === 'beside' && !panning ? Array.from({ length: seats - 1 }, (_, place) => place) : []
   const stops = view === 'alone' && !panning ? sheets.map((_, place) => place) : []
-  const pinVisibleIndices = overlayPair !== null ? [overlayPair[1]] : stand.standing
+  const pinVisibleIndices = selectableSheets(stand)
   const front = pinVisibleIndices.map(index => sheets[index]).find((sheet): sheet is DraftSheet =>
     sheet !== undefined && sheet.draft !== null)
 

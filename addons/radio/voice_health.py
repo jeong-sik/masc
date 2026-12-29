@@ -47,7 +47,7 @@ class Credential(StrEnum):
 
 def refusal(response: urllib.error.HTTPError) -> Reason:
     """Decode only documented detail.status values. A bare 401 has several causes."""
-    if response.code not in (400, 401, 403):
+    if response.code not in (400, 401, 403, 404):
         return Reason.HTTP
     try:
         data = response.read(4097)
@@ -60,7 +60,7 @@ def refusal(response: urllib.error.HTTPError) -> Reason:
     match detail.get("status") if isinstance(detail, dict) else None:
         case "invalid_api_key" if response.code == 401:
             return Reason.INVALID_KEY
-        case "quota_exceeded":
+        case "quota_exceeded" if response.code != 404:
             return Reason.QUOTA
         case "voice_not_found":
             return Reason.NO_VOICE
@@ -85,29 +85,35 @@ class VoiceHealth:
         self._lock = threading.Lock()
         self._fallback: ContextVar[Engine | None] = ContextVar("radio_fallback_from", default=None)
         self._key: bytes | None = None
+        self._generation = 0
         self._credential = Credential.UNTESTED
         self._engines: dict[Engine, _Observation] = {}
         self._latest: dict | None = None
 
-    def begin(self, key: str) -> bytes | None:
-        tag = _tag(key)
+    def begin(self, key: str) -> int | None:
+        """One generation per uninterrupted use, including a switch back to an earlier key."""
+        fingerprint = _tag(key)
         with self._lock:
-            if self._key != tag:
-                self._key = tag
+            if self._key != fingerprint:
+                self._key = fingerprint
+                self._generation += 1
                 self._credential = Credential.UNTESTED
             if self._credential == Credential.REJECTED:
                 return None
-            return tag
+            return self._generation
 
-    def accepted(self, tag: bytes):
+    def accepted(self, tag: int):
         with self._lock:
-            if tag == self._key and self._credential != Credential.REJECTED:
+            if tag == self._generation and self._credential != Credential.REJECTED:
                 self._credential = Credential.ACCEPTED
 
-    def failed(self, engine: Engine, reason: Reason, *, tag: bytes | None = None,
+    def failed(self, engine: Engine, reason: Reason, *, tag: int | None = None,
                status: int | None = None, close_code: int | None = None):
         with self._lock:
-            if tag is not None and tag == self._key and self._credential != Credential.REJECTED:
+            # A request from before rotation cannot invalidate a newer observation.
+            if tag is not None and tag != self._generation:
+                return
+            if tag is not None and self._credential != Credential.REJECTED:
                 if reason == Reason.INVALID_KEY:
                     self._credential = Credential.REJECTED
                 elif status == 401:

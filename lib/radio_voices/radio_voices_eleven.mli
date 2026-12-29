@@ -16,6 +16,9 @@ type service
 
 val service : Radio_voices_health.t -> t -> service
 val key_id : service -> Radio_voices_health.key option
+val configured_key : t -> Radio_voices_health.fingerprint option
+(** Read the current configuration without starting a new use of the key. *)
+
 val has_key : t -> bool
 
 type patience = {

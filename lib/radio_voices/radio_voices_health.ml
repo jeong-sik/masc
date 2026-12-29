@@ -1,9 +1,10 @@
 module Laws = Radio_voices_laws
 module Digest = Digestif.SHA256
 
-type key = Digest.t
-let key secret = Digest.digest_string secret
-let equal_key = Digest.equal
+type fingerprint = Digest.t
+type key = { fingerprint : fingerprint; generation : int }
+let fingerprint secret = Digest.digest_string secret
+let equal_key a b = a.generation = b.generation && Digest.equal a.fingerprint b.fingerprint
 
 type detail = Invalid_key | Quota | Voice_not_found | Unspecified
 
@@ -26,13 +27,13 @@ let status_code status body =
   | Ok value ->
     match value |> member "detail" |> member "status" with
     | `String "invalid_api_key" when status = 401 -> Invalid_key
-    | `String "quota_exceeded" -> Quota
+    | `String "quota_exceeded" when status <> 404 -> Quota
     | `String "voice_not_found" -> Voice_not_found
     | `Assoc _ | `List _ | `Null | `String _ | `Float _ | `Bool _ | `Int _ | `Intlit _ -> Unspecified
 
 let http status body =
   let detail =
-    if List.mem status [400; 401; 403] && String.length body <= 4096
+    if List.mem status [400; 401; 403; 404] && String.length body <= 4096
     then status_code status body
     else Unspecified in
   Http (status, detail)
@@ -55,12 +56,21 @@ let create ~now =
 
 let same t key = Option.exists (equal_key key) t.active
 
-let admit t key =
+let is_current t key = Mutex.protect t.lock (fun () -> same t key)
+
+let activate t fingerprint =
   Mutex.protect t.lock (fun () ->
-    if not (same t key) then (
+    match t.active with
+    | Some current when Digest.equal current.fingerprint fingerprint -> current
+    | (Some _ | None) as previous ->
+      let generation = match previous with None -> 0 | Some key -> key.generation + 1 in
+      let key = { fingerprint; generation } in
       t.active <- Some key;
-      t.credential <- Untested);
-    t.credential <> Rejected)
+      t.credential <- Untested;
+      key)
+
+let admit t key =
+  Mutex.protect t.lock (fun () -> same t key && t.credential <> Rejected)
 
 let accepted t key =
   Mutex.protect t.lock (fun () ->
@@ -72,15 +82,16 @@ let entry t reader =
 let failed ?key t reader issue =
   let at = t.now () in
   Mutex.protect t.lock (fun () ->
-    if Option.exists (same t) key && t.credential <> Rejected then (
-      match issue with
-      | Http (status, detail) ->
-        if status = 401 then
-          t.credential <- (match detail with
-            | Invalid_key -> Rejected
-            | Unspecified | Quota | Voice_not_found -> Unconfirmed)
-      | Websocket _ | Timeout | Connection | Invalid_audio | Processing | Unavailable | No_voice -> ());
-    Hashtbl.replace t.entries reader { (entry t reader) with failure = Some (at, issue) })
+    if Option.exists (fun saved -> not (same t saved)) key then () else (
+      if Option.is_some key && t.credential <> Rejected then (
+        match issue with
+        | Http (status, detail) ->
+          if status = 401 then
+            t.credential <- (match detail with
+              | Invalid_key -> Rejected
+              | Unspecified | Quota | Voice_not_found -> Unconfirmed)
+        | Websocket _ | Timeout | Connection | Invalid_audio | Processing | Unavailable | No_voice -> ());
+      Hashtbl.replace t.entries reader { (entry t reader) with failure = Some (at, issue) }))
 
 let rendered t ~requested ~used ~alternate =
   let at = t.now () in
@@ -119,7 +130,7 @@ let snapshot t key : Yojson.Safe.t =
   let credential, latest, entries = Mutex.protect t.lock (fun () ->
     let state = match key with
       | None -> "missing"
-      | Some id when not (same t id) -> "untested"
+      | Some id when not (Option.exists (fun k -> Digest.equal k.fingerprint id) t.active) -> "untested"
       | Some _ -> (match t.credential with
           | Untested -> "untested" | Accepted -> "accepted" | Rejected -> "rejected"
           | Unconfirmed -> "unconfirmed") in

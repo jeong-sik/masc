@@ -198,7 +198,19 @@ class Service(BaseHTTPRequestHandler):
         self.server.log.write(f"eleven {self.path} {asked} {written(body)}")
         status, _, wait = told(body["text"], "eleven").partition(":")
         cut = status == "cut"
-        if status == "invalid_key":
+        if status == "stall":
+            # The client ends the request when the first sound is overdue.
+            self.connection.settimeout(4)
+            self.close_connection = True
+            try:
+                self.connection.recv(1)
+            except OSError:
+                pass
+            return
+        if status == "no_voice":
+            status = "404"
+            sound = b'{"detail":{"status":"voice_not_found"}}'
+        elif status == "invalid_key":
             status = "401"
             sound = b'{"detail":{"status":"invalid_api_key","message":"private message"}}'
         else:

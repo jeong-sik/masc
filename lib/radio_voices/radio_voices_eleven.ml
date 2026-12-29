@@ -43,8 +43,11 @@ type service = {
   credentials : (string * Health.key, refusal) result;
 }
 
+let configured_key config = Result.to_option (key config) |> Option.map Health.fingerprint
+
 let service health config =
-  let credentials = Result.map (fun secret -> secret, Health.key secret) (key config) in
+  let credentials = Result.map
+    (fun secret -> secret, Health.activate health (Health.fingerprint secret)) (key config) in
   { config; health; credentials }
 
 let key_id service = Result.to_option service.credentials |> Option.map snd
@@ -107,6 +110,20 @@ let answered status headers body =
       | Some (At _) | None -> Laws.N_closed in
   Error (trouble, said, Health.http status body)
 
+let failed_request : Http.failure -> Health.issue = function
+  | Pool_unavailable -> Unavailable
+  | Request_failed failure ->
+    match failure with
+    | Timed_out _ | Idle_timed_out _ -> Timeout
+    | Connect_failed { failure; _ } | Connect_held_back { failure; _ } ->
+      (match failure with
+       | Establishment_timeout -> Timeout
+       | No_addresses | Dns_failure _ | Tcp_failure _ | Client_failure _ -> Connection)
+    | Body_limit_exceeded { status; _ } ->
+      if status = 200 then Invalid_audio else Health.http status ""
+    | Exchange_failed _ -> Connection
+    | Invalid_request _ -> Unavailable
+
 let recorded service clock patience ~voice ~language words =
   perform service Laws.R_paid (fun t key ->
     match
@@ -117,7 +134,7 @@ let recorded service clock patience ~voice ~language words =
         Error (Laws.N_line, "ElevenLabs sent an empty recording", Health.Invalid_audio)
     | Ok { status = 200; body; _ } -> Ok body
     | Ok { status; headers; body } -> answered status headers body
-    | Error failure -> Error (Laws.N_slow, Http.failure_to_string failure, Health.Connection))
+    | Error failure -> Error (Laws.N_slow, Http.failure_to_string failure, failed_request failure))
 
 (* A listener waits, so half a line is no line. *)
 let live clock patience act =
@@ -148,7 +165,7 @@ let flash service clock patience ~voice ~language words =
          | Some _ | None -> Ok (Buffer.contents kept))
       | Ok (Streamed { status; headers; _ }) -> answered status headers ""
       | Ok (Buffered { status; headers; body }) -> answered status headers body
-      | Error failure -> Error (Laws.N_silent, Http.failure_to_string failure, Health.Connection)))
+      | Error failure -> Error (Laws.N_silent, Http.failure_to_string failure, failed_request failure)))
 
 let turbo service clock patience ~voice words =
   perform service Laws.R_turbo (fun t key ->

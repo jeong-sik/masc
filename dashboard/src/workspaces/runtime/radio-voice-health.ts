@@ -29,33 +29,37 @@ function describe(failure: Failure) {
 }
 
 export function VoiceHealthDesk({ session }: { session: RadioVoiceSession }) {
-  const [data, setData] = useState<RadioVoiceHealth | null>(null)
-  const [issue, setIssue] = useState(false)
   const [request, setRequest] = useState(0)
+  const [answer, setAnswer] = useState<{
+    session: RadioVoiceSession
+    request: number
+    data: RadioVoiceHealth | null
+  } | null>(null)
   useEffect(() => {
     let live = true
-    void session.health().then(value => {
-      if (live && session.current()) setData(value)
-    }, () => {
-      if (live && session.current()) setIssue(true)
-    })
+    const settle = (data: RadioVoiceHealth | null) => {
+      if (live && session.current()) setAnswer({ session, request, data })
+    }
+    void session.health().then(settle, () => settle(null))
     return () => { live = false }
   }, [request, session])
 
-  const busy = !data && !issue
+  const current = answer?.session === session ? answer : null
+  const data = current?.data
+  const busy = current?.request !== request
+  const refresh = () => {
+    // All presses in the same render name the same next read.
+    if (!busy && session.current()) setRequest(request + 1)
+  }
   const latest = data?.latest_render
   return html`
     <section className="rv-desk rv-health" aria-label="방송 음성 합성 기록">
       <div className="rv-head">
         <p className="rv-hint">워커 시작 이후의 방송용 합성 기록입니다. 미리듣기와 캐시 재생은 제외합니다.</p>
-        <button type="button" disabled=${busy} onClick=${() => {
-          setData(null)
-          setIssue(false)
-          setRequest(n => n + 1)
-        }}><${RotateCw} size=${14} />상태 새로고침</button>
+        <button type="button" aria-disabled=${busy} onClick=${refresh}><${RotateCw} size=${14} />상태 새로고침</button>
       </div>
-      ${busy && html`<p role="status">합성 기록을 읽고 있습니다.</p>`}
-      ${issue && html`<p role="alert">합성 상태를 읽지 못했습니다. Radio 버전과 연결을 확인하세요.</p>`}
+      ${busy && html`<p role="status">${data ? '이전 기록을 표시하고 있습니다. 새 기록을 읽는 중입니다.' : '합성 기록을 읽고 있습니다.'}</p>`}
+      ${!busy && !data && html`<p role="alert">합성 상태를 읽지 못했습니다. Radio 버전과 연결을 확인하세요.</p>`}
       ${data && html`
         <div className="rv-health-summary" role="status">
           <p><strong>ElevenLabs</strong> · ${credential[data.elevenlabs_key]}</p>

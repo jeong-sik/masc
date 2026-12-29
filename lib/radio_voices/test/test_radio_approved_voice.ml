@@ -85,9 +85,40 @@ let withdrawn ~folder service settings prepare _capture =
   in
   Alcotest.(check (list string)) "no recording installed" [] recordings
 
+let late_failure ~restore () =
+  with_studio (fun ~folder:_ service studio ->
+    let settings = station () in
+    let capture words =
+      let prepared = ok (Reading.prepare studio settings ~role:Dialogue ~live:(Some C_turbo)
+          ~speaker:"rin" ~words ~about:"news" ~timing:Normal) in
+      ok (Reading.capture prepared ~current:(fun () -> Ok (Some settings))) in
+    (* Finish a new recording while the previous request is still on the wire. *)
+    service.answer := (fun () ->
+      service.replace_key "replacement";
+      service.answer := (fun () -> Ok line);
+      ignore (taken (capture "After rotation"));
+      if restore then (
+        service.replace_key initial_key;
+        ignore (taken (capture "After restoring the first key")));
+      Error "the old socket closed");
+    let _, failures = capture "Before rotation" in
+    let old = List.find (fun (failure : Reading.failure) -> failure.by = Some R_turbo) failures in
+    Alcotest.(check (option int)) "no rest from the old socket" None old.rest;
+    let open Yojson.Safe.Util in
+    let report = Reading.health studio in
+    let turbo = report |> member "engines" |> to_list
+        |> List.find (fun entry -> member "engine" entry = `String "turbo") in
+    Alcotest.(check string) "new key accepted" "accepted" (report |> member "elevenlabs_key" |> to_string);
+    Alcotest.(check bool) "success remains the last result" true
+      (member "last_success_at" turbo <> `Null && member "failure" turbo = `Null);
+    ignore (taken (capture "A third line"));
+    Alcotest.(check int) "the new key can still record" (if restore then 4 else 3) !(service.calls))
+
 let () =
   let case name run = Alcotest.test_case name `Quick (recording run) in
   Alcotest.run "approved voice" [
-    "recording", [ case "changing a shared voice during and after a recording" changed;
+    "recording", [ Alcotest.test_case "old credential fails after the new one records" `Quick (late_failure ~restore:false);
+                   Alcotest.test_case "failures cannot cross a return to the original key" `Quick (late_failure ~restore:true);
+                   case "changing a shared voice during and after a recording" changed;
                    case "a damaged file cannot wake a resting service" damaged;
                    case "withdrawal during synthesis leaves no recording" withdrawn ] ]

@@ -6,4 +6,4 @@
 (test
  (name test_radio_approved_voice)
  (modules test_radio_approved_voice)
- (libraries alcotest radio_voice_fixture masc.radio_sounds masc.radio_station masc.radio_voices masc.radio_voices_laws))
+ (libraries alcotest yojson radio_voice_fixture masc.radio_sounds masc.radio_station masc.radio_voices masc.radio_voices_laws))

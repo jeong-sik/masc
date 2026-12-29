@@ -338,21 +338,40 @@ class DesksInOcaml(unittest.TestCase):
         answers = self.visit(self.stations("small", text, story), None, 30_000, heard)
         self.assertEqual(answers[-1]["ok"]["state"], "failed")
 
+    @staticmethod
+    def broadcast(who: str, answer: str, about: str, *, first: float = 10) -> Step:
+        return ["broadcast", {"speaker": who, "words": f"안녕 eleven={answer} masc=good 끝.",
+                "about": about, "language": "ko", "timing": "NORMAL", "live": "eleven_flash_v2_5",
+                "speech": None, "first": first, "whole": 30, "frames": None, "until": 1000}]
+
+    def test_voice_health_distinguishes_a_missing_voice_timeout_and_unconfigured_service(self) -> None:
+        text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'
+        station = self.stations("service-health", text, voices.Story(names={"sangsu": "A" * 20, "other": "B" * 20}))[1]
+        health = ["radio_voices", {"action": "health"}]
+        steps = [self.broadcast("sangsu", "no_voice", "missing"), health,
+                 self.broadcast("other", "stall", "timeout", first=0.25), health,
+                 ["write", str(station.key), ""], self.broadcast("nobody", "good", "both missing"), health]
+        with station.service() as address:
+            answers = ocaml_visit(self.driver, station, address, None, 500_000, steps)
+        for idx, key, reason, code in ((1, "untested", "voice_not_found", 404),
+                                       (3, "untested", "timeout", None),
+                                       (6, "missing", "unavailable", None)):
+            report = answers[idx]["ok"]
+            failure = next(e["failure"] for e in report["engines"] if e["engine"] == "flash")
+            self.assertEqual((report["elevenlabs_key"], failure["reason"], failure["http_status"]), (key, reason, code))
+        self.assertEqual(len([req for req in station.asked() if req.startswith("eleven ")]), 2)
+
     def test_health_follows_the_on_air_reader_across_speakers_and_key_rotation(self) -> None:
         text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'
         story = voices.Story(names={"sangsu": "A" * 20, "other": "B" * 20})
         station = self.stations("live-health", text, story)[1]
         health = ["radio_voices", {"action": "health"}]
 
-        def line(who, answer, about):
-            return ["broadcast", {"speaker": who, "words": f"안녕 eleven={answer} masc=good 끝.",
-                     "about": about, "language": "ko", "timing": "NORMAL", "live": "eleven_flash_v2_5",
-                     "speech": None, "first": 10, "whole": 30, "frames": None, "until": 1000}]
-
-        retry = line("sangsu", "good", "new-key")
-        steps = [health, line("sangsu", "invalid_key", "first"), health,
-                 line("other", "good", "second"), health, ["write", str(station.key), "replacement"],
-                 health, retry, health, retry, health]
+        retry = self.broadcast("sangsu", "good", "new-key")
+        steps = [health, self.broadcast("sangsu", "invalid_key", "first"), health,
+                 self.broadcast("other", "good", "second"), health, ["write", str(station.key), "replacement"],
+                 health, ["write", str(station.key), "a secret"], health,
+                 ["write", str(station.key), "replacement"], health, retry, health, retry, health]
         with station.service() as address:
             answers = ocaml_visit(self.driver, station, address, None, 500_000, steps)
         snapshots = []
@@ -360,7 +379,7 @@ class DesksInOcaml(unittest.TestCase):
             answer = answers[index]
             self.assertEqual((answer["changed"], answer["reads only"]), ("nothing", True))
             snapshots.append(answer["ok"])
-        initial, refused, skipped, rotated, restored, cached = snapshots
+        initial, refused, skipped, rotated, original, observed, restored, cached = snapshots
         self.assertEqual(initial, {"elevenlabs_key": "untested", "latest_render": None, "engines": []})
         self.assertEqual(refused["elevenlabs_key"], "rejected")
         engines = {item["engine"]: item for item in refused["engines"]}
@@ -370,6 +389,8 @@ class DesksInOcaml(unittest.TestCase):
             latest = item["latest_render"]
             self.assertEqual((latest["requested"], latest["used"], latest["fallback"]), ("flash", "runtime", True))
         self.assertEqual(rotated["elevenlabs_key"], "untested")
+        self.assertEqual(original, skipped)  # Health reads alone cannot reset a refusal.
+        self.assertEqual(observed, rotated)
         self.assertEqual(restored["elevenlabs_key"], "accepted")
         self.assertEqual((restored["latest_render"]["used"], restored["latest_render"]["fallback"]), ("flash", False))
         self.assertEqual(cached, restored)

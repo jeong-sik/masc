@@ -533,7 +533,7 @@ class VoiceSynthesizer:
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
         self.health = health or VoiceHealth()
         self._cooldown_lock = threading.Lock()
-        self._cooldown_key: bytes | None = None
+        self._cooldown_generation: int | None = None
         self._cooldown_until: float = 0.0
         self._runtime_cooldown_until: float = 0.0
         self._voices_lock = threading.Lock()
@@ -740,17 +740,17 @@ class VoiceSynthesizer:
             LOG.warning("Local speech model %s unavailable (%s)", self.route.model, type(exc).__name__)
             return False
 
-    def _cooling(self, tag: bytes) -> bool:
+    def _cooling(self, tag: int) -> bool:
         with self._cooldown_lock:
-            if tag != self._cooldown_key:
-                self._cooldown_key = tag
+            if tag != self._cooldown_generation:
+                self._cooldown_generation = tag
                 self._cooldown_until = 0.0
             return time.time() < self._cooldown_until
 
-    def _rest(self, tag: bytes, seconds: float):
+    def _rest(self, tag: int, seconds: float):
         # A request started with an earlier key can finish after rotation.
         with self._cooldown_lock:
-            if tag == self._cooldown_key:
+            if tag == self._cooldown_generation:
                 self._cooldown_until = time.time() + seconds
 
     def _synth_elevenlabs_sync(
@@ -818,7 +818,7 @@ class VoiceSynthesizer:
                 _atomic_write_mp3(dest, mastered)
                 return True
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                self.health.failed(engine, Reason.PROCESSING)
+                self.health.failed(engine, Reason.PROCESSING, tag=tag)
                 LOG.warning("Dialogue local mastering/write failed (%s): %s", type(exc).__name__, exc)
                 return False
         flash = dialogue == DialogueModel.FLASH
@@ -863,7 +863,7 @@ class VoiceSynthesizer:
                 if not data or len(data) > MAX_MP3_BYTES:
                     if flash:
                         raise ValueError("Empty or oversized dialogue audio")
-                    self.health.failed(engine, Reason.AUDIO)
+                    self.health.failed(engine, Reason.AUDIO, tag=tag)
                     LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
                     return False
                 if flash:
@@ -885,9 +885,10 @@ class VoiceSynthesizer:
         except (OSError, http.client.HTTPException, ValueError) as exc:
             if flash:
                 self._rest(tag, _parse_retry_after(None))
+            cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
             reason = (Reason.AUDIO if isinstance(exc, (ValueError, http.client.IncompleteRead))
-                      else Reason.TIMEOUT if isinstance(exc, TimeoutError) else Reason.CONNECTION)
-            self.health.failed(engine, reason)
+                      else Reason.TIMEOUT if isinstance(cause, TimeoutError) else Reason.CONNECTION)
+            self.health.failed(engine, reason, tag=tag)
             LOG.warning("ElevenLabs request error (%s)", type(exc).__name__)
             return False
         self.health.accepted(tag)
@@ -899,7 +900,7 @@ class VoiceSynthesizer:
             _atomic_write_mp3(dest, mastered)
             return True
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            self.health.failed(engine, Reason.PROCESSING)
+            self.health.failed(engine, Reason.PROCESSING, tag=tag)
             LOG.warning("ElevenLabs local mastering/write failed (%s): %s", type(exc).__name__, exc)
             return False
 

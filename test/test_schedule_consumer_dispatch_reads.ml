@@ -387,6 +387,74 @@ let test_dashboard_row_says_why_the_runner_holds () =
   Schedule_runner_status.reset_for_test ()
 ;;
 
+let test_consumption_unavailable (source : Schedule_runner.consumption_source) () =
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace_utils.base_path and keeper_name = "schedule-keeper" in
+  ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
+  let request = create_keeper_wake_schedule
+      ~recurrence:(Schedule_domain.Interval { interval_sec = 60 }) config in
+  let first = tick_ok config ~now:201. |> single_occurrence_id in
+  let pending = pending_selection_exn ~base_path ~keeper_name in
+  check string "first occurrence queued" first pending.source.post_id;
+  let path, wire = match source with
+    | Schedule_runner.Schedule_ledger ->
+      Filename.concat (Workspace.masc_dir config) Schedule_store.schedules_filename,
+      "SCHEDULE_LEDGER"
+    | Keeper_queue ->
+      let path = match files_named base_path Keeper_event_queue_persistence.snapshot_filename with
+        | [file] -> file
+        | files -> failf "one queue snapshot expected, found %d" (List.length files)
+      in
+      path, "KEEPER_QUEUE"
+  in
+  let real = Server_schedule_consumers.consumer in
+  (* Only the observation fails. Any dispatch after this check would find
+     writable stores and could supersede the original stimulus. *)
+  let defer_wake config ~now ~occurrence_id request =
+    let bytes = read_file path in
+    Fun.protect ~finally:(fun () -> write_file path bytes) (fun () ->
+      write_file path "{damaged";
+      real.defer_wake config ~now ~occurrence_id request)
+  in
+  let result = tick_ok ~consumer:{ real with defer_wake } config ~now:261. in
+  let held_id = match result.held with
+    | [ { reason = Consumption_unavailable failed; signal } ] ->
+      check bool "the unread source" true (source = failed);
+      Schedule_occurrence_id.to_string signal.occurrence_id
+    | _ -> fail "the missing observation must hold this heartbeat"
+  in
+  check int "no dispatch while unknown" 0 (List.length result.dispatches);
+  Schedule_runner_status.reset_for_test ();
+  Fun.protect ~finally:Schedule_runner_status.reset_for_test @@ fun () ->
+  Schedule_runner_status.record_tick_ok ~started_at:261. ~finished_at:261. result;
+  let reason =
+    schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id
+    |> Yojson.Safe.Util.member "runnerHold" |> Yojson.Safe.Util.member "reason"
+  in
+  check string "the dashboard distinguishes unavailable evidence"
+    "ScheduleHoldConsumptionUnavailable" (answer_type reason);
+  check string "the dashboard identifies which read failed" wire
+    Yojson.Safe.Util.(reason |> member "source" |> to_string);
+  let current () = Option.get (Schedule_store.get_schedule config ~schedule_id:request.schedule_id) in
+  check (float 0.) "keeps the original due time" 260. (current ()).due_at;
+  let next = tick_ok config ~now:262. in
+  (match next.held with
+   | [ { reason = Previous_occurrence_unconsumed; _ } ] -> ()
+   | _ -> fail "the new observation must see the previous occurrence");
+  check bool "neither tick replaced the pending incarnation" true
+    (pending_selection_exn ~base_path ~keeper_name = pending);
+  complete_turn ~base_path ~keeper_name ~applied_at:263. pending
+  |> check_turn_acked "the pending occurrence still belongs to its original turn";
+  let resumed = tick_ok config ~now:264. |> single_occurrence_id in
+  check string "the held occurrence itself resumes" held_id resumed;
+  check (float 0.) "one interval advanced after consumption" 320. (current ()).due_at;
+  let ids = Keeper_registry_event_queue.snapshot ~base_path keeper_name
+    |> Keeper_event_queue.to_list
+    |> List.map (fun (row : Keeper_event_queue.stimulus) -> row.post_id)
+  in
+  check (list string) "only the second wake remains" [resumed] ids
+;;
+
 (* A hold is not a store write, so only the runner can tell a list that is
    open about it. *)
 let test_a_tick_that_holds_an_occurrence_is_announced () =
@@ -854,6 +922,10 @@ let suites =
             test_schedule_get_reads_consumption_next_to_the_dispatch_receipt
       ; test_case "dashboard row says why the runner holds an occurrence" `Quick
             test_dashboard_row_says_why_the_runner_holds
+      ; test_case "an unread queue holds a heartbeat until consumption" `Quick
+          (test_consumption_unavailable Keeper_queue)
+      ; test_case "a recovery mirror cannot authorize superseding a wake" `Quick
+          (test_consumption_unavailable Schedule_ledger)
       ; test_case "a tick that holds an occurrence is announced" `Quick
             test_a_tick_that_holds_an_occurrence_is_announced
       ; test_case "dashboard hold keeps the time a failed tick did not refresh"

@@ -156,6 +156,10 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
           match reason with
           | Hold_waiting_until ->
               say ~ko:"예약 전달 시각 대기" ~en:"Waiting for delivery time"
+          | Hold_schedule_ledger_unavailable ->
+              say ~ko:"이전 회차 확인 대기 · 일정 원장 읽기 실패" ~en:"Waiting for the schedule ledger"
+          | Hold_keeper_queue_unavailable ->
+              say ~ko:"이전 회차 확인 대기 · Keeper 큐 읽기 실패" ~en:"Waiting for the Keeper queue"
           | Hold_previous_occurrence_unconsumed ->
               say ~ko:"이전 회차 처리 대기 기록" ~en:"Recorded hold for prior run"
           | Hold_target_intake_fenced ->

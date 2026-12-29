@@ -132,6 +132,15 @@ type schedule_queue_evidence = {
   status : schedule_queue_status;
 }
 
+type schedule_hold_consumption_source = [
+  | Schedule_ledger <json name="SCHEDULE_LEDGER">
+  | Keeper_queue <json name="KEEPER_QUEUE">
+] <ocaml repr="classic">
+
+type schedule_hold_consumption_unavailable = {
+  source : schedule_hold_consumption_source;
+}
+
 type schedule_hold_previous_occurrence_unconsumed = {
   previous_occurrence_unconsumed <json name="previousOccurrenceUnconsumed"> : bool;
 }
@@ -149,6 +158,7 @@ type schedule_hold_waiting_until = {
 }
 
 type schedule_hold_reason = [
+  | ScheduleHoldConsumptionUnavailable <json name="ScheduleHoldConsumptionUnavailable"> of schedule_hold_consumption_unavailable
   | ScheduleHoldPreviousOccurrenceUnconsumed <json name="ScheduleHoldPreviousOccurrenceUnconsumed"> of schedule_hold_previous_occurrence_unconsumed
   | ScheduleHoldTargetIntakeFenced <json name="ScheduleHoldTargetIntakeFenced"> of schedule_hold_target_intake_fenced
   | ScheduleHoldTargetNotStarted <json name="ScheduleHoldTargetNotStarted"> of schedule_hold_target_not_started

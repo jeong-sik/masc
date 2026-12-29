@@ -18,11 +18,16 @@ type start_wait =
   | No_worker  (** Nothing takes the target's work now. *)
   | In_queue  (** Handed over, and its turn has not come. *)
 
+type consumption_source = Schedule_ledger | Keeper_queue
+
 type hold_reason =
   | Waiting_until of float
       (** Delivery is aligned to a later boundary. No wake has been claimed. *)
   | Previous_occurrence_unconsumed
       (** The target still holds this schedule's previous occurrence (#36213). *)
+  | Consumption_unavailable of consumption_source
+      (** The next tick must establish what is outstanding before replacing
+          any wake. The due time and occurrence identity stay unchanged. *)
   | Target_intake_fenced of
       { target : string
       ; fence_owner : string
@@ -171,10 +176,13 @@ val occurrence_id : Schedule_domain.schedule_request -> Schedule_occurrence_id.t
 (** The occurrence the row stands at: its due time and payload as they are now.
     A changed or advanced schedule stands at another one. *)
 
+val consumption_source_to_string : consumption_source -> string
+
 val start_wait_to_string : start_wait -> string
 
 val hold_reason_to_json : hold_reason -> Yojson.Safe.t
 (** [{"kind": "waiting_until", "until": _}], [{"kind": "previous_occurrence_unconsumed"}],
+    [{"kind": "consumption_unavailable", "source": _}],
     [{"kind": "target_intake_fenced", "target": _, "fence_owner": _}] or
     [{"kind": "target_not_started", "target": _, "wait": _}] with
     {!start_wait_to_string} of the wait. *)

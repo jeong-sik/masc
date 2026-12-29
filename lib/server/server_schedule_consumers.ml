@@ -982,37 +982,45 @@ let cancel_keeper_schedules config ~keeper_name =
    firing supersedes the earlier pending occurrence of the same schedule
    ([supersede_earlier]). The pending
    check reads the keeper's own event queue (the authoritative unconsumed
-   signal), so it does not depend on the reaction-ledger ack transition. A read
-   failure is fail-open (fire as before) so a transient read never starves
-   the schedule. *)
-let self_clock_holds config ~occurrence_id (request : Schedule_domain.schedule_request) =
-  match request.Schedule_domain.recurrence with
+   signal). A missing observation holds just this occurrence for another
+   tick. It cannot justify superseding a pending wake. *)
+let heartbeat_hold config ~occurrence_id ~instance ~keeper_name =
+  let base_path = config.Workspace_utils.base_path in
+  let module Queue = Keeper_event_queue_persistence in
+  (* Retry the very same occurrence after a partial enqueue so it can
+     finish acceptance. Only an earlier occurrence holds back a new one. *)
+  match Schedule_store.read_state_observed config with
+  | Error _ | Ok (_, (Uninitialized | Recovery_mirror _)) ->
+    Some (Schedule_runner.Consumption_unavailable Schedule_ledger)
+  | Ok (ledger, Primary_ledger) ->
+    let earlier =
+      Keeper_schedule_row.left_in ledger
+        ~except:(Schedule_occurrence_id.to_string occurrence_id)
+        ~covers:(fun ~schedule_instance_id ~schedule_id:(_ : string) ->
+          String.equal schedule_instance_id instance)
+    in
+    match Queue.delivery_view_result ~base_path ~keeper_name ~order:`Queue with
+    | Error _ -> Some (Schedule_runner.Consumption_unavailable Keeper_queue)
+    | Ok view ->
+      if List.exists
+          (fun (selection : Keeper_event_queue_state.pending_selection) ->
+            earlier selection.source)
+          (Queue.outstanding view)
+      then Some Schedule_runner.Previous_occurrence_unconsumed
+      else None
+;;
+
+let self_clock_hold config ~occurrence_id (request : Schedule_domain.schedule_request) =
+  match request.recurrence with
   | Schedule_domain.Interval _ ->
     (match Schedule_payload_projection.result_delivery request with
      | Ok None ->
-       (match Schedule_payload_projection.wake_keeper_name request with
-        | None -> false
-        | Some keeper_name ->
-          let base_path = config.Workspace_utils.base_path in
-          let module Queue = Keeper_event_queue_persistence in
-          (* Enqueue can commit before activation or the schedule's acceptance
-             fails. Retrying that exact occurrence repairs the remaining work;
-             only an earlier occurrence holds a new wake back. *)
-          let earlier =
-            Keeper_schedule_row.left_by config
-              ~except:(Schedule_occurrence_id.to_string occurrence_id)
-              ~covers:(fun ~schedule_instance_id ~schedule_id:(_ : string) ->
-                String.equal schedule_instance_id request.schedule_instance_id)
-          in
-          (match earlier, Queue.delivery_view_result ~base_path ~keeper_name ~order:`Queue with
-           | Error _, _ | _, Error _ -> false
-           | Ok earlier, Ok view ->
-             List.exists
-               (fun (selection : Keeper_event_queue_state.pending_selection) ->
-                  earlier selection.source)
-               (Queue.outstanding view)))
-     | Ok (Some _) | Error _ -> false)
-  | Schedule_domain.One_shot | Schedule_domain.Daily _ | Schedule_domain.Cron _ -> false
+       Option.bind (Schedule_payload_projection.wake_keeper_name request)
+         (fun keeper_name ->
+           heartbeat_hold config ~occurrence_id ~instance:request.schedule_instance_id ~keeper_name)
+     (* Dispatch rejects an invalid payload. Holding it would prevent rejection. *)
+     | Ok (Some _) | Error _ -> None)
+  | Schedule_domain.One_shot | Schedule_domain.Daily _ | Schedule_domain.Cron _ -> None
 ;;
 
 (* A fenced Keeper refuses every intake. Dispatching would mark the schedule
@@ -1097,9 +1105,9 @@ let defer_wake config ~now ~occurrence_id request =
   match target_intake_fence_hold config request with
   | Some _ as fenced -> fenced
   | None ->
-    if self_clock_holds config ~occurrence_id request
-    then Some Schedule_runner.Previous_occurrence_unconsumed
-    else (
+    match self_clock_hold config ~occurrence_id request with
+    | Some _ as hold -> hold
+    | None -> (
       match patchbay_tick_hold config ~now ~occurrence_id request with
       | Some _ as hold -> hold
       | None -> lane_act_hold config ~occurrence_id request)

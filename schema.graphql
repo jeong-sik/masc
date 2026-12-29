@@ -7671,11 +7671,20 @@ type ScheduleGithubRunWatch {
   url: String!
 }
 
+enum ScheduleHoldConsumptionSource {
+  SCHEDULE_LEDGER
+  KEEPER_QUEUE
+}
+
+type ScheduleHoldConsumptionUnavailable {
+  source: ScheduleHoldConsumptionSource!
+}
+
 type ScheduleHoldPreviousOccurrenceUnconsumed {
   previousOccurrenceUnconsumed: Boolean!
 }
 
-union ScheduleHoldReason = ScheduleHoldPreviousOccurrenceUnconsumed | ScheduleHoldTargetIntakeFenced | ScheduleHoldTargetNotStarted | ScheduleHoldWaitingUntil
+union ScheduleHoldReason = ScheduleHoldConsumptionUnavailable | ScheduleHoldPreviousOccurrenceUnconsumed | ScheduleHoldTargetIntakeFenced | ScheduleHoldTargetNotStarted | ScheduleHoldWaitingUntil
 
 enum ScheduleHoldStartWait {
   TARGET_UNREAD

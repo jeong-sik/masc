@@ -74,6 +74,8 @@ type schedule_payload_text = Schedule_prompt of string | Schedule_action of stri
    The last three say what a Lane action that has not started waits for. *)
 type schedule_hold_reason =
   | Hold_waiting_until
+  | Hold_schedule_ledger_unavailable
+  | Hold_keeper_queue_unavailable
   | Hold_previous_occurrence_unconsumed
   | Hold_target_intake_fenced
   | Hold_target_unread

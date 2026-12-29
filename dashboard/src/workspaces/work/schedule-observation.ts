@@ -120,6 +120,8 @@ export function parseActorKind(raw: unknown): ScheduleActorKind | null {
  *  with what an unstarted target waits for as a kind of its own. */
 export type ScheduleHoldKind =
   | 'waiting_until'
+  | 'schedule_ledger_unavailable'
+  | 'keeper_queue_unavailable'
   | 'previous_occurrence_unconsumed'
   | 'target_intake_fenced'
   | 'target_unread'
@@ -127,8 +129,12 @@ export type ScheduleHoldKind =
   | 'in_queue'
   | 'target_not_started'
 
-function parseHoldKind({ kind, wait }: Record<string, unknown>): ScheduleHoldKind | null {
+function parseHoldKind({ kind, wait, source }: Record<string, unknown>): ScheduleHoldKind | null {
   switch (kind) {
+    case 'consumption_unavailable':
+      if (source === 'schedule_ledger') return 'schedule_ledger_unavailable'
+      if (source === 'keeper_queue') return 'keeper_queue_unavailable'
+      return null
     case 'waiting_until':
     case 'previous_occurrence_unconsumed':
     case 'target_intake_fenced':
@@ -439,6 +445,8 @@ export function scheduleStatus(status: ScheduleStatus | UnknownStatus | null): S
 export function holdLabel(kind: ScheduleHoldKind): string {
   switch (kind) {
     case 'waiting_until': return '예약 전달 시각 대기'
+    case 'schedule_ledger_unavailable': return '이전 회차 확인 대기 · 일정 원장 읽기 실패'
+    case 'keeper_queue_unavailable': return '이전 회차 확인 대기 · Keeper 큐 읽기 실패'
     case 'previous_occurrence_unconsumed': return '이전 회차 처리 대기'
     case 'target_intake_fenced': return 'Keeper 종료가 끝날 때까지 대기'
     case 'target_unread': return 'Add-on 선언 읽기 대기'

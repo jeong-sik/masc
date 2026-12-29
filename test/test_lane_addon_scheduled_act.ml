@@ -159,6 +159,7 @@ let wait_of (result : Schedule_runner.tick_result) schedule_id =
     if not (String.equal signal.schedule_id schedule_id) then None else
     match reason with
     | Schedule_runner.Target_not_started { target = _; wait } -> Some (Schedule_runner.start_wait_to_string wait)
+    | Schedule_runner.Consumption_unavailable _
     | Schedule_runner.Waiting_until _ | Schedule_runner.Previous_occurrence_unconsumed
     | Schedule_runner.Target_intake_fenced _ -> None) result.held
 

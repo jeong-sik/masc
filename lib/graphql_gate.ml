@@ -1660,6 +1660,18 @@ let make_bundle (type ctx)
             ~resolve:(fun _ (until : float) -> unix_iso until)
         ]
   in
+  let schedule_hold_consumption_unavailable_typ =
+    let source =
+      Schema.enum "ScheduleHoldConsumptionSource"
+        ~values:
+          [ Schema.enum_value "SCHEDULE_LEDGER" ~value:Schedule_runner.Schedule_ledger
+          ; Schema.enum_value "KEEPER_QUEUE" ~value:Schedule_runner.Keeper_queue ]
+    in
+    Schema.obj "ScheduleHoldConsumptionUnavailable"
+      ~fields:
+        [ Schema.field "source" ~typ:(Schema.non_null source) ~args:Arg.[]
+            ~resolve:(fun _ source -> source) ]
+  in
   let schedule_hold_prev_unconsumed_typ =
     Schema.obj "ScheduleHoldPreviousOccurrenceUnconsumed"
       ~fields:
@@ -1693,6 +1705,9 @@ let make_bundle (type ctx)
   let hold_as_waiting_until =
     Schema.add_type schedule_hold_reason_typ schedule_hold_waiting_until_typ
   in
+  let hold_as_consumption_unavailable =
+    Schema.add_type schedule_hold_reason_typ schedule_hold_consumption_unavailable_typ
+  in
   let hold_as_prev_unconsumed =
     Schema.add_type schedule_hold_reason_typ schedule_hold_prev_unconsumed_typ
   in
@@ -1711,6 +1726,8 @@ let make_bundle (type ctx)
               match h.reason with
               | Schedule_runner.Waiting_until until ->
                   hold_as_waiting_until until
+              | Schedule_runner.Consumption_unavailable source ->
+                  hold_as_consumption_unavailable source
               | Schedule_runner.Previous_occurrence_unconsumed ->
                   hold_as_prev_unconsumed ()
               | Schedule_runner.Target_intake_fenced { target; fence_owner = _ }

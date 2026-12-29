@@ -71,6 +71,8 @@ type schedule_payload_text = Schedule_prompt of string | Schedule_action of stri
 
 type schedule_hold_reason =
   | Hold_waiting_until
+  | Hold_schedule_ledger_unavailable
+  | Hold_keeper_queue_unavailable
   | Hold_previous_occurrence_unconsumed
   | Hold_target_intake_fenced
   | Hold_target_unread
@@ -392,6 +394,10 @@ let page_payload_text = function
       None
 
 let page_hold_reason = function
+  | Scheduled_automation_page_graphql_t.ScheduleHoldConsumptionUnavailable {source} ->
+      (match source with
+       | Scheduled_automation_page_graphql_t.Schedule_ledger -> Hold_schedule_ledger_unavailable
+       | Scheduled_automation_page_graphql_t.Keeper_queue -> Hold_keeper_queue_unavailable)
   | Scheduled_automation_page_graphql_t.ScheduleHoldWaitingUntil _ ->
       Hold_waiting_until
   | Scheduled_automation_page_graphql_t.ScheduleHoldPreviousOccurrenceUnconsumed
@@ -621,6 +627,10 @@ let detail_payload_text = function
       None
 
 let detail_hold_reason = function
+  | Scheduled_automation_detail_graphql_t.ScheduleHoldConsumptionUnavailable {source} ->
+      (match source with
+       | Scheduled_automation_detail_graphql_t.Schedule_ledger -> Hold_schedule_ledger_unavailable
+       | Scheduled_automation_detail_graphql_t.Keeper_queue -> Hold_keeper_queue_unavailable)
   | Scheduled_automation_detail_graphql_t.ScheduleHoldWaitingUntil _ ->
       Hold_waiting_until
   | Scheduled_automation_detail_graphql_t

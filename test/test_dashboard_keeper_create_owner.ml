@@ -682,6 +682,13 @@ let test_keeper_choices_follow_workspace_files () =
 host = "example.invalid"
 user = "operator"
 remote_root = "/work"
+
+[exec.ssh.endpoints.pool]
+host = "127.0.0.1"
+user = "worker"
+remote_root = "/masc-work"
+workspace_pool = "firecracker"
+default_for_new_keepers = true
 |});
     group "editors" "[group]\nname = \"Editorial desk\"\n";
     group "empty" "[group]\nname = \"No members yet\"\n";
@@ -692,7 +699,13 @@ remote_root = "/work"
         Alcotest.(check (list string)) key expected (first :: rest)
       | _ -> Alcotest.fail (key ^ " did not offer a choice")
     in
-    offered Config_schema_projection.Target_keeper_create "keeper.remote_endpoint" [ "builder" ];
+    let creation = Config_schema_projection.Target_keeper_create in
+    offered creation "keeper.remote_endpoint" [ "builder"; "pool" ];
+    let connection = keeper_field ~config creation "keeper.remote_endpoint" in
+    Alcotest.(check (list string)) "only the pool is offline" [ "pool" ] connection.workspace_pools;
+    (match connection.default_value with
+     | Val_string id -> Alcotest.(check string) "pool default" "pool" id
+     | _ -> Alcotest.fail "the pool was not offered on creation");
     let name = "on-the-desk" in
     let caller = Some (admin_caller fx) in
     let changes = [ instructions; set_keeper "group" "editors"; set_keeper "sandbox_profile" "remote_ssh";
@@ -701,7 +714,11 @@ remote_root = "/work"
       (status_of (create ~changes ~config ~caller ~dry_run:false name));
     let target = Config_schema_projection.Target_keeper name in
     offered target "keeper.group" [ "editors"; "empty" ];
-    offered target "keeper.remote_endpoint" [ "builder" ];
+    offered target "keeper.remote_endpoint" [ "builder"; "pool" ];
+    let stored = keeper_field ~config target "keeper.remote_endpoint" in
+    (match stored.current_value, stored.default_value with
+     | Val_string id, Val_null -> Alcotest.(check string) "explicit endpoint" "builder" id
+     | _ -> Alcotest.fail "the new-Keeper default leaked into an existing Keeper");
     group "editors" "[group]\nname = false\n";
     offered target "keeper.group" [ "empty" ];
     (match (keeper_field ~config target "keeper.group").current_value with

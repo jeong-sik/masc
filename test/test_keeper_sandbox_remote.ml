@@ -1789,21 +1789,9 @@ let test_cancelled_request_ends_its_transport_process () =
    endpoint's connect and drain allowance, then ends withheld: no byte is
    written, and the lane keeps no failure, because the endpoint did nothing
    wrong. *)
-let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
-  with_eio_env @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
-  let saved_context = Eio_context.snapshot_state () in
-  Eio_context.set_clock clock;
-  Fun.protect ~finally:(fun () -> Eio_context.restore_state saved_context) @@ fun () ->
-  let base_path = temp_dir () in
-  let cli, frame_path = make_stub ~dir:base_path ~mode:"hold-until-eof" in
+let check_endpoint_limit ~clock ~frame_path ~holding ~state =
   let pid_path = frame_path ^ ".pid" in
-  let state =
-    Keeper_sandbox_remote.of_container_exec ~base_path ~keeper_name:"keeper-a"
-      ~remote_root ~gh_config_dir ~injected_env:[] ~env_allowlist:[ "LANG" ]
-      ~connect_timeout_sec:1 ~max_concurrent_sessions:1 (guest ~cli ())
-  in
-  let run ?on_receipt ?deadline ~timeout_sec () =
+  let run ?on_receipt ?deadline ~timeout_sec state =
     Keeper_sandbox_remote.runner ?on_receipt ?deadline ~timeout_sec state
       ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
       ~argv:[ "true" ] ~env:[||] ~cwd:None
@@ -1814,7 +1802,7 @@ let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
     try
       Eio.Cancel.sub (fun context ->
         Eio.Promise.resolve provide_holder_context context;
-        ignore (run ~timeout_sec:600.0 ()))
+        ignore (run ~timeout_sec:600.0 holding))
     with Eio.Cancel.Cancelled _ -> ());
   let holder = Eio.Promise.await holder_context in
   Eio.Time.with_timeout_exn clock 10.0 (fun () ->
@@ -1826,7 +1814,7 @@ let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
   let outcome =
     Eio.Time.with_timeout_exn clock 10.0 (fun () ->
       run ~on_receipt:(fun receipt -> receipts := receipt :: !receipts)
-        ~deadline:(Monotonic_deadline.after ~seconds:(overhead +. 0.3)) ~timeout_sec:30.0 ())
+        ~deadline:(Monotonic_deadline.after ~seconds:(overhead +. 0.3)) ~timeout_sec:30.0 state)
   in
   let waited = Monotonic_deadline.elapsed_seconds started in
   let lane = Keeper_sandbox_remote.report state in
@@ -1845,6 +1833,61 @@ let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
   check bool "the wait ended when no payload time was left, before the deadline" true
     (waited < overhead);
   check bool "the lane keeps no failure" true (Option.is_none lane.last_dispatch)
+;;
+
+let with_endpoint_clock f =
+  with_eio_env @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let saved_context = Eio_context.snapshot_state () in
+  Eio_context.set_clock clock;
+  Fun.protect ~finally:(fun () -> Eio_context.restore_state saved_context) (fun () -> f clock)
+;;
+
+let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
+  with_endpoint_clock @@ fun clock ->
+  let base_path = temp_dir () in
+  let cli, frame_path = make_stub ~dir:base_path ~mode:"hold-until-eof" in
+  let state =
+    Keeper_sandbox_remote.of_container_exec ~base_path ~keeper_name:"keeper-a"
+      ~remote_root ~gh_config_dir ~injected_env:[] ~env_allowlist:[ "LANG" ]
+      ~connect_timeout_sec:1 ~max_concurrent_sessions:1 (guest ~cli ())
+  in
+  check_endpoint_limit ~clock ~frame_path ~holding:state ~state
+;;
+
+let test_pool_limits_and_probes () =
+  with_endpoint_clock @@ fun clock ->
+  Eio.Switch.run @@ fun sw ->
+  Ssh_stand_in.as_server ~sw @@ fun () ->
+  let base_path = temp_dir () in
+  let endpoint = { build_box with remote_root = "/masc-work"
+    ; channel = Firecracker_pool { default_for_new_keepers = true } } in
+  let openssh, frame_path = openssh_stub ~dir:base_path ~mode:"hold-until-eof" endpoint in
+  let script = Filename.concat base_path "machine-bin/masc-workspace" in
+  save script {|#!/bin/sh
+case "$2" in
+  open) masc-exec-shim --probe && exec cat ;;
+  probe) echo ready && exec masc-exec-shim --probe ;;
+  run) echo ready && exec masc-exec-shim ;;
+  *) exit 1 ;;
+esac
+|};
+  Unix.chmod script 0o700;
+  let owner keeper_name = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name openssh in
+  let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers openssh in
+  let holding = owner "first" and state = owner "second" in
+  check_endpoint_limit ~clock ~frame_path ~holding ~state;
+  (match fleet [ "second" ] with
+   | Probe_not_asked -> ()
+   | _ -> fail "a blocked Keeper borrowed an unrelated probe");
+  (match fleet [ "first"; "second" ] with
+   | Probe_answered _ -> ()
+   | _ -> fail "the pool did not show its actual guest's answer");
+  Sys.remove script;
+  ignore (Keeper_sandbox_remote.check_endpoint_preflight state);
+  (match fleet [ "second"; "first" ], fleet [ "first" ] with
+   | Probe_failed _, Probe_answered _ -> ()
+   | _ -> fail "the latest failure was hidden or crossed into another Keeper")
 ;;
 
 let test_trusted_remote_timeout_retains_receipt () =
@@ -1998,7 +2041,7 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     ; private_home = false; allowed_paths = [] }
   in
   let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
-  let probe ~base_path = Keeper_sandbox_remote.openssh_probe ~base_path openssh in
+  let probe ~base_path = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers:[] openssh in
   (match probe ~base_path with
    | Probe_not_asked -> ()
    | _ -> fail "an unused endpoint cannot have a probe observation");
@@ -2359,6 +2402,8 @@ let () =
               test_cancelled_request_ends_its_transport_process
           ; test_case "a full endpoint withholds a request at its deadline" `Quick
               test_a_full_endpoint_withholds_a_request_at_its_deadline
+          ; test_case "pool sessions share admission and report only assigned probes" `Quick
+              test_pool_limits_and_probes
           ; test_case "transport + probe argv" `Quick test_transport_and_probe_argv
           ; test_case "latest probe and boot comparison" `Quick test_fresh_probe_and_boot_comparison
           ; test_case "the outdated warning follows the shim's source" `Quick

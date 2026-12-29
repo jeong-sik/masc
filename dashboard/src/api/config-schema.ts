@@ -143,6 +143,8 @@ export interface ConfigFieldSpec {
   readonly kind: ConfigFieldKind
   /** Only keeper.network_mode names the runtimes that can start an authenticated proxy. */
   readonly policy_backends?: readonly string[]
+  /** SSH endpoints that launch a private offline Firecracker guest. */
+  readonly workspace_pools?: readonly string[]
   readonly current_value: unknown
   readonly default_value: unknown
   readonly provenance: ConfigProvenance
@@ -362,6 +364,8 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
         || typeof field.type !== 'string' || !field.type
         || !isReloadScope(field.reload_scope)) continue
     const valueState = decodeValueState(field.full_key, field.value_state)
+    const pools = field.full_key === 'keeper.remote_endpoint' ? field.workspace_pools : undefined
+    if (pools !== undefined && !isStringArray(pools)) throw new Error('Invalid workspace_pools for keeper.remote_endpoint')
     fields.push({
       table: field.table,
       key: field.key,
@@ -369,6 +373,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       env: decodeEnvBinding(field.full_key, field.env, field.env_precedence),
       kind: decodeFieldKind(field.full_key, field.type, field.enum_values, field.unit, field.range),
       policy_backends: decodePolicyBackends(field.full_key, field.policy_backends),
+      workspace_pools: pools,
       current_value: field.current_value,
       default_value: field.default_value,
       provenance: decodeProvenance(field.provenance),

@@ -50,6 +50,20 @@ describe('fetchConfigSchemaApi field kinds', () => {
     expect(res.ok).toBe(false)
   })
 
+  it('tells an offline pool from an ordinary SSH endpoint even without a default', async () => {
+    const read = async (pools: unknown) => {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('enum', 'default', 'inherited', {
+        key: 'remote_endpoint', full_key: 'keeper.remote_endpoint', enum_values: ['lab', 'pool'],
+        workspace_pools: pools,
+      })))
+      return fetchConfigSchemaApi('keeper:alpha')
+    }
+    const result = await read(['pool'])
+    if (!result.ok) throw new Error(result.error.message)
+    expect(result.value.categories[0]?.fields[0]?.workspace_pools).toEqual(['pool'])
+    expect((await read([false])).ok).toBe(false)
+  })
+
   it('requires an explicit list of proxy runtimes for the Keeper network editor', async () => {
     const read = async (backends: unknown) => {
       vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('enum', 'default', 'inherited', {

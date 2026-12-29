@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 from pathlib import Path
 import re
 import subprocess
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, serve_tools
 from completion import routes_from, watch
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -146,10 +147,19 @@ class Forward:
                      else "Compute response unavailable. Check the job or repeat the identical request ID.")
         try:
             completed = subprocess.run(self.argv, input=wire, capture_output=True, check=False, timeout=20)
-            if completed.returncode or len(completed.stdout) > MAX_WIRE_BYTES:
-                raise UncertainReply(uncertain)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise UncertainReply(uncertain) from error
+        if completed.returncode:
+            # Report the fixed protocol marker. SSH diagnostics can contain host paths and user data.
+            detail = (f"Compute SSH exited with status {completed.returncode}. "
+                      f"Check that the Linux launcher accepts {self.argv[-1]} on the configured key.")
+            logging.warning("%s", detail)
+            raise UncertainReply(f"{detail} {uncertain}")
+        if len(completed.stdout) > MAX_WIRE_BYTES:
+            raise UncertainReply(uncertain)
+        try:
             reply = decode_json(completed.stdout.decode("utf-8"))
-        except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+        except ValueError as error:
             raise UncertainReply(uncertain) from error
         if not isinstance(reply, dict):
             raise UncertainReply(uncertain)

@@ -176,8 +176,10 @@ Each name must be unique within its group. The worker queues every member in
 one transaction or refuses the whole submission. Each member uses one queue
 slot until it starts. The worker starts as many VMs as its CPU and memory
 allow, then starts waiting jobs as VMs are released. A group can span
-several waves within the queue limit. The SSH frame must fit in 4 MiB,
-including the encoded inputs of every member.
+several waves within the queue limit. MASC accepts up to 2 MiB of distinct
+input artifacts across the entire group. The SSH frame must fit in 4 MiB,
+including a base64 copy for each place an input is used. Split large
+requests into smaller groups before submission.
 
 Use `compute_group_status` or `compute_group_cancel` with the returned
 `group_id`. Each member also has a job ID for inspection, cancellation and
@@ -188,8 +190,10 @@ then a cancellation. Inspect the individual jobs for details.
 
 ## Wake the submitting Keeper
 
-Deploy the Add-on and the Linux launcher together. Both use the v2 forced
-SSH commands. Configure `--operator-identity` for the batch completion read
+Deploy the Add-on and the Linux launcher together. If a forced SSH command
+fails, check that the launcher accepts `masc-compute-v2` on the Keeper key
+and `masc-compute-operator-v2` on the operator key. Configure
+`--operator-identity` for the batch completion read
 and give each participating Keeper its own `masc_v1`
 webhook input in MASC. Connect that input to that Keeper's Patchbay inbox
 with waking enabled. Point the compute Add-on at a private TOML file

@@ -30,8 +30,10 @@ explicitly pass. It has no network or shared project checkout.
    }
    ```
 
-3. The worker accepts the whole group together. If it exceeds the available
-   queue slots, split the work into smaller groups. If the reply was lost,
+3. The worker accepts the whole group together. Split the work into smaller
+   groups if it exceeds the free queue slots or 2 MiB of distinct input
+   artifacts per group. Repeated inputs take space for every copy in the
+   4 MiB encoded request. If the reply was lost,
    repeat the exact request with the same ID. Record the returned `group_id`
    and job IDs. Continue other work while the worker starts machines within
    its limits and reclaims each as it finishes.

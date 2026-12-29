@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 from threading import Condition, Event, Thread
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/firecracker"))
@@ -368,6 +369,39 @@ class ComputeJobsTest(unittest.TestCase):
         self.phase(job, "finished")
         self.assertEqual(self.jobs.completions(OWNERS)["completions"]["keeper-a"]["group_id"], group["group_id"])
 
+    def test_group_preserves_each_result_and_reports_the_most_serious_outcome(self):
+        execute = self.backend.execute
+
+        def mixed(job, guest, profile, request, cancellation):
+            if request["argv"] == ["lost-receipt"]:
+                raise GuestTransportError("fixture connection interrupted")
+            if request["argv"] == ["exit-nonzero"]:
+                return {"ok": False, "output_failures": []}, {}
+            return execute(job, guest, profile, request, cancellation)
+
+        cases = [
+            (["ok", "cancel"], ["succeeded", "cancelled"], "cancelled"),
+            (["ok", "cancel", "exit-nonzero"], ["succeeded", "cancelled", "failed"], "failed"),
+            (["ok", "cancel", "exit-nonzero", "lost-receipt"],
+             ["succeeded", "cancelled", "failed", "outcome_unknown"], "outcome_unknown"),
+        ]
+        with mock.patch.object(self.backend, "execute", mixed):
+            for commands, outcomes, expected in cases:
+                with self.subTest(expected=expected):
+                    reply = self.tool("compute_group_submit", {"request_id": expected, "jobs": [
+                        {"name": cmd, "profile": "small", "argv": [cmd]} for cmd in commands
+                    ]})["structuredContent"]
+                    group = {"group_id": reply["group_id"]}
+                    self.backend.completed[reply["jobs"][0]["job_id"]] = True
+                    self.tool("compute_cancel", {"job_id": reply["jobs"][1]["job_id"]})
+                    until(lambda: self.tool("compute_group_status", group)["structuredContent"]["finished"])
+                    final = self.tool("compute_group_status", group)["structuredContent"]
+                    self.assertEqual([job["outcome"] for job in final["jobs"]], outcomes)
+                    self.assertEqual(final["outcome"], expected)
+                    completion = self.jobs.completions(OWNERS)["completions"]["keeper-a"]
+                    self.assertEqual((completion["group_id"], completion["outcome"]), (group["group_id"], expected))
+                    self.call("keeper-a", "group_acknowledge", group)
+
     def test_operator_can_inspect_cancel_and_configure_with_its_own_forced_command(self):
         job = self.submit("owner-b", owner="keeper-b")
         self.phase(job, "running", owner="keeper-b")
@@ -391,6 +425,14 @@ class ComputeJobsTest(unittest.TestCase):
                 self.assertFalse(json.loads(denied.stdout)["ok"])
                 wrong_key = send("compute-request", "jobs", {}, marker="masc-compute-operator-v2")
                 self.assertNotEqual(wrong_key.returncode, 0)
+                stub = self.state / "stub"
+                stub.touch()
+                client = LANE.Forward(host="localhost", user="compute", port=22, identity=stub,
+                                      known_hosts=stub, worker_id="test-worker", operator=True)
+                with mock.patch.object(subprocess, "run", return_value=wrong_key), self.assertLogs(level="WARNING"):
+                    unavailable = LANE.operator_reply(client, {"tool": "cancel", "arguments": {"job_id": job}})
+                self.assertEqual(unavailable["structuredContent"]["status"], "outcome_unknown")
+                self.assertFalse(self.jobs.status("keeper-b", job)["cancel_requested"])
 
                 def admin(operation, args=None):
                     return json.loads(send("compute-operator", operation, args or {},

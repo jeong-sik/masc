@@ -28,6 +28,8 @@ val read :
   (t, Dated_jsonl.read_error) result
 (** The immutable previous reading may be shared by concurrent readers.
     A failed scan never publishes part of a new reading. The tail limit
-    has no effect on the retained quarantine count or on the incident IDs. *)
+    has no effect on the retained quarantine count or on the incident IDs.
+    A nonblank unterminated row, confirmed on a settled re-read, is counted
+    as malformed until completed. It never advances the cached cursor. *)
 
 val reading : t -> reading

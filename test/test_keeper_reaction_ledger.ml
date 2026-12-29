@@ -651,6 +651,69 @@ let test_quarantine_survives_tail_eviction () =
   check_member_string "scope of current evidence" "retained_ledger" "quarantine_scope" pruned
 ;;
 
+let test_retained_fragment_after_day_change () =
+  let keeper_name = "quarantine-across-days" in
+  let sample ~pending post_id =
+    with_temp_base @@ fun base_path ->
+    let stimulus = board_stimulus ~post_id () in
+    if pending then Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name stimulus
+    else Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name stimulus;
+    List.hd (read_recent_rows ~base_path ~keeper_name ~limit:1)
+  in
+  let started = sample ~pending:false "previous" in
+  let interrupted = sample ~pending:false "during" |> Yojson.Safe.to_string in
+  let pending = sample ~pending:true "today" in
+  with_temp_base @@ fun base_path ->
+  let store = reaction_ledger_store ~base_path ~keeper_name in
+  let ts = Option.get (Masc_domain.parse_iso8601_opt "2026-10-01T12:00:00Z") in
+  let path = Filename.concat (reaction_ledger_dir ~base_path ~keeper_name) "2026-10/01.jsonl" in
+  let append_fragment bytes =
+    Out_channel.with_open_gen [ Open_append; Open_binary; Open_wronly ] 0o600 path
+      (fun oc -> output_string oc bytes)
+  in
+  let read limit_per_keeper =
+    Keeper_reaction_ledger.fleet_summary_json ~base_path ~keeper_names:[keeper_name]
+      ~owner_lifecycle:owner_not_observed ~limit_per_keeper
+  in
+  Dated_jsonl.append_at store ~ts started;
+  check int "clean cursor before interruption" 1 (read 20 |> member "retained_row_count" |> to_int);
+  let split = String.length interrupted / 2 in
+  append_fragment (String.sub interrupted 0 split);
+  Dated_jsonl.append_at store ~ts:(ts +. 86400.) pending;
+  let check_fragment () =
+    let report = read 20 in
+    check_member_string "a tail does not hide later history" "degraded" "status" report;
+    check int "two complete rows plus one fragment" 3 (report |> member "retained_row_count" |> to_int);
+    check int "one malformed entry" 1 (report |> member "quarantined_row_count" |> to_int);
+    check int "the previous day's committed turn survives" 1 (report |> member "turn_started_count" |> to_int);
+    check int "today's pending input survives" 1 (report |> member "pending_stimulus_count" |> to_int);
+    let summary = report |> member "keepers" |> to_list |> List.hd in
+    let incident = summary |> member "quarantine_incidents" |> to_list |> List.hd in
+    check_member_string "fragment is not a full record" "malformed_json" "reason" incident;
+    check int "second on the previous day" 2 (incident |> member "row_in_day" |> to_int);
+    incident |> member "incident_id" |> to_string
+  in
+  let identity = check_fragment () in
+  check string "unchanged tail stays one incident" identity (check_fragment ());
+  let narrow = read 1 in
+  check int "only the newer day is recent" 0 (narrow |> member "recent_quarantined_row_count" |> to_int);
+  check int "older fragment remains counted" 1 (narrow |> member "quarantined_row_count" |> to_int);
+  append_fragment (String.sub interrupted split (String.length interrupted - split));
+  check string "JSON without a commit newline stays quarantined" identity (check_fragment ());
+  append_fragment "\n";
+  let completed = read 20 in
+  check int "commit resolves the fragment" 0 (completed |> member "quarantined_row_count" |> to_int);
+  check int "the committed row is counted once" 3 (completed |> member "retained_row_count" |> to_int);
+  check int "both committed turns are visible" 2 (completed |> member "turn_started_count" |> to_int);
+  append_fragment "{";
+  let cut = read 20 in
+  check int "another cut" 1 (cut |> member "quarantined_row_count" |> to_int);
+  append_fragment "\n";
+  let sealed = read 20 in
+  check int "sealing a broken fragment preserves one incident" 1 (sealed |> member "quarantined_row_count" |> to_int);
+  check int "sealing is not another row" 4 (sealed |> member "retained_row_count" |> to_int)
+;;
+
 let test_fleet_summary_follows_a_degraded_keeper () =
   with_temp_base @@ fun base_path ->
   let keeper_name = "fleet-degraded-keeper" in
@@ -2910,6 +2973,8 @@ let () =
             `Quick test_summary_preserves_reaction_before_stimulus
         ; test_case "quarantine outlives recent activity" `Quick
             test_quarantine_survives_tail_eviction
+        ; test_case "a torn row before the day changed" `Quick
+            test_retained_fragment_after_day_change
         ; test_case
             "fleet summary follows a degraded keeper"
             `Quick

@@ -204,7 +204,7 @@ export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof m
   const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
   return apiMutate<Story>('POST', '/api/v1/dashboard/world-observer', {
     mode, theme, question, focus: focus ? 1 : null, incomplete: gaps,
-    memory_range: memoryPeriod,
+    memory_range: memoryPeriod && { ...memoryPeriod.bounds, missing_evidence: memoryPeriod.missing },
     ...(focus?.compareTo && { compare_to: 2 }),
     evidence: rows.map(row => row.place === 'memory' ? { kind: row.place, ...row.address } : ({
       kind: row.place, state: row.place === 'task' ? taskStatus[row.state] : row.state.toLowerCase(),

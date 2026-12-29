@@ -13,9 +13,11 @@ next는 턴 시작 당시 Task 또는 Task의 Goal 번호입니다. 활동이나
 성공이나 완료가 입증되지 않습니다. 작성자의 주장, 실제 관측, 인과관계를 구별하세요.
 건수는 자료 선택을 시작한 시점의 counts에만 적용됩니다. Board는 최근 목록입니다. memory의 scope가
 change면 기간 내 변경이고 current면 현재 공유 중인 기억입니다. supporters는 제안자입니다.
-memory_range의 from_unix와 to_unix는 변경을 조회한 시작과 끝입니다(Unix 초).
-missing_evidence는 근거가 남지 않아 빠진 변경 수입니다. 확인한 범위를 벗어나거나 누락을
-무시하고 기간 전체의 일을 단정한 답은 승인하지 마세요.
+memory_range의 from_unix와 to_unix는 조회 시작과 끝입니다(Unix 초). first_change_ms와
+last_change_ms는 그중 확인한 첫 변경과 마지막 변경 시각입니다(Unix 밀리초).
+보존된 기록만 검토할 수 있습니다. missing_evidence는 근거가 없어 빠진 변경 수입니다.
+구간이 없거나 누락이 있는데 기간 전체를 단정한 답, 기록이 비어 있다는 이유로 일이
+없었다고 단정한 답은 승인하지 마세요. 저장된 변경 요약도 발췌일 수 있습니다.
 previous_claim은 바뀌기 전 문장 또는 구체화의 원문이고 opposing_claim은 상충하는 문장입니다.
 relations에 contradicts로 연결된 기억이 서로 충돌합니다. counterevidence는 초안이 인용하지
 않은 반대 근거입니다. 이 자료로 초안의 근거를 보충하지 마세요. 관련된 반대 근거를 숨기고

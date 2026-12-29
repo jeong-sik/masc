@@ -214,13 +214,16 @@ let read_period json =
   match bounds with
   | None -> Ok None
   | Some bounds ->
-    let* _ = Fields.object_fields ~context:"memory range" ~required:[ "from_unix"; "to_unix" ] bounds in
+    let* _ = Fields.object_fields ~context:"memory range" ~required:[ "from_unix"; "to_unix" ]
+      ~optional:[ "missing_evidence" ] bounds in
     let* start = Fields.required_nullable_float_field bounds "from_unix" in
     let* finish = Fields.required_nullable_float_field bounds "to_unix" in
+    let* expected_missing = Fields.optional_int_field bounds "missing_evidence" in
     let dated value = Float.is_finite value && Option.is_some (Ptime.of_float_s value) in
     (match start, finish with
-     | Some from_unix, Some to_unix when dated from_unix && dated to_unix && from_unix < to_unix ->
-       Ok (Some { Ledger.from_unix; to_unix })
+     | Some from_unix, Some to_unix when dated from_unix && dated to_unix && from_unix < to_unix
+                                       && not (Option.exists (fun n -> n < 0) expected_missing) ->
+       Ok (Some { Ledger.from_unix; to_unix; expected_missing })
      | _ -> Error "invalid memory range")
 ;;
 
@@ -312,11 +315,14 @@ let prepare request ledger =
   let scope, missing_changes =
     match Ledger.checked_period ledger with
     | None -> request.scope, false
-    | Some ({ from_unix; to_unix }, missing) ->
+    | Some { bounds = { from_unix; to_unix; _ }; missing_evidence; first_change_ms; last_change_ms } ->
       let range = `Assoc
-        [ "from_unix", `Float from_unix; "to_unix", `Float to_unix; "missing_evidence", integer missing ]
+        [ "from_unix", `Float from_unix; "to_unix", `Float to_unix
+        ; "first_change_ms", Json_encode.option integer first_change_ms
+        ; "last_change_ms", Json_encode.option integer last_change_ms
+        ; "missing_evidence", integer missing_evidence ]
       in
-      ("memory_range", range) :: request.scope, missing > 0
+      ("memory_range", range) :: request.scope, missing_evidence > 0
   in
   let gaps =
     if (missing_changes || Ledger.missing_relation ledger) && not (List.mem Memory request.incomplete) then

@@ -11,7 +11,7 @@ import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
 import { relatedMemory } from './current-memory'
-import { participants, PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
+import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
 
 const PAGE = 8
 
@@ -55,7 +55,7 @@ function Digest({ scene, select }: View) {
     })}</ul>
     <small>${scene.memory.memoryScope === 'current'
       ? '기억은 기간과 관계없이 현재 공유 중인 내용입니다.'
-      : `기억은 최근 ${PERIOD_WORDS[timeWindow.value]}의 변경입니다.`} 광장에는 최근 글 중 공개·내부 글만 표시합니다.</small>
+      : `기억은 최근 ${PERIOD_WORDS[timeWindow.value]} 중 지금 읽을 수 있는 보존 기록입니다.`} 광장에는 최근 글 중 공개·내부 글만 표시합니다.</small>
   </section>`
 }
 
@@ -195,6 +195,8 @@ export function Inspector(props: View) {
           onClick=${() => newer && select(choose(newer))}>다음 기록 →</button>
       </div>`}
     </div>`}
+    ${district.memoryPeriod && html`<p><small>현재 권한으로 읽을 수 있는 보존 기록만 집계합니다.<br />
+      ${observedChanges(district.memoryPeriod)}</small></p>`}
     ${district.note && html`<small>${district.note}</small>`}
     ${pick.key && html`<div className="wl-flex">
       <small>${!history ? '기록을 선택했습니다.' : pick.compareTo ? '두 변경을 함께 선택했습니다.' : '선택한 변경만 해설합니다.'}</small>

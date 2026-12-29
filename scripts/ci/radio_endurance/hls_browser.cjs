@@ -2,7 +2,7 @@ const {chromium}=require("node:module").createRequire(process.cwd()+"/dashboard/
 const fs=require("node:fs/promises"),path=require("node:path"),readline=require("node:readline"),assert=require("node:assert/strict");
 const [origin,out]=process.argv.slice(2);
 const state={history:[],receivers:[],errors:[],network:[]};
-const media=[["tv","video"],["radio","audio"]];
+const media=[["tv","video"],["radio","audio"],["steady-tv","video"],["steady-radio","audio"]];
 const moment=()=>performance.timeOrigin+performance.now();
 async function run(){
   const browser=await chromium.launch(),contexts=[],screens=[];
@@ -42,9 +42,9 @@ async function run(){
       if(command==="end")break;
       if(command==="start"){
         for(const [name,tag] of media){
-          const href=await desk.locator("#hls-"+name).getAttribute("href");
+          const href=await desk.locator("#hls-"+name.replace("steady-","")).getAttribute("href");
           const p=await view(name);
-          screens.push({name,tag,p});
+          screens.push({name,tag,p,href});
           await p.goto(origin+"/listen-test");
           const info=await p.evaluate(({name,tag,href,meter})=>{
             window.trace={name,tag,samples:[],errors:[],events:[],frames:[],frags:[]};
@@ -53,7 +53,7 @@ async function run(){
             m.controls=true;document.body.appendChild(m);
             const when=()=>performance.timeOrigin+performance.now();
             document.querySelector("h2").textContent="MASC Radio · "+name+" · HLS.js "+Hls.version;
-            for (const kind of ["loadedmetadata","waiting","seeking","seeked","playing","stalled","ended","pause","error"])m.addEventListener(kind,()=>trace.events.push({kind,time:m.currentTime,at:when()}));
+            for (const kind of ["loadedmetadata","waiting","seeking","seeked","playing","stalled","ended","pause","error"])m.addEventListener(kind,()=>trace.events.push({kind,time:m.currentTime,at:when(),audio:window.ctx?.currentTime??0}));
             document.querySelector("button").onclick=async ()=>{
               const ctx=window.ctx=new AudioContext({sampleRate:48000});
               trace.opened=when();
@@ -62,7 +62,7 @@ async function run(){
                 const worklet=URL.createObjectURL(new Blob([meter],{type:"application/javascript"}));
                 try{await ctx.audioWorklet.addModule(worklet)}finally{URL.revokeObjectURL(worklet)}
                 const node=window.toneNode=new AudioWorkletNode(ctx,"tones",{numberOfOutputs:1,outputChannelCount:[1]});
-                node.port.onmessage=e=>{trace.samples.push({...e.data,at:when(),playhead:m.currentTime})};
+                node.port.onmessage=e=>{trace.samples.push({...e.data,at:when(),playhead:m.currentTime,audio:ctx.currentTime})};
                 window.reader=ctx.createMediaElementSource(m);
                 reader.connect(node);node.connect(ctx.destination);
                 const h=window.feed=new Hls();
@@ -85,12 +85,31 @@ async function run(){
           state.hls=info;
           assert(info.supported&&info.version==="1.7.5");
         }
-        // Join an ongoing rolling playlist, with at least four segments.
-        await desk.waitForFunction(async()=>{
-          const row=await (await fetch("/studio/status?ch=main")).json();
-          return row.transmission.output.frames>=200;
-        },undefined,{polling:400});
-        await Promise.all(screens.map(x=>x.p.click("button")));
+        state.entries=[];
+        async function play(pair,count){
+          const until=moment()+18500;
+          while(moment()<until){
+            const observed=await Promise.all(pair.map(async s=>{
+              const answer=await fetch(new URL(s.href,origin));
+              assert.equal(answer.status,200);
+              const text=await answer.text();
+              const segments=text.split("\n").filter(l=>l.endsWith(".m4s"));
+              return {name:s.name,available:segments.length,segments};
+            }));
+            if(observed.every(k=>k.available>=count)){
+              const output=await (await fetch(origin+"/studio/status?ch=main")).json();
+              const row={target:count,at:moment(),frames:output.transmission.output.frames,lists:observed};
+              state.entries.push(row);
+              console.error("start",JSON.stringify(row));
+              await Promise.all(pair.map(s=>s.p.click("button")));
+              return;
+            }
+            await desk.waitForTimeout(200);
+          }
+          throw new Error("Not enough segments");
+        }
+        await play(screens.slice(0,2),1);
+        await play(screens.slice(2),4);
       }
       const hz=command==="start"?500:Number(command);
       const index=state.history.length;
@@ -113,6 +132,7 @@ async function run(){
       state.history.push({index,hz,pages});
       await desk.waitForTimeout(1300);
       await screens[0].p.screenshot({path:path.join(out,"received-"+index+".png")});
+      await screens[2].p.screenshot({path:path.join(out,"steady-"+index+".png")});
       await save();
       console.log("heard");
     }
@@ -125,7 +145,7 @@ async function run(){
           ready:player.readyState,frameCallbacks:frames.length,quality:tv&&{total:tv.totalVideoFrames,dropped:tv.droppedVideoFrames},
           loaded:frags.length,opened,sync,events,errors,firstAudio_ms:first?.at-opened,firstVideo_ms:frames[0]?frames[0].at-opened:null,
           waitsAfterFirst:events.filter(e=>e.kind==="waiting"&&e.at>first.at).length,
-          sampleCount:samples.length};
+          sampleCount:samples.length,initial:samples.slice(0,4)};
       });
       const full=await p.evaluate(()=>window.trace);
       await fs.writeFile(path.join(out,name+".json"),JSON.stringify(full));

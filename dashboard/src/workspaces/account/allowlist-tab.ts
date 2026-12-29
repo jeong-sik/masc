@@ -40,6 +40,7 @@ export function AllowlistTab(): ReactElement {
   const [rawIdentifier, setRawIdentifier] = useState('')
   const [permissionSetId, setPermissionSetId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set())
   const removingIdsRef = useRef<Set<string>>(new Set())
   const [loadedOnce, setLoadedOnce] = useState(false)
@@ -73,6 +74,8 @@ export function AllowlistTab(): ReactElement {
     setEntries([])
     setLoadedOnce(false)
     setError(null)
+    submittingRef.current = false
+    setSubmitting(false)
     removingIdsRef.current.clear()
     setRemovingIds(new Set())
     pendingRemoveFocusRef.current = null
@@ -86,7 +89,7 @@ export function AllowlistTab(): ReactElement {
 
   const handleRegister = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (submitting) return
+    if (submittingRef.current) return
     const trimmed = rawIdentifier.trim()
     let identity: RegistrableIdentity
     if (provider === 'github') {
@@ -105,6 +108,7 @@ export function AllowlistTab(): ReactElement {
     }
 
     const startEpoch = currentSessionEpoch()
+    submittingRef.current = true
     setSubmitting(true)
     setError(null)
     try {
@@ -123,7 +127,10 @@ export function AllowlistTab(): ReactElement {
       )
       await reload()
     } finally {
-      if (mountedRef.current) setSubmitting(false)
+      if (isEpochCurrent(startEpoch)) {
+        submittingRef.current = false
+        if (mountedRef.current) setSubmitting(false)
+      }
     }
   }
 

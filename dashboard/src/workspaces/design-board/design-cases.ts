@@ -1,6 +1,6 @@
 /** Inspect a state or changed content at the selected draft and frame. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import type { Results } from './design-answers'
 import type { Board } from './design-board'
@@ -39,16 +39,29 @@ function CasePicture({ shelf, sha, label }: { shelf: Shelf; sha: string; label: 
 export function DesignCases({ board, design, frame, side }: Omit<Readings['check_case'], 'case'> & { board: Board }) {
   const [pending, setPending] = useState<string>()
   const [results, setResults] = useState<Partial<Record<string, Outcome>>>({})
+  const pendingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
   const run = async ({ label, input }: (typeof CASES)[number]) => {
+    if (pendingRef.current) return
+    pendingRef.current = true
     setPending(label)
     try {
       const reply = await board.line.read('check_case', { design, frame, side, case: input })
+      if (!mountedRef.current) return
       const outcome: Outcome = reply.ok ? reply.value : { kind: 'failed', lines: [reply.error] }
       setResults(current => ({ ...current, [label]: outcome }))
     } catch {
+      if (!mountedRef.current) return
       setResults(current => ({ ...current, [label]: { kind: 'failed', lines: ['검사 결과를 읽지 못했습니다.'] } }))
     } finally {
-      setPending(undefined)
+      pendingRef.current = false
+      if (mountedRef.current) setPending(undefined)
     }
   }
 

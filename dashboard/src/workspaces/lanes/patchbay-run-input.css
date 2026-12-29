@@ -7,6 +7,7 @@
   color: var(--pb-ink-soft);
   min-width: 0;
   font-variant-numeric: tabular-nums;
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 .pb-run-input section {
@@ -24,6 +25,7 @@
 .pb-run-input strong, .pb-run-input th, .pb-run-input dd { color: var(--pb-ink); }
 .pb-run-input code { white-space: normal; font-size: inherit; }
 .pb-run-input summary { cursor: pointer; color: var(--pb-blue); }
+.pb-run-input summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pb-run-input p { color: var(--pb-muted); }
 .pb-run-input dl {
   display: grid;
@@ -95,4 +97,18 @@
   .pb-run-input dl { grid-template-columns: minmax(0, 1fr); }
   .pb-run-input section { padding: var(--sp-1); }
   .pb-run-input .pb-btn { white-space: normal; height: auto; }
+}
+:where(:root:has(.ap-shell[data-mobile="true"])) .pb-run-input :is(summary, .pb-btn),
+:where(:root:has(.ap-shell[data-mobile="true"])) .pb-swarm article button {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+@media (forced-colors: active) {
+  .pb-context-track {
+    border: 1px solid CanvasText;
+  }
+  .pb-context-track i {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
 }

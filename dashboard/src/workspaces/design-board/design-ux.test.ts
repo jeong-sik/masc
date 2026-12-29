@@ -1,6 +1,7 @@
 // Unit and interaction tests for Design Board UX quick wins.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { signal } from '@preact/signals-react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as images from '../../components/attachments/validation'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
@@ -15,12 +16,16 @@ import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Card, Pin, Shot } from './design-answers'
-import { DesignBoard } from './design-board'
+import { DesignBoard, type Board } from './design-board'
+import { DesignCases } from './design-cases'
+import { ImplementationEditor } from './design-implementation'
 import { revisionScrollTop, scaleFor, zoomIn, zoomOut } from './design-lie'
 import { frameLabel, frameName, zoomLabel } from './design-look'
+import { DesignReaders } from './design-readers'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
 import { stageHotkeyOf } from './design-stand'
 import { messageOf as startMessageOf } from './design-start'
+import type { Design, Known } from './design-store'
 import { filterWaiting } from './design-waiting'
 
 const START = 1_798_000_000
@@ -540,5 +545,101 @@ describe('design-board UX interactions', () => {
     expect(messages).toHaveLength(1)
     expect(String(messages[0]?.message)).toContain('https://example.org/timetable')
     expect(String(messages[0]?.message)).toContain('첨부한 화면도 참고해 주세요.')
+  })
+
+  it('scopes ImplementationEditor aria-invalid to malformed URLs while keeping aria-describedby on readback errors', async () => {
+    const draft = aDraft(2, [makeShot('390', 390, 844, 'a')])
+    const designState: Design = {
+      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', readers: ['flour'],
+      drafts: [draft], rounds: [], pins: [], releases: [],
+    }
+    const known = signal<Known<Design>>({ kind: 'known', value: designState, whole: true })
+    const board = {
+      line: {
+        act: vi.fn(async () => ({ kind: 'lost' as const, say: '응답이 끊겼습니다.', isLate: false })),
+      },
+      store: {
+        readDesign: vi.fn(async () => {}),
+        design: () => known,
+      },
+    } as unknown as Board
+
+    render(html`
+      <${ImplementationEditor} board=${board} design="slow-bread" draft=${draft} hidden=${false} onClose=${vi.fn()} />
+    `)
+    const input = screen.getByLabelText('구현 화면 주소') as HTMLInputElement
+
+    // Local malformed URL sets aria-invalid="true" and links validation alert.
+    fireEvent.input(input, { target: { value: 'not-a-url' } })
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    const invalidDescribedBy = input.getAttribute('aria-describedby')
+    expect(invalidDescribedBy).toBeTruthy()
+    expect(document.getElementById(invalidDescribedBy!)?.textContent).toContain('HTTP 또는 HTTPS 주소')
+
+    // Valid URL with transport/readback confirmation failure omits aria-invalid while keeping aria-describedby.
+    fireEvent.input(input, { target: { value: 'https://example.org/app' } })
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    fireEvent.submit(input.closest('form')!)
+    await screen.findByText('응답이 끊겼습니다.')
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    const errorDescribedBy = input.getAttribute('aria-describedby')
+    expect(errorDescribedBy).toBeTruthy()
+    expect(document.getElementById(errorDescribedBy!)?.textContent).toBe('응답이 끊겼습니다.')
+  })
+
+  it('deduplicates same-tick double clicks in DesignCases and ignores late replies after unmount', async () => {
+    let resolveRead!: (value: { ok: true; value: { kind: 'missing'; lines: readonly string[] } }) => void
+    const read = vi.fn(() => new Promise<{ ok: true; value: { kind: 'missing'; lines: readonly string[] } }>((resolve) => {
+      resolveRead = resolve
+    }))
+    const board = { line: { read } } as unknown as Board
+
+    const view = render(html`
+      <${DesignCases} board=${board} design="slow-bread" frame="390" side=${{ draft: 2, render: 'r1' }} />
+    `)
+    const hoverButton = screen.getByRole('button', { name: '포인터 올림' })
+    fireEvent.click(hoverButton)
+    fireEvent.click(hoverButton)
+    expect(read).toHaveBeenCalledTimes(1)
+
+    view.unmount()
+    await act(async () => {
+      resolveRead({ ok: true, value: { kind: 'missing', lines: [] } })
+      await Promise.resolve()
+    })
+  })
+
+  it('deduplicates same-tick clicks, recovers from throws, and prevents repeated Enter in DesignReaders', async () => {
+    let rejectAct!: (error: Error) => void
+    const actSpy = vi.fn(() => new Promise<never>((_resolve, reject) => {
+      rejectAct = reject
+    }))
+    const design: Design = {
+      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', readers: ['flour'],
+      drafts: [], rounds: [], pins: [], releases: [],
+    }
+    const board = {
+      line: { act: actSpy },
+      store: { amend: vi.fn(), readDesign: vi.fn(), design: () => signal<Known<Design>>({ kind: 'known', value: design, whole: true }) },
+    } as unknown as Board
+
+    render(html`<${DesignReaders} board=${board} design=${design} />`)
+    const removeButton = screen.getByRole('button', { name: 'flour 빼기' }) as HTMLButtonElement
+
+    const repeatEnter = createEvent.keyDown(removeButton, { key: 'Enter', repeat: true })
+    fireEvent(removeButton, repeatEnter)
+    expect(repeatEnter.defaultPrevented).toBe(true)
+    expect(actSpy).not.toHaveBeenCalled()
+
+    fireEvent.click(removeButton)
+    fireEvent.click(removeButton)
+    expect(actSpy).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      rejectAct(new Error('network reset'))
+      await Promise.resolve()
+    })
+    await screen.findByText('Keeper 권한을 변경하지 못했습니다.')
+    expect(removeButton.disabled).toBe(false)
   })
 })

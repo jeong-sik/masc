@@ -19,7 +19,7 @@ import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
 import { sessionEpoch } from '../../core/auth'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
-import { copyToClipboard } from './copyable-code'
+import { useCopyFeedback } from './copyable-code'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 
@@ -1334,20 +1334,8 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
   const [profile, setProfile] = useState<ScoreProfileChoice>('score-tab')
   const [zoomOpen, setZoomOpen] = useState(false)
   const zoomButton = useRef<HTMLButtonElement>(null)
-  const [copiedSource, setCopiedSource] = useState(false)
-  const mountedRef = useRef(true)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
-    }
-  }, [])
+  const { feedback: copyFeedback, copy: copySource } = useCopyFeedback()
+  const copiedSource = copyFeedback?.ok === true
 
   useEffect(() => {
     let active = true
@@ -1446,17 +1434,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
             type="button"
             className="rich-code-btn"
             data-testid="alphatex-copy-source"
-            onClick=${async () => {
-              if (await copyToClipboard(source)) {
-                if (!mountedRef.current) return
-                setCopiedSource(true)
-                if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-                copyTimerRef.current = setTimeout(() => {
-                  copyTimerRef.current = null
-                  if (mountedRef.current) setCopiedSource(false)
-                }, 1500)
-              }
-            }}
+            onClick=${() => { void copySource('default', source) }}
           >
             ${copiedSource ? '복사됨' : '원본 복사'}
           </button>

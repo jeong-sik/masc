@@ -85,7 +85,7 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
       <p>보드와 이 시안을 읽을 수 있는 Keeper에게 공유됩니다. 공개해도 되는 주소만 입력하세요.</p>
       <input type="url" aria-label="구현 화면 주소" placeholder="https://" autoFocus autoComplete="off"
         spellCheck=${false} autoCapitalize="off"
-        aria-invalid=${invalidUrl || (!changed && error !== null)}
+        aria-invalid=${invalidUrl ? 'true' : undefined}
         aria-describedby=${describedBy}
         value=${input} disabled=${disabled} onInput=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => {
           setInput(currentTarget.value)

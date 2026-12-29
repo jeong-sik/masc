@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type { CuratorConflictsQuery } from '../../__generated__/CuratorConflictsQuery.graphql'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -80,6 +80,7 @@ function readLedger(value: CuratorConflictsQuery['response']['workspaceMemoryLed
 function Classifications({ entries, loading }: { entries: readonly Conflict[]; loading: boolean }) {
   const [filter, setFilter] = useState('all')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const selectRef = useRef<HTMLSelectElement>(null)
   // Keep only view choices in the mounted component. Never leave the
   // previous sources on screen while reading their visibility again.
   if (loading) return null
@@ -99,13 +100,25 @@ function Classifications({ entries, loading }: { entries: readonly Conflict[]; l
     <p role="status">마지막으로 읽은 분류에서 충돌 ${entries.length}건 · 원문을 대조할 수 있는 분류 ${comparable}건</p>
     ${entries.length > 0 && html`
       <label className="kn-row-meta">확인 가능한 원문
-        <select value=${filter} onChange=${(event: ChangeEvent<HTMLSelectElement>) => setFilter(event.currentTarget.value)}>
+        <select ref=${selectRef} value=${filter} onChange=${(event: ChangeEvent<HTMLSelectElement>) => setFilter(event.currentTarget.value)}>
           <option value="all">모든 분류</option>
           <option value="compare">원문 2건 이상 · ${comparable}개</option>
           <option value="incomplete">원문 1건 이하 · ${entries.length - comparable}개</option>
         </select>
       </label>
-      ${!shown.length && html`<p>조건에 맞는 분류가 없습니다.</p>`}
+      ${!shown.length && html`
+        <div className="kn-row-meta" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+          <p style=${{ margin: 0 }}>조건에 맞는 분류가 없습니다.</p>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick=${() => {
+              setFilter('all')
+              if (selectRef.current?.isConnected) selectRef.current.focus()
+            }}
+          >모든 분류 보기</button>
+        </div>
+      `}
     `}
     ${shown.map(entry => html`
       <article className="kn-conflict-card" key=${entry.id}>
@@ -120,7 +133,7 @@ function Classifications({ entries, loading }: { entries: readonly Conflict[]; l
           <details open=${expanded.has(entry.id)}
             onToggle=${(event: SyntheticEvent<HTMLDetailsElement>) => remember(entry.id, event.currentTarget.open)}>
             <summary>확인된 원문 ${entry.present.length}건 보기</summary>
-            <ol>${entry.present.map((claim, i) => html`<li key=${i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">${claim}</li>`)}</ol>
+            <ol>${entry.present.map((claim, i) => html`<li key=${i} className="whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">${claim}</li>`)}</ol>
           </details>
         `}
       </article>

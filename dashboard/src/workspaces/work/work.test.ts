@@ -6714,4 +6714,54 @@ describe('workspaces/work', () => {
     })
     expect(document.activeElement).toBe(searchInput)
   })
+
+  it('TasksTab guards same-tick double-submit on transition/cancel and clears busyAction on sessionEpoch advance', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let resolveTransition: ((res: Response) => void) | null = null
+    let transitionCalls = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST' && String(init.body ?? '').includes('masc_transition')) {
+        transitionCalls += 1
+        return new Promise<Response>((resolve) => { resolveTransition = resolve })
+      }
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-todo-1', title: 'Unclaimed task', status: 'todo', assignee: null, priority: 1, goalId: null }),
+        ])
+      }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-todo-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const getClaimBtn = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((b) => b.textContent?.trim() === 'Claim (담당 잡기)')!
+    await vi.waitFor(() => expect(getClaimBtn()).toBeTruthy())
+
+    // Same-tick double-click on Claim fires only one masc_transition call
+    const claimBtn = getClaimBtn()
+    fireEvent.click(claimBtn)
+    fireEvent.click(claimBtn)
+    await vi.waitFor(() => expect(resolveTransition).not.toBeNull())
+    expect(transitionCalls).toBe(1)
+    expect(getClaimBtn().disabled).toBe(true)
+
+    // Advancing sessionEpoch clears wedged busyAction immediately so buttons re-enable in the new epoch
+    act(() => { bumpSessionEpoch() })
+    await vi.waitFor(() => expect(getClaimBtn().disabled).toBe(false))
+
+    // Settling the stale transition does not show stale errors or re-disable buttons
+    const finishStale = resolveTransition!
+    resolveTransition = null
+    await act(async () => {
+      finishStale(jsonResponse({ jsonrpc: '2.0', id: '1', error: { code: -32000, message: 'stale failure' } }, 200))
+    })
+    expect(getClaimBtn().disabled).toBe(false)
+    expect(transitionCalls).toBe(1)
+  })
 })

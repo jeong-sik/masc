@@ -208,3 +208,31 @@
     touch-action: manipulation;
   }
 }
+
+@media (forced-colors: active) {
+  .wl-world .wl-place[aria-pressed="true"]:not(:focus-visible),
+  .wl-person[aria-pressed="true"]:not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .wl-world .wl-place[aria-pressed="true"],
+  .wl-person[aria-pressed="true"] {
+    border-color: Highlight;
+  }
+  .wl-place .wl-pin {
+    border: 1px solid CanvasText;
+  }
+  .wl-reading :is(.wl-queue, .wl-digest) button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .wl-live::before {
+    border: 1px solid currentColor;
+    background: currentColor;
+    forced-color-adjust: none;
+  }
+  .wl-live[data-connected="true"]::before {
+    border-color: Highlight;
+    background: Highlight;
+  }
+}

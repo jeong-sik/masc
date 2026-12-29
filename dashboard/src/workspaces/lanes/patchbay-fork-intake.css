@@ -19,6 +19,7 @@
   border-top: 2px solid var(--pb-blue);
   background: var(--pb-surface-subtle);
   border-radius: var(--radius-sm);
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 .pb-fork-stages li:nth-child(4) { border-color: var(--pb-ochre); }
@@ -28,4 +29,13 @@
 @container run (max-width: 43rem) {
   .pb-fork-stages { grid-template-columns: minmax(0, 1fr); }
   .pb-fork-stages li { border-top: 0; border-inline-start: 2px solid var(--pb-blue); }
+}
+:where(:root:has(.ap-shell[data-mobile="true"])) .pb-fork-intake .pb-btn {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+@media (forced-colors: active) {
+  .pb-fork-stages li {
+    border: 1px solid CanvasText;
+  }
 }

@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
-import { act, createEvent, fireEvent, render } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { currentSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { useOneWrite } from '../../lib/use-request'
+import { filterWizardTriggers } from '../runtime/addon-trigger-choices'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
+import type { WizardCompletion } from './patchbay-wizard-connect'
+import { WizardKeyBox } from './patchbay-wizard-key'
+import type { BindingWrite } from './patchbay-wizard-remote'
 import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
 
 describe('the trigger wizard', () => {
@@ -351,5 +357,139 @@ describe('the trigger wizard', () => {
     expect(k7Radio.getAttribute('aria-checked')).toBe('true')
     expect(k7Radio.tabIndex).toBe(0)
     expect(filteredNone.tabIndex).toBe(-1)
+  })
+
+  it('omits the all-tab empty-search hint on popular while keeping it on a filtered category', async () => {
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        keepers=${['maker']}
+        groups=${[]}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    const searchInput = view.getByTestId('pb-wiz-search') as HTMLInputElement
+    const popularTab = view.getByTestId('pb-wiz-cat-popular')
+    const webhookTab = view.getByTestId('pb-wiz-cat-http_webhook')
+    expect(popularTab.getAttribute('aria-selected')).toBe('true')
+
+    // On popular, search already spans every trigger: do not tell users to click the 전체 tab.
+    await act(async () => {
+      fireEvent.input(searchInput, { target: { value: 'zzz-unmatched-trigger' } })
+    })
+    const popularEmpty = view.container.querySelector('.pb-wh-empty')
+    expect(popularEmpty).not.toBeNull()
+    expect(popularEmpty?.textContent).toContain('검색어를 지워 보세요.')
+    expect(popularEmpty?.textContent).not.toContain('전체')
+    const popularReset = view.getByTestId('pb-wiz-reset-search')
+    expect(popularReset.textContent?.trim()).toBe('검색어 지우기')
+
+    await act(async () => { fireEvent.click(popularReset) })
+    expect(searchInput.value).toBe('')
+    expect(popularTab.getAttribute('aria-selected')).toBe('true')
+
+    // On a specific category tab, empty results should still offer switching to 전체.
+    await act(async () => { fireEvent.click(webhookTab) })
+    expect(webhookTab.getAttribute('aria-selected')).toBe('true')
+    await act(async () => {
+      fireEvent.input(searchInput, { target: { value: 'zzz-unmatched-trigger' } })
+    })
+    const filteredEmpty = view.container.querySelector('.pb-wh-empty')
+    expect(filteredEmpty).not.toBeNull()
+    expect(filteredEmpty?.textContent).toContain('전체 탭을 눌러 보세요.')
+    const filteredReset = view.getByTestId('pb-wiz-reset-search')
+    expect(filteredReset.textContent?.trim()).toBe('필터 초기화')
+
+    await act(async () => { fireEvent.click(filteredReset) })
+    expect(searchInput.value).toBe('')
+    expect(view.getByTestId('pb-wiz-cat-all').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('scopes aria-invalid in WizardKeyBox to validation errors while keeping aria-describedby on retryable transport errors', async () => {
+    const githubChoice = filterWizardTriggers('', 'all').find((choice) => choice.id === 'wh-github')
+    expect(githubChoice).toBeDefined()
+    const completion: WizardCompletion = {
+      installationId: multiPortWebhookDecl.installationId,
+      fileName: multiPortWebhookDecl.fileName,
+      sourcePath: multiPortWebhookDecl.sourcePath,
+      sourceRevision: multiPortWebhookDecl.sourceRevision,
+      previousKey: null,
+      createdEpoch: currentSessionEpoch(),
+      choice: githubChoice!,
+      direction: 'inbound',
+      protocol: 'bearer_v1',
+      customSender: false,
+      runId: 'ops',
+      bindingId: 'github',
+      port: 'github_event',
+      patchbayJack: 'addon:ops/webhook.out.github_event',
+      endpointPath: '/api/v1/webhooks/webhook/github',
+      destination: null,
+      toleranceSeconds: null,
+      signalArg: '',
+      identity: { kind: 'installation' },
+      keyProvisioned: true,
+      providerKeyPending: true,
+      keyCanRetry: false,
+      keyError: null,
+      wireOutcome: {
+        state: 'saved',
+        patchName: 'Webhook Flow',
+        patchEnabled: true,
+        fromJack: 'addon:ops/webhook.out.github_event',
+        toJack: 'keeper:maker.in.inbox',
+      },
+    }
+
+    function Harness() {
+      const writes = useOneWrite<BindingWrite>()
+      return html`
+        <${WizardKeyBox}
+          completion=${completion}
+          secret=""
+          writes=${writes}
+          onReplaced=${vi.fn()}
+          onForget=${vi.fn()}
+          onKey=${vi.fn()}
+        />
+      `
+    }
+
+    const view = render(html`<${Harness} />`)
+    const input = view.getByTestId('pb-wiz-replace-secret-input') as HTMLInputElement
+    const form = view.getByTestId('pb-wiz-replace-secret-form')
+
+    // 1. Local validation failure sets aria-invalid="true" and links aria-describedby.
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'bad token with spaces' } })
+    })
+    await act(async () => { fireEvent.submit(form) })
+    const localError = view.getByTestId('pb-wiz-replace-secret-error')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBe(localError.id)
+
+    // 2. Retryable 503 transport failure keeps aria-describedby but omits aria-invalid.
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'temporary outage' }, 503)) as typeof fetch
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'valid_bearer_token_123' } })
+    })
+    await act(async () => { fireEvent.submit(form) })
+    await waitFor(() => expect(view.queryByTestId('pb-wiz-replace-secret-error')).not.toBeNull())
+    const retryError = view.getByTestId('pb-wiz-replace-secret-error')
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(input.getAttribute('aria-describedby')).toBe(retryError.id)
+
+    // 3. Server input validation failure (413 edit case) sets aria-invalid="true" again.
+    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'too large' }, 413)) as typeof fetch
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'valid_bearer_token_456' } })
+    })
+    await act(async () => { fireEvent.submit(form) })
+    await waitFor(() => expect(view.getByTestId('pb-wiz-replace-secret-error').textContent).toContain('키 길이'))
+    const editError = view.getByTestId('pb-wiz-replace-secret-error')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBe(editError.id)
   })
 })

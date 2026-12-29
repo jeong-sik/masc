@@ -250,6 +250,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [diagram, setDiagram] = useState(false)
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
+  const subscriptionsSavingRef = useRef(false)
   const [impactRead, refreshImpact] = useReducer((request: number) => request + 1, 0)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
@@ -431,6 +432,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setDetachSending(new Set())
     observingRef.current.clear()
     setObservingIds(new Set())
+    subscriptionsSavingRef.current = false
+    setSubscriptionsSaving(false)
     setBanner(null)
     if (!canUseAddons) {
       catalogAbortRef.current?.abort()
@@ -560,7 +563,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
   // again after it, also when it was refused: a refusal usually means the file moved since.
   const saveSubscriptions = async (config: SubscriptionConfig, next: readonly LaneSubscription[], done: string) => {
-    if (!hasAdminAddonAccess()) return
+    if (!hasAdminAddonAccess() || subscriptionsSavingRef.current) return
+    subscriptionsSavingRef.current = true
     const startEpoch = currentSessionEpoch()
     setSubscriptionsSaving(true)
     try {
@@ -584,9 +588,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // still shows would be refused.
       await loadAddons('manual')
     } finally {
-      // Also when the session changed meanwhile: the transport ends the request of the session before at that moment,
-      // so its controls are let go before the new session can start a save of its own.
-      if (mountedRef.current) setSubscriptionsSaving(false)
+      if (isEpochCurrent(startEpoch)) {
+        subscriptionsSavingRef.current = false
+        if (mountedRef.current) setSubscriptionsSaving(false)
+      }
     }
   }
   const subscriptionEditing: SubscriptionEditing | null = canAdminAddons && subscriptionsObs.kind === 'value'

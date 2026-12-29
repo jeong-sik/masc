@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { PopoverMenu, type PopoverMenuControls } from './popover-menu'
 
 interface ConfirmButtonProps {
@@ -24,6 +25,7 @@ export function ConfirmButton({ children, label, question, className, testId, is
     return html`
       <button
         type="button" className=${className} aria-label=${label} aria-disabled=${isWaiting ? 'true' : undefined} data-testid=${testId}
+        onKeyDown=${preventRepeatedEnter}
         onClick=${isWaiting ? undefined : onConfirm}
       >${children}</button>
     `
@@ -38,6 +40,7 @@ export function ConfirmButton({ children, label, question, className, testId, is
         <button type="button" className="btn-ghost btn-sm" onClick=${close}>${resolveCopy({ ko: '취소', en: 'Cancel' })}</button>
         <button
           type="button" className="btn-primary btn-sm ap-danger-solid" aria-disabled=${isWaiting ? 'true' : undefined}
+          onKeyDown=${preventRepeatedEnter}
           onClick=${() => {
             if (isWaiting) return
             close()

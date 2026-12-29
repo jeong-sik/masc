@@ -200,6 +200,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
   const [clientDrawer, setClientDrawer] = useState<OAuthClientDraft | null>(null)
   const [clientBusy, setClientBusy] = useState(false)
+  const clientBusyRef = useRef(false)
   /** The service whose new account is being named, before its login opens. */
   const [addingAccountFor, setAddingAccountFor] = useState<string | null>(null)
   const addAccountOpener = useRef<HTMLButtonElement | null>(null)
@@ -207,6 +208,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const connectId = useId()
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
+  const accountBusyRef = useRef<string | null>(null)
   /** Providers with an in-flight default-account toggle, refresh, or detach. */
   const [providerBusy, setProviderBusy] = useState<ReadonlySet<string>>(() => new Set())
   const providerBusyRef = useRef<Set<string>>(new Set())
@@ -253,6 +255,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   useEffect(() => {
     providerBusyRef.current.clear()
     setProviderBusy(new Set())
+    accountBusyRef.current = null
+    setAccountBusy(null)
+    clientBusyRef.current = false
+    setClientBusy(false)
   }, [keeperName, epoch])
 
   useEffect(() => {
@@ -368,9 +374,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
     const targetKeeper = keeperName
-    if (account === undefined && !beginProviderBusy(prov.provider)) return
+    if (account === undefined) {
+      if (!beginProviderBusy(prov.provider)) return
+    } else {
+      if (accountBusyRef.current !== null) return
+      accountBusyRef.current = account
+      setAccountBusy(account)
+    }
     const startEpoch = currentSessionEpoch()
-    if (account !== undefined) setAccountBusy(account)
     try {
       const res = await refreshKeeperIdentityTools(targetKeeper, prov.provider, account)
       // Another Keeper's request finishing is not this one's to clear.
@@ -385,7 +396,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       void loadProviders()
     } finally {
       if (account === undefined) endProviderBusy(prov.provider, targetKeeper, startEpoch)
-      else if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) setAccountBusy(null)
+      else if (activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) {
+        accountBusyRef.current = null
+        if (mountedRef.current) setAccountBusy(null)
+      }
     }
   }
 
@@ -393,9 +407,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
     const targetKeeper = keeperName
-    if (account === undefined && !beginProviderBusy(prov.provider)) return
+    if (account === undefined) {
+      if (!beginProviderBusy(prov.provider)) return
+    } else {
+      if (accountBusyRef.current !== null) return
+      accountBusyRef.current = account
+      setAccountBusy(account)
+    }
     const startEpoch = currentSessionEpoch()
-    if (account !== undefined) setAccountBusy(account)
     try {
       // A revocation would end a shared login for the others, so the choice is not about it; the card says so.
       const chosen = revokeToo.has(prov.provider)
@@ -422,7 +441,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       void loadProviders()
     } finally {
       if (account === undefined) endProviderBusy(prov.provider, targetKeeper, startEpoch)
-      else if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) setAccountBusy(null)
+      else if (activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) {
+        accountBusyRef.current = null
+        if (mountedRef.current) setAccountBusy(null)
+      }
     }
   }
 
@@ -503,9 +525,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setFailure(null)
     setCasConflict(false)
     setProviders(null)
+    clientBusyRef.current = false
     setClientBusy(false)
     setAddingAccountFor(null)
     setSharingOwn(null)
+    accountBusyRef.current = null
     setAccountBusy(null)
     setOauthCallbackUrl(null)
     setProviderReadError(null)
@@ -841,29 +865,36 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 onSubmit=${async (ev: SyntheticEvent) => {
                   ev.preventDefault()
                   const cur = authSession.peek()
-                  if (!canAdminOperatorKeeper(ownership, cur) || clientBusy || !clientDrawer.clientId.trim()) return
+                  if (!canAdminOperatorKeeper(ownership, cur) || clientBusyRef.current || !clientDrawer.clientId.trim()) return
                   const targetKeeper = keeperName
                   const startEpoch = currentSessionEpoch()
                   const submittedLabel = clientDrawer.providerLabel
+                  clientBusyRef.current = true
                   setClientBusy(true)
-                  const res = await saveKeeperOAuthClient({
-                    provider: clientDrawer.provider,
-                    account: clientDrawer.account,
-                    clientId: clientDrawer.clientId,
-                    clientSecret: clientDrawer.clientSecret,
-                    scopes: clientDrawer.scopes,
-                  })
-                  if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-                  setClientBusy(false)
-                  if (!res.ok) {
-                    setOauthError(`앱 등록 실패: ${res.error.message}`)
-                    return
+                  try {
+                    const res = await saveKeeperOAuthClient({
+                      provider: clientDrawer.provider,
+                      account: clientDrawer.account,
+                      clientId: clientDrawer.clientId,
+                      clientSecret: clientDrawer.clientSecret,
+                      scopes: clientDrawer.scopes,
+                    })
+                    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+                    if (!res.ok) {
+                      setOauthError(`앱 등록 실패: ${res.error.message}`)
+                      return
+                    }
+                    setOauthError(null)
+                    pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
+                    oauthFocus.restoreAfterSave()
+                    setClientDrawer(null)
+                    void loadProviders()
+                  } finally {
+                    if (activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) {
+                      clientBusyRef.current = false
+                      if (mountedRef.current) setClientBusy(false)
+                    }
                   }
-                  setOauthError(null)
-                  pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
-                  oauthFocus.restoreAfterSave()
-                  setClientDrawer(null)
-                  void loadProviders()
                 }}
               />
             `}

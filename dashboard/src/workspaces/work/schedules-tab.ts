@@ -145,15 +145,17 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   const scheduleActionOwnerRef = useRef<{ readonly epoch: number; readonly action: string } | null>(null)
 
   useLayoutEffect(() => {
+    scheduleActionOwnerRef.current = null
     setBusyAction(null)
     setScheduleDialog(null)
     setScheduleActionError(null)
-    // Release ownership during the route commit. A write can settle before
-    // passive effects run and must never navigate away from the new selection.
+    // Release ownership during the route or session-epoch commit. A write can
+    // settle before passive effects run and must never mutate or navigate away
+    // from the new selection or session.
     return () => {
       scheduleActionOwnerRef.current = null
     }
-  }, [link?.scheduleId, link?.scheduleInstanceId])
+  }, [epoch, link?.scheduleId, link?.scheduleInstanceId])
 
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)

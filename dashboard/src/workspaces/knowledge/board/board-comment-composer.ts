@@ -1,9 +1,9 @@
 /** Writes a comment under a post, or an answer to one of its comments. */
 
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { AttachmentComposer } from '../../../components/attachments'
 import { prefersReducedMotion } from '../../../components/common/pan-zoom'
-import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
@@ -26,11 +26,27 @@ export function BoardCommentComposer(props: {
 }) {
   const { replyTo, write } = props
   const { tellError } = useBoardWriteFeedback()
+  const epoch = sessionEpoch.value
+  const errId = useId()
   const open = write !== null
   const { draft: text, setDraft: setText, files, revision } = useBoardDraft('', { open, replyTo })
   const [sending, setSending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const [emptyInvalid, setEmptyInvalid] = useState(false)
+  const sendingRef = useRef(false)
+  const mountedRef = useRef(true)
   const field = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    sendingRef.current = false
+    setSending(false)
+    setEmptyInvalid(false)
+  }, [epoch])
 
   useEffect(() => {
     if (!open || replyTo === null) return
@@ -56,27 +72,39 @@ export function BoardCommentComposer(props: {
   const empty = text.trim() === ''
   const send = async (event: FormEvent | KeyboardEvent) => {
     event.preventDefault()
-    if (sending || files.blocked || (!props.allowFiles && files.items.length > 0)) return
-    setFailure(empty ? '댓글 본문을 입력하세요.' : null)
-    if (empty) return
+    if (sendingRef.current || files.blocked || (!props.allowFiles && files.items.length > 0)) return
+    if (empty) {
+      setEmptyInvalid(true)
+      setFailure('댓글 본문을 입력하세요.')
+      return
+    }
+    setEmptyInvalid(false)
+    setFailure(null)
     const submitted = revision.current
-    const epoch = currentSessionEpoch()
+    const startEpoch = currentSessionEpoch()
+    sendingRef.current = true
     setSending(true)
     try {
       await write({ content: text.trim(), parentId: replyTo?.id ?? null, attachmentIds: files.ids })
-      if (!isEpochCurrent(epoch)) return
+      if (!isEpochCurrent(startEpoch)) return
       pushShellToast('댓글이 등록되었습니다.', 'success')
-      if (revision.current === submitted) {
+      if (mountedRef.current && revision.current === submitted) {
         setText('')
         files.clear()
         if (replyTo !== null) props.onStopReply(replyTo)
       }
     } catch (error) {
-      if (!isEpochCurrent(epoch)) return
-      if (field.current === null || revision.current !== submitted) tellError('댓글 작성 실패', error)
-      else setFailure(`댓글 작성 실패: ${error instanceof Error ? error.message : String(error)}`)
+      if (!isEpochCurrent(startEpoch)) return
+      if (!mountedRef.current || field.current === null || revision.current !== submitted) tellError('댓글 작성 실패', error)
+      else {
+        setEmptyInvalid(false)
+        setFailure(`댓글 작성 실패: ${error instanceof Error ? error.message : String(error)}`)
+      }
     } finally {
-      setSending(false)
+      if (isEpochCurrent(startEpoch)) {
+        sendingRef.current = false
+        if (mountedRef.current) setSending(false)
+      }
     }
   }
 
@@ -88,25 +116,36 @@ export function BoardCommentComposer(props: {
           <button type="button" className="btn-ghost kn-btn-ml" onClick=${() => props.onStopReply(replyTo)}>취소</button>
         </div>
       `}
-      ${failure && html`<div className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
+      ${failure && html`<div id=${errId} className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
       <${AttachmentComposer}
         items=${files.items}
         onChange=${files.setItems}
         disabled=${sending || !props.allowFiles}
         showTrigger=${props.allowFiles}
         triggerLabel="댓글 파일 첨부"
-        onError=${setFailure}
+        onError=${(message: string) => {
+          setEmptyInvalid(false)
+          setFailure(message)
+        }}
       >
         <textarea
           ref=${field}
           className="kn-textarea kn-textarea--reply"
           aria-label="댓글 내용"
+          aria-invalid=${emptyInvalid ? 'true' : undefined}
+          aria-describedby=${failure ? errId : undefined}
           required
           placeholder=${props.allowFiles
             ? '댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…'
             : '댓글 내용을 입력하세요 (텍스트만 · ⌘↵ 등록)…'}
           value=${text}
-          onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}
+          onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => {
+            setText(event.currentTarget.value)
+            if (emptyInvalid) {
+              setEmptyInvalid(false)
+              setFailure(null)
+            }
+          }}
           onKeyDown=${(event: KeyboardEvent) => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeComposing(event) && !event.repeat) void send(event)
           }}

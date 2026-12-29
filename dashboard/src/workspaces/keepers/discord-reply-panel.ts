@@ -239,7 +239,7 @@ export function DiscordReplyPanel({ target, authority, originLabel, onClose }: {
     tooLong ? tooLongErrId : null,
     error ? errorId : null,
   ].filter((id): id is string => id !== null).join(' ') || undefined
-  const invalid = voiceConflict || tooLong || Boolean(error)
+  const invalid = voiceConflict || tooLong
   // A file still uploading or failed holds the reply back rather than leaving it out.
   const body = ready.length === files.length
     ? discordReplyBody(draft, ready.map(file => file.id), voice)

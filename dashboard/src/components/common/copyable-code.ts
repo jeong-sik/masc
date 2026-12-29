@@ -1,6 +1,13 @@
 // Clipboard helper — falls back to execCommand('copy') when navigator.clipboard
 // is unavailable (e.g. http:// + non-localhost host where Clipboard API is gated).
 
+export {
+  useCopyFeedback,
+  type CopyFeedbackState,
+  type UseCopyFeedbackOptions,
+  type UseCopyFeedbackResult,
+} from './use-copy-feedback'
+
 export async function copyToClipboard(text: string, container?: HTMLElement): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {

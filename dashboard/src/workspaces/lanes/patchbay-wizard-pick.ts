@@ -119,7 +119,12 @@ export function WizardPick(props: WizardPickProps) {
             const categoryFiltered = props.category !== 'all' && props.category !== 'popular'
             return html`
               <div className="pb-wh-empty">
-                <span>"${search}"에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.</span>
+                <span>
+                  "${search}"에 맞는 트리거가 없습니다.${' '}
+                  ${categoryFiltered
+                    ? html`검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.`
+                    : '검색어를 지워 보세요.'}
+                </span>
                 <div style=${{ marginTop: 'var(--sp-2)' }}>
                   <button
                     type="button"

@@ -379,7 +379,6 @@ export function SkillsTab() {
                       : html`
                         <textarea
                           aria-label="SKILL.md 원문"
-                          aria-invalid=${editor.error ? 'true' : undefined}
                           aria-describedby=${editor.error ? errId : undefined}
                           rows=${14}
                           readOnly=${!draft.writable}

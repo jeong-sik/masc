@@ -5,6 +5,7 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import {
   activeWorkspaceId,
   authSession,
+  bumpSessionEpoch,
   resetAuthStateForTests,
   sessionEpoch,
   workspaceTargets,
@@ -18,7 +19,9 @@ import {
 } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import { answer, answering } from './credentials.test-fixture'
+import { AllowlistTab } from './allowlist-tab'
 import { AccountWorkspace } from './index'
+import { PersonalKeyForm } from './personal-key-form'
 import { wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
 import {
   decodeAllowlist,
@@ -1207,5 +1210,82 @@ describe('Unified /account wire parsers & workspace surface', () => {
     await act(async () => { pendingRevokes.get('inv-c')!() })
     await waitFor(() => expect(btnOf('inv-c')).toBeNull())
     expect(revokeCalls).toEqual(['inv-a', 'inv-b', 'inv-c'])
+  })
+
+  it('PersonalKeyForm links transport failure via aria-describedby without marking input aria-invalid', () => {
+    render(
+      routed(
+        () => PersonalKeyForm({
+          service: 'OpenAI',
+          secret: '',
+          saving: false,
+          failure: '서버에 연결할 수 없습니다.',
+          onSecret: vi.fn(),
+          onClose: vi.fn(),
+          onSubmit: vi.fn(),
+        }),
+        {},
+      ),
+      { container },
+    )
+    const input = container.querySelector<HTMLInputElement>('input[type="password"]')!
+    const alert = container.querySelector<HTMLElement>('[role="alert"]')!
+    expect(input).not.toBeNull()
+    expect(alert.textContent).toContain('서버에 연결할 수 없습니다.')
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id)
+  })
+
+  it('AllowlistTab blocks same-tick double-submit and clears submitting when sessionEpoch advances', async () => {
+    let resolvePost: ((res: Response) => void) | null = null
+    let postCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/permission-sets')) return jsonResp(wirePermissionSets())
+      if (url.endsWith('/allowlist') && method === 'GET') return jsonResp({ registrations: [] })
+      if (url.endsWith('/allowlist') && method === 'POST') {
+        postCount += 1
+        return new Promise<Response>((resolve) => { resolvePost = resolve })
+      }
+      return jsonResp({})
+    })
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(routed(AllowlistTab, {}), { container })
+    })
+    const form = await waitFor(() => {
+      const el = container.querySelector<HTMLFormElement>('form')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const idInput = form.querySelector<HTMLInputElement>('input')!
+    const submitBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    fireEvent.input(idInput, { target: { value: '1234567890' } })
+
+    // Same-tick double-submit fires only one POST
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(resolvePost).not.toBeNull())
+    expect(postCount).toBe(1)
+    expect(submitBtn.disabled).toBe(true)
+
+    // Advancing sessionEpoch immediately resets submitting in-place without remounting
+    act(() => { bumpSessionEpoch() })
+    await waitFor(() => {
+      expect(submitBtn.isConnected).toBe(true)
+      expect(submitBtn.disabled).toBe(false)
+    })
+    await act(async () => {
+      resolvePost!(jsonResp({ registration_id: 'reg-stale', previously_deleted: false }))
+    })
+    expect(postCount).toBe(1)
   })
 })

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { askOperator, operatorResult } from './addon-operator'
 import type { LaneAddonInstanceRow } from './types'
@@ -169,6 +171,27 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
   const [confirmCancel, setConfirmCancel] = useState(false)
   const active = useRef<AbortController | null>(null)
   const reload = useRef(0)
+  const cancelBtnRef = useRef<HTMLButtonElement>(null)
+  const cancelConfirmRef = useRef<HTMLDivElement>(null)
+  const restoreCancelFocusRef = useRef(false)
+
+  const dismissCancelConfirm = () => {
+    const activeEl = deepestActiveElement()
+    restoreCancelFocusRef.current =
+      canRestoreFocus(cancelBtnRef.current) || (cancelConfirmRef.current?.contains(activeEl) ?? false)
+    setConfirmCancel(false)
+  }
+
+  useEffect(() => {
+    if (confirmCancel || !restoreCancelFocusRef.current) return
+    restoreCancelFocusRef.current = false
+    const btn = cancelBtnRef.current
+    if (!btn?.isConnected || btn.disabled) return
+    const detailPane = btn.closest('.md-detail')
+    if (canRestoreFocus(btn) || (detailPane !== null && deepestActiveElement() === detailPane)) {
+      btn.focus()
+    }
+  }, [confirmCancel])
 
   async function run(action: Action, discover = false) {
     if (active.current) return
@@ -233,6 +256,13 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
   }
 
   useEffect(() => {
+    setJobs([])
+    setCursor(null)
+    setDetail(null)
+    setSettings(null)
+    setError('')
+    setNotice('')
+    setConfirmCancel(false)
     void run(async read => { await loadJobs(read); await loadSettings(read) }, true)
     return () => { active.current?.abort(); active.current = null }
   }, [epoch, instance.incarnation, instance.instance_id])
@@ -249,7 +279,7 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
     ${notice && html`<p role="status">${notice}</p>`}
     ${busy && html`<p role="status">실행기에 요청 중…</p>`}
     ${!jobs.length && !busy && !error && html`<p>아직 제출된 작업이 없습니다.</p>`}
-    ${jobs.length > 0 && html`<div className="compute-scroll"><table>
+    ${jobs.length > 0 && html`<div className="compute-scroll" tabIndex=${0} role="group" aria-label="Compute 작업 목록"><table>
       <thead><tr><th scope="col">작업</th><th scope="col">Keeper</th><th scope="col">프로필</th><th scope="col">상태</th></tr></thead>
       <tbody>${jobs.map(job => html`<tr key=${job.job_id}>
         <td><button type="button" className="btn-ghost" aria-pressed=${detail?.job.job_id === job.job_id}
@@ -267,23 +297,35 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
       ${detail.cleanupError && html`<p role="alert">${detail.cleanupError}</p>`}
       ${detail.workRetained && html`<p>실행기에 작업 디스크가 보존되어 있습니다.</p>`}
       ${detail.completionRetained && html`<p>완료 알림을 MASC가 접수했습니다.</p>`}
-      ${detail.result && html`<details><summary>실행 기록</summary><pre>${JSON.stringify(detail.result, null, 2)}</pre></details>`}
+      ${detail.result && html`<details><summary>실행 기록</summary><pre tabIndex=${0} role="group" aria-label="실행 기록">${JSON.stringify(detail.result, null, 2)}</pre></details>`}
       ${detail.files.length > 0 && html`<ul className="compute-files">${detail.files.map(file => html`
         <li key=${file.name}><button type="button" className="btn-ghost" disabled=${busy}
           onClick=${() => void run(async read => download(await read('file',
             { job_id: detail.job.job_id, name: file.name }), file.name, file.bytes))}>${file.name} 다운로드</button>
           <span>${file.bytes.toLocaleString()} B</span></li>`)}</ul>`}
       ${(detail.job.phase === 'queued' || detail.job.phase === 'running') && !detail.job.cancel_requested
-        && (confirmCancel ? html`<div role="group" aria-label="작업 취소 확인">
-          <button type="button" className="btn-secondary" disabled=${busy} onClick=${() => void run(async read => {
+        && (confirmCancel ? html`<div
+          ref=${cancelConfirmRef}
+          role="group"
+          aria-label="작업 취소 확인"
+          onKeyDown=${(e: ReactKeyboardEvent) => {
+            if (!isDismissEscape(e)) return
+            e.preventDefault()
+            e.stopPropagation()
+            e.nativeEvent.stopPropagation()
+            if (busy) return
+            dismissCancelConfirm()
+          }}
+        >
+          <button type="button" className="btn-secondary" disabled=${busy} onKeyDown=${preventRepeatedEnter} onClick=${() => void run(async read => {
             const result = await read('cancel', { job_id: detail.job.job_id })
             setDetail(readDetail(result, detail.job))
             setConfirmCancel(false)
             setNotice(result.cancel_requested === true ? '취소 요청을 접수했습니다.' : '작업이 이미 종료되었습니다.')
             await loadJobs(read)
           })}>취소 요청 보내기</button>
-          <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setConfirmCancel(false)}>계속 실행</button>
-        </div>` : html`<button type="button" className="btn-ghost" disabled=${busy}
+          <button type="button" className="btn-ghost" disabled=${busy} onClick=${dismissCancelConfirm}>계속 실행</button>
+        </div>` : html`<button ref=${cancelBtnRef} type="button" className="btn-ghost" disabled=${busy}
           onClick=${() => setConfirmCancel(true)}>작업 취소</button>`)}
     </section>`}
     <details className="compute-profile-settings">

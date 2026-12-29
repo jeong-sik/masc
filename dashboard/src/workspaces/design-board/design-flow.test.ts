@@ -6,7 +6,7 @@ import { FLOW_FORMAT, readFlowFile, type FlowFile, type FlowStep } from './desig
 import { onPage, press } from './design-flow-controls'
 import { useFlowLibrary } from './design-flow-library'
 import { useFlowPlayer } from './design-flow-player'
-import { openLine } from './design-line'
+import { openLine, type Post } from './design-line'
 import type { Design } from './design-store'
 
 const page = 'a'.repeat(64)
@@ -285,4 +285,41 @@ it('imports only flows for this draft, keeps work after a refusal and sends the 
   expect(saved).not.toHaveBeenCalled()
   expect(result.current.problem).toContain('3판')
   expect(result.current.selection.loaded).toEqual(shared)
+})
+
+it('drops a pending flow open when the draft changes so the new draft is not overwritten', async () => {
+  const shots = [{ frame: '390', width: 390, height: 844, picture: page, glance: page }]
+  const design: Design = {
+    design: 'wkbl', brief: '경기 결과', owner: 'sports', readers: ['design'], rounds: [], releases: [], pins: [],
+    drafts: [aDraft(2, shots, { page }), aDraft(1, shots, { page })],
+  }
+  const entry = { name: flow.name, revision: 2 }
+  let resolveFlow!: (value: Awaited<ReturnType<Post>>) => void
+  const line = openLine(async action => {
+    if (action.kind === 'flow') {
+      return new Promise(resolve => { resolveFlow = resolve })
+    }
+    return ok({ status: 'confirmed', result: { entries: action.draft === 1 ? [entry] : [] } })
+  })
+
+  const { result, rerender } = renderHook(
+    ({ draft }) => useFlowLibrary(line, design, draft),
+    { initialProps: { draft: 1 } },
+  )
+  await waitFor(() => expect(result.current.entries).toEqual([entry]))
+
+  let pendingOpen!: Promise<void>
+  act(() => { pendingOpen = result.current.open(entry) })
+  expect(result.current.busy).toBe(true)
+
+  rerender({ draft: 2 })
+  await waitFor(() => expect(result.current.busy).toBe(false))
+
+  await act(async () => {
+    resolveFlow(ok({ status: 'confirmed', result: shared }))
+    await pendingOpen
+  })
+  expect(result.current.selection.loaded).toBeUndefined()
+  expect(result.current.problem).toBe('')
+  expect(result.current.busy).toBe(false)
 })

@@ -1223,6 +1223,40 @@ describe('closing a post as its author', () => {
 })
 
 describe('the comments', () => {
+  it('blocks same-tick double-submit on the comment composer and scopes aria-invalid to empty validation', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    const box = post().getByRole<HTMLTextAreaElement>('textbox', { name: '댓글 내용' })
+    const form = box.closest('form')!
+
+    // Empty submit sets aria-invalid="true" and links alert via aria-describedby; typing clears both
+    fireEvent.submit(form)
+    const emptyAlert = post().getByRole('alert')
+    expect(box.getAttribute('aria-invalid')).toBe('true')
+    expect(box.getAttribute('aria-describedby')).toBe(emptyAlert.id)
+    write(box, 'Double submit guard')
+    expect(box.getAttribute('aria-invalid')).toBeNull()
+    expect(post().queryByRole('alert')).toBeNull()
+
+    // Same-tick double-submit dispatches only one BoardCommentWriteMutation
+    const release = hold('BoardCommentWriteMutation')
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(board.variablesOf('BoardCommentWriteMutation')).toHaveLength(1))
+    await release()
+    await screen.findByText('Double submit guard')
+    expect(board.variablesOf('BoardCommentWriteMutation')).toHaveLength(1)
+
+    // Server refusal links alert via aria-describedby without marking the textarea aria-invalid
+    board.refusal = 'writes paused'
+    write(box, 'Will fail on server')
+    fireEvent.submit(form)
+    const serverAlert = await post().findByRole('alert')
+    expect(box.getAttribute('aria-invalid')).toBeNull()
+    expect(box.getAttribute('aria-describedby')).toBe(serverAlert.id)
+    board.refusal = null
+  })
+
   /** The button that reads the missing comments stands between these two. */
   const expectMissingBetween = (before: string, after: string) => {
     const button = post().getByRole('button', { name: /댓글 더 불러오기/ })

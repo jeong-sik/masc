@@ -280,6 +280,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const scrollStyle = props.maxHeight !== undefined
     ? { maxHeight: typeof props.maxHeight === 'number' ? `${props.maxHeight}px` : props.maxHeight }
     : undefined
+  const trimmedCaption = props.caption?.trim() ?? ''
+  const scrollLabel = trimmedCaption !== ''
+    ? (/(?:표|table)$/i.test(trimmedCaption) ? `${trimmedCaption} 스크롤` : `${trimmedCaption} 표`)
+    : '데이터 표'
 
   return html`
     <div className=${`dtable-wrap ${props.className ?? ''}`.trim()}>
@@ -289,7 +293,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         style=${scrollStyle}
         tabIndex=${0}
         role="group"
-        aria-label=${props.caption ?? '데이터 표'}
+        aria-label=${scrollLabel}
       >
         <table className="dtable" data-sized=${sized ? 'true' : undefined}>
           ${props.caption && html`<caption className="sr-only">${props.caption}</caption>`}

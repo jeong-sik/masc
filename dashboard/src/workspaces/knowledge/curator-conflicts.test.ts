@@ -146,3 +146,26 @@ it('keeps comparison choices across a reread and hides the old sources until acc
   expect(screen.getByText('Open at noon').closest('details')?.open).toBe(true)
   expect(screen.queryByText('Open at dawn')).toBeNull()
 })
+
+it('offers a 1-click filter reset on zero matches that restores rows and focus, and applies break-keep to claim items', async () => {
+  render(html`<${CuratorConflicts} />`)
+  fireEvent.click(screen.getByRole('button'))
+  const filter = await screen.findByRole<HTMLSelectElement>('combobox', { name: '확인 가능한 원문' })
+
+  // Selecting 'incomplete' when only comparable entries exist shows empty notice + reset button
+  fireEvent.change(filter, { target: { value: 'incomplete' } })
+  expect(screen.getByText('조건에 맞는 분류가 없습니다.')).toBeTruthy()
+  const resetBtn = screen.getByRole('button', { name: '모든 분류 보기' })
+  fireEvent.click(resetBtn)
+  expect(filter.value).toBe('all')
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  expect(document.activeElement).toBe(filter)
+
+  // Expanded claim list items carry break-keep alongside overflow-wrap:anywhere
+  fireEvent.click(screen.getByText('확인된 원문 2건 보기'))
+  const items = screen.getAllByRole('listitem')
+  expect(items.length).toBeGreaterThan(0)
+  for (const item of items) {
+    expect(item.className).toContain('break-keep')
+  }
+})

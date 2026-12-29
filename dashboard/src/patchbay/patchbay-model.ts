@@ -913,7 +913,7 @@ export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, 
 
 /** Whether a new cable starts out passing over the Keeper that caused the event: it does where the event picks one
  *  member of a group, so the one that rang is not handed its own event. */
-function skipsActorAtFirst(toJack: string): boolean {
+export function skipsActorAtFirst(toJack: string): boolean {
   const port = parseInJack(toJack)?.port.kind
   return port === 'group_dispatch_one' || port === 'group_route_owner'
 }

@@ -1,0 +1,60 @@
+id = "review-join"
+revision = "0.1.0"
+title = "합의 대조"
+ui_category = "analysis"
+contributions = ["observe"]
+runtime = "host_process"
+command = ["python3", "-I", "worker.py", "--max-reply-bytes", "{max_reply_bytes}"]
+
+[world.outputs.review_state]
+lanes = ["reviews"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+refresh_policy = "source_changes"
+binding_schema = '''{
+  "type": "object", "required": ["sources"], "additionalProperties": false,
+  "properties": {
+    "sources": {
+      "type": "array", "minItems": 1, "maxItems": 1,
+      "description": "현재의 요청과 검토를 모두 담은 스냅샷 또는 이름 붙은 Lane 출력 한 개",
+      "items": {
+        "type": "object",
+        "oneOf": [
+          {
+            "type": "object", "required": ["source_id", "kind", "path"], "additionalProperties": false,
+            "properties": {
+              "source_id": {"type": "string", "minLength": 1},
+              "kind": {"type": "string", "const": "snapshot_file"},
+              "path": {"type": "string", "minLength": 1}
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["source_id", "kind", "installation_id", "output_id", "selection"],
+            "properties": {
+              "source_id": {"type": "string", "minLength": 1},
+              "kind": {"type": "string", "const": "lane_output"},
+              "installation_id": {"type": "string", "minLength": 1},
+              "output_id": {"type": "string", "minLength": 1},
+              "selection": {"type": "string", "const": "latest_completed"}
+            }
+          }
+        ]
+      }
+    }
+  }
+}'''
+presentation = '''{
+  "description": "마지막으로 읽은 원장의 검토 현황입니다. 파일 변경 직후에는 상태 갱신을 누르세요. 집행 전 원장과 권한을 다시 확인하세요.",
+  "readings": [
+    {"lane_id": "register", "path": ["total"], "label": "최근 관측의 요청", "format": "text"},
+    {"lane_id": "register", "path": ["agreed"], "label": "검토 일치", "format": "text"},
+    {"lane_id": "register", "path": ["attention"], "label": "추가 확인", "format": "text"},
+    {"lane_id": "register", "path": ["reference"], "label": "대조한 원장 사본 참조", "format": "text"},
+    {"lane_id": "reviews", "path": ["state"], "label": "관측 당시 검토 상태", "format": "text"},
+    {"lane_id": "reviews", "path": ["reason"], "label": "확인할 내용", "format": "text"}
+  ]
+}'''

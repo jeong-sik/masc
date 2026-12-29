@@ -97,6 +97,8 @@ export interface RackMoves {
   /** Opens `patch` as a patch no one has saved yet. */
   readonly startNew: (patch: PatchbayPatch) => void
   readonly createFromForm: () => void
+  /** Like creating from the form, preserve the user's current edits until they decide. */
+  readonly openRecipe: (patch: PatchbayPatch) => void
   readonly openTemplate: (template: PatchbayTemplate) => void
   readonly togglePreset: (preset: PatchbayPreset) => void
   readonly startWalkthrough: (track: WalkthroughTrack) => void
@@ -203,6 +205,10 @@ export function rackMoves(input: {
       openStored(patchId)
     },
     startNew,
+    openRecipe: (patch) => {
+      if (forms.keepBeforeMove() || askBeforeReplacing({ kind: 'new', patch })) return
+      startNew(patch)
+    },
     createFromForm: () => {
       if (forms.newPatch === null || forms.keepEntry()) return
       const slug = forms.newPatch.slug.trim().toLowerCase()

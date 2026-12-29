@@ -7,9 +7,9 @@ on:
         type: string
         required: false
       mode:
-        description: Build images, local macOS machine workers, local macOS radio programs, or verify the actual machine host lifecycle
+        description: Test one package protocol, build images or macOS workers, or verify the machine host lifecycle
         type: choice
-        options: [images, macos_workers, macos_radio, host_lifecycle]
+        options: [images, package_test, macos_workers, macos_radio, host_lifecycle]
         default: images
       scope:
         description: Package set to build
@@ -17,14 +17,14 @@ on:
         options: [all, machines]
         default: all
       package:
-        description: Optional exact package directory for an images-only build
+        description: Exact package directory (required for package_test, optional for images)
         type: string
         required: false
 permissions:
   contents: read
 jobs:
   packages:
-    if: inputs.mode == 'images'
+    if: inputs.mode == 'images' || inputs.mode == 'package_test'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
@@ -44,9 +44,23 @@ jobs:
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
+      # A host-process observer such as review-join has no image to discover.
+      - name: Test one package without building images
+        if: inputs.mode == 'package_test'
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && -f "addons/$PACKAGE/lane.toml" ]] ||
+            { echo 'Choose a package directory under addons/' >&2; exit 1; }
+          file="addons/tests/test_${PACKAGE//-/_}.py"
+          test -f "$file" || { echo "No standalone protocol test at $file" >&2; exit 1; }
+          python3 -I scripts/ci/run_tests_without_skips.py "$file"
       - name: Test package protocols
+        if: inputs.mode == 'images'
         run: scripts/ci/addon-tests-each-file.sh -v
       - id: discover
+        if: inputs.mode == 'images'
         env:
           PACKAGE_SCOPE: ${{ inputs.scope }}
           SELECTED_PACKAGE: ${{ inputs.package }}
@@ -80,6 +94,7 @@ jobs:
               output.write('source_sha=' + source_sha + '\n')
           PY
   image:
+    if: inputs.mode == 'images'
     needs: packages
     strategy:
       fail-fast: false

@@ -52,6 +52,8 @@ p { color: var(--fg-2); }
 }
 .scope { padding-block: var(--sp-2); border-block: 1px solid var(--line-2); }
 .scope button { background: transparent; flex: none; min-height: 36px; padding: 5px 10px; }
+.recipe-example { height: clamp(34rem, 82dvh, 54rem); }
+.recipe-example-toml { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(19rem, 27%); gap: var(--sp-4); align-items: start; }
 .trace { grid-template-columns: minmax(17rem, 24%) minmax(0, 1fr); }
 .bench, .panel { display: grid; min-width: 0; gap: var(--sp-4); }

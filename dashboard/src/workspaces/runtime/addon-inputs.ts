@@ -216,6 +216,12 @@ export const candidateLabel = (candidate: InputCandidate): string =>
 
 export type NonLaneSourceKind = Exclude<RackSourceKind, 'lane_output'>
 
+export function snapshotPathProblem(path: string): string | null {
+  if (path.trim() === '') return '스냅샷 파일 경로를 적어 주세요.'
+  if (!path.trim().startsWith('/')) return 'snapshot_file 경로는 / 로 시작하는 절대 경로여야 합니다.'
+  return null
+}
+
 /** Flat scalar non-`lane_output` source kinds accepted by `Lane_addon_sources.parse` and `Lane_addon_binding_edit`. */
 export const NON_LANE_SOURCE_KINDS: readonly NonLaneSourceKind[] = [
   'snapshot_file',

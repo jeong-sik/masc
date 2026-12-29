@@ -1,11 +1,47 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ChangeEvent } from 'react'
 import { RefreshButton } from '../../components/primitives'
 import { apiGet } from '../../core'
 import { html } from '../../lib/html'
 import { useKeeperRead } from '../keepers/keeper-read'
 import { decodePackagePreview, previewUrl, type PackagePreview } from './addon-attach'
-import { matchesPackagePreview, type CatalogPackage, type DeclarationPackageRef } from './addon-catalog'
+import { matchesPackagePreview, type CatalogPackage, type DeclarationPackageRef, type InitialSnapshot } from './addon-catalog'
 import { ImpactChanges } from './addon-impact-view'
+
+/** The host reads the file only when enabled. A new snapshot binding is
+ * reviewed as part of its declaration before it can start a worker. */
+export function SnapshotRegistration({ value, change, disabled }: {
+  readonly value: InitialSnapshot | undefined
+  readonly change: (next: InitialSnapshot | undefined) => void
+  readonly disabled: boolean
+}) {
+  return html`
+    <div className="la-new-snapshot">
+      <label>
+        <input type="checkbox" checked=${!!value} disabled=${disabled}
+          onChange=${(e: ChangeEvent<HTMLInputElement>) => change(e.currentTarget.checked ? { sourceId: '', path: '' } : undefined)} />
+        스냅샷 파일 연결
+      </label>
+      ${value && html`
+        <p className="la-instructions">
+          스냅샷 입력을 받는 패키지에만 연결하세요. 꺼진 상태로 등록됩니다.
+          켜면 서버가 이 파일을 보관하고 내용을 패키지에 전달합니다.
+        </p>
+        <div className="la-creation">
+          <label>스냅샷 소스 ID
+            <input type="text" disabled=${disabled} value=${value.sourceId} placeholder="파일의 source_id"
+              autoCapitalize="off" spellCheck=${false} onChange=${(e: ChangeEvent<HTMLInputElement>) =>
+                change({ ...value, sourceId: e.currentTarget.value })} />
+          </label>
+          <label>서버의 스냅샷 경로
+            <input type="text" disabled=${disabled} value=${value.path} placeholder="/path/to/snapshot.json"
+              autoCapitalize="off" spellCheck=${false} onChange=${(e: ChangeEvent<HTMLInputElement>) =>
+                change({ ...value, path: e.currentTarget.value })} />
+          </label>
+        </div>
+      `}
+    </div>
+  `
+}
 
 interface RegistrationProps {
   readonly source: DeclarationPackageRef

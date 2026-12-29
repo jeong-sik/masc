@@ -139,9 +139,14 @@ export interface PackageRegistration {
   readonly arguments: readonly string[]
 }
 
-/** `runsOnHost`: the operator allowed this file to run directly on this computer. It holds for the named path only. */
+export interface InitialSnapshot {
+  readonly sourceId: string
+  readonly path: string
+}
+
+/** An operator's host permission and the input they chose belong to that manifest path alone. */
 export type DeclarationPackageRef =
-  | { readonly kind: 'manifest_path'; readonly manifestPath: string; readonly runsOnHost: boolean }
+  | { readonly kind: 'manifest_path'; readonly manifestPath: string; readonly runsOnHost: boolean; readonly snapshot?: InitialSnapshot }
   | { readonly kind: 'package'; readonly packageName: string; readonly arguments?: readonly string[] }
 
 export interface InitialDeclarationInput {
@@ -239,16 +244,16 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
   const runId = input.runId.trim() || DEFAULT_RUN_ID
   const args = input.source.kind === 'package' ? input.source.arguments : undefined
   const runsOnHost = input.source.kind === 'package' || input.source.runsOnHost
+  const snapshot = input.source.kind === 'manifest_path' ? input.source.snapshot : undefined
   const sourceLine = input.source.kind === 'manifest_path'
     ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
     : `package = ${tomlBasicString(input.source.packageName)}`
   const study = input.source.kind === 'package' && input.source.packageName === QUIZ_PACKAGE ? input.study : undefined
   // Empty grants make both the model action and its results operator-only.
   const privateStudio = input.source.kind === 'package' && input.source.packageName === THEME_STUDIO_PACKAGE
-  const sources = input.source.kind === 'package' && input.source.packageName === VST_PHRASE_PACKAGE
-    ? ['[[binding.sources]]', `source_id = "${VST_PHRASE_PACKAGE}"`, 'kind = "snapshot_file"',
-      `path = ${tomlBasicString(input.vstSnapshotPath?.trim() ?? '')}`]
-    : ['sources = []']
+  const bindingSnapshot = input.source.kind === 'package' && input.source.packageName === VST_PHRASE_PACKAGE
+    ? { sourceId: VST_PHRASE_PACKAGE, path: input.vstSnapshotPath ?? '' }
+    : snapshot
   const binding = study ? [
     `language = ${tomlBasicString(study.language.trim())}`,
     `timezone = ${tomlBasicString(studyZoneOf(study.timezone) ?? study.timezone.trim())}`,
@@ -261,12 +266,18 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
   return [
     `id = ${tomlBasicString(id)}`,
     `run_id = ${tomlBasicString(runId)}`,
+    ...(snapshot ? ['enabled = false'] : []),
     ...(runsOnHost ? ['operator_authority = true'] : []),
     sourceLine,
     ...(args?.length ? [`arguments = [${args.map(tomlBasicString).join(', ')}]`] : []),
     '',
     '[binding]',
-    ...sources,
+    ...(bindingSnapshot ? [
+      '[[binding.sources]]',
+      `source_id = ${tomlBasicString(bindingSnapshot.sourceId.trim())}`,
+      'kind = "snapshot_file"',
+      `path = ${tomlBasicString(bindingSnapshot.path.trim())}`,
+    ] : ['sources = []']),
     ...(privateStudio ? ['records = []'] : []),
     ...binding,
     '',

@@ -1,0 +1,11 @@
+# This declaration is a template. Choose the two absolute paths before registration.
+id = "joint-review"
+run_id = "contracts"
+manifest_path = "/path/to/masc/addons/review-join/lane.toml"
+operator_authority = true
+enabled = false
+
+[[binding.sources]]
+source_id = "contracts"
+kind = "snapshot_file"
+path = "/path/to/exports/contracts.json"

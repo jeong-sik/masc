@@ -517,6 +517,38 @@ contributions = ["observe"]
   check bool "the executable is not a place for the limit" true
     (Result.is_error (load host {|["{max_reply_bytes}", "worker"]|})))
 
+let review_join_takes_one_register () = with_directory (fun _ packages directory ->
+  let manifest = repo_file "addons/review-join/lane.toml" in
+  write (Filename.concat packages "lane.toml")
+    (In_channel.with_open_bin manifest In_channel.input_all);
+  let path = Filename.concat directory "joint-review.toml" in
+  let load sources =
+    write path (declaration ~id:"joint-review" ~run_id:"contracts"
+      ~extra:"operator_authority = true\nenabled = false" ("[binding]\n" ^ sources));
+    load_declaration ~path
+  in
+  let snapshot = {|[[binding.sources]]
+source_id = "contracts"
+kind = "snapshot_file"
+path = "/data/register.json"
+|} in
+  let upstream = {|[[binding.sources]]
+source_id = "erp"
+kind = "lane_output"
+installation_id = "ledger"
+selection = "latest_completed"
+|} in
+  let from_file = unwrap (load snapshot) in
+  check bool "a new register stays off until enabled" false from_file.enabled;
+  let from_lane = unwrap (load (upstream ^ "output_id = \"current-reviews\"\n")) in
+  check bool "changing the register replaces the worker input" false
+    (String.equal from_file.revision from_lane.revision);
+  check bool "an empty binding is not a register" true
+    (Result.is_error (load "sources = []\n"));
+  check bool "must select a named output" true (Result.is_error (load upstream));
+  check bool "two registers cannot be treated as one export" true
+    (Result.is_error (load (snapshot ^ upstream ^ "output_id = \"current-reviews\"\n"))))
+
 (* The host manifests of the DOS and MSX machines run the same workers as their
    container manifests. A revision, tool or port change to one fails here until
    the other follows; they differ in execution and in how the worker is told
@@ -2639,6 +2671,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "the shipped DOS world declares an enforceable binding contract" `Quick shipped_dos_world_declares_its_binding_contract;
      test_case "a persistent host process receives its state directory as one argument" `Quick native_persistent_state_is_a_declared_argument;
      test_case "a worker receives its reply limit as an argument" `Quick a_worker_receives_its_reply_limit_as_an_argument;
+     test_case "review join takes one complete register" `Quick review_join_takes_one_register;
      test_case "the DOS and MSX host manifests differ only in execution and state argument" `Quick machine_host_manifests_differ_only_in_execution_and_state_argument;
      test_case "the operator quiz binding contract" `Quick operator_quiz_binding_contract;
      test_case "the operator quiz worker speaks the host contract" `Quick operator_quiz_worker_speaks_the_host_contract;

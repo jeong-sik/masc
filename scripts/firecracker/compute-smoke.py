@@ -92,8 +92,10 @@ remote_root = "/masc-work"
         assert machines[0]["id"] == "firecracker-proof", machines
         free = capacity()
         assert (free["available_cpus"], free["available_memory_mib"]) == (1, 512), free
-        await_result(lambda: not inventory())
-        assert capacity() == before
+        # The launcher rejects an inventory snapshot that overlaps removal.
+        # The worker returns capacity only once that removal has completed.
+        await_result(lambda: capacity() == before)
+        assert not inventory(), "returned capacity still has an allocated workspace"
         print(f"Workspace {stage} tools {elapsed:.3f}s, returned by {time.monotonic()-started:.3f}s")
         return machines[0]["generation"]
 

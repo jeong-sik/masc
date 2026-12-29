@@ -247,13 +247,31 @@ type snapshot =
   ; queue_length : int
   }
 
-let snapshot t =
-  let { Seat_order_laws.allowance; held; _ } as seats =
-    Stdlib.Mutex.protect t.mutex (fun () -> t.seats)
-  in
+let read_seats t = Stdlib.Mutex.protect t.mutex (fun () -> t.seats)
+
+let capacity ({ Seat_order_laws.allowance; held; _ } as seats) =
   { max_slots = allowance
   ; active = held
   ; available = Int.max 0 (allowance - held)
   ; queue_length = Seat_order_laws.waiting_count seats
+  }
+;;
+
+let snapshot t = capacity (read_seats t)
+
+type wait_snapshot =
+  { usage : snapshot
+  ; queue_class : Admission_class.t
+  ; same_class : int
+  ; priority_run_limit : int option
+  }
+
+let wait_snapshot ~queue_class t =
+  let seats = read_seats t in
+  let line = Seat_order_laws.line_of queue_class seats in
+  { usage = capacity seats
+  ; queue_class
+  ; same_class = List.length (Seat_order_laws.waiting_in line)
+  ; priority_run_limit = seats.run_limit
   }
 ;;

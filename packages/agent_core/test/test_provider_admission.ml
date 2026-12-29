@@ -284,20 +284,26 @@ let test_legacy_holder_preserves_the_physical_ceiling () =
         (* The new account has room. Only the physical endpoint blocks
            this call. Raising before joining must leave the first waiter
            in place, and no permit or second waiter of our own. *)
-        let exception Observed of Slot_scheduler.snapshot in
+        let exception Observed of Slot_scheduler.wait_snapshot in
         let on_wait = function
           | [ [ () ], snapshot ] -> raise (Observed snapshot)
           | _ -> fail "one blocked seat source"
         in
-        (match Provider_admission.take_first_seat_until ~on_wait
-                 ((), Provider_admission.Endpoint_seats current) Seq.empty with
-         | exception Observed s ->
-           check (triple int int int) "the physical holder and the existing waiter"
-             (1, 1, 1) (s.max_slots, s.active, s.queue_length)
-         | Ok (_, seat) ->
-           Provider_admission.release_seat seat;
-           fail "the physical endpoint was full"
-         | Error _ -> fail "no refusing source");
+        let observe admission_class =
+          let source = Provider_admission.Endpoint_seats { current with admission_class } in
+          match Provider_admission.take_first_seat_until ~on_wait ((), source) Seq.empty with
+          | exception Observed s ->
+            check (triple int int int) "the physical holder and the existing waiter"
+              (1, 1, 1) (s.usage.max_slots, s.usage.active, s.usage.queue_length);
+            check (option int) "the scheduler uses strict order" None s.priority_run_limit;
+            s.same_class
+          | Ok (_, seat) ->
+            Provider_admission.release_seat seat;
+            fail "the physical endpoint was full"
+          | Error _ -> fail "no refusing source"
+        in
+        check int "the standard line includes the existing request" 1 (observe Standard);
+        check int "the background line excludes it" 0 (observe Background);
         check int "the failed observation added no waiter" 1
           (Option.get (Provider_admission.snapshot_for ~config:legacy)).queue_length;
         (match seat_now (Provider_admission.Endpoint_seats rotated) with
@@ -313,7 +319,8 @@ let test_exact_aliases_queue_once_on_their_shared_account () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   let a = make_config ~base_url:"https://one-waiter.test"
-      ~admission_account:(account "exact-waiter-test") ~max_concurrent_requests:1 () in
+      ~admission_account:(account "exact-waiter-test") ~max_concurrent_requests:1
+      ~admission_priority_run_limit:3 () in
   let b = { a with api_key = Secret.of_string "another-key" } in
   let source name config = name, Provider_admission.Endpoint_seats config in
   let _, holder = take_first_seat (source "a" a) [] in
@@ -336,7 +343,8 @@ let test_exact_aliases_queue_once_on_their_shared_account () =
   match !waits with
   | [[names, snapshot]] ->
     check (list string) "the aliases appear in one queue, in order" ["a"; "b"] names;
-    check int "queue count precedes our own enqueue" 0 snapshot.queue_length
+    check int "queue count precedes our own enqueue" 0 snapshot.usage.queue_length;
+    check (option int) "the account's actual grant limit" (Some 3) snapshot.priority_run_limit
   | _ -> fail "expected one observation of the shared queue"
 ;;
 

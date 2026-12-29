@@ -13,7 +13,7 @@ type seats =
   | Refused_before_seat
 
 type 'slot wait =
-  { queues : ('slot list * Llm_provider.Slot_scheduler.snapshot) list
+  { queues : ('slot list * Llm_provider.Slot_scheduler.wait_snapshot) list
   ; held_count : int
   ; postponed_count : int
   }

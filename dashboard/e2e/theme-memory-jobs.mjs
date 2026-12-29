@@ -102,7 +102,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   // A stage notice asks the status again, without a map or writer read.
   const ids = ['candidate-a', slot]
   const atStart = {
-    queues: [{ slot_ids: ids, active: 3, max_slots: 3, already_waiting: 12 }],
+    queues: [{ slot_ids: ids, active: 3, max_slots: 3, already_waiting: 12,
+      queue_class: 'background', same_class: 5, priority_run_limit: null }],
     held: 2, postponed: 1,
   }
   owner = {
@@ -115,7 +116,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await queues.waitFor()
   assert.equal(await queues.getByRole('listitem').count(), 1)
   assert.deepEqual(await queues.locator('code').allTextContents(), ids)
-  assert.deepEqual(await values(), [2, 3, 3, 12, 2, 1])
+  assert.deepEqual(await values(), [2, 3, 3, 12, 5, 2, 1])
   assert(await fits())
   assert(await onTarget(point))
   await capture(page, size + '-memory-jobs-waiting')

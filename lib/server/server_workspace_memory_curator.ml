@@ -1134,12 +1134,17 @@ module Status = struct
         match stage with
         | Choosing_slot -> `Assoc [ "kind", `String "choosing" ]
         | Waiting_for_slot { queues; held_count; postponed_count } ->
-          let queue (ids, (snapshot : Llm_provider.Slot_scheduler.snapshot)) =
+          let queue (ids, (snapshot : Llm_provider.Slot_scheduler.wait_snapshot)) =
             `Assoc
               [ "slot_ids", `List (List.map (fun id -> `String id) ids)
-              ; "active", `Int snapshot.active
-              ; "max_slots", `Int snapshot.max_slots
-              ; "already_waiting", `Int snapshot.queue_length
+              ; "active", `Int snapshot.usage.active
+              ; "max_slots", `Int snapshot.usage.max_slots
+              ; "already_waiting", `Int snapshot.usage.queue_length
+              ; "queue_class", `String (Llm_provider.Admission_class.to_string snapshot.queue_class)
+              ; "same_class", `Int snapshot.same_class
+              ; "priority_run_limit", (match snapshot.priority_run_limit with
+                  | None -> `Null
+                  | Some limit -> `Int limit)
               ]
           in
           `Assoc

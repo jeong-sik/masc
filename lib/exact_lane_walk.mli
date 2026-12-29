@@ -34,7 +34,7 @@ type seats =
           one. *)
 
 type 'slot wait =
-  { queues : ('slot list * Llm_provider.Slot_scheduler.snapshot) list
+  { queues : ('slot list * Llm_provider.Slot_scheduler.wait_snapshot) list
       (** The slots sharing each initial wait and that scheduler's
           occupancy just before joining. *)
   ; held_count : int  (** Slots passed on a stated deadline in this walk. *)

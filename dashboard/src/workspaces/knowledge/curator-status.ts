@@ -16,13 +16,20 @@ const CoverageSchema = Schema.Struct({
   omitted_neighbors: Schema.NonNegativeInt,
 })
 
+const QueueSchema = Schema.Struct({
+  slot_ids: Schema.NonEmptyArray(Schema.NonEmptyString),
+  active: Schema.NonNegativeInt,
+  max_slots: Schema.Int.pipe(Schema.positive()),
+  already_waiting: Schema.NonNegativeInt,
+  queue_class: Schema.Literal('priority', 'standard', 'background'),
+  same_class: Schema.NonNegativeInt,
+  priority_run_limit: Schema.NullOr(Schema.Int.pipe(Schema.positive())),
+})
+type Queue = Schema.Schema.Type<typeof QueueSchema>
 const WaitSchema = Schema.Struct({
-  queues: Schema.NonEmptyArray(Schema.Struct({
-    slot_ids: Schema.NonEmptyArray(Schema.NonEmptyString),
-    active: Schema.NonNegativeInt,
-    max_slots: Schema.NonNegativeInt,
-    already_waiting: Schema.NonNegativeInt,
-  })),
+  queues: Schema.NonEmptyArray(QueueSchema.pipe(
+    Schema.filter<Queue>(q => q.same_class <= q.already_waiting),
+  )),
   held: Schema.NonNegativeInt,
   postponed: Schema.NonNegativeInt,
 })
@@ -129,6 +136,10 @@ function currentStage(stage: Schema.Schema.Type<typeof StageSchema>) {
   }
 }
 
+const admissionClassWords: Record<Queue['queue_class'], string> = {
+  priority: '우선', standard: '일반', background: '백그라운드',
+}
+
 // Several models can share one account or endpoint. Only the actual
 // admission decision knows which queues were occupied on this attempt.
 function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof WaitSchema>) {
@@ -137,14 +148,18 @@ function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof Wai
     <dd>
       <ul className="kn-curator-queues" aria-label="대기 직전의 실행 대기열">
         ${queues.map((queue, i) => html`<li key=${i}>
-          <span>사용 중 ${count(queue.active)} / ${count(queue.max_slots)}자리 · 기존 대기 ${count(queue.already_waiting)}건</span>
+          <strong>사용 중 ${count(queue.active)} / ${count(queue.max_slots)}자리 · 기존 대기 ${count(queue.already_waiting)}건</strong>
+          <span>같은 등급(${admissionClassWords[queue.queue_class]}) 대기 ${count(queue.same_class)}건</span>
+          <span>연속 우선 배정 한도 ${queue.priority_run_limit === null
+            ? '없음'
+            : html`${count(queue.priority_run_limit)}회`}</span>
           ${queue.slot_ids.map((id, j) => html`<code key=${j}>${id}</code>`)}
         </li>`)}
       </ul>
       <div className="kn-curator-limits">
-        <span>다른 작업도 포함한 수치입니다.</span>
-        ${held > 0 && html`<span>재시도 시각을 기다리는 후보 ${count(held)}개</span>`}
-        ${postponed > 0 && html`<span>우선순위에 따라 미룬 후보 ${count(postponed)}개</span>`}
+        <span>대기 시작 당시의 수치로, 다른 작업도 포함합니다.</span>
+        ${held > 0 && html`<span>재시도 시각 전이라 건너뛴 후보 ${count(held)}개</span>`}
+        ${postponed > 0 && html`<span>이번 순서에서 미룬 후보 ${count(postponed)}개</span>`}
       </div>
     </dd>
   </div>`

@@ -114,8 +114,10 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   expect(view.container.querySelector('code')).toBeNull()
   expect(view.queryByRole('list')).toBeNull()
   const queues = [
-    { slot_ids: [slot, 'another-model'], active: 3, max_slots: 3, already_waiting: 8 },
-    { slot_ids: ['separate-client'], active: 1, max_slots: 1, already_waiting: 0 },
+    { slot_ids: [slot, 'another-model'], active: 3, max_slots: 3, already_waiting: 8,
+      queue_class: 'background', same_class: 6, priority_run_limit: 4 },
+    { slot_ids: ['separate-client'], active: 2, max_slots: 1, already_waiting: 0,
+      queue_class: 'background', same_class: 0, priority_run_limit: null },
   ]
   answer = walking(waiting, { kind: 'waiting_for_slot', at_start: { queues, held: 2, postponed: 1 } })
   act(() => { rereadMountedViews() })
@@ -125,9 +127,17 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
     counts: Array.from(row.querySelectorAll('data'), datum => Number(datum.value)),
   }))).toEqual(queues.map(queue => ({
     ids: queue.slot_ids,
-    counts: [queue.active, queue.max_slots, queue.already_waiting],
+    counts: [queue.active, queue.max_slots, queue.already_waiting, queue.same_class,
+      ...(queue.priority_run_limit === null ? [] : [queue.priority_run_limit])],
   })))
   expect(since()).toBe(waiting)
+  answer = walking(waiting, { kind: 'waiting_for_slot', at_start: {
+    queues: [{ ...queues[0], already_waiting: 1, same_class: 2 }], held: 0, postponed: 0,
+  } })
+  act(() => { rereadMountedViews() })
+  await waitFor(() => expect(view.container.querySelector('.kn-notice--warn')).not.toBeNull())
+  expect(view.queryByRole('list')).toBeNull()
+  expect(view.container.querySelector('code, data')).toBeNull()
   answer = walking(started, { kind: 'http', slot_id: slot })
   fireEvent.click(view.getByRole('button'))
   await waitFor(() => expect(since()).toBe(started))

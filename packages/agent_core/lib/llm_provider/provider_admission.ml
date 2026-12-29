@@ -442,7 +442,9 @@ let wait_for_first_seat ?on_wait first_full rest_full =
          report
            (List.map
               (fun ((owner, full), sharing) ->
-                 owner :: List.map fst sharing, Slot_scheduler.snapshot (blocked_scheduler_of full))
+                 let snapshot = Slot_scheduler.wait_snapshot ~queue_class:full.queue_class
+                     (blocked_scheduler_of full) in
+                 owner :: List.map fst sharing, snapshot)
               groups))
       on_wait;
     let wait (initial, sharing) () = wait_group initial sharing in

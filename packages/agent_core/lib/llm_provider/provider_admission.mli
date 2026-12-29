@@ -235,7 +235,7 @@ val take_first_seat
     They are neither a queue position nor a reservation. The callback
     must not block. If it raises, no permit or waiter is left behind. *)
 val take_first_seat_until
-  :  ?on_wait:(('owner list * Slot_scheduler.snapshot) list -> unit)
+  :  ?on_wait:(('owner list * Slot_scheduler.wait_snapshot) list -> unit)
   -> 'owner * seat_source
   -> ('owner * seat_source, 'reason) result Seq.t
   -> ('owner * seat, 'reason) result

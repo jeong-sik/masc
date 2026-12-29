@@ -488,8 +488,10 @@ During search planning or classification, the owner reports the current
 step and its start time. When every offered seat is busy, the provider
 reports the candidates sharing each initial queue. Each row records the
 active count, capacity and number already waiting on that scheduler,
-just before the Curator joins. This includes other work. It gives no
-position, ETA or prediction of which model will answer. The walk also
+just before the Curator joins. The same scheduler state supplies the
+request's class, how many waiters are in that class and the active
+priority run limit (`null` for strict ordering). Counts include other work.
+They cannot predict position, ETA or which model will answer. The walk also
 reports how many candidates it has passed on stated deadlines and how
 many it left for later in the current offer. A free seat or a refusal
 before joining reports no wait. These details are operator-only, and

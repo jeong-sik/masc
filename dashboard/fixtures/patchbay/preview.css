@@ -105,7 +105,7 @@ p[data-outcome] { padding: var(--sp-3); border-left: 3px solid currentColor; bac
 [data-verdict="reject"] :is(h2, span) { color: var(--err-fg); }
 p:is([data-outcome="unmatched"], [data-outcome="closed"], [data-outcome="dynamic"]),
 [data-verdict="waiting"] :is(h2, span) { color: var(--warn-fg); }
-p:is([data-outcome="matched"], [data-outcome="received"], [data-outcome="reply"], [data-outcome="passed"]),
+p:is([data-outcome="matched"], [data-outcome="received"], [data-outcome="reply"], [data-outcome="passed"], [data-outcome="moved"]),
 [data-verdict="approve"] :is(h2, span) { color: var(--ok-fg); }
 .records button { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; text-align: left; }
 .records strong { grid-column: 1 / -1; }
@@ -227,6 +227,7 @@ dialog img { display: block; }
   .row label, .row button { flex: 1 1 100%; }
   .records { gap: 8px; }
   nav:has(a:nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; }
+  nav a:nth-child(odd):last-child { grid-column: 1 / -1; }
   .pictures[data-mode="pair"], .pictures[data-mode="desktop"] { grid-template-columns: minmax(0, 1fr); }
   .pictures[data-mode="pair"] figure:last-child { order: -1; }
   .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }

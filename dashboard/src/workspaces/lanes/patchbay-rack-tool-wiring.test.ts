@@ -14,6 +14,8 @@ const rule = { keeper, writers: ['guest'], ask: ['posts_elsewhere'] }
 const policy = { readable: true, problems: [], writers: rule.writers, effects: ['posts_elsewhere', 'runs_code', 'answers_here'] }
 const from = 'keeper:b-1.out.tool_input'
 const to = 'keeper:b-1.in.tool_run'
+const bundled = { ...newCable([], from, to), id: 'all-work', judge: 'team', gate: 'approval_clear' }
+const team = { id: 'team', order: null, instructions: 'Review the request.' }
 const click = async (control: Element) => { await act(async () => { fireEvent.click(control) }) }
 const input = async (control: Element, value: string) => {
   await act(async () => { fireEvent.input(control, { target: { value } }) })
@@ -111,6 +113,118 @@ describe('connecting a Keeper to a patch judge', () => {
       judges: [{ id: existing.id, instructions: existing.instructions }],
       cables: [{ from: 'keeper:b-2.out.tool_input', to: 'keeper:b-2.in.tool_run', when: 'effect:answers_here', judge: existing.id }],
     })
+  })
+
+  it('splits one effect out of all calls without opening its gate, and retries the same draft after a failed save', async () => {
+    const data = snapshot({ cables: [bundled], judges: [team, { id: 'code', order: null, instructions: 'Check code.' }] })
+    const transport = makeMockTransport([])
+    const save = vi.mocked(transport.savePatch)
+    save.mockResolvedValueOnce(ok({ kind: 'storage_failure', reason: 'disk_full' }))
+    await mountRack(data, { transport })
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    const start = () => panel.getByRole('button', { name: '이 작업만 분리' })
+    await click(start())
+    const chooseTarget = () => panel.getByRole('combobox', { name: '패치 심판' })
+    expect(document.activeElement).toBe(chooseTarget())
+    expect(panel.queryByRole('option', { name: 'team' })).toBeNull()
+    await select(chooseTarget(), 'code')
+    await click(panel.getByRole('button', { name: '분리 취소' }))
+    expect(document.activeElement).toBe(start())
+    expect(leavePage()).toBe(false)
+    await click(start())
+    const apply = panel.getByRole('button', { name: '초안에서 분리' })
+    expect(apply).toHaveProperty('disabled', true)
+    await select(chooseTarget(), 'code')
+    await click(apply)
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'code')
+    expect(leavePage()).toBe(true)
+    expect(save).not.toHaveBeenCalled()
+    await click(saveButton())
+    expect(leavePage()).toBe(true)
+    expect(saveButton().disabled).toBe(false)
+    const original = data.patches[0]!
+    expect(save).toHaveBeenCalledWith(original.id, expect.any(String), false, original.revision)
+    const toml = save.mock.calls[0]![1]
+    expect(parseToml(toml)).toMatchObject({
+      outside_text: [rule],
+      cables: [
+        { id: bundled.id, from, to, judge: team.id, gate: bundled.gate, when: 'effect:posts_elsewhere,answers_here' },
+        { from, to, judge: 'code', gate: bundled.gate, when: 'effect:runs_code' },
+      ],
+    })
+    await click(saveButton())
+    expect(save.mock.calls[1]).toEqual(save.mock.calls[0])
+  })
+
+  it('resumes a split with a new judge and keeps only the other selected effects on the old cable', async () => {
+    const saves: Array<{ id: string; toml: string }> = []
+    const data = snapshot({
+      cables: [{ ...bundled, gate: 'false', whenFilter: 'effect:posts_elsewhere,runs_code' }], judges: [team],
+    })
+    await mountRack(data, { savedCalls: saves })
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    await click(panel.getByRole('button', { name: '이 작업만 분리' }))
+    await click(panel.getByRole('button', { name: '새 심판 만들기' }))
+    await input(panel.getByTestId('pb-judge-id'), 'inspect')
+    await input(panel.getByTestId('pb-judge-instructions'), 'Only review commands.')
+    await leaveRack()
+    await mountRack(data, { savedCalls: saves })
+    expect(q('pb-judge-instructions')).toHaveProperty('value', 'Only review commands.')
+    await click(q('pb-judge-add')!)
+    expect(q('pb-cable-judge')).toHaveProperty('value', 'inspect')
+    expect(saves).toEqual([])
+    await click(saveButton())
+    expect(saves).toHaveLength(1)
+    expect(parseToml(saves[0]!.toml)).toMatchObject({
+      judges: [{ id: team.id, instructions: team.instructions }, { id: 'inspect', instructions: 'Only review commands.' }],
+      cables: [
+        { id: bundled.id, judge: team.id, gate: 'false', when: 'effect:posts_elsewhere' },
+        { judge: 'inspect', gate: 'false', when: 'effect:runs_code' },
+      ],
+    })
+  })
+
+  it('keeps the unfinished judge without replacing a changed source, expanding new effects or overriding a peer', async () => {
+    const data = snapshot({ cables: [bundled], judges: [team] })
+    const original = data.patches[0]!
+    const next: { current: PatchbaySnapshot } = { current: data }
+    const { send, transport } = await mountListening(data, next)
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    await click(panel.getByRole('button', { name: '이 작업만 분리' }))
+    await click(panel.getByRole('button', { name: '새 심판 만들기' }))
+    await input(panel.getByTestId('pb-judge-instructions'), 'Stay with my wire.')
+    const add = () => panel.getByTestId('pb-judge-add')
+    expect(add()).toHaveProperty('disabled', false)
+    for (const change of [
+      { patches: [{ ...original, cables: [{ ...bundled, gate: null }] }] },
+      { patches: [{ ...original, cables: [] }] },
+      { outsideTextPolicy: { ...policy, effects: [...policy.effects, 'sends_to_network'] } },
+      { patches: [original, { ...original, id: 'peer' }] },
+    ]) {
+      next.current = { ...data, ...change }
+      await send(patchbayChanged())
+      await waitFor(() => expect(add()).toHaveProperty('disabled', true))
+      expect(panel.getByTestId('pb-judge-instructions')).toHaveProperty('value', 'Stay with my wire.')
+      next.current = data
+      await send(patchbayChanged())
+      await waitFor(() => expect(add()).toHaveProperty('disabled', false))
+    }
+    await click(panel.getByRole('button', { name: '취소' }))
+    expect(leavePage()).toBe(false)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
+  it.each(['effect:runs_code', 'effect:runs_code,unlisted', 'effect:'])('leaves %s to the cable editor', async whenFilter => {
+    await mountRack(snapshot({ cables: [{ ...bundled, whenFilter }], judges: [team] }))
+    const panel = await open()
+    await select(panel.getByRole('combobox', { name: '검토할 작업' }), 'runs_code')
+    expect(panel.queryByRole('button', { name: '이 작업만 분리' })).toBeNull()
+    await click(panel.getByRole('button', { name: /케이블 열기/ }))
+    expect(document.activeElement).toBe(within(container).getByRole('complementary', { name: '선택한 연결' }))
+    expect(leavePage()).toBe(false)
   })
 
   it('keeps the unfinished instructions across navigation and rechecks the Keeper and effect before saving', async () => {

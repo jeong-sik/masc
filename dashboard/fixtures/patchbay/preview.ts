@@ -9,6 +9,7 @@ import '../../src/styles/user-prefs.css'
 import '../../src/workspaces/lanes/patchbay-theme.css'
 import '../../src/workspaces/lanes/patchbay-looks.css'
 import { Rack, Trace } from './approval'
+import { SplitExample } from './split'
 import { Wiring } from './wiring'
 import { Comparison } from './comparison'
 import './preview.css'
@@ -67,6 +68,7 @@ const captures = document.getElementById('captures')
 const views = [
   { id: 'rack', name: '배선 랙', title: 'Slack 요청과 승인', description: '장치를 눌러 설정을 보고, 저장된 규칙에 시험 신호를 보내세요.' },
   { id: 'setup', name: '한 가닥 잇기', title: '작업을 검수팀에 보내기', description: '작업 제출에서 시작해 받을 팀을 고르고, 팀이 바쁠 때도 신호가 통과하는지 확인하세요.' },
+  { id: 'split', name: '작업 분리', title: '한 작업만 다른 심판에게', description: '처음에는 team-check가 세 가지 작업을 모두 맡습니다. 한 작업을 분리하고 나머지가 원래 심판에게 가는지 확인하세요.' },
   { id: 'trace', name: '신호 추적', title: '어디서 신호가 멈췄나요?', description: '기록을 선택하고 도구 호출부터 판정까지 각 단계를 눌러 보세요.' },
   ...(captures ? [{ id: 'compare', name: '화면 비교', title: '대시보드 화면 비교', description: '캡처를 누르면 커집니다. 다른 탭에서는 예시를 직접 조작할 수 있습니다.' }] : []),
 ] as const
@@ -114,6 +116,7 @@ function Example() {
       <div key=${revision}>
         <div hidden=${view?.id !== 'rack'}><${Rack} /></div>
         <div hidden=${view?.id !== 'setup'}><${Wiring} /></div>
+        <div hidden=${view?.id !== 'split'}><${SplitExample} /></div>
         <div hidden=${view?.id !== 'trace'}><${Trace} /></div>
       </div>
       ${captures && html`<${Comparison} source=${captures} active=${view?.id === 'compare'} />`}

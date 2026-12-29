@@ -285,6 +285,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const createRunListId = useId()
   const createManifestListId = useId()
   const createRunsOnHostHintId = useId()
+  const createVstPathHintId = useId()
   // A restart request cannot be withdrawn, so the tab asks first (RFC §3.6).
   const [restartConfirm, setRestartConfirm] = useState<RestartTarget | null>(null)
   const restartBtnRef = useRef<HTMLButtonElement>(null)
@@ -2001,9 +2002,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </div>
           ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
           ${creatingVst && !createDraft.tomlEditedByHand && html`
-            <label>
-              VST 스냅샷 파일 경로
-              <input className="mono" type="text" placeholder="/…/snapshot.json" required
+            <label className="ap-field">
+              <span>VST 스냅샷 파일 경로</span>
+              <input className="ap-input mono" type="text" placeholder="/…/snapshot.json" required
+                aria-describedby=${createVstPathHintId}
+                spellCheck=${false} autoCapitalize="off" autoCorrect="off"
                 value=${createDraft.vstSnapshotPath} disabled=${createBusy}
                 onInput=${(e: SyntheticEvent) => {
                   const vstSnapshotPath = (e.currentTarget as HTMLInputElement).value
@@ -2011,7 +2014,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 }}
               />
             </label>
-            <small>상대 경로는 선언 파일이 있는 폴더에서 시작합니다. ~는 홈 폴더로 바뀌지 않습니다.</small>
+            <small id=${createVstPathHintId} className="la-instructions">
+              상대 경로는 선언 파일이 있는 폴더에서 시작합니다. ~는 홈 폴더로 바뀌지 않습니다.
+            </small>
           `}
           ${creatingQuiz && !createDraft.tomlEditedByHand && html`
             <${StudyInstallFields} settings=${createDraft.study} disabled=${createBusy}

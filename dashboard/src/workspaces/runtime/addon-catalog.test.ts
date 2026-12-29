@@ -409,7 +409,10 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     const vst = (await view.findByText('VST Phrase')).closest<HTMLElement>('.la-package')!
     fireEvent.click(within(vst).getByRole('button', { name: '미리보기' }))
     fireEvent.click(await view.findByTestId('addon-preview-create-declaration'))
-    const path = view.getByLabelText('VST 스냅샷 파일 경로')
+    const path = view.getByRole('textbox', {
+      name: 'VST 스냅샷 파일 경로',
+      description: (text) => text.trim() !== '',
+    })
     const submit = view.getByTestId('addon-create-declaration-submit') as HTMLButtonElement
     expect(submit.disabled).toBe(true)
     fireEvent.input(path, { target: { value: '  ' } })

@@ -67,21 +67,31 @@ it.each([
 ] as const)('does not resend a word after a confirmed $status refusal', async ({ kind, status }) => {
   const calls: unknown[] = []
   let recovered = false
-  const here = tab(async action => {
+  const post: Post = async action => {
     calls.push(action.kind)
     if (action.kind === 'design') return page()
     return recovered ? ok({ status: 'confirmed', result: kept })
       : err({ kind, status, code: null, message: 'Request refused', retryable: false })
-  })
+  }
+  const here = tab(post)
   here.leave(bakery, remark)
+  const other = tab(post)
+  expect(other.of(bakery)[0]?.way.kind).toBe('lost')
   await here.still(bakery)
   expect(here.of(bakery)[0]?.way.kind).toBe('refused')
 
   recovered = true
+  const reopened = tab(post)
+  expect(reopened.of(bakery)[0]).toMatchObject({ ...remark, way: { kind: 'refused' } })
   here.sendAll()
-  await here.still(bakery)
-  expect(here.of(bakery)[0]?.way.kind).toBe('refused')
+  reopened.sendAll()
+  await Promise.all([here.still(bakery), reopened.still(bakery)])
   expect(calls).toEqual(['pin'])
+
+  other.sendAll()
+  await other.still(bakery)
+  expect(other.of(bakery)[0]?.way.kind).toBe('refused')
+  expect(calls).toEqual(['pin', 'design'])
 })
 
 it('says when no word is on its way any more', async () => {

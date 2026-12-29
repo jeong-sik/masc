@@ -220,7 +220,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
           if (!held.item) {
             const by = distance(held.press)
             hand.value = DONE
-            if (by) put({ draft, ...held.press.place }, { page: held.press.page, by })
+            if (by) put({ draft, ...held.press.place }, { by })
             return
           }
         }
@@ -229,7 +229,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
         if (now === null) return
         const { item, press: { place }, by } = now
         hand.value = DONE
-        put({ draft, ...place, picked: item.mark }, { page: now.press.page, by: by.peek() })
+        put({ draft, ...place, picked: item.mark }, { by: by.peek() })
       },
       // A press that has gone nowhere ends with its click.
       onLostPointerCapture(event: PointerEvent<HTMLElement>) {
@@ -246,7 +246,7 @@ export function useTouch({ board: { elements }, design, details, put }: Pinning,
         if (place === null) return
         const { clientX, clientY, timeStamp } = event
         const tap = event.detail ? { clientX, clientY, timeStamp } : undefined
-        put({ draft, ...place }, { page: event.currentTarget, tap })
+        put({ draft, ...place }, { tap })
       },
     },
   }

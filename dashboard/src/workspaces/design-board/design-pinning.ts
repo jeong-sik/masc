@@ -16,6 +16,7 @@ import { hearerOf, useStanding } from './design-mail'
 import { PinInHand, revealAfterLayout, type Reveal } from './design-pin-handle'
 import { saidBy, type Left } from './design-pins'
 import { conversation } from './design-request'
+import type { Stand } from './design-stand'
 import { guardSecondTap, type Tap } from './design-touch'
 
 /** The words that lie ready, each with the glass of its pin's head. */
@@ -54,7 +55,7 @@ export interface Pinning {
   isOn(draft: number, shot: Shot): boolean
   point(at: Pointed | null): void
   /** Sticks a new pin in. A gesture can carry the element away from the place that was pressed. */
-  put(place: Place, gesture?: { page: HTMLElement; by?: Point; tap?: Tap }): void
+  put(place: Place, gesture?: { by?: Point; tap?: Tap }): void
   readonly reveal: Reveal
   /** Leaves this word where the person points, about the element that they chose there. */
   leave(say: string): void
@@ -63,14 +64,23 @@ export interface Pinning {
   send(): void
 }
 
-export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
+export function usePinning(board: Board, lot: Lot, frame: string, stage: Stand['stage']): Pinning {
   const { pins, mail } = board
   const { design } = lot
-  const [at, point] = useState<Pointed | null>(null)
+  const [at, setAt] = useState<Pointed | null>(null)
   const pin = useRef(0)
-  // A click or drop already measured the drawing. Remember the scroll
-  // position then, before mounting the editor invalidates that layout.
+  // Whether opened by a button, a key or a drag, the editor can resize
+  // the stage. Read its scroll position before that change invalidates layout.
   const before = useRef<Point | undefined>(undefined)
+  const remember = useCallback(() => {
+    const view = stage.current
+    before.current = view ? { x: view.scrollLeft, y: view.scrollTop } : undefined
+  }, [stage])
+  const point = useCallback((next: Pointed | null) => {
+    if (next?.kind === 'place') remember()
+    else before.current = undefined
+    setAt(next)
+  }, [remember])
   const reveal = useCallback((target: HTMLElement | null) => {
     const from = before.current
     before.current = undefined
@@ -95,7 +105,7 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
       const item = result?.kind === 'found' ? result.item : undefined
       const by = item && shiftOf(item, shot, pending)
       const carried = item && by && (by.x || by.y) ? carriedBy(item.mark, by) : undefined
-      point(current => current === at ? { ...at, pending: undefined, carried } : current)
+      setAt(current => current === at ? { ...at, pending: undefined, carried } : current)
     })
   }, [at, reading, shot])
   // A worker reply or a change of ancestor concerns only the selected
@@ -104,9 +114,9 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
   const carried = pointed?.kind === 'place' ? pointed.carried : undefined
   const details = useMemo(() => computed(() => {
     const inspection = reading.value
-    const arrangement = editable && inspection?.kind === 'found' ? arrange(inspection, carried) : null
+    const arrangement = editable && inspection?.kind === 'found' ? arrange(inspection, remember, carried) : null
     return { inspection, arrangement }
-  }), [reading, editable, carried])
+  }), [reading, editable, carried, remember])
 
   const pointing = pointed !== null
   useEffect(() => {
@@ -119,14 +129,12 @@ export function usePinning(board: Board, lot: Lot, frame: string): Pinning {
     }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
-  }, [pointing])
+  }, [pointing, point])
 
   return {
     board, design, words, pointed, point, details, reveal,
     isOn: (draft, { frame, picture }) => position?.draft === draft && position.frame === frame && position.picture === picture,
     put(place, gesture) {
-      const stage = gesture?.page.closest('.db-stage')
-      before.current = stage ? { x: stage.scrollLeft, y: stage.scrollTop } : undefined
       const by = gesture?.by
       const { picked } = place
       const went = picked !== undefined && by !== undefined && (by.x !== 0 || by.y !== 0)

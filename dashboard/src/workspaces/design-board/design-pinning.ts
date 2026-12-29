@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import './design-pinning.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { isDismissEscape, isUnmodifiedKeyDown, preventRepeatedEnter } from '../../lib/keyboard'
 import type { Shot, Word } from './design-answers'
 import { arrange, ArrangeOptions, ArrangeToggle, carriedBy, MoveHandle, shiftOf, type Arrangement, type Carried } from './design-arrange'
 import type { Board } from './design-board'
@@ -253,7 +253,8 @@ function NewWord({ inspection, arrangement, cancelPending, hearer, onSay, onClos
       ${change ? html`<${ArrangeOptions} arrangement=${arrangement} />`
         : html`<div className="db-ready">
         ${READY.map(({ say, glass }) => html`
-          <button key=${say} type="button" disabled=${changed || !!cancelPending} className="db-ready-word" data-glass=${glass} onClick=${() => onSay(say)}>
+          <button key=${say} type="button" disabled=${changed || !!cancelPending} className="db-ready-word" data-glass=${glass}
+            onKeyDown=${preventRepeatedEnter} onClick=${() => onSay(say)}>
             <i aria-hidden="true" />${say}
           </button>`)}
       </div>`}

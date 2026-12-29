@@ -188,10 +188,32 @@ let parse_retained_binding json =
       let* max_reply_bytes = invalid (Lane_addon_store.binding_reply_limit fields) in
       Ok { binding_fields = fields; instance_id; run_id; committed; max_reply_bytes; read_visibility; binding_owner;
         superseded = superseded_binding fields ~instance_id ~visibility:read_visibility ~owner:binding_owner }
+(* A manual worker has no subscription address. A malformed declaration
+   could be a second producer, so never drop it as though it were manual.
+   Only identity fields need to be unique to locate a damaged record. *)
+let subscription_identity value =
+  let* fields = Lane_addon_json.object_ value in
+  let identity = List.filter (function
+    | ("instance_id" | "run_id" | "configuration"), _ -> true
+    | _ -> false) fields in
+  let* () = Lane_addon_json.unique identity in
+  let* instance = Lane_addon_json.text identity "instance_id" in
+  match List.assoc_opt "configuration" identity with
+  | None | Some `Null -> Ok (instance, None)
+  | Some owner ->
+      let* run = Lane_addon_json.text identity "run_id" in
+      let* owner = Lane_addon_json.object_ owner in
+      let ids = List.filter (fun (key, _) -> String.equal key "id") owner in
+      let* () = Lane_addon_json.unique ids in
+      let* id = Lane_addon_json.text ids "id" in
+      Ok (instance, Some (run, id))
+
 (* Judged the way configuration application judges a fault: a record that names
    its declaration and is detached holds nothing anyone waits on, so it is kept
    as evidence and refuses nothing. *)
-let check_retained_binding json = match parse_retained_binding json with
+let check_retained_binding json =
+  let* _ = subscription_identity json in
+  match parse_retained_binding json with
   | Ok (_ : retained_binding) -> Ok ()
   | Error fault when owner_is_terminal fault.fault_owner fault.fault_fields -> Ok ()
   | Error fault -> Error (retained_fault_message fault.fault_reason)

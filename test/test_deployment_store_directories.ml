@@ -503,6 +503,24 @@ let test_lane_addon_bindings () = with_lane_store (fun base root ->
   check (list (list string)) "fresh state deletes the binding alone" [[path "september"]]
     (List.map (fun (r : P.refusal) -> r.delete) refusals))
 
+let test_lane_addon_history_identity () = with_lane_store (fun base root ->
+  let path id = Filename.concat root (Lane_addon_store.binding_path id) in
+  let history id = binding ~id Detached_history in
+  let fields id = Yojson.Safe.Util.to_assoc (history id) in
+  put (path "legacy") (history "legacy");
+  put (path "misplaced") (history "original");
+  put (path "missing") (`Assoc (List.remove_assoc "instance_id" (fields "missing")));
+  put (path "duplicate") (`Assoc (fields "duplicate" @ ["instance_id", `String "other"]));
+  put (path "no-run") (`Assoc (List.remove_assoc "run_id" (fields "no-run")));
+  unchanged root (fun () ->
+    ignore (expect_refusals P.Store.Bindings ~base_path:base ~rows:5
+      [path "misplaced", P.Inventory_record; path "missing", P.Retained_binding;
+       path "duplicate", P.Retained_binding; path "no-run", P.Retained_binding]));
+  put (path "misplaced") (history "misplaced");
+  List.iter (fun id -> put (path id) (history id)) ["missing"; "duplicate"; "no-run"];
+  unchanged root (fun () ->
+    ignore (expect_refusals P.Store.Bindings ~base_path:base ~rows:5 [])))
+
 let test_lane_addon_native_claims () = with_lane_store (fun base root ->
   let claims = Filename.concat root Lane_addon_native_claim.native_claims_directory in
   Fs_compat.mkdir_p claims;
@@ -860,6 +878,8 @@ let () =
         (test_task_backlog_original_bytes exe)]);
      "lane-addon records",
      [test_case "bindings" `Quick test_lane_addon_bindings;
+      test_case "detached history still needs a matching file and a subscription address" `Quick
+        test_lane_addon_history_identity;
       test_case "native claims" `Quick test_lane_addon_native_claims;
       test_case "action receipts" `Quick test_lane_addon_actions;
       test_case "exact requests" `Quick test_lane_addon_exact_requests;

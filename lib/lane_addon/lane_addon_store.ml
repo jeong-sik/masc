@@ -1487,13 +1487,14 @@ let binding_reply_limit fields =
   match List.assoc_opt "package" fields |> inner "resources" |> inner "max_reply_bytes" with
   | Some (`Int bytes) when bytes > 0 -> Ok bytes
   | Some _ | None -> Error "retained binding names no reply limit (package.resources.max_reply_bytes)"
-let binding_matches_file path = function
-  | `Assoc fields ->
-      (match List.filter_map (function "instance_id", v -> Some v | _ -> None) fields with
-       | [`String id] ->
-           String.trim id <> "" && Filename.basename path = Filename.basename (binding_path id)
-       | _ -> false)
-  | _ -> false
+let binding_file_id ~path json =
+  let ids = match json with
+    | `Assoc fields -> List.filter_map (function "instance_id", v -> Some v | _ -> None) fields
+    | _ -> [] in
+  match ids with
+  | [`String id] when String.trim id <> "" && Filename.basename path = Filename.basename (binding_path id) ->
+      Ok id
+  | _ -> Error "retained binding needs a unique instance id matching its filename"
 
 (* One binding file, classified the same way for the whole and the
    single-instance reading. A binding removed between a listing and this read
@@ -1507,14 +1508,15 @@ let read_binding_file path =
     | Ok (Some bytes) ->
         (match Yojson.Safe.from_string bytes with
          | exception Yojson.Json_error detail -> unreadable detail
-         | json when not (binding_matches_file path json) ->
+         | json ->
              (* A conflicting name makes both the instance and the owner
                 uncertain, even if the sequence is also damaged. *)
-             unreadable "retained binding needs a unique instance id matching its filename"
-         | json ->
-             (match binding_sequence json with
-              | Ok _ -> Ok json
-              | Error detail -> unreadable ~contents:json detail))) with
+             (match binding_file_id ~path json with
+              | Error detail -> unreadable detail
+              | Ok _ ->
+                  match binding_sequence json with
+                  | Ok _ -> Ok json
+                  | Error detail -> unreadable ~contents:json detail))) with
   | Ok json -> Some (Ok json)
   | Error None -> None
   | Error (Some issue) -> Some (Error issue)

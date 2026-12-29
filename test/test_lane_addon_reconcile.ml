@@ -2413,6 +2413,32 @@ let test_uncertain_binding_protects_instance_folders () =
     unwrap (Store.remove_binding store ~instance_id:id);
     check bool "a fresh reading can plan cleanup again" true (planned () = folders))
 
+let test_recovery_cannot_hide_a_misfiled_record () =
+  with_fixture (fun env _ config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let store = retained_store config in
+    let history = fixture_record "producer-a.json" in
+    let claimed = text "instance_id" history in
+    let path = Filename.concat (Store.root store) (Store.binding_path "misplaced") in
+    let manifest = package packages "ready" in
+    write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+    unwrap (Store.save_binding store ~instance_id:"misplaced" history);
+    ignore (reconcile config directory);
+    check (list string) "ownership is uncertain, so even a different declaration waits" [] (starts state);
+    let m = Lane_addon_instance.manager config in
+    let recovering = m.Lane_addon_instance.recovering in
+    Hashtbl.replace recovering claimed (Lane_addon_instance.Cleaning (Yojson.Safe.Util.to_assoc history));
+    Fun.protect ~finally:(fun () -> Hashtbl.remove recovering claimed) (fun () ->
+      let issues = inspect config |> member "configuration" |> values "issues" in
+      check bool "the operator can locate the conflicting file during recovery" true
+        (List.exists (fun issue ->
+           member "source_path" issue = `String path && member "id" issue = `Null) issues));
+    unwrap (Store.remove_binding store ~instance_id:"misplaced");
+    ignore (reconcile config directory);
+    let id = declared_instance config "observer" |> text "instance_id" in
+    await_ready clock config id;
+    detach clock config id)
+
 let test_unparsable_file_holds_every_declaration_but_not_inspect () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
@@ -3065,6 +3091,8 @@ let () = run "Lane Add-on TOML reconciliation" [
     test_record_without_sequence_is_a_fault_of_its_owner;
   test_case "a conflicting binding protects observation and action folders" `Quick
     test_uncertain_binding_protects_instance_folders;
+  test_case "recovery cannot hide another file claiming the same instance" `Quick
+    test_recovery_cannot_hide_a_misfiled_record;
   test_case "a file that is not JSON holds every declaration but not Inspect" `Quick
     test_unparsable_file_holds_every_declaration_but_not_inspect;
   test_case "a live inspection leaves out retained instances" `Quick

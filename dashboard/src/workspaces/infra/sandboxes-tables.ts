@@ -311,7 +311,7 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
       numeric: true,
       sortable: true,
       sortValue: rttSortValue,
-      cell: (pool) => html`<span className="mono tnum"><${WordText} word=${reachabilityWord(pool)} /></span>`,
+      cell: (pool) => html`<span className="mono tnum sbx-rtt"><${WordText} word=${reachabilityWord(pool)} /></span>`,
       same: { label: '응답', word: reachabilityWord },
     },
     {

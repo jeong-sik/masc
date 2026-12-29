@@ -47,6 +47,17 @@
   font-variant-numeric: tabular-nums;
 }
 .sbx-fc-row > :first-child { margin-inline-end: auto; }
+.sbx-fc-evidence {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-4);
+  color: var(--fg-2);
+}
+.sbx-fc-evidence > :first-child { margin-inline-end: auto; }
+.sbx-fc-evidence strong { color: var(--fg-1); }
+.sbx-rtt { white-space: nowrap; }
 .sbx-fc-guide summary {
   cursor: pointer;
   padding-block: var(--sp-2);

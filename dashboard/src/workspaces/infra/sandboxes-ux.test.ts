@@ -214,7 +214,21 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
         ...SAMPLE_FLEET,
         ssh_pools: [
           { ...pool, pool_name: 'firecracker-in-name', channel: 'SHELL' },
-          { ...pool, pool_name: 'lab', channel: 'FIRECRACKER_DEFAULT' },
+          {
+            ...pool, pool_name: 'lab', channel: 'FIRECRACKER_DEFAULT',
+            shim_probe: {
+              status: 'answered', observed_at_unix: 1_760_000_005,
+              shim_parity: { status: 'mismatch', shim_identity: 'old/clean', server_identity: 'new/clean' },
+            },
+            keeper_sessions: [
+              { keeper: 'ran-later', last_dispatch: {
+                __typename: 'SandboxPayloadFinished', atUnix: 1_760_000_009, processStatus: 'EXITED', code: 0,
+              } },
+              { keeper: 'failed-earlier', last_dispatch: {
+                __typename: 'SandboxDispatchFailed', atUnix: 1_760_000_008, failure: 'REMOTE_TIMEOUT',
+              } },
+            ],
+          },
           { ...pool, pool_name: 'manual-box', channel: 'FIRECRACKER_POOL', keeper_sessions: [] },
         ],
       }))
@@ -225,11 +239,18 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     const [primary, manual] = summary.querySelectorAll('.sbx-fc-row')
     expect(summary.textContent).not.toContain('firecracker-in-name')
     expect(primary?.textContent).toContain('새 Keeper 기본')
-    expect(primary?.textContent).toContain('배정 Keeper 1')
+    expect(primary?.textContent).toContain('배정 Keeper 2')
     expect(primary?.textContent).toContain('동시 요청 한도 8')
+    expect(primary?.textContent).toContain('ran-later')
+    expect(primary?.textContent).not.toContain('failed-earlier')
+    expect(primary?.textContent).toContain('명령 정상 종료')
+    expect(primary?.textContent).toContain('게스트 응답 확인')
+    expect(primary?.textContent).toContain('실행 파일 빌드 불일치')
     expect(primary?.textContent).not.toContain('실행 중')
     expect(manual?.textContent).toContain('직접 선택')
     expect(manual?.textContent).toContain('배정 Keeper 0')
+    expect(manual?.textContent).toContain('배정된 Keeper가 없습니다')
+    expect(manual?.textContent).not.toContain('응답 확인 ')
     summary.querySelector('summary')!.click()
     expect(summary.querySelector('details')?.open).toBe(true)
     expect(summary.textContent).toContain('--workspace-pool status')
@@ -237,6 +258,48 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
     expect(rowTexts('sandbox-ssh-pools')).toHaveLength(1)
     expect(summary.textContent).not.toContain('manual-box')
     expect(summary.textContent).toContain('lab')
+  })
+
+  it.each([
+    ['exit', { __typename: 'SandboxPayloadFinished', atUnix: 1_760_000_300, processStatus: 'EXITED', code: 12 }, '명령 종료 코드 12'],
+    ['dispatch', { __typename: 'SandboxDispatchFailed', atUnix: 1_760_000_300, failure: 'SHIM_REFUSED' }, '명령 전달 오류'],
+    ['unseen', null, '확인된 명령 기록이 없습니다'],
+  ] as const)('separates %s from a successful worker connection', async (_, last_dispatch, label) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        ssh_pools: [{ ...SAMPLE_FLEET.ssh_pools[0], channel: 'FIRECRACKER_POOL',
+          keeper_sessions: [{ keeper: 'experiment', last_dispatch }] }],
+      }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('.sbx-fc-row')?.textContent).toContain(label))
+    const content = container.querySelector('.sbx-fc-row')!.textContent
+    expect(content).toContain('워커 SSH')
+    expect(content).not.toContain('명령 정상 종료')
+  })
+
+  it.each(['SHELL', 'FIRECRACKER_POOL'])('avoids zero assignments on incomplete %s inventory', async (channel) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return jsonResponse(sandboxesFleetFromLegacy({
+        ...SAMPLE_FLEET,
+        unobserved_reasons: [{ scope: 'keeper:unknown', reason: 'cannot read Keeper' }],
+        ssh_pools: [{ ...SAMPLE_FLEET.ssh_pools[0], channel, keeper_sessions: [] }],
+      }))
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(rowTexts('sandbox-ssh-pools')).toHaveLength(1))
+    const row = container.querySelector('.sbx-fc-row')
+    if (channel === 'SHELL') {
+      expect(row).toBeNull()
+      expect(container.querySelector('.sbx-fc-help')).toBeNull()
+    } else {
+      expect(row?.textContent).toContain('배정 Keeper 확인 필요')
+      expect(row?.textContent).toContain('최근 실행 확인 필요')
+      expect(row?.textContent).not.toContain('배정된 Keeper가 없습니다')
+    }
   })
 
   it('says which SSH server runs another shim, and which machine folder kept its old one', async () => {

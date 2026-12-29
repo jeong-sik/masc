@@ -96,7 +96,7 @@ export interface Reachability {
 /** What the shim on an SSH server last said of itself. The server asks when a
  *  Keeper first runs a command there. */
 export type PoolShim =
-  | { readonly kind: 'answered'; readonly parity: ShimParity }
+  | { readonly kind: 'answered'; readonly parity: ShimParity; readonly observedAt: number | null }
   | { readonly kind: 'failed'; readonly detail: string | null }
   | { readonly kind: 'not_asked' }
   | { readonly kind: 'unknown'; readonly raw: string }
@@ -117,6 +117,7 @@ export interface SshPool {
   /** The Keepers bound to the pool's endpoint, each once. Null when the row
    *  has no `keeper_sessions`. */
   readonly keepers: readonly string[] | null
+  readonly lastDispatch: PoolDispatch
 }
 
 /** A machine folder on this host that kept its old shim when the server
@@ -204,6 +205,32 @@ type FleetSnapshot = Extract<SandboxFleetRelayResult, { readonly __typename: 'Sa
 type RelayShimParity = FleetSnapshot['shimParity']
 type RelayGuest = FleetSnapshot['microvmGuests'][number]
 type RelayPool = FleetSnapshot['sshPools'][number]
+type Dispatch = NonNullable<RelayPool['keeperSessions'][number]['lastDispatch']>
+type PoolDispatch =
+  | { readonly kind: 'unseen' }
+  | { readonly kind: 'unknown'; readonly raw: string }
+  | { readonly kind: 'observed'; readonly keeper: string; readonly event: Exclude<Dispatch, { readonly __typename: '%other' }> }
+
+// The per-Keeper process result is independent of the SSH and shim probes.
+// A missing timestamp cannot be ordered against a known event in the pool.
+function latestDispatch(sessions: RelayPool['keeperSessions']): PoolDispatch {
+  let latest: PoolDispatch = { kind: 'unseen' }
+  for (const session of sessions) {
+    const event = session.lastDispatch
+    if (event == null) continue
+    if (event.__typename !== 'SandboxPayloadFinished' && event.__typename !== 'SandboxDispatchFailed') {
+      return { kind: 'unknown', raw: event.__typename }
+    }
+    const keeper = text(session.keeper)
+    if (!keeper || !Number.isFinite(event.atUnix) || event.atUnix <= 0) {
+      return { kind: 'unknown', raw: '실행 기록의 Keeper 또는 시각을 확인할 수 없습니다.' }
+    }
+    if (latest.kind !== 'observed' || event.atUnix > latest.event.atUnix) {
+      latest = { kind: 'observed', keeper, event }
+    }
+  }
+  return latest
+}
 
 function text(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
@@ -407,7 +434,7 @@ function decodeReachability(reach: RelayPool['reachability']): Reachability {
 function decodePoolShim(probe: RelayPool['shimProbe']): PoolShim {
   switch (probe.__typename) {
     case 'SandboxShimProbeAnswered':
-      return { kind: 'answered', parity: decodeShimParity(probe.shimParity) }
+      return { kind: 'answered', parity: decodeShimParity(probe.shimParity), observedAt: asFiniteNumber(probe.observedAtUnix) }
     case 'SandboxShimProbeFailed':
       return { kind: 'failed', detail: text(probe.detail) }
     case 'SandboxShimProbeNotAsked':
@@ -555,6 +582,7 @@ export function decodeSandboxFleetResult(
             reachability: decodeReachability(pool.reachability),
             shim: decodePoolShim(pool.shimProbe),
             keepers: distinctNames(pool.keeperSessions.map((session) => session.keeper)),
+            lastDispatch: latestDispatch(pool.keeperSessions),
           })),
           shimsNotPlaced: rawShimsNotPlaced.map((row) => ({
             folder: text(row.folder),

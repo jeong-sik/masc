@@ -657,6 +657,20 @@ No group IDs or Curator text are included. A Curator conflict does not
 create a World edge or change its conflict count. The Curator, original
 stores and World revision can change independently between observations.
 
+An explicit `keeper_workspace_memory_read` uses one set of reader decisions
+across the chosen store, source observations and Curator classifications.
+Before returning, it checks the consulted permissions again. If it cannot
+confirm them, the read fails without returning the page or its counts.
+This does not freeze the source stores or confer authority to act.
+
+A World search hit names its `target_id`, `revision` and `updated_seq`.
+The rank orders results within the search engine. The response omits
+the raw corpus score. The search index and its visible records are read
+in one transaction. If the kind, title, body or facets of a visible search
+row disagree with the record, the read fails. A resource replacing an
+earlier kind under one ID retires the previous search row. A World fact
+with the same ID occupies a separate namespace.
+
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
 `truncated` indicates more results. The first `all_terms_count` matches in the

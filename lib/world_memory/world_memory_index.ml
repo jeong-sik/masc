@@ -36,10 +36,7 @@ let write_entry db (entry : index_entry) =
         ; World_memory_db.int entry.updated_seq
         ]
   in
-  World_memory_search.replace db ~kind:(Fts_indexed entry.kind) ~target_id:entry.entry_id
-    ~title:entry.title
-    ~body:(entry.summary ^ " " ^ entry.uri)
-    ~facets:entry.facets
+  World_memory_search.replace_entry db entry
 ;;
 
 let remove_entry db (entry : index_entry) =
@@ -47,7 +44,7 @@ let remove_entry db (entry : index_entry) =
     Sql.run db ~operation:"remove an index entry" "DELETE FROM world_index WHERE entry_id = ?1"
       [ Sqlite3.Data.TEXT entry.entry_id ]
   in
-  World_memory_search.remove db ~kind:(Fts_indexed entry.kind) ~target_id:entry.entry_id
+  World_memory_search.remove_entry db entry
 ;;
 
 let entry_of_input ({ entry_id; kind; title; uri; summary; facets; sha256 } : input) ~seq =

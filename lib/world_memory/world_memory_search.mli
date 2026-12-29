@@ -13,27 +13,22 @@ val max_limit : int
 val default_limit : int
 (** One standard Keeper page when no depth was supplied. *)
 
-val replace
-  :  Sqlite3.db
-  -> kind:fts_entry_kind
-  -> target_id:string
-  -> title:string
-  -> body:string
-  -> facets:string list
-  -> (unit, World_memory_db.error) result
-(** Writes the row of one fact or entry in place of the one it had. *)
+val update_fact : Sqlite3.db -> world_fact -> (unit, World_memory_db.error) result
+(** Withdraw private and inactive facts. Index the canonical fields of any
+    remaining fact within the transaction that wrote it. *)
 
-val remove
-  :  Sqlite3.db
-  -> kind:fts_entry_kind
-  -> target_id:string
-  -> (unit, World_memory_db.error) result
+val replace_entry : Sqlite3.db -> index_entry -> (unit, World_memory_db.error) result
+val remove_entry : Sqlite3.db -> index_entry -> (unit, World_memory_db.error) result
+(** An index entry is identified by its ID across resource kinds. A World
+    fact with the same ID is independent. *)
 
 type hit =
   | Fact_hit of search_hit * world_fact
   | Resource_hit of search_hit
 (** The visible fact and its search row come from the same read transaction.
-    The host uses the fact to check sources. A public hit omits local IDs. *)
+    Each hit is checked against the same projection that wrote the index.
+    Inconsistent text on a visible row fails the read. A public hit omits
+    local IDs. *)
 
 type page =
   { hits : hit list

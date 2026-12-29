@@ -304,5 +304,5 @@ type search_hit =
   }
 
 val search_hit_fields : search_hit -> (string * Yojson.Safe.t) list
-(** Public lexical result fields. Keep the proposers' local identities out
-    of the wire representation. *)
+(** Public lexical result fields. Keep the proposers' local identities
+    and the ranking score of the full corpus out of the response. *)

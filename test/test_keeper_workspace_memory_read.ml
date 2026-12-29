@@ -137,6 +137,74 @@ let test_complete_terms_precede_partial_evidence () =
      && Json.member "all_terms_count" shortened = `Null)
 ;;
 
+let test_same_id_new_kind_and_stale_index () =
+  with_workspace @@ fun base_path ->
+  let module Index = Masc.World_memory_index in
+  let fact_id = publish base_path "writer" 1. "Harbour beacon lit" in
+  let entry : Index.input =
+    { entry_id = fact_id; kind = Wiki_page; title = "Tide guide"
+    ; uri = "masc://wiki/harbour"; summary = "Obsolete timetable"
+    ; facets = ["sunrise"]; sha256 = None } in
+  let lookup term = `Assoc ["query", `String term] in
+  let matches term = read base_path (lookup term) |> items "matches" in
+  let only term = match matches term with
+    | [row] -> row
+    | _ -> failf "expected exactly one result for %s" term in
+  ignore (Index.put ~base_path ~now:2. ~actor:keeper_name entry |> world);
+  check string "the resource is indexed" "wiki_page" (field "entry_type" (only "Obsolete"));
+  let changed = {entry with kind = Artifact; summary = "Revised timetable"; facets = ["sunset"]} in
+  ignore (Index.sync ~base_path ~now:3. ~actor:keeper_name ~unread:[] [changed] |> world);
+  check bool "the earlier body and facet are gone" true
+    (matches "Obsolete" = [] && matches "sunrise" = []);
+  check string "only the new resource kind remains" "artifact" (field "entry_type" (only "timetable"));
+  ignore (Index.sync ~base_path ~now:4. ~actor:keeper_name ~unread:[] [] |> world);
+  check bool "pruning the resource removes its body" true (matches "timetable" = []);
+  let hit = only "beacon" in
+  let fact = Json.member "fact" (read base_path (detail fact_id)) in
+  check string "the distinct World fact survives both operations" fact_id (field "target_id" hit);
+  List.iter (fun key ->
+    check int key Json.(fact |> member key |> to_int) Json.(hit |> member key |> to_int))
+    ["revision"; "updated_seq"];
+  let module Sqlite = Masc_sqlite3.Sqlite3 in
+  let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
+    let rc = Sqlite.exec db
+        "UPDATE world_memory_fts SET body = 'Misdirected beacon' WHERE entry_type = 'world_fact'" in
+    if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));
+  let refused = Reader.handle ~keeper_name ~base_path ~args:(lookup "beacon") in
+  check bool "a different body cannot borrow the visible revision" true
+    (refused.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+     && not (String_util.contains_substring refused.raw_output "Misdirected"));
+  let hidden = world (Masc.World_memory_search.find ~reads_keeper:(Fun.const false)
+      ~base_path ~query:"beacon" ~limit:5) in
+  check int "a hidden row cannot change the reader's result" 0 hidden.total_matches;
+  check string "the actual fact remains readable" "Harbour beacon lit"
+    (field "claim" (Json.member "fact" (read base_path (detail fact_id))))
+;;
+
+let test_shared_read_confirms_its_audience () =
+  with_workspace @@ fun base_path ->
+  ignore (publish base_path "writer" 1. "Evening departure");
+  let read ~before ~after =
+    let authority = ref (Some before) in
+    let resolve () = match !authority with
+      | None -> Error "cannot verify access"
+      | Some allowed -> Ok (fun owner -> allowed && String.equal owner "writer")
+    in
+    Masc.Workspace_memory_visibility.with_confirmed_reader ~resolve (fun ~reads_keeper ->
+      let page = world (Masc.World_memory_search.find ~reads_keeper ~base_path
+          ~query:"departure" ~limit:5) in
+      authority := after;
+      page.total_matches)
+  in
+  check int "confirmed grant returns the visible page" 1 (read ~before:true ~after:(Some true) |> require);
+  check int "confirmed denial omits the private match" 0 (read ~before:false ~after:(Some false) |> require);
+  List.iter (fun (before, after) ->
+    check bool "scope changed before return, withhold the page and counts" true
+      (Result.is_error (read ~before ~after)))
+    [ true, Some false; true, None; false, Some true ]
+;;
+
 let test_source_identity_is_observed_on_demand () =
   with_workspace @@ fun base_path ->
   let module Types = Masc.Keeper_memory_os_types in
@@ -449,6 +517,10 @@ let () =
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "a new resource kind replaces its index row and stale text cannot borrow a revision"
+          `Quick test_same_id_new_kind_and_stale_index
+      ; test_case "reader decisions still hold at the end of a search" `Quick
+          test_shared_read_confirms_its_audience
       ; test_case "original claim changes and unavailable evidence reach search and detail" `Quick
           test_source_identity_is_observed_on_demand
       ; test_case "the same rows observe new rights and committed retirements" `Quick

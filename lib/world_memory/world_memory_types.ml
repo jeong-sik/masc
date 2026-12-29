@@ -707,6 +707,5 @@ let search_hit_fields (h : search_hit) =
   ; "target_id", `String h.target_id
   ; "title", `String h.title
   ; "body", `String h.body
-  ; "score", `Float h.score
   ]
 ;;

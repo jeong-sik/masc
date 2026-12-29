@@ -4,7 +4,7 @@ const readline=require("node:readline");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const assert=require("node:assert/strict");
-const [origin,out]=process.argv.slice(2);
+const [origin,out,total]=process.argv.slice(2);
 const pipe=readline.createInterface({input:process.stdin});
 async function main(){
   const browser=await chromium.launch();
@@ -51,7 +51,7 @@ async function main(){
       if(cmd==="start")await desk.screenshot({path:path.join(out,"console.png"),fullPage:true});
     }
     assert.deepEqual(errors,[]);
-    assert.equal(actions.length,5);
+    assert.equal(actions.length,+total);
   }catch(e){
     await desk.screenshot({path:path.join(out,"error.png"),fullPage:true});
     throw e;

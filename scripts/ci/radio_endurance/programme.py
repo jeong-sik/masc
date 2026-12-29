@@ -16,6 +16,11 @@ program=[
  ("M2","지호","tide","가장 이른 아침","그러고 보니 첫차를 타는 사람보다, 첫차를 기다리는 빵이 먼저 깨어 있군요. 내일은 조금 일찍 나와 봐야겠어요."),
  ("F2","유진","booth","오늘의 마지막 인사","오늘도 수고 많으셨습니다. 지금까지 마스크 라디오, 보이는 라디오 시험 방송이었습니다. 편안한 밤 보내세요."),
 ]
+extended=os.environ.get("PROBE")=="radio-feature"
+if extended:
+    import feature
+    program=feature.turns
+
 def media(*args,content=None):
     return subprocess.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-threads","1","-filter_threads","1",*args],input=content)
 def decode(path,ch=1):
@@ -84,6 +89,7 @@ async def exercise():
     t=MultiChannelWebReceiverTests()
     await t.asyncSetUp()
     console=recorder=None
+    routes=[]
     try:
         audio=t.store.audio_dir
         turns,length=await asyncio.to_thread(render,audio)
@@ -94,13 +100,13 @@ async def exercise():
         cfg=t.data_dir/"station.toml"
         text=cfg.read_text()
         for src,dest in (("Receiver Test FM","MASC Radio"),("Multi-channel receiver tests","보이는 라디오 · 기술 시험 방송"),
-                         ("Main Stream","밤의 주파수"),("Main All Day","새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
+                         ("Main Stream","밤의 주파수"),("Main All Day","방송실의 두 사람" if extended else "새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
             text=text.replace(src,dest)
         cfg.write_text(text)
         t.config.reload_strict()
         t.air.clock=lambda:t.now+time.monotonic()-base
         base=time.monotonic()
-        console=await asyncio.create_subprocess_exec("node",Path(__file__).with_suffix(".cjs"),t.origin,out,
+        console=await asyncio.create_subprocess_exec("node",Path(__file__).with_suffix(".cjs"),t.origin,out,str(len(turns)),
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
         async def expect(reply):
             actual=(await asyncio.wait_for(console.stdout.readline(),30)).decode().strip()
@@ -139,16 +145,23 @@ async def exercise():
                 if not recorder:
                     recorder=await asyncio.create_subprocess_exec(sys.executable,"-B","scripts/radio-aircheck.py","--port",str(t.port),
                         "--channel","main","--seconds",str(length),"--out",out/"recording")
+                    if extended:
+                        routes=[asyncio.create_task(feature.receive(out,t.port,length,k)) for k in ("srt","rtmp")]
                 await asyncio.sleep(.45)
                 s=await sample()
                 assert s["output"]["state"]=="live" and s["output"]["sound"]=="air",s
-            assert await asyncio.wait_for(recorder.wait(),110)==0
+            assert await asyncio.wait_for(recorder.wait(),max(length*2,110))==0
+            if routes:await asyncio.gather(*routes)
             s=await sample()
             await send("finish")
             assert await asyncio.wait_for(console.wait(),14)==0
             assert s["output"]["slate_frames"]==0,s
         await asyncio.to_thread(compare,turns,audio,length)
+        if extended:await asyncio.to_thread(feature.verify,out)
     finally:
+        if routes:
+            for job in routes:job.cancel()
+            await asyncio.gather(*routes,return_exceptions=True)
         for proc in [recorder,console]:
             if proc is not None and proc.returncode is None:
                 proc.terminate()

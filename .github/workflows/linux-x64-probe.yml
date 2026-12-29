@@ -57,6 +57,7 @@ on:
           - radio-paths
           - radio-reserve
           - radio-programme
+          - radio-feature
           - radio-viewer
           - radio-rtmp
           - radio-window
@@ -1035,10 +1036,10 @@ jobs:
           if-no-files-found: error
 
   radio-paths:
-    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme' || inputs.target == 'radio-credit' || inputs.target == 'radio-length'
+    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme' || inputs.target == 'radio-feature' || inputs.target == 'radio-credit' || inputs.target == 'radio-length'
     name: Measure the public receiver and fallback at playback
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 32
     env:
       SOURCE: ${{ inputs.candidate_sha }}
     steps:
@@ -1062,8 +1063,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/proof"
           git rev-parse HEAD | tee "$RUNNER_TEMP/proof/source.txt"
           git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
           cd dashboard
@@ -1072,7 +1073,7 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           { node --version; "$RUNNER_TEMP/radio/bin/python" --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
       - name: Prepare the station's speech model in the disposable runner
-        if: inputs.target == 'radio-programme'
+        if: inputs.target == 'radio-programme' || inputs.target == 'radio-feature'
         env:
           HF_HUB_DISABLE_XET: "1"
           HF_HUB_DISABLE_TELEMETRY: "1"
@@ -1100,7 +1101,7 @@ jobs:
           driver_name=paths
           if [[ "$PROBE" == "radio-length" ]]; then driver_name=length; fi
           if [[ "$PROBE" == "radio-reserve" ]]; then driver_name=reserve; fi
-          if [[ "$PROBE" == "radio-programme" ]]; then driver_name=programme; fi
+          if [[ "$PROBE" == "radio-programme" || "$PROBE" == "radio-feature" ]]; then driver_name=programme; fi
           if [[ "$PROBE" == "radio-credit" ]]; then driver_name=credit; fi
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
       - name: Save independent receipts and received streams

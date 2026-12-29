@@ -58,9 +58,14 @@ same(try late.exclusive([0xf0, 7, 0xf7]), [0x30010700, 0])
 refuses { var broken = Midi1Stream(); _ = try broken.exclusive([0xf0, 1, 0xf0, 2]) }
 
 // Output: the words a MIDI 1.0 destination gets, as wire bytes.
-precondition(try midi1Messages(packets).flatMap { $0 } == whole)
-precondition(try midi1Messages([0x20b00001, 0x20b02002, 0x20c00900]) == [[0xb0, 0, 1], [0xb0, 32, 2], [0xc0, 9]])
-precondition(try midi1Messages([0x10f80000, 0x10f20102, 0x20e30140]) == [[0xf8], [0xf2, 1, 2], [0xe3, 1, 0x40]])
+func wire(_ words: [UInt32], _ expected: [[UInt8]], _ line: UInt = #line) throws {
+    let found = try midi1Messages(words)
+    precondition(found == expected, "line \\(line): \\(found)")
+}
+let returned = try midi1Messages(packets).flatMap { $0 }
+precondition(returned == whole)
+try wire([0x20b00001, 0x20b02002, 0x20c00900], [[0xb0, 0, 1], [0xb0, 32, 2], [0xc0, 9]])
+try wire([0x10f80000, 0x10f20102, 0x20e30140], [[0xf8], [0xf2, 1, 2], [0xe3, 1, 0x40]])
 refuses { _ = try midi1Messages([0x40903c00, 0x80000000]) }
 refuses { _ = try midi1Messages([0x30010100]) }
 refuses { _ = try midi1Messages([0x10f40000]) }
@@ -69,7 +74,7 @@ for status in [0x80, 0x90, 0xa0, 0xd0, 0xe0] as [UInt8] {
     for value in UInt8(1)...127 {
         let message = status == 0xd0 ? [status, value] : [status, value, value]
         var source = Midi1Stream()
-        precondition(try midi1Messages(umpMidi1Words(source.messages(message))) == [message], "\\(message)")
+        try wire(umpMidi1Words(source.messages(message)), [message])
     }
 }
 print("MIDI_WIRE_PASS: input, output, SysEx pieces and exact return")

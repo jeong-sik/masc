@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, serve_tools
 from completion import routes_from, watch
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -242,7 +242,8 @@ def main():
     stopped = Event()
     if args.completion_routes is not None:
         routes = routes_from(args.completion_routes)
-        Thread(target=watch, args=(forward, routes, stopped), daemon=True, name="compute-completion").start()
+        Thread(target=watch, args=(forward, routes, stopped), kwargs={"operator": operator},
+               daemon=True, name="compute-completion").start()
     try:
         tools = [*TOOLS, OPERATOR_TOOL] if operator is not None else TOOLS
         serve_tools("masc-compute", VERSION, tools, dispatch, max_reply_bytes=args.max_reply_bytes)

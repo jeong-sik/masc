@@ -171,6 +171,8 @@ class Jobs:
                 notify_retained INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(owner, request_id)
             );
+            CREATE INDEX IF NOT EXISTS jobs_pending_completion ON jobs(owner)
+                WHERE phase='finished' AND notify_retained=0;
             CREATE TABLE IF NOT EXISTS files (
                 job TEXT NOT NULL REFERENCES jobs(id),
                 name TEXT NOT NULL,
@@ -371,8 +373,8 @@ class Jobs:
         with self.changed:
             row = self.db.execute("""
                 SELECT id, request_id, outcome FROM jobs
-                WHERE owner=? AND phase=? AND notify_retained=0 ORDER BY rowid LIMIT 1
-            """, (owner, Phase.FINISHED)).fetchone()
+                WHERE owner=? AND phase='finished' AND notify_retained=0 ORDER BY rowid LIMIT 1
+            """, (owner,)).fetchone()
             if row is None:
                 return {"completion": None}
             return {"completion": {"job_id": row["id"], "request_id": row["request_id"],

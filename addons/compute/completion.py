@@ -84,8 +84,7 @@ def deliver(route: Route, completion: dict):
         conn.close()
 
 
-def deliver_one(forward, route: Route) -> bool:
-    completion = forward.call(route.keeper, "completion", {})["completion"]
+def deliver_pending(forward, route: Route, completion: dict | None) -> bool:
     if completion is None:
         return False
     deliver(route, completion)
@@ -93,14 +92,37 @@ def deliver_one(forward, route: Route) -> bool:
     return True
 
 
-def watch(forward, routes: list[Route], stopped: Event):
+def deliver_one(forward, route: Route) -> bool:
+    completion = forward.call(route.keeper, "completion", {})["completion"]
+    return deliver_pending(forward, route, completion)
+
+
+def watch(forward, routes: list[Route], stopped: Event, *, operator=None):
+    keepers = [route.keeper for route in routes]
     while not stopped.is_set():
+        pending = None
+        if operator is not None and len(routes) > 1:
+            try:
+                reply = operator.call("", "completions", {"keepers": keepers})["completions"]
+                if not isinstance(reply, dict):
+                    raise InvalidInput("Invalid compute completion batch")
+                pending = reply
+            except (InvalidInput, KeyError) as error:
+                if str(error) == "unknown compute operator operation":
+                    # Older Linux workers support only the per-Keeper read.
+                    operator = None
+                else:
+                    logging.warning("Compute batch completion read failed; using Keeper requests")
         delivered = False
         for route in routes:
             if stopped.is_set():
                 return
             try:
-                delivered = deliver_one(forward, route) or delivered
+                if pending is None:
+                    sent = deliver_one(forward, route)
+                else:
+                    sent = deliver_pending(forward, route, pending.get(route.keeper))
+                delivered = sent or delivered
             except (InvalidInput, OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
                 logging.warning("Compute completion remains pending for the configured route")
         if not delivered:

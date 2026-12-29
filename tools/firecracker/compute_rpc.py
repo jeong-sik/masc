@@ -57,7 +57,7 @@ def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mappi
             raise Refusal("unknown compute operation")
 
 
-def operator_dispatch(jobs: Jobs, worker_id: str, request: Mapping) -> dict:
+def operator_dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mapping) -> dict:
     call = fields(dict(request), {"worker", "operation", "arguments"})
     if call["worker"] != worker_id:
         raise Refusal("compute operator requested a different worker")
@@ -72,6 +72,18 @@ def operator_dispatch(jobs: Jobs, worker_id: str, request: Mapping) -> dict:
         case "save_settings":
             fields(args, {"revision", "settings"})
             return jobs.save_settings(positive(args, "revision"), args["settings"])
+        case "completions":
+            fields(args, {"keepers"})
+            if not isinstance(args["keepers"], list):
+                raise Refusal("invalid compute completion Keeper list")
+            owners = keepers.intersection(label(owner, "Keeper name") for owner in args["keepers"])
+            pending = {}
+            with jobs.changed:
+                for owner in owners:
+                    completion = jobs.completion(owner)["completion"]
+                    if completion is not None:
+                        pending[owner] = completion
+            return {"completions": pending}
         case "status" | "cancel" | "file":
             if not isinstance(args, dict):
                 raise Refusal("invalid compute job request")
@@ -96,10 +108,11 @@ def packet(value) -> bytes:
 
 
 class Server(socketserver.UnixStreamServer):
-    def __init__(self, path: Path, jobs: Jobs, worker_id: str, keepers: frozenset[str] | None):
+    def __init__(self, path: Path, jobs: Jobs, worker_id: str, keepers: frozenset[str], *, operator: bool = False):
         self.jobs = jobs
         self.worker_id = worker_id
         self.keepers = keepers
+        self.operator = operator
         super().__init__(str(path), Request)
 
 
@@ -110,8 +123,8 @@ class Request(socketserver.StreamRequestHandler):
         try:
             server = cast(Server, self.server)
             request = decode(frame(self.rfile).decode("utf-8"))
-            if server.keepers is None:
-                result = operator_dispatch(server.jobs, server.worker_id, request)
+            if server.operator:
+                result = operator_dispatch(server.jobs, server.worker_id, server.keepers, request)
             else:
                 result = dispatch(server.jobs, server.worker_id, server.keepers, request)
             response = packet({"ok": True, "result": result})
@@ -187,7 +200,8 @@ def serve(config: Path) -> None:
         jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"]),
                     profiles, max_cpus, max_memory, max_queued)
         try:
-            with Server(path, jobs, worker_id, keepers) as server, Server(operator_path, jobs, worker_id, None) as operator:
+            with (Server(path, jobs, worker_id, keepers) as server,
+                  Server(operator_path, jobs, worker_id, keepers, operator=True) as operator):
                 def shutdown(_signal, _frame):
                     Thread(target=server.shutdown, daemon=True).start()
 

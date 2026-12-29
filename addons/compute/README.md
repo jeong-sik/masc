@@ -161,6 +161,8 @@ webhook input in MASC. Connect that input to that Keeper's Patchbay inbox
 with waking enabled. Point the compute Add-on at a private TOML file
 using the installation argument `--completion-routes`. Each route must
 identify a separate binding and its owner-only signing file.
+With the bundled Webhook Add-on, give each binding a distinct output ID and
+connect that output to its Keeper. Multiple bindings can share one installation.
 
 ```toml
 [[route]]
@@ -177,3 +179,9 @@ The Linux worker marks the event retained only after MASC acknowledges
 that exact event. The Keeper wakes through its Patchbay connection and
 reads the retained result by job ID. Logs, command arguments and file
 contents stay out of the wake event.
+
+For multiple routes, configure the separate operator SSH key on the Add-on and
+update the Linux worker to the matching release. One read then checks all
+configured routes for pending completions. Each delivery and acknowledgement
+still uses its Keeper's route and job identity. Older Linux workers and
+installations without an operator SSH key use the per-Keeper read.

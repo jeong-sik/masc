@@ -30,7 +30,7 @@ from boot_plan import Refusal  # noqa: E402
 from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, run_on_guest  # noqa: E402
 from compute_jobs import Jobs  # noqa: E402
 from compute_rpc import Server, dispatch, frame, operator_dispatch, packet  # noqa: E402
-from completion import Route, deliver_one  # noqa: E402
+from completion import Route, deliver_one, watch  # noqa: E402
 from protocol import webhook_event_id  # noqa: E402
 
 SPEC = spec_from_file_location("compute_lane", ROOT / "addons/compute/worker.py")
@@ -265,7 +265,7 @@ class ComputeJobsTest(unittest.TestCase):
             )
 
         with (Server(self.state / "compute.sock", self.jobs, "test-worker", OWNERS) as keeper,
-              Server(self.state / "operator.sock", self.jobs, "test-worker", None) as operator,
+              Server(self.state / "operator.sock", self.jobs, "test-worker", OWNERS, operator=True) as operator,
               ThreadPoolExecutor() as pool):
             futures = [pool.submit(server.serve_forever) for server in (keeper, operator)]
             try:
@@ -282,6 +282,16 @@ class ComputeJobsTest(unittest.TestCase):
                 self.assertEqual([(item["owner"], item["job_id"]) for item in listed], [("keeper-b", job)])
                 self.assertTrue(admin("cancel", {"job_id": job})["result"]["cancel_requested"])
                 self.assertEqual(self.phase(job, "finished", owner="keeper-b")["outcome"], "cancelled")
+                former_job = self.submit("removed-owner", owner="former-keeper")
+                self.backend.completed[former_job] = True
+                self.phase(former_job, "finished", owner="former-keeper")
+                arguments = {"keepers": ["keeper-a", "keeper-b", "former-keeper"]}
+                batch = admin("completions", arguments)["result"]["completions"]
+                self.assertEqual(batch, {
+                    "keeper-b": {"job_id": job, "request_id": "owner-b", "outcome": "cancelled"},
+                })
+                denied = send("compute-request", "completions", arguments, marker="masc-compute-v1")
+                self.assertFalse(json.loads(denied.stdout)["ok"])
                 config = admin("settings")["result"]
                 patch = {**config["settings"], "max_cpus": 1, "max_queued": 4}
                 saved = admin("save_settings", {"revision": config["revision"], "settings": patch})
@@ -305,7 +315,7 @@ class ComputeJobsTest(unittest.TestCase):
 
         class OperatorConnection:
             def call(_self, _keeper, operation, arguments):
-                return operator_dispatch(self.jobs, "test-worker", {
+                return operator_dispatch(self.jobs, "test-worker", OWNERS, {
                     "worker": "test-worker", "operation": operation, "arguments": arguments,
                 })
 
@@ -378,6 +388,74 @@ class ComputeJobsTest(unittest.TestCase):
                 self.assertTrue(deliver_one(Client(), route))
                 self.assertFalse(deliver_one(Client(), route))
                 self.assertEqual(requests[0], requests[1])
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_watch_batches_idle_reads_and_delivers_each_owner_independently(self):
+        jobs = {owner: self.submit("notify", owner=owner) for owner in sorted(OWNERS)}
+        for owner, job in jobs.items():
+            self.backend.completed[job] = True
+            self.phase(job, "finished", owner=owner)
+        keyfile = self.state / "signing"
+        keyfile.write_bytes(b"fixture-key")
+        keyfile.chmod(0o600)
+        calls = []
+        deliveries = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                data = json.loads(body)
+                binding = self.path.rsplit("/", 1)[-1]
+                deliveries.append((binding, data["payload"]["job_id"]))
+                self.send_response(202)
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "state": "retained",
+                    "event_id": webhook_event_id("compute-ready", binding, data["delivery_id"]),
+                }).encode())
+
+        class Operator:
+            def call(self, _owner, operation, args):
+                calls.append((operation, args))
+                return operator_dispatch(outer.jobs, "test-worker", OWNERS, {
+                    "worker": "test-worker", "operation": operation, "arguments": args,
+                })
+
+        class KeeperConnection:
+            def call(self, owner, operation, args):
+                calls.append((operation, args))
+                return dispatch(outer.jobs, "test-worker", OWNERS, {
+                    "worker": "test-worker", "keeper": owner, "operation": operation, "arguments": args,
+                })
+
+        class StopWhenIdle(Event):
+            def wait(self, timeout=None):
+                self.set()
+                return True
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                routes = [
+                    Route("keeper-a", server.server_port, "compute-ready", "keeper-a", self.state / "absent"),
+                    Route("keeper-b", server.server_port, "compute-ready", "keeper-b", keyfile),
+                ]
+                sweep = ("completions", {"keepers": ["keeper-a", "keeper-b"]})
+                with self.assertLogs(level="WARNING"):
+                    watch(KeeperConnection(), routes, StopWhenIdle(), operator=Operator())
+                self.assertEqual(deliveries, [("keeper-b", jobs["keeper-b"])])
+                self.assertEqual(calls, [sweep, ("acknowledge", {"job_id": jobs["keeper-b"]}), sweep])
+                self.assertIsNone(self.jobs.completion("keeper-b")["completion"])
+                self.assertEqual(self.jobs.completion("keeper-a")["completion"]["job_id"], jobs["keeper-a"])
+
+                self.jobs.acknowledge("keeper-a", jobs["keeper-a"])
+                calls.clear()
+                watch(KeeperConnection(), routes, StopWhenIdle(), operator=Operator())
+                self.assertEqual(calls, [sweep])
             finally:
                 server.shutdown()
                 thread.join()

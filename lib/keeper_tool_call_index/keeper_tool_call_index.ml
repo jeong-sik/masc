@@ -1612,25 +1612,47 @@ let read_window ~files ~ledger_from ~limit locations =
   Ok { entries; truncated; ledger_from }
 ;;
 
+(* SQLite reads a negative LIMIT as no limit. *)
+let no_row_limit = -1
+
+let select_turn_locations index ~keeper_name ~trace_id ~keeper_turn_id ~count =
+  read_locations index ~operation:"select turn"
+    "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
+     FROM rows WHERE keeper_name = ? AND trace_id = ? AND keeper_turn_id = ? \
+     ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ?"
+    [ Sqlite3.Data.TEXT keeper_name; Sqlite3.Data.TEXT trace_id
+    ; int keeper_turn_id; int count ]
+;;
+
+let check_turn ~trace_id ~keeper_turn_id rows =
+  if List.for_all (fun row -> turn_identity row = Some (Some trace_id, keeper_turn_id)) rows
+  then Ok ()
+  else Error "selected turn disagrees with the ledger"
+;;
+
 let rows_for_turn ~store ~keeper_name ~trace_id ~keeper_turn_id ~limit =
   if limit <= 0 || limit = max_int then Error "rows_for_turn: invalid limit"
   else
     with_index ~store ~read:(fun ~files index ->
       let* ledger_from = select_oldest_ts index in
       let* locations =
-        read_locations index ~operation:"select turn"
-          "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
-           FROM rows WHERE keeper_name = ? AND trace_id = ? AND keeper_turn_id = ? \
-           ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ?"
-          [ Sqlite3.Data.TEXT keeper_name; Sqlite3.Data.TEXT trace_id
-          ; int keeper_turn_id; int (limit + 1) ]
+        select_turn_locations index ~keeper_name ~trace_id ~keeper_turn_id ~count:(limit + 1)
       in
       let* window = read_window ~files ~ledger_from ~limit locations in
-      if List.for_all
-           (fun row -> turn_identity row = Some (Some trace_id, keeper_turn_id))
-           window.entries
-      then Ok window
-      else Error "selected turn disagrees with the ledger")
+      let+ () = check_turn ~trace_id ~keeper_turn_id window.entries in
+      window)
+;;
+
+let tool_rows_for_turn ~store ~keeper_name ~trace_id ~keeper_turn_id ~tool =
+  with_index ~store ~read:(fun ~files index ->
+    let* locations =
+      select_turn_locations index ~keeper_name ~trace_id ~keeper_turn_id ~count:no_row_limit
+    in
+    let* rows =
+      map_locations ~files ~wants:(String.equal tool) ~f:Option.some locations
+    in
+    let+ () = check_turn ~trace_id ~keeper_turn_id rows in
+    rows)
 ;;
 
 let rows_between ~store ?keeper_name ~from ~until ~limit () =
@@ -1655,9 +1677,6 @@ type span =
   ; from : float
   ; until : float
   }
-
-(* SQLite reads a negative LIMIT as no limit. *)
-let no_row_limit = -1
 
 let fold_spans ~store ~start ~wants ~f =
   let refused { from; until; keeper_name = _ } =

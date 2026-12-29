@@ -902,14 +902,14 @@ let select_span ~config ~span ~limit ~wants ~matches =
 
 (* The same Keeper can log calls of distinct turns at the same instant.
    For a turn, take the bounds only from this Keeper's own log. *)
-let select_calls ~config ~keeper_name ~turn_ref ~limit ~wants =
+let read_calls ~config ~keeper_name ~turn_ref ~limit =
   let* found = find_finished ~config ~keeper_name ~turn_ref in
   match found with
   | None -> Ok None
   | Some turn ->
     let span = call_span turn in
     let* page =
-      select_span ~config ~span ~limit ~wants
+      select_span ~config ~span ~limit ~wants:(Fun.const true)
         ~matches:(fun row -> Option.equal Ids.Turn_ref.equal row.turn_ref (Some turn_ref))
     in
     Ok
@@ -922,12 +922,29 @@ let select_calls ~config ~keeper_name ~turn_ref ~limit ~wants =
          })
 ;;
 
-let read_calls ~config ~keeper_name ~turn_ref ~limit =
-  select_calls ~config ~keeper_name ~turn_ref ~limit ~wants:(Fun.const true)
-;;
-
-let read_calls_for_tool ~config ~keeper_name ~turn_ref ~limit ~tool =
-  select_calls ~config ~keeper_name ~turn_ref ~limit ~wants:(String.equal tool)
+let tool_entries_for_turn ~config ~keeper_name ~turn_ref ~tool =
+  let store =
+    Dated_jsonl.open_store
+      (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)
+  in
+  let* rows =
+    Keeper_tool_call_index.tool_rows_for_turn ~store ~keeper_name ~tool
+      ~trace_id:(Ids.Turn_ref.trace_id turn_ref)
+      ~keeper_turn_id:(Ids.Turn_ref.absolute_turn turn_ref)
+  in
+  let* calls =
+    List.fold_left (fun acc json ->
+      let* acc = acc in
+      let* row = View.row_of_json json in
+      match row.record_kind with
+      | Keeper_tool_call_row.Lifecycle_event -> Ok acc
+      | Tool_call when String.equal row.tool tool
+                       && Option.equal Ids.Turn_ref.equal row.turn_ref (Some turn_ref) ->
+        Ok (json :: acc)
+      | Tool_call -> Error "call does not match the selected tool and turn")
+      (Ok []) rows
+  in
+  Ok (List.rev calls)
 ;;
 
 let attached_tools ~(config : Workspace.config) ~keeper_name =

@@ -119,6 +119,17 @@ val rows_for_turn :
 (** Select this Keeper's exact turn even when its calls were interleaved
     or persisted after the turn ended. Recheck the identity on the ledger. *)
 
+val tool_rows_for_turn :
+  store:Dated_jsonl.t ->
+  keeper_name:string ->
+  trace_id:string ->
+  keeper_turn_id:int ->
+  tool:string ->
+  (Yojson.Safe.t list, string) result
+(** All rows for one tool of an exact turn, oldest first. Only the locations
+    belonging to this turn are visited. A display page of unrelated calls
+    cannot evict a dispatch. Callers must still check the record kind. *)
+
 val rows_between :
   store:Dated_jsonl.t ->
   ?keeper_name:string ->

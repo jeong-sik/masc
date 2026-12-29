@@ -70,7 +70,7 @@ let launches ~reads_keeper rows =
    the clock moved. Do not attach an older use of the same operation. *)
 let collected ~config ~keeper_name ~turn_ref ~reads_keeper outgoing =
   let path = Log_turn.path ~config ~keeper_name in
-  let visit (left, returns, incoming, partial, _) (turn : Log_turn.t) =
+  let visit (returns, incoming, partial, _) (turn : Log_turn.t) =
     let here = Ids.Turn_ref.equal turn.turn_ref turn_ref in
     let returns, incoming, partial =
       List.fold_left (fun ((returns, incoming, partial) as state) (s : Keeper_turn_log.stimulus) ->
@@ -93,14 +93,14 @@ let collected ~config ~keeper_name ~turn_ref ~reads_keeper outgoing =
           | Check_run _ | Patchbay_event _ -> state)
         (returns, incoming, partial) turn.stimuli
     in
-    let result = left - 1, returns, incoming, partial, here in
-    if here || left = 1 then Private_jsonl_scan.Stop result else Private_jsonl_scan.Continue result
+    let result = returns, incoming, partial || (here && turn.closed_at < turn.opened_at), here in
+    if here then Private_jsonl_scan.Stop result else Private_jsonl_scan.Continue result
   in
-  let (_, returns, incoming, partial, found), error =
-    Log_turn.fold ~path ~keeper_name ~init:(Log_turn.page_size, Key.empty, Key.empty, false, false) ~f:visit
+  let (returns, incoming, partial, found), error =
+    Log_turn.fold ~path ~keeper_name ~init:(Key.empty, Key.empty, false, false) ~f:visit
   in
-  if found then returns, incoming, partial || Option.is_some error
-  else Key.empty, Key.empty, true
+  if found then Some (returns, incoming, partial || Option.is_some error)
+  else None
 
 (* The operation store is scoped by peer. A caller-supplied prefix never
    reaches it. Check the submitting Keeper before showing any lifecycle. *)
@@ -134,59 +134,70 @@ let state_of (operation : Operation.t option) =
       | Cancelled {completed_at} -> Cancelled, None, Some completed_at, None
 ;;
 
-let recent ~config keeper_name =
+(* One reverse scan per peer. The operation's outcome_ref is the stopping
+   condition. A timeline page and the age of a dispatch have no bearing on
+   which turn executed it. Never retain the intervening turns. *)
+let executions ~config keeper_name wanted =
   let path = Log_turn.path ~config ~keeper_name in
-  let visit (left, rows) (turn : Log_turn.t) =
-    let next = left - 1, Names.add (Ids.Turn_ref.to_string turn.turn_ref) (summary turn) rows in
-    if left = 1 then Private_jsonl_scan.Stop next else Private_jsonl_scan.Continue next
+  let visit ((left, rows) as acc) (turn : Log_turn.t) =
+    let id = Ids.Turn_ref.to_string turn.turn_ref in
+    if not (Names.mem id left) then Private_jsonl_scan.Continue acc
+    else
+      let left = Names.remove id left in
+      let next = left, Names.add id (summary turn) rows in
+      if Names.is_empty left then Private_jsonl_scan.Stop next else Private_jsonl_scan.Continue next
   in
-  let (_, turns), error =
-    Log_turn.fold ~path ~keeper_name ~init:(Log_turn.page_size, Names.empty) ~f:visit
+  let (_, turns), _problem =
+    Log_turn.fold ~path ~keeper_name ~init:(wanted, Names.empty) ~f:visit
   in
-  turns, Option.is_some error
+  (* Any reference we could not reach, including after an unreadable row,
+     is marked partial by the branch that needed it. *)
+  turns
 
 let read ~config ~reads_keeper ~keeper_name ~turn_ref =
   if not (readable reads_keeper keeper_name) then None
   else
-    match Keeper_connector_turns.read_calls_for_tool ~config ~keeper_name ~turn_ref
-            ~tool:(Keeper_tool_name.to_string Keeper_delegate)
-            ~limit:Keeper_tool_call_view.default_limit with
-    | Error _ | Ok None -> None
-    | Ok (Some page) ->
-        let outgoing, incomplete = launches ~reads_keeper page.entries in
-        let returns, incoming, cut =
-          collected ~config ~keeper_name ~turn_ref ~reads_keeper outgoing in
-        let partial = ref (incomplete || cut || page.truncated || page.clock_reversed) in
-        let logs = Hashtbl.create 4 in
-        let find peer turn =
-          let rows =
-            match Hashtbl.find_opt logs peer with
-            | Some rows -> rows
-            | None ->
-                let rows, incomplete = recent ~config peer in
-                if incomplete then partial := true;
-                Hashtbl.add logs peer rows;
-                rows
-          in
-          Names.find_opt (Ids.Turn_ref.to_string turn) rows
-        in
-        let branch relation (((peer, raw) as key), ()) =
-          let operation = own_operation ~base_path:config.Workspace.base_path ~caller:keeper_name key in
-          let state, started_at, settled_at, reference = state_of operation in
-          let execution = Option.bind reference (find peer) in
-          if state = Unknown || (state = Succeeded && Option.is_none reference)
-             || (Option.is_some reference && Option.is_none execution)
-          then partial := true;
-          let returns = match relation with
-            | Dispatched -> Option.value ~default:[] (Key.find_opt key returns)
-            | Received -> []
-          in
-          { relation; peer; operation_ref = Agent_core_sha256.hex raw; state;
-            created_at = Option.map (fun (op : Operation.t) -> op.created_at) operation;
-            started_at; settled_at; execution; returns }
-        in
-        let branches =
-          List.map (branch Dispatched) (Key.bindings outgoing)
-          @ List.map (branch Received) (Key.bindings incoming)
-        in
-        Some { branches; partial = !partial }
+    let open Option.Syntax in
+    let* calls = Keeper_connector_turns.tool_entries_for_turn ~config ~keeper_name ~turn_ref
+        ~tool:(Keeper_tool_name.to_string Keeper_delegate) |> Result.to_option in
+    let outgoing, incomplete = launches ~reads_keeper calls in
+    let* returns, incoming, cut =
+      collected ~config ~keeper_name ~turn_ref ~reads_keeper outgoing in
+    let branch relation (((peer, raw) as key), ()) =
+      let operation = own_operation ~base_path:config.Workspace.base_path ~caller:keeper_name key in
+      let state, started_at, settled_at, reference = state_of operation in
+      let returns = match relation with
+        | Dispatched -> Option.value ~default:[] (Key.find_opt key returns)
+        | Received -> []
+      in
+      { relation; peer; operation_ref = Agent_core_sha256.hex raw; state;
+        created_at = Option.map (fun (op : Operation.t) -> op.created_at) operation;
+        started_at; settled_at; execution = None; returns }, reference
+    in
+    let requests =
+      List.map (branch Dispatched) (Key.bindings outgoing)
+      @ List.map (branch Received) (Key.bindings incoming)
+    in
+    let wanted = List.fold_left (fun peers (b, reference) ->
+        match reference with
+        | None -> peers
+        | Some id ->
+          Names.update b.peer (fun refs ->
+            Some (Names.add (Ids.Turn_ref.to_string id) () (Option.value ~default:Names.empty refs)))
+            peers) Names.empty requests in
+    let logs = Names.mapi (executions ~config) wanted in
+    let resolve partial (b, reference) =
+      let execution =
+        let* id = reference in
+        let* rows = Names.find_opt b.peer logs in
+        Names.find_opt (Ids.Turn_ref.to_string id) rows
+      in
+      let missing = match b.state, execution with
+        | Unknown, _ | Succeeded, None -> true
+        | (Queued | Running | Failed | Cancelled), None -> Option.is_some reference
+        | (Queued | Running | Succeeded | Failed | Cancelled), Some _ -> false
+      in
+      partial || missing, { b with execution }
+    in
+    let partial, branches = List.fold_left_map resolve (incomplete || cut) requests in
+    Some { branches; partial }

@@ -155,14 +155,14 @@ val read_calls :
     entries. Callers must authorize the Keeper and apply the appropriate
     projection before returning them. *)
 
-val read_calls_for_tool :
+val tool_entries_for_turn :
   config:Workspace.config ->
   keeper_name:string ->
   turn_ref:Ids.Turn_ref.t ->
-  limit:int ->
   tool:string ->
-  (call_page option, string) result
-(** Like {!read_calls}, filtering by tool before limiting the exact turn. *)
+  (Yojson.Safe.t list, string) result
+(** Raw ledger calls for this tool, by exact turn identity. The caller must
+    authorize the Keeper and establish turn closure from the turn log. *)
 
 val read_failures :
   config:Workspace.config ->

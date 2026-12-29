@@ -3,7 +3,7 @@
     The machine lives here, in the MSX add-on worker's process
     ([masc-msx-addon-worker]); the server reaches it through the attached
     worker, so the TUI and every keeper tool put keys into the same [Msx.t].
-    The core is turn-based: only {!step} and {!press} move time, and each
+    The core is turn-based: {!step}, {!step_until_change} and {!press} move time, and each
     call is capped at
     {!max_frames_per_call} so a tool call stays inside the domain-0 budget
     (the real-time ticker is [Server_machine_spectator], not this module).
@@ -299,21 +299,13 @@ val screen : unit -> (observation, error) result
 val step : frames:int -> (observation, error) result
 (** Advances [frames] (1..{!max_frames_per_call}) with no key held. *)
 
-type until_change = {
-  frames_run : int;
-      (** frames actually advanced — less than the budget when it settled early *)
-  changed : bool;
-      (** the screen ended up different from the start; false with a settled
-          screen is the "this scene waits for a key" signal *)
-  stable : bool;
-      (** stopped because the screen settled; false means the budget ran out *)
-}
-
-val step_until_change : max_frames:int -> (observation * until_change, error) result
-(** Advances in [Screen_change.default] intervals until the coarse screen view
-    settles (two near-equal fingerprints in a row — a blinking cursor alone is
-    not movement) or [max_frames] (1..{!max_frames_per_call}) runs out. The
-    judgement core is pure and machine-free: {!Screen_change}. *)
+val step_until_change :
+  config:Screen_change.config -> max_frames:int ->
+  (observation * Screen_change.report, error) result
+(** Advances without a key until the coarse view settles or the frame budget
+    runs out. Compares the rendered pixels at every sample. Changes between
+    samples can be missed. Frame and sample limits are 1..{!max_frames_per_call},
+    and the cell tolerance is 0..{!Screen_change.max_cells}. *)
 
 val press :
   who:string ->

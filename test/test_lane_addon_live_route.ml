@@ -81,7 +81,8 @@ let test_counter_moves_on_every_change () =
     let c = count () in
     ok "step" (Lane.step ~frames:1);
     let c = rises "step" c in
-    ok "step_until_change" (Lane.step_until_change ~max_frames:2);
+    ok "step_until_change" (Lane.step_until_change ~max_frames:2
+      ~config:{ sample_interval_frames = 1; stable_samples = 2; cell_threshold = 0 });
     let c = rises "step_until_change" c in
     ok "chord press"
       (Lane.press ~who:"live-test" ~keys:[space] ~hold_frames:1 ~step_frames:2 ~sequence:false);

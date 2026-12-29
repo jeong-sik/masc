@@ -469,30 +469,59 @@ let handle_step ~tool_name ~start_time args =
     (Msx_lane.step ~frames:(Tool_defaults.read get_int args Tool_defaults.Masc_msx_step.frames))
 ;;
 
-(* 화면이 안착할 때까지 한 번에 논다 — 키퍼가 step+screen 을 반복하며
-   장면 전환을 기다리는 턴을 대신한다. changed=false + stable=true 는
-   "이 장면은 키를 기다린다"의 후보 신호다. *)
+let of_screen_change ~tool_name ~start_time observation (r : Msx_lane.Screen_change.report) =
+  (* A return to the starting frame is still a poll for the repeat guard.
+     The sampled excursion remains visible to the caller. *)
+  let module D = Tool_defaults.Masc_msx_step_until_change in
+  of_lane ~tool_name ~start_time
+    ?metadata:(if r.changed then Some moved_the_machine else None)
+    ~extra:
+      [ ("frames_run", `Int r.frames_run)
+      ; ("samples", `Int r.samples)
+      ; ("changed", `Bool r.changed)
+      ; ("saw_change", `Bool r.saw_change)
+      ; ("differing_cells", match r.differing_cells with Some n -> `Int n | None -> `Null)
+      ; ("stable", `Bool r.stable)
+      ; ("stable_run", `Int r.stable_run)
+      ; (D.sample_interval_frames.key, `Int r.policy.sample_interval_frames)
+      ; (D.stable_samples.key, `Int r.policy.stable_samples)
+      ; (D.cell_threshold.key, `Int r.policy.cell_threshold)
+      ]
+    (Ok observation)
+;;
+
+(* Even a direct worker dispatch must not advance the machine on malformed
+   arguments. Omission alone selects the declared default. *)
+let settle_parameters args =
+  let module D = Tool_defaults.Masc_msx_step_until_change in
+  let read (field : int Tool_defaults.field) =
+    let invalid = Error (field.key ^ " must be one integer") in
+    match args with
+    | `Assoc fields ->
+      (match List.filter (fun (key, _) -> String.equal field.key key) fields with
+       | [] -> Ok field.default
+       | [_, `Int n] -> Ok n
+       | _ -> invalid)
+    | _ -> invalid
+  in
+  let ( let* ) = Result.bind in
+  let* max_frames = read D.max_frames in
+  let* sample_interval_frames = read D.sample_interval_frames in
+  let* stable_samples = read D.stable_samples in
+  let* cell_threshold = read D.cell_threshold in
+  let config : Msx_lane.Screen_change.config =
+    { sample_interval_frames; stable_samples; cell_threshold }
+  in
+  Ok (max_frames, config)
+;;
+
 let handle_step_until_change ~tool_name ~start_time args =
-  match
-    Msx_lane.step_until_change ~max_frames:(Tool_defaults.read get_int args Tool_defaults.Masc_msx_step_until_change.max_frames)
-  with
-  | Ok (observation, r) ->
-    (* Frames always run here, so the declaration follows the screen: a run
-       that changed it moved the game. changed=false is only a key-wait
-       candidate: with stable=false the budget ran out before two agreeing
-       samples (a tiny max_frames does that on a static screen), so only
-       changed=false with stable=true is the key-wait shape, and a keeper
-       asking five times in a row on one declares nothing and is still
-       caught. *)
-    of_lane ~tool_name ~start_time
-      ?metadata:(if r.Msx_lane.changed then Some moved_the_machine else None)
-      ~extra:
-        [ ("frames_run", `Int r.Msx_lane.frames_run)
-        ; ("changed", `Bool r.changed)
-        ; ("stable", `Bool r.stable)
-        ]
-      (Ok observation)
-  | Error e -> of_lane ~tool_name ~start_time (Error e)
+  match settle_parameters args with
+  | Error message -> reject ~tool_name ~start_time message
+  | Ok (max_frames, config) ->
+    match Msx_lane.step_until_change ~config ~max_frames with
+    | Ok (observation, r) -> of_screen_change ~tool_name ~start_time observation r
+    | Error e -> of_lane ~tool_name ~start_time (Error e)
 ;;
 
 let handle_press ~tool_name ~start_time ~who args =

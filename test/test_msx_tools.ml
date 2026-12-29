@@ -184,37 +184,53 @@ let test_load_and_clock () =
   check bool "screen after eject is a workflow rejection" true (rejected r)
 ;;
 
-(* 판별 코어는 순수하다 — 지문 문자열만으로 안정·변화·깜빡임 무시를
-   증명한다. ROM 도 머신도 없는 CI 가 이 도구의 판정 근거다. *)
-let test_screen_change_core () =
+(* One RGB pixel per cell keeps the tolerance boundaries deterministic.
+   A one-level colour change below the ramp resolution must also count. *)
+let msx_sample ?(width = 64) ?(height = 24) ?(value = 255) count =
+  let rgb = String.init (width * height * 3)
+      (fun i -> if i / 3 < count then Char.chr value else Char.chr 0) in
+  match Msx_lane.Screen_change.sample ~width ~height ~rgb with
+  | Ok s -> s
+  | Error message -> fail message
+;;
+
+let screen_replay ?(threshold = 8) samples =
   let module S = Msx_lane.Screen_change in
-  let cfg = S.default in
-  let a = String.make 100 'x' in
-  let blink = String.concat "" [ String.make 46 'x'; "y"; String.make 53 'x' ] in
-  let scene = String.make 100 'z' in
-  let other = String.make 100 'q' in
-  check int "one blinking cell is one differing cell" 1 (S.differing_cells a blink);
-  check bool "a different length is a different screen"
-    true
-    (S.differing_cells a "short" > cfg.cell_threshold);
-  let f = S.replay cfg [ a; blink; blink ] in
-  check bool "a blink does not keep the screen moving" true (S.settled cfg f);
-  check bool "a blink that settles is not a change" false (S.changed cfg a f);
-  (* A flash that returns to the starting screen is not a change either —
-     this is what tells a key-wait scene from a transition. *)
-  let f = S.replay cfg [ a; scene; a; a; a ] in
-  check bool "a flash that returns settles" true (S.settled cfg f);
-  check bool "a flash that returns is not a change" false (S.changed cfg a f);
-  let f = S.replay cfg [ a; scene; scene ] in
-  check bool "one equal sample after a scene change is not settled yet"
-    false (S.settled cfg f);
-  let f = S.replay cfg [ a; scene; scene; scene ] in
-  check bool "a new scene settles on the second equal sample"
-    true (S.settled cfg f);
-  check bool "a new scene reports changed" true (S.changed cfg a f);
-  let f = S.replay cfg [ a; scene; other ] in
-  check bool "a still-moving screen does not settle" false (S.settled cfg f);
-  check bool "a still-moving screen reports changed" true (S.changed cfg a f)
+  let cfg : S.config = { sample_interval_frames = 6; stable_samples = 2; cell_threshold = threshold } in
+  List.fold_left (fun state s -> S.feed state ~frames:cfg.sample_interval_frames s)
+    (S.initial cfg (msx_sample 0)) samples
+  |> S.report
+;;
+
+let test_screen_change_core () =
+  List.iter (fun n ->
+    let next = msx_sample n in
+    let r = screen_replay [ next; next ] in
+    check (option int) "coarse cells from first to last" (Some n) r.differing_cells;
+    check bool "any visible difference changes the frame" (n <> 0) r.changed;
+    check bool "records observed changes" (n <> 0) r.saw_change;
+    check bool "only the stop decision uses tolerance" (n <= 8) r.stable)
+    [ 0; 1; 8; 9 ];
+  let small = msx_sample 1 in
+  let r = screen_replay ~threshold:0 [ small; small ] in
+  check bool "strict policy resets on one coarse cell" false r.stable;
+  check bool "policy leaves the observation intact" true r.changed;
+  let minor = msx_sample ~value:1 1 in
+  let r = screen_replay [ minor; minor ] in
+  check (option int) "same coarse view" (Some 0) r.differing_cells;
+  check bool "sub-cell RGB difference retained" true r.changed;
+  let r = screen_replay [ minor; msx_sample 0 ] in
+  check bool "returned to starting pixels" false r.changed;
+  check bool "transient RGB change retained" true r.saw_change;
+  let changed = msx_sample 9 in
+  let r = screen_replay [ changed; changed; changed ] in
+  check bool "new scene settled after two full intervals" true r.stable;
+  let r = screen_replay [ msx_sample ~width:32 ~height:48 0 ] in
+  check bool "different dimensions, identical bytes" true r.changed;
+  check (option int) "no cell count across a resize" None r.differing_cells;
+  check int "resize resets stability" 0 r.stable_run;
+  check bool "truncated RGB has no sample" true
+    (Result.is_error (Msx_lane.Screen_change.sample ~width:64 ~height:24 ~rgb:""))
 ;;
 
 let test_step_until_change () =
@@ -246,6 +262,57 @@ let test_step_until_change () =
     (match member "stable" (Tool_result.data r) with
      | Some (`Bool true) -> true
      | _ -> false);
+  let receipt_int r name =
+    match member name (Tool_result.data r) with
+    | Some (`Int n) -> n
+    | _ -> fail ("missing " ^ name)
+  in
+  let receipt_bool r name =
+    match member name (Tool_result.data r) with
+    | Some (`Bool b) -> b
+    | _ -> fail ("missing " ^ name)
+  in
+  check bool "no sampled movement on the bare machine" false (receipt_bool r "saw_change");
+  check int "same coarse view" 0 (receipt_int r "differing_cells");
+  let declared key =
+    let schema =
+      (Tool_definition_embedded.schema "masc_msx_step_until_change").Masc_domain.input_schema
+    in
+    Yojson.Safe.Util.(schema |> member "properties" |> member key |> member "default" |> to_int)
+  in
+  List.iter (fun key ->
+    check int ("uses the declared " ^ key) (declared key) (receipt_int r key))
+    ["sample_interval_frames"; "stable_samples"; "cell_threshold"];
+  let run budget =
+    dispatch ~base_path "masc_msx_step_until_change"
+      [ "max_frames", `Int budget; "sample_interval_frames", `Int 2
+      ; "stable_samples", `Int 3; "cell_threshold", `Int 0 ]
+  in
+  let short = run 5 in
+  check int "final short sample still runs" 5 (frame_of short - frame_of r);
+  check int "short sample included" 3 (receipt_int short "samples");
+  check int "only full intervals count" 2 (receipt_int short "stable_run");
+  check bool "short budget does not prove stability" false (receipt_bool short "stable");
+  let exact = run 6 in
+  check bool "settled at budget" true (receipt_bool exact "stable");
+  check int "same frame count in observation and report"
+    (frame_of exact - frame_of short) (receipt_int exact "frames_run");
+  let longer = run 30 in
+  check int "custom policy stops early" 6 (frame_of longer - frame_of exact);
+  check int "caller tolerance echoed" 0 (receipt_int longer "cell_threshold");
+  List.iter (fun (name, n) ->
+    let result = dispatch ~base_path "masc_msx_step_until_change" [name, `Int n] in
+    check bool ("reject " ^ name) true (rejected result))
+    [ "sample_interval_frames", 0; "stable_samples", 0; "cell_threshold", -1
+    ; "sample_interval_frames", 301; "stable_samples", 301; "cell_threshold", 1537 ];
+  List.iter (fun args ->
+    let result = dispatch ~base_path "masc_msx_step_until_change" args in
+    check bool "invalid inputs never select the default" true (rejected result))
+    [ ["max_frames", `String "huge"]; ["stable_samples", `Float 1.5]
+    ; ["cell_threshold", `Null]; ["sample_interval_frames", `Bool true]
+    ; ["max_frames", `Int 1; "max_frames", `Int 2] ];
+  check int "invalid policies never advance the machine" (frame_of longer)
+    (frame_of (dispatch ~base_path "masc_msx_screen" []));
   let r =
     dispatch ~base_path "masc_msx_step_until_change" [ ("max_frames", `Int 301) ]
   in
@@ -348,6 +415,20 @@ let test_moving_calls_declare_progress () =
           (match o with Some Tool_outcome_declaration.Progress -> "Progress" | None -> "None"))
       ( = )
   in
+  let observation = match Msx_lane.screen () with
+    | Ok o -> o
+    | Error e -> fail (Msx_lane.error_to_string e)
+  in
+  let screen_outcome samples =
+    Msx_machine_tools.of_screen_change ~tool_name:"masc_msx_step_until_change"
+      ~start_time:(Tool_timing.start ()) observation (screen_replay samples)
+    |> declared_outcome
+  in
+  let minor = msx_sample ~value:1 1 in
+  check outcome "RGB change under the coarse threshold declares progress" progress
+    (screen_outcome [ minor; minor ]);
+  check outcome "a transient change does not exempt repeated polls" None
+    (screen_outcome [ minor; msx_sample 0 ]);
   let step = dispatch ~base_path "masc_msx_step" [ ("frames", `Int 300) ] in
   check outcome "step declares progress" progress (declared_outcome step);
   check outcome "press declares progress" progress

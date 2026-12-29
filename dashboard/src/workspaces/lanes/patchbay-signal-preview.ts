@@ -17,6 +17,8 @@ import type { WalkthroughProgress, WalkthroughPulseRequest } from './patchbay-wa
 export interface SignalPreview {
   /** The wave on the rack now. Null once a cable it runs along is gone. */
   readonly wave: SignalWave | null
+  /** The result still belongs to this jack after its animation ends. */
+  readonly originJack: string | null
   readonly stoppedUtilities: ReadonlyMap<string, PreviewGateStop>
   readonly stoppedCables: ReadonlyMap<string, PreviewGateStop>
   readonly clearResult: (() => void) | null
@@ -117,6 +119,7 @@ export function useSignalPreview(input: {
   ), [result])
   return {
     wave,
+    originJack: result?.originJack ?? null,
     stoppedUtilities: wave?.stoppedUtilities ?? NO_STOPS,
     stoppedCables,
     clearResult: matching?.resultWiring != null ? clear : null,

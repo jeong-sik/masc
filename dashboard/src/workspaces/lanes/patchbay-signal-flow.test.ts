@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeCableGeometry } from './patchbay-cables-svg'
+import { computeCableGeometry, jackClearances, type SocketMeasurement } from './patchbay-cables-svg'
 import type { PatchbayCable } from '../../patchbay/patchbay-model'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import { makeUtilities } from '../../patchbay/patchbay-model.test-fixture'
@@ -66,6 +66,26 @@ describe('patchbay-signal-flow & catenary geometry', () => {
       ['b-fix', 1],
       ['j-out', 2],
     ])
+  })
+
+  it('clears the front sockets for a passing cable but preserves the cable plugged into them', () => {
+    const top = { x: 110, y: 188 }
+    const bottom = { x: 230, y: 344 }
+    const sockets = new Map<string, SocketMeasurement>([
+      ['source', { shelf: 'top', point: { x: 110, y: 120 } }],
+      ['front-out', { shelf: 'top', point: top }],
+      ['front-in', { shelf: 'bot', point: bottom }],
+      ['target', { shelf: 'bot', point: { x: 230, y: 410 } }],
+      ['next-bay', { shelf: 'bot', point: { x: 340, y: 344 } }],
+    ])
+    const gaps = jackClearances(sockets, [
+      { id: 'passing', fromJack: 'source', toJack: 'target' },
+      { id: 'plugged', fromJack: 'front-out', toJack: 'front-in' },
+      { id: 'loop', fromJack: 'front-in', toJack: 'target' },
+    ])
+    expect(gaps.get('passing')).toEqual([top, bottom])
+    expect(gaps.has('plugged')).toBe(false)
+    expect(gaps.has('loop')).toBe(false)
   })
 
   it('keeps captions and stop marks clear of wrapped ports on either shelf', () => {

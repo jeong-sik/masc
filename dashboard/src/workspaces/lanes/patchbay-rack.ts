@@ -1409,8 +1409,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
             </header>
             <span className="sr-only" role="status" aria-label="신호 미리보기 알림" aria-atomic="true">
-              ${previewStops.size > 1 && rackView !== 'diagram'
-                ? `미리보기가 연결 ${previewStops.size}개에서 멈췄습니다. 랙 아래에서 이유를 선택하세요.`
+              ${previewStops.size > 1 && preview.originJack && rackView !== 'diagram'
+                ? `${shortJackLabel(preview.originJack, groupNameById, utilById)} 미리보기가 연결 ${previewStops.size}개에서 멈췄습니다. 랙 아래에서 이유를 선택하세요.`
                 : ''}
             </span>
             ${guiding && html`

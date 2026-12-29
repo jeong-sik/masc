@@ -32,7 +32,7 @@ import { openBatchDialog } from './batch-dialog.mjs'
 import { convertBatch } from './batch-run.mjs'
 import { showGpEditor } from './gp-editor.mjs'
 import { drawOriginalPart } from './gp-preview.mjs'
-import { watchScoreWidth } from './score-width.mjs'
+import { originalViewport, watchScoreWidth } from './score-width.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -651,6 +651,7 @@ export function mountStudio(host, bridge) {
     },
   })
   const panel = trackPanel(ui, arrangement)
+  const sourceViewport = originalViewport(ui.score)
   const roll = pianoRoll(ui.roll, palette, {
     interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
@@ -1280,6 +1281,7 @@ export function mountStudio(host, bridge) {
     if (score.tracks[index]) {
       const width = ui.score.clientWidth
       barBoxes = drawOriginalPart(ui.score, bridge, score, index, ui.profile.value)
+      sourceViewport.clear()
       scoreCursor = document.createElement('span')
       scoreCursor.className = 'ms-bar-highlight'
       ui.score.append(scoreCursor)
@@ -1402,6 +1404,24 @@ export function mountStudio(host, bridge) {
     const notes = track()?.notes
     picked = notes ? picked.filter(id => noteById(notes, id)) : []
   }
+  function showView() {
+    const source = view === 'source', staff = view === 'score', piano = view === 'roll'
+    updateControl(ui.rollTools, { hidden: source })
+    for (const control of [ui.rollZoom, ui.rollOctave, ui.roll]) updateControl(control, { hidden: !piano })
+    for (const option of ui.profile.options) {
+      if (option.value !== 'slash' && option.value !== 'numbered') continue
+      if (source && option.selected) ui.profile.value = 'score-tab'
+      updateControl(option, { disabled: source })
+    }
+    updateControl(ui.score, { hidden: !source })
+    updateControl(ui.profile, { hidden: piano || staff && track()?.channel === 9 })
+    updateControl(ui.paperZoom, { hidden: !staff })
+    updateControl(ui.editor, { hidden: source || !track() })
+    ui.document.classList.toggle('is-scoring', !piano)
+    updateControl(ui.sourceView, { pressed: source })
+    updateControl(ui.scoreView, { pressed: staff })
+    updateControl(ui.rollView, { pressed: piano })
+  }
   function render() {
     const audio = song?.kind === 'audio'
     ui.document.hidden = !song || inspecting || audio
@@ -1449,27 +1469,13 @@ export function mountStudio(host, bridge) {
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
     drawSound()
     writeLabel(ui.count, String(all().length))
-    ui.rollTools.hidden = view === 'source'
-    ui.rollZoom.hidden = ui.rollOctave.hidden = ui.roll.hidden = view !== 'roll'
     ui.undo.disabled = busy || !past.length
     ui.redo.disabled = busy || !future.length
     ui.scoreView.disabled = !track()
     ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)
     ui.printHost.hidden = !track()
     ui.printHost.inert = busy
-    for (const option of ui.profile.options) {
-      if (option.value !== 'slash' && option.value !== 'numbered') continue
-      option.disabled = view === 'source'
-      if (option.disabled && option.selected) ui.profile.value = 'score-tab'
-    }
-    ui.score.hidden = view !== 'source'
-    ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
-    ui.paperZoom.hidden = view !== 'score'
-    ui.editor.hidden = view === 'source' || !track()
-    ui.document.classList.toggle('is-scoring', view !== 'roll')
-    ui.sourceView.setAttribute('aria-pressed', String(view === 'source'))
-    ui.scoreView.setAttribute('aria-pressed', String(view === 'score'))
-    ui.rollView.setAttribute('aria-pressed', String(view === 'roll'))
+    showView()
     // A range goes on repeating when the last note in it is taken away.
     maxTick = Math.max(writtenEnd(timing, draft), loop?.endTick ?? 0)
     if (track()) {
@@ -1554,6 +1560,7 @@ export function mountStudio(host, bridge) {
     scoreCursor = null
     barBoxes.clear()
     ui.score.replaceChildren()
+    sourceViewport.clear()
     const file = notationFile(song)
     if (song.kind === 'gp' && file) {
       try {
@@ -2317,20 +2324,20 @@ export function mountStudio(host, bridge) {
     ui[field].oninput = drawSoundText
     ui[field].onchange = () => setSound(field, Number(ui[field].value))
   }
-  listen(ui.scoreView, () => {
-    view = 'score'
-    render()
-    ui.paper.focus({ preventScroll: true })
-  })
-  listen(ui.sourceView, () => {
-    view = 'source'
-    render()
-    drawScore()
-  })
-  listen(ui.rollView, () => {
-    view = 'roll'
-    render()
-  })
+  // Switching tabs keeps the same arrangement, mix, timing and selection.
+  function changeView(next) {
+    if (view === 'source' && next !== view) sourceViewport.leave()
+    view = next
+    showView()
+    if (view === 'source') drawNotation()
+    else drawRoll()
+    updateTime(tick)
+    if (view === 'score') ui.paper.focus({ preventScroll: true })
+    else if (view === 'source') drawScore()
+  }
+  listen(ui.scoreView, () => changeView('score'))
+  listen(ui.sourceView, () => changeView('source'))
+  listen(ui.rollView, () => changeView('roll'))
   ui.profile.onchange = () => { drawScore(); drawNotation() }
   ui.paperZoom.onchange = () => { drawNotation(); ui.paper.focus({ preventScroll: true }) }
   listen(ui.prev, () => {
@@ -2480,6 +2487,7 @@ export function mountStudio(host, bridge) {
     notation.destroy()
     owner++
     stopWatchingWidth()
+    sourceViewport.clear()
     theme.disconnect()
     contrast?.removeEventListener('change', repaintTheme)
     arrangement.close()

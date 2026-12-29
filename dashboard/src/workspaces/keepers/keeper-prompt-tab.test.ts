@@ -411,14 +411,18 @@ describe('Keeper → Prompt Time-Machine', () => {
     const turns = measuredTurns()
     const delta = {
       state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a',
-      codex_start: 'binding_changed', input_tokens: 600_000, cache_read_input_tokens: 250_000,
+      input_tokens: 600_000, cache_read_input_tokens: 250_000,
       first_request: { input_tokens: 100_000, cache_read_input_tokens: 20_000 },
     }
     const page = indexTwoTurns()
     serve({
       turnRecords: () => jsonResponse(turns),
       index: () => jsonResponse({ ...page, entries: page.entries.map(entry => ({
-        ...entry, client_cache: { ...delta, position: entry.absolute_turn === 7 ? 'fresh' : 'resumed' },
+        ...entry, client_cache: entry.absolute_turn === 7
+          ? { ...delta, position: 'fresh', codex_start: 'binding_changed' }
+          : { ...delta, position: 'resumed', codex_resume: {
+            system_refresh: 'observations', blocks: [{ id: 'dynamic_context', action: 'held' }],
+          } },
       })) }),
     })
     mount()
@@ -433,6 +437,12 @@ describe('Keeper → Prompt Time-Machine', () => {
     )?.dataset.turnRef).toBe('trace-one#6'))
     expect(reason()).toBeUndefined()
     expect(Number(meter()?.getAttribute('aria-valuemax'))).toBe(600_000)
+    const delivery = container.querySelector<HTMLDetailsElement>('[data-codex-resume]')
+    expect(delivery?.dataset.codexResume).toBe('observations')
+    expect(delivery?.querySelector<HTMLElement>('[data-block="dynamic_context"]')?.dataset.action).toBe('held')
+    click('[data-turn-ref="trace-one#7"]')
+    await waitFor(() => expect(reason()).toBe('binding_changed'))
+    expect(container.querySelector('[data-codex-resume]')).toBeNull()
   })
 
   it('uses complete request sums while the body loads and keeps held context out of an ACP client total', async () => {

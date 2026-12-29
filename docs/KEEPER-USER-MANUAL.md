@@ -1455,6 +1455,8 @@ absolute turn together — rather than joining nearby timestamps.
   can start cold and finish with a high cache read share after tools run.
   Codex supplies a measured request alongside a running count. Its first
   measured frame must agree with the starting input and read counters.
+  If the first frame repeats both counters from the previous turn, only
+  the first distinct measured increase can qualify. A gap remains unknown.
   Claude Code supplies root assistant inputs separately from its result.
   An ACP client's held context describes occupancy only. Earlier records may
   lack the first measurement or request sum. No client reports per-block hits.
@@ -1465,6 +1467,20 @@ absolute turn together — rather than joining nearby timestamps.
   format. A changed binding does not identify which component changed.
   A new session can still read cached input. Resumed sessions and older
   records without a recorded decision show no start reason.
+- On a measured **resumed Codex session**, expand the delivery details to
+  see how the host built the input on the completed attempt. The System row
+  describes any additional Developer packet for System updates. It separates
+  a complete refresh, a snapshot of standing observations and no refresh.
+  The other rows describe decisions made while building the User input.
+  An observation originally issued as System can appear here when the
+  host routes it through the User prompt. Observations handled by a
+  separate Developer snapshot have no second entry in the User rows.
+  The host can send a whole block, send selected facts or sections with a
+  notice, or omit a block already delivered to the session. Some blocks go
+  out every turn even when their contents match. Opaque carriers and World
+  State containing private connector memory have no individual delivery
+  label. These choices describe host delivery only. They cannot establish
+  model-side retention or a cache hit for any block.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each

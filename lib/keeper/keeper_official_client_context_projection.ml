@@ -326,6 +326,7 @@ type composed_context = Keeper_context_assembly.t
 
 type resume_delivery =
   { prompt : string
+  ; block_actions : (Prompt_block_id.t * Runtime_prompt_delivery.action) list
   ; held_context : Session_store.held_context list
   ; unchanged_sections : Keeper_context_layers.source list
   ; partly_held_sections : Keeper_context_layers.source list
@@ -911,6 +912,26 @@ let rec rendered_messages = function
   | sent :: rest -> (sent_item sent).message :: rendered_messages rest
 ;;
 
+(* Project the very same choices that render the outgoing message. Neither
+   an identical digest nor a smaller prompt proves which pieces went out.
+   The caller already excludes observations sent via the Developer packet.
+   Others go through this User prompt even when issued as System observations.
+   Private connector sections are removed from the captured World State,
+   so omit that block's action. *)
+let resume_block_action ~private_world (item, delivery) =
+  match block_id item with
+  | None -> None
+  | Some id when private_world && Prompt_block_id.equal id Dynamic_context -> None
+  | Some id ->
+    let action : Runtime_prompt_delivery.action =
+      match delivery with
+      | Already_held -> Held
+      | Sent (Sent_whole _) -> Whole
+      | Sent (Sent_new_facts _ | Sent_changed_sections _) -> Partial
+    in
+    Some (id, action)
+;;
+
 let compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
     ~system_observations_in_developer messages =
   let carried = carried_context ~turn_observation ~composed_context messages
@@ -921,9 +942,14 @@ let compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
           Prompt_block_id.equal block current_block && item.held.sha256 = Agent_core_sha256.hex text)
           system_observations_in_developer)
       | Turn_observation _ | Message_context -> true) in
-  let sent = List.filter_map (fun item -> match carried_delivery ~held item with
-    | Sent sent -> Some sent
-    | Already_held -> None) carried in
+  let decisions = List.map (fun item -> item, carried_delivery ~held item) carried in
+  let sent = List.filter_map (function
+    | _, Sent sent -> Some sent
+    | _, Already_held -> None) decisions in
+  let private_world =
+    Option.exists Keeper_context_assembly.has_connector_personal_memory composed_context
+  in
+  let block_actions = List.filter_map (resume_block_action ~private_world) decisions in
   let rendered =
     sent |> rendered_messages
     |> List.map rendered_text
@@ -1044,7 +1070,7 @@ let compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
   let prompt =
     if rendered = "" then goal
     else String.concat resume_section_separator [rendered; goal] in
-  { prompt; held_context
+  { prompt; held_context; block_actions
   ; unchanged_sections = List.concat_map sent_unchanged sent
   ; partly_held_sections = List.concat_map (fun sent -> List.map fst (sent_held_rows sent)) sent }
 ;;

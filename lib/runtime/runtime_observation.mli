@@ -41,17 +41,20 @@ type request_context = {
     its [last] breakdown) carries the request here, and the spend in the
     response usage under [usage_scope]. *)
 
+type counter_request =
+  { request : request_context
+  ; at_input : int
+  ; at_read : int
+  }
+(** A directly measured request with both counts from its own frame. *)
+
 type opening_request =
   | Client_request of request_context
       (** The first root assistant response that reported its input. *)
-  | Counter_request of
-      { request : request_context
-      ; at_input : int
-      ; at_read : int
-      }
-      (** A directly measured request and the two cumulative counts on
-          that same frame. The Keeper checks these against the conversation
-          cursor before calling it the opening request. *)
+  | Counter_request of { first : counter_request; next_distinct : counter_request option }
+      (** [next_distinct] is eligible only if [first] exactly repeats the
+          resolved input and read cursor. Either candidate must account for
+          the entire increase since that cursor. *)
 
 (** Why the Codex host selected a new thread. This describes its decision
     before dispatch, independently of any cache usage the provider reports.
@@ -66,6 +69,10 @@ type codex_start =
 
 val codex_start_to_string : codex_start -> string
 val codex_start_of_string : string -> codex_start option
+
+type codex_session =
+  | Codex_start of codex_start
+  | Codex_resume of Runtime_prompt_delivery.t
 
 type host_acceptance =
   | Accepted
@@ -103,9 +110,9 @@ type runtime_observation = {
           response usage. *)
   opening_request : opening_request option;
       (** Independent of the newest context and of billable spend. *)
-  codex_start : codex_start option;
-      (** Recorded only on a completed Codex start. A resume has no start
-          reason, even when its first request reads zero cached tokens. *)
+  codex_session : codex_session option;
+      (** Only a completed Codex turn records its host decision. A resume
+          carries its own projection and cannot inherit a start reason. *)
   reported_context_window : int option;
       (** The model window the official client reported beside
           [request_context], separate from MASC's effective context ceiling.
@@ -205,7 +212,7 @@ val runtime_observation_of_capture :
   ?usage_scope:Runtime_usage_scope.t ->
   ?request_context:request_context ->
   ?opening_request:opening_request ->
-  ?codex_start:codex_start ->
+  ?codex_session:codex_session ->
   ?reported_context_window:int ->
   unit ->
   runtime_observation

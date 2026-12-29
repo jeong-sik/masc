@@ -30,7 +30,8 @@ type frame_usage =
       }
   | Context_window_filled of { context_window : int }
 
-type opening = { request : token_usage; cumulative : token_usage }
+type request_frame = { request : token_usage; cumulative : token_usage }
+type opening = { first : request_frame; next_distinct : request_frame option }
 
 type turn_usage =
   | Thread_count of
@@ -70,21 +71,32 @@ let frame_usage_of_breakdowns ~last ~thread_total =
     Counted { last; thread_total }
 ;;
 
+(* The first measured frame can be the previous turn's usage replayed
+   before the first response. Keep just the first change after that possible
+   cursor. The resolved starting count is known only at settlement. *)
+let observe_opening prior last cumulative =
+  match prior, last with
+  | Some { next_distinct = Some _; _ }, _ | _, Context_estimate _ -> prior
+  | _, Request_usage request when request.input_tokens = 0 -> prior
+  | None, Request_usage request ->
+    Some { first = { request; cumulative }; next_distinct = None }
+  | Some ({ first; next_distinct = None } as opening), Request_usage request ->
+    if cumulative.input_tokens = first.cumulative.input_tokens
+       && cumulative.cached_input_tokens = first.cumulative.cached_input_tokens
+    then prior
+    else Some { opening with next_distinct = Some { request; cumulative } }
+;;
+
 (* A fill replaces the running count for the rest of the turn: a count read
    after it starts from zero again, so it cannot stand for the turn. *)
 let fold_turn_usage seen frame =
   match seen, frame with
   | Some Thread_count_replaced, (Counted _ | Context_window_filled _)
   | (None | Some (Thread_count _)), Context_window_filled _ -> Thread_count_replaced
-  | Some (Thread_count { opening = Some _ as opening; _ }), Counted { last; thread_total } ->
-    Thread_count { last; thread_total; opening }
-  | (None | Some (Thread_count { opening = None; _ })), Counted { last; thread_total } ->
-    let opening =
-      match last with
-      | Request_usage request -> Some { request; cumulative = thread_total }
-      | Context_estimate _ -> None
-    in
-    Thread_count { last; thread_total; opening }
+  | Some (Thread_count { opening; _ }), Counted { last; thread_total } ->
+    Thread_count { last; thread_total; opening = observe_opening opening last thread_total }
+  | None, Counted { last; thread_total } ->
+    Thread_count { last; thread_total; opening = observe_opening None last thread_total }
 ;;
 
 type media_output =

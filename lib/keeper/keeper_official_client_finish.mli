@@ -42,7 +42,7 @@ val content :
 val response : latency_ms:int -> answer -> Agent_core.Types.api_response
 
 val completed :
-  ?codex_start:Runtime_observation.codex_start ->
+  ?codex_session:Runtime_observation.codex_session ->
   turn ->
   source:string ->
   settle:(unit -> (unit, Agent_core.Error.t) result) ->

@@ -1,9 +1,11 @@
 module Assembly = Keeper_context_assembly
 module Store = Keeper_official_client_session_store
 
+type refresh = No_packet | Full of string | Observations of string
+
 type t = {
   full_receipt : Store.held_context;
-  developer_context : string list;
+  refresh : refresh;
   observations_in_developer : Assembly.system_observation list;
   persistent_context : Store.held_context list;
   replaced_context : Store.carried_context list;
@@ -38,7 +40,7 @@ let prepare ~full_system ~system_prompt ~posture_notes ~assembly ~previously_hel
     let refresh = match previously_held with
       | None -> false
       | Some held -> not (List.mem full_receipt held) in
-    { full_receipt; developer_context = if refresh then [full_system] else []
+    { full_receipt; refresh = if refresh then Full full_system else No_packet
     ; observations_in_developer = []
     ; persistent_context = [full_receipt]
     ; replaced_context = [Store.Codex_system_prompt; base_context] }
@@ -50,23 +52,23 @@ let prepare ~full_system ~system_prompt ~posture_notes ~assembly ~previously_hel
     let replaced_context = Store.Codex_system_prompt :: base_context
       :: List.map (fun block -> Store.Context_block block) standing_blocks in
     let persistent_context = full_receipt :: base_receipt :: observation_receipts in
-    let developer_context = match previously_held with
-      | None -> []
+    let refresh = match previously_held with
+      | None -> No_packet
       | Some held when not (List.mem base_receipt held) ->
-        [join [replacement_notice; full_system]]
+        Full (join [replacement_notice; full_system])
       | Some held ->
         let held_observations = List.filter (fun (held : Store.held_context) ->
           List.exists (fun block -> held.context = Store.Context_block block) standing_blocks) held in
         if List.length held_observations = List.length observation_receipts
            && List.for_all (fun current -> List.mem current held_observations) observation_receipts
-        then []
+        then No_packet
         else
-          [join (replacement_notice :: List.map (fun observation ->
-             snd (Assembly.observation_block observation)) issued.observations @ posture_notes)]
+          Observations (join (replacement_notice :: List.map (fun observation ->
+             snd (Assembly.observation_block observation)) issued.observations @ posture_notes))
     in
-    { full_receipt; developer_context
+    { full_receipt; refresh
     ; observations_in_developer =
-        (match developer_context with [] -> [] | _ :: _ -> issued.observations)
+        (match refresh with No_packet -> [] | Full _ | Observations _ -> issued.observations)
     ; persistent_context; replaced_context }
 
 let with_carried_context plan carried =

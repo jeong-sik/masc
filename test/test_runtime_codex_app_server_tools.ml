@@ -527,7 +527,8 @@ let test_a_compaction_estimate_is_occupancy_not_a_request () =
                ; opening
                }) ->
            (match opening with
-            | Some first ->
+            | Some { first; next_distinct } ->
+              check bool "an estimate is not a measured successor" true (Option.is_none next_distinct);
               check token_usage "compaction preserves the measured opening" fixture_last_usage first.request;
               check token_usage "and that frame's counter" fixture_thread_total first.cumulative
             | None -> fail "compaction discarded the opening request");
@@ -561,6 +562,30 @@ let test_a_context_window_fill_replaces_the_turns_count () =
          | Some Runtime_codex_turn.Thread_count_replaced -> ()
          | Some (Runtime_codex_turn.Thread_count _) | None ->
            fail "a count read after a fill stood for the turn"))
+;;
+
+let test_opening_after_empty_and_repeated_counters () =
+  let module C = Runtime_codex_turn in
+  let usage input read : C.token_usage =
+    { input_tokens = input; cached_input_tokens = read; cache_write_input_tokens = None
+    ; output_tokens = 0; reasoning_output_tokens = 0; total_tokens = input }
+  in
+  let add last thread_total prior =
+    Some (C.fold_turn_usage prior (C.frame_usage_of_breakdowns ~last ~thread_total))
+  in
+  let empty = usage 0 0 and cursor = usage 1000 600 in
+  let echo = usage 200 130 and actual = usage 120 0 in
+  let accumulated = usage 1120 600 in
+  let seen = None |> add empty empty |> add echo cursor |> add echo cursor
+      |> add actual accumulated |> add (usage 500 500) (usage 1620 1100) in
+  match seen with
+  | Some (C.Thread_count { opening = Some { first; next_distinct = Some next }; thread_total; _ }) ->
+    check token_usage "an empty report cannot consume the first measurement" echo first.request;
+    check token_usage "the first candidate keeps the repeated cursor" cursor first.cumulative;
+    check token_usage "a later response cannot replace the first increase" actual next.request;
+    check token_usage "that increase stays bound to its own frame" accumulated next.cumulative;
+    check token_usage "the last count still measures the turn" (usage 1620 1100) thread_total
+  | _ -> fail "lost the measured frame after a replay"
 ;;
 
 let test_frame_shapes_parse_by_their_counts () =
@@ -830,6 +855,8 @@ let suites =
             "frame shapes parse by their counts"
             `Quick
             test_frame_shapes_parse_by_their_counts
+      ; test_case "an empty opening or replay does not mask the first measured increase" `Quick
+            test_opening_after_empty_and_repeated_counters
       ; test_case
             "a truncated token usage of this turn fails closed"
             `Quick

@@ -23,12 +23,20 @@ const readings = new Map([
   [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0) }],
   [2, { ...measured, scope: 'conversation_delta', position: 'fresh', codex_start: 'binding_changed',
     ...counts(154_000, 76_000, 0), first_request: counts(77_000, 0, 0) }],
+  [1, { ...measured, scope: 'conversation_delta', position: 'resumed',
+    ...counts(400_000, 288_000, 0), first_request: counts(200_000, 99_000, 0),
+    codex_resume: { system_refresh: 'none', blocks: [
+      { id: 'memory_os_recall', action: 'partial' },
+      { id: 'dynamic_context', action: 'held' },
+      { id: 'temporal_summary', action: 'whole' },
+    ] } }],
 ])
 for (const [turn, report] of [
   [5, counts(400, 398, 0)],
   [4, counts(51_906, 51_175, 729)],
   [3, { ...counts(173_142), input_provenance: 'agent_held_context', output_tokens: undefined }],
   [2, counts(77_000, 76_000, 0)],
+  [1, counts(200_000, 189_000, 0)],
 ]) {
   turns.entries.push({
     diff_vs_prev: null, record: {
@@ -43,11 +51,15 @@ const captures = turns.entries.map(({ record }) => {
   const latest = absolute_turn === 7
   const text = latest ? '다음 관측은 동쪽 능선에서 시작합니다.'
     : absolute_turn === 6 ? '다음 관측은 서쪽 능선에서 시작합니다.' : '관측 기록을 정리합니다.'
-  const bytes = Buffer.byteLength(text)
-  const block = {
-    id: latest || absolute_turn === 6 ? 'memory_os_recall' : 'dynamic_context', destination: 'extra_context',
-    bytes, sha256: createHash('sha256').update(text).digest('hex'),
-  }
+  const parts = absolute_turn === 1
+    ? [['memory_os_recall', '풍향과 강수량을 함께 기록합니다.'], ['dynamic_context', '서쪽 관측소'], ['temporal_summary', '오늘 저녁']]
+    : [[latest || absolute_turn === 6 ? 'memory_os_recall' : 'dynamic_context', text]]
+  const assembled = parts.map(([, body]) => body).join('\n\n')
+  const bytes = Buffer.byteLength(assembled)
+  const blocks = parts.map(([id, body]) => ({
+    id, destination: 'extra_context', bytes: Buffer.byteLength(body),
+    sha256: createHash('sha256').update(body).digest('hex'),
+  }))
   const cache = readings.get(absolute_turn)
   const identity = {
     trace_id, turn_ref, absolute_turn, captured_at: ts - 1,
@@ -58,12 +70,13 @@ const captures = turns.entries.map(({ record }) => {
       ...identity,
       // Only the later body read can provide this measurement.
       ...(latest ? { client_cache: { state: 'unreadable' } } : {}),
-      block_count: 1, total_block_bytes: bytes, blocks: [block],
+      block_count: blocks.length, total_block_bytes: blocks.reduce((sum, b) => sum + b.bytes, 0), blocks,
       assembled_bytes: bytes, has_assembled: true, system_prompt_bytes: 0, has_system_prompt: false,
     },
     body: {
-      ...identity, keeper, schema: 'masc.prompt-capture.v1', blocks: [{ ...block, text }],
-      assembled: text, assembled_bytes: bytes, system_prompt: null, system_prompt_partition: null,
+      ...identity, keeper, schema: 'masc.prompt-capture.v1',
+      blocks: blocks.map((block, i) => ({ ...block, text: parts[i][1] })),
+      assembled, assembled_bytes: bytes, system_prompt: null, system_prompt_partition: null,
     },
   }
 })
@@ -183,7 +196,23 @@ export async function checkKeeperPrompt({ page, origin, size, capture }) {
   assert.equal(await edge('first', 77_000), 0)
   assert.equal(await edge('last', 77_000), 76_000)
   await capture(page, size + '-keeper-prompt-start')
+  await select(1, 288_000, 400_000)
+  assert.equal(await start.count(), 0)
+  const delivery = panel.locator('details[data-codex-resume="none"]')
+  await delivery.locator('summary').click()
+  for (const [id, action] of [
+    ['memory_os_recall', 'partial'], ['dynamic_context', 'held'], ['temporal_summary', 'whole'],
+  ]) {
+    assert(await delivery.locator(`[data-block="${id}"][data-action="${action}"]`).isVisible())
+  }
+  await delivery.scrollIntoViewIfNeeded()
+  assert.equal(await delivery.evaluate(el => el.scrollWidth > el.clientWidth), false)
+  assert.equal(await edge('first', 200_000), 99_000)
+  assert.equal(await edge('last', 200_000), 189_000)
+  assert.equal(await meter.getAttribute('aria-valuenow'), '288000')
+  await capture(page, size + '-keeper-prompt-delivery')
   await select(7, 3_049_233, 3_077_585)
+  assert.equal(await panel.locator('[data-codex-resume]').count(), 0)
   assert.equal(await start.count(), 0)
   await page.locator('button[data-view="diff"]').click()
   const diff = page.getByTestId('keeper-prompt-diff-view')

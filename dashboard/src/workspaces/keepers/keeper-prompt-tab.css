@@ -270,6 +270,35 @@
   font-variant-numeric: tabular-nums;
 }
 
+.kpt-resume {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.kpt-resume summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.kpt-resume dl, .kpt-resume p { margin: var(--sp-2) 0 0; }
+.kpt-resume dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  padding-block: var(--sp-1);
+  border-top: 1px solid var(--line-1);
+}
+
+.kpt-resume dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
 .kpt-cache-bar {
   display: block;
   width: 100%;

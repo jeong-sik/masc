@@ -426,13 +426,13 @@ let test_timeline_cache_windows () =
       S.observe_agent_core_response t ~response_id:(Int.to_string ordinal)
         ~ordinal ~model:"probe" value |> Result.get_ok
     in
-    let save ?opening_request ?codex_start ?(cursor = R.empty_cursors) n observations =
+    let save ?opening_request ?codex_session ?(cursor = R.empty_cursors) n observations =
       let attempts = S.attempts observations in
       let resolved = S.resolve_turn ~cursor ~observed_at:now attempts in
       let winner = Option.get resolved.turn_reading in
       let runtime = O.runtime_observation_of_capture
           ~selected_model:(Some "probe") ~capture:(O.create_attempt_capture ~runtime_id ())
-          ~attempt_details_source:"fixture" ?opening_request ?codex_start () in
+          ~attempt_details_source:"fixture" ?opening_request ?codex_session () in
       let window = Window.capture ~attempt_count:(List.length attempts) ~resolved
           ~runtime:(Some runtime) |> Option.get in
       Dated_jsonl.append_at store ~ts:now
@@ -469,21 +469,37 @@ let test_timeline_cache_windows () =
       |> client (sample 1120 (Some 600)) |> client (sample 1120 (Some 600))
       |> client (sample 1620 (Some 1100))
     in
-    let opening at_input =
+    let opening ?(at_read = 600) ?(previous_input = 120) ?next at_input =
       let request : O.request_context =
         { input_tokens = 120; output_tokens = Some 1; provenance = Measured_request
         ; cache = Some { cache_read_input_tokens = Some 0; cache_creation_input_tokens = None } }
       in
-      O.Counter_request { request; at_input; at_read = 600 }
+      let frame at_input at_read : O.counter_request = { request; at_input; at_read } in
+      O.Counter_request
+        { first = { request = { request with input_tokens = previous_input }; at_input; at_read }
+        ; next_distinct = Option.map (fun input -> frame input 600) next }
     in
-    save ~cursor ~codex_start:O.Binding_changed ~opening_request:(opening 1120) 4 conversation;
+    save ~cursor ~codex_session:(O.Codex_start Binding_changed) ~opening_request:(opening 1120) 4 conversation;
     save ~cursor ~opening_request:(opening 1000) 5 conversation;
     save ~cursor ~opening_request:(opening 1320) 6 conversation;
     let fresh = start "new" S.empty |> client ~position:Fresh (sample 900 (Some 800)) in
-    save ~codex_start:O.Binding_changed 8 fresh;
+    save ~codex_session:(O.Codex_start Binding_changed) 8 fresh;
     save 9 fresh;
+    let delivery : Runtime_prompt_delivery.t =
+      { system_refresh = Observations_only
+      ; blocks = [ Memory_os_recall, Held; Dynamic_context, Partial; Temporal_summary, Whole ] }
+    in
+    let resumed = O.Codex_resume delivery in
+    save ~cursor ~codex_session:resumed ~opening_request:(opening ~next:1120 1000) 10 conversation;
+    save ~codex_session:resumed 11 fresh;
+    let duplicate = { delivery with blocks = delivery.blocks @ delivery.blocks } in
+    save ~cursor ~codex_session:(O.Codex_resume duplicate) 12 conversation;
+    save ~cursor ~opening_request:(opening ~next:1120 ~at_read:599 1000) 13 conversation;
+    save ~cursor ~opening_request:(opening ~next:1320 1000) 14 conversation;
+    save ~cursor ~opening_request:(opening ~next:1120 1020) 15 conversation;
+    save ~cursor ~opening_request:(opening ~next:1120 ~previous_input:1200 1000) 16 conversation;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 9 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 16 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -512,12 +528,23 @@ let test_timeline_cache_windows () =
     List.iter (fun n ->
       Alcotest.(check bool) "a resumed, direct or older turn cannot acquire a start reason"
         true (read n |> member "codex_start" = `Null)) [1; 4; 9];
+    check "after an exact echo the first measured increase is retained" 120
+      (read 10 |> member "first_request") "input_tokens";
+    check "zero cached input on that first request is measured" 0
+      (read 10 |> member "first_request") "cache_read_input_tokens";
+    let receipt = read 10 |> member "codex_resume" in
+    Alcotest.(check bool) "a resume keeps its actual refresh and three different block actions"
+      true (Runtime_prompt_delivery.of_json receipt = Ok delivery);
+    List.iter (fun n ->
+      Alcotest.(check bool) "no invented, mismatched or ambiguous resume decisions"
+        true (read n |> member "codex_resume" = `Null)) [1; 4; 8; 9; 11; 12];
+    check "a bad receipt cannot erase the verified delta" 620 (read 12) "input_tokens";
     List.iter (fun n ->
       check "only the final counter minus the baseline" 620 (read n) "input_tokens";
       check "paired reads" 500 (read n) "cache_read_input_tokens") [ 4; 5; 6 ];
     List.iter (fun n ->
-      Alcotest.(check bool) "replay or skipped updates cannot supply the first request" true
-        (read n |> member "first_request" = `Null)) [ 5; 6 ];
+      Alcotest.(check bool) "a lone echo, mismatched cursor or skipped update leaves no opening" true
+        (read n |> member "first_request" = `Null)) [ 5; 6; 13; 14; 15; 16 ];
     Alcotest.(check string) "a missing turn stays unknown" "unreported"
       (read 7 |> member "state" |> to_string);
     let path = latest_store_file store in

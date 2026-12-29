@@ -1,7 +1,8 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
-import type { CodexStart, PromptCacheReading } from './prompt-capture-wire'
+import { BLOCK_NAMES } from './keeper-prompt-blocks'
+import type { CodexResume, CodexStart, PromptCacheReading } from './prompt-capture-wire'
 import { type CachePoint, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import { turnCacheHitPromptBadgeTone } from './turn-cache-hit'
 
@@ -57,11 +58,40 @@ const startExplanation: Record<CodexStart, string> = {
   binding_changed: '도구 정의, 실행 권한, 계정 환경 또는 맥락 형식이 바뀌었습니다.',
 }
 
+const refreshLabel: Record<CodexResume['system_refresh'], string> = {
+  none: '추가 갱신 없음',
+  observations: '현재 관측만 갱신',
+  full: '기본 지침까지 갱신',
+}
+const actionLabel: Record<CodexResume['blocks'][number]['action'], string> = {
+  whole: '전체 전달',
+  partial: '일부 전달',
+  held: '이전 전달로 생략',
+}
+
+function ResumeDelivery({ delivery }: { readonly delivery: CodexResume }) {
+  return html`
+    <details className="kpt-resume" data-codex-resume=${delivery.system_refresh}>
+      <summary>Codex 재개 시 맥락 전달</summary>
+      <dl>
+        <div><dt>System</dt><dd>${refreshLabel[delivery.system_refresh]}</dd></div>
+        ${delivery.blocks.map(({ id, action }) => html`
+          <div key=${id} data-block=${id} data-action=${action}>
+            <dt>${BLOCK_NAMES[id].label}</dt><dd>${actionLabel[action]}</dd>
+          </div>
+        `)}
+      </dl>
+      ${delivery.blocks.length === 0 && html`<p>블록별 전달 기록이 없습니다.</p>`}
+      <p>System은 별도 Developer 입력으로 보낸 갱신 내역입니다. 다른 행은 호스트가 User 입력을 만들 때 구분한 블록입니다. 블록별 캐시 적중 여부는 알 수 없습니다.</p>
+    </details>
+  `
+}
+
 export function TurnCachePanel({ record, reading }: {
   readonly record: TurnRecordEntry
   readonly reading?: PromptCacheReading
 }) {
-  const { main, aggregate, first, last, note, start } = promptCacheReading(record, reading)
+  const { main, aggregate, first, last, note, start, resume } = promptCacheReading(record, reading)
   return html`
     <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${record.turn_ref}>
       <div className="kpt-ctx-head">
@@ -97,6 +127,7 @@ export function TurnCachePanel({ record, reading }: {
           <span>${startExplanation[start]}</span>
         </div>
       `}
+      ${resume && html`<${ResumeDelivery} key=${record.turn_ref} delivery=${resume} />`}
       ${note && html`<span role="note" className="kpt-note-muted">${note}</span>`}
     </div>
   `

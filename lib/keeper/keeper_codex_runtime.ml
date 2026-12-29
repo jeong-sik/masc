@@ -1181,12 +1181,14 @@ let answer_of_turn (turn : Runtime_codex_turn.turn_result) : Finish.answer =
   let usage, cache, request_context, opening_request =
     match turn.usage with
     | Some (Runtime_codex_turn.Thread_count { last; thread_total; opening }) ->
-      let measured (first : Runtime_codex_turn.opening) =
+      let frame (value : Runtime_codex_turn.request_frame) : Runtime_observation.counter_request =
+        { request = request_context_of_last_usage (Runtime_codex_turn.Request_usage value.request)
+        ; at_input = value.cumulative.input_tokens
+        ; at_read = value.cumulative.cached_input_tokens }
+      in
+      let measured (opening : Runtime_codex_turn.opening) =
         Runtime_observation.Counter_request
-          { request = request_context_of_last_usage (Runtime_codex_turn.Request_usage first.request)
-          ; at_input = first.cumulative.input_tokens
-          ; at_read = first.cumulative.cached_input_tokens
-          }
+          { first = frame opening.first; next_distinct = Option.map frame opening.next_distinct }
       in
       ( Some (api_usage_of_token_usage thread_total)
       , Some (reported_cache_usage_of_token_usage thread_total)
@@ -1626,12 +1628,19 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         | Runtime_codex_config.Start -> None
         | Runtime_codex_config.Resume _ -> Some previously_held) in
     let system_receipt = system_plan.full_receipt in
-    let prompt, held_context =
+    let system_refresh, system_packets =
+      match system_plan.refresh with
+      | Keeper_codex_system_context.No_packet -> Runtime_prompt_delivery.No_refresh, []
+      | Full text -> Runtime_prompt_delivery.Full_system, [ text ]
+      | Observations text -> Runtime_prompt_delivery.Observations_only, [ text ]
+    in
+    let prompt, held_context, codex_session =
       match thread_mode with
       | Runtime_codex_config.Start ->
         Host.start_prompt prepared prompt,
         Host.start_held_context ~turn_observation:prepared.turn_observation
-          ?composed_context prepared.messages
+          ?composed_context prepared.messages,
+        Option.map (fun reason -> Runtime_observation.Codex_start reason) codex_start
       | Runtime_codex_config.Resume { thread_id } ->
         let goal =
           Keeper_turn_bridge.prepend_resume_handoff
@@ -1647,7 +1656,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           ~turn_observation:prepared.turn_observation ?composed_context
           ~system_observations_in_developer:system_plan.observations_in_developer
           ~held:previously_held prepared.messages in
-        delivery.prompt, delivery.held_context
+        delivery.prompt, delivery.held_context,
+        Some (Runtime_observation.Codex_resume { system_refresh; blocks = delivery.block_actions })
     in
     let held_context = Keeper_codex_system_context.with_carried_context system_plan held_context in
     let context_frontier = { context_frontier with held_context } in
@@ -1681,7 +1691,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        A changed operation/Goal with the same exact issued base sends the
        observation snapshot, not another whole copy of the base. *)
     let developer_context =
-      system_plan.developer_context
+      system_packets
       @ Keeper_client_tool_outbox.carrier_context retained_carrier in
     let terminal_error = ref None in
     let prompt_sent_at = ref None in
@@ -1942,7 +1952,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         | Some detail -> Error (internal_error detail)
       in
       let+ result =
-        Finish.completed ?codex_start finish ~source:"codex_app_server"
+        Finish.completed ?codex_session finish ~source:"codex_app_server"
           ~settle:(fun () ->
             settle ~holding:!settled_held_context ~session_id:turn.thread_id
               ~turn_id:turn.turn_id ())

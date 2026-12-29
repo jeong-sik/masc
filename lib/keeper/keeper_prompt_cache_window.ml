@@ -54,15 +54,22 @@ let client_first (resolution : Usage.t) opening =
   let* first =
     match resolution.basis, opening with
     | Usage.Turn_total, Some (Runtime.Client_request request) -> of_request request
-    | Conversation_counter _, Some (Counter_request { request; at_input; at_read }) ->
-      let* first = of_request request in
+    | Conversation_counter _, Some (Counter_request { first; next_distinct }) ->
       let* observed = resolution.observation in
       let* final = of_sample observed in
-      if at_input >= first.input && at_read >= first.read
-         && at_input - first.input = final.input - total.input
-         && at_read - first.read = final.read - total.read
-      then Some first
-      else None
+      let base_input = final.input - total.input and base_read = final.read - total.read in
+      let* candidate =
+        if first.at_input = base_input && first.at_read = base_read then (
+          let* cursor = counts base_input (Some base_read) None in
+          let* previous = of_request first.request in
+          if contains cursor previous then next_distinct else None)
+        else Some first
+      in
+      let* measured = of_request candidate.request in
+      if candidate.at_input >= measured.input && candidate.at_read >= measured.read
+         && candidate.at_input - measured.input = base_input
+         && candidate.at_read - measured.read = base_read
+      then Some measured else None
     | (Per_request | Unavailable), (None | Some (Client_request _ | Counter_request _))
     | Turn_total, (None | Some (Counter_request _))
     | Conversation_counter _, (None | Some (Client_request _)) -> None

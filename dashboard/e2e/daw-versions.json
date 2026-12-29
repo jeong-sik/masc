@@ -1,0 +1,318 @@
+{
+  "base": "3c3b143f1af14358ae906ece400e387410731fff",
+  "head": "4b90d4f695fa3cf29cdf05ebcd156b10ea6ec80a",
+  "files": {
+    "piano-roll.mjs": {
+      "base": "60cf910f1429d265728b27322474bbf0fcaaa725",
+      "change": "b91e8e667972075ac76267e727985ebc4c41fe29",
+      "table": [
+        [
+          426,
+          1,
+          "  const readout = rollReadout(container, pitchName, drumNames)"
+        ]
+      ]
+    },
+    "roll-readout.css": {
+      "base": "6de22293f7dcf7b21fdfea2eb71296a0f773fc52",
+      "change": "b6dc708c8dc4065b55bb21887e79a64e9fa078de",
+      "table": [
+        [
+          40,
+          1,
+          "    display:grid;grid-template-columns:minmax(0, 1fr) auto auto;grid-template-rows:19px 19px;"
+        ],
+        [
+          28,
+          5
+        ]
+      ]
+    },
+    "roll-readout.mjs": {
+      "base": "0758260d3a6af1036b9c89499d81e13cac7fbf30",
+      "change": "ffe1ede2ed215347e21a55d522cdae98fcbbada4",
+      "table": [
+        [
+          81,
+          1,
+          "      show(state, labels[kind] + count(state), note, '놓아서 적용 · Esc 취소')"
+        ],
+        [
+          67,
+          1,
+          "      writeLabel(mode, moving ? '반복 설정' : '반복 구간')"
+        ],
+        [
+          56,
+          4,
+          "    const name = !state.writable ? '읽기 전용' : state.lead ? '선택' + count(state) : at ? '입력' : '피아노 롤'",
+          "    show(state, name, at, !state.writable ? '원본 트랙 · 새 파트에서 편집할 수 있습니다'",
+          "      : at ? '4분음표 = ' + state.ppq + '틱' : '빈 곳을 누르면 입력 · 끌면 여러 음 선택')"
+        ],
+        [
+          32,
+          7,
+          "  function show(state, action, note, help) {",
+          "    writeLabel(mode, action)"
+        ],
+        [
+          10,
+          8
+        ],
+        [
+          4,
+          1,
+          "export function rollReadout(container, pitchName, drumNames) {"
+        ],
+        [
+          0,
+          1,
+          "import { writeLabel } from './studio-labels.mjs'"
+        ]
+      ]
+    },
+    "score-tools.mjs": {
+      "base": "4b3101dc9db4ca343e22ff6aeaeb6852ac71fbb6",
+      "change": "0b612777bdf0a035331de7124bd6eaf5d27aa638",
+      "table": [
+        [
+          231,
+          1
+        ],
+        [
+          177,
+          1
+        ],
+        [
+          33,
+          1
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "89fb6e03971e97b9c4b10fbdd61d6932d7b2cb80",
+      "change": "e5bf8679fe05c77f1486262bb65d4a027a67c08a",
+      "table": [
+        [
+          2758,
+          2,
+          "    document.removeEventListener('keydown', keys)"
+        ],
+        [
+          2673,
+          6,
+          "  document.addEventListener('keydown', keys)"
+        ],
+        [
+          2649,
+          1,
+          "      if (!busy && !e.repeat && !held.size && !roll.dragging()) {"
+        ],
+        [
+          2647,
+          1,
+          "        (e.target === ui.paper || ui.roll.contains(e.target) || ui.tracks.contains(e.target) && e.target.matches('canvas[data-range]'))) {"
+        ],
+        [
+          2624,
+          22
+        ],
+        [
+          2622,
+          1,
+          "    // Fields that take text keep these keys for it. A slider does not.",
+          "    if (!song || inspecting || e.target.matches('textarea, input:not([type=range])')) return"
+        ],
+        [
+          2620,
+          1,
+          "    // After most clicks nothing here holds the focus. Then something around the Studio gets the keys:",
+          "    // the part of the page that it is in, or the page itself.",
+          "    if (e.defaultPrevented || !(host.contains(e.target) || e.target.contains(host))) return"
+        ],
+        [
+          2612,
+          7
+        ],
+        [
+          2585,
+          2,
+          "  listen(ui.apply, applyValues)"
+        ],
+        [
+          2415,
+          1,
+          "    if (waveExport || busy || !song || song.kind === 'audio') return"
+        ],
+        [
+          2400,
+          7,
+          "    }),",
+          "  )",
+          "  listen(ui.copy, () =>",
+          "    operation(async () => {",
+          "      const title = window.prompt('새 프로젝트 제목', song.title + ' (편집본)')?.trim()",
+          "      if (title) await open({ op: 'save-as', ...body(), title })",
+          "    }),",
+          "  )"
+        ],
+        [
+          2367,
+          4,
+          "  listen(ui.save, () =>",
+          "    operation(async () => {"
+        ],
+        [
+          2363,
+          3,
+          "    if (discard()) return operation(() => open({ op: 'open', id: song.id }, { reload: true }))"
+        ],
+        [
+          2116,
+          2,
+          "    if (!id) {",
+          "      ui.library.value = song?.id ?? ''",
+          "      return",
+          "    }",
+          "    void operation(() => open({ op: 'open', id }))"
+        ],
+        [
+          2106,
+          2
+        ],
+        [
+          2098,
+          1
+        ],
+        [
+          2055,
+          1
+        ],
+        [
+          2052,
+          2,
+          "    const unsaved = dirty()"
+        ],
+        [
+          1971,
+          0,
+          "    fields.forEach((name, i) => { if (typed[i] !== drawn[i]) ui[name].value = typed[i] })"
+        ],
+        [
+          1965,
+          1,
+          "    // Values that are typed and not applied yet stay in their fields.",
+          "    const shown = () => fields.map((name) => ui[name].value), typed = shown()",
+          "    if (!audio) drawRoll()",
+          "    const drawn = shown()"
+        ],
+        [
+          1951,
+          1,
+          "    const next = reimported ? isSameState(here, here.base ?? before) && theirs : takenIn(saved, before, here, theirs, waited)"
+        ],
+        [
+          1904,
+          4
+        ],
+        [
+          1866,
+          1,
+          "    return !song || !dirty() || window.confirm('저장하지 않은 편집을 버리고 여시겠습니까?')"
+        ],
+        [
+          1711,
+          1
+        ],
+        [
+          1609,
+          0,
+          "    writeLabel(ui.saved, dirty() ? '편집 중' : '저장됨')"
+        ],
+        [
+          1591,
+          1,
+          "    ui.save.disabled = !song || inspecting || busy || !dirty()"
+        ],
+        [
+          1440,
+          1,
+          "      song && !inspecting && song.kind !== 'audio' ? track() : undefined, range, song && dirty(), busy)"
+        ],
+        [
+          1415,
+          1
+        ],
+        [
+          1393,
+          13,
+          "    ui.pitch.value = at.pitch",
+          "    ui.tick.value = at.tick / song.ppq",
+          "    ui.velocity.value = mixed.includes('velocity') ? '' : at.velocity",
+          "    ui.duration.value = mixed.includes('duration') ? '' : (n?.duration ?? step()) / song.ppq"
+        ],
+        [
+          1332,
+          31
+        ],
+        [
+          1317,
+          2,
+          "    for (const field of mixed) if (ui[field].value === '') n[field] = lead()[field]"
+        ],
+        [
+          1209,
+          44,
+          "    changeNotes((n) => ({ ...move(n), ...typed }))"
+        ],
+        [
+          1203,
+          3,
+          "    const from = lead(), to = values()"
+        ],
+        [
+          754,
+          1
+        ],
+        [
+          673,
+          1
+        ],
+        [
+          385,
+          1,
+          "    if (song && dirty() || gpEditor?.dirty()) {"
+        ],
+        [
+          292,
+          1,
+          "      if (busy || dirty() || row.project_id !== song.id) throw new Error('현재 편집을 먼저 저장하세요.')"
+        ],
+        [
+          285,
+          1,
+          "      if (busy || dirty() || row.expected_revision !== song.revision || row.project_id !== song.id)"
+        ],
+        [
+          197,
+          2,
+          "            <button data-el=\"apply\">적용</button><button data-el=\"delete\">삭제</button>"
+        ],
+        [
+          187,
+          5,
+          "          <div class=\"ms-inspector\"><span class=\"ms-note-name\" data-el=\"noteName\"></span>",
+          "            <label>음높이 <input data-el=\"pitch\" type=\"number\" min=\"0\" max=\"127\"></label>",
+          "            <label>시작 박 <input data-el=\"tick\" type=\"number\" min=\"0\" step=\"any\"></label>",
+          "            <label>길이(박) <input data-el=\"duration\" type=\"number\" min=\"0\" step=\"any\"></label>",
+          "            <label>세기 <input data-el=\"velocity\" type=\"number\" min=\"1\" max=\"127\"></label>"
+        ],
+        [
+          103,
+          1,
+          "      <button class=\"ms-primary\" data-el=\"save\">저장</button>"
+        ]
+      ]
+    }
+  }
+}

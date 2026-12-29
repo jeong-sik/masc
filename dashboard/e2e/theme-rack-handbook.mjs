@@ -89,7 +89,14 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   await page.keyboard.press('Escape')
   await book.waitFor({ state: 'detached' })
   assert.equal(await name.inputValue(), 'keep-this-input', 'Escape discarded the patch ID')
-  assert(await opener.evaluate(el => el === document.activeElement), 'Focus was lost on closing the manual')
+  const checkFocus = async action => {
+    const status = await opener.evaluate(el => {
+      const focused = el.ownerDocument.activeElement
+      return focused === el ? 'opener' : focused?.getAttribute('data-testid') || focused?.tagName
+    })
+    assert.equal(status, 'opener', 'The manual did not return focus after ' + action)
+  }
+  await checkFocus('Escape')
   await name.press('Escape')
   await name.waitFor({ state: 'detached' })
 
@@ -145,6 +152,8 @@ export async function checkRackHandbook({ page, size, capture, choose, visit }) 
   await opener.click()
   await chapter('tools').waitFor()
   await page.getByRole('dialog', { name: '패치베이 사용 매뉴얼' }).getByRole('button', { name: '닫기', exact: true }).click()
+  await book.waitFor({ state: 'detached' })
+  await checkFocus('the Close button')
   await page.getByTestId('pb-practice-pulse').waitFor()
   console.info('In-product Patchbay handbook', size, 'local wiring, gate, split, trace, draft, chapter, tools lesson, themes and high contrast', THEME_PRESETS.length)
 }

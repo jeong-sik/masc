@@ -92,7 +92,7 @@ export function PatchbayManualButton(context: ReadingContext) {
   `
 }
 
-function ManualDialog({ first, close, focusAfter }: {
+function ManualDialog({ first, close: unmount, focusAfter }: {
   readonly first: Topic
   readonly close: () => void
   readonly focusAfter: () => HTMLElement | null
@@ -100,6 +100,13 @@ function ManualDialog({ first, close, focusAfter }: {
   const dialog = useDialogWhileMounted(focusAfter)
   const panel = useRef<HTMLDivElement>(null)
   useFocusScope({ containerRef: panel, active: true, initialFocus: 'container', restoreFocus: false })
+  // A pointer click can leave the rack's input focused in WebKit. Close the native
+  // modal first so its opener is no longer inert, even when that input had focus.
+  const close = () => {
+    dialog.current?.close()
+    focusAfter()?.focus({ preventScroll: true })
+    unmount()
+  }
   // An Escape that puts down the book must not also drop a cable or discard a form on the rack.
   const keyboard = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key !== 'Escape') return

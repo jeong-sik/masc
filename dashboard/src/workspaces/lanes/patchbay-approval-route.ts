@@ -16,7 +16,7 @@ import {
   humanFilterLabel, type PatchbayCable, type PatchbayOutsideTextRule, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
-import { jobRunsPath, modelJobPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
+import { jobRunsPath, modelJobPath, patchbayManualPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
 import { ShellPart } from '../../shell/shell-part'
 import { connectorReplies } from './patchbay-guest-path'
@@ -25,6 +25,7 @@ import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, SETTINGS_READS } from '../settings/runtime-settings'
 import { ApprovalEdge, ApprovalNode, gateTemplate } from './patchbay-approval-nodes'
 import { approvalSummary } from './patchbay-approval-rules'
+import type { Topic } from './handbook/chapters'
 import { rackScopeOf } from './patchbay-rack-scope'
 
 type Read = NonNullable<PatchbayTransport['approvalRoute']>
@@ -221,8 +222,11 @@ function lastReview(recent: ApprovalRoute['recent'], keepers: string[], isAdmin:
 
 type View = 'rules' | 'gate' | 'judge' | 'history'
 
-const headings: Record<View, string> = {
-  rules: '승인을 요청하는 규칙', gate: '승인 방식', judge: '자동 판정', history: '도구 승인 기록',
+const panels: Record<View, { title: string; chapter: Topic; exercise: string }> = {
+  rules: { title: '승인을 요청하는 규칙', chapter: 'approval', exercise: '게시 승인 실습' },
+  gate: { title: '승인 방식', chapter: 'approval', exercise: '승인 규칙 실습' },
+  judge: { title: '자동 판정', chapter: 'judges', exercise: '작업별 심판 분리 실습' },
+  history: { title: '도구 승인 기록', chapter: 'trace', exercise: '판정 기록 읽기 실습' },
 }
 
 function gateExplanation(route: Route) {
@@ -318,7 +322,12 @@ export function PatchbayApprovalRoute(props: Props) {
       <div className="pb-route-detail" id=${panelId} hidden=${viewing === null}>
         ${viewing && html`
           <div className="pb-inspector-title">
-            <strong>${headings[viewing]}</strong>
+            <div className="pb-route-links">
+              <strong>${panels[viewing].title}</strong>
+              <a href=${`#${patchbayManualPath(panels[viewing].chapter)}`} target="_blank" rel="noopener noreferrer">
+                ${panels[viewing].exercise} ↗
+              </a>
+            </div>
             <button type="button" onClick=${close} aria-label="승인 경로 상세 닫기"><${ShellIcon} name="x" /></button>
           </div>
           ${viewing === 'rules' && html`
@@ -356,6 +365,7 @@ export function PatchbayApprovalRoute(props: Props) {
             <div className="pb-route-outcomes">
               <span>승인 → 실행 허용</span><span>거절 → 중단</span><span>추가 확인 → 사람에게</span>
             </div>
+            <p>공용 설정은 여러 패치에 적용됩니다. 이 패치에서 코드 실행만 다른 심판에게 맡기려면 도구 호출 선에서 작업을 분리하세요.</p>
             <div className="pb-judge-setup">
               ${props.isAdmin && html`
                 <div>

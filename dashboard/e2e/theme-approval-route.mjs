@@ -292,6 +292,20 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   }
   await reveal(surface)
   await capture(page, size + '-approval-route-open')
+  const splitHelp = surface.getByRole('link', { name: /작업별 심판 분리 실습/ })
+  assert.equal(await splitHelp.getAttribute('target'), '_blank')
+  const original = page.url()
+  const [lesson] = await Promise.all([page.context().waitForEvent('page'), splitHelp.click()])
+  try {
+    const example = lesson.locator('[data-reading="judges"]')
+    await example.getByRole('button', { name: '초안에서 분리' }).click()
+    await example.locator('[data-outcome="moved"]').waitFor()
+    assert.equal(await lesson.getByTestId('patchbay-rack-root').count(), 0)
+  } finally {
+    await lesson.close()
+  }
+  assert.equal(page.url(), original)
+  assert.equal(await trigger.getAttribute('aria-expanded'), 'true')
   assert.equal(readCatalog, false, 'Reading a decision does not fetch the whole prompt catalog')
   const peek = surface.getByRole('button', { name: '본문 보기' })
   if (phone) await peek.tap()

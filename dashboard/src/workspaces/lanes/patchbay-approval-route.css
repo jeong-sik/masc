@@ -143,6 +143,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   background: var(--pb-surface);
 }
 .pb-inspector-title { justify-content: space-between; }
+.pb-inspector-title > .pb-route-links { flex: 1; min-width: 0; }
 .pb-inspector-title button {
   display: grid;
   place-content: center;

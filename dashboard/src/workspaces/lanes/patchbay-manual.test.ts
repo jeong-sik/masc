@@ -11,9 +11,13 @@ describe('handbook at the rack', () => {
   it('opens on the selected tool cable, keeps navigation local and closes without dismissing the inspector', async () => {
     const cable = newCable([], 'keeper:dawn.out.tool_input', 'keeper:dawn.in.tool_run')
     const windowKey = vi.fn()
-    const { container, getByTestId } = render(h(PatchbayManualButton, { cable, practice: null }))
+    const { container, getByRole, getByTestId } = render(h('div', null,
+      h('input', { 'aria-label': '패치 ID' }),
+      h(PatchbayManualButton, { cable, practice: null }),
+    ))
     const trigger = getByTestId('pb-open-manual')
-    trigger.focus()
+    const input = getByRole('textbox', { name: '패치 ID' })
+    input.focus()
     fireEvent.click(trigger)
     const reading = () => container.querySelector('article')?.dataset.reading
     await waitFor(() => expect(reading()).toBe('judges'))
@@ -38,12 +42,16 @@ describe('handbook at the rack', () => {
       fireEvent.keyDown(search, { key: 'Escape' })
       expect(windowKey).not.toHaveBeenCalled()
       expect(container.querySelector('dialog')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
     } finally {
       window.removeEventListener('keydown', windowKey)
     }
+    input.focus()
     fireEvent.click(trigger)
     await waitFor(() => expect(reading()).toBe('judges'))
     expect(outcome()).toBe('original')
+    fireEvent.click(getByRole('button', { name: '닫기' }))
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('rejects an incompatible target, then traces a closed, open and unknown condition on one cable', () => {

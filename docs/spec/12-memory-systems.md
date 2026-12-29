@@ -331,13 +331,29 @@ a model to classify each new fact. World Memory (`<base-path>/.masc/world_memory
 holds the facts Keepers share. It reads the ledger to fold the facts that state
 one claim into one.
 
-When another Keeper has a current fact outside the selected batch, the
+The Curator reconciles the durable ledger against the complete inventory.
+It then prepares a separate model view with the operator's common Keeper
+read permission. This is the same reader used by scheduled World Memory
+jobs. A private Person Keeper and an unregistered Keeper cannot supply a
+subject or a search result. One hidden member withholds its entire group,
+including a link from a previous revision. A change in readers wakes a
+fresh pass. Before dispatch and before accepting an answer, the owner
+checks the captured permission decisions again. An unreadable authorization
+state blocks both model calls. The filtered view never replaces the ledger.
+
+When another readable Keeper has a current fact outside the selected batch, the
 Curator first asks its existing Exact Output lane to plan searches. The
-`workspace_memory_search` prompt receives only request-local IDs and new
-statements. The model chooses alternative expressions, including translations,
+`workspace_memory_search` prompt receives request-local IDs, new statements
+and the search limits. The model chooses alternatives, including translations,
 and a positive `per_query` depth for each subject. This adds a model call
 only when there are other sources to search. The two steps can use the same
 model. Changing either prompt resets the pass.
+
+One subject's alternative expressions together must fit the existing World
+search query bounds in bytes and words. The original and all alternatives
+share a single World search result allowance. The host checks the aggregate
+before searching. It retains the earliest position for each source as each
+search returns, without holding all the rankings at once.
 
 The host searches the original statement and each distinct alternative
 independently in one transient index of current ordinary and file-bound
@@ -349,9 +365,17 @@ The classifier sees the stored statements and their ledger memberships.
 `omitted_neighbors` counts retrieved sources left out to fit the frame.
 Zero does not imply complete recall.
 
-Only a complete plan for the requested IDs can advance to classification.
-A plan can survive a batch split by source identity within a pass. It
-cannot create a ledger entry or set a fact aside. A commit notification
+Only a complete plan for the requested IDs can expand the search. If the
+search template is unavailable, cannot fit even one subject or the lane
+cannot supply a valid plan, the host looks up the original at the standard
+Keeper page depth. It marks `expansion_unavailable` for the classifier.
+An intentional empty list of alternatives does not set this flag. The
+dashboard reports fallback subjects and omitted references during the
+request and for committed answers in the last pass. A cancellation or loss
+of read authority cannot take this fallback.
+
+A plan survives a batch split by source identity within a pass. It cannot
+create a ledger entry or set a fact aside. A commit notification
 for a store used in an outstanding request withdraws the pending answer
 before admission and queues a fresh read. This process only classifies
 pending facts. It leaves older classifications in place.

@@ -3,6 +3,16 @@
 
 open World_memory_types
 
+val max_query_bytes : int
+val max_words : int
+val max_limit : int
+(** Host resource bounds for one shared memory search. The Curator shares
+    the query bounds across all additional expressions for a subject, and
+    the result bound across all its searches, including the original. *)
+
+val default_limit : int
+(** One standard Keeper page when no depth was supplied. *)
+
 val replace
   :  Sqlite3.db
   -> kind:fts_entry_kind

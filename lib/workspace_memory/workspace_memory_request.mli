@@ -29,6 +29,7 @@ type row =
   ; neighbors : Workspace_memory_ledger.pending_fact list
   ; previous_claims : string list
   ; omitted_neighbors : int  (** Retrieved sources that did not fit the frame. *)
+  ; expansion_unavailable : bool  (** Host used the original after a search failure. *)
   }
 
 (** Request-local ids and the ledger identities they name. *)
@@ -126,4 +127,6 @@ val next
     with the retrieved evidence. Reuse plans only within the current pass,
     by fact identity, even when numbering changes after a frame cut. When
     all possible other-Keeper facts are already shown, classify directly.
-    The caller must not persist a search as a classification. *)
+    A missing or oversized search template alone still permits an
+    original-only classification. The caller must not persist a search as
+    a classification. *)

@@ -34,27 +34,10 @@ let project (snapshot : Changes.balance_snapshot) =
     | Some _ | None -> None in
   List.filter_map current snapshot.inventory.facts
 
-(* A scheduled installation serves the operator across sessions. Use the
-   operator's common read scope, even if one admin owns a private Keeper.
-   Decide the entire page against one authorization state. If that state
-   is unavailable the caller must retry without advancing the cursor. *)
-let operator_reader () =
-  let caller = Keeper_access.Operator_keeper_turn in
-  let scope = Keeper_access_scope.Private_read in
-  match Runtime_account_access.keeper_access_environment () with
-  | Runtime_account_access.No_keeper_access -> Error "Keeper access is unavailable"
-  | Test_operator_access -> Ok (fun keeper -> Keeper_access.check_in_process ~caller ~scope ~keeper)
-  | Multi_account_zone zone ->
-    match Authz_zone.read zone with
-    | Error reason -> Error (Keeper_access.refusal_to_string (Keeper_access.Unjudged reason))
-    | Ok trusted ->
-      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-      Ok (fun keeper -> Keeper_access.check ~state ~caller ~scope ~keeper)
-
 (* The facts and their change evidence come from one SQLite read transaction. *)
 let read ~base_path =
   let open Result.Syntax in
-  let* reads_keeper = operator_reader () in
+  let* reads_keeper = Workspace_memory_operator.reader () in
   match Changes.read_balance_snapshot ~reads_keeper ~base_path with
   | Ok snapshot -> Ok (project snapshot)
   | Error (World_memory_db.Db_unavailable _) -> Error "World Memory database is unavailable"

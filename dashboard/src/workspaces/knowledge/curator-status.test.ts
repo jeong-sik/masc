@@ -46,10 +46,15 @@ it('refreshes the subject count and only shows retrieved sources during classifi
   const view = render(status(1))
   const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
   await waitFor(() => expect(counts()).toEqual([5]))
-  answer = walking(2, { kind: 'classify', other_sources: 7 })
+  const coverage = { original_only: 1, omitted_neighbors: 3 }
+  answer = walking(2, { kind: 'classify', other_sources: 7, coverage })
   view.rerender(status(2))
-  await waitFor(() => expect(counts()).toEqual([2, 7]))
-  answer = walking(1, { kind: 'search' })
+  await waitFor(() => expect(counts()).toEqual([2, 7, 1, 3]))
+  const { owner } = ended({ kind: 'drained' })
+  answer = { owner: { ...owner, last_pass: { ...owner.last_pass, coverage } } }
   view.rerender(status(3))
+  await waitFor(() => expect(counts()).toEqual([1, 3]))
+  answer = walking(1, { kind: 'search' })
+  view.rerender(status(4))
   await waitFor(() => expect(counts()).toEqual([1]))
 })

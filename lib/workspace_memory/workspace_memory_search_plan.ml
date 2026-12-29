@@ -1,4 +1,5 @@
 module Ledger = Workspace_memory_ledger
+module Limits = World_memory_search
 module Fields = Json_decode_fields
 module Ids = Map.Make (String)
 module Terms = Set.Make (String)
@@ -8,6 +9,7 @@ open Result.Syntax
 type query =
   { alternatives : string list
   ; per_query : int
+  ; expansion_unavailable : bool
   }
 
 type t = query Ledger.Fact_map.t
@@ -16,15 +18,28 @@ let input selected =
   let subject (id, (item : Ledger.pending_fact)) =
     `Assoc [ "id", `String id; "statement", `String item.claim ]
   in
-  `Assoc [ "subjects", `List (List.map subject selected) ]
+  let limits = `Assoc
+      [ "alternative_bytes", `Int Limits.max_query_bytes
+      ; "alternative_words", `Int Limits.max_words
+      ; "total_results", `Int Limits.max_limit ]
+  in
+  `Assoc [ "subjects", `List (List.map subject selected); "limits_per_subject", limits ]
+;;
+
+let originals selected =
+  let query =
+    { alternatives = []; per_query = Limits.default_limit; expansion_unavailable = true }
+  in
+  List.fold_left (fun plans (f : Ledger.pending_fact) -> Ledger.Fact_map.add f.fact query plans)
+    Ledger.Fact_map.empty selected
 ;;
 
 let text = `Assoc [ "type", `String "string"; "minLength", `Int 1 ]
 let array item = `Assoc [ "type", `String "array"; "items", item ]
 let properties =
   [ "fact_id", text
-  ; "per_query", `Assoc [ "type", `String "integer"; "minimum", `Int 1 ]
-  ; "alternatives", array text
+  ; "per_query", `Assoc [ "type", `String "integer"; "minimum", `Int 1; "maximum", `Int Limits.max_limit ]
+  ; "alternatives", `Assoc [ "type", `String "array"; "items", text; "maxItems", `Int Limits.max_words ]
   ]
 
 let object_schema fields =
@@ -41,11 +56,21 @@ let output_schema = object_schema [ "searches", array (object_schema properties)
 (* The index splits plain text on whitespace and quotes each token for FTS5.
    Do the same normalization for deduplication, without generating FTS syntax. *)
 let words text = String.concat " " (String_util.query_tokens text)
-let alternative = function
-  | `String text when String.is_valid_utf_8 text && not (String.contains text '\000') ->
-    let terms = words text in
-    if String_util.is_blank terms then Error "empty search terms" else Ok terms
-  | _ -> Error "expected search text"
+let alternatives items =
+  let rec collect bytes left acc = function
+    | [] -> Ok (List.rev acc)
+    | `String text :: rest when String.length text <= bytes && left > 0 ->
+      if not (String.is_valid_utf_8 text) || String.contains text '\000' || String_util.is_blank text
+      then Error "invalid search terms"
+      else
+        let terms = String_util.query_tokens text in
+        let count = List.length terms in
+        if count > left then Error "too many words in a subject's searches"
+        else collect (bytes - String.length text) (left - count) (String.concat " " terms :: acc) rest
+    | `String _ :: _ -> Error "searches exceed a subject's query allowance"
+    | _ :: _ -> Error "expected search text"
+  in
+  collect Limits.max_query_bytes Limits.max_words [] items
 ;;
 
 let distinct ~original alternatives =
@@ -77,9 +102,15 @@ let decode ~selected json =
       if per_query <= 0 then Error "a search must request a positive result count"
       else
         let* terms = Fields.required_list_field row "alternatives" in
-        let* alternatives = Fields.decode_list "alternatives" alternative terms in
-        let query = { per_query; alternatives = distinct ~original:subject.claim alternatives } in
-        collect (Ids.remove id remaining) (Ledger.Fact_map.add subject.fact query plan) rest
+        let* terms = alternatives terms in
+        let alternatives = distinct ~original:subject.claim terms in
+        (* Include the original. Divide before comparing so even [max_int]
+           cannot wrap a product of the model's two requested dimensions. *)
+        if per_query > Limits.max_limit / (1 + List.length alternatives)
+        then Error "searches exceed a subject's total result allowance"
+        else
+          let query = { per_query; alternatives; expansion_unavailable = false } in
+          collect (Ids.remove id remaining) (Ledger.Fact_map.add subject.fact query plan) rest
   in
   collect (Ids.of_list selected) Ledger.Fact_map.empty rows
 ;;

@@ -395,31 +395,31 @@ let with_excluding_owners ~texts f =
                              indexed_rows = !stats.indexed_rows + Array.length memo.claims };
       Ok db
   in
-  let rank queries =
+  let rank ~init ~visit queries =
     let compiled =
-      List.map (fun { owner; text; limit } ->
-        Excluding { owner; limit }, if limit = 0 then None else compile_query text) queries
+      List.map (fun (key, { owner; text; limit }) ->
+        key, Excluding { owner; limit }, if limit <= 0 then None else compile_query text) queries
     in
-    if List.exists (fun q -> q.limit < 0) queries then Error (Index_unavailable "negative result limit")
-    else if texts = [] || not (List.exists (fun (_, p) -> Option.is_some p) compiled)
-    then Ok (List.map (fun _ -> []) queries)
+    if List.exists (fun (_, q) -> q.limit < 0) queries then Error (Index_unavailable "negative result limit")
+    else if texts = [] || not (List.exists (fun (_, _, p) -> Option.is_some p) compiled)
+    then Ok (List.fold_left (fun acc (key, _) -> visit acc key []) init queries)
     else
       let* db = table () in
       let* results, executed =
         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
           look_up_together memo
             (List.concat_map
-               (fun (_, plan) ->
+               (fun (_, _, plan) ->
                   Option.fold ~none:[] ~some:(fun (words : Fts5_query.words) -> words.short) plan)
                compiled);
-          let rec search_all results executed = function
-            | [] -> Ok (List.rev results, executed)
-            | (_, None) :: rest -> search_all ([] :: results) executed rest
-            | (filter, Some plan) :: rest ->
+          let rec search_all acc executed = function
+            | [] -> Ok (acc, executed)
+            | (key, _, None) :: rest -> search_all (visit acc key []) executed rest
+            | (key, filter, Some plan) :: rest ->
               let* ranked = search db ~memo ~filter plan in
-              search_all (ranked :: results) (executed + 1) rest
+              search_all (visit acc key ranked) (executed + 1) rest
           in
-          try search_all [] 0 compiled with Sqlite3.Error detail -> Error (Index_unavailable detail))
+          try search_all init 0 compiled with Sqlite3.Error detail -> Error (Index_unavailable detail))
       in
       stats := { !stats with queries_executed = !stats.queries_executed + executed };
       Ok results

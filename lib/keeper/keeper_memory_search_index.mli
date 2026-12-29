@@ -63,12 +63,19 @@ type neighbor_query = { owner : string; text : string; limit : int }
 
 val with_excluding_owners
   :  texts:(string * string) list
-  -> (rank:(neighbor_query list -> ((int * float) list list, error) result) -> 'a)
+  -> (rank:(init:'acc
+            -> visit:('acc -> 'key -> (int * float) list -> 'acc)
+            -> ('key * neighbor_query) list
+            -> ('acc, error) result)
+      -> 'a)
   -> 'a * batch_stats
 (** One transient table over [texts] for several rankings. [f ~rank] may call
-    [rank queries] any number of times; each answers like
-    {!rank_many_excluding_owners} with each query's own limit. A broad query
-    cannot increase the result allocation of another. The table is built once, on the first
+    [rank ~init ~visit queries] any number of times. Each query answers like
+    {!rank_many_excluding_owners} with its own limit. Fold its hits into the
+    accumulator with [visit acc key hits] before searching the next query.
+    Empty searches also visit their key. [visit] must be pure and safe on a
+    worker domain. A subsequent failure discards the accumulator.
+    The table is built once, on the first
     [rank] with work, and closed when [f] returns or raises. The stats count
     that build and every query any [rank] ran. Each build and each [rank] is
     one job on the process domain pool when the caller is an Eio fiber, and

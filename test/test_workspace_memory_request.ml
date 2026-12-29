@@ -158,11 +158,30 @@ let test_searches_reach_sources_by_identity () =
     | Error _ -> ()
   in
   let keep = lookup "other" 1 [] in
+  let module Limits = Masc.World_memory_search in
   List.iter refuse
     [[keep]; [keep; keep]; [keep; lookup "unseen" 1 []]; [keep; lookup "new" 0 []];
      [keep; lookup "new" 1 ["   "]]; [keep; lookup "new" 1 ["a\000b"]];
+     [keep; lookup "new" max_int ["hidden"]];
+     [keep; lookup "new" Limits.max_limit ["also search the original"]];
+     [keep; lookup "new" 1 [String.make Limits.max_query_bytes 'x'; "z"]];
+     [keep; lookup "new" 1 [String.concat " " (List.init (Limits.max_words + 1) string_of_int)]];
+     [keep; lookup "new" 1 (List.init (Limits.max_words + 1) string_of_int)];
      [keep; `Assoc ["fact_id", `String "new"; "per_query", `Int 1;
-                    "alternatives", `List []; "keeper", `String "pilot"]]]
+                    "alternatives", `List []; "keeper", `String "pilot"]]];
+  let reference = run ~pending:[dock] (Request.Planned (Search.originals [dock])) in
+  let frame = String.length reference.rendered_prompt in
+  let without_expansion render_search =
+    let batch, step = get (Request.next ~plans:Ledger.Fact_map.empty ~render_search ~render
+        ~ledger:Ledger.empty ~current:inventory ~pending:[dock] ~frame
+        ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame) in
+    Alcotest.(check bool) "the available words still reach classification" true
+      (step = Request.Classify && neighbors batch = [[literal]]);
+    Alcotest.check json "the classifier can tell expansion was unavailable" (`Bool true)
+      (member "new_facts" batch.input |> to_list |> List.hd |> member "expansion_unavailable")
+  in
+  without_expansion (fun _ -> Error "operator template unavailable");
+  without_expansion (fun _ -> Ok (String.make (frame + 1) 'x'))
 
 let test_model_answer_uses_request_local_ids () =
   let batch = prepare [changed; second] in

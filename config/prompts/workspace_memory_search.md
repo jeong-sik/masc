@@ -14,6 +14,10 @@ Choose a positive integer per_query for how many results to request for
 each search, taking account of ambiguity and likely distractors. The host
 always searches the original statement. Each string in alternatives runs
 as an independent additional search over other Keepers' current statements.
+Follow limits_per_subject for each subject. All alternative strings together
+must fit alternative_words whitespace-separated words and alternative_bytes
+UTF-8 bytes. Count the original when sizing the result set. The product of
+per_query and (1 + number of alternatives) must fit total_results.
 
 Think about how someone else might have described this event, including
 exceptions and contrary observations. Supply focused alternative wording,

@@ -422,22 +422,104 @@ let test_search_reset_and_retry () =
       else if Atomic.get available then search_answer (fun _ -> []) subjects
       else bad_request
     in
-    let server, classified = scene_server ~sw ~net ~clock ~search (fun _ -> answered) in
+    let evidence = Atomic.make [] in
+    let classify _ body =
+      let open Yojson.Safe.Util in
+      let input = classification_input (user_content body) in
+      let row = member "new_facts" input |> to_list |> List.hd in
+      Atomic.set evidence ((member "expansion_unavailable" row |> to_bool,
+                            member "neighbors" row |> to_list |> List.length) :: Atomic.get evidence);
+      answered body
+    in
+    let server, classified = scene_server ~sw ~net ~clock ~search classify in
     publish_lane base_path [server.base_url];
     commit_facts ~base_path ~keeper_id:"pilot" ["A prior observation"];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       after_pass ~clock base_path (fun () ->
         commit_facts ~base_path ~keeper_id:"harbor" ["A new observation"]);
       check int "the retired search was replaced" 2 (Atomic.get searches);
-      check int "no stale or incomplete search reaches assignment" 1 (List.length (classified ()));
-      check int "search refusal did not dispose the new fact" 1 (claim_count base_path);
+      check int "one original lookup after expansion refused" 2 (List.length (classified ()));
+      check (pair bool int) "the fallback includes a real old source and says what failed"
+        (true, 1) (List.hd (Atomic.get evidence));
+      check int "search refusal did not block the new fact" 2 (claim_count base_path);
       check int "the slot never refused this classification" 0 (set_aside base_path);
-      check bool "the owner can recover" true (snapshot base_path).observation_retry;
+      (match Curator.Status.read ~base_path with
+       | Ok (Some { last_pass = Some pass; _ }) ->
+         check int "operator sees the fallback after publication" 1 pass.coverage.original_only
+       | _ -> fail "missing coverage");
+      check bool "no unnecessary replay" false (snapshot base_path).observation_retry;
       Atomic.set available true;
-      tick ~clock base_path;
-      check int "a fresh plan on the tick" 3 (Atomic.get searches);
-      check int "classification resumes once" 2 (List.length (classified ()));
-      check int "both facts are available" 2 (claim_count base_path)))
+      after_pass ~clock base_path (fun () ->
+        commit_facts ~base_path ~keeper_id:"harbor" ["A new observation"; "Another observation"]);
+      check int "a fresh plan for the next subject" 3 (Atomic.get searches);
+      check (pair bool int) "choosing no alternatives is a successful plan"
+        (false, 1) (List.hd (Atomic.get evidence));
+      check int "all facts are available" 3 (claim_count base_path)))
+;;
+
+let test_operator_scope_for_both_steps () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let module Rbac = Masc_test_rbac_fixture in
+    Rbac.with_fixture ~base_path ~operator_keepers:["pilot"; "harbor"] (fun people ->
+      let person = "worker-keeper" and keeper_id = "keeper-w" in
+      Rbac.create_person_keeper people ~owner:people.worker_user_id ~keeper_id ~engine_name:person;
+      let set readers =
+        let id = Authz_types.Keeper_id.of_string keeper_id |> Result.get_ok in
+        match Authz_keeper.set_readers people.zone ~user_id:people.worker_user_id ~keeper_id:id readers with
+        | Ok () -> ()
+        | Error e -> fail (Authz_keeper.error_detail e)
+      in
+      let private_claim = "Private berth" and published = "Berth at the pier" in
+      let first = "계류장" and later = "정박지" in
+      let searches = Atomic.make [] and requests = Atomic.make [] and revoke = Atomic.make true in
+      let search subjects =
+        let claims = List.map (fun row -> Yojson.Safe.Util.(member "statement" row |> to_string)) subjects in
+        Atomic.set searches (claims :: Atomic.get searches);
+        if List.mem private_claim claims && Atomic.exchange revoke false then
+          set Authz_keeper_event.Owner_only;
+        search_answer (fun _ -> ["berth"]) subjects
+      in
+      let classify selected body =
+        let open Yojson.Safe.Util in
+        let input = classification_input (user_content body) in
+        let facts = member "facts" input |> to_list in
+        let texts = List.map (fun f -> member "claim" f |> to_string) facts in
+        Atomic.set requests (texts :: Atomic.get requests);
+        if selected = [private_claim] then (
+          let subject = member "new_facts" input |> to_list |> List.hd in
+          let pilot = List.find (fun row -> member "keeper" row = `String "pilot") facts in
+          let decision = `Assoc ["fact_id", member "id" subject; "kind", `String "join_claim";
+                                 "value", member "member_of" pilot] in
+          `OK, F.openai_response (`Assoc ["decisions", `List [decision]]))
+        else answered body
+      in
+      let server, assigned = scene_server ~sw ~net ~clock ~search classify in
+      publish_lane base_path [server.base_url];
+      commit_facts ~base_path ~keeper_id:"pilot" [published];
+      commit_facts ~base_path ~keeper_id:person [private_claim];
+      commit_facts ~base_path ~keeper_id:"unregistered" ["berth"];
+      run_scene ~sw ~clock ~base_path ~config (fun () ->
+        check bool "no other readable source means no search" true (Atomic.get searches = []);
+        check (list (list string)) "only operator-readable subjects" [[published]] (assigned ());
+        after_pass ~clock base_path (fun () ->
+          commit_facts ~base_path ~keeper_id:"harbor" [first]);
+        check (list (list string)) "the planner receives no private subjects" [[first]] (Atomic.get searches);
+        check (list string) "a stronger private hit cannot displace the public one"
+          [first; published] (List.hd (Atomic.get requests));
+        after_pass ~clock base_path (fun () -> set Authz_keeper_event.Shared_pool);
+        check bool "revoked during the lookup" false (Atomic.get revoke);
+        check int "revocation allows neither classification nor original-only fallback" 2
+          (List.length (assigned ()));
+        after_pass ~clock base_path (fun () -> set Authz_keeper_event.Shared_pool);
+        check (list string) "a grant needs no new Keeper write" [private_claim] (List.hd (List.rev (assigned ())));
+        after_pass ~clock base_path (fun () -> set Authz_keeper_event.Owner_only);
+        after_pass ~clock base_path (fun () ->
+          commit_facts ~base_path ~keeper_id:"harbor" [first; later]);
+        check (list string) "a hidden contributor withholds the entire prior group" [later]
+          (List.hd (Atomic.get requests));
+        let ledger = get (Ledger.load ~base_path) in
+        check int "the reader projection never replaces the full ledger" 4
+          (List.length (Ledger.dispositions ledger)))))
 ;;
 
 let test_search_lane_replaced () =
@@ -1311,6 +1393,8 @@ let () =
             test_search_loses_its_subject
         ; test_case "a lane replacement during search withdraws the old plan" `Quick
             test_search_lane_replaced
+        ; test_case "operator rights gate both requests and are checked again on revocation" `Quick
+            test_operator_scope_for_both_steps
         ; test_case "a conflict needs explicit members before publication" `Quick
             test_explicit_conflict_is_published_once
         ; test_case

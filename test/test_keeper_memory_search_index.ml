@@ -2,6 +2,14 @@ module Index = Masc.Keeper_memory_search_index
 
 let probes limit = List.map (fun (owner, text) -> { Index.owner; text; limit })
 
+let with_rankings ~texts f =
+  Index.with_excluding_owners ~texts (fun ~rank ->
+    let collect queries =
+      rank ~init:[] ~visit:(fun rows () hits -> hits :: rows) (List.map (fun q -> (), q) queries)
+      |> Result.map List.rev
+    in
+    f ~rank:collect)
+
 let ranks ~queries texts =
   match Index.rank_many ~queries texts with
   | Ok rows -> rows
@@ -132,7 +140,7 @@ let test_one_table_serves_several_rankings () =
   let later = ["reviewer", "report pages"; "writer", "twelve pages"] in
   let ok = function Ok rows -> rows | Error error -> Alcotest.fail (Index.error_to_string error) in
   let (first, blank, second), stats =
-    Index.with_excluding_owners ~texts (fun ~rank ->
+    with_rankings ~texts (fun ~rank ->
       let first = rank (probes 1 ["writer", "report pages"]) in
       let blank = rank (probes 1 ["reviewer", ""]) in
       first, blank, rank (probes 1 later)) in
@@ -146,13 +154,13 @@ let test_one_table_serves_several_rankings () =
   Alcotest.(check int) "one table for every call" 1 stats.index_builds;
   Alcotest.(check int) "each source inserted once" 3 stats.indexed_rows;
   Alcotest.(check int) "every nonblank query counted" 3 stats.queries_executed;
-  let mixed, used = Index.with_excluding_owners ~texts (fun ~rank ->
+  let mixed, used = with_rankings ~texts (fun ~rank ->
     let query = ["reviewer", "report"] in
     rank (probes 1 query @ probes 2 query @ probes 0 query)) in
   Alcotest.(check (list int)) "one depth cannot enlarge another" [1; 2; 0]
     (List.map List.length (ok mixed));
   Alcotest.(check int) "a zero-depth query did no work" 2 used.queries_executed;
-  let _, idle = Index.with_excluding_owners ~texts (fun ~rank -> rank (probes 1 ["writer", ""])) in
+  let _, idle = with_rankings ~texts (fun ~rank -> rank (probes 1 ["writer", ""])) in
   Alcotest.(check int) "calls with no work build no table" 0 idle.index_builds
 
 let test_short_queries_and_pooled_close () =
@@ -236,7 +244,7 @@ let test_short_queries_and_pooled_close () =
     (fun () ->
        with_pool env (fun () ->
          let res, stats =
-           Index.with_excluding_owners ~texts (fun ~rank ->
+           with_rankings ~texts (fun ~rank ->
              rank (probes 2 [ "writer", "db" ]))
          in
          Alcotest.(check (list (list int)))
@@ -268,7 +276,7 @@ let test_short_term_rows_are_shared_by_later_queries () =
          Index.rank_many_excluding_owners ~queries:[ query ] ~texts ~max_results:3 |> ok |> fst |> List.hd)
       queries
   in
-  let together, stats = Index.with_excluding_owners ~texts (fun ~rank -> rank (probes 3 queries)) in
+  let together, stats = with_rankings ~texts (fun ~rank -> rank (probes 3 queries)) in
   let together = ok together in
   Alcotest.(check (list (list (pair int (float 0.0)))))
     "each query answers as in an index of its own" alone together;
@@ -304,7 +312,7 @@ let test_short_terms_looked_up_together_rank_the_same () =
          Index.rank_many_excluding_owners ~queries:[ query ] ~texts ~max_results:6 |> ok |> fst |> List.hd)
       queries
   in
-  let together, _ = Index.with_excluding_owners ~texts (fun ~rank -> rank (probes 6 queries)) in
+  let together, _ = with_rankings ~texts (fun ~rank -> rank (probes 6 queries)) in
   Alcotest.(check (list (list (pair int (float 0.0)))))
     "the same rows, scores and order" alone (ok together);
   Alcotest.(check bool) "every query finds a claim" true (List.for_all (fun rows -> rows <> []) alone)

@@ -18,6 +18,7 @@ type row =
   ; neighbors : Ledger.pending_fact list
   ; previous_claims : string list
   ; omitted_neighbors : int
+  ; expansion_unavailable : bool
   }
 
 type ids =
@@ -133,6 +134,7 @@ let build ~ledger rows =
       Ok ((id, row.fact),
           `Assoc ["id", `String id; "neighbors", `List (List.map (fun id -> `String id) neighbors);
                   "omitted_neighbors", `Int row.omitted_neighbors;
+                  "expansion_unavailable", `Bool row.expansion_unavailable;
                   "previous_claims", `List (List.map (fun id -> `String id) previous)]))
       rows in
   Ok (`Assoc ["new_facts", `List (List.map snd new_facts); "facts", `List (List.rev shown);
@@ -172,50 +174,54 @@ type ranked = { rows_rev : row list; count : int }
 
 let query (fact : Ledger.pending_fact) = keeper_id fact.fact, fact.claim
 
-(* BM25 scores from different queries are not comparable. Visit each rank in
-   turn, original first, so a frame cut can still show a translated hit before
-   a page of weaker matches. Keep identities, never text or generated words. *)
-let combine sources lists =
-  let rec round seen rev lists =
-    let step (seen, rev, later) = function
-      | [] -> seen, rev, later
-      | (ordinal, _) :: tail ->
-        let (item : Ledger.pending_fact) = sources.(ordinal) in
-        let later = if List.is_empty tail then later else tail :: later in
-        if Fact_map.mem item.fact seen then seen, rev, later
-        else Fact_map.add item.fact () seen, item :: rev, later
+(* BM25 scores across queries are incomparable. Keep the earliest position
+   of each source in a round-robin traversal, original first. The index can
+   release a probe's hits before executing another, even for broad queries. *)
+let remember sources groups (subject, probe) hits =
+  let add current =
+    let rec visit seen rank = function
+      | [] -> Some seen
+      | (ordinal, _) :: rest ->
+        let (source : Ledger.pending_fact) = sources.(ordinal) in
+        let position = rank, probe in
+        let keep = function
+          | Some (earlier, _) as prior when earlier <= position -> prior
+          | Some _ | None -> Some (position, source)
+        in
+        visit (Fact_map.update source.fact keep seen) (rank + 1) rest
     in
-    let seen, rev, later = List.fold_left step (seen, rev, []) lists in
-    match later with [] -> List.rev rev | _ :: _ -> round seen rev (List.rev later)
+    visit (Option.value current ~default:Fact_map.empty) 0 hits
   in
-  round Fact_map.empty [] lists
+  Fact_map.update subject add groups
 ;;
 
 let retrieve ~search ~rank ~sources fresh =
   match search with
-  | Selected_only -> Ok (List.map (fun _ -> []) fresh)
+  | Selected_only -> Ok (List.map (fun _ -> [], false) fresh)
   | Planned plan ->
-    let probes (fact : Ledger.pending_fact) =
+    let job (fact : Ledger.pending_fact) =
       match Fact_map.find_opt fact.fact plan with
       | None -> Error (Invalid_batch "missing search plan for a pending fact")
       | Some (q : Plan.query) ->
         let owner = keeper_id fact.fact in
-        let probe text : Index.neighbor_query = { owner; text; limit = q.per_query } in
-        Ok (List.map probe (fact.claim :: q.alternatives))
+        let probe position text = (fact.fact, position), { Index.owner; text; limit = q.per_query } in
+        Ok (fact.fact, q.expansion_unavailable, List.mapi probe (fact.claim :: q.alternatives))
     in
-    let* groups = Masc_result_list.map probes fresh in
-    let* hits = rank (List.concat groups)
+    let* jobs = Masc_result_list.map job fresh in
+    let* groups = rank ~init:Fact_map.empty ~visit:(remember sources)
+        (List.concat_map (fun (_, _, queries) -> queries) jobs)
       |> Result.map_error (fun error -> Index_unavailable (Index.error_to_string error)) in
-    let rec collect rev hits = function
-      | [] -> if List.is_empty hits then Ok (List.rev rev)
-              else Error (Invalid_batch "search returned unexpected results")
-      | queries :: rest ->
-        let count = List.length queries in
-        let lists = List.take count hits in
-        if List.compare_lengths lists queries <> 0 then Error (Invalid_batch "search missed a query")
-        else collect (combine sources lists :: rev) (List.drop count hits) rest
+    let ordered (id, unavailable, _) =
+      match Fact_map.find_opt id groups with
+      | None -> Error (Invalid_batch "search missed a subject")
+      | Some positions ->
+        let sources =
+          Fact_map.bindings positions |> List.map snd
+          |> List.sort (fun (a, _) (b, _) -> Stdlib.compare a b) |> List.map snd
+        in
+        Ok (sources, unavailable)
     in
-    collect [] hits groups
+    Masc_result_list.map ordered jobs
 ;;
 
 (* Rank only the pending facts not ranked yet, below [size]. *)
@@ -224,9 +230,10 @@ let rank_through ~search ~rank ~sources ~previous_claims pending ranked size =
   else
     let fresh = List.drop ranked.count pending |> List.take (size - ranked.count) in
     let* rankings = retrieve ~search ~rank ~sources fresh in
-    let rows = List.map2 (fun (fact : Ledger.pending_fact) neighbors ->
+    let rows = List.map2 (fun (fact : Ledger.pending_fact) (neighbors, expansion_unavailable) ->
       { fact
       ; neighbors
+      ; expansion_unavailable
       ; omitted_neighbors = 0
       ; previous_claims = Option.value ~default:[] (Ledger.Fact_map.find_opt fact.fact previous_claims) })
       fresh rankings in
@@ -332,12 +339,15 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
   let prepare = prepare ~ledger ~current ~previous_claims ~render ~size ~frame in
   let known (fact : Ledger.pending_fact) = Fact_map.mem fact.fact plans in
   let bytes batch = String.length batch.rendered_prompt in
+  let classify plan pending =
+    let+ batch = prepare ~search:(Planned plan) ~pending ~measure:(fun b -> Ok (bytes b)) in
+    Option.map (fun b -> b, Classify) batch
+  in
   match List.take_while known pending with
   | _ :: _ as planned ->
     (* A smaller classification may leave some subjects for the next ask.
        Never pay for a second plan or search with a different row's words. *)
-    let+ batch = prepare ~search:(Planned plans) ~pending:planned ~measure:(fun b -> Ok (bytes b)) in
-    Option.map (fun b -> b, Classify) batch
+    classify plans planned
   | [] ->
     let pending =
       if Fact_map.is_empty plans then pending
@@ -351,22 +361,23 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
     | Some batch when not (needs_search ~current batch) -> Ok (Some (batch, Classify))
     | Some batch ->
       let search_prompt batch = render_search (Plan.input (selected_ids batch)) in
-      let render_plan batch =
-        search_prompt batch |> Result.map_error (fun detail -> Render_failed detail)
-      in
-      let* prompt = render_plan batch in
-      if String.length prompt <= frame then Ok (Some (batch, Plan_search prompt))
-      else
+      let originals () = classify (Plan.originals batch.selected) batch.selected in
+      match search_prompt batch with
+      | Error _ -> originals ()
+      | Ok prompt when String.length prompt <= frame -> Ok (Some (batch, Plan_search prompt))
+      | Ok _ ->
         (* An operator may have supplied a longer search template. Only in
            this case does the subject list need a second frame measurement. *)
         let measure b =
           let+ text = search_prompt b in
           max (bytes b) (String.length text)
         in
-        let* smaller = prepare ~search:Selected_only ~pending:batch.selected ~measure in
-        match smaller with
-        | None -> Ok None
-        | Some subset ->
-          let+ prompt = render_plan subset in
-          Some (subset, Plan_search prompt)
+        match prepare ~search:Selected_only ~pending:batch.selected ~measure with
+        | Error (Exceeds_frame _ | Measure_failed _) -> originals ()
+        | Error _ as error -> error
+        | Ok None -> Ok None
+        | Ok (Some subset) ->
+          match search_prompt subset with
+          | Error _ -> originals ()
+          | Ok prompt -> Ok (Some (subset, Plan_search prompt))
 

@@ -19,6 +19,8 @@ Retrieval can find partial matches, exceptions and contradictions. Search
 rank never establishes agreement. Compare the actual statements, including
 the other new facts. omitted_neighbors counts retrieved neighbors that did
 not fit. Even when it is zero a search may miss related observations.
+If expansion_unavailable is true, only the original words could be searched.
+Do not infer that differently worded evidence does not exist.
 
 previous_claims lists the claims (in claims) an earlier version of the fact
 supported before its Keeper merged or revised it into this fact. Join one of

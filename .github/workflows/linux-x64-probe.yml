@@ -21,6 +21,7 @@ on:
           - radio-packets
           - radio-cuts
           - radio-endurance
+          - radio-audio
 
       radio_base:
         description: Base commit for the radio comparison
@@ -65,6 +66,49 @@ permissions:
   contents: read
 
 jobs:
+  radio-audio:
+    if: inputs.target == 'radio-audio'
+    name: Receive the spot skipped without FFmpeg and exercise approved vault audio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Install FFmpeg and pinned station packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir -p "$RUNNER_TEMP/proof"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/proof/source.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Check spot mixing, vault approval and sample boundaries
+        run: |
+          set -euo pipefail
+          umask 077
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/audio.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Save independent receipts and received streams
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: audio-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
   radio-endurance:
     if: inputs.target == 'radio-endurance'
     name: Five minute dual studio and failure rehearsal

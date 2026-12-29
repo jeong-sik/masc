@@ -150,6 +150,7 @@ it('opens from Memory and follows actual turn, Task and Goal ids without sending
   fireEvent.change(view.getByRole('combobox', { name: '세계 테마' }), { target: { value: 'samguk' } })
   fireEvent.click(cast.getByRole('button', { name: /han/ }))
   await view.findByRole('button', { name: /Goal · 운항 재개/ })
+  expect(view.getByRole('textbox', { description: /han/ })).toBeTruthy()
   expect(view.queryByRole('button', { name: /관련 없는 배/ })).toBeNull()
   expect(host.requests).toHaveLength(0)
   host.answer = async () => reply('사관의 답변', [1, 3])

@@ -153,6 +153,8 @@
 .wl-selected button { white-space: normal; height: auto; overflow-wrap: anywhere; }
 
 .wl-guide form { margin-top: .8rem; }
+.wl-subject { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wl-person { width: 12rem; }
 .wl-guide textarea { display: block; width: 100%; margin-block: .65rem; box-sizing: border-box; resize: vertical; }
 .wl-guide details[open] { width: 100%; }
 .wl-guide details ol { max-height: 14rem; overflow: auto; }

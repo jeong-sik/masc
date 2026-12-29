@@ -7,6 +7,7 @@ import { observerHeaders } from '../fixtures/observer/headers.ts'
 import boardList from '../src/__generated__/BoardListQuery.graphql.ts'
 import boardPost from '../src/__generated__/BoardPostQuery.graphql.ts'
 import boardFeed from '../src/__generated__/FeedBoardPostsQuery.graphql.ts'
+import worldBoard from '../src/__generated__/WorldBoardQuery.graphql.ts'
 import inboxGoals from '../src/__generated__/InboxGoalsQuery.graphql.ts'
 import { fakeBoard, fakeComment, fakePost } from '../src/test-support/board-graphql.ts'
 import { graphqlOperation, graphqlText, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
@@ -59,7 +60,7 @@ export const boardSearch = {
   credits: { post: 11, comment: 7 },
   other: fakePost('yesterday', { title: '어제의 기록', body: '저녁 산책', hearth: 'walks' }),
 }
-const boardReads = new Map([boardList, boardPost, boardFeed].map(({ params }) => [params.name, params.text]))
+const boardReads = new Map([boardList, boardPost, boardFeed, worldBoard].map(({ params }) => [params.name, params.text]))
 export const reviewedSubmission = {
   hash: 'a'.repeat(64),
   note: '2월 1일 밤 9시 관측 기록입니다.\n일지 뒷장에 사진을 덧붙였습니다.',

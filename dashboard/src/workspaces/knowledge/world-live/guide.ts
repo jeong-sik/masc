@@ -161,7 +161,9 @@ export function Guide({ scene, pick, theme, speaker, connected, lost, point }: P
             setProblem(null)
           }} /> 가정해 보기</label>
       </div>
-      <textarea id="wl-question" rows="2" maxLength=${2048} value=${words}
+      ${pick && rows[0] && html`<small className="wl-subject" id="wl-subject">${rows[0].title} · ${rows[0].line}</small>`}
+      <textarea id="wl-question" aria-describedby=${pick && rows[0] ? 'wl-subject' : undefined}
+        rows="2" maxLength=${2048} value=${words}
         placeholder=${mode === 'imagine' ? '이 규칙이 바뀐다면 어떤 일이 생길까?' : '여기서 지금 무슨 일이 일어나고 있어?'}
         onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setWords(event.currentTarget.value)} />
       <div className="wl-flex">

@@ -66,7 +66,9 @@ export function WorldMap({ scene, picture, pick, select, citation }: View & { ci
   const group = focus ? participants(scene, focus) : []
   const connected = [...links, ...group].map(link => link.place)
   const names = namesFor(picture)
-  const cast = scene.turn.records
+  // The digest follows the latest preview. The people stay put while a
+  // visitor reaches for one, even if another Keeper reports a token.
+  const cast = [...scene.turn.records].sort((a, b) => a.title.localeCompare(b.title))
   const cited = citation && scene[citation.source.place].records.find(row => row.key === citation.source.key)
   return html`<section aria-label="세계 지도">
     <div className="wl-panorama">

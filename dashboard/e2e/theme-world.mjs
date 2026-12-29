@@ -1,0 +1,124 @@
+// The browser follows real dashboard reads. Only the scene and the narrator's
+// answer live here. No workspace or model account participates in the gallery.
+import assert from 'node:assert/strict'
+import { observerHeaders } from '../fixtures/observer/headers.ts'
+import diff from '../src/__generated__/WorldMemoryDiffReadsQuery.graphql.ts'
+import { entityPath, ROUTE } from '../src/routes/paths.ts'
+import { worldMemoryReplyHref } from '../src/routes/world-memory-link.ts'
+import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
+import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
+import { claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
+import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
+
+export async function checkWorld({ page, origin, size, capture }) {
+  const instant = Date.now()
+  const ago = mins => new Date(instant - mins * 60_000).toISOString()
+  const log = fakeWorldLog([
+    claimChange({ at: ago(66), claimId: 'pier', seq: 46, revision: 1, kind: 'ADDED',
+      claim: '서쪽 부두를 수리하고 있다.', actor: 'mist', summary: '수리 시작' }),
+    claimChange({ at: ago(10), claimId: 'pier', seq: 47, revision: 2, actor: 'tide',
+      previousClaim: '서쪽 부두를 수리하고 있다.', claim: '서쪽 부두가 다시 열렸다.', summary: '개방 확인' }),
+  ], ago(0))
+  const task = {
+    id: 'dGFzazoxNw==', taskId: 'task-17', title: '항구 등불 점검', contract: null, description: '',
+    priority: 2, createdAt: ago(80), lastTransitionAt: ago(4), goalId: 'goal-3',
+    lifecycle: { __typename: 'TaskInProgress', assigneeName: 'dawn' },
+    unansweredRejection: null, flawRejections: [], handoff: null,
+  }
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
+    const req = route.request()
+    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
+    const data = fields => route.fulfill({ json: { data: fields } })
+    switch (request?.op) {
+      case 'MemoryTabWorldMemoryQuery':
+        return route.fulfill({ json: worldMemoryGraphqlBody({
+          claims: [{ claimId: 'pier', claim: '서쪽 부두가 다시 열렸다.', revision: 2 }],
+          log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
+        }) })
+      case 'WorldMemoryDiffReadsQuery': {
+        const body = JSON.stringify({ operationName: request.op, query: diff.params.text, variables: request.vars })
+        return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
+      }
+      case 'KeeperTurnsRelayQuery':
+        return route.fulfill({ json: makeKeepersTurnsGqlEnvelope({
+          observer_instance_id: observerHeaders['x-masc-sse-instance-id'],
+          keepers: ['dawn', 'moon', 'mist', 'tide', 'rain', 'noon'].map((keeper, index) => ({
+            keeper_name: keeper, status: 'ok', turn: {
+              lane: 'chat_operation', owner_key: keeper, turn_ref: 'sample-' + keeper,
+              started_at_unix: instant / 1000 - 200,
+              preview: { activity: ['streaming', 'waiting', 'tool'][index % 3],
+                updated_at_unix: instant / 1000 - index * 20,
+                work_context: { task_id: index === 0 ? task.taskId : null, start_reasons: [] } },
+            },
+          })),
+        }) })
+      case 'TaskSourcesPlanningQuery':
+        return data({ planning: { __typename: 'PlanningSnapshot', goals: [
+          { id: 'g3', goalId: task.goalId, title: '야간 운항 재개', phase: { kind: 'EXECUTING', resumePhase: null } },
+        ] } })
+      case 'TaskSourcesExecutionQuery':
+        return data({ tasks: { __typename: 'TasksSnapshot', currentTasks: [task],
+          backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 } } })
+      case 'PulseCandleLedgerQuery':
+        return data(gqlCandleLedgerReady({ totalEvents: 42, supply: {
+          issuedMilli: '134000', burnedMilli: '26000', circulatingMilli: '108000', activeKeepers: 6,
+        } }))
+      default: return route.fallback()
+    }
+  })
+  const questions = []
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/dashboard/world-observer', route => {
+    const asked = route.request().postDataJSON()
+    questions.push(asked)
+    const memory = asked.evidence[0].kind === 'memory'
+    return route.fulfill({ json: {
+      text: memory ? '서쪽 부두의 수리가 시작됐다고 mist가 전했습니다.' : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
+      sources: memory ? [1] : [1, 3], runtime_id: 'gallery-fixture',
+    } })
+  })
+  await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
+  await page.getByRole('link', { name: '세계 보기', exact: true }).click()
+  const world = page.getByRole('region', { name: '세계 보기', exact: true })
+  const hit = name => world.getByRole('button', { name, exact: true }).click()
+  const theme = world.getByRole('combobox', { name: '세계 테마' })
+  await theme.selectOption(size === 'phone' ? 'samguk' : 'city')
+  await world.getByRole('button', { name: /· 월드 메모리 · 2건/ }).waitFor()
+  await world.getByRole('button', { name: /· Board · 2건/ }).waitFor()
+  await world.getByRole('button', { name: /· Goal · 1건/ }).waitFor()
+  const dawn = world.getByRole('group', { name: '활동 중인 Keeper' }).getByRole('button', { name: /dawn/ })
+  await dawn.waitFor()
+  await capture(page, size + '-world')
+  assert.deepEqual(log.faults, [])
+  assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert(await world.locator('.wl-place').evaluateAll(pins => {
+    const rects = pins.map(pin => pin.getBoundingClientRect())
+    return rects.every((a, i) => rects.slice(i + 1).every(b =>
+      a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom))
+  }), 'Two locations cover one another')
+  assert.equal(questions.length, 0)
+  await dawn.click()
+  await world.getByRole('button', { name: /Goal · 야간 운항 재개/ }).waitFor()
+  await world.getByRole('textbox').fill('지금 어떤 일을 하고 있어?')
+  await hit('물어보기')
+  await hit('근거 2 지도에서 보기')
+  assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
+  await capture(page, size + '-world-guide')
+  await world.getByRole('button', { name: /· Goal · 1건/ }).click()
+  assert.equal(await world.getByRole('link', { name: /Goal에서 열기/ }).getAttribute('href'),
+    '#' + entityPath(ROUTE.workGoals, task.goalId))
+  await theme.selectOption('news')
+  await world.getByRole('button', { name: /· 월드 메모리 · 2건/ }).click()
+  await hit('← 이전 기록')
+  await hit('지금 해설')
+  await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
+  assert.deepEqual(questions[1].evidence.map(row => row.kind), ['memory'])
+  assert.equal(await world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'),
+    worldMemoryReplyHref({ factId: 'pier', revision: 1, updatedSeq: 46 }))
+  await capture(page, size + '-world-history')
+  await hit('최신 기록 따라가기')
+  assert.equal(await world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href'),
+    worldMemoryReplyHref({ factId: 'pier', revision: 2, updatedSeq: 47 }))
+  assert.equal(questions.length, 2)
+  console.info(size, 'World followed a Keeper, cited a Goal, revisited a change and resumed the latest record')
+}

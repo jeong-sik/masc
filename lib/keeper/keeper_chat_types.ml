@@ -177,6 +177,7 @@ type chat_message = {
   external_message_id : string option;
   workspace_id : string option;
   sender_workspace_id : string option;
+  slack_bot_id : Authz_types.Slack_bot_id.t option;
   slack_secondary_content : bool option;
   dashboard_sender : Authz_types.User_id.t option;
   speaker : speaker option;

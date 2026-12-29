@@ -36,6 +36,7 @@ type submission =
   ; external_message_id : string option
   ; workspace_id : string option
   ; extra_mentions : Keeper_identity.Keeper_id.t list
+  ; slack_bot_id : Authz_types.Slack_bot_id.t option
   ; slack_secondary_content : bool option
       (* The same observation as the turn's quoted writers. *)
   ; passive_quote : Keeper_chat_store.passive_quote option

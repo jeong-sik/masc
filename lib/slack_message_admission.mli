@@ -23,6 +23,11 @@ val route : Keeper_external_attention.item -> (route, string) result
 
 val key : string
 
+val bot_id_metadata : Authz_types.Slack_bot_id.t option -> (string * string) list
+val bot_id : Keeper_external_attention.item -> (Authz_types.Slack_bot_id.t option, string) result
+(** The Slack-provided bot identifier on the original event. Never use it
+    as a member ID or as evidence that the member may address a Keeper. *)
+
 val bot_thread_key
   :  team_id:string -> channel_id:string -> thread_ts:string option -> ts:string -> string
 (** The group whose first listed bot request reserves the Slack thread. *)
@@ -53,7 +58,7 @@ val content_writers :
     connector and its saved conversation rows. *)
 
 val writers : Keeper_external_attention.item -> Outside_text_writer.identity list
-(** The Slack account in the saved admission and any secondary author.
+(** The posting bot or Slack account in the saved admission and any secondary author.
     An unreadable admission leaves the writer unknown. *)
 
 val owner_mention_channel : Keeper_external_attention.item -> string option

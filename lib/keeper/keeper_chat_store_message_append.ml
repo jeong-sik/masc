@@ -499,6 +499,7 @@ let append_user_message_once
       ?external_message_id
       ?workspace_id
       ?sender_workspace_id
+      ?slack_bot_id
       ?slack_secondary_content
       ?dashboard_sender
       ?speaker
@@ -520,7 +521,10 @@ let append_user_message_once
        | Some _ -> Error "a reaction row has no message id of its own")
     | Conversation, Some quote -> check_passive_quote quote
   in
-  match quote_check with
+  let check = Result.bind quote_check (fun () ->
+    check_slack_bot ~role:(Some Role.User) ~surface ~speaker ~external_message_id slack_bot_id)
+  in
+  match check with
   | Error detail -> Error detail
   | Ok () ->
   try
@@ -548,6 +552,7 @@ let append_user_message_once
         ?external_message_id
         ?workspace_id
         ?sender_workspace_id
+        ?slack_bot_id
         ?slack_secondary_content
         ?dashboard_sender
         ?speaker

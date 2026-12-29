@@ -396,6 +396,8 @@ Slack 앱의 **Interactivity & Shortcuts**를 켭니다. Socket Mode에서는 Re
 
 멤버 ID는 Slack의 [프로필 → 더 보기 → 멤버 ID 복사](https://slack.com/help/articles/360003827751-Create-a-link-to-a-members-profile)에서 찾습니다. 봇 프로필에 이 메뉴가 없으면 발신 앱 관리자가 [bots.info](https://docs.slack.dev/reference/methods/bots.info/)에서 해당 봇의 `bot.user_id`를 확인할 수 있습니다. 봇 사용자 계정이 없거나 Slack이 보낸 사람과 소속 워크스페이스를 확인할 수 없는 경우에는 허용되지 않습니다.
 
+**도구 실행 승인**에서 글의 출처로 **봇**을 고르면 나중에 다른 턴이 이 글을 읽고 선택한 작업을 할 때 승인을 받습니다. 이때 글쓴이는 [Slack이 메시지에 넣은 `bot_id`](https://docs.slack.dev/reference/events/message/bot_message/)로 구분합니다. 채널 경로의 작성자 조건은 계속 **초대받은 손님**입니다. 이전 기록에 봇 정보가 없으면 멤버 ID나 이름으로 추정하지 않습니다. 예전 글도 검토하려면 **연결되지 않은 사람**과 **글쓴이 미확인** 등 기존 출처도 유지하세요.
+
 예를 들어 `U1`과 `U2`가 `C1`과 `G2`에서만 직접 부를 수 있도록 하려면 수신 케이블에 다음 조건을 둡니다.
 
 ```toml

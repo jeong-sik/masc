@@ -39,7 +39,7 @@ let slack_file_refs (original : Keeper_external_attention.item) =
   |> snd
   |> List.rev
 
-let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~bot_mention ~writer ~registration ~context_cache ~clock
+let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~bot_id ~writer ~registration ~context_cache ~clock
     ~base_dir ~channel_id
     ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
@@ -82,7 +82,7 @@ let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~bot_mention ~w
   let channel_name =
     Server_slack_original_messages.resolve_channel_name ~writer ~conversation ~clock ~base_dir ~app ~channel_id
   in
-  Server_slack_original_messages.record_external_attention ~bot_mention ~app ~admission ~base_dir ~channel_id
+  Server_slack_original_messages.record_external_attention ~bot_id ~app ~admission ~base_dir ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files
     ~mentions_bot:(mentions_bot || is_app_mention)
     ~route:(Slack_message_admission.route_name Server_slack_original_messages.Triggered_route) ~urgency
@@ -194,7 +194,7 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       recording
-        (record_inbound ~app ~bot_mention:false ~writer ~registration ~context_cache ~clock
+        (record_inbound ~app ~bot_id:None ~writer ~registration ~context_cache ~clock
            ~base_dir ~channel_id
            ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
            ~mentions_bot ~is_app_mention:false ~conversation ~context_entities))
@@ -206,25 +206,31 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
   | Gw.App_mention
       { channel_id; thread_ts; user_id; user_name; text; blocks; ts; bot_id; files; team_id = _
       ; sender_team_id; conversation = _ } ->
-    let reading = read ~blocks ~files text in
-    let bot_mention = Option.is_some bot_id in
-    let result =
-      record_inbound ~app ~bot_mention ~writer ~registration ~context_cache ~clock
-         ~base_dir ~channel_id
-         ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
-         ~mentions_bot:true
-         ~is_app_mention:true
-         ~conversation:None ~context_entities:[]
+    let record bot_id =
+      let reading = read ~blocks ~files text in
+      let result =
+        record_inbound ~app ~bot_id ~writer ~registration ~context_cache ~clock
+          ~base_dir ~channel_id ~thread_ts ~user_id ~sender_team_id ~user_name ~reading ~files ~ts
+          ~mentions_bot:true ~is_app_mention:true ~conversation:None ~context_entities:[]
+      in
+      match result with
+      | Ok original when Option.is_some bot_id &&
+          Keeper_external_attention.reserved_by_another
+            ~dedupe_key:(Server_slack_original_messages.slack_attention_key ~channel_id ~ts) original ->
+          Slack_observability.record_gateway_event ~route:Control Bot_thread_reserved;
+          Ignored Gw.Bot_thread_reserved
+      | Ok _ | Error _ ->
+        Slack_observability.record_gateway_event ~route:Triggered App_mention;
+        recording result
     in
-    (match result with
-     | Ok original when bot_mention &&
-         Keeper_external_attention.reserved_by_another
-           ~dedupe_key:(Server_slack_original_messages.slack_attention_key ~channel_id ~ts) original ->
-         Slack_observability.record_gateway_event ~route:Control Bot_thread_reserved;
-         Ignored Gw.Bot_thread_reserved
-     | Ok _ | Error _ ->
-       Slack_observability.record_gateway_event ~route:Triggered App_mention;
-       recording result)
+    (match bot_id with
+     | None -> record None
+     | Some raw ->
+       match Authz_types.Slack_bot_id.of_string raw with
+       | Ok bot -> record (Some bot)
+       | Error _ ->
+         Slack_observability.record_gateway_event ~route:Control Ignored;
+         Ignored Gw.Bot_echo)
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
   | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ ->

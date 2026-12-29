@@ -182,7 +182,7 @@ let read_admission ~(app : Server_slack_gateway_app.gateway_app) ~sender_team_id
   | Ok (fields, registration) -> read fields registration
 
 (* The timeline shows the message before its file lines, beside the files. *)
-let record_external_attention ~bot_mention ~(app : Server_slack_gateway_app.gateway_app) ~admission ~base_dir ~channel_id
+let record_external_attention ~bot_id ~(app : Server_slack_gateway_app.gateway_app) ~admission ~base_dir ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files ~mentions_bot ~route ~urgency =
   let { Server_slack_names.authored_text; written_text; content; has_secondary_content; named_mentions } = reading in
   let surface =
@@ -220,6 +220,7 @@ let record_external_attention ~bot_mention ~(app : Server_slack_gateway_app.gate
         ; "slack_team_id", app.team_id
         ]
         @ metadata_opt "slack_thread_ts" thread_ts
+        @ Slack_message_admission.bot_id_metadata bot_id
         @ metadata_bool Slack_message_admission.secondary_content_key has_secondary_content
         @ Keeper_external_attention.named_mentions_metadata named_mentions
         @ admission_metadata ~app admission
@@ -229,7 +230,7 @@ let record_external_attention ~bot_mention ~(app : Server_slack_gateway_app.gate
   (* The Keeper log is already scoped by base directory and Keeper. Apps
      share one handoff, even across retries, restarts or list edits. *)
   let once =
-    if bot_mention then
+    if Option.is_some bot_id then
       Some (Slack_message_admission.bot_thread_key ~team_id:app.team_id ~channel_id ~thread_ts ~ts)
     else None
   in
@@ -240,21 +241,42 @@ let record_external_attention ~bot_mention ~(app : Server_slack_gateway_app.gate
   in
   record_original_attention ?once ?reserved_notice ~authored_text ~activity_text:written_text ~base_dir ~channel_id item
 
-let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts =
+type message_context =
+  { mentions : Keeper_external_attention.named_mention list
+  ; secondary : bool option
+  ; bot_id : Authz_types.Slack_bot_id.t option
+  }
+
+type context_error =
+  | Attention_unavailable of Keeper_external_attention.read_error
+  | Inconsistent_origin
+
+let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts ~team_id ~user_id =
   let event_id = Keeper_external_attention.event_id_of_dedupe_key (slack_attention_key ~channel_id ~ts) in
+  let context (item : Keeper_external_attention.item) =
+    match item.conversation.surface, item.external_message with
+    | Slack { team_id = team; channel_id = channel; _ }, Some message
+      when Option.equal String.equal team_id team && String.equal channel_id channel
+           && String.equal message.message_id ts && item.actor.actor_id = Some user_id ->
+      (match Slack_message_admission.bot_id item with
+       | Error _ -> Error Inconsistent_origin
+       | Ok bot_id ->
+         Ok (Some { mentions = Keeper_external_attention.named_mentions item
+                  ; secondary = Slack_message_admission.secondary_content item.metadata
+                  ; bot_id }))
+    | (Slack _ | Discord _ | Webhook _ | Dashboard _ | Agent | Broadcast | Gate _), _ ->
+      Error Inconsistent_origin
+  in
   match
     Keeper_external_attention.recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids:[ event_id ]
   with
-  | Ok items ->
-    let secondary_content = match items with
-      | [ _, item ] -> Slack_message_admission.secondary_content item.metadata
-      | [] | _ :: _ :: _ -> None in
-    Ok (List.concat_map (fun (_, item) -> Keeper_external_attention.named_mentions item) items,
-        secondary_content)
+  | Ok [ _, item ] -> context item
+  | Ok [] -> Ok None
+  | Ok (_ :: _ :: _) -> Error Inconsistent_origin
   | Error error ->
     Log.Server.warn "slack message %s: its context was not read (keeper=%s): %s" ts keeper_name
       (Keeper_external_attention.read_error_to_string error);
-    Error error
+    Error (Attention_unavailable error)
 
 (* A person's emoji on a message of this app's bot. It is no message, so
    [external_message] is [None]: the message it names is the Keeper's own,

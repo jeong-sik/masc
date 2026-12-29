@@ -48,7 +48,7 @@ val read_admission :
   (message_admission, Slack_gateway_state.ingress_refusal) result
 
 val record_external_attention :
-  bot_mention:bool ->
+  bot_id:Authz_types.Slack_bot_id.t option ->
   app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->
   channel_id:string ->
   channel_name:string option -> thread_ts:string option -> ts:string -> user_id:string ->
@@ -61,11 +61,22 @@ val record_external_attention :
     different message in that thread returns the first original. A separate
     timestamp-only receipt can explain that decision in the timeline. *)
 
+type message_context =
+  { mentions : Masc.Keeper_external_attention.named_mention list
+  ; secondary : bool option
+  ; bot_id : Authz_types.Slack_bot_id.t option
+  }
+
+type context_error =
+  | Attention_unavailable of Masc.Keeper_external_attention.read_error
+  | Inconsistent_origin
+
 val recorded_message_context :
   base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->
-  (Masc.Keeper_external_attention.named_mention list * bool option,
-   Masc.Keeper_external_attention.read_error) result
-(** Saved mentioned accounts and the secondary content flag, if recorded. *)
+  team_id:string option -> user_id:string ->
+  (message_context option, context_error) result
+(** One read of the addressed original. Only an absent record is [Ok None].
+    A conflicting sender, workspace or bot marker cannot supply authorship. *)
 
 val record_reaction_attention :
   app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->

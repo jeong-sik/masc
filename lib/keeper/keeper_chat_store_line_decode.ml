@@ -54,6 +54,20 @@ let surface_of row =
   |> Result.map_error (fun detail -> Invalid_surface detail)
 ;;
 
+let slack_bot_of ~role ~surface ~speaker row =
+  match Fields.json "surface" row with
+  | None -> Ok None
+  | Some json ->
+    let* bot_id = row_contract (slack_bot_id_of_surface json) in
+    (match bot_id with
+     | None -> Ok None
+     | Some _ ->
+       let+ () = check_slack_bot ~role ~surface ~speaker
+           ~external_message_id:(Fields.nonblank "external_message_id" row) bot_id
+         |> row_contract in
+       bot_id)
+;;
+
 (* Only a single, explicit false can rule out another writer. A
    permissive read of a malformed marker keeps the text unverified. *)
 let slack_secondary_content_of row fields =
@@ -201,6 +215,8 @@ let decode_row ~drop fields =
   let content = Fields.text "content" row in
   let surface = checked (surface_of row) in
   let speaker = checked (speaker_of row) in
+  let slack_bot_id = checked (slack_bot_of ~role
+    ~surface:(Option.join (Result.to_option surface)) ~speaker:(Option.join (Result.to_option speaker)) row) in
   let dashboard_sender = checked (dashboard_sender_of ~speaker row) in
   let slack_secondary_content = checked (slack_secondary_content_of row fields) in
   let audio = kept_field (Fields.audio row) in
@@ -246,6 +262,7 @@ let decode_row ~drop fields =
       [ cause known_fields
       ; cause surface
       ; cause speaker
+      ; cause slack_bot_id
       ; cause dashboard_sender
       ; cause slack_secondary_content
       ; cause (row_contract kind)
@@ -312,9 +329,12 @@ let decode_row ~drop fields =
       ; external_message_id = Fields.nonblank "external_message_id" row
       ; workspace_id = Fields.nonblank "workspace_id" row
       ; sender_workspace_id = Fields.nonblank "sender_workspace_id" row
+      ; slack_bot_id = Option.join (Result.to_option slack_bot_id)
       ; slack_secondary_content = Option.join (Result.to_option slack_secondary_content)
       ; dashboard_sender = Option.join (Result.to_option dashboard_sender)
-      ; speaker = Option.join (Result.to_option speaker)
+      ; speaker = (match slack_bot_id with
+          | Ok _ -> Option.join (Result.to_option speaker)
+          | Error _ -> None) (* A damaged bot marker cannot speak as a person. *)
       ; audio
       ; blocks
       ; mentions

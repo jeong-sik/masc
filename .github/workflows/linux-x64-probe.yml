@@ -19,6 +19,7 @@ on:
           - dashboard-looks
           - radio-output
           - radio-packets
+          - radio-cuts
 
       radio_base:
         description: Base commit for the radio comparison
@@ -63,6 +64,61 @@ permissions:
   contents: read
 
 jobs:
+  radio-cuts:
+    if: inputs.target == 'radio-cuts'
+    name: Identify the time and image of the two transmitted cuts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - name: Fetch only the previously recorded rehearsal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 52506203925 --repo "$GITHUB_REPOSITORY" --name "radio-output-$SOURCE" --dir proof
+          test "$(head -1 proof/source.txt)" = "$SOURCE"
+      - name: Separate bars, booth, spot and music using received frame colour
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          python3 - <<'PY'
+          from pathlib import Path
+          import array, subprocess, json, itertools
+          def rgb(inputs):
+              x=subprocess.check_output(["ffmpeg","-v","error","-threads","1",*inputs,"-an","-vf","crop=iw:ih*0.3:0:ih*0.16,scale=16:5,format=rgb24","-fps_mode","passthrough","-f","rawvideo","pipe:1"])
+              return [x[i:i+240] for i in range(0,len(x),240)]
+          bars=rgb(["-f","lavfi","-i","smptebars=size=1280x720","-frames:v","1"])[0]
+          for engine in ("webkit","chromium"):
+              f=Path("proof",engine,"recording","tv.mp4")
+              frame=rgb(["-i",str(f)])
+              pcm=array.array('h',subprocess.check_output(["ffmpeg","-v","error","-i",str(f),"-map","0:a:0","-f","s16le","pipe:1"]))
+              ts=next(float(row['start_time']) for row in json.loads((f.parent/"measurement.json").read_text())["tv"]["streams"] if row["codec_type"]=="video")
+              print(engine,len(frame),len(pcm),ts)
+              levels=[max(abs(x) for x in pcm[i:i+480]) for i in range(0,len(pcm),480)]
+              base=json.loads((f.parents[1]/"cuts.json").read_text())
+              print('wall cuts', [(e["source"],round(e["at"]-base[0]["at"],3)) for e in base])
+              for mute,group in itertools.groupby(range(len(levels)),key=lambda i:levels[i]==0):
+                  run=list(group)
+                  if len(run)>=10: print('silence' if mute else 'not silent',run[0]/100,(run[-1]+1)/100)
+              gaps=[]
+              for mute,group in itertools.groupby(range(len(levels)),key=lambda i:levels[i]==0):
+                  run=list(group)
+                  if mute and len(run)>150:gaps.append((run[0]/100,(run[-1]+1)/100))
+              a,b=gaps[0]
+              samples={'bars':bars,'booth':frame[24],'spot':frame[int((a+b)*12)],'music':frame[int((b+1)*24)]}
+              def distance(p,q):return sum(abs(x-y) for x,y in zip(p,q))
+              def classify(i):return min(samples, key=lambda name:distance(frame[i],samples[name]))
+              for name,group in itertools.groupby(range(len(frame)),key=classify):
+                  run=list(group)
+                  print(name,round(run[0]/24+ts,3),round((run[-1]+1)/24+ts,3),'frame count',len(run),'mean distance to reference',round(sum(distance(frame[i],samples[name]) for i in run)/len(run)/240,2))
+          PY
+
   radio-packets:
     if: inputs.target == 'radio-packets'
     name: Inspect audio packet times before and after the HLS muxer

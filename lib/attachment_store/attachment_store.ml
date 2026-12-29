@@ -343,6 +343,7 @@ type put_error =
       ; maximum : int
       }
   | Unsupported_or_unknown_format of { declared_mime : string option }
+  | Stored_format_conflict
   | Forbidden_mime of string
   | Mime_mismatch of
       { declared : string
@@ -360,6 +361,7 @@ let put_error_to_string = function
     Printf.sprintf "unsupported or unrecognized attachment format (declared %S)" m
   | Unsupported_or_unknown_format { declared_mime = None } ->
     "unsupported or unrecognized attachment format"
+  | Stored_format_conflict -> "the verified attachment type conflicts with stored metadata"
   | Forbidden_mime m ->
     Printf.sprintf "forbidden active attachment MIME type: %s" m
   | Mime_mismatch { declared; sniffed } ->
@@ -1432,6 +1434,13 @@ let is_opaque_binary (meta : meta) =
   | Known _ -> false
 ;;
 
+let connector_format = function
+  | Text _ -> Text Text_format.Plain
+  | (Image_png | Image_jpeg | Image_webp | Image_gif | Document _
+    | Audio_mpeg | Audio_wav | Audio_ogg | Audio_midi | Audio_mp4 | Audio_webm
+    | Video_mp4 | Video_webm | Video_quicktime) as mime -> mime
+;;
+
 let text_content_type = "text/plain; charset=utf-8"
 
 let served_content_type (meta : meta) =
@@ -1478,6 +1487,28 @@ let persist_verified
       ensure_owned_dir t (Filename.dirname mpath)
       |> Result.map_error (fun e -> Store_io_failed e)
     in
+    let* existing_meta =
+      match get_meta_by_sha256 t ~sha256 with
+      | Ok existing -> Ok existing
+      | Error (Read_failed detail) -> Error (Store_io_failed detail)
+      | Error ((Corrupt_metadata _ | Integrity_mismatch _) as err) ->
+        Error (Store_io_failed (get_error_to_string err))
+    in
+    (* A connector may encounter bytes previously kept only as an opaque
+       tool capture. Do not promote it or expose its name on a refused read.
+       Different text declarations for the same bytes keep the first MIME. *)
+    let* () =
+      match origin, content, existing_meta with
+      | Connector_inbound, Known format, Some previous ->
+        (match previous.content with
+         | Known prior when previous.bytes = actual
+                            && connector_format prior = connector_format format -> Ok ()
+         | Known _ | Opaque_binary ->
+           Error Stored_format_conflict)
+      | Connector_inbound, (Known _ | Opaque_binary), None
+      | Connector_inbound, Opaque_binary, Some _
+      | (User_upload | Tool_capture | Model_generated), _, _ -> Ok ()
+    in
     (* Write raw blob first so metadata never points to an absent blob.
        Verify ownership and content digest on any pre-existing blob: reuse only
        when an owned regular file already matches [sha256] (touching its mtime
@@ -1497,13 +1528,6 @@ let persist_verified
         |> Result.map_error (fun e -> Store_io_failed e)
       | Error err ->
         Error (Store_io_failed (Fs_compat.owned_regular_file_read_error_to_string err))
-    in
-    let* existing_meta =
-      match get_meta_by_sha256 t ~sha256 with
-      | Ok existing -> Ok existing
-      | Error (Read_failed detail) -> Error (Store_io_failed detail)
-      | Error ((Corrupt_metadata _ | Integrity_mismatch _) as err) ->
-        Error (Store_io_failed (get_error_to_string err))
     in
     let final_meta, needs_meta_write =
       match existing_meta with
@@ -1577,6 +1601,7 @@ let persist_verified
 
 let put
       ?max_bytes:max_bytes_opt
+      ?format_limit
       ?(ephemeral_max_entries = default_ephemeral_max_entries)
       ?(ephemeral_max_bytes = default_ephemeral_max_bytes)
       ?(now = Unix.gettimeofday ())
@@ -1622,6 +1647,15 @@ let put
           else Error (Invalid_keeper_name keeper)
       in
       let* sniffed = validate_mime ~declared_mime ~bytes ~sniffed in
+      let* () =
+        match format_limit with
+        | None -> Ok ()
+        | Some limit ->
+          (match limit sniffed with
+           | None -> Error (Unsupported_or_unknown_format { declared_mime })
+           | Some maximum when actual > maximum -> Error (Payload_too_large { actual; maximum })
+           | Some _ -> Ok ())
+      in
       let sha256 = Agent_core_sha256.digest_string bytes in
       let width, height =
         match image_dimensions_of_mime sniffed bytes with

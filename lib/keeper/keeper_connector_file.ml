@@ -32,12 +32,6 @@ let spend b kind bytes =
   | Audio -> { b with sounds = left }
   | Video -> { b with videos = left }
 
-let media_type value =
-  match String.index_opt value ';' with
-  | None -> String.lowercase_ascii (String.trim value)
-  | Some index -> String.lowercase_ascii (String.trim (String.sub value 0 index))
-;;
-
 let kind_of_format format =
   let open Attachment_store in
   match format with
@@ -51,56 +45,59 @@ let supported_kind value = Option.bind (Attachment_store.mime_of_string value) k
 
 let expected = function
   | None -> Some Document
-  | Some value when String.equal (media_type value) "application/octet-stream" -> Some Document
+  | Some value when Attachment_store.normalize_mime_header value = "application/octet-stream" ->
+    Some Document
   | Some value -> supported_kind value
 
-let observed bytes =
-  match Attachment_store.sniff_mime bytes with
-  | None -> Some Document
-  | Some format -> kind_of_format format
+type source = Original of kind | Preview
 
-(* Under the shared message deadline, serve text and still images first. *)
-let rank = function Image | Document -> 0 | Audio -> 1 | Video -> 2
-
-let store ~store ~held ~created_by ~max_bytes ?declared_mime ?filename bytes =
-  Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    let open Result.Syntax in
-    let* meta =
-      Attachment_store.put ~max_bytes ?declared_mime ?filename
-        ~origin:Attachment_store.Connector_inbound ~created_by
-        ~retention:Attachment_store.Durable store ~bytes
-    in
-    (* Deduplication keeps the first sidecar, including opaque captures. *)
-    let kind =
-      match meta.content with
-      | Attachment_store.Known format -> kind_of_format format
-      | Attachment_store.Opaque_binary -> None
-    in
-    if kind = Some held && meta.bytes = String.length bytes
-    then Ok meta
-    else Error (Attachment_store.Unsupported_or_unknown_format { declared_mime }))
+let store ~store ~budget ~source ~retention ~created_by ?declared_mime ?filename bytes =
+  let max_bytes = left_for budget (match source with Original kind -> kind | Preview -> Image) in
+  let format_limit format =
+    match source, kind_of_format format with
+    | (Original _ | Preview), None | Preview, Some (Document | Audio | Video) -> None
+    | Original _, Some kind -> Some (left_for budget kind)
+    | Preview, Some Image -> Some (left_for budget Image)
+  in
+  Attachment_store.put ~max_bytes ~format_limit ?declared_mime ?filename
+    ~origin:Attachment_store.Connector_inbound ~created_by ~retention store ~bytes
+;;
 
 module Ids = Map.Make (String)
 
 let collect ~budget ~kind ~read ~duplicate inputs =
-  let jobs =
-    List.mapi (fun index item -> rank (kind item), index, item) inputs
-    |> List.stable_sort (fun (a, _, _) (b, _, _) -> Int.compare a b)
+  (* Each queue already follows upload order. Read them in priority
+     order under the shared deadline, then merge by their original
+     positions. In particular a later, faster copy cannot take the name
+     of an earlier upload that spent the same bytes. *)
+  let rec group index first sounds videos = function
+    | [] -> first, sounds, videos
+    | item :: rest ->
+      let job = index, item in
+      match kind item with
+      | Image | Document -> group (index + 1) (job :: first) sounds videos rest
+      | Audio -> group (index + 1) first (job :: sounds) videos rest
+      | Video -> group (index + 1) first sounds (job :: videos) rest
   in
-  let _, _, results =
-    List.fold_left (fun (budget, spent, results) (_, index, input) ->
+  let run state jobs =
+    List.fold_left_map (fun ((budget, spent) as state) (index, input) ->
       let source, result = read budget input in
-      let budget, spent =
+      let state =
         match result with
-        | Error _ -> budget, spent
+        | Error _ -> state
         | Ok (file : Keeper_chat_store.attachment) ->
-          if Ids.mem file.id spent then budget, spent
+          if Ids.mem file.id spent then state
           else spend budget file.att_type file.size, Ids.add file.id () spent
       in
-      budget, spent, (index, source, result) :: results)
-      (budget, Ids.empty, []) jobs
+      state, (index, source, result))
+      state (List.rev jobs)
   in
-  let ordered = List.sort (fun (a, _, _) (b, _, _) -> Int.compare a b) results in
+  let first, sounds, videos = group 0 [] [] [] inputs in
+  let state, first = run (budget, Ids.empty) first in
+  let state, sounds = run state sounds in
+  let _, videos = run state videos in
+  let merge = List.merge (fun (a, _, _) (b, _, _) -> Int.compare a b) in
+  let ordered = merge first (merge sounds videos) in
   let _, files, failures =
     List.fold_left (fun (kept, files, failures) (_, source, result) ->
       let skip reason = kept, files, (source, reason) :: failures in
@@ -115,20 +112,20 @@ let collect ~budget ~kind ~read ~duplicate inputs =
   List.rev files, List.rev failures
 
 let accepted_files ~admitted files =
-  let rec read accepted = function
+  let rec read seen accepted = function
     | [] -> Ok (List.rev accepted)
     | (file : Keeper_chat_store.attachment) :: rest ->
       (match Attachment_store.parse_id file.id with
        | Error (_ : string) ->
          Error "An accepted attachment does not carry a canonical store ID"
        | Ok sha256 ->
-         if List.exists (fun (earlier, _) -> Agent_core_sha256.equal earlier sha256) accepted
+         if Ids.mem file.id seen
          then Error "An accepted attachment is repeated"
          else if supported_kind file.mime_type <> Some file.att_type
          then Error "The accepted attachment format is unavailable"
-         else read ((sha256, file) :: accepted) rest)
+         else read (Ids.add file.id () seen) ((sha256, file) :: accepted) rest)
   in
   if List.length files > List.length admitted
   then Error "Accepted file count exceeds the original operation"
-  else read [] files
+  else read Ids.empty [] files
 ;;

@@ -85,12 +85,6 @@ let discord_bound_channel_of ?conversation ~(meta : keeper_meta) requested =
                   (String.concat ", " channels)))))
 ;;
 
-let discord_bound_channel ~meta ~args =
-  match Keeper_surface_call.strict_string_opt "channel_id" args with
-  | Error message -> Error (Invalid_channel_request message)
-  | Ok requested -> discord_bound_channel_of ~meta requested
-;;
-
 let normalize_discord_continuation_channel = function
   | Keeper_continuation_channel.Discord
       { channel_id; parent_channel_id = None; thread_id = None; _ } as channel ->
@@ -121,6 +115,47 @@ let discord_recipient ~base_path ~keeper_name ~continuation_channel ~channel_id 
   | None ->
     Channel_gate_discord_state.check_post_location ~base_path ~keeper_name ~channel_id
     |> Result.map ignore
+;;
+
+type discord_read = {
+  channel_id : Discord_rest_client.snowflake;
+  authorize : token:string -> Discord_rest_client.authorization;
+}
+
+let discord_read ~base_path ~(meta : keeper_meta) ~continuation_channel ~requested =
+  let open Result.Syntax in
+  (* Only an omitted channel needs the list of possible defaults. A
+     server-wide binding by itself says nothing about a channel that is
+     assigned to another Keeper. Resolve the actual recipient in both cases. *)
+  let* channel_id =
+    match requested with
+    | Some id -> Ok id
+    | None -> discord_bound_channel_of ~meta None
+  in
+  let* id = Keeper_surface_call.discord_snowflake ~field:"channel_id" channel_id
+    |> Result.map_error (fun detail -> Invalid_channel_request detail) in
+  let continuation_channel = Option.map normalize_discord_continuation_channel continuation_channel in
+  let current = discord_recipient ~base_path ~keeper_name:meta.name ~continuation_channel ~channel_id in
+  let* () =
+    current () |> Result.map_error (function
+      | Discord_rest_client.Withdrawn ->
+        Invalid_channel_request (Printf.sprintf
+          "No current assignment to this Keeper was found for Discord channel %s. A channel or thread parent assignment takes precedence over a server assignment. For a thread, the gateway may not know its parent yet."
+          channel_id)
+      | Unverifiable -> Binding_lookup_failed "The Discord channel assignment could not be verified")
+  in
+  let authorize ~token () =
+    let* () = current () in
+    Discord_rest_client.permission (Channel_gate_discord_state.current_installation ~base_path ~token)
+  in
+  Ok { channel_id = id; authorize }
+;;
+
+let checked_discord_read target ~token call =
+  let open Result.Syntax in
+  let authorize = target.authorize ~token in
+  let* response = Discord_rest_client.if_authorized ~authorize call in
+  Discord_rest_client.if_authorized ~authorize (fun () -> Ok response)
 ;;
 
 (* The channel a reaction goes to: the one asked for, else the Discord channel

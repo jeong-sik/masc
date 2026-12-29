@@ -23,9 +23,6 @@ val discord_bound_channel_of :
     one. [conversation] is a (thread, parent) pair the gateway may not have
     registered yet. *)
 
-val discord_bound_channel :
-  meta:keeper_meta -> args:Yojson.Safe.t -> (string, channel_selection_error) result
-
 val normalize_discord_continuation_channel :
   Keeper_continuation_channel.t -> Keeper_continuation_channel.t
 (** Adds the parent of a Discord thread the route names only by its id. *)
@@ -36,6 +33,25 @@ val discord_recipient :
   continuation_channel:Keeper_continuation_channel.t option ->
   channel_id:string ->
   Discord_rest_client.authorization
+
+type discord_read = private {
+  channel_id : Discord_rest_client.snowflake;
+  authorize : token:string -> Discord_rest_client.authorization;
+}
+
+val discord_read :
+  base_path:string -> meta:keeper_meta ->
+  continuation_channel:Keeper_continuation_channel.t option ->
+  requested:string option -> (discord_read, channel_selection_error) result
+(** A live read uses the same recipient at selection and at each request.
+    Learn an unrecorded thread parent before selecting. An exact channel
+    takes precedence over its parent and the parent over its server. *)
+
+val checked_discord_read :
+  discord_read -> token:string ->
+  (unit -> ('a, Discord_rest_client.error) result) ->
+  ('a, Discord_rest_client.error) result
+(** Check the recipient and current bot again before releasing a response. *)
 
 val discord_reaction_channel :
   meta:keeper_meta -> ?continuation_channel:Keeper_continuation_channel.t -> string option ->

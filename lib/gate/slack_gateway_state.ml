@@ -529,12 +529,6 @@ let object_field key json =
   | None -> Error (key ^ " missing")
 ;;
 
-let decode_inbound_files payload =
-  match Json_util.assoc_member_opt "files" payload with
-  | Some (`List items) -> List.filter_map Slack_file_object.decode items
-  | Some _ | None -> []
-;;
-
 let file_lines files =
   List.map
     (fun f ->
@@ -638,7 +632,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       let thread_ts = non_empty_opt (string_field_opt "thread_ts" payload) in
       let bot_id = string_field_opt "bot_id" payload in
       let user_name = non_empty_opt (string_field_opt "username" payload) in
-      let files = decode_inbound_files payload in
+      let blocks, files = Slack_block_text.with_files payload in
       let parent_user_id = non_empty_opt (string_field_opt "parent_user_id" payload) in
       let mentioned_user_ids = Slack_wire_text.user_ids text in
       let mentions_bot =
@@ -661,7 +655,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; user_id
              ; user_name
              ; text
-             ; blocks = Slack_block_text.of_message payload
+             ; blocks
              ; ts
              ; parent_user_id
              ; mentioned_user_ids
@@ -682,6 +676,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     if String.equal channel_id "" || String.equal ts "" then
       Error "app_mention event missing channel/ts"
     else
+      let blocks, files = Slack_block_text.with_files payload in
       Ok
         (App_mention
            { channel_id
@@ -689,10 +684,10 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; user_id
            ; user_name = string_field_opt "username" payload
            ; text
-           ; blocks = Slack_block_text.of_message payload
+           ; blocks
            ; ts
            ; bot_id = string_field_opt "bot_id" payload
-           ; files = decode_inbound_files payload
+           ; files
            ; team_id
            ; sender_team_id = Slack_writer_team.of_message payload
            })

@@ -20,6 +20,9 @@ type failure =
       (** [files.info] did not answer: Slack's error code, or what the
           request met. *)
   | No_download_url  (** [files.info] gave no private URL. *)
+  | Encrypted_document
+  | Invalid_file  (** Empty bytes or a disagreement with the declared format. *)
+  | Stored_format_conflict
   | Unreadable_format
       (** Not an image the model takes, a document, text, a sound or a
           video; a MIDI score is not read either. The turn does not download

@@ -5,6 +5,7 @@ type failure =
   | Original_mismatch
   | Attachment_missing
   | Invalid_attachment
+  | Stored_format_conflict
   | Unsupported_format
   | Duplicate_file of string
   | Store_unavailable

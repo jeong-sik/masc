@@ -1,11 +1,14 @@
 module Payload = Keeper_chat_operation_payload
-module File = Server_connector_file
+module File = Keeper_connector_file
 
 type failure =
   | Not_a_slack_turn
   | Token_unavailable of string
   | Details_unavailable of string
   | No_download_url
+  | Encrypted_document
+  | Invalid_file
+  | Stored_format_conflict
   | Unreadable_format
   | No_preview_image
   | Download_failed of string
@@ -21,6 +24,9 @@ let reason = function
   | Token_unavailable _ -> "this Slack connection is unavailable"
   | Details_unavailable _ -> "Slack did not provide the file details"
   | No_download_url -> "Slack sent no download URL"
+  | Encrypted_document -> "the document is password-protected"
+  | Invalid_file -> "the file is empty or does not match the declared type"
+  | Stored_format_conflict -> Attachment_store.put_error_to_string Attachment_store.Stored_format_conflict
   | Unreadable_format -> "not an image, document, text, sound or video file the turn reads"
   | No_preview_image -> "a HEIC/HEIF picture, and Slack gave no preview image of it the model reads"
   | Download_failed _ -> "the file could not be downloaded"
@@ -72,7 +78,7 @@ let reading_of_declared mime =
   | Some kind -> Original kind
   | None ->
     (* Slack supplies a converted preview for images the model cannot read. *)
-    (match Option.map File.media_type mime with
+    (match Option.map Attachment_store.normalize_mime_header mime with
      | Some ("image/heic" | "image/heic-sequence" | "image/heif" | "image/heif-sequence") ->
        Slack_preview
      | None | Some _ -> Skip)
@@ -94,19 +100,7 @@ let request_error = function
    whatever the file was called. *)
 let is_web_page = function
   | None -> false
-  | Some content_type -> String.equal (File.media_type content_type) "text/html"
-;;
-
-(* The bytes are judged before the store keeps them, so a file the turn
-   will not hand on leaves nothing behind. Bytes no signature names go to
-   the store, which keeps them only as text. *)
-let readable_bytes budget bytes =
-  match File.observed bytes with
-  | None -> Error Unreadable_format
-  | Some held ->
-    let length = String.length bytes in
-    let left = File.left_for budget held in
-    if length > left then Error (Over_message_budget { size = Some length; left }) else Ok held
+  | Some content_type -> String.equal (Attachment_store.normalize_mime_header content_type) "text/html"
 ;;
 
 (* Operations carry no private URL. Resolve the original file or HEIC
@@ -145,7 +139,7 @@ let reading_kind (file : Payload.slack_file) =
   | Slack_preview | Skip -> File.Image
 ;;
 
-let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack_file list) =
+let resolve ~retention ~token ~describe ~download ~store ~created_by (files : Payload.slack_file list) =
   match files with
   | [] -> { files = []; failures = [] }
   | _ :: _ ->
@@ -162,8 +156,8 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
     let collect_file budget ~url ~preview_url (file : Payload.slack_file) =
       let fail error = Error error in
       (* Downloads [url], whose size Slack may have given, within what the
-         expected kind has left, then judges the bytes; [store] keeps what
-         [readable_bytes] let through. *)
+         expected kind has left. The store verifies the actual kind before
+         retaining anything. *)
       let fetch ~size ~expected ~url store =
         let left = File.left_for budget expected in
         match size with
@@ -180,14 +174,21 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
               | Some expected when expected > 0 && expected <> String.length bytes ->
                 fail Size_mismatch
               | Some _ | None ->
-                Result.bind (readable_bytes budget bytes) (fun held -> store held bytes)))
+                store bytes))
       in
-      let keep ?declared_mime ?filename held bytes =
+      let keep ?declared_mime ?filename source bytes =
         match
-          File.store ~store ~held ~created_by ~max_bytes:(File.left_for budget held)
-            ?declared_mime ?filename bytes
+          File.store ~store ~budget ~source ~created_by ~retention ?declared_mime ?filename bytes
         with
-        | Error error -> fail (Not_stored (Attachment_store.put_error_to_string error))
+        | Error (Attachment_store.Payload_too_large { actual; maximum }) ->
+          fail (Over_message_budget { size = Some actual; left = maximum })
+        | Error (Unsupported_or_unknown_format _ | Forbidden_mime _) ->
+          fail (match source with File.Preview -> No_preview_image | Original _ -> Unreadable_format)
+        | Error Attachment_store.Stored_format_conflict -> fail Stored_format_conflict
+        | Error (Empty_payload | Mime_mismatch _) -> fail Invalid_file
+        | Error (Encrypted_document _) -> fail Encrypted_document
+        | Error ((Invalid_keeper_name _ | Store_io_failed _) as error) ->
+          fail (Not_stored (Attachment_store.put_error_to_string error))
         | Ok meta ->
           let name =
             match file.name with
@@ -203,7 +204,7 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
           | None -> fail No_download_url
           | Some url ->
             fetch ~size:file.size ~expected ~url
-              (keep ?declared_mime:file.mimetype ?filename:file.name))
+              (keep ?declared_mime:file.mimetype ?filename:file.name (File.Original expected)))
        | Slack_preview ->
          (* The preview is not the HEIC bytes, so neither the declared type,
             the file's size nor its name describes it; the store names it
@@ -211,10 +212,7 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
          (match preview_url with
           | None -> fail No_preview_image
           | Some url ->
-            fetch ~size:None ~expected:File.Image ~url (fun held bytes ->
-              match held with
-              | File.Image -> keep held bytes
-              | Document | Audio | Video -> fail No_preview_image)))
+            fetch ~size:None ~expected:File.Image ~url (keep File.Preview)))
     in
     let read budget event_file =
       match resolve_details ~token ~describe event_file with
@@ -244,7 +242,8 @@ let log_failure ~keeper_name ((file : Payload.slack_file), failure) =
     match failure with
     | Token_unavailable detail | Details_unavailable detail | Download_failed detail
     | Not_stored detail -> ": " ^ Observability_redact.redact_text detail
-    | Not_a_slack_turn | No_download_url | Unreadable_format | No_preview_image
+    | Not_a_slack_turn | No_download_url | Unreadable_format | Stored_format_conflict | No_preview_image
+    | Encrypted_document | Invalid_file
     | Size_mismatch | Deadline_exceeded | Login_page | Over_message_budget _ | Same_bytes_as _ -> ""
   in
   Log.Server.warn "slack inbound file not read (keeper=%s file=%s mimetype=%s): %s" keeper_name
@@ -289,7 +288,7 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
            | Ok _ -> Error (Token_unavailable (request_error Slack_rest_client.Delivery_withdrawn))
            | Error error -> Error (Download_failed (request_error error)))
        in
-       resolve ~token ~describe ~download ~store:(Attachment_store.create ~base_path) ~created_by:user_id
+       resolve ~retention:Durable ~token ~describe ~download ~store:(Attachment_store.create ~base_path) ~created_by:user_id
          files
      | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
@@ -305,5 +304,5 @@ let load ~base_path ~clock ~keeper_name source =
 ;;
 
 module For_testing = struct
-  let resolve = resolve
+  let resolve = resolve ~retention:Durable
 end

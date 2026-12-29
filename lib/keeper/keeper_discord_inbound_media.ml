@@ -1,4 +1,4 @@
-module File = Server_connector_file
+module File = Keeper_connector_file
 module Payload = Keeper_chat_operation_payload
 
 type failure =
@@ -8,6 +8,7 @@ type failure =
   | Original_mismatch
   | Attachment_missing
   | Invalid_attachment
+  | Stored_format_conflict
   | Unsupported_format
   | Duplicate_file of string
   | Store_unavailable
@@ -29,6 +30,7 @@ let reason = function
   | Original_mismatch -> "Discord returned a different message or author"
   | Attachment_missing -> "the attachment is no longer visible on the original message"
   | Invalid_attachment -> "the file did not match its attachment metadata"
+  | Stored_format_conflict -> Attachment_store.put_error_to_string Attachment_store.Stored_format_conflict
   | Unsupported_format -> "the file format is unsupported or encrypted"
   | Duplicate_file id -> "the same bytes as " ^ id
   | Store_unavailable -> "the file could not be stored"
@@ -41,7 +43,7 @@ let warning (file, failure) =
     match file.name, failure with
     | None, _ | Some _, (Binding_changed | Original_unavailable | Original_mismatch
                           | Discord_unconfigured | Attachment_missing) -> file.id
-    | Some name, (Invalid_attachment | Unsupported_format | Duplicate_file _
+    | Some name, (Invalid_attachment | Unsupported_format | Stored_format_conflict | Duplicate_file _
                  | Store_unavailable | Byte_budget_exceeded | Download_failed | Deadline_exceeded) ->
       Printf.sprintf "%s (%s)" file.id name
   in
@@ -57,13 +59,14 @@ let unavailable requested failure =
 let storage_failure ~id = function
   | Attachment_store.Payload_too_large _ -> Byte_budget_exceeded
   | Unsupported_or_unknown_format _ | Encrypted_document _ | Forbidden_mime _ -> Unsupported_format
+  | Attachment_store.Stored_format_conflict -> Stored_format_conflict
   | Empty_payload | Mime_mismatch _ -> Invalid_attachment
   | (Invalid_keeper_name _ | Store_io_failed _) as error ->
     Log.Server.warn "Discord file store failed (file=%s): %s" id
       (Keeper_request_failure.sanitize_person_text (Attachment_store.put_error_to_string error));
     Store_unavailable
 
-let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
+let resolve_impl ~retention ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
       ~channel_id ~message_id ~author_id ~requested =
   let open Result.Syntax in
   let original =
@@ -85,22 +88,24 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
   match original with
   | Error failure -> unavailable requested failure
   | Ok attachments ->
+    let index = Hashtbl.create (List.length attachments) in
+    List.iter (fun attachment ->
+      let id = (Discord_attachment.metadata attachment).ia_id in
+      let unique = if Hashtbl.mem index id then None else Some attachment in
+      Hashtbl.replace index id unique) attachments;
     let prepare id =
       let* attachment =
-        match List.filter (fun a -> (Discord_attachment.metadata a).ia_id = id) attachments with
-        | [] -> Error Attachment_missing
-        | [ item ] -> Ok item
-        | _ -> Error Invalid_attachment
+        match Hashtbl.find_opt index id with
+        | None -> Error Attachment_missing
+        | Some (Some item) -> Ok item
+        | Some None -> Error Invalid_attachment
       in
       let* url, extent = Discord_attachment.download ~channel_id attachment
         |> Option.to_result ~none:Invalid_attachment in
-      let { Discord_attachment.ia_filename = name; ia_content_type = declared_mime; _ } =
-        Discord_attachment.metadata attachment in
-      (* A path or URL is not a display name. Taking its basename could
-         retain a signed query even after the rest of the URL is stripped. *)
+      let declared_mime = (Discord_attachment.metadata attachment).ia_content_type in
       let visible_name =
-        if String.contains name '/' || String.contains name '\\' then None
-        else Attachment_store.sanitize_filename (Observability_redact.redact_text name)
+        Option.bind (Discord_attachment.display_name attachment) (fun name ->
+          Attachment_store.sanitize_filename (Observability_redact.redact_text name))
       in
       let file = { id; name = visible_name } in
       match File.expected declared_mime with
@@ -127,15 +132,13 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
               else if size > ceiling then Error Byte_budget_exceeded
               else Ok ()
         in
-        let* held = Option.to_result ~none:Unsupported_format (File.observed bytes) in
-        let max_bytes = File.left_for budget held in
-        if size > max_bytes then Error Byte_budget_exceeded
-        else
-          let* meta =
-            File.store ~store ~held ~created_by:author_id ~max_bytes ?declared_mime ~filename:name bytes
-            |> Result.map_error (storage_failure ~id)
-          in
-          Ok (Keeper_chat_attachment.of_meta ~name:(Some name) meta))
+        let* meta =
+          File.store ~store ~budget ~source:(File.Original expected) ~retention
+            ~created_by:author_id ?declared_mime ?filename:visible_name bytes
+          |> Result.map_error (storage_failure ~id)
+        in
+        let name = Option.value visible_name ~default:id in
+        Ok (Keeper_chat_attachment.of_meta ~name:(Some name) meta))
     in
     let jobs =
       List.map (fun id ->
@@ -201,7 +204,7 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
            ~channel_id ~parent_channel_id ~guild_id
          && Channel_gate_discord_state.current_installation ~base_path ~token
        in
-       resolve_impl ~store:(Attachment_store.create ~base_path) ~budget:(File.full_budget ())
+       resolve_impl ~retention:Durable ~store:(Attachment_store.create ~base_path) ~budget:(File.full_budget ())
          ~is_bound ~fetch_original ~fetch_bytes ~channel_id ~message_id ~author_id ~requested)
   (* Only a Discord continuation that names its original message can be read
      back. Every other connector is named so a new one must decide here
@@ -220,6 +223,6 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
 module For_testing = struct
   let resolve ~base_path ~max_bytes ~is_bound ~fetch_original ~fetch_bytes
       ~channel_id ~message_id ~author_id ~requested =
-    resolve_impl ~store:(Attachment_store.create ~base_path) ~budget:(File.capped ~max_bytes)
+    resolve_impl ~retention:Durable ~store:(Attachment_store.create ~base_path) ~budget:(File.capped ~max_bytes)
       ~is_bound ~fetch_original ~fetch_bytes ~channel_id ~message_id ~author_id ~requested
 end

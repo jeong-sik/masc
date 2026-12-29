@@ -8,7 +8,8 @@
 type t = private
   | Leaf of { path : string; block : Yojson.Safe.t }
   | Layout of { label : string option; children : t list }
-  | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option; children : t list }
+  | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option;
+                   icon : Yojson.Safe.t option; children : t list }
 
 val read : Yojson.Safe.t -> (t, string) result
 (** One block of a message, on its own, so a malformed group does not hide

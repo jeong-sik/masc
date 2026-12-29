@@ -127,7 +127,11 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
   | Emojis -> project [ "id"; "name"; "animated"; "available" ]
   | Discord_roles -> project [ "id"; "name"; "mentionable"; "managed" ]
   | Discord_channels -> project [ "id"; "name"; "type"; "parent_id" ]
-  | Local_lane | Discord_channel | Messages | Discord_members | Discord_member
+  | Messages ->
+    (match json with
+     | `List messages -> `List (List.map Discord_message_body.history messages)
+     | _ -> json)
+  | Local_lane | Discord_channel | Discord_members | Discord_member
   | Slack_thread | Slack_templates ->
     json
 ;;
@@ -162,10 +166,9 @@ let discord_success ~mode ~resource ~(channel_id : Discord_rest_client.snowflake
     ; "channel_id", `String (Discord_rest_client.snowflake_to_string channel_id)
     ; "data", data
     ]
-    @ match guild_id with
-      | Some id ->
-        [ "guild_id", `String (Discord_rest_client.snowflake_to_string id) ]
-      | None -> []
+    @ (match guild_id with
+       | Some id -> [ "guild_id", `String (Discord_rest_client.snowflake_to_string id) ]
+       | None -> [])
     @ match discord_result_count data with
       | Some count -> [ "data_count", `Int count ]
       | None -> []
@@ -174,22 +177,23 @@ let discord_success ~mode ~resource ~(channel_id : Discord_rest_client.snowflake
   |> Keeper_tool_execution.with_read_writers writers
 ;;
 
-let handle_discord_surface_read ~(meta : Keeper_meta_contract.keeper_meta) ~args ~mode =
+let handle_discord_surface_read ~base_path ~continuation_channel ~(meta : Keeper_meta_contract.keeper_meta) ~args ~mode =
   match Keeper_surface_call.strict_string_opt "surface" args with
   | Error message -> Keeper_surface_call.discord_tool_error ~code:Tool_args.Validation_error message
   | Ok (Some "discord") ->
-    (match Keeper_surface_channel.discord_bound_channel ~meta ~args, Keeper_surface_call.discord_token () with
-     | Error message, _ ->
-       Keeper_surface_channel.channel_selection_failure message
-     | _, Error message -> Keeper_surface_call.discord_tool_error ~code:Tool_args.Auth_required message
-     | Ok raw_channel_id, Ok token ->
-       (match Keeper_surface_call.discord_snowflake ~field:"channel_id" raw_channel_id with
-        | Error message ->
-          Keeper_surface_call.discord_tool_error ~code:Tool_args.Validation_error message
-        | Ok channel_id ->
+    (match Keeper_surface_call.strict_string_opt "channel_id" args with
+     | Error message -> Keeper_surface_call.discord_tool_error ~code:Tool_args.Validation_error message
+     | Ok requested ->
+       (match Keeper_surface_channel.discord_read ~base_path ~meta ~continuation_channel ~requested,
+              Keeper_surface_call.discord_token () with
+        | Error error, _ -> Keeper_surface_channel.channel_selection_failure error
+        | Ok _, Error message -> Keeper_surface_call.discord_tool_error ~code:Tool_args.Auth_required message
+        | Ok target, Ok token ->
+          let channel_id = target.channel_id in
           let clock = Eio_context.get_clock_opt () in
+          let checked call = Keeper_surface_channel.checked_discord_read target ~token call in
           let rest ?guild_id call resource =
-            match call () with
+            match checked call with
             | Error error ->
               Log.Keeper.warn
                 ~keeper_name:meta.name
@@ -277,7 +281,7 @@ let handle_discord_surface_read ~(meta : Keeper_meta_contract.keeper_meta) ~args
           | Discord_members | Discord_member | Emojis | Discord_roles
           | Discord_channels ->
             (match
-               Discord_rest_client.get_channel ?clock ~token ~channel_id ()
+               checked (fun () -> Discord_rest_client.get_channel ?clock ~token ~channel_id ())
              with
              | Error error ->
                Log.Keeper.warn

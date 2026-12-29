@@ -13,6 +13,22 @@ let of_meta ~name (meta : Attachment_store.meta) : Keeper_chat_types.attachment 
   ; width = meta.width
   ; height = meta.height }
 
+let visible_fields ~writer (att : Keeper_chat_types.attachment) =
+  let handle =
+    match writer with
+    | Some Outside_text_writer.Principal when Result.is_ok (Attachment_store.parse_id att.id) ->
+      ["attachment_id", `String att.id]
+    | Some (Principal | Manager | Standing _) | None -> []
+  in
+  let name =
+    match Connector_file_metadata.display_name att.name with
+    | Some name when name <> att.id -> ["name", `String name]
+    | Some _ | None -> []
+  in
+  handle @ name @ [ "kind", `String (Attachment_store.media_kind_to_string att.att_type)
+                  ; "mimetype", `String att.mime_type; "size", `Int att.size ]
+;;
+
 let stored_sha256 (att : Keeper_chat_types.attachment) =
   match Attachment_store.sha256_of_reference att.id with
   | Some _ as sha256 -> sha256

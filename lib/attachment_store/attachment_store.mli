@@ -105,6 +105,9 @@ type supported_mime =
 
 val mime_to_string : supported_mime -> string
 
+val normalize_mime_header : string -> string
+(** The media type without parameters, trimmed and lowercased. *)
+
 val mime_of_string : string -> supported_mime option
 (** The inverse of {!mime_to_string}, after trimming, lowercasing and dropping
     parameters. It also reads the aliases clients send ([image/jpg],
@@ -158,6 +161,8 @@ type put_error =
       ; maximum : int
       }
   | Unsupported_or_unknown_format of { declared_mime : string option }
+  | Stored_format_conflict
+      (** Incompatible metadata on identical bytes. A connector cannot replace or promote it. *)
   | Forbidden_mime of string
   | Mime_mismatch of
       { declared : string
@@ -241,6 +246,7 @@ val is_opaque_binary : meta -> bool
 
 val put :
   ?max_bytes:int ->
+  ?format_limit:(supported_mime -> int option) ->
   ?ephemeral_max_entries:int ->
   ?ephemeral_max_bytes:int ->
   ?now:float ->
@@ -253,6 +259,9 @@ val put :
   bytes:string ->
   (meta, put_error) result
 (** Verify, deduplicate, and atomically persist raw attachment bytes + metadata.
+    [format_limit] can tighten the byte ceiling for the verified format,
+    or return [None] to reject it. It is a pure function called on the
+    storage worker before writing bytes or promoting any existing capture.
     Never stores base64 or runs text redaction on binary payloads.
     Bytes no signature names are kept as {!Text} only when they are UTF-8
     without binary control bytes, do not open with HTML or SVG markup, and

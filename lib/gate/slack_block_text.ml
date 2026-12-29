@@ -304,6 +304,9 @@ let table ~render item =
 let image item =
   let alt = Option.value (string "alt_text" item) ~default:"" in
   match public_address "image_url" item with
+  | None when Option.is_some (field "slack_file" item)
+              && Option.is_none (Slack_file_object.of_image item) ->
+    Some (String.concat " " (Option.to_list (nonempty alt) @ ["[Slack image reference unavailable]"]))
   | None -> nonempty alt
   | Some url -> Some (Printf.sprintf "![%s](<%s>)" (Connector_markdown.escape_cell alt) url)
 
@@ -338,7 +341,7 @@ let controls ~render projection key item =
 
 let card ~render projection item =
   List.map known
-    (optional image "hero_image" item
+    (optional image "hero_image" item @ optional image "icon" item
      @ List.concat_map (fun key -> optional (get_text ~render) key item)
          ["title"; "subtitle"; "body"; "subtext"])
   @ controls ~render projection "actions" item
@@ -405,33 +408,73 @@ let rec parts ~render projection (node : Slack_block_structure.t) =
   | Leaf { block; path = (_ : string) } -> leaf ~render projection block
   | Layout { label; children = nodes } ->
     List.map known (Option.to_list label) @ children nodes
-  | Container { title; subtitle; children = nodes } ->
+  | Container { title; subtitle; icon; children = nodes } ->
     let title = element ~render title in
     let subtitle = List.concat_map (element ~render) (Option.to_list subtitle) in
-    title @ subtitle @ children nodes
+    List.map known (Option.to_list (Option.bind icon image)) @ title @ subtitle @ children nodes
 
-(* In reading order, and [render] is called in that order. *)
+(* Decode geometry once per message. Re-rendering mentions or reading
+   attached files always uses the same visible tree. *)
+type block = (Slack_block_structure.t, reading) result
+
+let parse blocks : block list =
+  List.map (fun block ->
+    Slack_block_structure.read block |> Result.map_error (fun _ -> unread block)) blocks
+
 let read ~render projection blocks =
-  List.concat_map (fun block ->
-    match Slack_block_structure.read block with
+  List.concat_map (function
     | Ok node -> parts ~render projection node
-    | Error (_ : string) -> [unread block]) blocks
+    | Error note -> [note]) blocks
   |> List.filter says_something
 
 let document blocks =
-  read ~render:Fun.id Posted blocks |> texts |> String.concat "\n\n"
+  read ~render:Fun.id Posted (parse blocks) |> texts |> String.concat "\n\n"
 
 type t =
-  { blocks : Yojson.Safe.t list
-  ; attached : Yojson.Safe.t list
+  { blocks : block list
+  ; attached : block list
   }
 
 let none = { blocks = []; attached = [] }
 
 let of_message item =
-  { blocks = list "blocks" item
-  ; attached = List.concat_map (list "blocks") (list "attachments" item)
+  { blocks = parse (list "blocks" item)
+  ; attached = List.concat_map (fun a -> parse (list "blocks" a)) (list "attachments" item)
   }
+
+(* Only image blocks and the documented image-element slots can introduce
+   a reference. Never search arbitrary JSON for an id. *)
+let rec images (node : Slack_block_structure.t) =
+  let module Wire = Connector_choice.Wire in
+  let image = Slack_file_object.of_image in
+  let slot key item = Option.to_list (Option.bind (Wire.field key item) image) in
+  let card item = slot "hero_image" item @ slot "icon" item in
+  match node with
+  | Layout { children; _ } -> List.concat_map images children
+  | Container { icon; children; _ } ->
+    Option.to_list (Option.bind icon image) @ List.concat_map images children
+  | Leaf { block; _ } ->
+    match Wire.string "type" block with
+    | Some "image" -> Option.to_list (image block)
+    | Some "section" -> slot "accessory" block
+    | Some "card" -> card block
+    | Some "carousel" ->
+      List.concat_map (fun item -> if Wire.string "type" item = Some "card" then card item else [])
+        (Option.value (Wire.items "elements" block) ~default:[])
+    | Some "context" ->
+      List.filter_map image (Option.value (Wire.items "elements" block) ~default:[])
+    | Some _ | None -> []
+
+let with_files item =
+  let tree = of_message item in
+  let declared = List.filter_map Slack_file_object.decode (list "files" item) in
+  let visible = List.concat_map (function Ok node -> images node | Error _ -> []) in
+  let seen = Hashtbl.create 8 in
+  let distinct (file : Slack_file_object.t) =
+    if Hashtbl.mem seen file.if_id then false
+    else (Hashtbl.add seen file.if_id (); true)
+  in
+  tree, List.filter distinct (declared @ visible tree.blocks @ visible tree.attached)
 
 (* Slack writes the name of what a message mentions in its [text] alone. The
    same mention in a block is an id. *)

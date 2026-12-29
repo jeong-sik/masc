@@ -1,7 +1,8 @@
 type t =
   | Leaf of { path : string; block : Yojson.Safe.t }
   | Layout of { label : string option; children : t list }
-  | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option; children : t list }
+  | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option;
+                   icon : Yojson.Safe.t option; children : t list }
 
 (* The only possible parents follow from the two-level nesting rule. *)
 type group = Grid | Panel
@@ -159,7 +160,7 @@ let rec parse position path kind block =
       let* kind = name path item in
       parse (next Panel) path kind item in
     let* children = map_at (path ^ ".child_blocks") child blocks in
-    Ok (Container { title; subtitle; children })
+    Ok (Container { title; subtitle; icon = Connector_choice.Wire.field "icon" block; children })
   | (Root | Child _ | Grandchild _), _ -> Ok (Leaf { path; block })
 
 let top path block =

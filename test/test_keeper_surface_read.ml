@@ -150,6 +150,42 @@ let test_lines_carry_the_writer_they_are_given () =
   check (list string) "each line's writer" [ "stranger"; "-"; "stranger"; "principal" ] writers
 ;;
 
+let test_lane_file_descriptors_respect_the_writer () =
+  let module W = Masc.Outside_text_writer in
+  let file : Store.attachment =
+    { id = Attachment_store.id_of_sha256 (Agent_core_sha256.digest_string "body")
+    ; att_type = Document; name = "agenda.md"; size = 4; mime_type = "text/markdown"
+    ; data = "secret payload"; width = None; height = None }
+  in
+  let row =
+    { (msg ~ts:5. ~role:Store.Role.User "read this") with
+      surface = Some (Masc.Surface_ref.Slack { team_id = Some "T1"; channel_id = "C1";
+        thread_ts = Some "1700000000.000100"; channel_name = None })
+    ; external_message_id = Some "1700000001.000101"
+    ; attachments = Some [file; { file with id = "untrusted" }] }
+  in
+  let for_writer identity =
+    let page = answered (respond ~writer:(fun _ -> identity) ~surface:"slack"
+      ~cursor:None ~next_cursor:None [row]) in
+    let line = List.hd (to_list (member "messages" page)) in
+    check string "bound conversation" "C1" (to_string_j (member "channel_id" line));
+    check string "parent id" "1700000000.000100" (to_string_j (member "thread_ts" line));
+    match to_list (member "attachments" line) with
+    | [stored; inline] ->
+      check string "filename stays with its row" file.name (to_string_j (member "name" stored));
+      check int "byte count" file.size (to_int (member "size" stored));
+      check bool "no attachment data or arbitrary handle" true
+        (member "data" stored = `Null && member "data" inline = `Null
+          && member "attachment_id" inline = `Null);
+      member "attachment_id" stored
+    | _ -> fail "expected descriptors for both uploads"
+  in
+  check string "principal can refer to the upload" file.id (to_string_j (for_writer (Some W.Principal)));
+  List.iter (fun writer ->
+    check bool "others' metadata does not confer a read handle" true (for_writer writer = `Null))
+    [None; Some W.Manager; Some (W.Standing Outside_text_laws.Stranger)]
+;;
+
 let test_roster_groups_by_id_latest_name_wins () =
   let json = answered (respond ~surface:"discord" ~cursor:None ~next_cursor:None discord_fixture) in
   let participants = to_list (member "participants" json) in
@@ -597,6 +633,24 @@ let test_thread_result_lists_files_and_reactions () =
       (member "files" odd = `Null && member "reactions" odd = `Null)
   | messages -> failf "expected three messages, got %d" (List.length messages)
 
+let test_thread_sees_the_same_visible_uploads_as_an_event () =
+  let page = thread_result_json ~body:
+    {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","text":"",
+       "user":"U1","files":[{"id":"F1","name":"original.png","url_private":"private"}],
+       "blocks":[{"type":"image","alt_text":"diagram","slack_file":{"id":"F1"}},
+          {"type":"section","accessory":{"type":"image","slack_file":{"id":"F2"}}},
+          {"type":"carousel","elements":[{"type":"card",
+            "hero_image":{"type":"image","slack_file":{"id":"F3"}},
+            "icon":{"type":"image","slack_file":{"id":"F4"}}}]}],
+       "attachments":[{"blocks":[{"type":"image","alt_text":"sample","slack_file":{"url":"private"}}]}]}]}|} in
+  let line = List.hd (to_list (member "data" page)) in
+  let files = to_list (member "files" line) in
+  check (list string) "one reference per visible file" ["F1"; "F2"; "F3"; "F4"]
+    (List.map (fun f -> to_string_j (member "id" f)) files);
+  check string "native metadata has priority" "original.png" (to_string_j (member "name" (List.hd files)));
+  check bool "private image locations are absent" false (contains (Yojson.Safe.to_string line) "private")
+;;
+
 let test_thread_result_of_the_last_page_has_a_null_cursor () =
   let json =
     thread_result_json ~body:{|{"ok":true,"messages":[],"has_more":false}|}
@@ -962,6 +1016,10 @@ let () =
         ] );
       ( "lane filter",
         [
+          test_case "attachment descriptors and principal-only handles" `Quick
+            test_lane_file_descriptors_respect_the_writer;
+          test_case "thread upload identity and inline images" `Quick
+            test_thread_sees_the_same_visible_uploads_as_an_event;
           test_case "a replay failure keeps committed rows" `Quick test_replay_failure_keeps_committed_rows;
           test_case "lines carry the writer they are given" `Quick
             test_lines_carry_the_writer_they_are_given;

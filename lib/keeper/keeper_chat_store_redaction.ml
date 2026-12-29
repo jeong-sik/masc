@@ -187,6 +187,7 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
              | Attachment_store.Unsupported_or_unknown_format _
              | Attachment_store.Encrypted_document _
              | Attachment_store.Forbidden_mime _
+             | Attachment_store.Stored_format_conflict
              | Attachment_store.Invalid_keeper_name _
              | Attachment_store.Store_io_failed _ ) as err) -> Error err
       in
@@ -201,7 +202,7 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
            | Attachment_store.Encrypted_document _
            | Attachment_store.Forbidden_mime _
            | Attachment_store.Mime_mismatch _
-           | Attachment_store.Invalid_keeper_name _ ) ->
+           | Attachment_store.Stored_format_conflict | Attachment_store.Invalid_keeper_name _ ) ->
          let width, height =
            match Keeper_image_dimensions.image_dimensions bytes with
            | Some (w, h) -> Some w, Some h

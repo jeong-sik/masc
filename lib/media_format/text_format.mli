@@ -22,9 +22,9 @@ val wire_mime : t -> string
 val of_mime : string -> t option
 (** The closed set of declared MIME types taken as text, after the caller
     has trimmed, lowercased and dropped parameters. It holds the
-    {!wire_mime} values, [application/yaml] (RFC 9512) and named
-    source-code types, which arrive as [Plain]: the file name keeps the
-    language. There is no [text/*] wildcard; anything else is [None]. *)
+    {!wire_mime} values, aliases for those types and named source,
+    log, patch and transcript formats. These arrive as [Plain] when
+    they have no dedicated reader. There is no [text/*] wildcard. *)
 
 val extension : t -> string
 (** The file extension with its leading dot, for a fallback file name. *)

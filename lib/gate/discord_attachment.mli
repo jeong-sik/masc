@@ -14,6 +14,8 @@ type metadata =
 
 type t
 val metadata : t -> metadata
+val display_name : t -> string option
+(** A single display name. Paths and URLs have no name to expose. *)
 val description : t -> string option
 (** [None] when no attachment caption is available. *)
 

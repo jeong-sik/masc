@@ -15,6 +15,7 @@
   channel_gate_slack_state
   channel_gate_telegram_state
   connector_choice
+  connector_file_metadata
   connector_markdown
   connector_ingress_lane
   connector_self_mention

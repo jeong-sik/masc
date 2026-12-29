@@ -90,7 +90,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     observation_failed = false;
     webhook_actions; action_queue = Queue.create (); schedule_waiters = Queue.create (); current_action = None;
-    host_progress = Host_progress.Quiet; host_status = { Lane_addon_instance.cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None;
+    host_progress = Host_progress.Quiet; host_status = { Lane_addon_instance.cycles = 0; waiting = []; omitted_waits = false; exact_waiting = []; observed_at = None; issue = None;
       rechecked = Hashtbl.create 4 };
     host_cycle_resolved_asks = None; host_listing = Lane_addon_instance.From_start;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration; delivery_origin;

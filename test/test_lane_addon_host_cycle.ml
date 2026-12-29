@@ -1302,9 +1302,8 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
 let test_maintenance_reaches_a_ready_tail () =
   let id n = Printf.sprintf "page-%03d" n in
   let listing = List.init 65 (fun index -> exact (id (index + 1))) in
-  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
-    incr state.resolutions;
-    if !(state.resolutions) = 65 then Ok answered else Error Exact.Lane_off in
+  let make_runner _ ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ (request : Exact.request) =
+    if request.request_id = id 65 then Ok answered else Error Exact.Lane_off in
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1) ~listing
     (fun clock config worker _state root ->
       await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1);
@@ -1319,7 +1318,42 @@ let test_maintenance_reaches_a_ready_tail () =
       maintain ();
       await clock (fun () -> cycles config >= 4);
       check (list string) "one delivery across the resumed walk and rescan" [id 65]
-        (List.map (text "request_id") !(worker.delivered)))
+        (List.map (text "request_id") !(worker.delivered));
+      check bool "all 64 remaining waits fit the listing" true
+        (member "waiting_complete" (host_requests config) = `Bool true))
+
+let test_new_hint_before_an_interrupted_tail () =
+  let id n = Printf.sprintf "page-%03d" n in
+  let listing = List.init 129 (fun index -> exact (id (index + 1))) in
+  let ready = ref false and broken = ref true and starts = ref 0 in
+  let make_runner _ ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ (request : Exact.request) =
+    if !ready && List.mem request.request_id [id 1; id 129] then Ok answered else Error Exact.Lane_off in
+  let page ~after requests =
+    if after = None then incr starts;
+    if !broken && after = Some (id 128) then one_answer ~after [exact (id 128)]
+    else pages_of 1 ~after requests in
+  with_installation ~make_runner ~manifest:paged_manifest ~page ~listing
+    (fun clock config worker _state root ->
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let sent () = List.map (text "request_id") !(worker.delivered) in
+      await clock (fun () -> cycles config >= 1);
+      ignore (reconcile config directory);
+      await clock (fun () -> cycles config >= 2);
+      check bool "an incomplete view is identified" true
+        (member "waiting_complete" (host_requests config) = `Bool false);
+      ready := true;
+      publish_lane_change ();
+      await clock (fun () -> member "issue" (host_requests config) <> `Null);
+      check string "the saved cursor was resumed and a regressing page refused" "listing_refused"
+        (text "kind" (member "issue" (host_requests config)));
+      check (list string) "the new hint reached the head before the interrupted tail" [id 1] (sent ());
+      let prior = !starts in
+      broken := false;
+      worker.listing := [exact (id 129)];
+      publish_lane_change ();
+      await clock (fun () -> List.length (sent ()) = 2 && member "issue" (host_requests config) = `Null);
+      check bool "a failed walk restarts without a cursor" true (!starts > prior);
+      check (list string) "recovery did not redeliver the first result" [id 129; id 1] (sent ()))
 
 let test_host_cycle_bounds_endless_pages () =
   let page_calls = ref 0 in
@@ -3080,6 +3114,8 @@ let () =
             test_host_cycle_bounds_endless_pages
         ; test_case "a finite listing continues after a full window of waiting pages" `Quick
             test_maintenance_reaches_a_ready_tail
+        ; test_case "a new hint revisits the head and resumes an interrupted tail" `Quick
+            test_new_hint_before_an_interrupted_tail
         ; test_case "an indirect sampling reader receives only the final refresh" `Quick
             (test_sampling_reader ~join:`Early)
         ; test_case "a sampling reader can join during an early read" `Quick

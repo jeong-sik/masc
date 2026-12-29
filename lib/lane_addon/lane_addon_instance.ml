@@ -92,7 +92,10 @@ type owned_connection =
    request, so a wake raised for an action never schedules a second capture
    of the same state. *)
 type observation_request = Idle | Run_actions | Refresh_sources | Observe_now
-type host_listing = From_start | Continue_after of { id : string; revisit : bool }
+type host_listing =
+  | From_start
+  | Continue_after of { id : string; revisit : bool }
+  | Recheck_head of { resume_after : string }
 (* A cycle-wide failure, or the first request-local failure in the last cycle. *)
 type host_issue =
   | Listing_failed of string
@@ -116,6 +119,7 @@ type host_wait_reason =
 
 (* The last cycle, with terminal operator asks removed as they resolve. *)
 type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
+  omitted_waits : bool;
   exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option;
   (* For Inspect only. While the next cycle runs, a visited id supersedes its
      old wait. None means no wait has been established again. *)
@@ -413,8 +417,13 @@ let host_event e event =
   set_host_progress e next
 let wake_host e =
   (match e.host_listing with
-   | From_start -> ()
-   | Continue_after page -> e.host_listing <- Continue_after {page with revisit=true});
+   | From_start | Recheck_head _ -> ()
+   | Continue_after page ->
+       match e.host_progress with
+       | Quiet | Finishing false -> e.host_listing <- Recheck_head {resume_after=page.id}
+       | Requested | Finishing true ->
+           e.host_listing <- Continue_after {page with revisit=true}
+       | Walking _ | Batching _ | Retired -> ());
   host_event e Host_progress.Request
 let clear_wake e =
   let promise, resolver = Eio.Promise.create () in

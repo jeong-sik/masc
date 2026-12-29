@@ -29,6 +29,17 @@ it('surfaces a refused request list even without a queue, and only refreshes on 
   expect(screen.queryByRole('region', { name: 'Add-on 요청' })).toBeNull()
 })
 
+it('keeps the operator refresh available when a partial listing has no visible waits', () => {
+  const refresh = vi.fn()
+  const instance = { ...worker, host_requests: { waiting: [], waiting_complete: false } }
+  const view = render(html`<${AddonHostStatus} instance=${instance} refresh=${refresh} />`)
+  fireEvent.click(screen.getByRole('button'))
+  expect(refresh).toHaveBeenCalledOnce()
+  const complete = { ...worker, host_requests: { waiting: [], waiting_complete: true } }
+  view.rerender(html`<${AddonHostStatus} instance=${complete} refresh=${refresh} />`)
+  expect(screen.queryByRole('region', { name: 'Add-on 요청' })).toBeNull()
+})
+
 it('identifies a failed worker separately from the last known queue without leaking diagnostics', () => {
   const refresh = vi.fn()
   const hostRequests = { issue: { kind: 'listing_refused' },

@@ -580,6 +580,7 @@ export interface LaneAddonInstanceRow {
   readonly row_actions?: unknown
   readonly host_requests?: {
     readonly cycles?: number
+    readonly waiting_complete?: boolean
     readonly waiting?: readonly { readonly request_id: string; readonly reason: Record<string, unknown> }[]
     readonly issue?: Record<string, unknown> | null
   }

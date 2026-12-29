@@ -58,7 +58,8 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
     ? 'Add-on 실행 중 오류가 발생했습니다. 실행 상태가 돌아오면 기존 작업의 마지막 단계를 확인해 주세요.'
     : problem(host?.issue)
   const requests = hostWaits(instance)
-  if (!notice && !requests.length) return null
+  const partial = host?.waiting_complete === false
+  if (!notice && !requests.length && !partial) return null
   // A changing retry time must not close an operator's expanded group.
   const groups = new Map<string, typeof requests>()
   for (const request of requests) {
@@ -69,8 +70,9 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
   return html`
     <section className="la-overview la-host-status" data-attention=${!!notice || undefined} aria-label="Add-on 요청">
       <div role="status">
-        <strong>${live ? 'Add-on 전체' : '이전 실행'} · ${notice ? '요청 처리 확인 필요' : '요청 대기'}</strong>
+        <strong>${live ? 'Add-on 전체' : '이전 실행'} · ${notice ? '요청 처리 확인 필요' : partial ? '대기 목록 일부' : '요청 대기'}</strong>
         ${notice && html`<p>${notice}</p>`}
+        ${partial && html`<p>요청 목록의 일부만 확인했습니다. 표시된 건수는 전체 대기 건수와 다를 수 있습니다.</p>`}
       </div>
       ${Array.from(groups, ([label, group]) => {
         const common = group.every(row => row.until === group[0]!.until) ? group[0]!.until : null

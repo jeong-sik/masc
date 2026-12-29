@@ -174,7 +174,7 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
   (* [stopping] is not in the phase: a worker that failed and is being retired
      keeps [failed] until its cleanup ends, and Restart refuses it. *)
   let live_json (entry : Lane_addon_instance.entry) = `Assoc (("runtime_presence", `String "live")
-      :: ("host_requests", Lane_addon_host_cycle.host_status_json entry.Lane_addon_instance.host_status)
+      :: ("host_requests", Lane_addon_host_cycle.host_status_json ~listing:entry.host_listing entry.host_status)
       :: ("stopping", `Bool entry.Lane_addon_instance.stopping)
       :: Lane_addon_instance.restart_request_field entry :: Lane_addon_instance.entry_fields entry) in
   let live_instances = List.map live_json live in

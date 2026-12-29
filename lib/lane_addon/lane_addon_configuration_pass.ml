@@ -522,7 +522,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
     if e.running && not e.stopping then
       match e.host_listing with
       | From_start -> ()
-      | Continue_after _ ->
+      | Continue_after _ | Recheck_head _ ->
           match e.host_progress with
           | Quiet | Finishing false -> Lane_addon_instance.host_event e Lane_host_progress_laws.Request
           | Requested | Walking _ | Batching _ | Finishing true | Retired -> ())

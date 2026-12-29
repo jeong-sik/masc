@@ -69,16 +69,25 @@ jobs:
           bash scripts/ci/apt-refresh.sh
           sudo apt-get install -yq --no-install-recommends libasound2-dev alsa-utils virtme-ng qemu-system-x86 busybox-static zstd
           tools/alphatex/native/run-with-alsa.sh aconnect -l
-      - name: Install the Linux programs
+      # Built as a release builds them and installed as a user does, so the
+      # steps below run the bytes that would ship.
+      - name: Build and install the Linux programs of a release
+        id: programs
         if: steps.scope.outputs.web_only != 'true'
         run: |
+          set -euo pipefail
+          version="$(sed -n 's/^(version \(.*\))$/\1/p' dune-project)"
+          scripts/build-alphatex-linux.sh "$RUNNER_TEMP/release/v$version"
+          (cd "$RUNNER_TEMP/release/v$version" && sha256sum -- *.tar.gz > SHA256SUMS && ls -l)
           mkdir "$RUNNER_TEMP/alphatex-programs"
-          node tools/alphatex/native-programs.mjs install "$RUNNER_TEMP/alphatex-programs"
+          MASC_RELEASE_BASE_URL="file://$RUNNER_TEMP/release" \
+            node tools/alphatex/native-release.mjs install "$RUNNER_TEMP/alphatex-programs" "$version"
+      # Each check runs on its own: one that fails does not hide the others.
       - name: MIDI programs on the ALSA sequencer
-        if: steps.scope.outputs.web_only != 'true'
+        if: ${{ !cancelled() && steps.programs.outcome == 'success' }}
         run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-midi.mjs "$RUNNER_TEMP/alphatex-programs"
       - name: Install the terminal package dependencies
-        if: steps.scope.outputs.web_only != 'true'
+        if: ${{ !cancelled() && steps.programs.outcome == 'success' }}
         working-directory: tools/alphatex
         run: |
           set -euo pipefail
@@ -86,16 +95,16 @@ jobs:
           corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
       - name: MIDI 2.0 programs on the ALSA sequencer
-        if: steps.scope.outputs.web_only != 'true'
+        if: ${{ !cancelled() && steps.programs.outcome == 'success' }}
         run: |
           cc -Wall -Wextra -Werror tools/alphatex/native/test-ump-port.c -lasound -o "$RUNNER_TEMP/test-ump-port"
           tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-midi2.mjs \
             "$RUNNER_TEMP/alphatex-programs" "$RUNNER_TEMP/test-ump-port"
       - name: Audio programs on an ALSA loopback card
-        if: steps.scope.outputs.web_only != 'true'
+        if: ${{ !cancelled() && steps.programs.outcome == 'success' }}
         run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-audio.mjs "$RUNNER_TEMP/alphatex-programs"
       - name: Recorder on the loopback cards
-        if: steps.scope.outputs.web_only != 'true'
+        if: ${{ !cancelled() && steps.programs.outcome == 'success' }}
         run: tools/alphatex/native/run-with-alsa.sh node tools/alphatex/native/check-alsa-recorder.mjs "$RUNNER_TEMP/alphatex-programs"
 
   native:

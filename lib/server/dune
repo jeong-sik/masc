@@ -321,9 +321,13 @@
   ../../tools/alphatex/pnpm-workspace.yaml
   ../../tools/alphatex/alphatab-studio.patch
   ../../tools/alphatex/native/Info.plist
+  ../../tools/alphatex/native/ICU-LICENSE.txt
+  ../../tools/alphatex/native/alsa/alsa.h
+  ../../tools/alphatex/native/alsa/module.modulemap
   (glob_files ../../tools/alphatex/*.mjs)
   (glob_files ../../tools/alphatex/*.py)
   (glob_files ../../tools/alphatex/native/*.swift)
+  (glob_files ../../tools/alphatex/native/linux/*.swift)
   (glob_files ../../tools/alphatex/studio-web/*.mjs)
   (glob_files ../../tools/alphatex/studio-web/*.css)
   ../../tools/vst/host.py

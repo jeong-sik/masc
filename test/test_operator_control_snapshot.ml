@@ -1120,6 +1120,10 @@ let test_keeper_probe_and_recovery_evidence () =
   Masc_test_rbac_fixture.with_fixture ~base_path:base_dir ~operator_keepers:[keeper_name]
   @@ fun _accounts ->
   let require = function Ok v -> v | Error e -> Alcotest.fail e in
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base_dir
+    [ "base", Masc_test_deps.live_sandbox_image_tag ];
+  Masc_test_deps.declare_fixture_keeper ~base_path:base_dir
+    ~sandbox_profile:(Some Keeper_types_profile.Docker) ~sandbox_image:"base" keeper_name;
   require (Keeper_meta_store.replace_snapshot config meta);
   let (_ : unit) = Operator_tool.force_link in
   ignore (Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config

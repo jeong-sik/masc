@@ -35,7 +35,12 @@ type eval_run = {
 type eval_result = {
   scenario : scenario;
   runs : eval_run list;
-  pass_at_k : float;
+  passed_runs : int;
+  run_pass_rate : float option;
+  (** Fraction of individual runs that passed. [None] for no runs. *)
+  k : int;
+  pass_at_k : float option;
+  (** Probability of a pass in a size-[k] sample, if the sample exists. *)
   mean_score : float;
   consistency : float;
   total_cost_usd : float option;
@@ -52,20 +57,22 @@ type eval_suite_result = {
   ended_at : float;
   results : eval_result list;
   overall_pass_rate : float;
+  (** Fraction of all recorded runs that passed, weighted by run count. *)
   total_cost_usd : float option;
   total_runs : int;
 }
 
 (** {1 Pass@k + summary} *)
 
-val compute_pass_at_k : k:int -> n:int -> c:int -> float
+val compute_pass_at_k : k:int -> n:int -> c:int -> float option
 (** The chance that a [k]-run sample drawn from the [n] recorded runs, [c] of
     which passed, contains at least one pass: [1 - C(n-c, k) / C(n, k)].
 
     The draw is without replacement, so a single failing run cannot fill more
     than one slot of the sample. That is what separates this from
     [1 - (1 - c/n)^k], which reads the same counts with replacement and
-    therefore never reports more than this one does. *)
+    therefore never reports more than this one does. A draw requires
+    [1 <= k <= n] and [0 <= c <= n]. Outside that domain return [None]. *)
 
 val summarize_runs :
   scenario:scenario -> k:int -> eval_run list -> eval_result
@@ -76,11 +83,7 @@ val summarize_runs :
 
 (** {1 Reporting} *)
 
-(** Threshold the human-facing report uses for a scenario's PASS/FAIL badge:
-    a scenario reads PASS when [pass_at_k] reaches this value. Display only —
-    nothing branches on the badge. *)
-val scenario_pass_at_k_threshold : float
-
 val report_to_string : eval_suite_result -> string
 (** Pretty-print a suite result as a human-readable report
-    (overall pass rate, per-scenario score breakdown). *)
+    (observed successes and run count, sample size and probability).
+    Only individual runs carry the runner's pass verdict. *)

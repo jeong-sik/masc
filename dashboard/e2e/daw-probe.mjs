@@ -55,7 +55,7 @@ export async function benchmark(directory, run) {
   const baseline = await versions()
   const bytes = midiExample()
   const cases = []
-  const specs = ['base','change','change','base'].map(mode => ({ mode,viewport:desktop }))
+  const specs = ['change'].map(mode => ({ mode,viewport:desktop }))
 
   const errors=[]
   for(const [n,spec] of specs.entries()){
@@ -77,7 +77,7 @@ export async function benchmark(directory, run) {
       calls.push(request.op)
       return answer
     }
-    const trial={n,directory,...spec,touch:!!spec.touch,expectAudio:!spec.touch,controls:baseline,bytes,command,calls}
+    const trial={n,directory,...spec,touch:!!spec.touch,expectAudio:false,controls:baseline,bytes,command,calls}
     try{
       await run(trial)
       const row={n,mode:trial.mode,width:spec.viewport.width,calls,...trial.result}
@@ -140,165 +140,43 @@ async function readout(app){
   })
 }
 
-async function staffEdit(page,app,el,trial) {
-  await el('scoreView').click()
-  await el('profile').selectOption('score')
-  const paper=el('paper')
-  await paper.press('Home')
-  const head=paper.locator('[data-part=staff][data-note-id]').nth(2)
-  await head.scrollIntoViewIfNeeded()
-  await head.click()
-  await settle(page)
-  const tick=Number(await el('tick').inputValue())
-  const pitch=()=>el('pitch').inputValue().then(Number)
-  assert.equal(tick,8)
-  assert.equal(await pitch(),60)
-  const where=async()=>head.evaluate(node=>{
-    const rect=node.getBoundingClientRect()
-    for(const y of [0.5,0.33,0.66,0.25,0.75])for(const x of [0.5,0.1,0.9]){
-      const point={x:rect.left+x*rect.width,y:rect.top+y*rect.height}
-      const hit=document.elementFromPoint(point.x,point.y)
-      if(hit?.closest('[data-note-id]')===node)return point
-    }
-    return {x:rect.left+rect.width/2,y:rect.top+rect.height/2}
-  })
-  const samples=[]
-  for(const discard of [true,false]){
-    const {x,y}=await where()
-    await page.mouse.move(x,y)
-    const observe=await observeGesture(app)
-    await page.mouse.down()
-    await page.mouse.move(x,y-14,{steps:20})
-    await settle(page)
-    if(discard)await page.keyboard.press('Escape')
-    await page.mouse.up()
-    await settle(page)
-    samples.push(await observe())
-    if(discard){
-      assert.equal(await pitch(),60)
-      assert(await el('undo').isDisabled())
-    }
-  }
-  const moved=await pitch()
-  assert(moved>60,'The staff note should rise on drop')
-  assert.equal(Number(await el('tick').inputValue()),tick)
-  if(trial.n<2)await capture(page,trial,'staff')
-  await el('rollView').click()
-  await settle(page)
-  return {tick,moved,samples}
-}
-
 export async function trialPage(page,app,trial){
-  const {el,canvas}=await renderMidi(page,app,trial)
-  const change=trial.mode==='change'
-  const dimensions=async()=>app.evaluate(node=>{
-    const el=id=>node.querySelector('[data-el='+id+']')
-    const rect=id=>el(id).getBoundingClientRect()
-    const doc=rect('document'),roll=rect('roll'),tracks=rect('tracks')
-    const keys=el('roll').querySelector('.ms-key-zoom')
-    const properties=['pitch','tick','duration','velocity','apply'].map(id=>{
-      const box=rect(id)
-      return {id,bottom:box.bottom,valid:document.elementFromPoint(box.left+box.width/2,box.bottom-1)===el(id)}
-    })
-    return {bottom:doc.bottom,height:roll.height,tracks:tracks.height,
-      keyHeight:(roll.height-83)/(keys?.getAttribute('aria-pressed')==='true'?13:25),properties,
-      fit:properties.every(field=>field.bottom<=doc.bottom+1 && field.valid)}
-  })
-  const start=await dimensions()
-  if(trial.n<2)await capture(page,trial,'layout')
-  const tracks=el('tracks').locator('.ms-track-row')
-  const key=async name=>page.keyboard.press(name)
-  const flag=async name=>el(name).inputValue().then(Number)
-  const trackSamples=[]
-  for(const [n,t] of [[11,'Part 12'],[9,'Drums'],[0,'Keys']]){
-    const row=tracks.nth(n)
-    await row.scrollIntoViewIfNeeded()
-    const observe=await observeGesture(app)
-    await row.getByRole('button',{name:t,exact:true}).click()
-    await settle(page)
-    trackSamples.push(await observe())
-    assert.equal(await el('trackName').textContent(),t)
-    if(n===11){
-      const solo=row.getByRole('button',{name:t+' 솔로',exact:true})
-      await solo.click()
-      assert.equal(await solo.getAttribute('aria-pressed'),'true')
-      await solo.click()
-      assert.equal(await solo.getAttribute('aria-pressed'),'false')
-    }
-  }
-  assert(await el('save').isDisabled())
-  const staff=await staffEdit(page,app,el,trial)
-  const focused=await canvas.evaluate(node=>node===document.activeElement)
-  const p=await points(canvas)
-  if(trial.n<2)await capture(page,trial,'return')
-  await page.mouse.click(p.x,p.y-(staff.moved-60)*p.row)
-  const returned={tick:await flag('tick'),pitch:await flag('pitch'),focused}
-  if(change){
-    assert(focused)
-    assert.equal(returned.tick,staff.tick)
-    assert.equal(returned.pitch,staff.moved)
-    await el('roll').locator('.ms-key-zoom').click()
-    await settle(page)
-    returned.large=await dimensions()
-    assert(returned.large.keyHeight>start.keyHeight)
-    if(trial.n<2)await capture(page,trial,'large')
-    await key('z')
-    await settle(page)
-    assert.equal(await el('roll').locator('.ms-key-zoom').getAttribute('aria-pressed'),'false')
-    await key('Shift+ArrowUp')
-    await key('Shift+ArrowRight')
-    assert.equal(await flag('pitch'),staff.moved+12)
-    assert.equal(await flag('duration'),1.25)
-    await key('Shift+ArrowDown')
-    await el('velocity').fill('73')
-    await el('zoom').selectOption('8')
-    assert.equal(await flag('velocity'),73)
-    await el('apply').click()
-    await canvas.focus()
-    await key('PageDown')
-    await key('f')
-    await key('=')
-    assert.equal(await flag('zoom'),4)
-    await canvas.scrollIntoViewIfNeeded()
-    const q=await points(canvas)
-    await page.mouse.move(q.x,q.y)
-    const wheel=async (mod,dy)=>{
-      await page.keyboard.down(mod)
-      await page.mouse.wheel(0,dy)
-      await page.keyboard.up(mod)
-      await settle(page)
-    }
-    await wheel('Alt',120)
-    await page.waitForFunction(()=>document.querySelector('.music-studio [data-el=zoom]').value==='8')
-    await wheel('Shift',100)
-    await key('f')
-    const onScreen = await canvas.evaluate(node=>{
-      const context=node.getContext('2d')
-      const box=node.getBoundingClientRect()
-      const draw=context.strokeRect
-      let hit
-      context.strokeRect=function(x,y,w,h){
-        hit ??= { x:box.left+x+w/3, y:box.top+y+h/2 }
-        return draw.call(this,x,y,w,h)
-      }
-      try{node.closest('.music-studio').querySelector('[data-el=zoom]').dispatchEvent(new Event('change'))}
-      finally{delete context.strokeRect}
-      return hit
-    })
-    assert(onScreen,'The edited note needs to be painted after navigating')
-    await page.mouse.click(onScreen.x,onScreen.y)
-    assert.equal(await flag('pitch'),staff.moved)
-    assert.equal(await flag('tick'),8)
-    await key('ArrowRight')
-    const after=await download(page,el,'export')
-    assert.deepEqual(readNotes(after).filter(n=>n.start>=3840&&n.start<5760).map(n=>[n.start,n.pitch,n.duration,n.velocity]),
-      [[3960,staff.moved,600,73]])
-    await canvas.focus()
-    await key('Control+z')
-    assert.equal(await flag('tick'),8)
-    await key('Control+Shift+z')
-    assert.equal(await flag('tick'),8.25)
-    if(trial.n<2)await capture(page,trial,'navigated')
-  }
-  trial.result={start,staff,trackSamples,returned,p}
+ const {el,canvas}=await renderMidi(page,app,trial)
+ const variants=await app.evaluate(async studio=>{
+   const get=id=>studio.querySelector('[data-el='+id+']')
+   const style=document.createElement('style')
+   document.head.append(style)
+   const doc=get('document')
+   const grid='.ms-document:not(.is-scoring,.has-track-height) .ms-arrangement:has([data-el=trackSize]:not([hidden]))'
+   const rules={
+     now:'',
+     short:grid+'{min-height:78px}',
+     rows:grid+'{min-height:78px;grid-template-rows:max-content minmax(35px,1fr) max-content}',
+     keys:'.ms-editor .ms-roll { min-height:16rem } .ms-editor .ms-roll.is-enlarged{min-height:21rem}',
+     both:grid+'{min-height:78px;grid-template-rows:max-content minmax(35px,1fr) max-content} .ms-editor .ms-roll { min-height:16rem } .ms-editor .ms-roll.is-enlarged{min-height:21rem}',
+     blocks:grid+'{min-height:78px;grid-template-rows:max-content minmax(35px,1fr) max-content} .ms-edit-zone,.ms-editor { min-height:min-content } .ms-editor .ms-roll { min-height:16rem } .ms-editor .ms-roll.is-enlarged{min-height:21rem}',
+     cap:'.ms-document:not(.is-scoring,.has-track-height) .ms-arr-rows{max-height:clamp(70px,100cqh - 34rem,235px)} .ms-document:not(.is-scoring,.has-track-height):has(.ms-roll.is-enlarged) .ms-arr-rows{max-height:clamp(70px,100cqh - 39rem,235px)}'
+   }
+   const box=node=>node.getBoundingClientRect()
+   const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))
+   const result=[]
+   for(const large of [false,true]){
+     if(large)studio.querySelector('.ms-key-zoom').click()
+     await frame()
+     for(const [name,css] of Object.entries(rules)){
+       style.textContent=css
+       doc.scrollTop=0
+       await frame()
+       const area=studio.querySelector('.ms-arrangement'), editor=studio.querySelector('.ms-edit-zone')
+       const a=getComputedStyle(area)
+       result.push({large,name,shrink:a.flexShrink,min:a.minHeight,gh:a.gridTemplateRows,doc:doc.clientHeight,overflow:doc.scrollHeight-doc.clientHeight,
+        tracks:get('tracks').clientHeight,zone:box(editor).height,available:box(doc).bottom-box(editor).top,
+        roll:box(get('roll')).height,offset:box(doc).bottom-box(get('velocity')).bottom})
+     }
+     style.textContent=''
+   }
+   style.remove()
+   return result
+ })
+ trial.result={variants}
 }

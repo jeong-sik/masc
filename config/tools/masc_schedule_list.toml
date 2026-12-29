@@ -17,7 +17,8 @@ Keeper you may not read are left out. Rows follow schedule_id order: pass \
 next_cursor as cursor, same filters, for the next page.
 can_request_github_watch tells whether the server accepts requests to watch \
 GitHub Actions. Use owner=self and limit=1 to check. The server rechecks on \
-create and update. Access to a particular run is checked when it reads it."""
+create and update. Even when true, a later read can fail due to server \
+configuration, credentials or access to the requested run."""
 
 [[params]]
 name = "owner"

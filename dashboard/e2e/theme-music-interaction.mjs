@@ -80,8 +80,27 @@ async function sample(app, click) {
   }
 }
 
-async function wheel(page, target, amount) {
+export async function wheel(page, target, amount) {
   await target.hover()
+  // An engine may cap each wheel gesture at the height of its scrollport.
+  // Continue with physical inputs until the same edge has been reached.
+  const [from, height, length] = await target.evaluate(node => [node.scrollTop, node.clientHeight, node.scrollHeight])
+  const goal = from + amount <= 0 ? 0 : from + amount >= length - height ? length - height : null
+  const turns = []
+  try {
+    for (let attempt = 0; attempt < 2 + Math.ceil(length / Math.max(1, height / 2)); attempt++) {
+      const reading = await oneWheel(page, target, amount)
+      turns.push(reading)
+      if (goal === null || (goal === 0 ? reading[0] === 0 : Math.abs(reading[2] - reading[1] - reading[0]) < 1)) return reading
+    }
+    throw new Error('The requested edge is unreachable by wheel')
+  } finally {
+    console.info('WHEEL_TRAVEL', JSON.stringify({amount,from,height,length,goal,turns,after:
+      await target.evaluate(el=>[el.scrollTop,el.clientHeight,el.scrollHeight])}))
+  }
+}
+
+async function oneWheel(page, target, amount) {
   // Ignore scrolling caused by hover. A fractional distance to the edge
   // can already round to zero while this wheel is still moving the list.
   const view = await target.evaluateHandle((node, delta) => {
@@ -106,8 +125,8 @@ async function wheel(page, target, amount) {
       if (!settled) return false
       const { scrollTop: top, clientHeight: height, scrollHeight: length } = node
       const end = length - height
-      if (from + amount <= 0) return top === 0
-      if (from + amount >= end) return Math.abs(end - top) < 1
+      if (from === 0 && amount < 0) return top === 0
+      if (from === end && amount > 0) return Math.abs(end - top) < 1
       return amount > 0 ? top > from : top < from
     }, { view, amount })
     await reached.dispose()

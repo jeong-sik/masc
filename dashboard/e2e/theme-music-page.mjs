@@ -54,8 +54,12 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  const failed = []
+  for (const scenario of [undefined, checkInteraction]) {
+    try { await studioSession(parent, options, scenario) }
+    catch (error) { console.error('STUDIO_CHECK', scenario?.name ?? 'original', error); failed.push(error) }
+  }
+  if (failed.length) throw new AggregateError(failed, 'One or more Music sessions failed')
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {

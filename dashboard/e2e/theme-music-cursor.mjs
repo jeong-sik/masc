@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
+import { wheel } from './theme-music-interaction.mjs'
 
 const tracks = 12, measures = 64
 function project(title) {
@@ -161,7 +162,7 @@ async function checkTrackScroll(page, pick, directory) {
     await scroll.hover()
     const length = await scroll.evaluate(el => el.scrollHeight - el.clientHeight)
     assert(length > 0)
-    await page.mouse.wheel(0, length + 1)
+    await wheel(page, scroll, length + 1)
     await page.waitForFunction(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1, viewport)
     await last.waitFor({ state: 'attached' })
     const hit = () => last.evaluate(el => {
@@ -179,7 +180,7 @@ async function checkTrackScroll(page, pick, directory) {
     const after = await hit()
     assert.deepEqual(after, before)
     await scroll.screenshot({ path: join(directory, 'desktop-gp-track-end.png') })
-    await page.mouse.wheel(0, -length - 1)
+    await wheel(page, scroll, -length - 1)
     await page.waitForFunction(el => el.scrollTop < 1, viewport)
     console.info('GP last track', { tracks, before, after, home: await scroll.evaluate(el => el.scrollTop) })
   } finally { await viewport.dispose() }

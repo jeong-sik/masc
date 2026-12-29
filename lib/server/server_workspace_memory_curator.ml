@@ -28,9 +28,18 @@ let compute work =
   Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
 
-type callback_error = Superseded
+type callback_error = Superseded | Reader_unavailable of string
 
-let callback_error_to_string Superseded = "curator pass superseded"
+type lane_stage =
+  | Choosing_slot
+  | Waiting_for_slot
+  | Measuring_input of string
+  | Dispatching_http of string
+  | Running_client of string
+
+let callback_error_to_string = function
+  | Superseded -> "curator pass superseded"
+  | Reader_unavailable detail -> detail
 
 let iso8601_now () = Masc_domain.iso8601_of_unix_seconds (Time_compat.now ())
 
@@ -89,30 +98,36 @@ let flow_detail cause =
 ;;
 
 let stop_detail
-  : ('rejection, callback_error, Slots.no_wait_end) Slots.stop -> string
+  : ('rejection, callback_error, callback_error) Slots.stop -> string
   = function
   | Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Http_stopped { slot_id = _; error = Flow_execution_terminal { cause; prior_rejections = _ } } ->
     flow_detail cause
   | Http_stopped { slot_id; error = Flow_semantic_candidates_exhausted _ } ->
     slot_id ^ ": every answer was rejected"
-  | Record_failed err -> callback_error_to_string err
-  | Wait_ended _ -> .
+  | Record_failed err | Wait_ended err -> callback_error_to_string err
 ;;
 
 (* One walk over [slots], HTTP and CLI alike
    (RFC exact-lane-walks-one-slot-list). *)
-let walk_slots ~base_path ~live ~schema ~rendered_prompt ~validate slots =
+let walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt ~validate slots =
   match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
   | None, _ | _, None -> Error "server Eio net/clock context unavailable"
   | Some net, Some clock ->
-    let proceed _ =
+    let proceed stage =
       Eio.Fiber.check ();
-      if live () then Ok () else Error Superseded
+      let+ () = check () in
+      observe stage
+    in
+    let await_stop () =
+      observe Waiting_for_slot;
+      Eio.Condition.loop_no_mutex changed (fun () ->
+        match check () with Ok () -> None | Error why -> Some why)
     in
     Ok
       (Slots.walk
          ~codex_tools:`None
+         ~await_stop
          ~net
          ~clock
          ~base_dir:base_path
@@ -124,17 +139,19 @@ let walk_slots ~base_path ~live ~schema ~rendered_prompt ~validate slots =
            ]
          ~requirement:(Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax)
          ~cli_request:(Some { Slots.system_prompt = ""; prompt = rendered_prompt })
-         ~before_measurement_dispatch:proceed
-         ~on_measurement_terminal:proceed
-         ~before_dispatch:proceed
+         ~before_measurement_dispatch:(fun receipt ->
+           proceed (Measuring_input (Exact.flow_measurement_receipt_snapshot receipt).candidate_id))
+         ~on_measurement_terminal:(fun _ -> proceed Choosing_slot)
+         ~before_dispatch:(fun receipt ->
+           proceed (Dispatching_http receipt.visit.identity.candidate_id))
          ~validate_http:(fun success ->
            match validate (Exact.flow_success_output success).output with
            | Ok accepted -> Exact.Accept accepted
            | Error rejection -> Exact.Reject_and_advance rejection)
          ~validate_cli:validate
-         ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
-         ~on_failed:(fun ~failed:_ -> proceed ())
-         ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
+         ~before_cli_visit:(fun ~runtime_id -> proceed (Running_client runtime_id))
+         ~on_failed:(fun ~failed:_ -> proceed Choosing_slot)
+         ~on_advance:(fun ~failed:_ ~next:_ -> proceed Choosing_slot)
          slots)
 ;;
 
@@ -181,8 +198,9 @@ let heard passed =
 ;;
 
 type answer = Searches of Search.t | Assignments of Ledger.plan
+type ask_error = Interrupted of callback_error | Lane_unavailable of string
 
-let ask_step ~base_path ~live ~slots (batch : Request.batch) step =
+let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) step =
   let schema, rendered_prompt, decode =
     match step with
     | Request.Plan_search prompt ->
@@ -193,9 +211,17 @@ let ask_step ~base_path ~live ~slots (batch : Request.batch) step =
       Decision.output_schema, batch.rendered_prompt,
       (fun json -> Decision.decode ~batch json |> Result.map (fun plan -> Assignments plan))
   in
-  walk_slots ~base_path ~live ~schema ~rendered_prompt
-    ~validate:(fun json -> decode json |> Result.map_error (fun detail -> Decision_refused detail))
-    slots
+  let ready () = Result.map_error (fun reason -> Interrupted reason) (check ()) in
+  let* () = ready () in
+  observe Choosing_slot;
+  let reply =
+    walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt
+      ~validate:(fun json -> decode json |> Result.map_error (fun detail -> Decision_refused detail))
+      slots
+  in
+  Eio.Fiber.check ();
+  let* () = ready () in
+  Result.map_error (fun detail -> Lane_unavailable detail) reply
 ;;
 
 let commit_two_phase_log ~base_path ~author ~expected_changes ~apply_and_entries =
@@ -420,6 +446,7 @@ type step_end =
   | Nothing_pending
   | Not_asked of lane_standing
   | Drained
+  | Withdrawn
   | Lane_silent
   | Host_failed of host_step * string
 
@@ -428,7 +455,7 @@ type step_end =
    change. *)
 let awaits_tick = function
   | Nothing_pending | Drained | Not_asked (Not_published _ | Not_resolved _) -> false
-  | Lane_silent | Not_asked Replacement_in_progress | Host_failed _ -> true
+  | Withdrawn | Lane_silent | Not_asked Replacement_in_progress | Host_failed _ -> true
 ;;
 
 (* What the owner is doing, from when. A projection for operators: the
@@ -454,7 +481,7 @@ type activity =
   | Waiting
   | Reading_stores of { since : float }
   | Preparing_request of { since : float; facts : int }
-  | Walking_lane of { since : float; facts : int; visit : visit }
+  | Walking_lane of { since : float; facts : int; visit : visit; stage : lane_stage }
   | Recording_answer of { since : float; facts : int }
 
 (* How the last classification pass ended: with its own end, or by an
@@ -503,6 +530,7 @@ type owner =
   ; mutable stopped : bool
   ; mutable observation_retry : bool
   ; mutable wake : unit Eio.Promise.u option
+  ; changed : Eio.Condition.t
   ; mutable idle_checkpoint : idle_checkpoint
   ; mutable idle_waiters : idle_result Eio.Promise.u list
   ; mutable memory : Narrowing.memory
@@ -588,14 +616,29 @@ let record_answer ~base_path plan =
 (* Validate the exact prefix and the issued revision before preparing
    even the first log record. Admission is atomic with respect to a prompt
    reset. Install the new memory only after durable publication succeeds. *)
-let confirm_read scope = Operator.confirm scope |> Result.map_error (fun detail -> Reading, detail)
+(* Keep the first refusal across the seat race, dispatch and return. A
+   later grant cannot revive an obsolete request, and an unavailable
+   authority cannot turn into an ordinary search fallback. *)
+let request_check ~owner ~pass ~stores ~scope =
+  let stopped = Atomic.make None in
+  let refuse why = ignore (Atomic.compare_and_set stopped None (Some why)) in
+  fun () ->
+    if Option.is_none (Atomic.get stopped) then (
+      match Operator.confirm scope with
+      | Error detail -> refuse (Reader_unavailable detail)
+      | Ok Operator.Changed -> refuse Superseded
+      | Ok Operator.Unchanged ->
+        if not (Stdlib.Mutex.protect owner.mutex (fun () -> current owner pass stores))
+        then refuse Superseded);
+    match Atomic.get stopped with None -> Ok () | Some why -> Error why
+;;
 
 let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~stores ~sent ~batch plan =
   Cross_context_mutex.with_durable_lock owner.publication (fun () ->
-    let* () = confirm_read scope in
+    let* readers = Operator.confirm scope |> Result.map_error (fun detail -> Reading, detail) in
     let* proposed =
       Stdlib.Mutex.protect owner.mutex (fun () ->
-        if not (current owner pass stores) then Ok None
+        if readers = Operator.Changed || not (current owner pass stores) then Ok None
         else
           Narrowing.answered owner.memory pass ~sent
           |> Result.map Option.some
@@ -674,20 +717,27 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
   in
   (* A singleton can veto slots still available to the next group.
      A walk covers only the slots that request could actually use. *)
-  let lane_rests = ref false in
   let resting slot =
     Option.is_some
       (Runtime_candidate_standing.stated_until ~now:(Time_compat.now ())
          ~quota_scope_of:Slots.quota_scope_of ~candidate_backpressure_of:Slots.candidate_backpressure_of
          slot)
   in
+  (* [Narrowing.next] is empty for both a finished and a replaced pass.
+     Read the revision and its remaining work under one lock. *)
+  let next pass =
+    Stdlib.Mutex.protect owner.mutex (fun () ->
+      if not (current owner pass Stores.empty) then Either.Left Withdrawn
+      else match Narrowing.next owner.memory pass with
+        | None -> Either.Left (if Narrowing.waiting owner.memory then Lane_silent else Drained)
+        | Some request -> Either.Right request)
+  in
   let rec ask ledger plans pass =
-    match Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.next owner.memory pass) with
-    | None -> Ok ()
-    | Some _ when Narrowing.lane_at_rest ~exhausted:(fun _ -> false) ~held:resting slots ->
-      lane_rests := true;
-      Ok ()
-    | Some (request : Narrowing.request) ->
+    match next pass with
+    | Either.Left ending -> Ok ending
+    | Either.Right _ when Narrowing.lane_at_rest ~exhausted:(fun _ -> false) ~held:resting slots ->
+      Ok Lane_silent
+    | Either.Right (request : Narrowing.request) ->
       let eligible slot = List.mem (Slots.id slot) request.slots in
       let pending =
         List.filter_map (fun fact -> Ledger.Fact_map.find_opt fact pending_of) request.facts
@@ -710,29 +760,32 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
        | Ok (Some (batch, step)) ->
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
          let stores = inputs batch in
-         let current_pass () = Stdlib.Mutex.protect owner.mutex (fun () -> current owner pass stores) in
-         let live () = current_pass () && Result.is_ok (Operator.confirm scope) in
+         let check = request_check ~owner ~pass ~stores ~scope in
          let visit = match step with
            | Request.Plan_search _ -> Choosing_queries
            | Classify -> Classifying { other_sources = Request.other_sources batch; coverage = coverage batch }
          in
-         set_activity owner (Walking_lane { since = Time_compat.now (); facts = List.length sent; visit });
-         let* () = confirm_read scope in
-         let reply = ask_step ~base_path ~live ~slots:(List.filter eligible slots) batch step in
-         Eio.Fiber.check ();
-         let* () = confirm_read scope in
+         let facts = List.length sent in
+         let observe stage =
+           set_activity owner (Walking_lane { since = Time_compat.now (); facts; visit; stage })
+         in
          let continue added =
            let plans = Ledger.Fact_map.union (fun _ _ fresh -> Some fresh) plans added in
            ask ledger plans pass
          in
-         if not (current_pass ()) then Ok () else
-         (match step, reply with
-          | Request.Plan_search _, (Error _ | Ok (Exhausted _ | Stopped _)) ->
+         let response =
+           ask_step ~base_path ~check ~changed:owner.changed ~observe
+             ~slots:(List.filter eligible slots) batch step
+         in
+         (match step, response with
+          | _, Error (Interrupted Superseded) -> Ok Withdrawn
+          | _, Error (Interrupted (Reader_unavailable detail)) -> Error (Reading, detail)
+          | Request.Plan_search _, (Error (Lane_unavailable _) | Ok (Exhausted _ | Stopped _)) ->
             (* A failed expansion says nothing about classification capacity
                or refusal. Preserve lane holds. Never fall back on cancellation,
                lost read authority, or a superseded request. *)
             continue (Search.originals batch.selected)
-          | Classify, Error detail -> Error (Walking, detail)
+          | Classify, Error (Lane_unavailable detail) -> Error (Walking, detail)
           | _, Ok (Answered { slot = _; value; passed = _ }) ->
             let answer =
               match value with
@@ -746,7 +799,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
                  (Recording_answer { since = Time_compat.now (); facts = List.length sent });
                let* result = record_current_answer ~base_path ~owner ~scope ~pass ~stores ~sent ~batch plan in
                (match result with
-                | None -> Ok ()
+                | None -> Ok Withdrawn
                 | Some (ledger, continuation) ->
                   Mcp_server_eio_resource.notify_world_memory_updated ();
                   World_memory.fold_shared_claims ~base_path;
@@ -763,18 +816,14 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
                (match standing with
                 | Exact_lane_walk.Every_slot_resting
                   when Narrowing.lane_at_rest ~exhausted:eligible ~held:resting slots ->
-                  lane_rests := true;
-                  Ok ()
+                  Ok Lane_silent
                 | Exact_lane_walk.Every_slot_resting
                 | Exact_lane_walk.Not_every_slot_resting -> ask ledger plans pass))
           | Classify, Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
   in
   match ask reconciliation.ledger Ledger.Fact_map.empty pass with
   | Error (step, detail) -> Host_failed (step, detail)
-  | Ok () ->
-    if !lane_rests || Stdlib.Mutex.protect owner.mutex (fun () -> Narrowing.waiting owner.memory)
-    then Lane_silent
-    else Drained
+  | Ok ending -> ending
 ;;
 
 module Keeper_ids = Set.Make (String)
@@ -874,7 +923,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
      Log.Server.debug
        "workspace curator classification not asked: %s"
        (lane_standing_to_string standing)
-   | Nothing_pending | Drained | Lane_silent -> ());
+   | Nothing_pending | Drained | Withdrawn | Lane_silent -> ());
   Stdlib.Mutex.protect owner.mutex (fun () ->
     owner.classification <- Some classified;
     owner.last_pass
@@ -926,6 +975,9 @@ let wake ?(lane_changed = false) owner reason =
         true, resolver))
   in
   Option.iter (fun resolver -> Eio.Promise.resolve resolver ()) resolver;
+  (match reason with
+   | Narrowing.Commit -> Eio.Condition.broadcast owner.changed
+   | Tick -> ());
   if queued then Queued else No_owner
 ;;
 
@@ -952,6 +1004,7 @@ let wake_for_commit owner (event : Keeper_memory_commit_notifications.event) =
         true, resolver))
   in
   Option.iter (fun resolver -> Eio.Promise.resolve resolver ()) resolver;
+  if should_wake then Eio.Condition.broadcast owner.changed;
   if should_wake then Queued else No_owner
 ;;
 
@@ -1050,14 +1103,26 @@ module Status = struct
     | Reading_stores { since } -> `Assoc [ "kind", `String "reading_stores"; "since", time since ]
     | Preparing_request { since; facts } ->
       `Assoc [ "kind", `String "preparing_request"; "since", time since; "facts", `Int facts ]
-    | Walking_lane { since; facts; visit } ->
+    | Walking_lane { since; facts; visit; stage } ->
+      let stage =
+        let at kind slot_id =
+          `Assoc [ "kind", `String kind; "slot_id", `String slot_id ]
+        in
+        match stage with
+        | Choosing_slot -> `Assoc [ "kind", `String "choosing" ]
+        | Waiting_for_slot -> `Assoc [ "kind", `String "waiting_for_slot" ]
+        | Measuring_input id -> at "measuring" id
+        | Dispatching_http id -> at "http" id
+        | Running_client id -> at "client" id
+      in
       let visit = match visit with
         | Choosing_queries -> `Assoc [ "kind", `String "search" ]
         | Classifying { other_sources; coverage } ->
           `Assoc [ "kind", `String "classify"; "other_sources", `Int other_sources;
                    "coverage", coverage_json coverage ]
       in
-      `Assoc [ "kind", `String "walking_lane"; "since", time since; "facts", `Int facts; "visit", visit ]
+      `Assoc [ "kind", `String "walking_lane"; "since", time since; "facts", `Int facts;
+               "visit", visit; "stage", stage ]
     | Recording_answer { since; facts } ->
       `Assoc [ "kind", `String "recording_answer"; "since", time since; "facts", `Int facts ]
   ;;
@@ -1079,6 +1144,7 @@ module Status = struct
         ; "detail", `String (lane_standing_to_string standing)
         ]
     | Drained -> `Assoc [ "kind", `String "drained" ]
+    | Withdrawn -> `Assoc [ "kind", `String "withdrawn" ]
     | Lane_silent -> `Assoc [ "kind", `String "lane_silent" ]
     | Host_failed (step, detail) ->
       `Assoc
@@ -1190,6 +1256,7 @@ let start ~sw ~config =
     ; stopped = false
     ; observation_retry = false
     ; wake = None
+    ; changed = Eio.Condition.create ()
     ; idle_checkpoint = ref ()
     ; idle_waiters = []
       (* No lane is read yet: the first pass's lane generation differs and
@@ -1229,6 +1296,7 @@ let start ~sw ~config =
           owner.wake <- None;
           take_idle_waiters owner)
       in
+      Eio.Condition.broadcast owner.changed;
       resolve_idle_waiters waiters;
       unsubscribe_commits ();
       unsubscribe_lane ();
@@ -1375,6 +1443,7 @@ module For_testing = struct
              owner.wake <- None;
              resolver, take_idle_waiters owner)
          in
+         Eio.Condition.broadcast owner.changed;
          resolve_idle_waiters waiters;
          Option.iter (fun resolver -> Eio.Promise.resolve resolver ()) resolver)
       (find ~base_path)

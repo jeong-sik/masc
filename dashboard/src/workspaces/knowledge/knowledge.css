@@ -501,6 +501,8 @@
   min-width: 0;
 }
 
+.kn-curator-status > span,
+.kn-curator-status code,
 .kn-board-reference code {
   overflow-wrap: anywhere;
 }

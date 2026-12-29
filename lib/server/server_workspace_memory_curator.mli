@@ -20,7 +20,10 @@
 val start : sw:Eio.Switch.t -> config:Workspace.config -> unit
 (** Start one serialized daemon owner for the resolved physical workspace
     under [sw] and subscribe to Keeper memory commits, changes to who can
-    read a Keeper, and registry updates of its own lane. The daemon recovers incomplete
+    read a Keeper, and registry updates of its own lane. A changed input
+    withdraws a superseded request from the wait for a provider slot.
+    An already started visit still finishes and goes through admission.
+    The daemon recovers incomplete
     {!Workspace_memory_log} batches before draining its first wake.
     A lane without a table follows the default order, and asks no model in a
     file whose default is none; declaring the Librarian's Memory lane does not
@@ -67,6 +70,7 @@ type step_end =
   | Nothing_pending  (** No operator-readable fact needs classification. *)
   | Not_asked of lane_standing
   | Drained  (** Every pending fact was classified or is set aside. *)
+  | Withdrawn  (** A request lost its authority before publication. *)
   | Lane_silent
       (** A batch met only slots that said nothing, or a fact waits for a
           slot that has not refused it. *)
@@ -82,6 +86,16 @@ type visit =
   | Classifying of { other_sources : int; coverage : coverage }
       (** Counts distinct sources the classifier sees beyond the subjects. *)
 
+type lane_stage =
+  | Choosing_slot
+  | Waiting_for_slot
+  | Measuring_input of string
+  | Dispatching_http of string
+  | Running_client of string
+(** The observed step of the walk. An identifier comes from a candidate
+    receipt or the admitted CLI visit. Starting dispatch does not establish
+    a provider response. *)
+
 (** What the owner is doing, from when. A projection for operators: the
     curator's own flow never reads it. *)
 type activity =
@@ -90,7 +104,8 @@ type activity =
       (** Reading the Keepers' stores and reconciling the ledger. *)
   | Preparing_request of { since : float; facts : int }
       (** Ranking neighbors and rendering a request for [facts] pending facts. *)
-  | Walking_lane of { since : float; facts : int; visit : visit }
+  | Walking_lane of { since : float; facts : int; visit : visit; stage : lane_stage }
+      (** [since] is the start of the current [stage]. *)
   | Recording_answer of { since : float; facts : int }
 
 (** How the last classification pass ended: with its own end, or by an

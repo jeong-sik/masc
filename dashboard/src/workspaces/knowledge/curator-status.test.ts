@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { CuratorStatus } from './curator-status'
@@ -51,6 +51,41 @@ it('does not report a job that was never turned on as a failure', async () => {
   await waitFor(() => expect(view.container.querySelector('p')).not.toBeNull())
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
   expect(view.container.textContent).not.toContain('the lane is off')
+})
+
+it('rechecks a slot wait without a memory change and withdraws the prior slot on a scoped read', async () => {
+  const waiting = '2026-12-29T14:12:03.000Z'
+  const started = '2026-12-29T14:14:08.000Z'
+  const slot = 'runtime-fixture-22'
+  const walking = (since: string, stage: unknown) => ({
+    owner: {
+      pending: false, set_aside: 0, last_pass: null,
+      activity: { kind: 'walking_lane', facts: 1, visit: { kind: 'search' }, since, stage },
+    },
+  })
+  answer = walking(waiting, { kind: 'waiting_for_slot' })
+  const view = render(html`<${CuratorStatus} readAt=${1} />`)
+  const since = () => view.container.querySelector('time')?.dateTime
+  await waitFor(() => expect(since()).toBe(waiting))
+  expect(view.container.querySelector('code')).toBeNull()
+  answer = walking(started, { kind: 'http', slot_id: slot })
+  fireEvent.click(view.getByRole('button'))
+  await waitFor(() => expect(since()).toBe(started))
+  expect(view.container.querySelector('code')?.textContent).toBe(slot)
+  let release!: (value: Response) => void
+  vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve }))
+  fireEvent.click(view.getByRole('button'))
+  expect(view.container.textContent).not.toContain(slot)
+  expect(since()).toBeUndefined()
+  release(Response.json({ owner: { phase: 'asking' } }))
+  await view.findByRole('status')
+  expect(view.container.textContent).not.toContain(slot)
+  expect(since()).toBeUndefined()
+  for (const [url, init] of vi.mocked(fetch).mock.calls) {
+    expect(String(url)).toContain('/api/v1/dashboard/workspace-memory-curator')
+    expect(init?.method ?? 'GET').toBe('GET')
+    expect(init?.cache).toBe('no-store')
+  }
 })
 
 it('refreshes the subject count and only shows retrieved sources during classification', async () => {

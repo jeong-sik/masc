@@ -185,7 +185,7 @@ function parse(bytes) {
   if (tracks.length !== count) throw new Error('MIDI header and actual track counts differ')
   return { bytes, container, parts, format, timing, tracks }
 }
-function original(source) {
+function validateSourceHeader(source) {
   if (source?.schemaVersion !== 1 || source.kind !== 'midi-source' || typeof source.name !== 'string' || !source.name.trim()
       || typeof source.original !== 'string' || !Array.isArray(source.changes) || !Array.isArray(source.insertions)) throw new Error('Invalid MIDI source document')
   if (source.notation !== undefined) {
@@ -196,6 +196,9 @@ function original(source) {
         || new Set(notation.tracks).size !== notation.tracks.length
         || notation.tracks.some(index => !Number.isSafeInteger(index) || index < 0))) throw new Error('Invalid original score track selection')
   }
+}
+function original(source) {
+  validateSourceHeader(source)
   return parse(fromBase64(source.original))
 }
 const struckKey = ({ kind, bytes }) => kind === 'channel' && [0x80, 0x90].includes(bytes[0] & 0xf0)
@@ -387,6 +390,74 @@ function* encodedEvents(events) {
   }
 }
 function encodeTrack(events) { return chunk('MTrk', join([...encodedEvents(events)])) }
+// A track on a channel of its own can be edited as a one-track SMF.
+// Its ordinal event IDs are the same apart from the track prefix. A shared
+// channel can release a note in a different track, so leave those files whole.
+function indexIndependentTracks(source) {
+  const { format, timing, tracks } = original(source)
+  if (format !== 1 || timing.kind !== 'ppq' || tracks.length < 2) return
+  const owners = new Map()
+  let end = 0
+  for (const [index, track] of tracks.entries()) {
+    end = Math.max(end, track.at(-1).tick)
+    for (const event of track) {
+      if (isPort(event)) return
+      if (event.kind === 'meta' && event.type === 0x51) tempoEvent(event)
+      if (event.kind !== 'channel') continue
+      const channel = event.bytes[0] & 15
+      if (owners.has(channel) && owners.get(channel) !== index) return
+      owners.set(channel, index)
+    }
+  }
+  const header = headerChunk(1, tracks.length, timing.ppq)
+  const single = headerChunk(0, 1, timing.ppq)
+  const originalTracks = tracks.map(encodeTrack)
+  return {
+    end, owners,
+    encode(edits) {
+      const changes = new Map(), named = new Set()
+      for (const edit of edits) {
+        // Structural changes and edits referring to an earlier round must
+        // still go through the complete document.
+        if (edit?.kind !== 'change' || edit.nextId !== undefined || named.has(edit.id) || typeof edit.id !== 'string') return
+        const [index, ordinal] = edit.id.split(':', 2).map(Number)
+        if (!originalTracks[index] || edit.id !== index + ':' + ordinal) return
+        named.add(edit.id)
+        if (!changes.has(index)) changes.set(index, [])
+        const { tick, ...values } = edit
+        changes.get(index).push({ ...values, id: '0:' + ordinal, start: tick })
+      }
+      // All edits are relative to the saved file, including after undo.
+      // Never transfer a cached buffer or apply a delta to the previous mix.
+      const output = originalTracks.slice()
+      for (const [index, local] of changes) {
+        const track = importMidiSource(join([single, originalTracks[index]]))
+        const updated = editMidiSourceNotes(track, local)
+        output[index] = exportMidiSource(updated).subarray(single.byteLength)
+      }
+      return join([header, ...output])
+    },
+  }
+}
+// Cache just the canonical MTrk chunks for one pristine file. A project save
+// can replace patches without changing its original bytes, so check the
+// envelope on every request. Undefined asks the caller for a full render.
+export function independentMidiTracks() {
+  let original, independent
+  return (source, edits, lasts, audible) => {
+    validateSourceHeader(source)
+    if (source.original !== original) original = independent = undefined
+    if (source.notation !== undefined || source.changes.length || source.insertions.length ||
+        (source.orders !== undefined && !(Array.isArray(source.orders) && !source.orders.length))) return
+    if (original === undefined) {
+      independent = indexIndependentTracks(source)
+      original = source.original
+    }
+    if (!independent || lasts > independent.end) return
+    for (const [channel, track] of independent.owners) if (!audible(track, channel)) return
+    return independent.encode(edits)
+  }
+}
 function fallbackTrackNamePrefix(events, name) {
   if (typeof name !== 'string' || !name || events.some(event => event.kind === 'meta' && event.type === 3)) return null
   const label = { kind: 'meta', tick: 0, type: 3, data: utf8(name) }

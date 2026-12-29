@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { midiSourceFromTracks } from '../midi-source.mjs'
-import { playbackBytes, playbackPreparation } from '../studio-web/playback.mjs'
+import { editMidiSourceNotes, independentMidiTracks, midiSourceFromTracks } from '../midi-source.mjs'
+import { playbackBytes, playbackMix, playbackPreparation } from '../studio-web/playback.mjs'
 
 function player() {
   const messages = [], workers = []
@@ -56,4 +56,80 @@ test('a worker load failure completes each mix on the page and keeps validation 
   const blocked = playbackPreparation(() => { throw new Error('No workers') })
   assert.deepEqual(await blocked.make(request), await playbackBytes(request))
   blocked.close()
+})
+
+test('stopping an idle worker keeps it for the same score, opening a project drops it', async () => {
+  const { playback, workers } = player()
+  const first = playback.make({})
+  workers[0].reply(0, { bytes: Uint8Array.of(1) })
+  await first
+  playback.cancel()
+  assert.ok(!workers[0].stopped)
+  playback.reset()
+  assert.ok(workers[0].stopped)
+  const next = playback.make({})
+  workers[1].reply(1, { bytes: Uint8Array.of(2) })
+  assert.deepEqual(await next, Uint8Array.of(2))
+  playback.close()
+})
+
+const end = { kind: 'meta', tick: 960, type: 0x2f, data: [] }
+const channel = (tick, ...bytes) => ({ kind: 'channel', tick, bytes })
+function example(key = 60) {
+  const source = midiSourceFromTracks([
+    [{ kind: 'meta', tick: 0, type: 0x51, data: [7, 161, 32] }, end],
+    [channel(0, 0xb0, 7, 80), channel(0, 0x90, key, 90), channel(240, 0x90, key, 0),
+      channel(240, 0xb0, 64, 127), channel(240, 0x90, key, 70), channel(480, 0x80, key, 12), end],
+    [channel(0, 0x91, 48, 72), channel(240, 0x81, 48, 32), end],
+  ], { ppq: 480 })
+  return { doc: { kind: 'midi' }, source, parts: [], tracks: ['track-1-0', 'track-2-1'], edits: [], lasts: 960 }
+}
+
+test('the worker can transfer the full mix, change two tracks, undo, save and open a different source', async () => {
+  const mix = playbackMix(), request = example()
+  const a = { kind: 'change', id: '1:1', pitch: 65, tick: 120, duration: 120 }
+  const b = { kind: 'change', id: '2:0', tick: 240, duration: 960, velocity: 85 }
+  const encoded = independentMidiTracks()
+  const bytes = encoded(request.source, [a, b], 960, () => true)
+  assert.deepEqual(bytes, await playbackBytes({ ...request, edits: [a, b] }))
+  const saved = editMidiSourceNotes(request.source, [{ ...a, start: a.tick }])
+  for (const changes of [
+    {}, { edits: [a, b] }, { edits: [b] }, {}, { edits: [a, { ...a, pitch: 67 }] },
+    { source: saved }, { source: saved, edits: [b] },
+    { edits: [{ kind: 'remove', id: a.id }] }, { tracks: ['track-1-0'] }, { tracks: [] },
+    { sounds: { 'track-2-1': { program: 35, level: 80 } } }, { lasts: 1920 },
+    { parts: [{ id: 'part', name: 'Part', channel: 2, notes: [] }], tracks: [...request.tracks, 'part'] },
+    { doc: { kind: 'midi', sheet: { endTick: 960, clock: { moves: [], tempos: [{ tick: 0, bpm: 90 }], meters: [] } } } },
+    example(63), {},
+  ]) {
+    const next = { ...request, ...changes }
+    const result = await mix(structuredClone(next))
+    assert.deepEqual(structuredClone(result, { transfer: [result.buffer] }), await playbackBytes(next))
+  }
+})
+
+test('ambiguous routes keep their note releases and invalid edits still fail after a successful mix', async () => {
+  const request = example(), mix = playbackMix(), encoded = independentMidiTracks()
+  await mix(request)
+  for (const extra of [[], [{ kind: 'meta', tick: 0, type: 0x21, data: [1] }]]) {
+    const source = midiSourceFromTracks([
+      [...extra, channel(0, 0x90, 60, 90), end],
+      [...extra, channel(240, 0x80, 60, 5), end],
+    ], { ppq: 480 })
+    const next = { ...request, source, tracks: ['track-0-0'], edits: [{ kind: 'change', id: '0:' + extra.length, pitch: 61 }] }
+    assert.equal(encoded(source, next.edits, 960, () => true), undefined)
+    assert.deepEqual(await mix(next), await playbackBytes(next))
+  }
+  await mix(request)
+  for (const invalid of [
+    { source: { ...request.source, name: '' } }, { source: { ...request.source, orders: null } },
+    { edits: [{ kind: 'change', id: '2:0', pitch: 128 }] }, { edits: [{ kind: 'change', id: '1:0', pitch: 61 }] },
+    { edits: [{ kind: 'change', id: '1:1', duration: 720 }] }, { tracks: [null] },
+  ]) {
+    const next = { ...request, ...invalid }
+    const error = await playbackBytes(next).catch(e => e)
+    assert.ok(error instanceof Error)
+    await assert.rejects(mix(next), { message: error.message })
+  }
+  assert.deepEqual(await mix(request), await playbackBytes(request))
 })

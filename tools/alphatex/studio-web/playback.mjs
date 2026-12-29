@@ -1,10 +1,28 @@
-import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
+import { applySourceEdits, performanceMidi, trackId } from '../studio-performance.mjs'
+import { independentMidiTracks } from '../midi-source.mjs'
 
 // Only the sequence is prepared here. The audio context and playback clock
 // stay with the player that received the user's play request.
 export async function playbackBytes({ doc, source, edits, parts, tracks, sounds, lasts }) {
   const midi = applySourceEdits(doc.kind, source, edits)
   return performanceMidi(doc, midi, parts, tracks, sounds, lasts)
+}
+
+// Keep one set of encoded tracks in the worker, only for a complete,
+// unmodified routing of an original MIDI file. Recheck the mix on every call.
+export function playbackMix() {
+  const encoded = independentMidiTracks()
+  return async request => {
+    const { doc, source, edits, parts, tracks, sounds, lasts } = request
+    if (doc.kind === 'midi' && !doc.sheet?.clock && Array.isArray(parts) && !parts.length &&
+        Array.isArray(tracks) && tracks.every(id => typeof id === 'string') &&
+        (sounds === undefined || sounds && !Object.keys(sounds).length) && Array.isArray(edits)) {
+      const bytes = encoded(source, edits, Math.max(lasts ?? 0, doc.sheet?.endTick ?? 0),
+        (track, channel) => tracks.includes(trackId(doc.kind, track, channel)))
+      if (bytes) return bytes
+    }
+    return playbackBytes(request)
+  }
 }
 
 // The player can request a mix while an export is preparing a single part.
@@ -52,6 +70,10 @@ export function playbackPreparation(start = () =>
     for (const job of pending.values()) job.reject(cancelled())
     pending.clear()
   }
+  function reset() {
+    cancel()
+    terminate()
+  }
   return {
     async make(request) {
       if (closed) throw cancelled()
@@ -65,10 +87,10 @@ export function playbackPreparation(start = () =>
       })
     },
     cancel,
+    reset,
     close() {
       closed = true
-      cancel()
-      terminate()
+      reset()
     },
   }
 }

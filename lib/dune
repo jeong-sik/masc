@@ -539,6 +539,9 @@
  (action
   (with-stdout-to %{target}
    (progn
+    (echo "let artifact_masc_charts_ts = {ts|")
+    (cat %{dep:../dashboard/src/lib/artifact-masc-charts.ts})
+    (echo "|ts}\n")
     (echo "let dockerfile = {dockerfile|")
     (cat %{dep:../assets/document-renderer/Dockerfile})
     (echo "|dockerfile}\n")

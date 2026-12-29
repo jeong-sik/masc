@@ -6,6 +6,7 @@ An element this does not know is an error, never a silent gap in the document.
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from itertools import takewhile
 import re
 
 UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -344,6 +345,130 @@ def tables(document: dict[str, object]) -> list[dict[str, object]]:
         case {"blocks": list(blocks)}:
             visit(blocks)
     return found
+
+
+def pictures_and_words(node: object) -> Iterator[bool]:
+    """In reading order, true for a picture and false for a word."""
+    match node:
+        case {"t": "Image"}:
+            yield True
+        case {"t": "Str" | "Code" | "CodeBlock" | "Math"}:
+            yield False
+        case dict():
+            for value in node.values():
+                yield from pictures_and_words(value)
+        case list():
+            for value in node:
+                yield from pictures_and_words(value)
+
+
+def has_words(node: object) -> bool:
+    return not all(pictures_and_words(node))
+
+
+def without_media(node: object, held: list[dict[str, object]]) -> object:
+    """[node] without the tables and pictures inside it. They go to [held] in their order."""
+    match node:
+        case dict():
+            return {key: without_media(value, held) for key, value in node.items()}
+        case list():
+            kept: list[object] = []
+            for item in node:
+                match item:
+                    case {"t": "Image"}:
+                        held.append({"t": "Para", "c": [item]})
+                    case {"t": "Table" | "Figure"}:
+                        held.append(item)
+                    case {"t": "Link", "c": [shape, list(inner), target]}:
+                        # Pictures and words of one link all keep its address.
+                        inside: list[dict[str, object]] = []
+                        words = without_media(inner, inside)
+                        for part in inside:
+                            match part:
+                                case {"t": "Para", "c": list(picture)}:
+                                    held.append({"t": "Para", "c": [{"t": "Link", "c": [shape, picture, target]}]})
+                                case _:
+                                    held.append(part)
+                        if has_words(words) or not inside:
+                            kept.append({"t": "Link", "c": [shape, words, target]})
+                    case _:
+                        kept.append(without_media(item, held))
+            return kept
+        case _:
+            return node
+
+
+def slide_blocks(blocks: list[dict[str, object]]) -> Iterator[dict[str, object]]:
+    def text(found: list[dict[str, object]]) -> str:
+        return " ".join(plain(Reader(lambda _: False).blocks(found)).split())
+
+    for block in blocks:
+        held: list[dict[str, object]] = []
+        match block:
+            case {"t": "Div", "c": [_, list(inner)]}:
+                yield from slide_blocks(inner)
+            case {"t": "Figure", "c": [_, [_, list(caption)], list(inner)]}:
+                yield from slide_blocks(caption)
+                said = text(caption)
+                for part in slide_blocks(inner):
+                    match part:
+                        # A slide shows the alternative text under its picture.
+                        case {"t": "Para", "c": [{"t": "Image", "c": [shape, list(alt), target]}]} if (
+                            text([{"t": "Plain", "c": alt}]) == said
+                        ):
+                            yield {"t": "Para", "c": [{"t": "Image", "c": [shape, [], target]}]}
+                        case _:
+                            yield part
+            case {"t": "Para" | "Plain", "c": [
+                {"t": "Image"} | {"t": "Link", "c": [_, [{"t": "Image"}], _]} as picture
+            ]}:
+                yield {"t": "Para", "c": [picture]}
+            case {"t": "Para" | "Plain" as kind, "c": list(inlines)}:
+                # A picture that opens a paragraph stays in front of its text.
+                opening = len(list(takewhile(bool, pictures_and_words(inlines))))
+                rest = without_media(inlines, held)
+                yield from slide_blocks(held[:opening])
+                if has_words(rest):
+                    yield {"t": kind, "c": rest}
+                yield from slide_blocks(held[opening:])
+            case {"t": "BulletList" | "OrderedList" as kind, "c": content}:
+                items = content if kind == "BulletList" else content[1]
+                shown: list[object] = []
+                for number, item in enumerate(items):
+                    inside: list[dict[str, object]] = []
+                    rest = without_media(item, inside)
+                    # An item that was only a picture leaves no empty mark behind.
+                    if not inside or has_words(rest):
+                        shown.append(rest)
+                        after_shown = number + 1
+                    # What an item holds comes before the next item.
+                    if shown and (inside or number == len(items) - 1):
+                        if kind == "BulletList":
+                            yield {"t": kind, "c": shown}
+                        else:
+                            start, *style = content[0]
+                            yield {"t": kind, "c": [[start + after_shown - len(shown), *style], shown]}
+                        shown = []
+                    yield from slide_blocks(inside)
+            case _:
+                rest = without_media(block, held)
+                # A heading starts a slide even when a picture was all it had.
+                if not held or block.get("t") == "Header" or has_words(rest):
+                    yield rest
+                yield from slide_blocks(held)
+
+
+def slides(document: dict[str, object]) -> dict[str, object]:
+    """The same document with each table and picture as a block of its own.
+
+    pandoc leaves one out of its slides, without a word, when a list, a
+    quotation, a figure or a line of text holds it. Here it follows its holder.
+    """
+    match document:
+        case {"blocks": list(blocks)}:
+            return {**document, "blocks": list(slide_blocks(blocks))}
+        case _:
+            raise ValueError("expected a pandoc document")
 
 
 def with_embedded_pictures(node: object, pictures: dict[str, str]) -> object:

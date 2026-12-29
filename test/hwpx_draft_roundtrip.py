@@ -1,6 +1,8 @@
 """Inspect the attachment produced by the opt-in GitHub-hosted HWPX suite."""
 
+import base64
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -105,22 +107,37 @@ class DraftRoundtrip(unittest.TestCase):
             self.assertIn(color * 8, pixels, f"the page's {name} is not on the PDF")
         for name in ("page.docx.md", "page.pptx.md", "page.hwpx.md", "page.hwp.md", "page.md"):
             text = (root / name).read_text(encoding="utf-8")
+            # The reader of a slide puts a space between a number and the Korean after it.
+            joined = "".join(text.split())
             with self.subTest(name):
-                for word in ("운영 보고", "지점별", "서울", "12", "접힌 설명", "그림을 불러오지 못했습니다"):
-                    self.assertIn(word, text)
+                # Only the table behind the chart has a row for October.
+                for word in ("운영보고", "지점별", "서울", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월"):
+                    self.assertIn(word, joined)
                 self.assertNotIn("매출12억", text)
                 self.assertNotIn("스크립트", text)
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
         for word in ("지점", "12월", "서울"):
             self.assertIn(word, sheet)
-        self.assertEqual((root / "page.md").read_text(encoding="utf-8").count("data:image/png;base64,"), 2)
+        pictures = re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", (root / "page.md").read_text(encoding="utf-8"))
+        self.assertEqual(len(pictures), 3)
+        # The drawing, the stored picture and the chart. Only the chart has axes and words in it.
+        colors = [
+            int(subprocess.run(
+                ["convert", "png:-", "-format", "%k", "info:-"],
+                input=base64.b64decode(picture), check=True, stdout=subprocess.PIPE,
+            ).stdout)
+            for picture in pictures
+        ]
+        self.assertGreater(colors[2], max(colors[:2]), "the chart was not drawn")
         page = (root / "page.html").read_text(encoding="utf-8")
         self.assertIn("data:image/png;base64,", page)
         self.assertNotIn("/api/v1/attachments/", page)
-        for name, folder in (("page.docx", "word/media/"), ("page.hwpx", "BinData/")):
+        for name, folder in (("page.docx", "word/media/"), ("page.pptx", "ppt/media/"), ("page.hwpx", "BinData/")):
             with zipfile.ZipFile(root / name) as document:
                 pictures = [entry for entry in document.namelist() if entry.startswith(folder)]
-            self.assertEqual(len(pictures), 2, f"{name}: {pictures}")
+            self.assertEqual(len(pictures), 3, f"{name}: {pictures}")
+        long_page = (root / "long.md").read_text(encoding="utf-8")
+        self.assertEqual(long_page.count("data:image/png;base64,"), 40, "a chart of the long page is missing")
         print("Exported one HTML page in every format and read each result back.")
 
     def test_draft_export_and_reopen(self) -> None:

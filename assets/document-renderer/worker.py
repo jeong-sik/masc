@@ -700,6 +700,25 @@ def emit_export(fmt: str, out_name: str, out_path: str) -> None:
     ])
 
 
+def pandoc_tree(source: str, reader: str, workdir: str) -> dict[str, object]:
+    tree_path = os.path.join(workdir, "tree.json")
+    run_cmd(["pandoc", "--from=" + reader, "--to=json", "-o", tree_path, source], cwd=workdir)
+    tree = read_json(tree_path, "tree.json")
+    if not isinstance(tree, dict):
+        fail_refusal("corrupt", "pandoc did not return a document")
+    return tree
+
+
+def write_from_tree(tree: object, options: list[str], out_path: str, workdir: str) -> None:
+    tree_path = os.path.join(workdir, "prepared.json")
+    with open(tree_path, "w", encoding="utf-8") as fh:
+        json.dump(tree, fh, ensure_ascii=False)
+    run_cmd(
+        ["pandoc", "--from=json", *options, "--resource-path=" + workdir, "-o", out_path, tree_path],
+        cwd=workdir,
+    )
+
+
 def handle_export(fmt: str, payload: bytes) -> None:
     ext = EXPORT_EXT.get(fmt)
     if ext is None:
@@ -731,18 +750,10 @@ def handle_export(fmt: str, payload: bytes) -> None:
             md_path = files.get("document.md")
             if md_path is None:
                 fail_refusal("corrupt", "pptx export tar missing document.md")
-            run_cmd(
-                [
-                    "pandoc",
-                    "--from=gfm",
-                    "--slide-level=1",
-                    "--resource-path=" + workdir,
-                    "-o",
-                    out_path,
-                    md_path,
-                ],
-                cwd=workdir,
-            )
+            import page_blocks
+
+            tree = pandoc_tree(md_path, "gfm", workdir)
+            write_from_tree(page_blocks.slides(tree), ["--slide-level=1"], out_path, workdir)
         elif fmt == "pdf":
             md_path = files.get("document.md")
             if md_path is None:
@@ -803,25 +814,18 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
             out.write(page_export.page_with_pictures(files))
         return out_path
     page, pictures = page_export.readable_page(files, workdir)
-    pandoc = ["pandoc", "--from=" + PAGE_READER, "--resource-path=" + workdir]
+    tree = pandoc_tree(page, PAGE_READER, workdir)
     if fmt == "docx":
-        run_cmd([*pandoc, "-o", out_path, page], cwd=workdir)
+        write_from_tree(tree, [], out_path, workdir)
         return out_path
     if fmt == "pptx":
         # A page is one title with sections under it; each section is a slide.
-        run_cmd([*pandoc, "--slide-level=2", "-o", out_path, page], cwd=workdir)
+        write_from_tree(page_blocks.slides(tree), ["--slide-level=2"], out_path, workdir)
         return out_path
-    tree_path = os.path.join(workdir, "page.json")
-    run_cmd([*pandoc, "--to=json", "-o", tree_path, page], cwd=workdir)
-    tree = read_json(tree_path, "page.json")
-    if not isinstance(tree, dict):
-        fail_refusal("corrupt", "pandoc did not return a document")
     if fmt == "markdown":
-        embedded = os.path.join(workdir, "embedded.json")
         inside = {name: page_export.data_uri(path) for name, path in pictures.items()}
-        with open(embedded, "w", encoding="utf-8") as fh:
-            json.dump(page_blocks.with_embedded_pictures(tree, inside), fh, ensure_ascii=False)
-        run_cmd(["pandoc", "--from=json", "--to=gfm", "--wrap=none", "-o", out_path, embedded], cwd=workdir)
+        embedded = page_blocks.with_embedded_pictures(tree, inside)
+        write_from_tree(embedded, ["--to=gfm", "--wrap=none"], out_path, workdir)
         return out_path
     if fmt == "xlsx":
         return write_xlsx(page_blocks.tables(tree), workdir)

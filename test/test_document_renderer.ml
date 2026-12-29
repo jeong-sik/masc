@@ -484,8 +484,8 @@ let find_input path =
 
 let test_image_inputs_preserve_bytes_and_digest () =
   let paths =
-    [ "Dockerfile"; "hwpx_inline.py"; "page_blocks.py"; "page_browser.py"; "page_export.py"
-    ; "worker.py" ]
+    [ "Dockerfile"; "artifact-masc-charts.ts"; "hwpx_inline.py"; "page_blocks.py"
+    ; "page_browser.py"; "page_export.py"; "worker.py" ]
   in
   let embedded =
     List.map
@@ -494,9 +494,12 @@ let test_image_inputs_preserve_bytes_and_digest () =
   in
   Alcotest.(check (list string)) "build context in path order" paths embedded;
   let original path =
+    let folder =
+      if Filename.check_suffix path ".ts" then "../dashboard/src/lib" else "../assets/document-renderer"
+    in
     let bytes =
       In_channel.with_open_bin
-        (Filename.concat "../assets/document-renderer" path)
+        (Filename.concat folder path)
         In_channel.input_all
     in
     Alcotest.(check bool) (path ^ " embedded byte for byte") true

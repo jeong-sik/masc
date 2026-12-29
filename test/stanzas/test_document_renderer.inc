@@ -4,5 +4,6 @@
  (deps ../assets/document-renderer/Dockerfile ../assets/document-renderer/hwpx_inline.py
   ../assets/document-renderer/page_blocks.py ../assets/document-renderer/page_browser.py
   ../assets/document-renderer/page_export.py ../assets/document-renderer/worker.py
+  ../dashboard/src/lib/artifact-masc-charts.ts
   fixtures/document_renderer/rhwp.hwp)
  (libraries alcotest masc masc.agent_core.digest masc.attachment_store masc.fs_compat masc.media_format unix yojson zipc))

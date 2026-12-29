@@ -22,6 +22,15 @@ PICTURE_ADDRESS = re.compile(
     r"([0-9a-f]{64})(?!\w)(?:[?#][^\s\"'()<>]*)?"
 )
 
+CHARTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charts.js")
+# The Dashboard draws a chart from its table in every page that takes the
+# foundation, whose style sheet has the colours of the chart.
+DRAW_CHARTS = """(() => {
+  if (document.querySelector('style[data-masc-artifact-foundation]') === null) return
+  %s
+  mascCharts.enhanceMascChartFigures(document)
+})()"""
+
 # Paper cannot be clicked, so nothing on it may stay folded.
 UNFOLD = """(() => {
   if (document.URL !== %s) throw new Error('the page moved to another address')
@@ -152,6 +161,8 @@ def page_with_pictures(files: dict[str, str]) -> str:
 
 
 def settle(browser: page_browser.PageBrowser) -> None:
+    with open(CHARTS, encoding="utf-8") as charts:
+        browser.run(DRAW_CHARTS % charts.read())
     browser.run(UNFOLD % json.dumps(page_browser.PAGE_URL))
     while browser.run(PICTURES_READY) is not True:
         time.sleep(PICTURES_POLL_SECONDS)

@@ -1,6 +1,9 @@
 /**
  * Zero-JS semantic `<figure data-masc-chart="column|bar|line|pie">` table
  * parser and inline `<svg>` chart synthesizer for HTML artifact previews.
+ *
+ * The document renderer image draws exported charts with this same file, so a
+ * server that takes a change here runs `masc document-renderer-setup` again.
  */
 
 export type MascChartKind = 'column' | 'bar' | 'line' | 'pie'

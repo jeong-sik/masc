@@ -16,8 +16,20 @@ const CoverageSchema = Schema.Struct({
   omitted_neighbors: Schema.NonNegativeInt,
 })
 
+const WaitSchema = Schema.Struct({
+  queues: Schema.NonEmptyArray(Schema.Struct({
+    slot_ids: Schema.NonEmptyArray(Schema.NonEmptyString),
+    active: Schema.NonNegativeInt,
+    max_slots: Schema.NonNegativeInt,
+    already_waiting: Schema.NonNegativeInt,
+  })),
+  held: Schema.NonNegativeInt,
+  postponed: Schema.NonNegativeInt,
+})
+
 const StageSchema = Schema.Union(
-  Schema.Struct({ kind: Schema.Literal('choosing', 'waiting_for_slot') }),
+  Schema.Struct({ kind: Schema.Literal('choosing') }),
+  Schema.Struct({ kind: Schema.Literal('waiting_for_slot'), at_start: Schema.optional(WaitSchema) }),
   Schema.Struct({ kind: Schema.Literal('measuring', 'http', 'client'), slot_id: Schema.String }),
 )
 
@@ -117,6 +129,27 @@ function currentStage(stage: Schema.Schema.Type<typeof StageSchema>) {
   }
 }
 
+// Several models can share one account or endpoint. Only the actual
+// admission decision knows which queues were occupied on this attempt.
+function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof WaitSchema>) {
+  return html`<div>
+    <dt>대기 직전</dt>
+    <dd>
+      <ul className="kn-curator-queues" aria-label="대기 직전의 실행 대기열">
+        ${queues.map((queue, i) => html`<li key=${i}>
+          <span>사용 중 ${count(queue.active)} / ${count(queue.max_slots)}자리 · 기존 대기 ${count(queue.already_waiting)}건</span>
+          ${queue.slot_ids.map((id, j) => html`<code key=${j}>${id}</code>`)}
+        </li>`)}
+      </ul>
+      <div className="kn-curator-limits">
+        <span>다른 작업도 포함한 수치입니다.</span>
+        ${held > 0 && html`<span>재시도 시각을 기다리는 후보 ${count(held)}개</span>`}
+        ${postponed > 0 && html`<span>우선순위에 따라 미룬 후보 ${count(postponed)}개</span>`}
+      </div>
+    </dd>
+  </div>`
+}
+
 // One Keeper can be missing from several observations. Keep the units separate.
 function unread(inventory: LastPass['inventory']) {
   if (inventory?.kind === 'not_collected') {
@@ -127,9 +160,9 @@ function unread(inventory: LastPass['inventory']) {
   return html`<div>
     <dt>미확인 자료</dt>
     <dd><span role="status" className="kn-curator-gaps">
-      ${ordinary > 0 && html`<span>일반 기억 ${count(ordinary)}곳</span>`}
-      ${source_bound > 0 && html`<span>파일에 연결된 기억 ${count(source_bound)}곳</span>`}
-      ${departures > 0 && html`<span>변경 이력 ${count(departures)}곳</span>`}
+      ${ordinary > 0 && html`<span>일반 기억 · Keeper ${count(ordinary)}명</span>`}
+      ${source_bound > 0 && html`<span>파일에 연결된 기억 · Keeper ${count(source_bound)}명</span>`}
+      ${departures > 0 && html`<span>보관·병합 등 변경 이력 · Keeper ${count(departures)}명</span>`}
     </span></dd>
   </div>`
 }
@@ -253,6 +286,7 @@ export function CuratorStatus() {
       ${stage && 'slot_id' in stage && html`<div>
         <dt>${stage.kind === 'client' ? '클라이언트' : '모델 후보'}</dt><dd><code>${stage.slot_id}</code></dd>
       </div>`}
+      ${stage?.kind === 'waiting_for_slot' && stage.at_start && queueDetails(stage.at_start)}
       ${active && owner.pending && html`<div><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`}
       <div><dt>직전 정리</dt><dd>${last && end
         ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}${limits(last.coverage)}`

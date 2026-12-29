@@ -476,6 +476,7 @@ let test_a_free_seat_is_used_whatever_the_lane_awaits () =
     answered
       (walk
          ~await_stop:(fun () -> "answered elsewhere")
+         ~on_wait:(fun _ -> fail "a free seat does not start a wait")
          visited
          [ make "c1" Walk.Cli (seats_of free) Answers ])
   in

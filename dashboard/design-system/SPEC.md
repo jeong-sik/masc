@@ -103,15 +103,15 @@
 | **Control Heights** | `--ctrl-h-sm`, `--ctrl-h-md`, `--ctrl-h-lg` | `26px`, `32px`, `40px` | density 배율(`--density-scale`) 적용 시에도 최소 `26px` 이상 유지 |
 | **Motion** | `--t-fast`, `--t-med`, `--t-slow`, `--enter-duration`, `--enter-easing`, `--ease`, `--ease-out`, `--ease-in`, `--ease-inout` | `120ms`, `200ms`, `320ms`, `var(--t-fast)`, `var(--ease-out)` | `prefers-reduced-motion: reduce` 및 `:root[data-reduce-motion="on"]` 시 즉시 해제 |
 | **Scroll Shadows** | `--scroll-shadow` | Dark `oklch(0 0 0 / 0.36)`, Light `oklch(0.200 0.010 70 / 0.14)` | `.ap-scroll-shadow` / `.ap-scroll-shadow-x` 에지 오버플로 암시 |
-| **Typography Tracking** | `--track-caps` | `0.06em` | 대문자 모노 라벨·배지 자간 |
+| **Typography Tracking** | `--track-tight`, `--track-heading`, `--track-caps` | `-0.02em`, `-0.015em`, `0.06em` | 디스플레이·제목 광학 자간 및 대문자 모노 라벨·배지 자간 |
 
 ### 3.8 Focus
 
 | Canonical (Role) | Backing Raw | 의미 |
 |------------------|-------------|------|
 | `--color-focus-ring` | `--focus` (Steel-Ice 245°) | `:focus-visible` outline color |
-| `--focus-ring` | `0 0 0 2px color-mix(in oklch, var(--focus) 55%, transparent)` | 입력·선택 컨트롤 focus box-shadow |
-| `--focus-ring-err` | `0 0 0 2px color-mix(in oklch, var(--err-fg) 60%, transparent)` | `[aria-invalid="true"]` 유효성 오류 포커스 링 |
+| `--focus-ring` | `0 0 0 1px var(--focus), 0 0 0 3px color-mix(in oklch, var(--focus) 28%, transparent)` | 입력·선택 컨트롤 이중 링 focus box-shadow |
+| `--focus-ring-err` | `0 0 0 1px var(--err-fg), 0 0 0 3px color-mix(in oklch, var(--err-fg) 30%, transparent)` | `[aria-invalid="true"]` 유효성 오류 이중 링 포커스 링 |
 
 ### 3.9 Mobile operator touch target
 

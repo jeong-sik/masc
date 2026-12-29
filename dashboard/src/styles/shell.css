@@ -63,6 +63,7 @@
   border-radius: var(--radius-xs);
   border: 1px solid var(--line-2);
   background: var(--bg-1);
+  box-shadow: inset 0 -1px 0 var(--line-2);
   color: var(--fg-3);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
@@ -116,19 +117,23 @@
   height: 30px;
   max-width: 260px;
   padding: 0 var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
   color: var(--fg-1);
   font-size: var(--fs-12);
   cursor: pointer;
   min-width: 0;
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 
 .ap-switcher-trigger:hover {
   background: var(--bg-3);
   border-color: var(--line-2);
+}
+
+.ap-switcher-trigger:active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(0.985);
 }
 
 .ap-switcher-avatar {
@@ -194,6 +199,16 @@
 
 .ap-subtabs::-webkit-scrollbar {
   display: none;
+}
+
+:root:not([data-dashboard-look]) .ap-subtabs {
+  background:
+    linear-gradient(to right, var(--bg-1) 30%, transparent) left center / 24px 100%,
+    linear-gradient(to left, var(--bg-1) 30%, transparent) right center / 24px 100%,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center / 10px 100%,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center / 10px 100%;
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll;
 }
 
 .ap-mobile-subtabs {
@@ -342,7 +357,7 @@
   white-space: nowrap;
   user-select: none;
   flex: none;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
 .ap-subtabs .ap-subtab:focus-visible {
@@ -359,6 +374,10 @@
   border-color: var(--selection-border);
   color: var(--fg-1);
   font-weight: 600;
+}
+
+:where(:root:not([data-dashboard-look])) .ap-subtab.is-active:not(:focus-visible) {
+  box-shadow: inset 0 -2px 0 0 var(--focus);
 }
 
 .ap-subtab.is-locked {
@@ -488,13 +507,17 @@
   white-space: nowrap;
   cursor: pointer;
   flex: none;
-  transition: background-color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 
 /* :where keeps hover at a tone's weight, so a toned button keeps its words' colour too. */
 .ap-top-btn:where(:hover) {
   background-image: linear-gradient(var(--button-ghost-bg), var(--button-ghost-bg));
   color: var(--fg-1);
+}
+
+.ap-top-btn:active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(0.985);
 }
 
 .ap-top-btn.is-active {
@@ -559,13 +582,19 @@
   min-width: 260px;
   max-width: min(340px, calc(100vw - var(--sp-4) * 2));
   padding: var(--sp-3);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-2);
   background: var(--bg-2);
   box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+}
+
+:root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-popover {
+  background: color-mix(in oklch, var(--bg-2) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .ap-switcher-menu {
@@ -619,6 +648,7 @@
   font-size: var(--fs-12);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .ap-popover-item:hover {
@@ -1026,6 +1056,7 @@
   border-radius: var(--radius-md);
   background: var(--brass-soft);
   border: 1px solid var(--brass-border);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.12);
   color: var(--brass-1);
   font-family: var(--font-mono);
   font-weight: 700;
@@ -1051,6 +1082,7 @@
   background: transparent;
   color: var(--fg-3);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .ap-rail-toggle:hover {
@@ -1070,7 +1102,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  padding-top: var(--sp-2);
+  padding-top: var(--sp-3);
   border-top: 1px solid var(--line-1);
   width: 100%;
 }
@@ -1089,7 +1121,7 @@
   user-select: none;
   min-width: 0;
   position: relative;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .ap-rail[data-expanded="true"] .ap-timeline-link {
@@ -1113,6 +1145,17 @@
   border-color: var(--selection-border);
   color: var(--fg-1);
   font-weight: 600;
+}
+
+:root:not([data-dashboard-look]) .ap-rail-item.is-active::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: var(--sp-2);
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--focus);
+  pointer-events: none;
 }
 
 .ap-rail-item.is-active .ap-rail-icon,
@@ -1263,7 +1306,7 @@
   background: var(--bg-1);
   border-top: 1px solid var(--line-1);
   padding:
-    var(--sp-1)
+    var(--sp-2)
     max(var(--sp-1), env(safe-area-inset-right, 0px))
     env(safe-area-inset-bottom, var(--sp-1))
     max(var(--sp-1), env(safe-area-inset-left, 0px));
@@ -1472,6 +1515,11 @@
   color: var(--fg-3);
   font-size: var(--fs-10);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+
+.ap-mobile-tab:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .ap-mobile-tab:focus-visible {
@@ -1513,7 +1561,8 @@
   z-index: calc(var(--z-overlay) + 1);
   background: var(--bg-2);
   border-top: 1px solid var(--line-2);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  box-shadow: var(--shadow-3);
   padding:
     var(--sp-4)
     max(var(--sp-4), env(safe-area-inset-right, 0px))
@@ -1525,6 +1574,18 @@
   max-height: 75dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
+  animation: ap-sheet-enter var(--t-med) var(--ease-out);
+}
+
+@keyframes ap-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .ap-more-head {
@@ -1555,6 +1616,16 @@
   color: var(--fg-1);
   font-size: var(--fs-13);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+
+.ap-more-item:hover {
+  background: var(--bg-3);
+  border-color: var(--line-2);
+}
+
+.ap-more-item:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .ap-more-item.ap-timeline-link {
@@ -1578,9 +1649,27 @@
   flex-direction: column;
   background: var(--bg-2);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-3);
   overflow: hidden;
+  animation: ap-dialog-enter var(--t-fast) var(--ease-out);
+}
+
+:root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-cmdk-dialog {
+  background: color-mix(in oklch, var(--bg-2) 94%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+@keyframes ap-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .ap-cmdk-input-row {
@@ -1617,6 +1706,7 @@
   min-height: 32px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 
 .ap-cmdk-close:hover {
@@ -1648,6 +1738,7 @@
 }
 
 .ap-cmdk-item {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -1662,11 +1753,20 @@
   text-align: left;
   cursor: pointer;
   min-width: 0;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.ap-cmdk-item:hover:not(.is-locked) {
+  background: var(--bg-3);
 }
 
 .ap-cmdk-item.is-selected {
-  background: var(--bg-3);
-  border-color: var(--focus);
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+}
+
+.ap-cmdk-item.is-selected:not(:focus-visible) {
+  box-shadow: inset 3px 0 0 0 var(--focus);
 }
 
 .ap-cmdk-item.is-locked {
@@ -1892,12 +1992,33 @@
   color: var(--fg-2);
 }
 
+.ap-inc-empty-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.ap-inc-empty-filter > p {
+  margin: 0;
+}
+
 .ap-inc-card.ap-inc--error {
   border-color: var(--err-border);
+  border-inline-start: 3px solid var(--err);
+}
+
+.ap-inc-card.ap-inc--error .ap-inc-sev {
+  color: var(--err-fg);
 }
 
 .ap-inc-card.ap-inc--warn {
   border-color: var(--warn-border);
+  border-inline-start: 3px solid var(--warn);
+}
+
+.ap-inc-card.ap-inc--warn .ap-inc-sev {
+  color: var(--warn-fg);
 }
 
 .ap-inc-card.is-dismissed {
@@ -1939,12 +2060,19 @@
   align-items: center;
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: transparent;
   color: var(--fg-2);
   font-size: var(--fs-12);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ap-notif-toolbar .ap-notif-filter:hover {
+  background: var(--bg-2);
+  border-color: var(--line-2);
+  color: var(--fg-1);
 }
 
 .ap-notif-toolbar .ap-notif-filter .tnum {
@@ -1978,6 +2106,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
 .ap-notif-list .ap-notif-item > span {
@@ -1997,6 +2126,7 @@
 
 .ap-notif-list .ap-notif-item.is-unread {
   border-left: 3px solid var(--brass-1);
+  background: color-mix(in oklch, var(--brass-soft) 35%, var(--bg-1));
 }
 
 .ap-notif-kind {
@@ -2027,6 +2157,8 @@
   margin: 0;
   font-size: var(--fs-20);
   font-weight: 600;
+  letter-spacing: var(--track-tight, -0.02em);
+  line-height: var(--lh-tight);
   color: var(--fg-1);
 }
 
@@ -2077,6 +2209,8 @@
   margin: 0;
   font-size: var(--fs-16);
   font-weight: 600;
+  letter-spacing: var(--track-heading, -0.015em);
+  line-height: var(--lh-tight);
 }
 
 .ap-card-sub {
@@ -2400,14 +2534,32 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
   border-left-width: 3px;
   background: var(--bg-3);
   color: var(--fg-1);
   box-shadow: var(--shadow-2);
   font-size: var(--fs-12);
+  animation: ap-toast-enter var(--t-fast) var(--ease-out);
+}
+
+:root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-toast {
+  background: color-mix(in oklch, var(--bg-3) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+@keyframes ap-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .ap-toast > span {
@@ -2426,11 +2578,21 @@
 .ap-toast--info { border-left-color: var(--info); }
 
 .ap-toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-3);
   cursor: pointer;
   padding: var(--sp-1);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ap-toast-close:hover {
+  background: var(--bg-4);
+  color: var(--fg-1);
 }
 
 /* ── Browser Window Blur State (Native-App Active/Inactive Expression) ── */
@@ -2439,6 +2601,14 @@
   background: var(--selection-bg-inactive);
   border-color: var(--selection-border);
   color: var(--fg-2);
+}
+
+:where(:root:not([data-dashboard-look])) .ap-shell[data-window-focused="false"] .ap-subtab.is-active:not(:focus-visible) {
+  box-shadow: inset 0 -2px 0 0 var(--line-3);
+}
+
+:root:not([data-dashboard-look]) .ap-shell[data-window-focused="false"] .ap-rail-item.is-active::before {
+  background: var(--line-3);
 }
 
 .ap-shell[data-window-focused="false"] .ap-top-btn--live {
@@ -2458,10 +2628,75 @@
   animation-play-state: paused;
 }
 
-@media (prefers-reduced-transparency: reduce) {
-  .ap-sheet-backdrop {
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .ap-sheet-backdrop,
+  :root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-popover,
+  :root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-cmdk-dialog,
+  :root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-toast {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  :root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-popover,
+  :root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-cmdk-dialog {
+    background: var(--bg-2);
+  }
+
+  :root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-toast {
+    background: var(--bg-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-cmdk-dialog,
+  .ap-more-sheet,
+  .ap-toast {
+    animation: none;
+  }
+
+  .ap-switcher-trigger:active:not(:disabled, [aria-disabled="true"]),
+  .ap-top-btn:active:not(:disabled, [aria-disabled="true"]),
+  .ap-mobile-tab:active:not(:disabled),
+  .ap-more-item:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .ap-cmdk-dialog,
+  .ap-more-sheet,
+  .ap-toast {
+    animation: none;
+  }
+
+  .ap-switcher-trigger:active:not(:disabled, [aria-disabled="true"]),
+  .ap-top-btn:active:not(:disabled, [aria-disabled="true"]),
+  .ap-mobile-tab:active:not(:disabled),
+  .ap-more-item:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :root:not([data-dashboard-look]) .ap-rail-item.is-active::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .ap-subtab.is-active,
+  .ap-cmdk-item.is-selected {
+    border-color: Highlight;
+  }
+
+  .ap-cmdk-item.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .ap-inc-card.ap-inc--error,
+  .ap-inc-card.ap-inc--warn,
+  .ap-notif-list .ap-notif-item.is-unread {
+    border-inline-start-color: Highlight;
   }
 }
 

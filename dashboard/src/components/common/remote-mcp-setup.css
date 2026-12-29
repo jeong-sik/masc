@@ -7,8 +7,13 @@
 
 .ap-remote-setup summary {
   cursor: pointer;
-  color: var(--fg-1);
+  color: var(--fg-2);
   padding-block: var(--sp-1);
+  transition: color var(--t-fast) var(--ease);
+}
+
+.ap-remote-setup summary:hover {
+  color: var(--fg-1);
 }
 
 .ap-remote-setup a {
@@ -34,8 +39,17 @@
   background: var(--bg-1);
   color: var(--fg-1);
   margin: 0;
-  padding: var(--sp-2);
+  padding: var(--sp-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
   white-space: pre-wrap;
+  overflow-x: auto;
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-remote-setup summary { transition: none; }
+}
+
+:root[data-reduce-motion="on"] .ap-remote-setup summary { transition: none; }

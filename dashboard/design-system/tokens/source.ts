@@ -153,6 +153,8 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
   out.push(t('lh-tight', '1.25', 'raw', 'number'))
   out.push(t('lh-body', '1.5', 'raw', 'number', 'Hangul-safe body leading'))
   out.push(t('lh-loose', '1.65', 'raw', 'number'))
+  out.push(t('track-tight', '-0.02em', 'raw', 'dimension', 'display & h1 heading letter-spacing'))
+  out.push(t('track-heading', '-0.015em', 'raw', 'dimension', 'section & card heading letter-spacing'))
   out.push(t('track-caps', '0.06em', 'raw', 'dimension', 'uppercase mono label letter-spacing'))
 
   // 4px spacing scale (+ --sp-0 hairline 2px)
@@ -348,7 +350,7 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('button-primary-fg', 'var(--cta-fg)', 'role', 'color'))
   out.push(t('button-primary-border', 'transparent', 'role', 'color'))
   out.push(t('button-primary-bg-hover', 'var(--cta-bg-hover)', 'role', 'color'))
-  out.push(t('button-primary-bg-pressed', 'var(--cta-bg)', 'role', 'color'))
+  out.push(t('button-primary-bg-pressed', 'color-mix(in oklch, var(--cta-bg) 88%, var(--bg-0))', 'role', 'color'))
 
   // Buttons draw no outline: each border token is transparent and keeps the 1px the button's
   // height counts on. A button shows by its fill; a ghost button is a tint of the ink.
@@ -400,11 +402,11 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('toast-fg', 'var(--fg-1)', 'role', 'color'))
   out.push(t('toast-border', 'var(--line-2)', 'role', 'color'))
 
-  out.push(t('focus-ring', '0 0 0 2px color-mix(in oklch, var(--focus) 55%, transparent)', 'role', 'shadow'))
-  out.push(t('focus-ring-err', '0 0 0 2px color-mix(in oklch, var(--err-fg) 60%, transparent)', 'role', 'shadow'))
-  out.push(t('shadow-1', '0 1px 2px oklch(0 0 0 / 0.35)', 'role', 'shadow'))
-  out.push(t('shadow-2', '0 6px 18px oklch(0 0 0 / 0.45)', 'role', 'shadow'))
-  out.push(t('shadow-3', '0 16px 40px oklch(0 0 0 / 0.55)', 'role', 'shadow'))
+  out.push(t('focus-ring', '0 0 0 1px var(--focus), 0 0 0 3px color-mix(in oklch, var(--focus) 28%, transparent)', 'role', 'shadow'))
+  out.push(t('focus-ring-err', '0 0 0 1px var(--err-fg), 0 0 0 3px color-mix(in oklch, var(--err-fg) 30%, transparent)', 'role', 'shadow'))
+  out.push(t('shadow-1', '0 1px 2px oklch(0 0 0 / 0.28), 0 1px 3px oklch(0 0 0 / 0.20), inset 0 1px 0 oklch(1 0 0 / 0.05)', 'role', 'shadow'))
+  out.push(t('shadow-2', '0 2px 4px oklch(0 0 0 / 0.24), 0 8px 20px oklch(0 0 0 / 0.42), inset 0 1px 0 oklch(1 0 0 / 0.06)', 'role', 'shadow'))
+  out.push(t('shadow-3', '0 4px 10px oklch(0 0 0 / 0.30), 0 18px 44px oklch(0 0 0 / 0.54), inset 0 1px 0 oklch(1 0 0 / 0.07)', 'role', 'shadow'))
 
   // Mobile operator controls keep a 44px minimum touch target
   out.push(t('mobile-touch-target-min', '44px', 'role', 'dimension', 'minimum hit target for mobile operator controls'))
@@ -439,6 +441,7 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('cta-bg', 'oklch(0.315 0.050 248)', 'raw', 'color'),
     t('cta-fg', 'oklch(0.987 0.003 248)', 'raw', 'color'),
     t('cta-bg-hover', 'oklch(0.395 0.064 248)', 'raw', 'color'),
+    t('button-primary-bg-pressed', 'color-mix(in oklch, var(--cta-bg) 80%, var(--fg-1))', 'role', 'color'),
     t('focus', 'oklch(0.470 0.140 245)', 'raw', 'color'),
     ...themeAccent('oklch(0.435 0.125 74)', 'AA-safe burnished brass on archival paper'),
     t('brass-2', 'oklch(0.400 0.115 72)', 'raw', 'color'),
@@ -456,9 +459,9 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('idle', 'oklch(0.455 0.008 72)', 'raw', 'color'),
     t('idle-fg', 'oklch(0.420 0.008 72)', 'raw', 'color'),
     t('scroll-shadow', 'oklch(0.200 0.010 70 / 0.14)', 'raw', 'color'),
-    t('shadow-1', '0 1px 2px oklch(0.200 0.010 70 / 0.08)', 'role', 'shadow'),
-    t('shadow-2', '0 6px 18px oklch(0.200 0.010 70 / 0.12)', 'role', 'shadow'),
-    t('shadow-3', '0 16px 40px oklch(0.200 0.010 70 / 0.18)', 'role', 'shadow'),
+    t('shadow-1', '0 1px 2px oklch(0.200 0.010 70 / 0.08), 0 1px 3px oklch(0.200 0.010 70 / 0.06), inset 0 1px 0 oklch(1 0 0 / 0.65)', 'role', 'shadow'),
+    t('shadow-2', '0 2px 4px oklch(0.200 0.010 70 / 0.08), 0 8px 20px oklch(0.200 0.010 70 / 0.12), inset 0 1px 0 oklch(1 0 0 / 0.72)', 'role', 'shadow'),
+    t('shadow-3', '0 4px 10px oklch(0.200 0.010 70 / 0.10), 0 18px 44px oklch(0.200 0.010 70 / 0.18), inset 0 1px 0 oklch(1 0 0 / 0.80)', 'role', 'shadow'),
   ]
   for (let i = 1; i <= 12; i++) {
     const hue = (i - 1) * 30
@@ -491,6 +494,7 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = (() => {
     t('cta-bg', 'oklch(0.985 0.000 0)', 'raw', 'color'),
     t('cta-fg', 'oklch(0.080 0.000 0)', 'raw', 'color'),
     t('cta-bg-hover', 'oklch(0.935 0.000 0)', 'raw', 'color'),
+    t('button-primary-bg-pressed', 'color-mix(in oklch, var(--cta-bg) 88%, var(--bg-0))', 'role', 'color'),
     t('focus', 'oklch(0.840 0.140 245)', 'raw', 'color'),
     ...themeAccent('oklch(0.860 0.150 74)'),
     t('brass-3', 'oklch(0.680 0.115 70)', 'raw', 'color'),
@@ -505,6 +509,9 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = (() => {
     t('stalled', 'oklch(0.820 0.140 310)', 'raw', 'color'),
     t('stalled-fg', 'oklch(0.880 0.130 310)', 'raw', 'color'),
     t('scroll-shadow', 'oklch(0 0 0 / 0.55)', 'raw', 'color'),
+    t('shadow-1', '0 1px 2px oklch(0 0 0 / 0.45)', 'role', 'shadow'),
+    t('shadow-2', '0 6px 18px oklch(0 0 0 / 0.58)', 'role', 'shadow'),
+    t('shadow-3', '0 16px 40px oklch(0 0 0 / 0.72)', 'role', 'shadow'),
   ]
   for (let i = 1; i <= 12; i++) {
     const hue = (i - 1) * 30
@@ -537,6 +544,7 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = (() => {
     t('cta-bg', 'oklch(0.100 0.000 0)', 'raw', 'color'),
     t('cta-fg', 'oklch(0.995 0.000 0)', 'raw', 'color'),
     t('cta-bg-hover', 'oklch(0.200 0.000 0)', 'raw', 'color'),
+    t('button-primary-bg-pressed', 'color-mix(in oklch, var(--cta-bg) 74%, var(--bg-0))', 'role', 'color'),
     t('focus', 'oklch(0.400 0.165 245)', 'raw', 'color'),
     ...themeAccent('oklch(0.430 0.145 74)'),
     t('brass-3', 'oklch(0.320 0.100 70)', 'raw', 'color'),
@@ -551,6 +559,9 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = (() => {
     t('stalled', 'oklch(0.390 0.145 310)', 'raw', 'color'),
     t('stalled-fg', 'oklch(0.330 0.150 310)', 'raw', 'color'),
     t('scroll-shadow', 'oklch(0.100 0.000 0 / 0.24)', 'raw', 'color'),
+    t('shadow-1', '0 1px 2px oklch(0.100 0.000 0 / 0.16)', 'role', 'shadow'),
+    t('shadow-2', '0 6px 18px oklch(0.100 0.000 0 / 0.22)', 'role', 'shadow'),
+    t('shadow-3', '0 16px 40px oklch(0.100 0.000 0 / 0.30)', 'role', 'shadow'),
   ]
   for (let i = 1; i <= 12; i++) {
     const hue = (i - 1) * 30

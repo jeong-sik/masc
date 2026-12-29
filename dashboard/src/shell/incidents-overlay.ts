@@ -130,10 +130,10 @@ export function IncidentsOverlayBody(): ReactElement {
         ? q !== ''
           ? html`
               <div
+                className="ap-inc-empty-filter"
                 data-testid="incidents-empty-filter"
-                style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}
               >
-                <p className="ap-muted" role="status" style=${{ margin: 0 }}>검색 조건에 맞는 장애 이력이 없습니다.</p>
+                <p className="ap-muted" role="status">검색 조건에 맞는 장애 이력이 없습니다.</p>
                 <button
                   type="button"
                   className="btn-ghost btn-compact"

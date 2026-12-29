@@ -30,6 +30,9 @@
   --fg-2: oklch(0.805 0.008 250);
   --fg-3: oklch(0.655 0.008 250);
   --fg-4: oklch(0.485 0.007 250);
+  --shadow-1: 0 1px 2px oklch(0 0 0 / 0.45), inset 0 1px 0 oklch(1 0 0 / 0.06);
+  --shadow-2: 0 2px 6px oklch(0 0 0 / 0.42), 0 10px 26px oklch(0 0 0 / 0.62), inset 0 1px 0 oklch(1 0 0 / 0.07);
+  --shadow-3: 0 4px 12px oklch(0 0 0 / 0.50), 0 20px 52px oklch(0 0 0 / 0.72), inset 0 1px 0 oklch(1 0 0 / 0.08);
 }
 
 :root[data-theme-preset="ash"]:where(:not([data-contrast="high"])),
@@ -68,6 +71,7 @@
   --cta-bg: oklch(0.240 0.026 60);
   --cta-fg: oklch(0.960 0.018 82);
   --cta-bg-hover: oklch(0.310 0.026 60);
+  --button-primary-bg-pressed: color-mix(in oklch, var(--cta-bg) 82%, oklch(0 0 0));
   --input-edge-border: color-mix(in oklch, var(--fg-1) 52%, transparent);
   --ok-fg: oklch(0.365 0.130 152);
   --warn-fg: oklch(0.390 0.140 86);
@@ -224,6 +228,17 @@
   scroll-behavior: auto !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* ── Account → 프로필 · 화면 ─────────────────────────────────────────── */
 
 /* One preference on one line: its name on the left, its control on the right. */
@@ -322,7 +337,7 @@
 
 .up-preview-card {
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-0);
   background-image: var(--look-panel, none);
   padding: var(--sp-3);
@@ -383,7 +398,7 @@
   margin: 0;
   color: var(--fg-2);
   font-size: var(--chat-font-size, 14px);
-  line-height: 1.45;
+  line-height: var(--lh-body);
 }
 
 .up-preview-code {

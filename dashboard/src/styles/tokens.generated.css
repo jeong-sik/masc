@@ -66,6 +66,8 @@
   --lh-tight: 1.25;
   --lh-body: 1.5;
   --lh-loose: 1.65;
+  --track-tight: -0.02em;
+  --track-heading: -0.015em;
   --track-caps: 0.06em;
   --sp-0: 2px;
   --sp-1: 4px;
@@ -282,7 +284,7 @@
   --button-primary-fg: var(--cta-fg);
   --button-primary-border: transparent;
   --button-primary-bg-hover: var(--cta-bg-hover);
-  --button-primary-bg-pressed: var(--cta-bg);
+  --button-primary-bg-pressed: color-mix(in oklch, var(--cta-bg) 88%, var(--bg-0));
   --button-radius: var(--radius-lg);
   --button-ghost-bg: color-mix(in oklch, var(--fg-1) 6%, transparent);
   --button-ghost-fg: var(--fg-1);
@@ -322,11 +324,11 @@
   --toast-bg: var(--bg-3);
   --toast-fg: var(--fg-1);
   --toast-border: var(--line-2);
-  --focus-ring: 0 0 0 2px color-mix(in oklch, var(--focus) 55%, transparent);
-  --focus-ring-err: 0 0 0 2px color-mix(in oklch, var(--err-fg) 60%, transparent);
-  --shadow-1: 0 1px 2px oklch(0 0 0 / 0.35);
-  --shadow-2: 0 6px 18px oklch(0 0 0 / 0.45);
-  --shadow-3: 0 16px 40px oklch(0 0 0 / 0.55);
+  --focus-ring: 0 0 0 1px var(--focus), 0 0 0 3px color-mix(in oklch, var(--focus) 28%, transparent);
+  --focus-ring-err: 0 0 0 1px var(--err-fg), 0 0 0 3px color-mix(in oklch, var(--err-fg) 30%, transparent);
+  --shadow-1: 0 1px 2px oklch(0 0 0 / 0.28), 0 1px 3px oklch(0 0 0 / 0.20), inset 0 1px 0 oklch(1 0 0 / 0.05);
+  --shadow-2: 0 2px 4px oklch(0 0 0 / 0.24), 0 8px 20px oklch(0 0 0 / 0.42), inset 0 1px 0 oklch(1 0 0 / 0.06);
+  --shadow-3: 0 4px 10px oklch(0 0 0 / 0.30), 0 18px 44px oklch(0 0 0 / 0.54), inset 0 1px 0 oklch(1 0 0 / 0.07);
   --mobile-touch-target-min: 44px;
 }
 
@@ -351,6 +353,7 @@
   --cta-bg: oklch(0.315 0.050 248);
   --cta-fg: oklch(0.987 0.003 248);
   --cta-bg-hover: oklch(0.395 0.064 248);
+  --button-primary-bg-pressed: color-mix(in oklch, var(--cta-bg) 80%, var(--fg-1));
   --focus: oklch(0.470 0.140 245);
   --theme-accent: oklch(0.435 0.125 74);
   --brass-1: oklch(0.435 0.125 74);
@@ -369,9 +372,9 @@
   --idle: oklch(0.455 0.008 72);
   --idle-fg: oklch(0.420 0.008 72);
   --scroll-shadow: oklch(0.200 0.010 70 / 0.14);
-  --shadow-1: 0 1px 2px oklch(0.200 0.010 70 / 0.08);
-  --shadow-2: 0 6px 18px oklch(0.200 0.010 70 / 0.12);
-  --shadow-3: 0 16px 40px oklch(0.200 0.010 70 / 0.18);
+  --shadow-1: 0 1px 2px oklch(0.200 0.010 70 / 0.08), 0 1px 3px oklch(0.200 0.010 70 / 0.06), inset 0 1px 0 oklch(1 0 0 / 0.65);
+  --shadow-2: 0 2px 4px oklch(0.200 0.010 70 / 0.08), 0 8px 20px oklch(0.200 0.010 70 / 0.12), inset 0 1px 0 oklch(1 0 0 / 0.72);
+  --shadow-3: 0 4px 10px oklch(0.200 0.010 70 / 0.10), 0 18px 44px oklch(0.200 0.010 70 / 0.18), inset 0 1px 0 oklch(1 0 0 / 0.80);
   --k-1: oklch(0.430 0.115 0);
   --k-2: oklch(0.430 0.115 30);
   --k-3: oklch(0.430 0.115 60);
@@ -410,6 +413,7 @@
   --cta-bg: oklch(0.985 0.000 0);
   --cta-fg: oklch(0.080 0.000 0);
   --cta-bg-hover: oklch(0.935 0.000 0);
+  --button-primary-bg-pressed: color-mix(in oklch, var(--cta-bg) 88%, var(--bg-0));
   --focus: oklch(0.840 0.140 245);
   --theme-accent: oklch(0.860 0.150 74);
   --brass-1: oklch(0.860 0.150 74);
@@ -425,6 +429,9 @@
   --stalled: oklch(0.820 0.140 310);
   --stalled-fg: oklch(0.880 0.130 310);
   --scroll-shadow: oklch(0 0 0 / 0.55);
+  --shadow-1: 0 1px 2px oklch(0 0 0 / 0.45);
+  --shadow-2: 0 6px 18px oklch(0 0 0 / 0.58);
+  --shadow-3: 0 16px 40px oklch(0 0 0 / 0.72);
   --k-1: oklch(0.820 0.105 0);
   --k-2: oklch(0.820 0.105 30);
   --k-3: oklch(0.820 0.105 60);
@@ -464,6 +471,7 @@
     --cta-bg: oklch(0.985 0.000 0);
     --cta-fg: oklch(0.080 0.000 0);
     --cta-bg-hover: oklch(0.935 0.000 0);
+    --button-primary-bg-pressed: color-mix(in oklch, var(--cta-bg) 88%, var(--bg-0));
     --focus: oklch(0.840 0.140 245);
     --theme-accent: oklch(0.860 0.150 74);
     --brass-1: oklch(0.860 0.150 74);
@@ -479,6 +487,9 @@
     --stalled: oklch(0.820 0.140 310);
     --stalled-fg: oklch(0.880 0.130 310);
     --scroll-shadow: oklch(0 0 0 / 0.55);
+    --shadow-1: 0 1px 2px oklch(0 0 0 / 0.45);
+    --shadow-2: 0 6px 18px oklch(0 0 0 / 0.58);
+    --shadow-3: 0 16px 40px oklch(0 0 0 / 0.72);
     --k-1: oklch(0.820 0.105 0);
     --k-2: oklch(0.820 0.105 30);
     --k-3: oklch(0.820 0.105 60);
@@ -518,6 +529,7 @@
   --cta-bg: oklch(0.100 0.000 0);
   --cta-fg: oklch(0.995 0.000 0);
   --cta-bg-hover: oklch(0.200 0.000 0);
+  --button-primary-bg-pressed: color-mix(in oklch, var(--cta-bg) 74%, var(--bg-0));
   --focus: oklch(0.400 0.165 245);
   --theme-accent: oklch(0.430 0.145 74);
   --brass-1: oklch(0.430 0.145 74);
@@ -533,6 +545,9 @@
   --stalled: oklch(0.390 0.145 310);
   --stalled-fg: oklch(0.330 0.150 310);
   --scroll-shadow: oklch(0.100 0.000 0 / 0.24);
+  --shadow-1: 0 1px 2px oklch(0.100 0.000 0 / 0.16);
+  --shadow-2: 0 6px 18px oklch(0.100 0.000 0 / 0.22);
+  --shadow-3: 0 16px 40px oklch(0.100 0.000 0 / 0.30);
   --k-1: oklch(0.350 0.115 0);
   --k-2: oklch(0.350 0.115 30);
   --k-3: oklch(0.350 0.115 60);
@@ -572,6 +587,7 @@
     --cta-bg: oklch(0.100 0.000 0);
     --cta-fg: oklch(0.995 0.000 0);
     --cta-bg-hover: oklch(0.200 0.000 0);
+    --button-primary-bg-pressed: color-mix(in oklch, var(--cta-bg) 74%, var(--bg-0));
     --focus: oklch(0.400 0.165 245);
     --theme-accent: oklch(0.430 0.145 74);
     --brass-1: oklch(0.430 0.145 74);
@@ -587,6 +603,9 @@
     --stalled: oklch(0.390 0.145 310);
     --stalled-fg: oklch(0.330 0.150 310);
     --scroll-shadow: oklch(0.100 0.000 0 / 0.24);
+    --shadow-1: 0 1px 2px oklch(0.100 0.000 0 / 0.16);
+    --shadow-2: 0 6px 18px oklch(0.100 0.000 0 / 0.22);
+    --shadow-3: 0 16px 40px oklch(0.100 0.000 0 / 0.30);
     --k-1: oklch(0.350 0.115 0);
     --k-2: oklch(0.350 0.115 30);
     --k-3: oklch(0.350 0.115 60);

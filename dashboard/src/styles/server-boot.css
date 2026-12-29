@@ -19,9 +19,11 @@
 
 .ap-boot-track {
   display: inline-flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--sp-1);
   font-size: var(--fs-16);
+  line-height: 1;
   color: var(--fg-3);
 }
 
@@ -31,4 +33,18 @@
 
 .ap-boot-dot.is-working {
   color: var(--brass-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-boot-glyph.is-working,
+  .ap-boot-dot.is-working {
+    animation: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .ap-boot-glyph.is-working,
+  .ap-boot-dot.is-working {
+    animation: none;
+  }
 }

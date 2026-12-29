@@ -17,12 +17,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
   color: var(--fg-2);
   font-size: var(--fs-11);
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 /* An edit row has one gutter, its -/+ marker: an Edit input carries no line numbers. */
@@ -34,4 +34,8 @@
 .source-edit .udiff-pair > span { min-width: 0; }
 .source-edit .udiff-pair .udiff-code { min-width: 0; }
 .source-edit-empty { padding-inline: var(--sp-2); color: var(--fg-2); }
-.source-edit .rich-code-btn[aria-pressed="true"] { background: var(--info-soft); color: var(--info-fg); }
+.source-edit .rich-code-btn[aria-pressed="true"] {
+  background: var(--info-soft);
+  border-color: var(--info-border);
+  color: var(--info-fg);
+}

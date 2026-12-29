@@ -14,6 +14,17 @@
   min-width: 0;
 }
 
+:root:not([data-dashboard-look]) .ap-l2-bar {
+  background:
+    linear-gradient(to right, var(--bg-1) 30%, transparent) left center / 24px 100%,
+    linear-gradient(to left, var(--bg-1) 30%, transparent) right center / 24px 100%,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center / 10px 100%,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center / 10px 100%,
+    var(--bg-1);
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll, scroll;
+}
+
 .ap-l2-bar .ap-seg {
   flex: 0 1 auto;
   max-width: 100%;
@@ -57,7 +68,20 @@
   color: var(--fg-1);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-3);
   overflow: hidden;
+  animation: ap-shortcuts-enter var(--t-fast) var(--ease-out);
+}
+
+@keyframes ap-shortcuts-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .ap-shortcuts-dialog :focus-visible:not(.ap-shortcuts-search) {
@@ -79,6 +103,8 @@
   margin: 0;
   font-size: var(--font-size-md);
   font-weight: 600;
+  letter-spacing: var(--track-heading, -0.015em);
+  line-height: var(--lh-tight);
   color: var(--fg-1);
 }
 
@@ -169,6 +195,11 @@
   gap: var(--sp-3);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-md);
+  transition: background-color var(--t-fast) var(--ease);
+}
+
+.ap-shortcuts-row:hover {
+  background: var(--bg-2);
 }
 
 .ap-shortcuts-row[data-kbd-active="true"] {
@@ -211,6 +242,14 @@
   color: var(--fg-3);
 }
 
+.ap-shortcuts-empty-msg {
+  margin: 0;
+}
+
+.ap-shortcuts-empty-clear {
+  margin-top: var(--sp-2);
+}
+
 .ap-shortcuts-foot {
   padding: var(--sp-2) var(--sp-4);
   border-top: 1px solid var(--line-1);
@@ -246,5 +285,32 @@
     align-items: flex-start;
     flex-direction: column;
     gap: var(--sp-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-shortcuts-dialog {
+    animation: none;
+  }
+
+  .ap-shortcuts-row {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .ap-shortcuts-dialog {
+    animation: none;
+  }
+
+  .ap-shortcuts-row {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ap-shortcuts-row[data-kbd-active="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

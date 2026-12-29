@@ -38,11 +38,11 @@ export function ChatPreviewModal({
   // propagating through the React portal to the row that opened it.
   return createPortal(html`
     <${DialogOverlay} labelledBy=${titleId} onClose=${onClose} initialFocusRef=${close}
-      overlayClass="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      panelClass="relative flex max-h-[92dvh] max-w-[92vw] min-w-0 flex-col overflow-auto rounded-[var(--radius-lg)] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
+      overlayClass="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--dialog-overlay-bg)] p-4 backdrop-blur-sm"
+      panelClass="relative flex max-h-[92dvh] max-w-[92vw] min-w-0 flex-col overflow-auto rounded-[var(--radius-xl)] border border-[var(--dialog-panel-border)] bg-[var(--dialog-panel-bg)] p-4 shadow-[var(--shadow-3)]"
     >
       <div className="contents" onClick=${(e: SyntheticEvent) => e.stopPropagation()}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line-1)] pb-3">
           <div className="min-w-0 flex-auto">
             <div id=${titleId} className="truncate text-sm font-semibold text-[var(--color-fg-primary)]">${title}</div>
             ${subtitle && html`

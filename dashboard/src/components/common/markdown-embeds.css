@@ -21,6 +21,11 @@
   width: 100%;
 }
 
+@keyframes masc-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
 .masc-media-slot[data-masc-media-state="loading"] {
   display: flex;
   align-items: center;
@@ -31,7 +36,9 @@
   padding: var(--sp-3);
   border-radius: var(--radius-sm);
   border: 1px dashed var(--line-1);
-  background: var(--bg-2);
+  background: linear-gradient(90deg, var(--bg-2) 0%, color-mix(in oklch, var(--bg-3) 80%, var(--bg-2)) 50%, var(--bg-2) 100%);
+  background-size: 200% 100%;
+  animation: masc-shimmer 1.6s var(--ease) infinite;
   color: var(--fg-3);
   font-size: var(--fs-12);
 }
@@ -98,12 +105,21 @@
   color: var(--fg-1);
   font-size: var(--fs-11);
   cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-.masc-media-retry:hover,
-.masc-media-retry:focus-visible {
+.masc-media-retry:hover {
   background: var(--bg-3);
   border-color: var(--line-3);
+  box-shadow: var(--shadow-1);
+}
+
+.masc-media-retry:focus-visible {
+  background: var(--bg-3);
+  border-color: var(--focus);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 /* Rich Structured Embed Cards (Wiki / Published Artifact) */
@@ -119,12 +135,13 @@
   color: var(--fg-1);
   text-decoration: none;
   min-height: 54px;
-  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
 .markdown-content a.masc-embed-card:hover {
   border-color: var(--info-border);
   background: var(--bg-2);
+  box-shadow: var(--shadow-1);
 }
 
 .markdown-content a.masc-embed-card:focus-visible {
@@ -132,7 +149,7 @@
   background: var(--bg-2);
   outline: 2px solid transparent;
   outline-offset: 2px;
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--focus) 40%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .masc-embed-card-head {
@@ -226,12 +243,21 @@
   background: var(--bg-1);
   color: var(--fg-1);
   text-decoration: none;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-.markdown-content a.masc-link-preview:hover,
+.markdown-content a.masc-link-preview:hover {
+  border-color: var(--focus);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-1);
+}
+
 .markdown-content a.masc-link-preview:focus-visible {
   border-color: var(--focus);
   background: var(--bg-2);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .masc-link-preview-copy {
@@ -278,8 +304,8 @@
 /* GitHub Alert Callouts (> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]) */
 .markdown-content blockquote.masc-callout {
   margin-block: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
   border-inline-start-width: 3px;
   background: var(--bg-2);
@@ -419,16 +445,23 @@
   max-width: min(560px, 100%);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   color: inherit;
   text-decoration: none;
-  transition: border-color var(--t-fast) var(--ease);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-.masc-link-preview:hover,
-.masc-link-preview:focus-visible {
+.masc-link-preview:hover {
   border-color: var(--line-3);
+  box-shadow: var(--shadow-1);
+}
+
+.masc-link-preview:focus-visible {
+  border-color: var(--focus);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .masc-link-preview-text {
@@ -476,4 +509,25 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .masc-media-slot[data-masc-media-state="loading"] {
+    animation: none;
+    background: var(--bg-2);
+  }
+  .masc-media-retry,
+  .markdown-content a.masc-embed-card,
+  .markdown-content a.masc-link-preview,
+  .masc-link-preview {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .masc-media-slot[data-masc-media-state="loading"] {
+  animation: none;
+  background: var(--bg-2);
+}
+:root[data-reduce-motion="on"] :is(.masc-media-retry, .markdown-content a.masc-embed-card, .markdown-content a.masc-link-preview, .masc-link-preview) {
+  transition: none;
 }

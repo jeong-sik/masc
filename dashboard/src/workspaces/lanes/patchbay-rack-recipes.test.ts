@@ -123,15 +123,17 @@ describe('choosing work recipes in the rack', () => {
     ])
   })
 
-  it('takes a shortage back to its count and retries the same event with fresh wiring only on request', async () => {
+  it.each([3, 1])('repairs a shortage for %i seats and retries the same event only on request', async required => {
     authSession.value = makeSignedInSession()
     const stalled = outJack('domain:verifier', 'verdict_stopped')
+    const before = inJack('group:builders', `quorum:${required}`)
+    const after = required > 1 ? inJack('group:builders', 'quorum:2') : inJack('keeper:coordinator', 'inbox')
     const destinations: string[] = []
     const rehearse = vi.fn<Rehearse>(async (_, request) => {
       const packet = parse(request.draftToml)
       const cable = (packet.cables as Array<{ id: string; from: string; to: string }>).find(c => c.from === stalled)!
       destinations.push(cable.to)
-      const kind = cable.to === inJack('group:builders', 'quorum:3') ? 'quorum_short' : 'wake'
+      const kind = cable.to === before ? 'quorum_short' : 'wake'
       const sample = { from: stalled, actor: null, producer: 'coordinator', effects: [{ kind, cables: [cable.id] }] }
       return ok(readRehearsal({
         kind: 'rehearsed', sample: { ...sample, goal_id: 'pilot' }, without_goal: { ...sample, goal_id: null },
@@ -147,18 +149,24 @@ describe('choosing work recipes in the rack', () => {
     select('recipe-to-1', 'group:builders')
     const last = within(q('recipe-to-1')!.closest('section')!)
     fireEvent.change(last.getByLabelText('수신 방식'), { target: { value: 'quorum' } })
-    fireEvent.change(last.getByLabelText('받을 인원'), { target: { value: '3' } })
+    fireEvent.change(last.getByLabelText('받을 인원'), { target: { value: String(required) } })
     click('recipe-trial')
     select('recipe-trial-from', stalled)
     select('recipe-trial-producer', 'coordinator')
     select('recipe-trial-goal', 'pilot')
     await act(async () => { click('recipe-trial-run') })
-    fireEvent.click(sheet.getByRole('button', { name: '기술 책임 배정 인원 조정' }))
-    const count = sheet.getByLabelText('받을 인원')
-    expect(count.closest('details')?.open).toBe(true)
-    expect(document.activeElement).toBe(count)
+    if (required > 1) {
+      fireEvent.click(sheet.getByRole('button', { name: '기술 책임 배정 인원 조정' }))
+      const count = sheet.getByLabelText('받을 인원')
+      expect(count.closest('details')?.open).toBe(true)
+      expect(document.activeElement).toBe(count)
+      fireEvent.change(count, { target: { value: '2' } })
+    } else {
+      fireEvent.click(sheet.getByRole('button', { name: '기술 책임 받는 곳 변경' }))
+      expect(document.activeElement).toBe(q('recipe-to-1'))
+      select('recipe-to-1', 'keeper:coordinator')
+    }
     expect(q('recipe-to-0')).toHaveProperty('value', 'keeper:auditor')
-    fireEvent.change(count, { target: { value: '2' } })
     click('recipe-trial')
     expect(q('recipe-trial-from')).toHaveProperty('value', stalled)
     expect(q('recipe-trial-producer')).toHaveProperty('value', 'coordinator')
@@ -166,7 +174,7 @@ describe('choosing work recipes in the rack', () => {
     expect(q('recipe-trial-results')).toBeNull()
     expect(rehearse).toHaveBeenCalledTimes(1)
     await act(async () => { click('recipe-trial-run') })
-    expect(destinations).toEqual([inJack('group:builders', 'quorum:3'), inJack('group:builders', 'quorum:2')])
+    expect(destinations).toEqual([before, after])
     expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
     expect(transport.savePatch).not.toHaveBeenCalled()
   })

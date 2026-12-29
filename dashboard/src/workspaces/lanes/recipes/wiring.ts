@@ -113,7 +113,13 @@ export function canSplit(routes: readonly Route[], ports: Ports) {
   return ports.verdictSource !== null && branches.has(verdictBranch.approved) && branches.has(verdictBranch.rejected)
 }
 
-export type RecipientField = 'failure' | `${'to' | 'count' | 'otherwise'}-${number}`
+type RecipientTarget = 'failure' | `${'to' | 'otherwise'}-${number}`
+type RecipientCount = `count-${number}`
+interface RecipientControls {
+  readonly target: RecipientTarget
+  readonly count: RecipientCount | null
+}
+export type RecipientField = RecipientTarget | RecipientCount
 export type Field = RecipientField | 'id' | 'goal' | 'panel' | 'split' | `${'include' | 'from' | 'guard' | 'watch'}-${number}`
 export interface Composition {
   readonly ok: true
@@ -122,7 +128,7 @@ export interface Composition {
   /** Only for the open sheet. A role is neither a grant nor persisted patch metadata. */
   readonly labels: ReadonlyMap<string, string>
   /** Only cables created here can take a trial back to a recipient field. */
-  readonly recipientFields: ReadonlyMap<string, RecipientField>
+  readonly recipientFields: ReadonlyMap<string, RecipientControls>
   /** Only the Switch built here has these two known branches. */
   readonly verdictSplit: { readonly id: string; readonly input: PatchbayCable } | null
 }
@@ -169,9 +175,9 @@ export function compose(options: {
   const utilities = split ? [...start.utilities, split] : start.utilities
   const cables = [...start.cables]
   const labels = new Map<string, string>()
-  const recipientFields = new Map<string, RecipientField>()
+  const recipientFields = new Map<string, RecipientControls>()
   const add = (label: string, from: string, to: string, rule: Route | null, goal?: string, gate?: Gate | null,
-    recipient?: RecipientField): string | null => {
+    recipient?: RecipientTarget): string | null => {
     const allowed = canConnectJacks(from, to, utilities, cables, { isAdmin, owned: !!base?.access?.owner })
     if (!allowed.ok) return rejectReasonCode(allowed.reason)
     const fresh = {
@@ -187,7 +193,10 @@ export function compose(options: {
     if (!wakeOptionsFor(fresh).some(opt => opt.mode === rule.wake)) return '이 경로에 맞는 전달 시점을 고르세요.'
     const input = parseInJack(to)
     if (input?.target.kind === 'group') {
-      recipientFields.set(fresh.id, recipient ?? (input.port.kind === 'group_quorum' ? `count-${rule.key}` : `to-${rule.key}`))
+      recipientFields.set(fresh.id, {
+        target: recipient ?? `to-${rule.key}`,
+        count: input.port.kind === 'group_quorum' && input.port.required > 1 ? `count-${rule.key}` : null,
+      })
     }
     cables.push({ ...fresh, wake: rule.wake, excludeActor: rule.excludeActor ?? fresh.excludeActor })
     return null

@@ -74,8 +74,9 @@ export function description(recipe: Recipe): string {
   return `업무안 ${recipe.id} · ${recipe.when}. ${recipe.stop}. 확인할 증거는 ${recipe.proof}입니다.`
 }
 
+type Field = 'id' | 'goal' | 'panel' | `${'include' | 'from' | 'to' | 'count'}-${number}`
 export type ComposeResult =
-  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly reason: string; readonly field?: Field }
   | { readonly ok: true; readonly patch: PatchbayPatch; readonly added: readonly PatchbayCable[] }
 
 export function compose(options: {
@@ -91,16 +92,16 @@ export function compose(options: {
   readonly goal?: string
 }): ComposeResult {
   const { ports, recipe, base, id, taken, isAdmin } = options
-  const refuse = (reason: string) => ({ ok: false as const, reason })
-  if (!base && !validatePatchSlug(id)) return refuse('패치 ID에 영문 소문자·숫자와 글자 사이 하이픈을 사용하세요. 최대 64자입니다.')
-  if (!base && taken.includes(id)) return refuse('이미 쓰는 패치 ID입니다. 새 이름을 정하세요.')
+  const refuse = (reason: string, field?: Field) => ({ ok: false as const, reason, field })
+  if (!base && !validatePatchSlug(id)) return refuse('패치 ID에 영문 소문자·숫자와 글자 사이 하이픈을 사용하세요. 최대 64자입니다.', 'id')
+  if (!base && taken.includes(id)) return refuse('이미 쓰는 패치 ID입니다. 새 이름을 정하세요.', 'id')
   const routes = options.routes.filter(row => row.included)
-  if (!routes.length) return refuse('배선할 연결을 한 개 이상 선택하세요.')
-  if (options.goal && !ports.goals.has(options.goal)) return refuse('선택한 목표가 목록에 없습니다. 범위를 다시 정하세요.')
+  if (!routes.length) return refuse('배선할 연결을 한 개 이상 선택하세요.', 'include-0')
+  if (options.goal && !ports.goals.has(options.goal)) return refuse('선택한 목표가 목록에 없습니다. 범위를 다시 정하세요.', 'goal')
   const selected = options.panel
   const panel = selected && options.panels.find(candidate => candidate.templateId === selected.templateId)
   if (selected && (!isAdmin || base || !panel || !routes.some(row => row.key === selected.route))) {
-    return refuse('선택한 심의를 사용할 수 없습니다. 심의 설정을 다시 확인하세요.')
+    return refuse('선택한 심의를 사용할 수 없습니다. 심의 설정을 다시 확인하세요.', 'panel')
   }
   const start: PatchbayPatch = base ?? {
     ...createEmptyPatch(id, recipe.title), description: description(recipe),
@@ -127,17 +128,18 @@ export function compose(options: {
   }
   for (const row of routes) {
     if (!row.source || !ports.from.get(row.signal)?.some(choice => choice.value === row.source)) {
-      return refuse(`${row.role}에 보낼 ‘${events[row.signal]}’ 출력을 고르거나 연결을 제외하세요.`)
+      return refuse(`${row.role} · ‘${events[row.signal]}’ 출력을 고르거나 연결을 제외하세요.`,
+        ports.from.has(row.signal) ? `from-${row.key}` : `include-${row.key}`)
     }
     const target = ports.targets.get(row.target)
-    if (!target) return refuse(`${row.role} · 받을 그룹이나 Keeper를 고르세요.`)
+    if (!target) return refuse(`${row.role} · 받을 그룹이나 Keeper를 고르세요.`, `to-${row.key}`)
     const to = destination(row, ports)
-    if (!to) return refuse('합동 인원은 1명 이상의 정수로 정하세요.')
+    if (!to) return refuse(`${row.role} · 합동 인원은 1명 이상의 정수로 정하세요.`, `count-${row.key}`)
     const goal = scopedSignals.has(row.signal) ? options.goal : undefined
     const error = panel && selected?.route === row.key
       ? add(row.source, panel.input, null, goal) ?? add(panel.settled, to, row) ?? add(panel.degraded, to, row)
       : add(row.source, to, row, goal)
-    if (error) return refuse(`${row.role} · ${error}`)
+    if (error) return refuse(`${row.role} · ${error}`, `include-${row.key}`)
   }
   const patch = { ...start, layout: undefined, selfRunningLoop: undefined, cables }
   return { ok: true, patch: { ...patch, toml: renderPatchToml(patch) }, added: cables.slice(base?.cables.length ?? 0) }

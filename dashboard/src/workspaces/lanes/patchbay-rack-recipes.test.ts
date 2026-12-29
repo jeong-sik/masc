@@ -63,11 +63,25 @@ describe('choosing work recipes in the rack', () => {
     expect(q('recipe-from-2')).toHaveProperty('disabled', true)
     expect(within(q('recipe-apply')!.closest('dialog')!).queryByRole('link')).toBeNull()
     select('recipe-goal', 'pilot')
+    click('recipe-fix')
+    expect(document.activeElement).toBe(q('recipe-to-0'))
     select('recipe-to-0', 'group:builders')
+    click('recipe-fix')
+    expect(document.activeElement).toBe(q('recipe-to-1'))
     select('recipe-to-1', 'group:reviewers')
     expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    click('recipe-fix')
+    expect(document.activeElement).toBe(q('recipe-include-2'))
     click('recipe-include-2')
     const first = within(q('recipe-to-0')!.closest('section')!)
+    fireEvent.change(first.getByLabelText('수신 방식'), { target: { value: 'quorum' } })
+    const count = first.getByLabelText('받을 인원')
+    fireEvent.change(count, { target: { value: '0' } })
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    click('recipe-fix')
+    expect(count.closest('details')?.open).toBe(true)
+    expect(document.activeElement).toBe(count)
+    fireEvent.change(count, { target: { value: '2' } })
     fireEvent.change(first.getByLabelText('전달 시점'), { target: { value: 'CARRY' } })
     fireEvent.click(first.getByLabelText('쉬는 멤버가 없으면 건너뛰기'))
     click('recipe-back')
@@ -88,7 +102,7 @@ describe('choosing work recipes in the rack', () => {
     const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
     expect(packet.patch).toMatchObject({ enabled: false, operator_authority: false })
     expect(packet.cables).toEqual([
-      expect.objectContaining({ from: submit, to: inJack('group:builders', 'dispatch_one'), wake: 'carry',
+      expect.objectContaining({ from: submit, to: inJack('group:builders', 'quorum:2'), wake: 'carry',
         gate: 'group_has_idle:builders', exclude_actor: true, when: 'goal:pilot' }),
       expect.objectContaining({ from: submit, to: inJack('group:reviewers', 'dispatch_one') }),
     ])

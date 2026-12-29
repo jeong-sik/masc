@@ -193,7 +193,6 @@
 .pb-recipe-nav { justify-content: start; }
 .pb-recipe-column { max-width: 56rem; margin-inline: auto; }
 .pb-recipe-column > button { justify-self: start; }
-.pb-recipe-column .pb-recipe-overview { border: 0; }
 .pb-recipe-controls {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
@@ -243,6 +242,11 @@
   .pb-recipe-actions .pb-btn { flex: 1 1 auto; }
   .pb-recipe-flow li, .pb-recipe-start, .pb-recipe-proof, .pb-recipe-exception { gap: var(--sp-2); }
   .pb-recipe-nav h3 { flex: 1; font-size: var(--fs-14); }
+}
+
+@container pb-recipes (width < 25rem) {
+  .pb-recipe-pair { grid-template-columns: minmax(0, 1fr); }
+  .pb-recipe-actions .pb-btn { padding-inline: var(--sp-2); }
 }
 
 @media (max-height: 34rem) {

@@ -678,12 +678,13 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     fireEvent.click(host)
     expect(writes).toEqual([])
     fireEvent.click(submit)
-    await vi.waitFor(() => expect(writes).toHaveLength(1))
+    await form.findByTestId('addon-create-declaration-error')
+    expect(writes).toHaveLength(1)
     expect(parseToml(writes[0]!)).toMatchObject({
       manifest_path: manifest, operator_authority: true, enabled: false,
       binding: { sources: [{ source_id: 'contracts', kind: 'snapshot_file', path: register }] },
     })
-    await vi.waitFor(() => expect(submit.disabled).toBe(false))
+    expect(submit.disabled).toBe(false)
     expect(path.value).toBe(register)
     fireEvent.input(form.getByLabelText('매니페스트 경로'), { target: { value: '/packages/another/lane.toml' } })
     expect(parseToml(file.value).binding).toEqual({ sources: [] })

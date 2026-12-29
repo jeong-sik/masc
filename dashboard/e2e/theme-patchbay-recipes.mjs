@@ -16,7 +16,7 @@ export async function checkRecipeExample({ page, example, size, capture }) {
     const overflow = await library.evaluate(root => [document.documentElement, root,
       ...root.querySelectorAll('.pb-recipe-scroll,.pb-recipe-results,.pb-recipe-actions,.pb-recipe-controls'),
     ].filter(node => node.clientWidth && node.scrollWidth > node.clientWidth + 1).map(node => node.className))
-    await capture(page, size + '-recipes-' + name)
+    await capture(library, size + '-recipes-' + name)
     assert.deepEqual(overflow, [], 'Horizontal scrolling would hide controls in ' + name)
   }
   await control('search').waitFor()
@@ -34,6 +34,8 @@ export async function checkRecipeExample({ page, example, size, capture }) {
   await activate('configure')
   assert(await control('apply').isDisabled())
   await choose('goal', 'rollout')
+  await activate('fix')
+  assert(await control('to-0').evaluate(el => document.activeElement === el))
   await choose('to-0', 'group:legal')
   await choose('to-1', 'group:finance')
   await choose('to-2', 'keeper:coordinator')

@@ -31,7 +31,7 @@ function Endpoint({ label, id, choices, value, onPick }: {
     <div className="pb-recipe-field">
       <label>
         <span>${label}</span>
-        <select value=${value} data-testid=${id} disabled=${!choices.length}
+        <select value=${value} name=${id} data-testid=${id} disabled=${!choices.length}
           aria-invalid=${lost} onChange=${(e: Change) => { onPick(e.currentTarget.value); setQuery('') }}>
           <option value="">${choices.length ? '선택하세요' : '사용 가능한 항목 없음'}</option>
           ${lost && html`<option value=${value} disabled>목록에서 사라짐 · 다시 선택</option>`}
@@ -63,7 +63,7 @@ function groupSettings(row: Route, target: Target, change: (fields: Partial<Rout
     </label>
     ${row.delivery === 'quorum' && html`
       <label>받을 인원
-        <input type="number" min="1" step="1" value=${row.count}
+        <input type="number" min="1" step="1" name=${`recipe-count-${row.key}`} value=${row.count}
           onChange=${(e: Input) => change({ count: e.currentTarget.value })} />
       </label>
     `}
@@ -81,25 +81,28 @@ function groupSettings(row: Route, target: Target, change: (fields: Partial<Rout
   `
 }
 
-export function RouteEditor({ row, ports, recipients, change, panel }: {
+export function RouteEditor({ row, ports, recipients, change, panel, setup }: {
   readonly row: Route
   readonly ports: Ports
   readonly recipients: readonly Target[]
   readonly change: (fields: Partial<Route>) => void
   readonly panel: boolean
+  readonly setup: string | null
 }) {
   const target = ports.targets.get(row.target)
   const sources = ports.from.get(row.signal) ?? []
   return html`
     <section className="pb-recipe-route" aria-label=${row.role} data-included=${row.included}>
       <label className="pb-recipe-check">
-        <input type="checkbox" checked=${row.included} data-testid=${`recipe-include-${row.key}`}
+        <input type="checkbox" checked=${row.included} name=${`recipe-include-${row.key}`} data-testid=${`recipe-include-${row.key}`}
           onChange=${(e: Input) => change({ included: e.currentTarget.checked })} />
         <strong>${row.role}</strong>
         <span>${events[row.signal]}${panel ? ' → Fusion' : ''}</span>
       </label>
       ${row.included && html`
         <div className="pb-recipe-controls">
+          <${Endpoint} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${recipients}
+            value=${row.target} onPick=${(value: string) => change({ target: value, idleOnly: false, delivery: 'dispatch_one' })} />
           <label>보낼 사건
             <select value=${row.signal} data-testid=${`recipe-event-${row.key}`}
               onChange=${(e: Change) => {
@@ -113,14 +116,17 @@ export function RouteEditor({ row, ports, recipients, change, panel }: {
           </label>
           <${Endpoint} key=${row.signal} label="출력" id=${`recipe-from-${row.key}`} choices=${sources}
             value=${row.source} onPick=${(source: string) => change({ source })} />
-          <${Endpoint} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${recipients}
-            value=${row.target} onPick=${(value: string) => change({ target: value, idleOnly: false, delivery: 'dispatch_one' })} />
         </div>
-        ${!sources.length && html`<p className="pb-recipe-warn" role="status">
-          ${row.signal === 'reviews'
-            ? 'review_state 출력이 없습니다. 합의 대조 모듈이 제공하는 출력을 연결하거나 이 단계를 제외하세요.'
-            : '이 사건을 내보내는 출력이 보이지 않습니다. 설정과 권한을 확인하거나 다른 사건을 선택하세요.'}
-        </p>`}
+        ${!sources.length && html`
+          <p className="pb-recipe-warn" role="status">
+            ${row.signal === 'reviews'
+              ? '합의 대조 출력이 없습니다. 운영자가 review-join에 원장을 연결하고 켜야 합니다. 지금은 이 알림만 제외할 수 있습니다.'
+              : '이 사건을 내보내는 출력이 보이지 않습니다. 설정과 권한을 확인하거나 다른 사건을 선택하세요.'}
+          </p>
+          ${row.signal === 'reviews' && setup && html`
+            <a className="pb-btn" href=${setup} target="_blank" rel="noopener">Add-on 설정 열기 ↗</a>
+          `}
+        `}
         <details>
           <summary>전달 설정 · ${WAKE_OPTIONS.find(opt => opt.mode === row.wake)?.label}
             ${target?.group && ` · ${deliveries.find(d => d.key === row.delivery)?.name}`}

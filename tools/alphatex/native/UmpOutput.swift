@@ -201,7 +201,9 @@ final class UmpOutput {
         defer { storage.deallocate() }
         let list = storage.assumingMemoryBound(to: MIDIEventList.self), packet = MIDIEventListInit(list, wire == .midi1 ? ._1_0 : ._2_0)
         try payload.withUnsafeBufferPointer { buffer in
-            guard MIDIEventListAdd(list, capacity, packet, 0, buffer.count, buffer.baseAddress!) != nil else { throw MidiFailure("UMP event list cannot hold a complete message") }
+            // CoreMIDI returns null when the list is full, but declares the pointer nonnull.
+            let added = MIDIEventListAdd(list, capacity, packet, 0, buffer.count, buffer.baseAddress!)
+            guard UInt(bitPattern: added) != 0 else { throw MidiFailure("UMP event list cannot hold a complete message") }
             // Only due events are submitted: no future CoreMIDI work survives stop.
             try checked(MIDISendEventList(port, destination.endpoint, list), "send captured UMP")
         }

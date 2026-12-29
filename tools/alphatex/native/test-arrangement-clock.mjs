@@ -47,6 +47,8 @@ final class FakeAU {
  }
 }
 final class FakeMixer {let auAudioUnit=FakeAU()}
+func addRenderObserver(_ node:FakeMixer,_ observer:@escaping AURenderObserver)->Int{node.auAudioUnit.token(byAddingRenderObserver:observer)}
+func removeRenderObserver(_ node:FakeMixer,_ token:Int){node.auAudioUnit.removeRenderObserver(token)}
 
 ${future}
 ${command}
@@ -54,7 +56,8 @@ struct FakePractice {let countInSeconds:Double;let duration:Double;var loop:Loop
 struct FakeLoop {let duration=1.0}
 struct FakePlan { var duration=1.0;let captured=false;var clocked=false;var practice:FakePractice?=nil;var loop:FakeLoop?=nil }
 struct FakeRegion { var id="region-1";var startSeconds=0.0;var pulseClock:Bool?=nil;var pulseLoopUnit:Int64?=nil }
-final class FakePlayer { var lastRenderTime:AVAudioTime?=AVAudioTime(hostTime:reviewHost);var preparation:(()->Void)?;var plays=0;var whens:[UInt64]=[];func prepare(withFrameCount:UInt32){preparation?()};func play(at:AVAudioTime){plays+=1;whens.append(at.hostTime)} }
+final class FakePlayer { var lastRenderTime:AVAudioTime?=AVAudioTime(hostTime:reviewHost);var preparation:(()->Void)?;var plays=0;var whens:[UInt64]=[];func prepare(withFrameCount:UInt32){preparation?()};var refuses=false;func play(at:AVAudioTime)throws{if refuses{throw AudioFailure("player refused to start")};plays+=1;whens.append(at.hostTime)} }
+func play(_ player:FakePlayer,at when:AVAudioTime)throws{try player.play(at:when)}
 final class FakeVoice {
  var region=FakeRegion();let player=FakePlayer();let capacity:UInt32=257;var end=1.0, prepares=0, stops=0;var positions:[Double]=[];var completion:(()->Void)?
  func prepare(from seconds:Double,finished:@escaping()->Void,failed:@escaping(Error)->Void)throws->Bool{prepares+=1;positions.append(seconds);completion=finished;return seconds<end}
@@ -93,6 +96,10 @@ precondition(ahead.anchor>preparedRender && ahead.midi!.runs==[AudioConvertHostT
 let missing=Probe();missing.voices[0].player.lastRenderTime=nil
 try missing.schedule(from:0,playing:true)
 precondition(missing.voices[0].player.plays==0 && missing.failures==1 && missing.state == .stopped)
+// A player that cannot start ends playback before MIDI runs.
+let refused=Probe();refused.midi=FakeMidi();refused.voices[0].player.refuses=true
+try refused.schedule(from:0,playing:true)
+precondition(refused.state == .stopped && refused.failures==1 && refused.midi!.runs.isEmpty && refused.published==0)
 // No player/MIDI may start until a successful render from this generation.
 let pending=Probe();pending.plan.practice=FakePractice(countInSeconds:0.6,duration:0.4)
 pending.midi=FakeMidi();pending.engine.autoRender=false

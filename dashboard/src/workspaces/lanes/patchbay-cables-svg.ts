@@ -516,12 +516,15 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     }
   }
 
+  // A hidden chassis first measures zero. Without explicit dimensions
+  // an SVG can contribute its own default size to the next scrollWidth
+  // and scrollHeight, keeping a narrow rack wider than its sockets.
   return html`
     <svg
       className="pb-cables-svg"
       data-testid="patchbay-cables-svg"
-      width=${layout.width || undefined}
-      height=${layout.height || undefined}
+      width=${layout.width}
+      height=${layout.height}
       viewBox=${layout.width > 0 && layout.height > 0 ? `0 0 ${fmt(layout.width)} ${fmt(layout.height)}` : undefined}
       aria-label="연결 케이블"
     >

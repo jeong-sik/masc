@@ -69,6 +69,15 @@ export async function checkPatchbayExample({ page, example, size, capture }) {
   await outcome('matched')
 
   await go('한 가닥 잇기')
+  // This rack was mounted while hidden. Check the empty overlay before
+  // attaching the first wire, which causes another socket measurement.
+  const surface = page.locator('.chassis .pb-cables-svg')
+  await surface.waitFor({ state: 'visible' })
+  assert(await surface.evaluate(svg => {
+    const box = svg.getBoundingClientRect()
+    const rack = svg.parentElement.getBoundingClientRect()
+    return Math.abs(box.width - rack.width) <= 1 && Math.abs(box.height - rack.height) <= 1
+  }), 'The empty cable layer must fit the visible rack')
   const wire = page.locator('[data-pb-wire]')
   const condition = page.getByRole('combobox', { name: '통과 조건' })
   // A straight vertical path has a zero-width geometry box, even with a
@@ -256,6 +265,18 @@ export async function checkPatchbayComparison({ page, example, size, capture }) 
   const choose = (name, value) => page.getByRole('combobox', { name, exact: true }).selectOption(value)
   const currentDevice = name => size === 'phone' ? [name + ' · 휴대폰', 320, 720] : [name + ' · 데스크톱', 1440, 900]
   await shot(currentDevice('상하 배선'), currentDevice('좌우 배선'))
+  if (size === 'phone') {
+    for (const name of ['기준 화면', '함께 보기']) {
+      const picker = page.getByRole('combobox', { name, exact: true })
+      await picker.scrollIntoViewIfNeeded()
+      assert(await picker.evaluate(select => {
+        const { left, right, top, height } = select.getBoundingClientRect()
+        const arrow = document.elementFromPoint(right - 8, top + height / 2)
+        return left >= 0 && right <= innerWidth && arrow === select
+      }), 'The picker arrow must be reachable on the phone for ' + name)
+    }
+    await page.evaluate(() => window.scrollTo(0, 0))
+  }
   await capture(page, size + '-patchbay-comparison-layout')
   const dialog = page.getByRole('dialog')
   const enlarged = async index => {

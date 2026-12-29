@@ -227,6 +227,9 @@ dialog img { display: block; }
   .presets button { padding-inline: 2px; font-size: var(--fs-13); }
   .presets p { grid-column: 1 / -1; }
   .compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* The two pickers share a row. The wrapping form's 13rem minimum
+     would make the second picker wider than its grid column in WebKit. */
+  .compare label { min-width: 0; }
   .compare label:nth-child(3) { grid-column: 1 / -1; grid-template-columns: auto 1fr; align-items: center; gap: var(--sp-3); }
   .viewer { width: min(94vw, 100%); font-size: var(--fs-13); }
 }

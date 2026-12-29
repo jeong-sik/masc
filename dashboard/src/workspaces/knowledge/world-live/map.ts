@@ -33,6 +33,10 @@ export function legendFor(id: PictureId) {
 }
 
 export function report(district: District, place: Place) {
+  if (district.reportRead) {
+    const unit = place === 'turn' ? '명' : '건'
+    return `${district.reportRead.records.length}${unit} · 갱신 중`
+  }
   switch (district.state) {
     case 'unavailable': return '확인 불가'
     case 'loading': return '읽는 중'
@@ -67,6 +71,12 @@ export function choose(row: RecordView): Selection {
   return { place: row.place, key: row.key }
 }
 
+/** Enter the archive on one record. Following a moving lead is opt-in. */
+export function openPlace(scene: Scene, place: Place): Selection {
+  const first = scene[place].records[0]
+  return place === 'memory' && first ? choose(first) : { place, key: null }
+}
+
 export function WorldMap({ scene, picture, pick, select, citation }: View & { citation: Citation | null }) {
   const focus = findFocus(scene, pick)
   const links = focus ? trail(scene, focus) : []
@@ -75,9 +85,10 @@ export function WorldMap({ scene, picture, pick, select, citation }: View & { ci
   const names = namesFor(picture)
   // The digest follows the latest preview. The people stay put while a
   // visitor reaches for one, even if another Keeper reports a token.
-  const cast = [...scene.turn.records].sort((a, b) => a.title.localeCompare(b.title))
+  const reading = pick?.place === 'memory'
+  const cast = reading ? [] : [...scene.turn.records].sort((a, b) => a.title.localeCompare(b.title))
   const cited = citation && scene[citation.source.place].records.find(row => row.key === citation.source.key)
-  return html`<section aria-label="세계 지도">
+  return html`<section aria-label="세계 지도" data-reading=${reading}>
     <div className="wl-panorama">
       <svg className="wl-routes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         ${connected.includes('turn') && connected.includes('task') &&
@@ -89,14 +100,17 @@ export function WorldMap({ scene, picture, pick, select, citation }: View & { ci
         const district = scene[place]
         const caption = report(district, place)
         const linked = links.find(row => row.place === place) ?? group.find(row => row.place === place)
+        const pending = !!district.reportRead
         return html`<button key=${place} type="button" className="wl-place" data-place=${place}
           data-lit=${district.records.length > 0} data-linked=${connected.includes(place)}
+          aria-disabled=${pending}
           aria-pressed=${pick?.place === place}
           aria-description=${cited?.place === place ? `해설의 근거 ${citation?.number} · ${cited.title}` : undefined}
           aria-label=${`${names[place]} · ${PLACES[place]} · ${caption}`}
           onClick=${() => {
+            if (pending) return
             if (cited?.place === place) select(choose(cited))
-            else select(linked && pick?.place !== place ? choose(linked) : { place, key: null })
+            else select(linked && pick?.place !== place ? choose(linked) : openPlace(scene, place))
           }}>
           ${cited?.place === place && html`<span className="wl-pin">근거 ${citation?.number}</span>`}
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${GLYPHS[place]} /></svg>
@@ -106,9 +120,16 @@ export function WorldMap({ scene, picture, pick, select, citation }: View & { ci
         </button>`
       })}
     </div>
-    ${cast.length > 0 && html`<div className="wl-cast" role="group" aria-label="활동 중인 Keeper">
+    ${!reading && html`<div className="wl-cast" role="group" aria-label="활동 중인 Keeper"
+      aria-busy=${scene.turn.state === 'stale' || scene.turn.state === 'loading'}>
+      ${cast.length === 0 && html`<small>${scene.turn.state === 'ready'
+        ? scene.turn.note ?? '지금 활동 중인 Keeper가 없습니다.'
+        : `Keeper 활동 · ${report(scene.turn, 'turn')}`}</small>`}
       ${cast.map(row => html`<button type="button" key=${row.key} aria-pressed=${focus?.key === row.key}
-        className="wl-person" data-linked=${group.includes(row) || cited === row} onClick=${() => select(choose(row))}>
+        className="wl-person" data-linked=${group.includes(row) || cited === row}
+        aria-disabled=${!!scene.turn.reportRead} onClick=${() => {
+          if (!scene.turn.reportRead) select(choose(row))
+        }}>
         <span aria-hidden="true"><${KeeperBadge} variant="sigil" id=${row.title} size="md" /></span>
         <span><b>${row.title}</b><small>${row.line}</small></span>
       </button>`)}

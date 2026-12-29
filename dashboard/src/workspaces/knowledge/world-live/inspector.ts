@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
@@ -8,10 +8,10 @@ import { isDismissEscape } from '../../../lib/keyboard'
 import { matchesSearchQuery } from '../../../lib/shortcut-search'
 import { labelForWorldEdgeKind } from '../memory-graph-model'
 import { goalPhaseLabel } from '../../work/types'
-import { choose, namesFor, report, type View } from './map'
+import { choose, namesFor, openPlace, report, type View } from './map'
 import { findFocus, laterChange } from './narration'
 import { relatedMemory } from './current-memory'
-import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type RecordView } from './scene'
+import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type RecordView } from './scene'
 
 const PAGE = 8
 
@@ -43,12 +43,13 @@ function Digest({ scene, select }: View) {
       const row = district.records[0]
       const work = row && place === 'turn' ? trail(scene, row).slice(1) : []
       return html`<li key=${place}>
-        <button type="button" onClick=${() => select({ place, key: null })}>
+        <button type="button" aria-disabled=${!!district.reportRead}
+          onClick=${() => { if (!district.reportRead) select(openPlace(scene, place)) }}>
           <small>${PLACES[place]}</small>
           <span>${row && (place === 'task' || place === 'goal') ? html`<${WorkStates} records=${district.records} />`
             : row ? html`<b>${row.title}</b> · ${row.line}
             ${work.length > 0 && ` · ${work.map(item => item.title).join(' → ')}`}` : report(district, place)}</span>
-          ${row && place !== 'task' && timestamp(row)}
+          ${district.reportRead ? html`<small>갱신 중</small>` : row && place !== 'task' && timestamp(row)}
         </button>
         ${district.note && html`<small>${district.note}</small>`}
       </li>`
@@ -95,27 +96,92 @@ function Selected({ scene, row, select }: Reading) {
       })}
     </div>`}
     <div className="wl-actions">
-      <a href=${row.href}>${PLACES[row.place]}에서 열기 →</a>
+      <a href=${scene[row.place].reportRead ? undefined : row.href}
+         aria-disabled=${!!scene[row.place].reportRead}>${PLACES[row.place]}에서 열기 →</a>
       <${Replacements} scene=${scene} row=${row} select=${select} />
       ${links.map(link => html`<button type="button" key=${link.key} className="btn-ghost btn-sm"
-        onClick=${() => select(choose(link))}>${PLACES[link.place]} · ${link.title}</button>`)}
+        disabled=${!!scene[link.place].reportRead} onClick=${() => select(choose(link))}>${PLACES[link.place]} · ${link.title}</button>`)}
     </div>
     ${group.length > 0 && html`<div className="wl-actions">
       <small>${row.place === 'task' ? '이 Task로 턴을 시작한 Keeper' : '이 Goal에 연결된 Task'}</small>
       ${group.map(link => html`<button type="button" className="btn-ghost btn-sm" key=${link.key}
-        onClick=${() => select(choose(link))}>${link.title} · ${link.line}</button>`)}
+        disabled=${!!scene[link.place].reportRead} onClick=${() => select(choose(link))}>${link.title} · ${link.line}</button>`)}
     </div>`}
   </article>`
 }
 
+// A private record must leave the DOM during revalidation. Keep only the
+// reading position, keyed by the selected record or the search term.
+function useReadingPosition(identity: string | null, available: boolean, page?: {
+  readonly rows: readonly RecordView[]
+  readonly count: number
+  readonly show: (count: number) => void
+}) {
+  const { rows, count, show } = page ?? {}
+  const ref = useRef<HTMLDivElement>(null)
+  const position = useRef<{
+    identity: string | null; top: number
+    anchor?: { key: string; offset: number; remaining: number }
+  } | null>(null)
+  function onScroll() {
+    const box = ref.current
+    if (!available || !box) return
+    const top = box.scrollTop
+    const list = top > 0 && box.querySelector('ol')
+    if (list && rows) {
+      const start = box.getBoundingClientRect().top
+      const index = Array.from(list.children).findIndex(child => child.getBoundingClientRect().bottom > start)
+      const element = list.children[index]
+      const row = rows[index]
+      if (element && row) {
+        position.current = { identity, top, anchor: {
+          key: row.key, offset: element.getBoundingClientRect().top - start, remaining: list.children.length - index,
+        } }
+        return
+      }
+    }
+    position.current = { identity, top }
+  }
+  useLayoutEffect(() => {
+    const box = ref.current
+    const last = position.current
+    if (!box || !available || !last) return
+    if (identity !== last.identity) {
+      position.current = null
+      box.scrollTop = 0
+      return
+    }
+    const { anchor } = last
+    if (anchor && rows && show && count !== undefined) {
+      const index = rows.findIndex(row => row.key === anchor.key)
+      // After a burst, even the first visible record can have left the
+      // rendered page. Restore its tail before measuring the scroll offset.
+      const through = Math.min(rows.length, index + anchor.remaining)
+      if (index >= 0 && through > count) {
+        show(through)
+        return
+      }
+      const element = box.querySelector('ol')?.children[index]
+      if (element) {
+        box.scrollTop += element.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset
+        return
+      }
+    }
+    box.scrollTop = last.top
+  }, [identity, available, rows, count, show])
+  return { ref, onScroll }
+}
+
+type Search = { searchRef: RefObject<HTMLInputElement | null> }
+
 // Filtering only changes this list. It never changes the records an open
 // question is about, and the search text never travels to the guide.
-function RecordQueue({ rows, focus, select, memory, history }: Pick<View, 'select'> & {
-  rows: readonly RecordView[]; focus: RecordView | null; memory: boolean; history: boolean
+function RecordQueue({ district, focus, select, memory, history, searchRef }: Pick<View, 'select'> & Search & {
+  district: District; focus: RecordView | null; memory: boolean; history: boolean
 }) {
+  const { records: rows, state } = district
   const [count, setCount] = useState(PAGE)
   const [filter, setFilter] = useState('')
-  const searchRef = useRef<HTMLInputElement>(null)
   const term = filter.trim().normalize()
   const found = useMemo(() => {
     if (!term) return rows
@@ -123,49 +189,55 @@ function RecordQueue({ rows, focus, select, memory, history }: Pick<View, 'selec
     return rows.filter(row => matchesSearchQuery(term,
       [row.line, row.title, row.before, row.opposing, row.detail].map(text => text?.normalize())))
   }, [rows, term, history])
-  // A short result or an incoming read must not unmount a focused search.
-  if (!memory && rows.length === 0) return null
-  return html`<div>
-    ${memory && html`<div className="wl-flex">
+  const scroll = useReadingPosition(term, state === 'ready' || !!district.reportRead, { rows: found, count, show: setCount })
+  const busy = state === 'stale' || state === 'loading'
+  function filterBy(value: string) {
+    setFilter(value)
+    setCount(PAGE)
+  }
+  if (!memory && (rows.length === 0 || (rows.length === 1 && focus))) return null
+  return html`<div className="wl-index">
+    ${memory && html`<div className="wl-flex wl-filter">
       <input ref=${searchRef} type="search" enterKeyHint="search" aria-label=${history ? '변경 목록 검색' : '현재 기억 검색'}
         data-shortcut-search="true" placeholder=${history ? '내용, Keeper, 기록 번호로 찾기' : '내용이나 Keeper로 찾기'} value=${filter}
-        onChange=${(event: ChangeEvent<HTMLInputElement>) => {
-          setFilter(event.currentTarget.value)
-          setCount(PAGE)
-        }}
+        onChange=${(event: ChangeEvent<HTMLInputElement>) => filterBy(event.currentTarget.value)}
         onKeyDown=${(event: KeyboardEvent<HTMLInputElement>) => {
           if (isDismissEscape(event) && filter !== '') {
             event.preventDefault()
             event.stopPropagation()
-            setFilter('')
-            setCount(PAGE)
+            filterBy('')
           }
         }} />
-      ${rows.length > 0 && html`<small role="status">${term ? `검색 결과 ${found.length}건` : `전체 ${rows.length}건`}</small>`}
+      <small role="status">${state !== 'ready' ? report(district, 'memory')
+        : term ? `검색 결과 ${found.length}건` : `전체 ${rows.length}건`}</small>
     </div>`}
-    ${term && found.length === 0 && html`<div className="wl-flex">
-      <p>검색 조건에 맞는 기록이 없습니다.</p>
-      <button type="button" className="btn-ghost btn-sm" onClick=${() => {
-        setFilter('')
-        setCount(PAGE)
-        searchRef.current?.focus()
-      }}>검색어 지우기</button>
-    </div>`}
-    ${(rows.length > 1 || !focus || term) && found.length > 0 && html`<ol className="wl-queue" aria-label="기록 목록">
-      ${found.slice(0, count).map(row => html`<li key=${row.key}>
-        <button type="button" aria-pressed=${focus === row} onClick=${() => select(choose(row))}>
-          <span>${row.title}</span> <small>${row.line} ${timestamp(row)}</small>
-        </button>
-      </li>`)}
-    </ol>`}
-    ${count < found.length && html`<button type="button" className="btn-ghost btn-sm"
-      onClick=${() => setCount(count + PAGE)}>기록 더 보기</button>`}
+    <div className="wl-results" ...${scroll} aria-busy=${busy}>
+      ${memory && state !== 'ready' && html`<p className="wl-empty">${busy
+        ? '공유 기억과 원장을 대조하고 있습니다.' : '기억을 읽지 못했습니다. 다시 읽기를 눌러 주세요.'}</p>`}
+      ${memory && state === 'ready' && !found.length && (term ? html`<div className="wl-empty">
+        <p>검색 조건에 맞는 기록이 없습니다.</p>
+        <button type="button" className="btn-ghost btn-sm" onClick=${() => {
+          filterBy('')
+          searchRef.current?.focus()
+        }}>검색어 지우기</button>
+      </div>` : html`<p className="wl-empty">${history ? '이 기간에 확인할 수 있는 변경이 없습니다.' : '현재 표시할 기억이 없습니다.'}</p>`)}
+      ${found.length > 0 && html`<ol className="wl-queue" aria-label="기록 목록">
+        ${found.slice(0, count).map(row => html`<li key=${row.key}>
+          <button type="button" aria-pressed=${focus === row} aria-disabled=${!!district.reportRead}
+            onClick=${() => { if (!district.reportRead) select(choose(row)) }}>
+            <span>${row.title}</span> <small>${row.line} ${timestamp(row)}</small>
+          </button>
+        </li>`)}
+      </ol>`}
+      ${count < found.length && html`<button type="button" className="btn-ghost btn-sm"
+        onClick=${() => setCount(count + PAGE)}>기록 더 보기</button>`}
+    </div>
   </div>`
 }
 
-export function Inspector(props: View) {
-  const { scene, picture, pick, select } = props
-  if (!pick) return html`<${Digest} ...${props} />`
+function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omit<View, 'pick'> & Search & {
+  pick: NonNullable<View['pick']>; showConflicts: () => void
+}) {
   const { place } = pick
   const district = scene[place]
   const rows = district.records
@@ -176,51 +248,78 @@ export function Inspector(props: View) {
   const memory = place === 'memory'
   const history = memory && district.memoryScope !== 'current'
   const later = history && pick.key && focus ? laterChange(scene, focus, pick.compareTo) : null
-  return html`<section aria-label="장소 기록">
+  const scroll = useReadingPosition(pick.key ?? focus?.key ?? null, district.state === 'ready' || !!district.reportRead)
+  const queue = html`<${RecordQueue} key=${district.memoryScope} district=${district} focus=${focus}
+    select=${select} memory=${memory} history=${history} searchRef=${searchRef} />`
+  return html`<section className=${memory ? 'wl-archive' : undefined} aria-label="장소 기록">
     <div className="wl-flex">
-      <h2>${namesFor(picture)[place]} · ${memory && !history ? '현재 공유 기억' : PLACES[place]}</h2>
       <div className="wl-actions">
-        ${memory && html`<button type="button" className="btn-ghost btn-sm" aria-pressed=${Boolean(pick.collection)}
-          onClick=${() => select(pick.collection ? { place: 'memory', key: null } : { place: 'memory', key: null, collection: true })}>
-          기억 전체 선택</button>`}
+        <h2>${namesFor(picture)[place]} · ${memory && !history ? '현재 공유 기억' : PLACES[place]}</h2>
+        ${(place === 'turn' || place === 'goal' || place === 'task') && html`<small className="wl-observation"
+          aria-hidden=${!district.reportRead}>마지막 조회 · 갱신 중</small>`}
+        ${history && html`<${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />`}
+      </div>
+      <div className="wl-actions">
+        ${memory && html`<button type="button" className="btn-ghost btn-sm" onClick=${showConflicts}>충돌 원문 대조 ↓</button>`}
         <button type="button" className="btn-ghost btn-sm" onClick=${() => select(null)}>전체 장면</button>
       </div>
     </div>
-    ${history && html`<div className="wl-flex">
-      <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
-      ${!pick.collection && html`<div className="wl-actions">
-        <button type="button" className="btn-ghost btn-sm" disabled=${!older}
-          onClick=${() => older && select(choose(older))}>← 이전 기록</button>
-        <button type="button" className="btn-ghost btn-sm" disabled=${!newer}
-          onClick=${() => newer && select(choose(newer))}>다음 기록 →</button>
-      </div>`}
-    </div>`}
-    ${district.memoryPeriod && html`<p><small>현재 권한으로 읽을 수 있는 보존 기록만 집계합니다.<br />
-      ${observedChanges(district.memoryPeriod)}</small></p>`}
-    ${district.note && html`<small>${district.note}</small>`}
-    ${pick.key && html`<div className="wl-flex">
-      <small>${!history ? '기록을 선택했습니다.' : pick.compareTo ? '두 변경을 함께 선택했습니다.' : '선택한 변경만 해설합니다.'}</small>
-      ${pick.compareTo ? html`<button type="button" className="btn-ghost btn-sm"
-        onClick=${() => select({ place, key: pick.key })}>변경 하나만 보기</button>`
-        : later && html`<button type="button" className="btn-ghost btn-sm"
-          onClick=${() => select({ place, key: pick.key, compareTo: later.key })}>이후 변화 비교</button>`}
-      <button type="button" className="btn-ghost btn-sm" onClick=${() => select({ place, key: null })}>
-        ${history ? '최신 기록 따라가기' : '선택 해제'}
-      </button>
-    </div>`}
-    ${pick.collection && rows.length ? html`<p role="status">이 범위의 기억 ${rows.length}건을 모두 선택했습니다.
-      검색은 아래 목록만 좁힙니다. 기억 하나를 누르면 그 기록을 선택합니다.</p>`
-      : focus ? html`<${Selected} scene=${scene} row=${focus} select=${select} />`
-      : html`<p role="status">${district.state !== 'ready' ? report(district, place)
-        : pick.key ? '선택한 기록은 지금 이 목록에서 확인할 수 없습니다.' : '현재 표시할 기록이 없습니다.'}</p>`}
-    ${pick.compareTo && focus && (later ? html`<div className="wl-selected">
-      <small>같은 기억의 후속 변경 · ${later.line} ${timestamp(later)}</small>
-      <h3>${later.title}</h3>
-      <div className="wl-actions">
-        <a href=${later.href}>후속 변경 원문 →</a>
-        <${Replacements} scene=${scene} row=${later} select=${select} />
+    ${memory && html`<p className="wl-hint">${history
+      ? '목록에서 변경을 고르면 그때의 문장과 원문을 볼 수 있습니다. 새 기록이 와도 선택은 유지됩니다.'
+      : '기간과 관계없이 지금 공유된 기억입니다. 기억을 고르면 제안한 Keeper와 연결된 문장을 볼 수 있습니다.'}</p>`}
+    <div className="wl-browser">
+      ${memory && queue}
+      <div className="wl-detail">
+        ${memory && html`<div className="wl-flex wl-options">
+          ${history && !pick.collection && html`<div className="wl-actions">
+            <button type="button" className="btn-ghost btn-sm" disabled=${!older}
+              onClick=${() => older && select(choose(older))}>← 이전 기록</button>
+            <button type="button" className="btn-ghost btn-sm" disabled=${!newer}
+              onClick=${() => newer && select(choose(newer))}>다음 기록 →</button>
+          </div>`}
+          <button type="button" className="btn-ghost btn-sm" aria-pressed=${Boolean(pick.collection)}
+            onClick=${() => select(pick.collection ? openPlace(scene, 'memory') : { place: 'memory', key: null, collection: true })}>
+            기억 전체 선택</button>
+        </div>`}
+        <div className="wl-paper" ...${scroll}>
+          ${pick.key && html`<div className="wl-flex">
+            <small>${!history ? '선택한 기록' : pick.compareTo ? '두 변경 비교' : '기록 고정'}</small>
+            ${pick.compareTo ? html`<button type="button" className="btn-ghost btn-sm"
+              onClick=${() => select({ place, key: pick.key })}>변경 하나만 보기</button>`
+              : history && html`<button type="button" className="btn-ghost btn-sm" disabled=${!later}
+                onClick=${() => later && select({ place, key: pick.key, compareTo: later.key })}>이후 변화 비교</button>`}
+            <button type="button" className="btn-ghost btn-sm" onClick=${() => select({ place, key: null, follow: true })}>
+              ${history ? '최신 기록 따라가기' : '선택 해제'}
+            </button>
+          </div>`}
+          ${history && !pick.collection && !pick.key && html`<div className="wl-flex">
+            <small>최신 기록을 따라가는 중</small>
+            <button type="button" className="btn-ghost btn-sm" disabled=${!focus}
+              onClick=${() => focus && select(choose(focus))}>이 기록 고정</button>
+          </div>`}
+          ${pick.collection && rows.length ? html`<p role="status">이 범위의 기억 ${rows.length}건을 모두 선택했습니다.
+            검색은 목록만 좁힙니다. 기억 하나를 누르면 그 기록을 선택합니다.</p>`
+            : focus ? html`<${Selected} scene=${scene} row=${focus} select=${select} />`
+            : html`<p className="wl-empty" role="status">${district.state !== 'ready' ? report(district, place)
+              : pick.key ? '선택한 기록은 지금 이 목록에서 확인할 수 없습니다.' : '현재 표시할 기록이 없습니다.'}</p>`}
+          ${pick.compareTo && focus && (later ? html`<div className="wl-selected">
+            <small>같은 기억의 후속 변경 · ${later.line} ${timestamp(later)}</small>
+            <h3>${later.title}</h3>
+            <div className="wl-actions">
+              <a href=${later.href}>후속 변경 원문 →</a>
+              <${Replacements} scene=${scene} row=${later} select=${select} />
+            </div>
+          </div>` : html`<p role="status">비교하던 후속 변경을 이 기간에 확인할 수 없습니다.</p>`)}
+          ${district.memoryPeriod && html`<p><small>현재 권한으로 읽을 수 있는 보존 기록만 집계합니다.<br />
+            ${observedChanges(district.memoryPeriod)}</small></p>`}
+          ${district.note && html`<small>${district.note}</small>`}
+        </div>
       </div>
-    </div>` : html`<p role="status">비교하던 후속 변경을 이 기간에 확인할 수 없습니다.</p>`)}
-    <${RecordQueue} key=${district.memoryScope} rows=${rows} focus=${focus} select=${select} memory=${memory} history=${history} />
+      ${!memory && queue}
+    </div>
   </section>`
+}
+
+export function Inspector(props: View & Search & { showConflicts: () => void }) {
+  return props.pick ? html`<${Records} ...${props} />` : html`<${Digest} ...${props} />`
 }

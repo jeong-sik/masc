@@ -1,7 +1,8 @@
-import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type { CuratorConflictsQuery } from '../../__generated__/CuratorConflictsQuery.graphql'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { followReads } from '../../core/observer-notice'
 import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
@@ -147,6 +148,14 @@ export function CuratorConflicts() {
   const epoch = sessionEpoch.value
   const read = useLatestRead()
   const [seen, setSeen] = useState<{ epoch: number; reading: Reading } | null>(null)
+  // A reader policy change (or missed notices) can revoke a source
+  // without changing the ledger. Retire the in-flight read as well.
+  // Opening each Keeper's store again still requires an explicit click.
+  const { drop } = read
+  useEffect(() => followReads(['curator_conflicts'], () => {
+    drop()
+    setSeen(null)
+  }), [drop])
   const reading = seen?.epoch === epoch ? seen.reading : null
   if (!canAccessMemberWorkspace(authSession.value)) return null
   const load = () => {

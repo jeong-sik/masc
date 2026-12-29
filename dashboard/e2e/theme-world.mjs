@@ -11,7 +11,37 @@ import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql
 import { addedEdge, claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { exampleObserverLimits, worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
 
+// Aim once. Neither a pending network request nor its answer should move
+// the active control away from the pointer or replace the focused node.
+async function aim(control) {
+  await control.evaluate(el => {
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    el.focus({ preventScroll: true })
+  })
+  const node = await control.elementHandle()
+  const target = await node.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return { x: x + width / 2, y: y + height / 2, top: y }
+  })
+  return async when => {
+    const result = await node.evaluate((el, { x, y, top }) => ({
+      focused: document.activeElement === el,
+      hit: el.contains(document.elementFromPoint(x, y)),
+      movement: el.getBoundingClientRect().top - top,
+    }), target)
+    console.info(when, result)
+    assert(result.focused && result.hit, when + ': the reader lost the active target')
+    assert(Math.abs(result.movement) <= 1, when + ': the active control moved vertically')
+  }
+}
+
 export async function checkWorld({ page, origin, size, capture, notify }) {
+  async function notifyAndRead(change, operation) {
+    const sent = page.waitForRequest(req => new URL(req.url()).pathname === '/graphql'
+      && parseGraphqlRequest(req.url(), { body: req.postData() })?.op === operation)
+    notify(change)
+    await sent
+  }
   const instant = Date.now()
   const ago = mins => new Date(instant - mins * 60_000).toISOString()
   const log = fakeWorldLog([
@@ -26,6 +56,8 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     { claimId: 'west-tide-limit', claim: '썰물 때 서쪽 부두를 비운다.', revision: 1, supportingKeepers: ['moon'] },
   ]
   let nextShift = false
+  let heldTurns
+  let heldLog
   const task = {
     id: 'dGFzazoxNw==', taskId: 'task-17', title: '항구 등불 점검', contract: null, description: '',
     priority: 2, createdAt: ago(80), lastTransitionAt: ago(4), goalId: 'goal-3',
@@ -45,6 +77,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
           log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
         }) })
       case 'WorldMemoryDiffReadsQuery': {
+        if (heldLog) await heldLog.promise
         const body = JSON.stringify({ operationName: request.op, query: diff.params.text, variables: request.vars })
         return route.fulfill({ json: await log.answer(req.url(), { body }).json() })
       }
@@ -60,6 +93,7 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
           ] },
         ] } })
       case 'KeeperTurnsRelayQuery':
+        if (heldTurns) await heldTurns.promise
         return route.fulfill({ json: makeKeepersTurnsGqlEnvelope({
           observer_instance_id: observerHeaders['x-masc-sse-instance-id'],
           keepers: ['dawn', 'moon', 'mist', 'tide', 'rain', 'noon'].map((keeper, index) => ({
@@ -154,6 +188,20 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     }))
   }
   assert.equal(questions.length, 0)
+  const keepDawn = await aim(dawn)
+  heldTurns = Promise.withResolvers()
+  try {
+    await notifyAndRead({ dataset: 'dashboard_observation', topic: 'keeper_turns' }, 'KeeperTurnsRelayQuery')
+    await dawn.and(page.locator('[aria-disabled="true"]')).waitFor()
+    await keepDawn(size + ' Keeper refresh')
+    await page.keyboard.press('Enter')
+    await world.getByRole('region', { name: '현재 장면' }).waitFor()
+  } finally {
+    heldTurns.resolve()
+    heldTurns = undefined
+  }
+  await dawn.and(page.locator('[aria-disabled="false"]')).waitFor()
+  await keepDawn(size + ' Keeper ready')
   await dawn.click()
   await world.getByRole('button', { name: /Goal · 야간 운항 재개/ }).waitFor()
   await world.getByRole('textbox').fill('지금 어떤 일을 하고 있어?')
@@ -178,11 +226,47 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.match(await world.getByRole('button', { name: /· Goal · 1건/ }).getAttribute('aria-description'), /야간 운항 재개/)
   await evidence.scrollIntoViewIfNeeded()
   await capture(page, size + '-world-turn')
+  if (size === 'phone') {
+    // Scrolling a dated list is still possible while the next read is out.
+    // The user's second scroll should win over its pre-refresh position.
+    const pane = world.getByRole('region', { name: '장소 기록' }).locator('.wl-results')
+    const item = pane.getByRole('button').first()
+    const scrollTo = fraction => pane.evaluate(async (el, ratio) => {
+      el.scrollTop = (el.scrollHeight - el.clientHeight) * ratio
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      return el.scrollTop
+    }, fraction)
+    const start = await scrollTo(.25)
+    let end
+    heldTurns = Promise.withResolvers()
+    try {
+      await notifyAndRead({ dataset: 'dashboard_observation', topic: 'keeper_turns' }, 'KeeperTurnsRelayQuery')
+      await item.and(page.locator('[aria-disabled="true"]')).waitFor()
+      end = await scrollTo(.75)
+      assert(end > start)
+    } finally {
+      heldTurns.resolve()
+      heldTurns = undefined
+    }
+    await item.and(page.locator('[aria-disabled="false"]')).waitFor()
+    assert.equal(await pane.evaluate(el => el.scrollTop), end)
+  }
   await world.getByRole('button', { name: /· Goal · 1건/ }).click()
   assert.equal(await world.getByRole('link', { name: /Goal에서 열기/ }).getAttribute('href'),
     '#' + entityPath(ROUTE.workGoals, task.goalId))
+  await theme.selectOption('glass')
+  await hit('기억 찾기')
+  const search = world.getByRole('searchbox', { name: '변경 목록 검색' })
+  await search.and(page.locator(':focus')).waitFor()
+  const coversCenter = el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+  }
+  assert(await search.evaluate(coversCenter), 'The entry action left search out of sight')
+  assert(await world.getByRole('heading', { name: '서쪽 부두가 다시 열렸다.' }).evaluate(coversCenter),
+    'The entry action left the selected statement out of sight')
+  await capture(page, size + '-world-reader')
   await theme.selectOption('news')
-  await world.getByRole('button', { name: /· 월드 메모리 · 2건/ }).click()
   await hit('← 이전 기록')
   await hit('지금 해설')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
@@ -203,6 +287,8 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   await capture(page, size + '-world-compare')
   const curated = world.getByRole('region', { name: '정리 모델의 충돌 기록' })
   assert.equal(curatorReads, 0)
+  await hit('충돌 원문 대조 ↓')
+  assert(await curated.evaluate(el => document.activeElement.contains(el)))
   await curated.getByRole('button', { name: '분류 읽기' }).click()
   await curated.getByRole('combobox', { name: '확인 가능한 원문' }).selectOption('compare')
   await curated.getByText('확인된 원문 2건 보기').click()
@@ -233,13 +319,28 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
     ...lights,
   ]
   log.observedRev = 56
-  notify({ dataset: 'world_memory' })
+  await search.fill('r46')
+  const keepSearch = await aim(search)
+  const source = world.getByRole('link', { name: /월드 메모리에서 열기/ })
+  heldLog = Promise.withResolvers()
+  try {
+    await notifyAndRead({ dataset: 'world_memory' }, 'WorldMemoryDiffReadsQuery')
+    await source.waitFor({ state: 'detached' })
+    await keepSearch(size + ' archive refresh')
+    assert.equal(await world.getByRole('button', { name: '변화 해설' }).isEnabled(), false)
+    await capture(page, size + '-world-rechecking')
+  } finally {
+    heldLog.resolve()
+    heldLog = undefined
+  }
   await world.getByRole('button', { name: /· 월드 메모리 · 11건/ }).waitFor()
+  await keepSearch(size + ' archive ready')
+  assert.equal(await search.inputValue(), 'r46')
+  await curated.getByText('북쪽 수문은 정오에 연다.').waitFor()
   assert.equal(await selectedLink(), earlier)
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
   await hit('최신 기록 따라가기')
   assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
-  const search = world.getByRole('searchbox', { name: '변경 목록 검색' })
   await search.fill('r48')
   await world.getByRole('button', { name: /r48 · 철회/ }).click()
   await hit('후속 기억 · ' + newRule)
@@ -277,13 +378,30 @@ export async function checkWorld({ page, origin, size, capture, notify }) {
   assert.equal(await selectedLink(), later)
   await hit('최신 기록 따라가기')
   await words.fill('이 등불은 점검을 마쳤어?')
-  const note = '서쪽 부두에서 출항을 기다리고 있다.'
-  claims.push({ claimId: 'west', claim: note, revision: 1 })
-  log.changes = [...log.changes, claimChange({ seq: 57, claimId: 'west', claim: note,
-    at: ago(0), kind: 'ADDED', actor: 'dawn', summary: '대기 중' })]
-  log.observedRev = 57
+  const queue = world.getByRole('list', { name: '기록 목록' })
+  const lamp = queue.getByRole('button', { name: /r54 ·/ })
+  const cursor = await lamp.evaluate(async el => {
+    el.scrollIntoView({ block: 'start', behavior: 'instant' })
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return { x: x + width / 2, y: y + height / 2 }
+  })
+  assert(await lamp.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), cursor))
+  // More new changes than fit on the first page. The row under the reader
+  // and the draft's earlier subject must each survive the same burst.
+  const arrivals = Array.from({ length: 10 }, (_, i) => {
+    const claimId = 'west-' + i
+    const claim = `서쪽 부두 ${i + 1}번 선석에서 출항을 기다리고 있다.`
+    claims.push({ claimId, claim, revision: 1 })
+    return claimChange({ seq: 57 + i, claimId, claim, at: ago(0), kind: 'ADDED', actor: 'dawn', summary: '대기 중' })
+  })
+  log.changes = [...log.changes, ...arrivals]
+  log.observedRev = arrivals.at(-1).seq
   notify({ dataset: 'world_memory' })
-  await world.getByRole('button', { name: /· 월드 메모리 · 12건/ }).waitFor()
+  await world.getByRole('button', { name: /· 월드 메모리 · 21건/ }).waitFor()
+  assert(await lamp.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), cursor),
+    'A newer memory displaced the record under the pointer')
+  console.info(size, 'World kept r54 under the pointer across ten new changes')
   assert.equal(await selectedLink(), worldMemoryReplyHref({ factId: 'lamp-6', revision: 1, updatedSeq: 56 }))
   await hit('물어보기')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()

@@ -628,7 +628,12 @@ export function MemoryTab(props: WorkspaceViewProps) {
     setChronologyView('list')
   }, [epoch, canReadMember])
   useEffect(() => {
-    if (canReadMember) void loadWorld(reading, 'mount')
+    if (!canReadMember) return
+    // The two subscriptions must not give the same reader two competing
+    // maps. A manual read or a refusal here supersedes the previous view,
+    // including a request that is still in flight on a fast return.
+    resourceCache.clearKey(reading === LIVE_MAP ? WITH_WRITERS.key : LIVE_MAP.key)
+    void loadWorld(reading, 'mount')
   }, [epoch, canReadMember, reading])
   useEffect(() => {
     setBrushRange(null)

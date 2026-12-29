@@ -1141,11 +1141,14 @@ let test_turn_collaboration () =
   List.iter (attach ws) ["alpha"; "beta"; "private"];
   let returned keeper operation = Turn_log.Delegate { operation; keeper } in
   let open_selected = open_turn ws "alpha" ~stimuli:[returned "beta" "previous"] 1 in
+  let accepted operation existing =
+    Yojson.Safe.to_string (`Assoc ["operation_id", `String operation;
+      "state", `String "queued"; "queued_count", `Int 1; "existing", `Bool existing])
+  in
   let submit ?(existing = false) name target operation =
     Ledger.log_call ~keeper_name:"alpha" ~tool_name:name
       ~input:(`Assoc ["target", `String target; "prompt", `String "private"])
-      ~output_text:(Yojson.Safe.to_string (`Assoc ["operation_id", `String operation;
-          "state", `String "queued"; "queued_count", `Int 1; "existing", `Bool existing]))
+      ~output_text:(accepted operation existing)
       ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok ~disposition:(Tool_result.Completed ())
       ~trace_id:(trace "alpha") ~keeper_turn_id:1 ()
   in
@@ -1162,6 +1165,20 @@ let test_turn_collaboration () =
   finish 2 [returned "beta" "another"; returned "private" "delegated"];
   finish 3 [returned "beta" "delegated"; returned "beta" "delegated"];
   finish 4 [Turn_log.Hitl {approval = "delegated"}];
+  let rows =
+    match Turns.read_calls ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" 1)
+            ~limit:Keeper_tool_call_view.default_limit |> ok "call window" with
+    | None -> Alcotest.fail "the dispatching turn must exist"
+    | Some page -> page.entries
+  in
+  Alcotest.(check int) "the selected turn has four real ledger calls" 4 (List.length rows);
+  let first = List.hd rows in
+  Alcotest.(check string) "the original target is a Keeper name" "beta"
+    (path ["input"; "target"] first |> Yojson.Safe.Util.to_string);
+  let observed = member "output" first |> Yojson.Safe.Util.to_string |> Yojson.Safe.from_string in
+  Alcotest.(check string) "the accepted operation survived ledger serialization"
+    "delegated" (member "operation_id" observed |> Yojson.Safe.Util.to_string);
+  Alcotest.(check bool) "a fresh acceptance" false (member "existing" observed |> Yojson.Safe.Util.to_bool);
   let read reads_keeper =
     query ws ~reads_keeper
       {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {
@@ -1172,7 +1189,9 @@ let test_turn_collaboration () =
   Alcotest.(check bool) "no inspection of a hidden source" true (read (String.equal "beta") = `Null);
   let data = read (fun keeper -> not (String.equal keeper "private")) in
   let picked = Yojson.Safe.Util.to_list (member "branches" data) in
-  Alcotest.(check int) "one visible dispatch and one earlier return" 2 (List.length picked);
+  Alcotest.(check (list string)) "one visible dispatch and one earlier return"
+    ["DISPATCHED"; "RECEIVED"]
+    (List.map (fun row -> member "relation" row |> Yojson.Safe.Util.to_string) picked);
   let by_relation name = List.find (fun row -> member "relation" row = `String name) picked in
   let sent = by_relation "DISPATCHED" in
   let received = by_relation "RECEIVED" in

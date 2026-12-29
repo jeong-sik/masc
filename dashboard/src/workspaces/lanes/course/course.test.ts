@@ -1,4 +1,4 @@
-import { act, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { parse } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../../core/auth'
@@ -33,6 +33,7 @@ describe('Patchbay course', () => {
     window.localStorage.clear()
   })
   afterEach(() => {
+    cleanup()
     vi.restoreAllMocks()
     window.localStorage.clear()
     forgetUnsavedPatch()

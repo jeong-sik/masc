@@ -16,12 +16,14 @@ export function Laboratory({ task }: { readonly task: Activity }) {
   const start = useRef<HTMLButtonElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
-    if (editing) title.current?.focus()
-    else if (selections) start.current?.focus()
+    if (editing) {
+      title.current?.focus({ preventScroll: true })
+      title.current?.scrollIntoView?.({ block: 'start' })
+    } else if (selections) start.current?.focus()
   }, [editing, draft, selections])
   return html`
     <section className="pc-box pc-stack" aria-label="배선 실습">
-      <h3 tabIndex=${-1} ref=${title}>${draft ? '꺼진 예시 초안' : '직접 배선 바꾸기'}</h3>
+      <h3 tabIndex=${-1} ref=${title} data-part="lab">${draft ? '꺼진 예시 초안' : '직접 배선 바꾸기'}</h3>
       <p>예시 명단으로만 실습합니다. 여기서 만든 초안은 서버와 운영 랙에 저장되지 않으며 이 강의를 나가면 사라집니다.</p>
       ${!editing ? html`
         <button className="pb-btn" type="button" ref=${start} onClick=${() => edit(true)}>

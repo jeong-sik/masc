@@ -43,6 +43,12 @@ export async function checkCourse({ page, size, capture }) {
   await course.getByRole('heading', { name: '대형 계약 동시 검토' }).waitFor()
   assert.equal(new URL(page.url()).hash, '#' + patchbayCoursePath('01'))
   await show('contract')
+  if (phone) {
+    await pick(button('문제 보기 ↓'))
+    const question = course.getByRole('form', { name: '경로 예측' })
+    assert(await question.evaluate(node => document.activeElement === node))
+    await show('question')
+  }
   for (const name of ['법무 검토 · 대체', '재무 검토'])
     await pick(course.getByRole('checkbox', { name, exact: true }))
   await pick(course.getByRole('radio', { name: /모두 판정을 보류/ }))
@@ -54,9 +60,14 @@ export async function checkCourse({ page, size, capture }) {
   assert.deepEqual(await outcome(), ['dynamic', 'outside', 'dynamic', 'outside', 'open', 'outside'])
   await course.getByRole('region', { name: '조건 비교' }).evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await show('unknown')
+  if (phone) {
+    await pick(button('배선 실습 ↓'))
+    assert(await course.getByRole('heading', { name: '직접 배선 바꾸기' }).evaluate(node => document.activeElement === node))
+  }
   await pick(button('이 배선으로 실습하기'))
   const lab = course.getByRole('region', { name: '배선 실습' })
   await lab.getByTestId('recipe-to-1').selectOption('keeper:desk-2')
+  await lab.locator('.pb-recipe-compose').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await show('editor')
   await pick(lab.getByTestId('recipe-apply'))
   const draft = parse(await course.getByTestId('course-draft').innerText())
@@ -97,12 +108,19 @@ export async function checkCourse({ page, size, capture }) {
   await course.getByTestId('recipe-search').fill('패널')
   const panel = course.getByRole('link', { name: /한 질문에 독립 패널 구성/ })
   await panel.waitFor()
+  await panel.evaluate(el => el.scrollIntoView({ block: 'nearest', behavior: 'instant' }))
   await show('library')
   await pick(panel)
   await course.getByRole('link', { name: /Mixture-of-Agents/ }).waitFor()
   await pick(course.getByRole('link', { name: '강좌 목록으로' }))
   await pick(button(/모듈 지도/))
   await pick(course.getByRole('checkbox', { name: '역할 분리 구현 가정' }))
+  const tally = course.getByRole('status')
+  assert(await tally.evaluate(node => {
+    const { top, bottom } = node.getBoundingClientRect()
+    const screen = node.closest('.ap-main').getBoundingClientRect()
+    return top >= screen.top - 1 && bottom <= screen.bottom + 1
+  }))
   await show('modules')
   assert.deepEqual(trialRequests, [])
   console.info('Patchbay course', size, 'graded a retry, preserved progress and kept example drafts local')

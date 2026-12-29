@@ -211,7 +211,7 @@ async function checkRecipeRoutes(baseline, readback) {
 async function checkCourse(baseline, readback) {
   stage = 'patchbay-course'
   check = 'course-open'
-  await page.setViewportSize({ width: 1440, height: 970 })
+  await page.setViewportSize({ width: 1440, height: 1210 })
   await page.locator('a[data-subtab="course"]:visible').click()
   const course = page.getByTestId('patchbay-course')
   await course.getByRole('link', { name: /겹치는 판정 분기/ }).click()
@@ -223,6 +223,8 @@ async function checkCourse(baseline, readback) {
   await course.locator('[data-passed=true]').waitFor()
   const count = await course.locator('form [data-effect=open]').count()
   verify(check, () => assert.equal(count, 2))
+  // Allow the preceding template editor's transient notification to clear.
+  await page.locator('.ap-toast--info').first().waitFor({ state: 'hidden' })
   await course.locator('form').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture('course-branches')
   check = 'course-draft'

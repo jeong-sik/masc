@@ -64,11 +64,17 @@
 .pc-course .pc-overview p { max-width: 66ch; line-height: 1.75; }
 .pc-course .pc-progress { align-self: center; }
 .pc-progress progress {
-  appearance: auto;
+  appearance: none;
   width: 100%;
-  height: var(--sp-3);
-  accent-color: var(--pb-blue);
+  height: var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--pb-hairline-strong);
 }
+.pc-progress progress::-webkit-progress-bar { background: var(--pb-hairline-strong); }
+.pc-progress progress::-webkit-progress-value { background: var(--pb-blue); }
+.pc-progress progress::-moz-progress-bar { background: var(--pb-blue); }
 .pc-course .pc-list { gap: var(--sp-2); padding: 0; list-style: none; }
 .pc-course .pc-list > li > a {
   display: grid;
@@ -159,16 +165,22 @@
 }
 .pc-course .pc-editor .pb-recipe-actions { padding: var(--sp-2); }
 .pc-course .pb-recipe-section a { text-decoration: underline; }
+.pc-course .pc-compare { grid-column: 1 / -1; }
+.pc-course .pc-compare .pb-trial-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); }
 @container pb-recipes (width >= 45rem) {
   .pc-course .pc-intro { grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); }
   .pc-course :is(.pc-lessons, .pc-categories, .pc-columns) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pc-course .pc-columns { align-items: start; }
   .pc-course .pc-browser { grid-template-columns: minmax(18rem, 36%) minmax(0, 1fr); }
   .pc-course .pc-browser .pb-recipe-filters { position: sticky; top: var(--sp-3); }
+  .pc-course .pc-compare .pb-trial-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+  .pc-course .pc-shortcuts { display: none; }
 }
 @container pb-recipes (width < 30rem) {
   .pc-course .pc-head { align-items: start; }
   .pc-course .pc-actions .pb-btn { flex: 1 1 auto; }
+  .pc-course .pc-menu { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pc-course .pc-menu .pb-btn { padding-inline: var(--sp-1); font-size: var(--fs-13); height: 100%; }
   .pc-course .pc-main { padding: var(--sp-3); }
   .pc-course .pc-browser .pb-recipe-pair { grid-template-columns: minmax(0, 1fr); }
   .pc-course .pc-box { padding: var(--sp-3); }

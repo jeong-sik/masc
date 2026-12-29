@@ -4,6 +4,7 @@
 module Engine = Patchbay_engine
 module F = Patchbay_first_class
 module P = Patchbay_producer
+module Roles = Patchbay_loop_laws.Roles
 module T = Patchbay_toml
 module U = Yojson.Safe.Util
 
@@ -21,6 +22,7 @@ let group id members : Engine.group_roster =
 type scene = {
   goal_id : string;
   rosters : Engine.group_roster list;
+  pending : Engine.group_roster option;
   eval_gate : assuming:(F.slug * string) option ->
               Patchbay_signal.gate_condition -> Engine.gate_reading;
 }
@@ -29,28 +31,41 @@ let baseline = {
   goal_id = "pilot";
   rosters = [group "builders" [member, Engine.Member_busy;
                  "ready", Engine.Member_idle; "busy", Engine.Member_busy]];
+  pending = None;
   eval_gate = (fun ~assuming:_ _ -> failwith "Unexpected Gate in a baseline recipe");
 }
+
+(* A missing group file still has the Keeper declarations naming that
+   group. As in Patchbay_group_rosters.group_scan, these declarations
+   are possible seats, not a readable list from which to assign one. *)
+let scan rosters pending gid =
+  let same (row : Engine.group_roster) = F.equal_slug row.group_id gid in
+  match pending with
+  | Some row when same row -> Roles.Pending (List.map fst row.members)
+  | None | Some _ -> if List.exists same rosters then Roles.Listed else Roles.Absent
 
 let course ~idle =
   let team id =
     let desk = if idle = Some false then Engine.Member_busy else Engine.Member_idle in
     group id [id ^ "-desk", desk; id ^ "-lead", Engine.Member_busy]
   in
-  let legal = team "legal" in
-  let rec read = function
-    | Patchbay_signal.Gate_group_has_idle id when F.equal_slug id legal.group_id ->
-        (match idle with
-         | Some true -> Engine.Gate_opens
-         | Some false -> Engine.Gate_shuts
-         | None -> Engine.Gate_unread)
-    | Gate_not condition -> Patchbay_loop_laws.Cable.invert (read condition)
-    | Gate_group_has_idle _ | Gate_const _ | Gate_approval_clear
+  let others = [team "finance"; team "qa"; team "ops"] in
+  let rosters, pending = match idle with
+    | Some _ -> team "legal" :: others, None
+    | None -> others, Some (team "legal")
+  in
+  let rec eval_gate ~assuming = function
+    | Patchbay_signal.Gate_group_has_idle id ->
+        let visible = List.exists (fun (row : Engine.group_roster) ->
+          F.equal_slug row.group_id id &&
+          List.exists (fun (_, status) -> Roles.resting status) row.members) rosters in
+        let reserved = Roles.reserve F.equal_slug id assuming in
+        Roles.idle String.equal visible reserved (scan rosters pending id) []
+    | Gate_not condition -> Patchbay_loop_laws.Cable.invert (eval_gate ~assuming condition)
+    | Gate_const _ | Gate_approval_clear
     | Gate_goal_phase_is _ | Gate_all _ -> failwith "Unexpected Gate in the course"
   in
-  { goal_id = "rollout";
-    rosters = [legal; team "finance"; team "qa"; team "ops"];
-    eval_gate = (fun ~assuming:_ condition -> read condition) }
+  { goal_id = "rollout"; rosters; pending; eval_gate }
 
 let example scene (source : F.out_jack) =
   let goal = Some scene.goal_id in
@@ -101,10 +116,10 @@ let observation (decision : Engine.dispatched_effect) =
   let cables = List.map (fun id -> `String id) (Engine.effect_cables decision) in
   `Assoc (("kind", `String kind) :: ("cables", `List cables) :: receiver)
 
-let decide ~owner {rosters; eval_gate; goal_id = _} patch event =
+let decide ~owner {rosters; pending; eval_gate; goal_id = _} patch event =
   let decisions = Engine.step_trigger ~patches:[patch] ~rosters
     ~owner_of_subject:(fun ~subject_key:_ -> owner)
-    ~eval_gate
+    ~eval_gate ~group_scan:(scan rosters pending)
     ~goal_links:(P.goal_links event) (P.envelope event)
   in
   `List (List.map observation decisions)

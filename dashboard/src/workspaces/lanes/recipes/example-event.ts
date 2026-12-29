@@ -59,6 +59,9 @@ export function ExampleEvent({ composition, ports, from, scope, initialAvailabil
       </label>`)}
     </div>
     <p>이 예시의 목표 범위, 판정 분기와 통과 조건만 계산합니다. 서버 판정과 수신자 배정은 포함하지 않습니다.</p>
+    ${idle && availability === 'unknown' && html`
+      <p>대기 인원을 확인할 수 없습니다. 조건을 알 수 없으면 대체 경로도 열리지 않습니다. 서버에서는 수신 후보가 있을 때만 보류 기록이 생깁니다.</p>
+    `}
     <section aria-live="polite" className="pb-trial-results" data-testid="recipe-conditions">
       ${input.map(cable => html`
         <div className="pb-trial-row" key=${cable.id} data-cable=${cable.id}>

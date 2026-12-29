@@ -31,17 +31,27 @@ function Lesson({ recipe, complete, solved }: {
   readonly complete: () => void
   readonly solved: boolean
 }) {
+  const page = useRef<HTMLDivElement>(null)
+  const jump = (part: 'question' | 'lab') => {
+    const target = page.current?.querySelector<HTMLElement>(`[data-part="${part}"]`)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView?.({ block: 'start' })
+  }
   const task = activity(recipe)
   const index = lessons.findIndex(item => item.id === recipe.id)
   const next = index < 0 ? undefined : lessons[index + 1]
   if (!task.ok) return html`<p role="alert">${task.reason}</p>`
   return html`
-    <div className="pc-stack" data-testid="course-lesson">
+    <div className="pc-stack" data-testid="course-lesson" ref=${page}>
       <header className="pc-overview pc-stack">
         <small>${task.lesson ? `추천 ${index + 1}강 · ` : ''}${recipe.area} · 조합 ${recipe.id}${solved && ' · 풀이 완료'}</small>
         <h2>${task.lesson?.title ?? recipe.title}</h2>
         <p>${task.lesson?.explain ?? '아래 업무에서 규칙과 판단, 실행을 구분해 보세요. 들어온 신호를 어떤 역할에 알릴지 배선을 보고 예측합니다.'}</p>
         <small>가상 명단으로 경로 조건만 확인합니다. 실제 수신, 모델 응답, 업무 처리는 발생하지 않습니다.</small>
+        <div className="pc-actions pc-shortcuts">
+          <button className="pb-btn" type="button" onClick=${() => jump('question')}>문제 보기 ↓</button>
+          <button className="pb-btn" type="button" onClick=${() => jump('lab')}>배선 실습 ↓</button>
+        </div>
       </header>
       <div className="pc-columns">
         <section className="pc-box">
@@ -102,14 +112,18 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
           <h1 ref=${head} tabIndex=${-1}>${resolveCopy(NAV_SUBTAB_COPY.course)}</h1>
           <nav className="pc-actions" aria-label="강좌 탐색">
             ${id !== undefined && html`<a className="pb-btn" href=${'#' + patchbayCoursePath()}>‹ 강좌 목록</a>`}
-            <a className="pb-btn" href=${'#' + patchbayPath()}>패치베이 열기</a>
+            ${current
+              ? html`<a className="pb-btn" href=${'#' + patchbayRecipePath(current.id)} target="_blank" rel="noopener">
+                  실제 조합 ${current.id} 보기 ↗
+                </a>`
+              : html`<a className="pb-btn" href=${'#' + patchbayPath()}>패치베이 열기</a>`}
           </nav>
         </header>
         ${id !== undefined ? current
           ? html`<${Lesson} key=${current.id} recipe=${current} solved=${solved.has(current.id)} complete=${() => complete(current.id)} />`
           : html`<p role="alert">강의를 찾지 못했습니다. 강좌 목록에서 다시 선택하세요.</p>`
           : html`
-          <div className="pc-overview pc-intro">
+          ${section === 'lessons' && html`<div className="pc-overview pc-intro">
             <div className="pc-stack">
               <h2>신호가 들어오면 어디로 갈까요?</h2>
               <p>당직 교대부터 그룹사 분할까지, 배선을 읽고 다음 경로를 예측한 뒤 직접 바꿔 보세요. 실습에는 가상 명단을 씁니다.</p>
@@ -131,8 +145,8 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
                 ` : html`<button type="button" className="pb-btn" onClick=${() => confirm(true)}>진도 초기화</button>`}
               </div>`}
             </div>
-          </div>
-          <nav ref=${actions} className="pc-actions" aria-label="강좌 둘러보기">
+          </div>`}
+          <nav ref=${actions} className="pc-actions pc-menu" aria-label="강좌 둘러보기">
             ${menu.map(key => html`
               <button key=${key} type="button" className="pb-btn" data-section=${key}
                 aria-pressed=${key === section} onClick=${() => select(key)}>${contents[key]}</button>

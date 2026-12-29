@@ -86,12 +86,18 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   let select = tool "keeper_memory_select" in
   let loader = tool "keeper_tool_search" in
   let key = "MASC_TEST_MEMORY_NOTICE_KEY" in
-  let with_policy ~enabled ~excluded f =
+  let with_policy ?(available = true) ~enabled ~excluded f =
+    let selection_key = "MASC_TEST_MEMORY_SELECTION_KEY" in
     Masc_test_deps.with_process_env key (Some "synthetic-notice-key") @@ fun () ->
+    Masc_test_deps.with_process_env selection_key
+      (if available then Some "synthetic-selection-key" else None) @@ fun () ->
     Masc_test_deps.with_system_one_policy
       {(Masc_test_deps.shipped_system_one ()) with
        lane_enabled=true; workspace_memory_selection_enabled=enabled;
        excluded_keepers=(if excluded then [meta.name] else []);
+       routes=[Workspace_memory_selection, Decision_servers
+         ({Runtime_schema.endpoint="http://127.0.0.1:1";
+           model="memory-only"; api_key_env=selection_key},[])];
        default_route=Decision_servers
          ({Runtime_schema.endpoint="http://127.0.0.1:1";
            model="notice-only"; api_key_env=key},[])} f in
@@ -142,10 +148,18 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
         Alcotest.(check bool) "selection notice omits deferred source bodies and paths" false
           (contains ~needle:text body)) [source_claim; source_path])
       [direct; both; discoverable]);
+  with_policy ~available:false ~enabled:true ~excluded:false (fun () ->
+    Alcotest.(check bool) "a common key cannot offer the unavailable private selector"
+      false (offers_selection ()));
   List.iter (fun (enabled, excluded) ->
     with_policy ~enabled ~excluded (fun () ->
       Alcotest.(check bool) "a disabled or excluded selector is absent from turn authority"
         false (offers_selection ());
+      let module Recall = Masc.Keeper_workspace_memory_host_recall in
+      let prepared = Recall.prepare ~config ~keeper_id:meta.name ~purpose:`Null in
+      let projection = Recall.render_prepared_with_evidence prepared in
+      Alcotest.(check bool) "host recall supplies no evidence for denied selection"
+        true (List.is_empty projection.world_facts);
       Alcotest.(check string) "policy denial preserves lexical fallback" prompt
         (notice ~offered:[select] ~loader_alive:false ~search:true ~reader:true);
       Alcotest.(check string) "policy denial cannot advertise selection without other tools" no_tools

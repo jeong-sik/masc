@@ -73,7 +73,7 @@ const soundOf = ({ events }: Performance) => {
 }
 
 interface SourceView {
-  score(): unknown
+  score(bytes: Uint8Array): unknown
   drawScore(host: HTMLElement, score: unknown, index: number, profile: string): Map<number, unknown>
 }
 
@@ -1518,6 +1518,62 @@ it('engraves only the restored part and profile, falling back when the saved tra
   tracks.pop()
   await open('Bass')
   expect(engraved).toEqual([[0, 'tab']])
+})
+
+it('returns to the previous GP without a second read and rejects an outdated or unreadable copy', async () => {
+  const project = (id: string, data: string, revision = 'r1') => {
+    const midi = midiSourceFromTracks([track(0, id, 60)], { ppq: 480 })
+    return { id, title: id, kind: 'gp', revision, parts: [], midi, ...describePerformance({ kind: 'gp' }, midi),
+      source: { name: id + '.ptb', data: 'AA==' }, gpSource: { name: id + '.gp', data } }
+  }
+  const bass = project('Bass', 'AQ=='), keys = project('Keys', 'Ag=='), lead = project('Lead', 'Aw==')
+  const library = new Map<string, typeof bass>([bass, keys, lead].map(song => [song.id, song]))
+  const read = vi.fn((bytes: Uint8Array) => {
+    if (!bytes[0]) throw new Error('Invalid GP')
+    return { tracks: [{}], stylesheet: {}, note: bytes[0], backingTrack: bytes[0] === 3 ? {} : null }
+  })
+  let shown: unknown
+  const { field } = await studio(bass, 'Bass', request => {
+    if (request.op === 'list') return { projects: [...library.values()] }
+    if (request.op === 'open' && 'id' in request && typeof request.id === 'string') return library.get(request.id)
+    return undefined
+  }, undefined, {
+    score: read,
+    drawScore(host, original) {
+      shown = original
+      host.replaceChildren(document.createElementNS('http://www.w3.org/2000/svg', 'svg'))
+      return new Map()
+    },
+  })
+  const choose = async (id: string, note: number | null) => {
+    shown = undefined
+    field('library').value = id
+    field('library').dispatchEvent(new Event('change'))
+    await vi.waitFor(() => expect(field('trackName').textContent).toBe(id))
+    if (note === null) expect(shown).toBeUndefined()
+    else expect(shown).toMatchObject({ note })
+    return shown
+  }
+  const first = shown
+  expect(first).toMatchObject({ note: 1 })
+  const second = await choose('Keys', 2)
+  expect(await choose('Bass', 1)).toBe(first)
+  expect(await choose('Keys', 2)).toBe(second)
+  expect(read).toHaveBeenCalledTimes(2)
+  // Same PowerTab source, same revision, different GP copy.
+  library.set('Bass', project('Bass', 'BA=='))
+  const changed = await choose('Bass', 4)
+  await choose('Keys', 2)
+  library.set('Bass', project('Bass', 'BA==', 'r2'))
+  expect(await choose('Bass', 4)).not.toBe(changed)
+  // The third project displaces Keys. Its embedded backing is not kept.
+  const withAudio = await choose('Lead', 3)
+  expect(await choose('Keys', 2)).not.toBe(second)
+  expect(await choose('Lead', 3)).not.toBe(withAudio)
+  library.set('Keys', project('Keys', 'AA=='))
+  await choose('Keys', null)
+  expect(field('score').hasChildNodes()).toBe(false)
+  expect(field('sourceView').hidden).toBe(true)
 })
 
 it('goes on waiting for a save after an export was refused and the page was closed', async () => {

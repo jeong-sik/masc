@@ -1513,6 +1513,31 @@ export function mountStudio(host, bridge) {
     return { ...part, notes: part.notes.map((n) => (n.id != null ? n : { ...n, id: named(n) })) }
   })
   let scoreArchive
+  function readOriginal(file, archive) {
+    const input = scoreSource(file.name, decode(file.data), { gpEncoding: file.gpEncoding })
+    if (input instanceof GpBinarySource) return input.read(bridge.notationEngine).score
+    if (typeof input === 'string') return parseAlphaTex(bridge.notationEngine, input)
+    return archive
+      ? readStudioScore(bridge.notationEngine, archive, input, new bridge.notationEngine.Settings())
+      : bridge.score(input)
+  }
+  // Keep one previous original while switching between GP scores. A save
+  // can replace song without replacing the original, so capture the source
+  // and revision at read time. Never keep a layout, draft or backing here.
+  let currentGp, previousGp
+  function openGp(project, file) {
+    const { id, revision } = project, { name, data } = file
+    const saved = previousGp
+    previousGp = currentGp?.id === id ? undefined : currentGp
+    currentGp = undefined
+    if (saved && saved.id === id && saved.revision === revision && saved.name === name && saved.data === data) {
+      currentGp = saved
+      return saved.score
+    }
+    const original = readOriginal(file, scoreArchive)
+    if (!original.backingTrack) currentGp = { id, revision, name, data, score: original }
+    return original
+  }
   function install(s) {
     // A stem export requests each track separately. End it before the
     // next track could be read from another project or revision.
@@ -1540,6 +1565,7 @@ export function mountStudio(host, bridge) {
     ui.library.value = s.id
     ui.warnings.open = false
     score = null
+    if (!gpArchive(s)) currentGp = previousGp = undefined
     written = undefined
     // Clearing the original also releases its suspended track. An audio
     // project won't replace that layout with another score.
@@ -1568,13 +1594,10 @@ export function mountStudio(host, bridge) {
     const file = notationFile(song)
     if (song.kind === 'gp' && file) {
       try {
-        const input = scoreSource(file.name, decode(file.data), { gpEncoding: file.gpEncoding })
-        if (input instanceof GpBinarySource) score = input.read(bridge.notationEngine).score
-        else score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input)
-          : scoreArchive && gpArchive(song)
-            ? readStudioScore(bridge.notationEngine, scoreArchive, input, new bridge.notationEngine.Settings())
-            : bridge.score(input)
-        if (bridge.loadScoreArchive && gpArchive(song)) backing.source(score)
+        if (gpArchive(song)) {
+          score = openGp(song, file)
+          if (bridge.loadScoreArchive) backing.source(score)
+        } else score = readOriginal(file)
         for (const part of draft.tracks) {
           const mix = score.tracks[part.index]?.playbackInfo
           if (mix?.isMute) mute.add(part.id)
@@ -2471,6 +2494,7 @@ export function mountStudio(host, bridge) {
   return () => {
     remember()
     disposed = true
+    currentGp = previousGp = undefined
     unfollow?.()
     host.removeEventListener('pointerdown', press, true)
     window.removeEventListener('pointerup', release, true)

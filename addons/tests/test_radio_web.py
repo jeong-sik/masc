@@ -540,12 +540,12 @@ class InstallerAndCliTests(unittest.TestCase):
     def test_radio_ctl_timeout_also_covers_the_workspace_probe(self):
         def probe(cmd, *, timeout, **kwargs):
             if timeout < 12:
-                raise self.ctl.subprocess.TimeoutExpired(cmd, timeout)
+                raise self.ctl.operator_client.subprocess.TimeoutExpired(cmd, timeout)
             return json.dumps({"server_answers": True, "status": "other_workspace"}).encode()
 
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(self.ctl.subprocess, "check_output", side_effect=probe), \
-             patch.object(self.ctl, "read_session_cookie") as cookie, patch.object(self.ctl, "HTTPConnection") as http:
+             patch.object(self.ctl.operator_client.subprocess, "check_output", side_effect=probe), \
+             patch.object(self.ctl.operator_client, "read_session_cookie") as cookie, patch.object(self.ctl.operator_client, "HTTPConnection") as http:
             with self.assertRaisesRegex(self.ctl.RadioCtlError, "timed out"):
                 self.ctl.RadioOperatorClient(Path(tmp), 8935, timeout=5)
             with self.assertRaisesRegex(self.ctl.RadioCtlError, "different workspace"):
@@ -562,13 +562,13 @@ class InstallerAndCliTests(unittest.TestCase):
             sess = auth / "local-operator.session"
             sess.write_text("op." + "a" * 64 + "\n", encoding="utf-8")
             os.chmod(sess, 0o600)
-            self.assertEqual(self.ctl.read_session_cookie(base), "op." + "a" * 64)
+            self.assertEqual(self.ctl.operator_client.read_session_cookie(base), "op." + "a" * 64)
 
             # RadioOperatorClient MUST verify workspace identity BEFORE loading or sending cookie
             wrong_owner = json.dumps({"server_answers": True, "status": "other_workspace"}).encode("utf-8")
-            with patch.object(self.ctl.subprocess, "check_output", return_value=wrong_owner), \
-                 patch.object(self.ctl, "read_session_cookie") as mock_cookie, \
-                 patch.object(self.ctl, "HTTPConnection") as mock_http:
+            with patch.object(self.ctl.operator_client.subprocess, "check_output", return_value=wrong_owner), \
+                 patch.object(self.ctl.operator_client, "read_session_cookie") as mock_cookie, \
+                 patch.object(self.ctl.operator_client, "HTTPConnection") as mock_http:
                 with self.assertRaisesRegex(self.ctl.RadioCtlError, "different workspace"):
                     self.ctl.RadioOperatorClient(base, 8935)
                 mock_cookie.assert_not_called()
@@ -577,7 +577,7 @@ class InstallerAndCliTests(unittest.TestCase):
             # Loose permission rejected
             os.chmod(sess, 0o644)
             with self.assertRaises(self.ctl.RadioCtlError):
-                self.ctl.read_session_cookie(base)
+                self.ctl.operator_client.read_session_cookie(base)
 
             # Symlink session file rejected
             sess.unlink()
@@ -586,15 +586,15 @@ class InstallerAndCliTests(unittest.TestCase):
             os.chmod(real, 0o600)
             sess.symlink_to(real)
             with self.assertRaises(OSError):
-                self.ctl.read_session_cookie(base)
+                self.ctl.operator_client.read_session_cookie(base)
 
             with self.assertRaises(self.ctl.RadioCtlError):
                 self.ctl._slug("../bad", "installation")
             with self.assertRaises(self.ctl.RadioCtlError):
-                self.ctl._port(0)
+                self.ctl.operator_client._port(0)
 
     def test_radio_ctl_response_size_limit(self):
-        self.assertEqual(self.ctl.MAX_RESPONSE_BYTES, 32 * 1024 * 1024)
+        self.assertEqual(self.ctl.operator_client.MAX_RESPONSE_BYTES, 32 * 1024 * 1024)
         client = object.__new__(self.ctl.RadioOperatorClient)
         client.port = 8935
         client.timeout = 10
@@ -632,18 +632,18 @@ class InstallerAndCliTests(unittest.TestCase):
         large_valid = json.dumps({"ok": True, "pad": "a" * (2 * 1024 * 1024 + 1024)}).encode("utf-8")
         self.assertGreater(len(large_valid), 2 * 1024 * 1024)
         accepted_reads: list[int] = []
-        with patch.object(self.ctl, "HTTPConnection", make_conn(large_valid, accepted_reads)):
+        with patch.object(self.ctl.operator_client, "HTTPConnection", make_conn(large_valid, accepted_reads)):
             parsed = client.http("/api/v1/lane-addons")
         self.assertTrue(parsed["ok"])
         self.assertEqual(len(parsed["pad"]), 2 * 1024 * 1024 + 1024)
-        self.assertEqual(accepted_reads, [self.ctl.MAX_RESPONSE_BYTES + 1])
+        self.assertEqual(accepted_reads, [self.ctl.operator_client.MAX_RESPONSE_BYTES + 1])
 
-        oversized = b"x" * (self.ctl.MAX_RESPONSE_BYTES + 1)
+        oversized = b"x" * (self.ctl.operator_client.MAX_RESPONSE_BYTES + 1)
         rejected_reads: list[int] = []
-        with patch.object(self.ctl, "HTTPConnection", make_conn(oversized, rejected_reads)):
+        with patch.object(self.ctl.operator_client, "HTTPConnection", make_conn(oversized, rejected_reads)):
             with self.assertRaisesRegex(self.ctl.RadioCtlError, "response exceeded size limit"):
                 client.http("/api/v1/lane-addons")
-        self.assertEqual(rejected_reads, [self.ctl.MAX_RESPONSE_BYTES + 1])
+        self.assertEqual(rejected_reads, [self.ctl.operator_client.MAX_RESPONSE_BYTES + 1])
 
     def _run_ctl(self, server, *command):
         args = ["radio-ctl", "--base-path", "/work", "--masc-port", "8935", *command]

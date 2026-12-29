@@ -6,12 +6,16 @@ module Lane = Keeper_sandbox_remote_lane
 module Images = Keeper_sandbox_image_resolver
 module Network = Firecracker_network_smoke
 
-let meta ~base_path =
+let declared_keeper ~base_path =
   let initial = require "Keeper declaration"
       (Masc_test_deps.meta_of_json_fixture
          (`Assoc ["name", `String keeper_name; "trace_id", `String "firecracker-proof"])) in
-  let declared = Keeper_meta_contract.effective_meta_result ~base_path initial
-    |> require "load the example Keeper TOML" in
+  Keeper_meta_contract.effective_meta_result ~base_path initial
+  |> require "load the example Keeper TOML"
+;;
+
+let meta ~base_path =
+  let declared = declared_keeper ~base_path in
   expect "the example must declare a closed Firecracker guest"
     (declared.sandbox_profile = Profile.Micro_vm && declared.microvm_backend = Some backend
      && declared.network_mode = Profile.Network_none && declared.sandbox_image = Some "base");
@@ -99,7 +103,9 @@ let disconnect_agent endpoint =
 (* These are the Keeper tool handlers, including path translation, command
    policy, the turn factory and the same inline result projection. The
    manual fixture has no provider or external account. *)
-let tools ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+type visit = Local_guest | First_ssh | Resumed_ssh
+
+let tools ~visit ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
   let open Yojson.Safe.Util in
   Prompt_defaults.init ();
   let meta = { meta with always_allow = Some true } in
@@ -117,7 +123,17 @@ let tools ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta
       data
     | Tool_result.Deferred _ | Tool_result.Failed _ ->
       failwith (operation ^ " refused in the disposable guest: " ^ execution.raw_output) in
-  let path = "files/probe.txt" and content = "written by the Keeper" in
+  let path = "files/probe.txt" and initial = "written by the Keeper" in
+  let via = match visit with Local_guest -> "microvm" | First_ssh | Resumed_ssh -> "remote_ssh" in
+  let operation, content, change =
+    match visit with
+    | Local_guest | First_ssh ->
+      "Write", initial, ["mode", `String "overwrite"; "content", `String initial]
+    | Resumed_ssh ->
+      let edited = "edited on a later boot" in
+      "Edit", edited,
+      ["mode", `String "patch"; "old_string", `String initial; "new_string", `String edited]
+  in
   let file = ["path", `String path] in
   let run () =
     let written = Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
@@ -126,24 +142,30 @@ let tools ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta
           { Keeper_publication_recovery_availability.provider =
               Keeper_publication_recovery_availability.non_runtime_provider
           ; keeper_name = meta.name }
-        ~args:(`Assoc (file @ ["mode", `String "overwrite"; "content", `String content]))
-        () |> answer "Write" in
-    expect "Write used another backend" (member "via" written = `String "microvm");
+        ~args:(`Assoc (file @ change))
+        () |> answer operation in
+    expect "file change used another backend" (member "via" written = `String via);
     let read = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
         ~config ~meta ~turn_sandbox_factory
         ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
         ~args:(`Assoc file) |> answer "Read" in
     expect "Read did not see the written guest bytes"
-      (member "via" read = `String "microvm" && member "content" read = `String content);
+      (member "via" read = `String via && member "content" read = `String content);
     let executed = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
         ~config ~meta ~turn_sandbox_factory ~result_projection
         ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
         ~args:(`Assoc ["argv", `List [`String "cat"; `String path]]) ()
         |> answer "Execute" in
+    (match visit with
+     | Local_guest ->
+       expect "Execute selected another VM" (member "microvm_backend" executed = `String "firecracker")
+     | First_ssh | Resumed_ssh ->
+       let location = member "execution_location" executed in
+       expect "Execute did not run in the workspace guest root"
+         (member "playground_root" location = `String ("/masc-work/" ^ meta.name)));
     expect "Execute did not read the written file over Firecracker"
-      (member "microvm_backend" executed = `String "firecracker"
-       && member "output" executed = `String content);
-    report "Keeper Write, Read and Execute through the turn factory"
+      (member "output" executed = `String content);
+    report (Printf.sprintf "Keeper %s, Read and Execute through %s" operation via)
   in
   Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
 ;;
@@ -271,7 +293,7 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
     check_closed_network restarted;
     report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
-    tools ~config ~meta
+    tools ~visit:Local_guest ~config ~meta
   in
   let run () = match stage with
     | Leave_guest ->
@@ -293,11 +315,13 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
 
 let () =
   let base_path, stage = match Array.to_list Sys.argv with
-    | [_; base; "leave-guest"] -> base, Leave_guest
-    | [_; base; "recover"] -> base, Recover
-    | [_; base; "network"] -> base, Network None
+    | [_; base; "workspace-write"] -> base, `Workspace First_ssh
+    | [_; base; "workspace-resume"] -> base, `Workspace Resumed_ssh
+    | [_; base; "leave-guest"] -> base, `Host Leave_guest
+    | [_; base; "recover"] -> base, `Host Recover
+    | [_; base; "network"] -> base, `Host (Network None)
     | [_; base; "network"; gateway; address] ->
-      base, Network (Some { Network.gateway; address })
+      base, `Host (Network (Some { Network.gateway; address }))
     | _ -> failwith "expected a disposable Firecracker test workspace"
   in
   let base_path = Unix.realpath base_path in
@@ -315,4 +339,10 @@ let () =
   let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
   Eio_context.with_test_env ~net ~clock
     ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () ->
-      Masc_test_deps.with_server_eio_ready (fun () -> exercise ~base_path ~fs ~net ~clock ~stage))
+      Masc_test_deps.with_server_eio_ready (fun () ->
+        match stage with
+        | `Host stage -> exercise ~base_path ~fs ~net ~clock ~stage
+        | `Workspace visit ->
+          Ssh_stand_in.as_server ~sw (fun () ->
+            let config = Workspace.default_config base_path in
+            tools ~visit ~config ~meta:(declared_keeper ~base_path))))

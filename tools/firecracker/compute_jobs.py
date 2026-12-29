@@ -23,6 +23,7 @@ from compute_guest import (
     Cancellation, Cancelled, GuestTransportError, MAX_FILES, MAX_FILE_BYTES,
     Profile, encode, guest_path,
 )
+from compute_workspaces import Workspaces
 
 
 class Phase(StrEnum):
@@ -159,6 +160,7 @@ class Jobs:
         self.max_queued = max_queued
         self.ceilings = scheduling(profiles, max_cpus, max_memory_mib, max_queued)
         self.changed = Condition()
+        self.workspaces = Workspaces(self.changed)
         self.active: dict[str, Cancellation] = {}
         self.stopping = False
         self.db = sqlite3.connect(state / "jobs.sqlite3", check_same_thread=False)
@@ -245,6 +247,7 @@ class Jobs:
     def close(self):
         with self.changed:
             self.stopping = True
+            self.workspaces.close()
             for cancellation in self.active.values():
                 cancellation.cancel()
             self.changed.notify_all()
@@ -294,19 +297,28 @@ class Jobs:
             return {"revision": row["revision"], "settings": json.loads(row["value"]),
                     "ceilings": self.ceilings}
 
-    def available_profiles(self) -> dict:
+    def free_resources(self) -> tuple[int, int]:
+        # Admission and the external capacity view include unfinished
+        # releases in both pools. Negative headroom after a settings change
+        # matters when deciding how many idle VMs need to be returned.
         with self.changed:
             reserved = self.db.execute("""
                 SELECT COALESCE(sum(cpus), 0), COALESCE(sum(memory_mib), 0)
                 FROM jobs WHERE phase IN (?, ?)
             """, (Phase.RUNNING, Phase.RELEASING)).fetchone()
+            cpus, memory = self.workspaces.reserved()
+            return self.max_cpus - reserved[0] - cpus, self.max_memory_mib - reserved[1] - memory
+
+    def available_profiles(self) -> dict:
+        with self.changed:
+            cpus, memory = self.free_resources()
             return {
                 "profiles": [{"name": name, **vars(profile)} for name, profile in sorted(self.profiles.items())],
                 "capacity": {
                     "max_cpus": self.max_cpus, "max_memory_mib": self.max_memory_mib,
                     "max_queued": self.max_queued, "queue_slots": self.queue_slots(),
-                    "available_cpus": max(0, self.max_cpus - reserved[0]),
-                    "available_memory_mib": max(0, self.max_memory_mib - reserved[1]),
+                    "available_cpus": max(0, cpus),
+                    "available_memory_mib": max(0, memory),
                 },
             }
 
@@ -549,8 +561,7 @@ class Jobs:
     def schedule_pending(self) -> bool:
         rows = self.db.execute("SELECT * FROM jobs WHERE phase!=? ORDER BY rowid",
                                (Phase.FINISHED,)).fetchall()
-        reserved_cpus = sum(row["cpus"] for row in rows if row["phase"] != Phase.QUEUED)
-        reserved_memory = sum(row["memory_mib"] for row in rows if row["phase"] != Phase.QUEUED)
+        free_cpus, free_memory = self.free_resources()
         for row in rows:
             job = row["id"]
             if job in self.active:
@@ -565,14 +576,15 @@ class Jobs:
                         WHERE id=?
                     """, (Phase.RELEASING, Result.UNKNOWN,
                           canonical({"detail": "worker ended without a receipt"}), job))
-            elif (row["phase"] == Phase.QUEUED
-                  and reserved_cpus + row["cpus"] <= self.max_cpus
-                  and reserved_memory + row["memory_mib"] <= self.max_memory_mib):
+            elif row["phase"] == Phase.QUEUED:
+                if row["cpus"] > free_cpus or row["memory_mib"] > free_memory:
+                    self.workspaces.make_room(row["cpus"] - free_cpus, row["memory_mib"] - free_memory)
+                    continue
                 with self.db:
                     self.db.execute("UPDATE jobs SET phase=? WHERE id=?", (Phase.RUNNING, job))
                 self.start(job, self.run, row)
-                reserved_cpus += row["cpus"]
-                reserved_memory += row["memory_mib"]
+                free_cpus -= row["cpus"]
+                free_memory -= row["memory_mib"]
         return bool(rows)
 
     def start(self, job: str, action, row: sqlite3.Row):

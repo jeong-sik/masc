@@ -289,9 +289,9 @@ Each run keeps its own required checks.
 For same-repository stacks targeting main, `type-check` jobs for one
 merge ref, commit and diff base also run in sequence. The second job installs
 its own dependencies. It compares the checkout, diff base, runner image,
-architecture, system packages, opam packages and compiler configuration
-with those of the job that finished first. GitHub reports the digest of
-the single uncompressed input file. The job reads only artifact metadata.
+architecture, opam packages and compiler configuration with those of the
+job that finished first. GitHub reports the digest of the single
+uncompressed input file. The job reads only artifact metadata.
 
 Both the earlier job and its actual `dune build @check` step must have
 succeeded. The second job links that run in its summary. When the PR
@@ -304,7 +304,7 @@ The radio web tests in `changes` still run separately.
 
 An incomplete lookup, a missing or different input file, a retry, or a
 third run means compiling again. A reused check cannot supply another
-result. A failed build or a runner with different system packages can
+result. A failed build or a runner with another image version can
 therefore lengthen the time to the final verdict. Manual runs, ordinary
 PRs and release branches compile independently.
 

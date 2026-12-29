@@ -822,8 +822,14 @@ jobs:
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
 
       # A second job still installs its own dependencies. A new runner
-      # image, different packages, lookup errors or a failed build all
+      # image, different opam packages, lookup errors or a failed build all
       # require the actual compiler. Never share a queued type-check.
+      #
+      # The system packages are left out. GitHub runs one image version on two
+      # clouds, and an ordinary pull request is checked on whichever it gets.
+      # With the packages in the list, all three updates that landed on both
+      # clouds between 2026-12-28 and 2026-12-29T07:00Z compiled the same
+      # commit twice, on the same image version and opam switch.
       - name: Identify the stack type-check inputs
         id: compile_inputs
         if: >-
@@ -843,7 +849,6 @@ jobs:
           {
             printf '%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$HEAD_SHA" "$SINCE" \
               "${ImageOS:?}" "${ImageVersion:?}" "${RUNNER_ARCH:?}" "$DUNE_JOBS"
-            dpkg-query -W
             opam --version
             opam list --installed --short --columns=package,source-hash,vc-ref --color=never
             opam exec -- ocamlc -config

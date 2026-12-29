@@ -119,7 +119,6 @@ class TypeCheckTargetTests(unittest.TestCase):
                  pip: str = "24.0") -> tuple[int, bytes | None]:
         runner = """
 git() { echo "$CHECKOUT"; }
-dpkg-query() { echo "$SYSTEM"; }
 opam() {
   case "$1" in
     list) echo "$PACKAGES"; return "$OPAM_STATUS";;
@@ -133,7 +132,7 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
                 "PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_REPOSITORY": "owner/repo",
                 "GITHUB_REF": "refs/pull/11/merge", "CHECKOUT": "merge", "GITHUB_SHA": "merge",
                 "HEAD_SHA": "head", "SINCE": "base", "ImageOS": "ubuntu24", "ImageVersion": "v1",
-                "RUNNER_ARCH": "X64", "DUNE_JOBS": "4", "PACKAGES": "dune.1", "SYSTEM": "gcc 14",
+                "RUNNER_ARCH": "X64", "DUNE_JOBS": "4", "PACKAGES": "dune.1",
                 "OPAM_STATUS": "0", "RADIO_PROGRAMS": "true" if wheels is not None else "false",
                 **(changes or {}),
             }
@@ -158,7 +157,7 @@ sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buf
         self.assertTrue(expected)
         self.assertEqual(self.identify(), (0, expected))
         for key in ("GITHUB_REF", "SINCE", "HEAD_SHA", "ImageVersion", "ImageOS", "RUNNER_ARCH",
-                    "DUNE_JOBS", "PACKAGES", "SYSTEM"):
+                    "DUNE_JOBS", "PACKAGES"):
             with self.subTest(key=key):
                 code, actual = self.identify({key: "other"})
                 self.assertEqual(code, 0)

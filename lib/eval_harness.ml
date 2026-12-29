@@ -35,7 +35,10 @@ let min_runs_for_ci = 5
 type eval_result = {
   scenario : scenario;
   runs : eval_run list;
-  pass_at_k : float;       (** Probability of at least 1 pass in k runs *)
+  passed_runs : int;
+  run_pass_rate : float option;
+  k : int;
+  pass_at_k : float option;
   mean_score : float;       (** Mean weighted score across runs *)
   consistency : float;      (** Std dev of scores (lower = more consistent) *)
   total_cost_usd : float option;   (** Full cost of every run, or [None]. *)
@@ -49,7 +52,7 @@ type eval_suite_result = {
   started_at : float;
   ended_at : float;
   results : eval_result list;
-  overall_pass_rate : float;  (** Fraction of scenarios that passed *)
+  overall_pass_rate : float;  (** Fraction of recorded runs that passed *)
   total_cost_usd : float option;
   total_runs : int;
 }
@@ -73,13 +76,12 @@ type eval_suite_result = {
     reports 0.488 against a true 0.6, and at n=5, c=4, k=3 it reports 0.992
     when the answer is exactly 1 — a single failing run cannot fill a 3-run
     sample. *)
-let compute_pass_at_k ~(k : int) ~(n : int) ~(c : int) : float =
-  if n <= 0 || k <= 0 then 0.0
-  else if c >= n then 1.0
+let compute_pass_at_k ~k ~n ~c =
+  if k <= 0 || k > n || c < 0 || c > n then None
   else
-    let k = min k n in
     let failing = n - c in
-    if failing < k then 1.0
+    if failing < k then Some 1.0
+    else if c = 0 then Some 0.0
     else
       let rec ratio i acc =
         if i >= k then acc
@@ -87,7 +89,7 @@ let compute_pass_at_k ~(k : int) ~(n : int) ~(c : int) : float =
           ratio (i + 1)
             (acc *. float_of_int (failing - i) /. float_of_int (n - i))
       in
-      1.0 -. ratio 0 1.0
+      Some (1.0 -. ratio 0 1.0)
 
 (** Compute standard deviation of scores (consistency metric). *)
 let score_std_dev (scores : float list) : float =
@@ -178,6 +180,9 @@ let summarize_runs ~(scenario : scenario) ~(k : int) (runs : eval_run list) : ev
   let ci95_high = Float.min 1.0 (mean +. ci95_margin) in
   { scenario;
     runs;
+    passed_runs = c;
+    run_pass_rate = (if n = 0 then None else Some (float_of_int c /. float_of_int n));
+    k;
     pass_at_k = compute_pass_at_k ~k ~n ~c;
     mean_score = mean;
     consistency = std_dev;
@@ -192,13 +197,6 @@ let summarize_runs ~(scenario : scenario) ~(k : int) (runs : eval_run list) : ev
 (* ================================================================ *)
 
 (** Generate a human-readable report from suite results. *)
-(* The scenario badge in the human-facing report says PASS when at least half
-   the runs passed. It is a display cut on [pass_at_k], not a contract: the
-   number it summarises is printed on the next line, and no caller branches on
-   the badge. Named so the rule is reviewable rather than a literal inside a
-   Printf. *)
-let scenario_pass_at_k_threshold = 0.5
-
 let report_to_string (r : eval_suite_result) : string =
   let buf = Buffer.create 2048 in
   let add = Buffer.add_string buf in
@@ -208,16 +206,23 @@ let report_to_string (r : eval_suite_result) : string =
   in
   add (Printf.sprintf "=== Eval Suite: %s ===\n" r.suite_name);
   add
-    (Printf.sprintf "Runs: %d | Pass Rate: %.1f%% | Cost: %s\n\n" r.total_runs
-       (r.overall_pass_rate *. 100.0)
+    (Printf.sprintf "Runs: %d | Run pass rate: %s | Cost: %s\n\n" r.total_runs
+       (if r.total_runs = 0 then "unavailable" else Printf.sprintf "%.1f%%" (r.overall_pass_rate *. 100.0))
        (cost_to_string r.total_cost_usd));
 
   List.iter (fun (er : eval_result) ->
-    let status = if er.pass_at_k >= scenario_pass_at_k_threshold then "PASS" else "FAIL" in
-    add (Printf.sprintf "[%s] %s (%s)\n" status er.scenario.name er.scenario.category);
+    let rate = match er.run_pass_rate with
+      | Some rate -> Printf.sprintf "%.1f%%" (100. *. rate)
+      | None -> "unavailable"
+    in
+    let chance = match er.pass_at_k with
+      | Some p -> Printf.sprintf "%.2f" p
+      | None -> "unavailable (requires 1 <= k <= runs)"
+    in
+    add (Printf.sprintf "%s (%s)\n" er.scenario.name er.scenario.category);
     add
-      (Printf.sprintf "  pass@k=%.2f  mean=%.2f  consistency=%.3f  cost=%s\n"
-         er.pass_at_k er.mean_score er.consistency
+      (Printf.sprintf "  passed runs=%d/%d (%s)  pass@%d=%s  mean=%.2f  consistency=%.3f  cost=%s\n"
+         er.passed_runs (List.length er.runs) rate er.k chance er.mean_score er.consistency
          (cost_to_string er.total_cost_usd));
     List.iter (fun (run : eval_run) ->
       let run_status = if run.passed then "ok" else "FAIL" in

@@ -130,7 +130,12 @@ isolation declaration and exit code. The runner rebuilds `runs.jsonl` from
 these experiment-bound receipts before reporting. The report separates
 provider/model/memory-mode/experiment cohorts, then summarizes each case
 through `Eval_harness.summarize_runs` (pass@k without replacement,
-`min_runs_met` n>=5) into `REPORT.md` and `report.json`. Missing cost remains
+`min_runs_met` n>=5) into `REPORT.md` and `report.json`. Each case reports
+`passed_runs` out of `runs` and the observed `run_pass_rate` alongside the
+requested `k` and `pass_at_k`. One pass in five runs gives a run pass rate
+of 20% and a 60% chance of including that pass in a sample of three. If
+a case has fewer than `k` runs, its `pass_at_k` is null. The report still
+shows the observed results for those runs. Missing cost remains
 unknown for both total cost and cost per solved task; known partial cost and
 coverage are reported separately, and failed-run spending remains included.
 Each cohort reports measured Keeper input and output tokens per solved episode.

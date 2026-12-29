@@ -796,6 +796,7 @@ let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
 
 let build_suite ~(cases : Coding_eval_case.t list) ~(rows : row list) ~k =
   let open Result.Syntax in
+  let* () = if k >= 1 then Ok () else Error "k must be at least 1" in
   let case_ids = List.map (fun (case : Coding_eval_case.t) -> case.id) cases in
   let* groups, _, _ =
     List.fold_left
@@ -929,12 +930,15 @@ let acceptance_fields counts =
 ;;
 
 let report_json (report : suite_report) : Yojson.Safe.t =
+  let number = function Some value -> `Float value | None -> `Null in
   let result_json (result : Eval_harness.eval_result) =
     `Assoc
       [ "case_id", `String result.scenario.id
       ; "runs", `Int (List.length result.runs)
-      ; "passed_runs", `Int (List.length (List.filter (fun (run : Eval_harness.eval_run) -> run.passed) result.runs))
-      ; "pass_at_k", `Float result.pass_at_k
+      ; "passed_runs", `Int result.passed_runs
+      ; "run_pass_rate", number result.run_pass_rate
+      ; "k", `Int result.k
+      ; "pass_at_k", number result.pass_at_k
       ; "mean_score", `Float result.mean_score
       ; "consistency", `Float result.consistency
       ; "ci95_low", `Float result.ci95_low
@@ -947,7 +951,6 @@ let report_json (report : suite_report) : Yojson.Safe.t =
     let tokens = report.tokens in
     let costs = summarize_costs (runs_of_cohort report) in
     let per = resources_per_accepted report costs in
-    let number = function Some value -> `Float value | None -> `Null in
     let per_solved count =
       match tokens_per_solved tokens count with Some value -> `Float value | None -> `Null
     in

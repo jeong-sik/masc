@@ -20,9 +20,11 @@ val send :
   ?telegram_post:Telegram_rest_client.post ->
   ?imessage_send:(chat_guid:string -> content:string -> (unit, string) result) ->
   ?on_posted:(string -> unit) ->
+  check_resume:(unit -> (unit, string) result) ->
   clock:[> float Eio.Time.clock_ty] Eio.Resource.t ->
   t -> content:string -> (unit, string) result
 (** Transport errors retain uncertainty; the caller must not blindly replay an
     external effect after failure. A long Telegram message goes out in parts, and
     [on_posted] gets the text of each one that arrived. Telegram retains bot/topic/reply coordinates.
+    [check_resume] checks the caller's authority after each provider-directed pause.
     iMessage uses the destination already resolved from the configured mode. *)

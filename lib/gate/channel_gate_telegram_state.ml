@@ -12,6 +12,49 @@ open Result.Syntax
 type poll_state = Not_configured | Starting | Polling of {bot_user_id:int64;next_offset:int64 option} | Degraded of string
 let state=Atomic.make Starting
 
+type delivery_delay =
+  { retry_at : float
+  ; retry_after : int
+  ; sent_messages : (int64 * int) list
+  ; remaining_parts : int
+  }
+
+(* Live delays belong to the original delivery fiber. Share only counts
+   and the first due time, without exposing chat ids or pending bodies. *)
+let delayed : (int, delivery_delay) Hashtbl.t = Hashtbl.create 4
+let delayed_lock = Mutex.create ()
+let wait_id = Atomic.make 0
+
+let delivery_status () =
+  let count, sent, remaining, next =
+    Mutex.protect delayed_lock (fun () ->
+      Hashtbl.fold (fun _ delay (count, sent, remaining, next) ->
+        count + 1, sent + List.length delay.sent_messages, remaining + delay.remaining_parts,
+        Some (Option.fold ~none:delay.retry_at ~some:(Float.min delay.retry_at) next))
+        delayed (0, 0, 0, None))
+  in
+  `Assoc
+    [ "waiting", `Int count
+    ; "confirmed_parts", `Int sent
+    ; "remaining_parts", `Int remaining
+    ; "next_retry_at", Option.fold ~none:`Null ~some:(fun at -> `Float at) next
+    ]
+;;
+
+let await_retry ~clock ~on_delayed delay =
+  let id = Atomic.fetch_and_add wait_id 1 in
+  Mutex.protect delayed_lock (fun () -> Hashtbl.add delayed id delay);
+  Fun.protect
+    ~finally:(fun () ->
+      Mutex.protect delayed_lock (fun () -> Hashtbl.remove delayed id);
+      Gate_connector_announce.changed ~connector_id)
+    (fun () ->
+      Gate_connector_announce.changed ~connector_id;
+      on_delayed delay;
+      Eio.Time.sleep_until clock delay.retry_at)
+;;
+
+
 (* What the connector list draws from the poll state: whether it polls, as
    which bot, and why not. The offset moves with every poll and is not drawn,
    so only a change of the rest tells readers (RFC-0480 §3.4). *)
@@ -107,6 +150,7 @@ let read ?(audit_limit = 10) () : Channel_gate_connector.snapshot * Channel_gate
       [ "status_source", `String "in_process_gateway"
       ; "bot_user_id", bot_user_id
       ; "next_offset", next_offset
+      ; "delivery_delay", delivery_status ()
       ]
   }
   , { binding_read
@@ -172,39 +216,74 @@ let pp_send_error fmt = function
   | Partial_delivery {sent_messages;cause} ->
     Format.fprintf fmt "telegram partial delivery [%s]: %a"
       (String.concat "," (List.map(fun (chat,id)->Printf.sprintf "%Ld/%d" chat id) sent_messages)) Api.pp_error cause
-let max_rate_limit_retries = 5
-let min_retry_after_sec = 1.0
-let max_retry_after_sec = 60.0
+(* Only an explicit flood refusal identifies a message that was not
+   applied. A transport failure, a bare 429, or conflicting migration
+   coordinates must never lead to a second send. *)
+let flood_delay = function
+  | Api.Api_error { status = 429; code = 429; retry_after = Some seconds; migrate_to_chat_id = None } ->
+    Some seconds
+  | Api.Api_error _ | Invalid_request _ | Invalid_response _ | Transport_failed | Http_status _ ->
+    None
+;;
 
-let send_message ?post ~clock ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id ~html ~messages ?(on_posted = ignore) () =
-  let result =
-    let* token=match Env_config_telegram.bot_token_opt () with Some token -> Ok token | None -> Error(Api.Invalid_request "TELEGRAM_BOT_TOKEN missing") in
-    let* client=Api.create ~token in
-    let* actual=Api.get_me ?post ~clock client () in
-    if not actual.is_bot || actual.id<>bot_user_id then Error(Api.Invalid_request "configured bot differs from continuation")
-    else if messages=[] || List.exists (fun text -> text="") messages then Error(Api.Invalid_request "empty reply")
-    else Ok(client,messages) in
-  let* client,parts=Result.map_error(fun error->Api_failure error) result in
-  let failed sent cause = Error(match sent with [] -> Api_failure cause | _::_ -> Partial_delivery {sent_messages=List.rev sent;cause}) in
-  let rec send sent = function
+let send_message ?post ~clock ~bot_user_id ~chat_id ~message_thread_id
+    ~direct_messages_topic_id ~reply_to_message_id ~html ~messages
+    ~check_resume ?(on_delayed = ignore) ?(on_posted = ignore) () =
+  let failed sent cause =
+    Error (match sent with
+      | [] -> Api_failure cause
+      | _ :: _ -> Partial_delivery {sent_messages = List.rev sent; cause})
+  in
+  let client () =
+    let* token =
+      match Env_config_telegram.bot_token_opt () with
+      | Some token -> Ok token
+      | None -> Error (Api.Invalid_request "TELEGRAM_BOT_TOKEN missing")
+    in
+    let* client = Api.create ~token in
+    let* actual = Api.get_me ?post ~clock client () in
+    if actual.is_bot && actual.id = bot_user_id then Ok client
+    else Error (Api.Invalid_request "configured bot differs from continuation")
+  in
+  let rec connect ~resumed sent parts =
+    match client () with
+    | Ok verified ->
+      (* getMe itself can suspend. Confirm the attachment to the original
+         Keeper after that read, right before resuming the refused part. *)
+      (match if resumed then check_resume () else Ok () with
+       | Ok () -> send verified sent parts
+       | Error reason -> failed sent (Api.Invalid_request reason))
+    | Error cause -> rejected sent parts cause
+  and rejected sent parts cause =
+    match flood_delay cause with
+    | None -> failed sent cause
+    | Some retry_after ->
+      (* The provider's unit is one second. A repeated zero must yield the
+         fiber and cannot spin on the network. Nothing holds a store lock. *)
+      let retry_at = Eio.Time.now clock +. float_of_int (max 1 retry_after) in
+      let delay =
+        { retry_at; retry_after; sent_messages = List.rev sent; remaining_parts = List.length parts }
+      in
+      await_retry ~clock ~on_delayed delay;
+      Eio.Fiber.check ();
+      (match check_resume () with
+       | Ok () -> connect ~resumed:true sent parts
+       | Error reason -> failed sent (Api.Invalid_request reason))
+  and send verified sent = function
     | [] -> Ok ()
-    | text::rest ->
-      let rec attempt retries_left = match Api.send_message ?post ~clock client ~chat_id
-          ?message_thread_id ?direct_messages_topic_id ?reply_to_message_id ~html ~text () with
-        | Error (Api.Api_error {retry_after=Some seconds;_} as error) ->
-          if retries_left <= 0 || float_of_int seconds > max_retry_after_sec then Error error
-          else (
-            let delay = Float.max min_retry_after_sec (float_of_int seconds) in
-            Eio.Time.sleep clock delay;
-            attempt (retries_left - 1))
-        | Error ((Api.Invalid_request _ | Invalid_response _ | Transport_failed | Http_status _
-                 | Api_error {retry_after=None;_}) as error) -> Error error
-        | Ok message -> Ok message in
-      match attempt max_rate_limit_retries with
-      | Error cause -> failed sent cause
+    | (text :: rest as parts) ->
+      match Api.send_message ?post ~clock verified ~chat_id ?message_thread_id
+              ?direct_messages_topic_id ?reply_to_message_id ~html ~text () with
+      | Error cause -> rejected sent parts cause
       | Ok delivered ->
-        let sent=(delivered.chat_id,delivered.message_id)::sent in
-        if delivered.chat_id<>chat_id || delivered.message_thread_id<>message_thread_id || delivered.direct_messages_topic_id<>direct_messages_topic_id || delivered.message_id<=0
+        let sent = (delivered.chat_id, delivered.message_id) :: sent in
+        if delivered.chat_id <> chat_id || delivered.message_thread_id <> message_thread_id
+           || delivered.direct_messages_topic_id <> direct_messages_topic_id
+           || delivered.message_id <= 0
         then failed sent (Api.Invalid_response "reply destination/message identity differs from continuation")
-        else (on_posted text; send sent rest) in
-  send [] parts
+        else (on_posted text; send verified sent rest)
+  in
+  if messages = [] || List.exists (String.equal "") messages
+  then failed [] (Api.Invalid_request "empty reply")
+  else connect ~resumed:false [] messages
+;;

@@ -415,6 +415,7 @@ let replay_connector_post_with_senders
            sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
              (fun () ->
                Keeper_native_origin_reply.send ~clock route ~content
+                 ~check_resume:(fun () -> Keeper_native_origin_reply.check_binding ~keeper_name:meta.name route)
                  ~on_posted:(fun text -> parts := text :: !parts))
          with
          | Error detail ->

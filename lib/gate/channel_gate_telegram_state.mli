@@ -26,16 +26,32 @@ val chunks : string -> (string list, Telegram_rest_client.error) result
 type send_error =
   | Api_failure of Telegram_rest_client.error
   | Partial_delivery of {sent_messages:(int64 * int) list;cause:Telegram_rest_client.error}
+
+
+type delivery_delay =
+  { retry_at : float
+  ; retry_after : int
+  ; sent_messages : (int64 * int) list
+  ; remaining_parts : int
+  }
+(** A provider-directed pause. [retry_at] is on the supplied clock.
+    Confirmed receipts are in delivery order. The refused part is still
+    included in [remaining_parts]. *)
+
 val pp_send_error : Format.formatter -> send_error -> unit
 val send_message :
   ?post:Telegram_rest_client.post -> clock:[> float Eio.Time.clock_ty] Eio.Resource.t ->
   bot_user_id:int64 -> chat_id:int64 -> message_thread_id:int option -> direct_messages_topic_id:int64 option ->
   reply_to_message_id:int option -> html:bool -> messages:string list ->
+  check_resume:(unit -> (unit, string) result) -> ?on_delayed:(delivery_delay -> unit) ->
   ?on_posted:(string -> unit) -> unit -> (unit, send_error) result
 (** Resolve the current credential and verify getMe against the persisted bot
     route before any send. [messages] are prepared chunks with complete formatting;
     an empty list is refused. Partial successes retain their message IDs.
     [on_posted] gets each message's text once Telegram has placed it at the route
     asked for and before the next one is sent; a message placed elsewhere is only
-    in the error. Retry only typed API refusal with retry_after; a
-    transport uncertainty is returned, never blindly sent again. *)
+    in the error. A confirmed flood refusal parks this fiber until the
+    requested time. [check_resume] must recheck the original binding. The
+    credential and bot are read again before the unsent suffix resumes.
+    Cancellation ends the wait. No detached worker outlives the caller and
+    an uncertain transport error never causes a replay. *)

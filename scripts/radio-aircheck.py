@@ -1,4 +1,4 @@
-"""Record the two local HLS outputs or feed one local SRT or RTMP receiver."""
+"""Record local HLS, check an existing recording or feed a local SRT or RTMP receiver."""
 
 from __future__ import annotations
 
@@ -18,10 +18,15 @@ from datetime import UTC, datetime
 from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def channel_id(name: str) -> bool:
+    return len(name) <= 64 and re.fullmatch("[a-z0-9]+(?:-[a-z0-9]+)*", name) is not None
 
 
 def current(port: int, channel: str) -> tuple[str, dict]:
-    if not 0 < port < 65536 or len(channel) > 64 or not re.fullmatch("[a-z0-9]+(?:-[a-z0-9]+)*", channel):
+    if not 0 < port < 65536 or not channel_id(channel):
         raise ValueError("Supply a local port and channel ID")
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -278,12 +283,17 @@ def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
 _ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
 
 
+# Offline analysis opens only the fixed local MP4 files. Do not auto-detect
+# another demuxer or follow playlist URLs in a supplied recording.
+_LOCAL_MP4 = ("-protocol_whitelist", "file", "-f", "mov")
+
+
 def probe(file: Path, *options: str) -> list[dict]:
     return json.loads(subprocess.check_output([
         *_ANALYSIS, "ffprobe", "-loglevel", "error", "-threads", "1", *options, "-show_entries",
         ("stream=codec_type,codec_name,width,height,sample_rate,channels,time_base,start_time,duration,"
          "avg_frame_rate,nb_read_frames"),
-        "-of", "json", str(file),
+        "-of", "json", *_LOCAL_MP4, str(file),
     ]))["streams"]
 
 
@@ -304,7 +314,7 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
               "-fps_mode:v", "passthrough"]
     meter = subprocess.run([
         *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
-        "-threads", "1", "-filter_threads", "1", "-i", str(file), *(visual if video else []),
+        "-threads", "1", "-filter_threads", "1", *_LOCAL_MP4, "-i", str(file), *(visual if video else []),
         "-map", "0:a:0", "-af", "silencedetect=n=-60dB:d=0.5,loudnorm=print_format=json", "-f", "null", "-",
         "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads:a", "1", "-f", "hash", "-hash", "sha256", "pipe:1",
     ], check=True, capture_output=True, text=True)
@@ -332,8 +342,7 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
     stats, _ = json.JSONDecoder().raw_decode(meter.stderr[meter.stderr.rindex("{"):])
     result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(meter.stderr, tracks),
               "pcm_s16le_sha256": digests[0]}
-    with file.open("rb") as stream:
-        result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    result["sha256"] = digest(file)
     for field, unit in (("input_i", "integrated_lufs"), ("input_tp", "true_peak_dbtp")):
         value = float(stats[field])
         result[unit] = value if math.isfinite(value) else None
@@ -370,7 +379,7 @@ def overlap_hash(
     count = start = 0
     with subprocess.Popen([
         *_ANALYSIS, "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_data_hash", "sha256",
-        "-show_entries", "packet=pts,data_hash", "-of", "compact=p=0:nk=1", str(file),
+        "-show_entries", "packet=pts,data_hash", "-of", "compact=p=0:nk=1", *_LOCAL_MP4, str(file),
     ], stdout=subprocess.PIPE, text=True) as reader:
         assert reader.stdout is not None
         for line in reader.stdout:
@@ -423,12 +432,38 @@ def compare_audio(paths: dict[str, Path], report: dict, origins: dict[str, str])
     return result
 
 
-async def capture(port: int, channel: str, seconds: int, directory: Path) -> None:
+_RECORDINGS = {"tv": "tv.mp4", "radio": "radio.m4a"}
+_RECEIPT = "capture.json"
+
+
+def digest(file: Path) -> str:
+    if file.is_symlink() or not file.is_file():
+        raise ValueError(f"Expected a regular file for {file.name}")
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def receipt_hash(recording: dict) -> str:
+    data = json.dumps(recording, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def publish(directory: Path, files: dict[str, str]) -> None:
+    # Publish complete files without replacing an earlier report or following
+    # a link at the destination. Concurrent analysts contend on the first link.
+    with TemporaryDirectory(dir=directory) as tmp:
+        for name, content in files.items():
+            (Path(tmp) / name).write_text(content, encoding="utf-8")
+        for name in files:
+            os.link(Path(tmp) / name, directory / name)
+
+
+async def capture(port: int, channel: str, seconds: int, directory: Path) -> dict:
     if seconds < 1:
         raise ValueError("Choose a positive recording duration")
     base, before = current(port, channel)
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
-    paths = {"tv": directory / "tv.mp4", "radio": directory / "radio.m4a"}
+    paths = {k: directory / filename for k, filename in _RECORDINGS.items()}
     start = datetime.now(UTC)
     try:
         async with asyncio.TaskGroup() as group:
@@ -440,27 +475,98 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
     session, after = current(port, channel)
     if session != base:
         raise RuntimeError("The studio changed publishers during capture")
-    measured_at = time.monotonic()
-    report = {
-        "started": start.isoformat(), "channel": channel, "seconds_requested": seconds,
-        "output_frames": [before["frames"], after["frames"]],
-        # The recorder starts inside the live window. These observations
-        # cover the wall interval, not the PTS range in the saved files.
-        "while_recording": {
-            key: after[key] - before[key] for key in ("frames", "held_frames", "slate_frames", "silent_blocks")
+    # Preserve the source clock before any potentially lengthy analysis.
+    # Never store the studio URLs, port, output grants or publisher token.
+    recording = {
+        "version": 1,
+        "profile": {key: before[key] for key in ("width", "height", "fps", "channels")},
+        "files": {
+            k: {"sha256": digest(path), "first_aac": jobs[k].result()[1]} for k, path in paths.items()
         },
-        "capture_seconds": {name: job.result()[0] for name, job in jobs.items()},
-        **{name: measure(path, seconds, before, video=name == "tv") for name, path in paths.items()},
+        "observed": {
+            "started": start.isoformat(), "channel": channel, "seconds_requested": seconds,
+            "output_frames": [before["frames"], after["frames"]],
+            # The recorder starts inside the live window. These observations
+            # cover the wall interval, not the PTS range in the saved files.
+            "while_recording": {
+                key: after[key] - before[key] for key in ("frames", "held_frames", "slate_frames", "silent_blocks")
+            },
+            "capture_seconds": {name: job.result()[0] for name, job in jobs.items()},
+        },
     }
-    comparison = compare_audio(paths, report, {name: job.result()[1] for name, job in jobs.items()})
+    receipt = {"recording": recording, "sha256": receipt_hash(recording)}
+    publish(directory, {_RECEIPT: json.dumps(receipt, indent=2, allow_nan=False) + "\n"})
+    return receipt
+
+
+def read_capture(directory: Path) -> dict:
+    file = directory / _RECEIPT
+    if file.is_symlink() or not file.is_file():
+        raise ValueError("Missing capture.json from a completed recording")
+    try:
+        receipt = json.loads(file.read_text(encoding="utf-8"))
+        rec = receipt["recording"]
+        if type(rec["version"]) is not int or rec["version"] != 1 or receipt["sha256"] != receipt_hash(rec):
+            raise ValueError("Unknown or changed recording")
+        meta, profile = rec["observed"], rec["profile"]
+        datetime.fromisoformat(meta["started"])
+        if not channel_id(meta["channel"]) or set(rec["files"]) != set(_RECORDINGS):
+            raise ValueError("Unexpected channel or recordings")
+        sizes = [meta["seconds_requested"], *(profile[k] for k in ("width", "height", "fps", "channels"))]
+        if any(type(v) is not int or v <= 0 for v in sizes):
+            raise ValueError("Invalid recording dimensions")
+        start, end = meta["output_frames"]
+        counts = meta["while_recording"]
+        if (any(type(v) is not int or v < 0 for v in (start, end, counts["frames"], counts["held_frames"],
+                                                      counts["slate_frames"], counts["silent_blocks"]))
+                or end - start != counts["frames"]):
+            raise ValueError("Inconsistent station counters")
+        for key in _RECORDINGS:
+            elapsed = meta["capture_seconds"][key]
+            if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed < 0:
+                raise ValueError("Invalid capture duration")
+            if not isinstance(rec["files"][key]["first_aac"], str):
+                raise ValueError("Missing source packet information")
+    except (KeyError, ValueError, TypeError, OverflowError, RecursionError) as exc:
+        raise ValueError("Invalid or changed capture.json") from exc
+    for key, name in _RECORDINGS.items():
+        if digest(directory / name) != rec["files"][key]["sha256"]:
+            raise ValueError(f"Recording has changed: {name}")
+    return receipt
+
+
+def analyze(directory: Path, receipt: dict, *, offline: bool) -> None:
+    for name in ("measurement.json", "index.html"):
+        if os.path.lexists(directory / name):
+            raise ValueError(f"Already contains {name}. Copy capture.json and both recordings to a new folder.")
+    measured_at = time.monotonic()
+    recording = receipt["recording"]
+    observations, files = recording["observed"], recording["files"]
+    paths = {k: directory / filename for k, filename in _RECORDINGS.items()}
+    report: dict = {
+        **observations, "capture_sha256": receipt["sha256"], "offline_analysis": offline,
+        "analysis_started": datetime.now(UTC).isoformat(),
+    }
+
+    def versions() -> list[tuple[int, int, int, int]]:
+        stats = [path.lstat() for path in (*paths.values(), directory / _RECEIPT)]
+        return [(s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in stats]
+
+    initial = versions()
+    for key, path in paths.items():
+        report[key] = measure(path, observations["seconds_requested"], recording["profile"], video=key == "tv")
+        if report[key]["sha256"] != files[key]["sha256"]:
+            raise ValueError(f"Recording changed during analysis: {path.name}")
+    comparison = compare_audio(paths, report, {k: files[k]["first_aac"] for k in paths})
+    if initial != versions():
+        raise ValueError("The recording or its receipt changed during analysis")
     report["audio_comparison"] = comparison
     report["audio_match"] = comparison["match"]
     report["measurement_seconds"] = round(time.monotonic() - measured_at, 3)
     summary = json.dumps(report, indent=2, allow_nan=False)
-    (directory / "measurement.json").write_text(summary + "\n")
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     page = page.replace("/*MEASUREMENT*/", summary.replace("<", "\\u003c"))
-    (directory / "index.html").write_text(page, encoding="utf-8")
+    publish(directory, {"index.html": page, "measurement.json": summary + "\n"})
     print(summary)
     if not report["audio_match"]:
         raise RuntimeError(comparison.get("error", "TV and radio audio differs. Check both recordings."))
@@ -468,25 +574,39 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> Non
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--port", required=True, type=int, help="The station's private loopback port")
-    cli.add_argument("--channel", required=True)
+    cli.add_argument("--port", type=int, help="The station's private loopback port")
+    cli.add_argument("--channel")
     cli.add_argument("--seconds", type=int, help="Recording duration or optional relay duration")
     mode = cli.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--out", type=Path, help="A new private directory for the two recordings")
+    mode.add_argument("--out", type=Path, help="Record and check both outputs in a new directory")
+    mode.add_argument("--capture-only", type=Path, help="Save both files and capture.json without running analysis")
+    mode.add_argument("--analyze", type=Path, help="Check an existing capture directory without the station")
     mode.add_argument("--srt-port", type=int, help="Local SRT listener for MPEG-TS video and audio")
     mode.add_argument("--rtmp-port", type=int, help="Local RTMP server accepting /live/<channel>")
     args = cli.parse_args()
+    if args.analyze:
+        if any(v is not None for v in (args.port, args.channel, args.seconds)):
+            cli.error("--analyze takes only a capture directory")
+    elif args.port is None or args.channel is None:
+        cli.error("Recording and relay modes require --port and --channel")
     if args.seconds is not None and args.seconds <= 0:
         cli.error("--seconds must be positive")
     os.umask(0o077)
     try:
-        if args.out:
+        if args.analyze:
+            analyze(args.analyze, read_capture(args.analyze), offline=True)
+        elif args.out or args.capture_only:
             if args.seconds is None:
-                cli.error("--out requires --seconds")
-            asyncio.run(capture(args.port, args.channel, args.seconds, args.out))
+                cli.error("Recording requires --seconds")
+            receipt = asyncio.run(capture(args.port, args.channel, args.seconds, args.out or args.capture_only))
+            if args.out:
+                analyze(args.out, receipt, offline=False)
+            else:
+                print(json.dumps({"status": "captured", "capture_sha256": receipt["sha256"], "analyzed": False}))
         else:
             kind, receiver = ("srt", args.srt_port) if args.srt_port is not None else ("rtmp", args.rtmp_port)
             asyncio.run(relay(args.port, args.channel, args.seconds, kind, receiver))
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
-        action = "Recording check failed" if args.out else "Radio output stopped"
+        relay_mode = args.srt_port is not None or args.rtmp_port is not None
+        action = "Radio output stopped" if relay_mode else "Recording check failed"
         cli.exit(1, f"{action}. {exc}\n")

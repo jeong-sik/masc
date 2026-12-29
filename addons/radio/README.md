@@ -1020,7 +1020,11 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 30 --
 ```
 
 The command copies both live streams to `tv.mp4` and `radio.m4a` without
-re-encoding. When available, it runs the post-capture decoders with
+re-encoding. After both transfers finish under the same publisher, it
+writes `capture.json` before starting the decoders. This file preserves
+the original clock of the first AAC packets, the requested format and
+duration, studio observations and both file hashes.
+When available, the recorder runs the post-capture decoders with
 lower scheduling priority using nice. It checks the resolution, frame rate,
 decoded picture count, sample rate, channels and AAC block count against
 the requested duration and the studio settings. It counts video frames
@@ -1064,6 +1068,40 @@ The report flags digital quiet below
 The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect),
 [blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
 [freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
+
+#### Measure an aircheck after going off air
+
+To keep the analysis off the playout machine, record without running
+the meters. A successful capture only reports `"analyzed": false`.
+It makes no assertion about the contents of either output.
+
+```sh
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 300 --capture-only artifacts/shift
+```
+
+Keep the private files together. On a trusted machine with FFmpeg and
+FFprobe, open the folder containing `capture.json`, `tv.mp4` and
+`radio.m4a` from the same capture. The station can be offline.
+
+```sh
+python3 -B scripts/radio-aircheck.py --analyze artifacts/shift
+```
+
+This also works if the analysis of an ordinary `--out` recording was
+interrupted after the receipt was written. The reader checks the
+receipt and both SHA-256 hashes before decoding. The checksums detect
+accidental changes. They do not authenticate the sender. Use a local
+folder that supports hard links. The command leaves existing reports
+alone. For a second analysis, copy just the three inputs to a new folder.
+Without the receipt the two container start times cannot recover the
+original playlist positions.
+
+The same audio comparison and exit codes apply in both modes.
+`offline_analysis` in `measurement.json` indicates a separate analysis.
+`started`, `output_frames` and `while_recording` describe the original
+capture. `analysis_started` and `measurement_seconds` describe the
+subsequent analysis. Keep the directory private as it contains both
+complete recordings.
 
 To measure the picture and sound transition, run the disposable station
 with a cleared test speech MP3 of at least 15 seconds. Two calibration tones exercise approval, mute, recovery and

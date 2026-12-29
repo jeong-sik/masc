@@ -596,7 +596,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         ["radio", "tv", 0, radioStart, tvStart],
       ];
       if (later.audio_comparison.tv_tail_packets) {
-        moves.push(["tv", "radio", tvStart + 7.99, tvStart + last, radioStart + last]);
+        moves.push(["tv", "radio", tvStart + last + 512 / 48000, tvStart + last, radioStart + last]);
       }
       for (const [from, to, at, source, target] of moves) {
         await review.locator("#" + from).evaluate((el, time) => { el.currentTime = time; }, at);

@@ -8,12 +8,14 @@ import json
 import math
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import time
 from array import array
 from itertools import pairwise
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer, unused_port
@@ -181,16 +183,67 @@ def pcm_hash(samples: array) -> str:
     return hashlib.sha256(samples.tobytes()).hexdigest()
 
 
+async def check_offline(script: Path, directory: Path, capture: dict) -> dict:
+    """Reopen a transferred recording without the station or any HLS URLs."""
+    manifest = directory / "capture.json"
+    receipt = json.loads(manifest.read_bytes())
+    assert capture["status"] == "captured" and capture["analyzed"] is False
+    assert capture["capture_sha256"] == receipt["sha256"]
+    assert set(receipt["recording"]["files"]) == {"tv", "radio"}
+    for key, name in (("tv", "tv.mp4"), ("radio", "radio.m4a")):
+        data = (directory / name).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == receipt["recording"]["files"][key]["sha256"]
+    assert not (directory / "index.html").exists() and not (directory / "measurement.json").exists()
+
+    async def analyze(folder: Path, code: int, *, decoder: bool = True) -> bytes:
+        job = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", script, "--analyze", folder,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env=None if decoder else {**os.environ, "PATH": str(folder / "missing")},
+        )
+        data, errors = await job.communicate()
+        assert job.returncode == code and b"Traceback" not in errors, errors
+        return data
+
+    with TemporaryDirectory() as temp:
+        target = Path(temp)
+        for name in ("tv.mp4", "radio.m4a", "capture.json"):
+            shutil.copyfile(directory / name, target / name)
+        # Simulate an unavailable decoder. A retry can still use the same receipt.
+        assert not await analyze(target, 1, decoder=False)
+        assert not (target / "index.html").exists() and not (target / "measurement.json").exists()
+        changed = target / "radio.m4a"
+        original = changed.read_bytes()
+        changed.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        assert not await analyze(target, 1)
+        assert not (target / "measurement.json").exists()
+        changed.write_bytes(original)
+        receipt["recording"]["observed"]["channel"] = "other"
+        (target / "capture.json").write_text(json.dumps(receipt))
+        assert not await analyze(target, 1)
+        assert not (target / "index.html").exists() and not (target / "measurement.json").exists()
+        shutil.copyfile(manifest, target / "capture.json")
+        report = json.loads(await analyze(target, 0))
+        assert report["capture_sha256"] == capture["capture_sha256"] and report["offline_analysis"] is True
+        saved = {name: (target / name).read_bytes() for name in ("measurement.json", "index.html")}
+        assert report == json.loads(saved["measurement.json"])
+        assert not await analyze(target, 1)
+        for name, payload in saved.items():
+            assert (target / name).read_bytes() == payload
+            (directory / name).write_bytes(payload)
+        return report
+
+
 async def check_rolling(script: Path, port: int, folder: Path) -> None:
     """Start again after the live playlists have evicted their opening segments."""
     target = folder / "rolling"
     recorder = await asyncio.create_subprocess_exec(
         sys.executable, "-B", script, "--port", str(port), "--channel", "main",
-        "--seconds", "8", "--out", target, stdout=asyncio.subprocess.PIPE,
+        "--seconds", "8", "--capture-only", target, stdout=asyncio.subprocess.PIPE,
     )
     result, _ = await recorder.communicate()
     assert recorder.returncode == 0, result
-    report = json.loads(result)
+    report = await check_offline(script, target, json.loads(result))
     check = report["audio_comparison"]
     assert report["audio_match"] and check["method"] == "aac_overlap", check
     assert check["start_samples"]["radio"] >= 96000 and check["tv_minus_radio_samples"] == 1024

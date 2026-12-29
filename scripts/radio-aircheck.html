@@ -80,7 +80,8 @@
   id("stamp").dateTime = data.started;
   id("stamp").textContent = new Date(data.started).toISOString().replace("T"," ").slice(0,19) + " UTC";
   id("title").textContent = data.channel + " · 수신 녹화 " + data.seconds_requested + "초";
-  add(id("meters"), "p", "수신 뒤 파일 분석에 " + data.measurement_seconds + "초가 걸렸습니다.");
+  const mode = data.offline_analysis ? "저장한 녹화를 다시 열어 분석했습니다." : "수신 직후 분석했습니다.";
+  add(id("meters"), "p", mode + " 파일 분석에 " + data.measurement_seconds + "초가 걸렸습니다.");
   const picture = data.tv.streams.find(s => s.codec_type === "video");
   const tvSound = data.tv.streams.find(s => s.codec_type === "audio");
   const sound = data.radio.streams[0];

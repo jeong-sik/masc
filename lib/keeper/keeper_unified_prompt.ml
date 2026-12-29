@@ -272,6 +272,23 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
     let provenance = provenance_json call.provenance in
     let open Keeper_own_recent_actions in
     match call.outcome, call.input with
+    | Delegate_call admission, (Arguments _ | Artifact_reference | Unstated_input) ->
+      let receipt =
+        match admission with
+        | No_receipt -> `Assoc [ "admission", `Null ]
+        | Receipt { target; operation_id; admission } ->
+          `Assoc
+            [ "admission", `String (match admission with `New -> "new" | `Existing -> "existing")
+            ; "target", `String target
+            ; "operation_id", `String operation_id
+            ]
+      in
+      add_own_row rows
+        (render_fragment
+           Prompt_names.keeper_world_own_recent_actions_turn_delegate_row
+           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+           ; "lookup", Keeper_tool_name.to_string Keeper_delegate_status
+           ; "receipt", Yojson.Safe.to_string receipt ])
     | Posted_call { post; recorded_at }, (Arguments _ | Artifact_reference | Unstated_input) ->
       let observation =
         `Assoc

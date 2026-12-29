@@ -308,6 +308,7 @@ let test_live_log_rows_keep_the_outcome_they_record () =
     ^
     match call.outcome with
     | Actions.Ok_call -> "ok"
+    | Actions.Delegate_call _ -> "admission"
     | Actions.Posted_call _ -> "posted"
     | Actions.Failed_call (Some detail) -> "failed(" ^ detail ^ ")"
     | Actions.Failed_call None -> "failed"
@@ -374,7 +375,7 @@ let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
     match call.outcome with
     | Actions.Posted_call { post; recorded_at } ->
       Some (post.service, post.has_receipt, recorded_at)
-    | Actions.Ok_call | Deferred_call | Failed_call _ | Unrecorded_call -> None
+    | Actions.Ok_call | Delegate_call _ | Deferred_call | Failed_call _ | Unrecorded_call -> None
   in
   let calls = List.concat_map (fun (turn : Actions.turn) -> turn.calls) turns in
   check observations "only confirmed calls keep posting facts" expected
@@ -400,6 +401,57 @@ let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
   List.iter (fun needle ->
     check bool "private post details stay out of the briefing" false (contains ~needle rendered))
     [ "private-target"; "private-body"; "private-receipt" ]
+;;
+
+let test_delegate_receipts_survive_success_grouping () =
+  let row ?(tool = "masc_keeper_delegate") ?(disposition = "completed")
+      ?(preview = false) ?(extra = []) ?(peer = "beta") id existing =
+    let input = if preview then `String "private preview"
+      else `Assoc ["target", `String "beta"; "prompt", `String "private assignment"] in
+    let output = Yojson.Safe.to_string (`Assoc
+        ["operation_id", `String id; "target_keeper", `String peer;
+         "state", `String "Queued"; "queued_count", `Int 1; "existing", `Bool existing]) in
+    `Assoc (["record_kind", `String "tool_call"; "keeper", `String "me";
+             "keeper_turn_id", `Int 9; "tool", `String tool; "input", input;
+             Masc.Keeper_tool_call_row.input_form_field input;
+             "disposition", `String disposition; "wire_outcome", `String "ok";
+             "output", `String output] @ extra)
+  in
+  let rows = [
+    row "op-first" false; row ~preview:true ~peer:"gamma" "op-second" true;
+    row ~tool:"masc_keeper_delegate_status" "status" false;
+    row ~disposition:"deferred" "awaiting-approval" false;
+    row ~peer:"gamma" "mismatch" false;
+    row ~extra:["truncated_to", `Int 10] "truncated" false;
+    row "invalid/id" false;
+  ] in
+  let turns = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5 rows in
+  (match List.concat_map (fun (turn : Actions.turn) -> turn.calls) turns
+         |> List.map (fun (call : Actions.call) -> call.outcome) with
+   | [Actions.Delegate_call (Receipt { admission = `New; _ });
+      Delegate_call (Receipt { admission = `Existing; _ }); Ok_call; Deferred_call;
+      Delegate_call No_receipt; Delegate_call No_receipt; Delegate_call No_receipt] -> ()
+   | _ -> fail "unexpected admission or lost receipt");
+  let rendered = user_message { base_observation with own_recent_actions = Ok turns } in
+  let read line =
+    match String.rindex_opt line '{' with
+    | None -> None
+    | Some at ->
+      (match Yojson.Safe.from_string (String.sub line at (String.length line - at)) with
+       | `Assoc fields when List.mem_assoc "admission" fields ->
+         let text key = Option.bind (List.assoc_opt key fields) Yojson.Safe.Util.to_string_option in
+         Some (text "admission", text "target", text "operation_id")
+       | _ -> None
+       | exception Yojson.Json_error _ -> None)
+  in
+  let absent = None, None, None in
+  check (list (triple (option string) (option string) (option string)))
+    "two independent lookup keys and no invented target for ambiguous admissions"
+    [Some "new", Some "beta", Some "op-first"; Some "existing", Some "gamma", Some "op-second";
+     absent; absent; absent]
+    (List.filter_map read (String.split_on_char '\n' rendered));
+  List.iter (fun needle -> check bool "assignment stays out of the briefing" false
+      (contains ~needle rendered)) ["private assignment"; "private preview"; "invalid/id"]
 ;;
 
 let test_only_the_newest_turns_of_this_keeper_are_replayed () =
@@ -719,6 +771,8 @@ let () =
         [
           test_case "connector receipts survive grouping without private details" `Quick
             test_posts_reach_the_keeper_as_distinct_redacted_observations;
+          test_case "delegation admissions carry exact lookup keys" `Quick
+            test_delegate_receipts_survive_success_grouping;
           test_case "the keeper sees the call it got rejected for" `Quick
             test_the_keeper_sees_the_call_it_got_rejected_for;
           test_case "large recent actions are rendered whole" `Quick

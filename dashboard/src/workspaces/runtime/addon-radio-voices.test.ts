@@ -358,6 +358,33 @@ it('reads actual synthesis results without auditioning or resetting the edited s
   expect(calls).toEqual([{ action: 'status' }, { action: 'health' }, { action: 'health' }])
 })
 
+it('keeps focus and the prior observation during one refresh, then clears a failed read', async () => {
+  let answer!: (data: unknown) => void
+  let held = false
+  const calls = stub(() => held ? new Promise(resolve => { answer = resolve }) : voiceHealth)
+  const screen = mount()
+  fireEvent.click(screen.getByRole('button', { name: /음성 합성 상태/ }))
+  await screen.findByText(/키가 거부됐습니다/)
+  held = true
+  const refresh = screen.getByRole('button', { name: '상태 새로고침' })
+  refresh.focus()
+  fireEvent.click(refresh)
+  fireEvent.click(refresh)
+  await screen.findByText(/이전 기록을 표시/)
+  expect(document.activeElement).toBe(refresh)
+  expect(refresh.getAttribute('aria-disabled')).toBe('true')
+  expect(screen.getByText(/HTTP 401/)).toBeTruthy()
+  expect(calls).toEqual([{ action: 'health' }, { action: 'health' }])
+  await act(async () => answer({ ...voiceHealth, unexpected: 'provider-data' }))
+  await screen.findByRole('alert')
+  expect(screen.queryByText(/HTTP 401/)).toBeNull()
+  expect(document.activeElement).toBe(refresh)
+  held = false
+  fireEvent.click(refresh)
+  await screen.findByText(/키가 거부됐습니다/)
+  expect(calls).toHaveLength(3)
+})
+
 it('refuses unverified or excessive health data without presenting a provider response', async () => {
   const unexpected = [
     { ...voiceHealth, private_note: 'private-provider-data' },

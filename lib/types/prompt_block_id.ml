@@ -13,6 +13,7 @@ type t =
   | Recalled_memory_status
   | Operator_note
   | Arrived_stimuli
+  | Waiting_operations
   | Meter
 [@@deriving enumerate]
 
@@ -32,11 +33,12 @@ let equal a b =
   | Recalled_memory_status, Recalled_memory_status
   | Operator_note, Operator_note
   | Arrived_stimuli, Arrived_stimuli
+  | Waiting_operations, Waiting_operations
   | Meter, Meter -> true
   | ( Keeper_instructions | Dynamic_context | Active_goals | Direct_input_source | Completion_authority
     | Goals_awaiting_proof | Constitution_amendments | Temporal_summary | Memory_os_recall
     | Librarian_working_context | Recalled_memory | Recalled_memory_status | Operator_note
-    | Arrived_stimuli | Meter )
+    | Arrived_stimuli | Waiting_operations | Meter )
   , _ -> false
 
 let to_string = function
@@ -54,6 +56,7 @@ let to_string = function
   | Recalled_memory_status -> "recalled_memory_status"
   | Operator_note -> "operator_note"
   | Arrived_stimuli -> "arrived_stimuli"
+  | Waiting_operations -> "waiting_operations"
   | Meter -> "meter"
 
 let of_string name =
@@ -76,6 +79,7 @@ let all_known =
   ; Recalled_memory_status
   ; Operator_note
   ; Arrived_stimuli
+  ; Waiting_operations
   ; Meter
   ]
 ;;
@@ -123,7 +127,7 @@ let cache_rank = function
   (* A queue row that arrived while the turn ran is news about the world and
      comes in front of an operator speaking, who stays the newest thing in the
      assembly and the newest instruction in a post-tool round. *)
-  | Arrived_stimuli -> 12
+  | Arrived_stimuli | Waiting_operations -> 12
   (* The meter changes on every request, so nothing may sit behind it but the
      operator, who stays the newest thing in the assembly. *)
   | Meter -> 13
@@ -139,7 +143,7 @@ let injected_on_post_tool_round = function
   | Dynamic_context | Temporal_summary | Memory_os_recall | Librarian_working_context
   | Recalled_memory | Recalled_memory_status -> false
   | Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
-  | Constitution_amendments | Operator_note | Arrived_stimuli | Meter -> true
+  | Constitution_amendments | Operator_note | Arrived_stimuli | Waiting_operations | Meter -> true
 ;;
 
 (* See the mli. [Keeper_instructions] never enters the extra-context assembly
@@ -148,6 +152,6 @@ let injected_on_post_tool_round = function
 let resent_when_held = function
   | Keeper_instructions | Dynamic_context | Active_goals | Direct_input_source | Constitution_amendments
   | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
-  | Arrived_stimuli | Meter -> false
+  | Arrived_stimuli | Waiting_operations | Meter -> false
   | Completion_authority | Goals_awaiting_proof | Recalled_memory_status | Operator_note -> true
 ;;

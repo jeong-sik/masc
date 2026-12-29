@@ -26,6 +26,22 @@ let create_tool_observer_serialization () : tool_observer_serialization =
       observe
 ;;
 
+(* Event rows belong to the turn's intake. The owner inventory is separate:
+   a direct request may be waiting before any tool has run. *)
+let request_queue_blocks tracker ~checkpoint_owner ~request_only_context ~post_tool_round
+    ~arrived ~read ~on_unavailable =
+  let arrivals = if post_tool_round then arrived () else None in
+  let waiting =
+    Keeper_waiting_operations.block tracker ~checkpoint_owner ~request_only_context
+      ~read ~on_unavailable
+  in
+  (* Only the event rows may carry someone else's text. Counting eligible
+     work must not attribute a new writer to this conversation. *)
+  let block id = function None -> [] | Some text -> [id, text] in
+  block Prompt_block_id.Arrived_stimuli arrivals
+  @ block Prompt_block_id.Waiting_operations waiting
+;;
+
 type agent_setup =
   { tools : Agent_core.Tool.t list
   ; agent_core_tools : Agent_core.Tool.t list
@@ -310,57 +326,49 @@ let assemble_hooks
     (* The queue is read when a turn starts, so a row that arrives while this
        run goes on waits for it to end. A round that follows tool results lists
        the rows that arrived since the run began, once each
-       ([Keeper_arrived_stimuli]); the rows stay queued. A chat request waits
-       in the owner's operation queue, which no round reads, so the same round
-       also says how many are queued when that count rises
-       ([Keeper_waiting_operations]); they start after this run. Both are built
-       with the run: a run that starts again for the same turn tells what it
-       sees since it started. *)
+       ([Keeper_arrived_stimuli]); the rows stay queued. Chat requests can
+       already be waiting before the first request of this run. They live in
+       the separate owner inventory, which we sample without claiming them. *)
     let arrived_tracker =
       Keeper_arrived_stimuli.create_tracker ~run_started_at:(Time_compat.now ())
     in
-    let waiting_tracker = Keeper_waiting_operations.create_tracker () in
-    let arrived_stimuli_text () =
-      let arrived =
-        Keeper_arrived_stimuli.block
-          ~receipt:
-            (Keeper_client_tool_outbox.summary_reader
-               ~base_path:config.base_path
-               ~keeper_name:meta.name
-               ~viewer:Keeper_client_tool_outbox.Unowned_only
-               ~on_unavailable:(fun detail ->
-                 Log.Keeper.warn ~keeper_name:meta.name
-                   "tool outbox unavailable; this round lists arrived tool results without \
-                    their receipts: %s" detail))
-          arrived_tracker
-          ~now:(Time_compat.now ())
-          ~read:(Keeper_arrived_stimuli_reader.read ~config ~keeper_name:meta.name)
-          ~on_unavailable:(fun detail ->
-            Log.Keeper.warn ~keeper_name:meta.name
-              "arrived stimuli unavailable; this round carries none: %s" detail)
-      in
-      let waiting =
-        Keeper_waiting_operations.block
-          waiting_tracker
-          ~read:(fun () ->
-            match
-              Keeper_owner_registry.operation_projection
-                ~base_path:config.base_path
-                ~keeper_name:meta.name
-            with
-            | Error error -> Error (Keeper_owner_registry.lookup_error_to_string error)
-            | Ok (projection : Keeper_operation_inventory.operation_projection) ->
-              Keeper_waiting_operations.waiting_of_projection
-                ~store_unavailable:projection.Keeper_operation_inventory.store_unavailable
-                ~queued_count:projection.Keeper_operation_inventory.queued_count
-                ~has_claimable_queued:projection.Keeper_operation_inventory.has_claimable_queued)
-          ~on_unavailable:(fun detail ->
-            Log.Keeper.warn ~keeper_name:meta.name
-              "waiting chat requests unavailable; this round carries none: %s" detail)
-      in
-      match List.filter_map Fun.id [ arrived; waiting ] with
-      | [] -> None
-      | blocks -> Some (String.concat "\n\n" blocks)
+    let waiting_tracker = ref (Keeper_waiting_operations.create_tracker ()) in
+    let arrived () =
+      Keeper_arrived_stimuli.block
+        ~receipt:
+          (Keeper_client_tool_outbox.summary_reader
+             ~base_path:config.base_path
+             ~keeper_name:meta.name
+             ~viewer:Keeper_client_tool_outbox.Unowned_only
+             ~on_unavailable:(fun detail ->
+               Log.Keeper.warn ~keeper_name:meta.name
+                 "tool outbox unavailable; this round lists arrived tool results without \
+                  their receipts: %s" detail))
+        arrived_tracker
+        ~now:(Time_compat.now ())
+        ~read:(Keeper_arrived_stimuli_reader.read ~config ~keeper_name:meta.name)
+        ~on_unavailable:(fun detail ->
+          Log.Keeper.warn ~keeper_name:meta.name
+            "arrived stimuli unavailable; this round carries none: %s" detail)
+    in
+    let queue_blocks ~checkpoint_owner ~post_tool_round =
+      request_queue_blocks !waiting_tracker ~checkpoint_owner ~post_tool_round
+        ~request_only_context:!request_only_context ~arrived
+        ~read:(fun () ->
+          match
+            Keeper_owner_registry.operation_projection
+              ~base_path:config.base_path
+              ~keeper_name:meta.name
+          with
+          | Error error -> Error (Keeper_owner_registry.lookup_error_to_string error)
+          | Ok (projection : Keeper_operation_inventory.operation_projection) ->
+            Keeper_waiting_operations.waiting_of_projection
+              ~store_unavailable:projection.Keeper_operation_inventory.store_unavailable
+              ~queued_count:projection.Keeper_operation_inventory.queued_count
+              ~has_claimable_queued:projection.Keeper_operation_inventory.has_claimable_queued)
+        ~on_unavailable:(fun detail ->
+          Log.Keeper.warn ~keeper_name:meta.name
+            "waiting chat requests unavailable; this round carries none: %s" detail)
     in
     let fork_history = Keeper_request_tool_access.fork_history () in
     let on_memory_capacity_refusal ~refusal =
@@ -389,6 +397,7 @@ let assemble_hooks
     in
     let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
       host_memory := None;
+      waiting_tracker := Keeper_waiting_operations.create_tracker ();
       Keeper_run_tools_hook_accumulator.clear_delivered_source_invalidations acc;
       active_tool_surface_enabled := attempt.tool_surface_enabled;
       active_checkpoint_owner := Some attempt.checkpoint_owner;
@@ -560,7 +569,7 @@ let assemble_hooks
               | Agent_core.Hooks.AfterTurn _ ->
                 Request_round.received position;
                 Keeper_arrived_stimuli.confirm arrived_tracker;
-                Keeper_waiting_operations.confirm waiting_tracker;
+                Keeper_waiting_operations.confirm !waiting_tracker;
                 Agent_core.Hooks.Continue
               | Agent_core.Hooks.AfterRestoredTurn _ ->
                 Request_round.restored position;
@@ -784,14 +793,8 @@ let assemble_hooks
                    the later text is the one that reads as current. Stamped
                    consumed only after the block is assembled, so a turn that
                    fails before this point does not burn the note. *)
-                (* News the first round could not carry: what reached the queue
-                   after this run began, and how many chat requests wait for it
-                   to end. Only a round that follows tool results asks. The
-                   first round's own assembly is built from the queue as it
-                   stands, and the owner's queue of chat requests is not part
-                   of it. *)
-                (if post_tool_round
-                 then Option.iter (record_block Prompt_block_id.Arrived_stimuli) (arrived_stimuli_text ()));
+                List.iter (fun (id, text) -> record_block id text)
+                  (queue_blocks ~checkpoint_owner ~post_tool_round);
                 (* The Keeper's own readings for this turn, on every request,
                    when its TOML sets [meter = true]. Only an Agent Core
                    attempt carries the line: an official client takes this

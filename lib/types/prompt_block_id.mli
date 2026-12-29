@@ -47,11 +47,11 @@
     the running turn began. The queue is read between turns, so a row that
     arrives during a turn waited for the turn to end; this block shows it on
     the next provider round that follows tool results, once, and the row stays
-    queued. A chat
-    request waits in the owner's operation queue, which no round reads; the
-    same block says how many are queued each time that count rises
-    (docs/rfc/RFC-backlog-never-preempts-a-running-turn.md, 3.5). It is
-    produced only on those rounds of an Agent Core turn.
+    queued.
+
+    [Waiting_operations] carries only the host's count of queued chat
+    operations when one is eligible. No outside writer or message content
+    comes with the count.
 
     [Meter] is one line of the Keeper's own readings: which provider request
     of its turn this is, the previous request's input size, this turn's
@@ -75,6 +75,7 @@ type t =
   | Recalled_memory_status
   | Operator_note
   | Arrived_stimuli
+  | Waiting_operations
   | Meter
 
 val equal : t -> t -> bool
@@ -158,11 +159,12 @@ val injected_on_post_tool_round : t -> bool
     [Recalled_memory] and [Recalled_memory_status] are first-round blocks as
     well: the judgment is made once, before the turn's first request.
 
-    [Arrived_stimuli] answers [true] and is produced only on a round that
-    follows tool results: it holds what arrived after the turn began, which no
-    earlier round could carry. It is not re-broadcast state, because a row is
-    listed on the first round after it arrives and never again in that turn,
-    and a count of waiting chat requests is told again only when it rises.
+    [Arrived_stimuli] answers [true]. Each event row is listed only once
+    after tool results.
+
+    [Waiting_operations] answers [true]. The independent chat count is
+    available from the first request. Request-only contexts need a fresh
+    reading on each request. Retained attempts tell a count on a rise.
 
     [Meter] answers [true]: it is a new reading on each request, not state
     told again. A Keeper whose TOML sets [keeper.meter = true] carries it on
@@ -198,8 +200,8 @@ val resent_when_held : t -> bool
     source name the same admitted operation. A different operation changes
     the observation bytes and is delivered independently.
 
-    [Arrived_stimuli] answers [false]: an official-client resume never carries
-    it, so the answer only completes the match. [Meter] answers [false] for
+    [Arrived_stimuli] and [Waiting_operations] answer [false]. An
+    official-client resume carries neither. [Meter] answers [false] for
     the same reason: it is produced only on an Agent Core attempt.
 
     [Recalled_memory_status] answers [true]: each turn's line names its own

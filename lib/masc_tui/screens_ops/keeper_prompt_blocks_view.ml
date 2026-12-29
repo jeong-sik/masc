@@ -32,6 +32,8 @@ let block_name : Prompt_block_id.t -> Say.t = function
       Say.make ~ko:"운영자가 전한 말" ~en:"Words from the operator"
   | Prompt_block_id.Arrived_stimuli ->
       Say.make ~ko:"턴 중 도착" ~en:"Arrived during the turn"
+  | Prompt_block_id.Waiting_operations ->
+      Say.make ~ko:"대기 중인 대화" ~en:"Waiting chat requests"
   | Prompt_block_id.Meter -> Say.make ~ko:"계기판" ~en:"Meter"
 
 let format_bytes n =
@@ -100,6 +102,7 @@ let is_recalled_memory_block = function
   | Prompt_block_id.Librarian_working_context
   | Prompt_block_id.Operator_note
   | Prompt_block_id.Arrived_stimuli
+  | Prompt_block_id.Waiting_operations
   | Prompt_block_id.Meter ->
       false
 

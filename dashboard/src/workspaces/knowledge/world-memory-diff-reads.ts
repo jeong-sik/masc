@@ -47,8 +47,8 @@ void graphql`
 /** How long an answer about the World memory is taken as current when nothing has marked it stale. */
 export const WORLD_MEMORY_TTL_MS = 12_000
 export const WORLD_MEMORY_READS: readonly ServerRead[] = ['world_memory']
-/** The names that make an answer here old: the notices of the shared memory, and what a recovery act invalidates (`memory`). */
-export const WORLD_MEMORY_TOPICS: readonly string[] = ['memory', ...noticeNamesFor(WORLD_MEMORY_READS)]
+/** The generic `memory` topic also covers private Keeper activity, which doesn't change the shared log. */
+export const WORLD_MEMORY_TOPICS = noticeNamesFor(WORLD_MEMORY_READS)
 
 type WorldMemoryDiffRead = StoreRead<WorldMemoryDiffReadsQuery>
 export type WorldMemoryChangeRead = StoreRead<WorldMemoryDiffReadsChangeQuery>

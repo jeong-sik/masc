@@ -54,7 +54,7 @@ let mutex = Stdlib.Mutex.create ()
 let key ~config ~keeper_name = Workspace.keepers_runtime_dir config, keeper_name
 
 let announce ~config ~keeper_name =
-  Keeper_memory_health_input.written
+  Keeper_memory_health_input.written Health_only
     ~keepers_dir:(Workspace.keepers_runtime_dir config)
     ~keeper_id:keeper_name
 ;;

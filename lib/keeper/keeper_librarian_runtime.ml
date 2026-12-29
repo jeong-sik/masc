@@ -484,7 +484,7 @@ let run_best_effort
                 Keeper_metrics.(to_string MemoryOsLibrarianFailures)
                 ~labels:[ "keeper", keeper_id; "site", "memory_os_librarian" ]
                 ();
-              Keeper_memory_health_input.written ~keepers_dir ~keeper_id;
+              Keeper_memory_health_input.written Health_only ~keepers_dir ~keeper_id;
               record_failure
                 ~keepers_dir
                 ~keeper_id
@@ -539,7 +539,7 @@ let run_best_effort
       Keeper_metrics.(to_string MemoryOsLibrarianFailures)
       ~labels:[ "keeper", keeper_id; "site", "memory_os_librarian" ]
       ();
-    Keeper_memory_health_input.written ~keepers_dir ~keeper_id;
+    Keeper_memory_health_input.written Health_only ~keepers_dir ~keeper_id;
     record_failure
       ~keepers_dir
       ~keeper_id

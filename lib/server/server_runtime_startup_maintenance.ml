@@ -114,7 +114,7 @@ let pruned_store ~masc_root location =
   let module Store = Dated_jsonl.Store in
   match Store.keeper_store location with
   | Some (keeper, Store.Keeper.Turn_records) ->
-    Keeper_memory_health_input.written
+    Keeper_memory_health_input.written Health_only
       ~keepers_dir:(Filename.concat masc_root Common.keepers_runtime_dirname)
       ~keeper_id:keeper
   | Some

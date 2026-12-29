@@ -707,7 +707,7 @@ let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_s
                 disk, under the name it declares. *)
              if manifest_written
              then
-               Keeper_memory_health_input.written
+               Keeper_memory_health_input.written Inventory
                  ~keepers_dir:(Filename.dirname path) ~keeper_id:keeper_name;
              let* () = clear_journal () in
              Ok { value = after_commit (); warnings = write_warnings @ publication_warnings }

@@ -64,6 +64,8 @@ export type ServerRead =
   | 'artifact_checks'
   /** The memory the Keepers share: `Query.worldMemory`, and what changed in it over a time window. */
   | 'world_memory'
+  /** The writer health rows of `Query.worldMemory` also follow individual Keeper activity. */
+  | 'world_writers'
   /** The tools and how often each was called, `Query.dashboardTools`. */
   | 'tool_catalog'
   /** The tool calls of a time window: `Query.toolSeries` and `Query.toolQuality`. */
@@ -82,7 +84,7 @@ export const TOPIC_READS: ReadsByName = {
   keeper_runtime_trace: [],
   keeper_sandbox: [],
   keeper_turns: ['connector_turns', 'ask_followup'],
-  keeper_memory_health: [],
+  keeper_memory_health: ['world_writers'],
   // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
   // from runtime.toml.
   runtime_resolved: ['runtime_resolved', 'model_settings', 'provider_accounts'],

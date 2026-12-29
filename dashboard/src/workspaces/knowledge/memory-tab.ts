@@ -46,6 +46,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useFollowedReads } from '../../core/followed-reads'
 import { useLateRead } from '../../core/late-read'
 import { observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
@@ -128,7 +129,11 @@ const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, change: nu
 
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
-const WORLD_KEY = 'kn:memory:world'
+// A cache entry collects its topics over its lifetime. The live reader uses
+// the map without the job panel, so a writer wakeup must not stale that map.
+const WRITER_READS: readonly ServerRead[] = ['world_writers']
+const WITH_WRITERS = { key: 'kn:memory:world', topics: [...WORLD_MEMORY_TOPICS, ...noticeNamesFor(WRITER_READS)] }
+const LIVE_MAP = { key: 'kn:memory:live', topics: WORLD_MEMORY_TOPICS }
 const liveWorld = createPreloadableLazy<LiveWorldProps>(async () => (await import('./world-live/live-world')).LiveWorld)
 
 const diffFragment = graphql`
@@ -479,10 +484,10 @@ function mapWorldMemoryData(
   })
 }
 
-function loadWorld(reason: FetchReason) {
+function loadWorld(reading: typeof LIVE_MAP, reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldMemoryBundle>(
-    WORLD_KEY,
+    reading.key,
     async (signal) => {
       const res = await fetchRelayQuery<MemoryTabWorldMemoryQuery>(
         memoryTabWorldMemoryQuery,
@@ -493,10 +498,10 @@ function loadWorld(reason: FetchReason) {
       const read = mapWorldMemoryData(res.value.worldMemory)
       // Every Keeper that saves a memory names this read, and most leave the shared ones as they were. What did not
       // change stays the same object, so the map of it is not laid out again.
-      const last = resourceCache.peek<WorldMemoryBundle>(WORLD_KEY)
+      const last = resourceCache.peek<WorldMemoryBundle>(reading.key)
       return read.ok && last?.kind === 'value' ? ok(recycleNodesInto(last.data, read.value)) : read
     },
-    { ttlMs: WORLD_MEMORY_TTL_MS, topics: WORLD_MEMORY_TOPICS, reason },
+    { ttlMs: WORLD_MEMORY_TTL_MS, topics: reading.topics, reason },
   )
 }
 
@@ -523,7 +528,12 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const activeWin: TimeWindow = timeWindow.value
   const period = PERIOD_WORDS[activeWin]
   const epoch = sessionEpoch.value
-  const worldObs = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(WORLD_KEY).value
+  const { route } = props
+  const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
+  const showsLive = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'live'
+    && !memoryQuery.claim && !memoryQuery.keeper
+  const reading = showsLive ? LIVE_MAP : WITH_WRITERS
+  const worldObs = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(reading.key).value
   const worldLate = useLateRead(worldObs)
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
   const worldClaims = world?.claims
@@ -547,12 +557,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
     return kind === 'contradicts' && from && to ? [{ reason, sides: [from, to] }] : []
   }), [worldEdges, worldNow])
   const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
-  const { route } = props
-  const memoryQuery = route.workspace === 'knowledge' && route.subroute === 'memory' ? route.query : undefined
   /** The job has the screen to itself: below the map and the charts nobody who came for it would see it. */
   const showsMemoryJob = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'writers'
-  const showsLive = canReadMember && memoryQuery?.[MEMORY_SECTION_QUERY] === 'live'
-    && !memoryQuery.claim && !memoryQuery.keeper
   const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
   const diving = canReadMember && diveEpoch === epoch && !showsMemoryJob && !showsLive
   const opener = useRef<HTMLButtonElement | null>(null)
@@ -622,20 +628,20 @@ export function MemoryTab(props: WorkspaceViewProps) {
     setChronologyView('list')
   }, [epoch, canReadMember])
   useEffect(() => {
-    if (canReadMember) void loadWorld('mount')
-  }, [epoch, canReadMember])
+    if (canReadMember) void loadWorld(reading, 'mount')
+  }, [epoch, canReadMember, reading])
   useEffect(() => {
     setBrushRange(null)
   }, [activeWin, epoch, canReadMember])
   useEffect(() => {
-    if (canReadMember && (routeLink || linkedId)) void loadWorld('mount')
-  }, [canReadMember, routeLink, linkedKind, linkedId, epoch])
+    if (canReadMember && (routeLink || linkedId)) void loadWorld(reading, 'mount')
+  }, [canReadMember, routeLink, linkedKind, linkedId, epoch, reading])
   useEffect(() => {
     if (worldObs.kind === 'value' && !worldObs.stale
         && diffObs.kind === 'value' && !diffObs.stale) markViewSynced()
   }, [worldObs, diffObs])
 
-  const reread = (reason: FetchReason) => Promise.all([loadWorld(reason), ...readHistory([picked.read, linked.read], reason)])
+  const reread = (reason: FetchReason) => Promise.all([loadWorld(reading, reason), ...readHistory([picked.read, linked.read], reason)])
   // The notice of a changed memory says nothing of what two Keepers asked each other.
   const rereadWithRequests = (reason: FetchReason) => {
     setDirectRequestRefreshVersion((version) => version + 1)
@@ -643,6 +649,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
   }
   useFollowedReads(WORLD_MEMORY_READS, (cause) => {
     void (cause === 'changed' ? reread('sse') : rereadWithRequests('sse'))
+  })
+  useFollowedReads(WRITER_READS, (cause) => {
+    if (!showsLive && cause === 'changed') void loadWorld(WITH_WRITERS, 'sse')
   })
 
   const worldCategories = useMemo(() => {
@@ -1038,8 +1047,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
     const log = diffRoot?.worldMemoryDiff
     // An older log can still name a memory which is now private.
     const memory: LiveWorldProps['memory'] = historyStatus === 'loading' || worldObs.kind === 'loading' ? 'loading'
-      : world?.ledgerState !== 'available' || !chronology || log?.__typename !== 'WorldMemoryDiff' ? 'unavailable'
-      : !hasFreshDiff || !hasFreshWorld || worldObs.refreshError || diffObs.refreshError
+      : world?.ledgerState !== 'available' || !chronology || log?.__typename !== 'WorldMemoryDiff'
+        || worldObs.kind !== 'value' || diffObs.kind !== 'value' || worldObs.refreshError || diffObs.refreshError ? 'unavailable'
+      : !hasFreshDiff || !hasFreshWorld
         || log.observedRev !== freshWorldRevision ? 'stale' : chronology
     const current: LiveWorldProps['current'] = worldObs.kind === 'loading' ? 'loading'
       : world?.ledgerState !== 'available' || worldObs.kind !== 'value' || worldObs.refreshError ? 'unavailable'
@@ -1072,7 +1082,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <div className="wm-dive-bar"><a className="btn-ghost" href=${`#${ROUTE.knowledgeMemory}`}>← ${resolveCopy(NAV_SUBTAB_COPY.memory)}</a></div>
         ${world && html`
           <${MemoryJobState} key=${epoch} writers=${world.writers} onActed=${() => {
-            resourceCache.invalidateTopic('memory')
+            resourceCache.invalidateTopics(['memory', ...WORLD_MEMORY_TOPICS])
             return rereadWithRequests('manual')
           }} />
         `}

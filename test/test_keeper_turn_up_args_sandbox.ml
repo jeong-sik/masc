@@ -190,7 +190,7 @@ remote_root = "/srv/masc/playground"
   let told = ref [] in
   let unsubscribe =
     Keeper_memory_health_input.subscribe
-      (fun { Keeper_memory_health_input.keepers_dir; keeper_id } ->
+      (fun { Keeper_memory_health_input.keepers_dir; keeper_id; _ } ->
          told := (keepers_dir, keeper_id) :: !told)
   in
   Fun.protect ~finally:unsubscribe (fun () ->

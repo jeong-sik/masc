@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess
 import time
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
@@ -140,11 +141,19 @@ async def finish_rtmp(listener: socket.socket, target: int, channel: str) -> tup
             await asyncio.gather(packets, feedback, return_exceptions=True)
 
 
-async def relay(port: int, channel: str, seconds: int | None, protocol: str, target: int) -> None:
+async def relay(
+    port: int, channel: str, seconds: int | None, protocol: str, target: int, reference: Path | None = None,
+) -> None:
     """One local downstream per process so a stopped destination cannot block its peers."""
     if not 0 < target < 65536 or port == target:
         raise ValueError("Choose a separate receiver port between 1 and 65535")
+    if reference:
+        if not seconds:
+            raise ValueError("A reference requires a timed relay")
+        reference = reference.absolute()
+        reference.mkdir(mode=0o700, parents=True)
     started = time.monotonic()
+    started_at = datetime.now(UTC)
     drain = forwarded = None
     if protocol == "rtmp" and seconds is not None:
         # Only a timed relay can end cleanly. Own the final TCP shutdown
@@ -156,7 +165,7 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
             inlet = listener.getsockname()[1]
             finishing = asyncio.create_task(finish_rtmp(listener, target, channel))
             try:
-                out_us = await transmit(port, channel, seconds, protocol, inlet)
+                out_us = await transmit(port, channel, seconds, protocol, inlet, reference)
                 try:
                     waited, forwarded = await asyncio.wait_for(finishing, 8)
                     drain = round(waited, 3)
@@ -166,13 +175,23 @@ async def relay(port: int, channel: str, seconds: int | None, protocol: str, tar
                 finishing.cancel()
                 await asyncio.gather(finishing, return_exceptions=True)
     else:
-        out_us = await transmit(port, channel, seconds, protocol, target)
+        out_us = await transmit(port, channel, seconds, protocol, target, reference)
     # Sender timestamps and orderly shutdown cannot confirm remote decoding.
-    print(json.dumps({"protocol": protocol, "out_time_us": out_us, "reply_drain_s": drain,
-                      "forwarded_bytes": forwarded, "elapsed": round(time.monotonic() - started, 3)}))
+    reply = {"protocol": protocol, "out_time_us": out_us, "reply_drain_s": drain,
+             "forwarded_bytes": forwarded, "elapsed": round(time.monotonic() - started, 3)}
+    if reference:
+        # A stopped or interrupted relay must never leave a completion receipt.
+        sent = {"version": 1, "channel": channel, "started": started_at.isoformat(), "seconds": seconds,
+                "protocol": protocol, "sha256": digest(reference / "reference.mp4")}
+        receipt = {"sent": sent, "sha256": receipt_hash(sent)}
+        publish(reference, {"sent.json": json.dumps(receipt, indent=2) + "\n"})
+        reply["reference_sha256"] = sent["sha256"]
+    print(json.dumps(reply))
 
 
-async def transmit(port: int, channel: str, seconds: int | None, protocol: str, target: int) -> int:
+async def transmit(
+    port: int, channel: str, seconds: int | None, protocol: str, target: int, reference: Path | None,
+) -> int:
     base, source = current(port, channel)
     match protocol:
         case "srt":
@@ -191,46 +210,78 @@ async def transmit(port: int, channel: str, seconds: int | None, protocol: str, 
             raise ValueError("Unknown relay")
     # Never accept arbitrary URLs or keys. Copy existing H.264 and AAC with
     # input pacing. Start at the newest complete segment, not the archive.
-    started = time.monotonic()
-    process = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-nostdin", "-nostats", "-progress", "pipe:1", "-loglevel", "error", "-xerror",
-        "-protocol_whitelist", "http,tcp", "-readrate", "1", "-f", "hls", "-live_start_index", "-1",
-        "-i", base + "tv.m3u8", *(["-t", str(seconds)] if seconds else []),
-        "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *mux, stdout=asyncio.subprocess.PIPE,
-    )
-    last = started
-    out_us = 0
-    try:
-        assert process.stdout is not None
-        while True:
-            # Stream copy has no encoded-frame counter on some FFmpeg
-            # builds. Require advancing mux timestamps, not the arrival
-            # of another progress message. Also check the owning session
-            # when the demuxer already buffered several HLS segments.
-            try:
-                async with asyncio.timeout(1):
-                    line = await process.stdout.readline()
-            except TimeoutError:
-                line = None
-            if line == b"":
-                break
-            if line is not None and line.startswith(b"out_time_us="):
-                value = line.partition(b"=")[2].strip()
-                if value.isdigit() and int(value) > out_us:
-                    last = time.monotonic()
-                    out_us = int(value)
-            if line is None or (line and line.startswith(b"progress=")):
-                if time.monotonic() - last > 12:
-                    raise TimeoutError("The relay has stopped advancing")
-                session, _ = await asyncio.to_thread(current, port, channel)
-                if session != base:
-                    raise RuntimeError("The studio changed publishers")
-        async with asyncio.timeout(5):
-            code = await process.wait()
-        if code or not seconds or out_us / 1e6 < seconds - 1 / source["fps"]:
+    duration = ["-t", str(seconds)] if seconds else []
+    streams = ["-map", "0:v:0", "-map", "0:a:0", "-c", "copy"]
+    # A second read of a rolling playlist can start at a different segment.
+    # Remux the very same input packets to disk only on explicit request.
+    archive = [*duration, *streams, "-f", "mp4", str(reference / "reference.mp4")] if reference else []
+    source_args = ["-protocol_whitelist", "http,tcp", "-f", "hls", "-live_start_index", "-1",
+                   "-i", base + "tv.m3u8"]
+    async with AsyncExitStack() as cleanup:
+        interleaver = reader = None
+        if protocol == "srt":
+            # A fragmented MP4 can deliver one track in a group. Pacing
+            # that input still lets the TS muxer burst a whole segment.
+            # Interleave first, then pace the ordered packets. Only the
+            # two FFmpeg children keep this bounded pipe open.
+            read_fd, write_fd = os.pipe()
+            reader = cleanup.enter_context(os.fdopen(read_fd, "rb"))
+            with os.fdopen(write_fd, "wb") as writer:
+                interleaver = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-nostdin", "-nostats", "-loglevel", "error", "-xerror",
+                    *source_args, *duration, *streams, "-f", "mpegts", "-muxdelay", "0",
+                    "-flush_packets", "1", "pipe:1", stdout=writer,
+                )
+                cleanup.push_async_callback(stop, interleaver)
+            source_args = ["-protocol_whitelist", "pipe", "-probesize", "512000", "-analyzeduration", "120000",
+                           "-f", "mpegts", "-i", "pipe:0"]
+        process = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-nostdin", "-nostats", "-progress", "pipe:1", "-loglevel", "error", "-xerror", "-n",
+            "-readrate", "1", *source_args, *duration, *streams, *mux, *archive,
+            stdin=reader, stdout=asyncio.subprocess.PIPE,
+        )
+        cleanup.push_async_callback(stop, process)
+        if reader is not None:
+            reader.close()
+        out_us = await monitor_relay(process, port, channel, base)
+        if process.returncode or not seconds or out_us / 1e6 < seconds - 1 / source["fps"]:
             raise RuntimeError(f"{protocol.upper()} ended at output timestamp {out_us / 1e6:.3f} s")
-    finally:
-        await stop(process)
+        if interleaver is not None:
+            async with asyncio.timeout(5):
+                if await interleaver.wait():
+                    raise RuntimeError("The SRT interleaver did not finish")
+        return out_us
+
+
+async def monitor_relay(process: asyncio.subprocess.Process, port: int, channel: str, base: str) -> int:
+    last = time.monotonic()
+    out_us = 0
+    assert process.stdout is not None
+    while True:
+        # Stream copy has no encoded-frame counter on some FFmpeg
+        # builds. Require advancing mux timestamps, not the arrival
+        # of another progress message. Also check the owning session
+        # when the demuxer already buffered several HLS segments.
+        try:
+            async with asyncio.timeout(1):
+                line = await process.stdout.readline()
+        except TimeoutError:
+            line = None
+        if line == b"":
+            break
+        if line is not None and line.startswith(b"out_time_us="):
+            value = line.partition(b"=")[2].strip()
+            if value.isdigit() and int(value) > out_us:
+                last = time.monotonic()
+                out_us = int(value)
+        if line is None or (line and line.startswith(b"progress=")):
+            if time.monotonic() - last > 12:
+                raise TimeoutError("The relay has stopped advancing")
+            session, _ = await asyncio.to_thread(current, port, channel)
+            if session != base:
+                raise RuntimeError("The studio changed publishers")
+    async with asyncio.timeout(5):
+        await process.wait()
     return out_us
 
 
@@ -636,6 +687,7 @@ if __name__ == "__main__":
     cli.add_argument("--port", type=int, help="The station's private loopback port")
     cli.add_argument("--channel")
     cli.add_argument("--seconds", type=int, help="Recording duration or optional relay duration")
+    cli.add_argument("--save-reference", type=Path, help="New private folder for a timed relay's reference MP4")
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path, help="Record and check both outputs in a new directory")
     mode.add_argument("--capture-only", type=Path, help="Save both files and capture.json without running analysis")
@@ -650,6 +702,8 @@ if __name__ == "__main__":
         cli.error("Recording and relay modes require --port and --channel")
     if args.seconds is not None and args.seconds <= 0:
         cli.error("--seconds must be positive")
+    if args.save_reference and (not args.seconds or (args.srt_port is None and args.rtmp_port is None)):
+        cli.error("--save-reference requires --seconds and an SRT or RTMP receiver")
     os.umask(0o077)
     try:
         if args.analyze:
@@ -664,7 +718,7 @@ if __name__ == "__main__":
                 describe(receipt)
         else:
             kind, receiver = ("srt", args.srt_port) if args.srt_port is not None else ("rtmp", args.rtmp_port)
-            asyncio.run(relay(args.port, args.channel, args.seconds, kind, receiver))
+            asyncio.run(relay(args.port, args.channel, args.seconds, kind, receiver, args.save_reference))
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         relay_mode = args.srt_port is not None or args.rtmp_port is not None
         action = "Radio output stopped" if relay_mode else "Recording check failed"

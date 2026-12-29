@@ -1105,7 +1105,11 @@ accidental changes. They do not authenticate the sender. Use a local
 folder that supports hard links and advisory locks. Only one analysis
 per folder runs at a time. The OS releases the lock when the process
 ends. The command leaves existing reports alone. For a second analysis,
-copy just the three inputs to a new folder.
+copy just the three inputs to a new folder. Do this also if a shutdown
+between writes left only `index.html` and no `measurement.json`.
+Compare decoded PCM hashes within one analysis. Different FFmpeg builds
+or CPU architectures can yield different signed 16-bit samples for the
+same AAC. Compare the file hashes when transferring recordings.
 Without the receipt the two container start times cannot recover the
 original playlist positions.
 
@@ -1142,8 +1146,19 @@ python3 -B scripts/radio-aircheck.py --port 19425 --channel main --srt-port 9000
 python3 -B scripts/radio-aircheck.py --port 19425 --channel main --rtmp-port 1935
 ```
 
-SRT uses caller mode and sends MPEG-TS. It flushes each packet and allows
-one second for unsent data when closing a timed relay. See the
+SRT uses caller mode and sends MPEG-TS. The fragmented MP4 input can
+deliver a group of pictures before the corresponding audio is available.
+One FFmpeg process orders the packets into MPEG-TS. A second reads that
+pipe at playback speed so that the station can send both tracks together
+without waiting for an entire new HLS segment to fill the output queue.
+Neither process re-encodes the content. Only the first reads the studio.
+Both must finish successfully for a timed relay to complete.
+
+The SRT sender requests 200 ms of latency, flushes each packet and allows
+one second for unsent data at shutdown. A receiver can request more
+buffering in microseconds with its own `latency` option. Measure at the
+receiver to decide whether the extra delay helps on your path. Packet
+loss can still damage a file even when both programs exit cleanly. See the
 [FFmpeg SRT options](https://ffmpeg.org/ffmpeg-protocols.html#srt).
 For RTMP the relay requests [per-packet flushing](https://ffmpeg.org/ffmpeg-formats.html#Format-Options)
 and [TCP_NODELAY](https://ffmpeg.org/ffmpeg-protocols.html#rtmp).
@@ -1172,6 +1187,61 @@ downstream leaves the other receivers independent. Sender statistics
 cannot confirm reception. Pass `--links` to the disposable browser rehearsal
 to decode both protocols, check a second RTMP reader limited to 0.87×
 and deliberately drop a fourth link.
+
+### Check a timed relay at the receiving end
+
+Use a private folder on a machine with enough free space for both files.
+To capture a test receiver, start one of these commands in a terminal
+first. Keep the listener on the loopback address.
+
+```sh
+umask 077
+mkdir -m 700 -p artifacts/relay
+ffmpeg -nostdin -n -i 'srt://127.0.0.1:9000?mode=listener&latency=200000' \
+  -map 0:v:0 -map 0:a:0 -c copy artifacts/relay/received.mp4
+# Alternatively, for RTMP
+ffmpeg -nostdin -n -listen 1 -i rtmp://127.0.0.1:1935/live/main \
+  -map 0:v:0 -map 0:a:0 -c copy artifacts/relay/received.mp4
+```
+
+In a second terminal, send a timed copy to the waiting receiver. For
+RTMP replace `--srt-port 9000` with `--rtmp-port 1935`. Use a fresh
+reference folder for each transmission.
+
+```sh
+python3 -B scripts/radio-aircheck.py --port 19425 --channel main \
+  --srt-port 9000 --seconds 60 --save-reference artifacts/relay/sender
+```
+
+This optional output copies the very same input packets into
+`reference.mp4` in the relay process. A slow disk can affect delivery.
+An interrupted relay can leave a partial file. Only a completed relay
+writes `sent.json`. Keep both files private with the receiver recording.
+
+After both writers finish, run the following off air. It also works
+on a separate computer with Python 3.11 or later, FFmpeg and FFprobe.
+
+```sh
+python3 -B scripts/radio-check-receiver.py --reference artifacts/relay/sender \
+  --received artifacts/relay/received.mp4
+```
+
+The JSON result gives the first differing zero-based position and
+maximum timing error per track. Exit 0 requires every supplied receiver
+file to pass. The check compares every decoded picture at native
+resolution and every compressed AAC packet using
+[FFmpeg framehash](https://ffmpeg.org/ffmpeg-formats.html#framehash).
+It aligns the two video starts once for both tracks and allows 1.1 ms
+per timestamp for millisecond rounding at remux. Any missing, additional
+or changed packet or picture fails. Use the unedited MP4 from a receiver
+that copied both tracks. A transcode, a trimmed clip, a copy of the
+sender's file or a recording that changes during inspection will fail.
+
+The hashes detect accidental changes. They cannot establish who recorded
+a file or whether an audience saw it. Content matching cannot certify
+material upstream of the relay, the wall clock delay or playback after
+a separate distribution step. Keep each receiver's own logs and
+recordings with the measurement.
 That rehearsal needs an FFmpeg build with the SRT and RTMP protocols.
 
 ### Compose a picture

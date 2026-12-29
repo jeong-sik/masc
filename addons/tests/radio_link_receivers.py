@@ -67,6 +67,32 @@ def compare(folder: Path, fps: int, receipts: list[dict]) -> None:
             assert receipt[kind]["received"] == round(seconds * rate), receipt
             assert receipt[kind]["contiguous_matches"] == receipt[kind]["received"], receipt
             assert 0 < receipt[kind]["min_gap_ms"] <= receipt[kind]["max_gap_ms"] < 2000 / rate, receipt
+    check_receiver_files(folder, fps)
+
+
+def check_receiver_files(folder: Path, fps: int) -> None:
+    """An orderly sender close by itself is never proof of the receiver's file."""
+    script = Path(__file__).resolve().parents[2] / "scripts" / "radio-check-receiver.py"
+    assert not (folder / "reference-interrupted" / "sent.json").exists()
+    for protocol in ("srt", "rtmp"):
+        source = folder / ("reference-" + protocol)
+        command = [sys.executable, "-B", script, "--reference", source, "--received", folder / (protocol + ".mp4")]
+        if protocol == "rtmp":
+            # Mix the good receiver with an actual interrupted connection
+            # and a mistaken attempt to verify the reference against itself.
+            command.extend([folder / "interrupted.mp4", source / "reference.mp4"])
+        checked = subprocess.run(command, capture_output=True, timeout=120, check=False)
+        (folder / (protocol + "-receipt.json")).write_bytes(checked.stdout)
+        assert checked.returncode == int(protocol == "rtmp"), checked.stderr
+        result = json.loads(checked.stdout)
+        assert result["verified"] == (protocol == "srt"), result
+        first, *rejected = result["receivers"]
+        assert first["verified"] and first["video"]["matched_in_order"] == fps * 16, first
+        assert first["audio"]["matched_in_order"] == 750, first
+        if protocol == "rtmp":
+            partial, same_file = rejected
+            assert not partial["verified"] and partial["video"]["received"] == fps * 4, partial
+            assert not same_file["verified"] and same_file["error"], same_file
 
 
 async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
@@ -82,6 +108,7 @@ async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
     # Close one established RTMP link after four seconds. Its caller must
     # fail while the other links and both HLS playlists keep advancing.
     stop = ["-t", "4"] if name == "interrupted" else []
+    save = [] if name == "rtmp-slow" else ["--save-reference", folder / ("reference-" + name)]
     processes = []
     try:
         listener = await asyncio.create_subprocess_exec(
@@ -92,7 +119,7 @@ async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
         processes.append(listener)
         sender = await asyncio.create_subprocess_exec(
             sys.executable, "-B", script, "--port", str(radio), "--channel", "main", "--seconds", "16",
-            "--srt-port" if srt else "--rtmp-port", str(port),
+            "--srt-port" if srt else "--rtmp-port", str(port), *save,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         processes.append(sender)

@@ -131,10 +131,11 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
     if (op === 'PatchbayCablePassagesQuery') {
       passageReads.push(vars)
       assert.equal(req.method(), 'POST', 'Search terms and event references stay out of the URL')
+      const pinnedKeeperReadable = vars.pinnedKeeper === keeper
       const older = vars.page?.cursor === 'older'
       const found = vars.page?.search === channel.mappingId
       if (!older && found) return answer({ patchbayCablePassages: {
-        __typename: 'PatchbayCablePassageLines', total: 12, waiting: null, currentCursor: 'recent', nextCursor: 'older',
+        __typename: 'PatchbayCablePassageLines', pinnedKeeperReadable, total: 12, waiting: null, currentCursor: 'recent', nextCursor: 'older',
         unreadQueues: [], newest: [{
           at: other.delivered, subjectKey: 'second-run', channelId: channel.mappingId, keeperName: keeper,
           outcome: 'DELIVERED', undelivered: null, refusalDetail: null, inQueue: false,
@@ -146,7 +147,7 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose }
           },
         }],
       } })
-      return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', total: 12, waiting: null,
+      return answer({ patchbayCablePassages: { __typename: 'PatchbayCablePassageLines', pinnedKeeperReadable, total: 12, waiting: null,
         currentCursor: older ? 'older' : 'recent', nextCursor: older ? null : 'older',
         unreadQueues: [], newest: [{ at: 1782522080, subjectKey: 'channel-review-sample',
           channelId: older && found ? channel.mappingId : null, keeperName: keeper,

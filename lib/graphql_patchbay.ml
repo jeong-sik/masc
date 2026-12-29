@@ -2088,6 +2088,16 @@ let make_fields (type ctx)
             ~typ:cable_waiting_typ
             ~args:Arg.[]
             ~resolve:(fun _ (lines : Graphql_cable_passages.cable_lines_view) -> lines.Graphql_cable_passages.lines_waiting)
+        ; Schema.field "pinnedKeeperReadable"
+            ~doc:"A pinned comparison still belongs to this cable and the viewer can read that Keeper's private turns."
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[arg "keeperName" ~typ:string]
+            ~resolve:(fun info (lines : Graphql_cable_passages.cable_lines_view) -> function
+              | None -> false
+              | Some keeper ->
+                  Keeper_config.validate_name keeper
+                  && List.mem keeper lines.delivery_keepers
+                  && reads_keeper info.ctx keeper)
         ; Schema.field "unreadQueues"
             ~doc:
               "The Keepers the cable added a row for whose queue was not read."

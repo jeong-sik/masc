@@ -85,6 +85,8 @@ type passage_page = {
 
 type cable_lines_view = {
   newest_lines : passage_line_view list;
+  delivery_keepers : string list;
+  (** Recipients of this exact wiring across all pages. Not a public roster. *)
   lines_total : int;
   current_cursor : string option;
   next_cursor : string option;

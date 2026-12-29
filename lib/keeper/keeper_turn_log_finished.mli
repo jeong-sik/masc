@@ -27,9 +27,13 @@ val fold :
   f:('a -> t -> ('a, 'a) Private_jsonl_scan.step) ->
   'a * string option
 
+type preceding = Start_of_log | Previous_close of float | Uncertain
+
 type page = {
   turns : t list; (** Oldest first in log order. *)
   before : string option; (** Present only at the display window limit. *)
+  preceding : preceding;
+  (** Only the closing time immediately before the oldest opening is inspected at the page limit. *)
   following_start : float option;
   (** Start of the verified next page, if following a cursor. *)
   problem : string option;

@@ -5465,6 +5465,7 @@ type PatchbayCablePassageLines {
   currentCursor: String
   nextCursor: String
   waiting: PatchbayCableWaiting
+  pinnedKeeperReadable(keeperName: String): Boolean!
   unreadQueues: [String!]!
 }
 

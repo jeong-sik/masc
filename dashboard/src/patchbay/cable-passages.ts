@@ -46,6 +46,7 @@ export type CablePassagesOutcome =
       readonly kind: 'lines'
       readonly newest: readonly CablePassageLine[]
       readonly total: number
+      readonly pinnedKeeperReadable?: boolean
       readonly currentCursor?: string | null
       readonly nextCursor?: string | null
       /** The cable's rows a queue still held at the read, lines older than `newest` included. Null when unknown. */
@@ -56,6 +57,7 @@ export type CablePassagesOutcome =
   | { readonly kind: 'unreadable'; readonly detail: string }
 
 export interface PassageReadOptions {
+  readonly pinnedKeeper?: string
   readonly page?: PatchbayPassagePageInput
   readonly earlier?: PatchbayEarlierTurnsInput
 }
@@ -198,6 +200,7 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
         kind: 'lines',
         newest,
         total: payload.total,
+        pinnedKeeperReadable: payload.pinnedKeeperReadable === true,
         currentCursor: payload.currentCursor ?? null,
         nextCursor: payload.nextCursor ?? null,
         waiting: waiting === null ? null : { rowCount: waiting.rowCount, oldestAt: waiting.oldestAt ?? null },
@@ -221,6 +224,9 @@ export function withEarlier(
   const lost = { kind: 'unreadable', detail: '이전 턴의 기준 기록을 확인할 수 없습니다. 최신 기록부터 다시 열어 주세요.' } as const
   if (!recent || !previous || !line.event || previous.keeper !== recent.keeper || previous.before === recent.before
     || !lines.currentCursor || lines.currentCursor !== outcome.currentCursor) return lost
+  // Keep the verified interval and retry cursor on an optional extension
+  // failure. Only the exact same authorized line and page may be reused.
+  if (previous.boundary === 'READ_ERROR' && recent.waitCoverage === 'REACHED_DELIVERY') return lines
   const attempts = [...previous.attempts, ...recent.attempts]
   const overlaps = [...(previous.overlaps ?? []), ...(recent.overlaps ?? [])]
   const refs = [...attempts.map(a => a.ref), ...overlaps.map(o => o.turn.ref)]
@@ -234,5 +240,6 @@ export function withEarlier(
     : scopes.includes('REACHED_DELIVERY') ? 'REACHED_DELIVERY' : previous.waitCoverage
   const history = { ...previous, attempts, overlaps, waitCoverage, running: recent.running }
   const updated = { ...line, event: { ...line.event, history } }
-  return { ...lines, newest: lines.newest.map(item => item === line ? updated : item) }
+  return { ...lines, pinnedKeeperReadable: outcome.pinnedKeeperReadable,
+    newest: lines.newest.map(item => item === line ? updated : item) }
 }

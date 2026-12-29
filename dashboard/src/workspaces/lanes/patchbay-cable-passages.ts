@@ -178,7 +178,13 @@ export function CablePassageLog(props: CablePassageLogProps) {
   const [page, setPage] = useState(newestPage)
   const [choice, choose] = useState<Selection>(null)
   const [live, setLive] = useState(true)
-  const [pinned, pin] = useState<RunSample | null>(null)
+  const [pinned, setPinned] = useState<RunSample | null>(null)
+  const baseline = useRef<RunSample | null>(null)
+  // Capture the pin with the request without reopening the list on each pin.
+  const pin = useCallback((value: RunSample | null) => {
+    baseline.current = value
+    setPinned(value)
+  }, [])
   const event = choice?.event ?? null
   const listId = useId()
   const pending = useRef<AbortController | null>(null)
@@ -201,8 +207,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
     const cursor = (load.kind === 'older' ? load.lines.currentCursor : load.cursor) ?? target.cursors.at(-1)
     const prior = load.kind === 'older' ? load.line.event?.history : undefined
     const earlier = prior?.before ? { before: prior.before, keeperName: prior.keeper } : undefined
-    const request = cursor || earlier || Object.keys(target.filters).length
-      ? { page: { ...target.filters, cursor }, earlier } : undefined
+    const checked = baseline.current
+    const page = cursor || earlier || Object.keys(target.filters).length ? { ...target.filters, cursor } : undefined
+    const request = page || checked ? { page, earlier, pinnedKeeper: checked?.keeper } : undefined
     if (load.kind !== 'follow') {
       choose(selection)
       // Keep the first page's anchor across both selection and follow-up
@@ -235,15 +242,19 @@ export function CablePassageLog(props: CablePassageLogProps) {
       }
       const outcome = load.kind === 'older' ? withEarlier(load.lines, load.line, res.value) : res.value
       if (outcome.kind === 'unreadable') pin(null)
+      else if (checked && baseline.current === checked && res.value.kind === 'lines'
+        && !res.value.pinnedKeeperReadable) pin(null)
       else if (selection?.kind === 'delivered') {
         // A visible cable can outlive access to its recipient's turn log.
         const visible = outcome.newest.some(line => line.event?.ref === selection.event
           && line.keeperName === selection.keeper && line.at === selection.at && line.event?.history)
-        if (!visible) pin(current => current?.keeper === selection.keeper ? null : current)
+        if (!visible && baseline.current?.keeper === selection.keeper) pin(null)
       }
-      setState({ kind: 'read', outcome })
+      const stale = load.kind === 'older' && outcome === load.lines
+        ? '이전 턴을 읽지 못했습니다. 전달 시점까지 확인된 구간은 그대로 표시합니다.' : undefined
+      setState({ kind: 'read', outcome, stale })
     })
-  }, [read, patchId, cableId, fromJack, toJack])
+  }, [read, patchId, cableId, fromJack, toJack, pin])
   useEffect(() => { if (startOpen) readNow() }, [startOpen, readNow])
   const current = state.kind === 'read' && state.outcome.kind === 'lines' ? state.outcome : null
   const anchor = page.cursors.at(-1) ?? current?.currentCursor

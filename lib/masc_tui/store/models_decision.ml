@@ -22,10 +22,8 @@ let images_to_state settings choice line =
   | Its_own, _ | (Has_to_have | Not_known), Offered { offer = { takes_images = Some _; _ }; _ }
     ->
       None
-  | (Has_to_have | Not_known), Listed { model = { takes_images = Some _ as said; _ }; _ } ->
-      said
-  | Has_to_have, (Offered _ | Listed _ | Written _) -> Some true
-  | Not_known, (Offered _ | Listed _ | Written _) -> None
+  | (Has_to_have | Not_known), (Offered _ | Listed _ | Written _) ->
+      (said_so_far choice line).images
 
 (* What has to be written down along with a model. *)
 type described =
@@ -39,7 +37,11 @@ let what_is_known settings choice line ~is_refused =
   let goes_along max_context tools_support =
     Goes_along { max_context; tools_support; efforts; images_support }
   in
-  match line, listed_as choice line with
+  let said = said_so_far choice line in
+  if (images settings choice line = Has_to_have && said.images <> Some true)
+     || (tools settings choice line = Has_to_have && said.tools <> Some true)
+  then Has_to_be_asked
+  else match line, listed_as choice line with
   | Offered { offer = { window = Some max_context; takes_tools; _ }; _ }, _ ->
       if efforts = None && images_support = None then Nothing_new
       else goes_along max_context (Some takes_tools)
@@ -111,6 +113,7 @@ type decision =
   | Nothing_chosen
   | No_window
   | No_tools
+  | No_images
 
 (* A step that stays with its service keeps the values it sends along. No value
    goes to another service: each takes its own. *)
@@ -207,7 +210,7 @@ type facts = {
 (* As the open question has it by now. *)
 let answered settings choice line ({ window; tools = said; images = reads } : question) =
   let stated ability said =
-    match ability with Its_own -> None | Has_to_have -> Some true | Not_known -> said
+    match ability with Its_own -> None | Has_to_have | Not_known -> said
   in
   {
     size = Models_words.read_tokens window;
@@ -237,7 +240,11 @@ let answer settings choice line asked =
   in
   match size, tools settings choice line, uses_tools with
   | None, (Its_own | Has_to_have | Not_known), (Some _ | None) -> No_window
-  | Some _, Not_known, None -> No_tools
+  | Some _, Not_known, None
+  | Some _, Has_to_have, (Some false | None) -> No_tools
+  | Some _, (Its_own | Has_to_have | Not_known), (Some _ | None)
+    when images settings choice line = Has_to_have && reads_images <> Some true ->
+      No_images
   | Some max_context, (Its_own | Has_to_have | Not_known), (Some _ | None) ->
       save settings choice line
         (Some
@@ -267,7 +274,7 @@ let decide settings (choice : Models_choice.t) =
           | Some _ -> (
               (* The size was typed along, so only what is left is asked. *)
               match answer settings choice line said with
-              | No_window | No_tools -> ask_first
+              | No_window | No_tools | No_images -> ask_first
               | (Save _ | Make _ | Ask_first _ | Same_as_now | Nothing_chosen) as decision ->
                   decision)))
 

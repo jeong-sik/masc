@@ -498,9 +498,15 @@ let said_so_far t line =
   in
   let said =
     match line, listed_as t line with
-    | Offered { offer; _ }, None ->
-        so_far offer.window (Some offer.takes_tools) offer.takes_images
-    | (Offered _ | Written _), Some model | Listed { model; _ }, (Some _ | None) ->
+    | Offered { offer; _ }, listed ->
+        let otherwise known read =
+          match known with Some _ -> known | None -> Option.bind listed read
+        in
+        so_far
+          (otherwise offer.window (fun model -> model.window))
+          (Some offer.takes_tools)
+          (otherwise offer.takes_images (fun model -> model.takes_images))
+    | Written _, Some model | Listed { model; _ }, (Some _ | None) ->
         so_far model.window model.takes_tools model.takes_images
     | Written _, None -> nothing_said
   in

@@ -152,26 +152,30 @@ export function isDescribedByHand(offer: ModelOffer | undefined): boolean {
   return typeof offer?.window !== 'number' || offer.described
 }
 
-/**
- * Whether the model uses tools, or `null` when the person has to say. An
- * official client brings its own, a service or an account that lists the model
- * has said it, and no Keeper can do without them.
- */
-export function usesTools(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): boolean | null {
-  if (serviceNamed(settings, draft.service)?.kind !== 'API') return true
+/** An API model's ability is independent of what its callers require. */
+export function usesTools(settings: ModelSettings, draft: StepDraft): boolean | null {
+  if (serviceNamed(settings, draft.service)?.kind === 'CLIENT') return true
   const offer = offerOf(settings, draft.service, draft.model)
   if (offer && !offer.described) return offer.takesTools
-  if (!offer && typeof draft.listed?.takesTools === 'boolean') return draft.listed.takesTools
-  return uses.includes('order') || callersOf(settings, draft.service, draft.model).some(({ kind }) => kind === 'order') ? true : null
+  return draft.listed?.takesTools ?? null
 }
 
-/**
- * The draft with what is known of the tools of its model, whatever a person answered while they were asked: what calls
- * the model decides whether they are, and that can change while the form is open.
- */
-export function withKnownTools(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): StepDraft {
-  const tools = draft.described && usesTools(settings, draft, uses)
+export function requiresTools(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): boolean {
+  return uses.includes('order') || callersOf(settings, draft.service, draft.model).some(({ kind }) => kind === 'order')
+}
+
+export function withKnownTools(settings: ModelSettings, draft: StepDraft): StepDraft {
+  const tools = draft.described && usesTools(settings, draft)
   return draft.described === null || tools === null ? draft : { ...draft, described: { ...draft.described, tools } }
+}
+
+/** A saved declaration or a person's explicit answer can satisfy a requirement.
+ * A negative answer stays negative when a job is changed to a Keeper order. */
+export function readyFor(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): boolean {
+  if (isUnfinished(draft)) return false
+  if (!requiresTools(settings, draft, uses)) return true
+  const declared = draft.described?.tools ?? offerOf(settings, draft.service, draft.model)?.takesTools
+  return (usesTools(settings, draft) ?? declared) === true
 }
 
 const callsOf = ({ service, model }: ModelRef) => (step: ModelRef): boolean => step.service === service && step.model === model
@@ -259,12 +263,14 @@ export function describeChanges(before: ModelSettings, steps: readonly ModelStep
     const said = saidOf(draft)
     const readsImages = offer ? null : draft.listed?.takesImages
     if (!said && !efforts) return []
+    const tools = said?.tools ?? offer?.takesTools ?? draft.listed?.takesTools
+    if (isApi && typeof tools !== 'boolean') return []
     return [{
       change: 'describe_model',
       service,
       model,
       max_context: said?.window ?? (offer?.described ? offer.window ?? null : null),
-      ...(isApi && { tools_support: said?.tools ?? offer?.takesTools ?? true }),
+      ...(isApi && typeof tools === 'boolean' && { tools_support: tools }),
       ...(efforts && { efforts }),
       ...(isApi && typeof readsImages === 'boolean' && { images_support: readsImages }),
     }]

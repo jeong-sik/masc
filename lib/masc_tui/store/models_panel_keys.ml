@@ -26,6 +26,10 @@ let choose settings (choice : Models_choice.t) ~save ~make ~then_ : act =
   | Nothing_chosen -> tell (Models_decision.why_nothing settings choice)
   | No_window -> tell no_context
   | No_tools -> tell no_tools
+  | No_images ->
+      tell
+        (Say.make ~ko:"이미지를 읽을 수 있는 모델인지 확인한 뒤 ←→로 선택해 주세요."
+           ~en:"Confirm image input support with the arrow keys or choose another model.")
 
 let choose_and_save settings choice =
   let make ~first ~next =
@@ -139,10 +143,10 @@ let model settings (choice : Models_choice.t) =
           [ give_up ];
         ]
   | Some _, _ ->
-      let when_not_known (ability : Models_decision.ability option) binding =
+      let when_editable (ability : Models_decision.ability option) binding =
         match ability with
-        | Some Not_known -> [ binding ]
-        | Some (Its_own | Has_to_have) | None -> []
+        | Some (Not_known | Has_to_have) -> [ binding ]
+        | Some Its_own | None -> []
       in
       let known ability = Option.map (ability settings choice) line in
       let tools =
@@ -163,8 +167,8 @@ let model settings (choice : Models_choice.t) =
       List.concat
         [
           [ saves settings choice ];
-          when_not_known (known Models_decision.tools) tools;
-          when_not_known (known Models_decision.images) images;
+          when_editable (known Models_decision.tools) tools;
+          when_editable (known Models_decision.images) images;
           one_more settings choice;
           [ back ];
         ]

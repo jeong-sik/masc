@@ -62,14 +62,17 @@ export function servicesOf(settings: ModelSettings, caller: Caller): readonly st
 
 export const useOf = (caller: Caller): StepUse => (caller.kind === 'seat' ? caller.seat : caller.kind)
 
-/** Whether a model can do what a step is called for. Where the catalog does not say, it is not held against the model. */
-export function canServe(offer: ModelOffer, use: StepUse): boolean {
+/** A candidate can be selected for further questions even when the account
+ * has not yet reported a capability. Saving requires separate evidence. */
+export type Candidate = Pick<ModelOffer, 'takesImages' | 'makesImages'> & { readonly takesTools: boolean | null }
+
+export function canServe(offer: Candidate, use: StepUse): boolean {
   switch (use) {
     case 'order':
-      return offer.takesTools
+      return offer.takesTools !== false
     // One that makes images and takes no tools writes no answer.
     case 'job':
-      return offer.takesTools || offer.makesImages !== true
+      return offer.takesTools !== false || offer.makesImages !== true
     case 'reads_images':
       return offer.takesImages !== false
     case 'makes_images':

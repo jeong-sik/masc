@@ -18,7 +18,7 @@ import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
 import {
-  alsoChanged, isSameManner, isUnfinished, mannerLost, mannerOf, withAdded, withDraft, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Wanted,
+  alsoChanged, isSameManner, mannerLost, mannerOf, readyFor, withAdded, withDraft, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Wanted,
 } from './step-draft'
 import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
@@ -115,9 +115,9 @@ export function StepEditor(props: StepEditorProps) {
   /** How hard the one step was told to think, by its settings or here. A model that does not take it leaves it for the next one. */
   const [asked, setAsked] = useState(() => mannerOf(begun[0]))
   /** The drafts as they would be saved. */
-  const ready = drafts.map((entry) => withKnownTools(stored, entry, uses))
+  const ready = drafts.map((entry) => withKnownTools(stored, entry))
   const readyDraft = ready[at]
-  const unfinished = ready.flatMap((entry, index) => (isUnfinished(entry) ? [index] : []))
+  const unfinished = ready.flatMap((entry, index) => (readyFor(stored, entry, uses) ? [] : [index]))
   const form = useInSight<HTMLFormElement>(draft ? `${draft.service} ${draft.model}` : '')
 
   const change = saving.field((next: StepDraft) => {

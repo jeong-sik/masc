@@ -336,12 +336,13 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
   let tools =
     match Models_decision.tools view.settings choice line with
     | Its_own -> []
-    | Has_to_have ->
-        only
-          (say view ~ko:"Keeper는 도구를 사용합니다. 도구 사용을 지원하는 모델만 선택하세요."
-             ~en:"Keepers use tools; choose a model that supports tools.")
-    | Not_known ->
-        [
+    | (Has_to_have | Not_known) as need ->
+        (if need = Has_to_have then
+           only
+             (say view ~ko:"Keeper가 사용합니다. 도구 지원을 확인한 뒤 Tab으로 선택하세요."
+                ~en:"Keepers require tools. Confirm support with Tab.")
+         else [])
+        @ [
           Window.choices view
             ~label:(say view ~ko:"도구" ~en:"Tools")
             ~chosen:tools
@@ -359,12 +360,13 @@ let question view choice line ({ window; tools; images } : Models_choice.questio
     in
     match Models_decision.images view.settings choice line with
     | Its_own -> []
-    | Has_to_have ->
-        only
-          (say view ~ko:"이미지 읽기 설정입니다. 이미지 읽기를 지원하는 모델만 선택하세요."
-             ~en:"This slot requires image reading; choose a model that supports images.")
-    | Not_known ->
-        [
+    | (Has_to_have | Not_known) as need ->
+        (if need = Has_to_have then
+           only
+             (say view ~ko:"이미지 읽기가 필요합니다. 지원 여부를 확인한 뒤 ←→로 선택하세요."
+                ~en:"Image input is required. Confirm support with the arrow keys.")
+         else [])
+        @ [
           Window.choices view
             ~label:(say view ~ko:"이미지 읽기" ~en:"Images")
             ~chosen:images

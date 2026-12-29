@@ -9,7 +9,7 @@ import { offerOf, serviceNamed, type ModelService, type ModelSettings, type Step
 import { useModels } from './models-view'
 import { accountFor, accountWords, toneOf } from './standing-words'
 import { useAreHeld } from './saving'
-import { ALL_EFFORTS, foundApart, howItThinks, isDescribedByHand, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
+import { ALL_EFFORTS, foundApart, howItThinks, isDescribedByHand, requiresTools, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
 import { EFFORT_NOT_TAKEN, effortWords, NO_EFFORT, readTokens, say, tokenText } from './words'
 
 /** The segment that leaves a value to the service. No effort is an empty text. */
@@ -159,7 +159,8 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
   // It can be said again with the name, which this field has not heard of.
   const text = readTokens(typed) === size ? typed : size === null ? '' : tokenText(size)
   const inputId = useId()
-  const isAsked = usesTools(stored, draft, uses) === null
+  const isAsked = usesTools(stored, draft) === null
+  const required = requiresTools(stored, draft, uses)
   const change = (nextText: string, nextTools: boolean | null) => {
     setTyped(nextText)
     const window = readTokens(nextText)
@@ -182,7 +183,14 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
             : say('이 제공자가 이 모델의 컨텍스트 크기를 알려 주지 않습니다.', 'The service does not say it for this model.')}
         </p>
       `}
-      ${saved === null && typeof draft.listed?.takesTools !== 'boolean' && uses.includes('order') && html`<p className="mdl-hint">${say('Keeper는 도구를 씁니다. 도구를 쓰는 모델만 넣으세요.', 'Keepers use tools, so choose a model that takes them.')}</p>`}
+      ${isAsked && html`<p className="mdl-hint">${say(
+        '답변은 이 모델의 설정에 저장됩니다. 제공자에게 도구 호출을 시험하지 않습니다.',
+        'Your answer is saved in the model settings. No tool call is tested with the provider.',
+      )}</p>`}
+      ${required && tools !== true && html`<p role="status" className="mdl-hint">${say(
+        'Keeper가 쓰는 모델입니다. 도구 지원을 확인한 뒤 저장하거나 다른 모델을 선택하세요.',
+        'A Keeper uses this model. Confirm tool support before saving or choose another model.',
+      )}</p>`}
       ${isAsked && html`
         <span className="mdl-label">${say('도구를 사용하는 모델입니까?', 'Does it use tools?')}</span>
         <${SegmentedControl}

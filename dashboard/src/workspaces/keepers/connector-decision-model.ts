@@ -9,7 +9,14 @@ import { calendarDay, normalizeActivity } from './connector-timeline-model'
 import { workScopes, type ActivityScope } from './connector-timeline-scope'
 import { isSettlement, settlementLabels, type Settlement } from './tool-approval-outcome'
 
-export type DecisionSource = 'asks' | 'approvals' | 'gate' | 'inputs'
+export const decisionConnections = {
+  inputs: { providerId: 'masc-input', providerLabel: 'MCP 입력' },
+  asks: { providerId: 'masc-ask', providerLabel: 'AskUser' },
+  approvals: { providerId: 'masc-approval', providerLabel: '도구 승인' },
+  gate: { providerId: 'masc-gate', providerLabel: 'Gate' },
+} as const
+
+export type DecisionSource = keyof typeof decisionConnections
 interface IdentityOperation { readonly provider: string; readonly name: string }
 export type Decision =
   | { readonly kind: 'input'; readonly item: InputRequest }
@@ -43,21 +50,12 @@ export interface TimelineDecision {
   readonly outcome: keyof typeof decisionStates
 }
 
-export const questionConnection = { providerId: 'masc-ask', providerLabel: 'AskUser' } as const
-
-const connections = {
-  inputs: { providerId: 'masc-input', providerLabel: 'MCP 입력' },
-  asks: questionConnection,
-  approvals: { providerId: 'masc-approval', providerLabel: '도구 승인' },
-  gate: { providerId: 'masc-gate', providerLabel: 'Gate' },
-}
-
 function row(source: DecisionSource, decision: Decision, keeper: string, requestId: string,
   ts: number | null, operation: string, outcome: TimelineDecision['outcome'],
   work: { task?: string | null; goal?: string | null } | null, keywords: readonly (string | null | undefined)[] = []): TimelineDecision {
   const date = ts !== null && ts > 0 ? new Date(ts * 1000) : null
   const instant = date && Number.isFinite(date.getTime()) ? date : null
-  const connection = connections[source]
+  const connection = decisionConnections[source]
   const scopes = workScopes(work?.task, work?.goal)
   return {
     flow: 'decision', source, decision, keeper, requestId,

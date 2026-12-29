@@ -81,8 +81,8 @@ export function WaitLine(props: { readonly what: string }) {
 
 export function FailLine(props: { readonly what: string; readonly message: string; readonly onRetry: () => void }) {
   return html`
-    <div className="rp-notice" data-tone="bad" role="alert">
-      <span>${props.what} 조회 실패: ${props.message}</span>
+    <div className="rp-notice" data-tone="bad">
+      <span role="alert">${props.what} 조회 실패: ${props.message}</span>
       <button type="button" className="btn-ghost" onClick=${props.onRetry}>다시 시도</button>
     </div>
   `

@@ -251,8 +251,8 @@ export function BoardPostPane(props: BoardPostProps & { readonly open: OpenPost 
   return html`
     <div className="kn-detail-pad">
       ${failure && html`
-        <div className="kn-notice kn-notice--err" role="alert">
-          게시글 조회 실패: ${failure.message}
+        <div className="kn-notice kn-notice--err">
+          <span role="alert">게시글 조회 실패: ${failure.message}</span>
           <button type="button" className="btn-ghost kn-btn-ml" onClick=${() => void live.reread('press')}>다시 시도</button>
         </div>
       `}

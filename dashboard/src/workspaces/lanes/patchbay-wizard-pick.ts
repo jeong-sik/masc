@@ -1,9 +1,9 @@
 /** Step 1 of the trigger wizard: the catalog, and a target to connect a trigger to at once. */
 
-import type { KeyboardEvent as ReactKeyboardEvent, SyntheticEvent } from 'react'
+import { useRef, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { Search, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
-import { focusNavigationControl, isImeComposing } from '../../lib/keyboard'
+import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { needsWebhookKey, WEBHOOK_PROTOCOL_INFO } from '../runtime/addon-webhooks'
 import {
   countWizardTriggers,
@@ -47,6 +47,7 @@ export function WizardPick(props: WizardPickProps) {
   const { search, target } = props
   const busy = props.connecting !== null
   const choices = filterWizardTriggers(search, props.category)
+  const searchRef = useRef<HTMLInputElement>(null)
   return html`
     <div className="pb-wiz" data-testid="pb-trigger-wizard">
       <${WizardSteps} current=${1} />
@@ -55,6 +56,7 @@ export function WizardPick(props: WizardPickProps) {
         <div className="pb-wiz-search-wrap">
           <${Search} size=${15} aria-hidden="true" />
           <input
+            ref=${searchRef}
             type="search"
             enterKeyHint="search"
             className="pb-wiz-search"
@@ -65,9 +67,10 @@ export function WizardPick(props: WizardPickProps) {
             disabled=${busy}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => props.onSearch(e.currentTarget.value)}
             onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
-              if (e.key === 'Escape' && !isImeComposing(e) && search !== '') {
+              if (isDismissEscape(e) && search !== '') {
                 e.preventDefault()
                 e.stopPropagation()
+                e.nativeEvent.stopPropagation()
                 props.onSearch('')
               }
             }}
@@ -114,7 +117,21 @@ export function WizardPick(props: WizardPickProps) {
       ${choices.length === 0
         ? html`
             <div className="pb-wh-empty">
-              "${search}"에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.
+              <span>"${search}"에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.</span>
+              <div style=${{ marginTop: 'var(--sp-2)' }}>
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--sm pb-btn--quiet"
+                  data-testid="pb-wiz-reset-search"
+                  onClick=${() => {
+                    props.onSearch('')
+                    if (props.category !== 'all') props.onCategory('all')
+                    searchRef.current?.focus()
+                  }}
+                >
+                  ${props.category !== 'all' ? '필터 초기화' : '검색어 지우기'}
+                </button>
+              </div>
             </div>
           `
         : html`

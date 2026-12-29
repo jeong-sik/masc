@@ -158,6 +158,7 @@ export function WikiSearchResults(props: {
       >
         <input
           type="search"
+          enterKeyHint="search"
           className="kn-input kn-search-input"
           placeholder="Wiki 전문 검색…"
           value=${query}
@@ -186,8 +187,8 @@ export function WikiSearchResults(props: {
           key=${`${submitted.version}:${retryVersion}`}
           label="Wiki 검색"
           fallback=${(error: Error, reset: () => void) => html`
-            <div className="kn-notice kn-notice--err" role="alert">
-              <span>Wiki 검색 실패: ${error.message}</span>
+            <div className="kn-notice kn-notice--err">
+              <span role="alert">Wiki 검색 실패: ${error.message}</span>
               <button
                 type="button"
                 className="btn-ghost"

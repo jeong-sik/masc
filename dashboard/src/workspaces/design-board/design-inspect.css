@@ -30,6 +30,17 @@
   from { opacity: 0.22; }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .db-selection-box,
+  .db-selection-box::before {
+    animation: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.db-selection-box, .db-selection-box::before) {
+  animation: none;
+}
+
 /* A press would take this one. Its line is thin, so that the press is seen. */
 .db-selection-box[data-over] {
   outline: 1px solid #096cdb;
@@ -76,6 +87,10 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .db-ancestors button {
+  min-height: var(--mobile-touch-target-min);
 }
 
 .db-ancestors button[aria-pressed="true"] {

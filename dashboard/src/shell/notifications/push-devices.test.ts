@@ -182,4 +182,45 @@ describe('the panel part about receiving with the dashboard closed', () => {
     expect(container.querySelector('[data-testid="push-devices-receive"]')).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+
+  it('blocks duplicate mutations on double-click while in flight and prevents repeated Enter on remove', async () => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('PushManager', class {})
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => undefined } })
+    const first = { ...devices[0], id: 'reg-a' }
+    const mutations: unknown[] = []
+    let finishDelete: (() => void) | null = null
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = parseGraphqlRequest(input, init)
+      if (request?.op === 'WebPushDeviceListQuery') {
+        return json(200, { data: { webPushKey: 'key', webPushSubscriptions: mutations.length === 0 ? [first] : [] } })
+      }
+      mutations.push(request)
+      return await new Promise<Response>((resolve) => {
+        finishDelete = () => resolve(json(200, { data: { deleteWebPushSubscription: true } }))
+      })
+    })
+    vi.stubGlobal('fetch', fetch)
+
+    const ui = render(h(PushDevicesSection, {}), { container })
+    const list = await ui.findByRole('list', { name: '받는 기기' })
+    const removeBtn = within(list).getByRole<HTMLButtonElement>('button', { name: /지우기.*reg-a/ })
+
+    // Repeated Enter is prevented on the per-device remove button.
+    const repeatedEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+    removeBtn.dispatchEvent(repeatedEnter)
+    expect(repeatedEnter.defaultPrevented).toBe(true)
+
+    // Two synchronous clicks fire only a single delete mutation while in flight.
+    fireEvent.click(removeBtn)
+    fireEvent.click(removeBtn)
+    await waitFor(() => expect(finishDelete).not.toBeNull())
+    expect(mutations).toEqual([{ op: 'WebPushDeviceDeleteMutation', vars: { id: 'reg-a' } }])
+    expect(removeBtn.disabled).toBe(true)
+    expect(removeBtn.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => { finishDelete!() })
+    await waitFor(() => expect(ui.queryByRole('list', { name: '받는 기기' })).toBeNull())
+    expect(mutations).toHaveLength(1)
+  })
 })

@@ -204,13 +204,15 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
           제목이나 성공 조건, 측정 방법을 바꾸면 기준을 다시 심사합니다. 기존 완료 증명은 새 기준에 적용되지 않습니다.
         </p>`}
         ${!busy && review && html`
-          <div role="alert" className="wk-notice wk-notice--warn">
-            <p>그사이 목표가 바뀌었습니다. 새로 저장된 값을 확인해 주세요.</p>
-            <ul className="my-2 whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">
-              ${review.changes.map(change => html`
-                <li key=${change.label}><strong>${change.label}${change.conflict ? ' (양쪽에서 수정)' : ''}</strong> · ${change.value}</li>
-              `)}
-            </ul>
+          <div className="wk-notice wk-notice--warn">
+            <div role="alert">
+              <p>그사이 목표가 바뀌었습니다. 새로 저장된 값을 확인해 주세요.</p>
+              <ul className="my-2 whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">
+                ${review.changes.map(change => html`
+                  <li key=${change.label}><strong>${change.label}${change.conflict ? ' (양쪽에서 수정)' : ''}</strong> · ${change.value}</li>
+                `)}
+              </ul>
+            </div>
             <div className="wk-actions">
               <button type="button" className="btn-ghost" onClick=${() => accept(review.mine)}>
                 ${review.overlaps ? '겹친 칸에 내 입력 유지' : '내 입력을 두고 새 값 반영'}
@@ -222,8 +224,8 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
           </div>
         `}
         ${!busy && !review && (error || needsReview) && html`
-          <div className="wk-notice wk-notice--err" role="alert">
-            ${needsReview ? '현재 목표를 확인할 수 없습니다. 다시 읽어 주세요.' : error}
+          <div className="wk-notice wk-notice--err">
+            <span role="alert">${needsReview ? '현재 목표를 확인할 수 없습니다. 다시 읽어 주세요.' : error}</span>
             ${goal && html`<button type="button" className="btn-ghost" onClick=${onRefresh}>목표 다시 읽기</button>`}
           </div>
         `}

@@ -14,7 +14,9 @@
  */
 
 import { KEEPER_GROUP_COPY, resolveCopy } from '../../lib/copy'
+import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
+import { preventRepeatedEnter } from '../../lib/keyboard'
 import { readFailureMessage } from '../../lib/read-failure'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
@@ -204,6 +206,29 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const connectId = useId()
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
+  /** Providers with an in-flight default-account toggle, refresh, or detach. */
+  const [providerBusy, setProviderBusy] = useState<ReadonlySet<string>>(() => new Set())
+  const providerBusyRef = useRef<Set<string>>(new Set())
+  const beginProviderBusy = (provider: string): boolean => {
+    if (providerBusyRef.current.has(provider)) return false
+    providerBusyRef.current.add(provider)
+    setProviderBusy(new Set(providerBusyRef.current))
+    return true
+  }
+  const endProviderBusy = (provider: string, targetKeeper: string) => {
+    if (activeKeeperRef.current !== targetKeeper) return
+    providerBusyRef.current.delete(provider)
+    if (mountedRef.current) setProviderBusy(new Set(providerBusyRef.current))
+  }
+  const restoreAddAccountFocus = () => {
+    const opener = addAccountOpener.current
+    if (!opener?.isConnected) return
+    const active = deepestActiveElement()
+    const formEl = document.getElementById(addAccountFormId)
+    if ((formEl !== null && active !== null && formEl.contains(active)) || canRestoreFocus(opener)) {
+      opener.focus()
+    }
+  }
   /** The own login that is being offered to other Keepers. */
   const [sharingOwn, setSharingOwn] = useState<{ readonly provider: string; readonly account: string } | null>(null)
   /** The services whose detach also asks the service to revoke the login. */
@@ -224,6 +249,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const broughtTo = useRef<string | null>(null)
   // Another address, or the same one after the connections, is asked for anew. The cleanup runs before the groups look.
   useEffect(() => () => { broughtTo.current = null }, [keeperName, routeSection])
+  useEffect(() => {
+    providerBusyRef.current.clear()
+    setProviderBusy(new Set())
+  }, [keeperName])
 
   useEffect(() => {
     mountedRef.current = true
@@ -344,52 +373,62 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
     const targetKeeper = keeperName
+    if (account === undefined && !beginProviderBusy(prov.provider)) return
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
-    const res = await refreshKeeperIdentityTools(targetKeeper, prov.provider, account)
-    // Another Keeper's request finishing is not this one's to clear.
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
-    if (account !== undefined) setAccountBusy(null)
-    if (!isEpochCurrent(startEpoch)) return
-    if (res.ok) {
-      setOauthError(null)
-      pushShellToast(`${accountLabel(prov, account)} 도구 목록 갱신`, 'success')
-    } else {
-      setOauthError(failureOf(prov, account, res.error.message))
+    try {
+      const res = await refreshKeeperIdentityTools(targetKeeper, prov.provider, account)
+      // Another Keeper's request finishing is not this one's to clear.
+      if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        setOauthError(null)
+        pushShellToast(`${accountLabel(prov, account)} 도구 목록 갱신`, 'success')
+      } else {
+        setOauthError(failureOf(prov, account, res.error.message))
+      }
+      void loadProviders()
+    } finally {
+      if (account === undefined) endProviderBusy(prov.provider, targetKeeper)
+      else if (mountedRef.current && activeKeeperRef.current === targetKeeper) setAccountBusy(null)
     }
-    void loadProviders()
   }
 
   const detachIdentity = async (prov: KeeperAttachedProvider, account?: string) => {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
     const targetKeeper = keeperName
+    if (account === undefined && !beginProviderBusy(prov.provider)) return
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
-    // A revocation would end a shared login for the others, so the choice is not about it; the card says so.
-    const chosen = revokeToo.has(prov.provider)
-    const revoke = chosen && sharedLoginUsedBy(prov, targetKeeper, account ?? DEFAULT_ACCOUNT) === null
-    const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revoke)
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
-    if (account !== undefined) setAccountBusy(null)
-    if (!isEpochCurrent(startEpoch)) return
-    if (res.ok) {
-      // The screen may be behind: a login it took for a shared one can be this Keeper's own by now.
-      const stillGood = revoke || (chosen && res.value.ownLogin === true) ? whyNotRevoked(res.value.revocation) : null
-      if (stillGood === null) {
-        setOauthError(null)
-        pushShellToast(`${accountLabel(prov, account)} ${revoke ? '연결 해제하고 폐기함' : '연결 해제됨'}`, 'success')
+    try {
+      // A revocation would end a shared login for the others, so the choice is not about it; the card says so.
+      const chosen = revokeToo.has(prov.provider)
+      const revoke = chosen && sharedLoginUsedBy(prov, targetKeeper, account ?? DEFAULT_ACCOUNT) === null
+      const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revoke)
+      if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        // The screen may be behind: a login it took for a shared one can be this Keeper's own by now.
+        const stillGood = revoke || (chosen && res.value.ownLogin === true) ? whyNotRevoked(res.value.revocation) : null
+        if (stillGood === null) {
+          setOauthError(null)
+          pushShellToast(`${accountLabel(prov, account)} ${revoke ? '연결 해제하고 폐기함' : '연결 해제됨'}`, 'success')
+        } else {
+          // masc has no token left to ask again with, so this stays on the screen.
+          setOauthError(
+            `${accountLabel(prov, account)} 연결은 해제했지만 서비스에서 폐기되지 않았습니다. `
+            + `서비스의 계정 설정에서 끊으세요. (${stillGood})`,
+          )
+        }
       } else {
-        // masc has no token left to ask again with, so this stays on the screen.
-        setOauthError(
-          `${accountLabel(prov, account)} 연결은 해제했지만 서비스에서 폐기되지 않았습니다. `
-          + `서비스의 계정 설정에서 끊으세요. (${stillGood})`,
-        )
+        setOauthError(failureOf(prov, account, res.error.message))
       }
-    } else {
-      setOauthError(failureOf(prov, account, res.error.message))
+      void loadProviders()
+    } finally {
+      if (account === undefined) endProviderBusy(prov.provider, targetKeeper)
+      else if (mountedRef.current && activeKeeperRef.current === targetKeeper) setAccountBusy(null)
     }
-    void loadProviders()
   }
 
   const openClient = (prov: KeeperAttachedProvider, opener: HTMLButtonElement | null, account = DEFAULT_ACCOUNT) => {
@@ -860,27 +899,37 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           </button>
                         `}
                         ${held
-                          ? html`
+                          ? (() => {
+                              const isProvBusy = providerBusy.has(prov.provider)
+                              return html`
                               <button
                                 type="button"
                                 className="btn-ghost"
                                 disabled=${prov.switch_problem != null}
+                                aria-disabled=${prov.switch_problem != null || isProvBusy}
+                                aria-busy=${isProvBusy}
                                 aria-label=${`${prov.provider_label} ${prov.enabled === false ? '켜기' : '끄기'}`}
                                 onClick=${async () => {
+                                  if (prov.switch_problem != null) return
                                   const cur = authSession.peek()
                                   if (!canAdminOperatorKeeper(ownership, cur)) return
                                   const targetKeeper = keeperName
+                                  if (!beginProviderBusy(prov.provider)) return
                                   const startEpoch = currentSessionEpoch()
                                   const next = !(prov.enabled ?? true)
-                                  const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
-                                  if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-                                  if (res.ok) {
-                                    setOauthError(null)
-                                    pushShellToast(`${prov.provider_label} ${next ? '활성화' : '비활성화'}`, 'success')
-                                  } else {
-                                    setOauthError(res.error.message)
+                                  try {
+                                    const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
+                                    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+                                    if (res.ok) {
+                                      setOauthError(null)
+                                      pushShellToast(`${prov.provider_label} ${next ? '활성화' : '비활성화'}`, 'success')
+                                    } else {
+                                      setOauthError(res.error.message)
+                                    }
+                                    void loadProviders()
+                                  } finally {
+                                    endProviderBusy(prov.provider, targetKeeper)
                                   }
-                                  void loadProviders()
                                 }}
                               >
                                 ${prov.enabled === false ? '켜기' : '끄기'}
@@ -899,6 +948,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 <button
                                   type="button"
                                   className="btn-ghost"
+                                  aria-disabled=${isProvBusy}
+                                  aria-busy=${isProvBusy}
                                   aria-label=${`${prov.provider_label} 도구 갱신`}
                                   onClick=${() => void refreshIdentity(prov)}
                                 >
@@ -917,13 +968,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 <button
                                   type="button"
                                   className="kp-btn-danger"
+                                  aria-disabled=${isProvBusy}
+                                  aria-busy=${isProvBusy}
                                   aria-label=${`${prov.provider_label} 연결 해제`}
+                                  onKeyDown=${preventRepeatedEnter}
                                   onClick=${() => void detachIdentity(prov)}
                                 >
                                   해제
                                 </button>
                               `}
                             `
+                            })()
                           : !setup && html`
                               <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
                                 names=${prov.registration_client_names ?? []} apps=${prov.apps}
@@ -1011,12 +1066,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
                             setAddingAccountFor(null)
                             // The form goes; its button is where the operator was.
-                            addAccountOpener.current?.focus()
+                            restoreAddAccountFocus()
                             startLogin(prov, account, name, shareWith)
                           }}
                           onCancel=${() => {
                             setAddingAccountFor(null)
-                            addAccountOpener.current?.focus()
+                            restoreAddAccountFocus()
                           }}
                         />
                       `}

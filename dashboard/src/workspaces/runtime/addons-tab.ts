@@ -12,7 +12,8 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { canRestoreFocus } from '../../lib/focus-scope'
+import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import {
   useEffect,
   useEffectEvent,
@@ -277,12 +278,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // The ref stops a second click before the disabled button renders.
   const restartSendingRef = useRef<string | null>(null)
   const [restartSending, setRestartSending] = useState<string | null>(null)
-  const detachSendingRef = useRef<string | null>(null)
-  const [detachSending, setDetachSending] = useState<string | null>(null)
+  const detachSendingRef = useRef<Set<string>>(new Set())
+  const [detachSending, setDetachSending] = useState<ReadonlySet<string>>(() => new Set())
+  const observingRef = useRef<Set<string>>(new Set())
+  const [observingIds, setObservingIds] = useState<ReadonlySet<string>>(() => new Set())
   useEffect(() => {
     if (restartConfirm !== null || !restoreRestartFocusRef.current) return
     restoreRestartFocusRef.current = false
-    if (restartBtnRef.current?.isConnected) {
+    if (restartBtnRef.current?.isConnected && canRestoreFocus(restartBtnRef.current)) {
       restartBtnRef.current.focus()
     }
   }, [restartConfirm])
@@ -422,6 +425,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setPreviewPending(false)
     attachingRef.current = null
     setAttaching(null)
+    restartSendingRef.current = null
+    setRestartSending(null)
+    detachSendingRef.current.clear()
+    setDetachSending(new Set())
+    observingRef.current.clear()
+    setObservingIds(new Set())
     setBanner(null)
     if (!canUseAddons) {
       catalogAbortRef.current?.abort()
@@ -912,9 +921,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const undeclaredWorker = selectedAttached && selectedInstance !== null && configurationOf(selectedInstance) === null
 
   const handleDetach = async (instanceId: string) => {
-    if (!hasAdminAddonAccess() || !currentWorker(instanceId) || detachSendingRef.current !== null) return
-    detachSendingRef.current = instanceId
-    setDetachSending(instanceId)
+    if (!hasAdminAddonAccess() || !currentWorker(instanceId) || detachSendingRef.current.has(instanceId)) return
+    detachSendingRef.current.add(instanceId)
+    setDetachSending((prev) => new Set(prev).add(instanceId))
     const startEpoch = currentSessionEpoch()
     try {
       const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
@@ -927,9 +936,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
       pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
       void loadAddons('manual')
     } finally {
-      if (detachSendingRef.current === instanceId) {
-        detachSendingRef.current = null
-        if (mountedRef.current) setDetachSending(null)
+      if (isEpochCurrent(startEpoch)) {
+        detachSendingRef.current.delete(instanceId)
+        if (mountedRef.current) {
+          setDetachSending((prev) => {
+            if (!prev.has(instanceId)) return prev
+            const next = new Set(prev)
+            next.delete(instanceId)
+            return next
+          })
+        }
       }
     }
   }
@@ -952,21 +968,39 @@ export function AddonsTab(props: WorkspaceViewProps) {
       pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
       void loadAddons('manual')
     } finally {
-      restartSendingRef.current = null
-      if (mountedRef.current) setRestartSending(null)
+      if (isEpochCurrent(startEpoch) && restartSendingRef.current === instanceId) {
+        restartSendingRef.current = null
+        if (mountedRef.current) setRestartSending(null)
+      }
     }
   }
 
   const handleObserve = async (instanceId: string) => {
-    if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(instanceId)) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(instanceId) || observingRef.current.has(instanceId)) return
+    observingRef.current.add(instanceId)
+    setObservingIds((prev) => new Set(prev).add(instanceId))
     const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `관측 트리거 실패: ${res.error.message}` })
-      return
+    try {
+      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setBanner({ kind: 'err', text: `관측 트리거 실패: ${res.error.message}` })
+        return
+      }
+      void loadAddons('manual')
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        observingRef.current.delete(instanceId)
+        if (mountedRef.current) {
+          setObservingIds((prev) => {
+            if (!prev.has(instanceId)) return prev
+            const next = new Set(prev)
+            next.delete(instanceId)
+            return next
+          })
+        }
+      }
     }
-    void loadAddons('manual')
   }
 
   const sendAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>): Promise<ActionResult> => {
@@ -1587,7 +1621,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const observeButton = !rackError && playerTarget && selectedInstance && isServingWorker(selectedInstance)
     && canWriteWorkspaceContent(session) && restartRequest === null && selectedModule?.enabled !== false && html`
       <button type="button" className="btn-ghost" title="이 Add-on에 최신 정보를 요청합니다"
-        onClick=${() => void handleObserve(selectedInstance.instance_id)}>상태 갱신</button>
+        disabled=${observingIds.has(selectedInstance.instance_id)}
+        aria-busy=${observingIds.has(selectedInstance.instance_id)}
+        onClick=${() => void handleObserve(selectedInstance.instance_id)}>${observingIds.has(selectedInstance.instance_id) ? '갱신하는 중…' : '상태 갱신'}</button>
     `
   function showSettings() {
     const panel = workshopPanel.current
@@ -2337,9 +2373,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 ${undeclaredWorker && html`<section>
                   <p>이 워커에는 등록 파일이 없습니다. 누르면 현재 실행이 바로 종료됩니다.</p>
                   <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }}
-                    disabled=${detachSending !== null}
-                    aria-busy=${detachSending === selectedInstance.instance_id}
-                    onClick=${() => void handleDetach(selectedInstance.instance_id)}>${detachSending === selectedInstance.instance_id ? '종료하는 중…' : '지금 종료'}</button>
+                    disabled=${detachSending.has(selectedInstance.instance_id)}
+                    aria-busy=${detachSending.has(selectedInstance.instance_id)}
+                    onKeyDown=${preventRepeatedEnter}
+                    onClick=${() => void handleDetach(selectedInstance.instance_id)}>${detachSending.has(selectedInstance.instance_id) ? '종료하는 중…' : '지금 종료'}</button>
                 </section>`}
               </div>
             <//>

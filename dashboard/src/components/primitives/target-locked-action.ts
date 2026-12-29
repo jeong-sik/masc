@@ -125,8 +125,8 @@ export function TargetLockedAction(props: TargetLockedActionProps) {
             <dd>${String(props.target.revision)}</dd>
           </span>
         </dl>
-        <div className="tla-lock-banner" role="alert">
-          <span>${lockState.reason}</span>
+        <div className="tla-lock-banner">
+          <span role="alert">${lockState.reason}</span>
           ${props.onRefresh && html`
             <button type="button" className="btn-ghost" onClick=${props.onRefresh}>
               대상 새로고침

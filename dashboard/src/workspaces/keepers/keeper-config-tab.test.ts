@@ -994,6 +994,63 @@ describe('Keeper connections', () => {
     fireEvent.keyDown(save, { key: 'Escape' })
     expect(document.activeElement).toBe(opener)
   })
+
+  it('guards default-account detach and switch per provider against concurrent clicks and blocks repeated Enter on detach', async () => {
+    const writes: Array<{ path: string; body: unknown }> = []
+    let resolveDisconnect!: (response: Response) => void
+    const pendingDisconnect = new Promise<Response>((resolve) => { resolveDisconnect = resolve })
+
+    const view = setup((url, init) => {
+      if (url.includes('/attached-tools')) {
+        return json({
+          providers: [
+            { ...github, attached: true, enabled: true, accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] },
+            { ...slack, attached: true, enabled: true, accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] },
+          ],
+        })
+      }
+      const path = new URL(url, 'http://localhost').pathname
+      if (init?.method === 'POST') writes.push({ path, body: JSON.parse(String(init.body ?? '{}')) })
+      if (path.endsWith('/oauth/disconnect')) return pendingDisconnect
+      return json({ ok: true })
+    })
+
+    const detachGithub = await view.findByRole('button', { name: 'GitHub 연결 해제' })
+    const toggleGithub = view.getByRole('button', { name: 'GitHub 끄기' })
+    const detachSlack = view.getByRole('button', { name: 'Slack 연결 해제' })
+    const toggleSlack = view.getByRole('button', { name: 'Slack 끄기' })
+
+    // Repeated Enter on detach must be prevented to avoid accidental chain-detach
+    expect(fireEvent.keyDown(detachGithub, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(detachGithub, { key: 'Enter', repeat: false })).toBe(true)
+
+    // Start detaching GitHub: overlapping detach or switch on GitHub is blocked while in flight
+    fireEvent.click(detachGithub)
+    await waitFor(() => {
+      expect(detachGithub.getAttribute('aria-busy')).toBe('true')
+      expect(detachGithub.getAttribute('aria-disabled')).toBe('true')
+      expect(toggleGithub.getAttribute('aria-busy')).toBe('true')
+    })
+    fireEvent.click(detachGithub)
+    fireEvent.click(toggleGithub)
+    expect(writes.filter((w) => (w.body as { provider?: string }).provider === 'github')).toHaveLength(1)
+
+    // Another provider (Slack) stays independent and actionable while GitHub is busy
+    expect(detachSlack.getAttribute('aria-busy')).toBe('false')
+    expect(toggleSlack.getAttribute('aria-busy')).toBe('false')
+    fireEvent.click(toggleSlack)
+    await waitFor(() => {
+      expect(writes.some((w) => (w.body as { provider?: string }).provider === 'slack')).toBe(true)
+    })
+
+    await act(async () => {
+      resolveDisconnect(json({ deleted: { use_of_shared_login: false } }))
+    })
+    await waitFor(() => {
+      expect(detachGithub.getAttribute('aria-busy')).toBe('false')
+      expect(toggleGithub.getAttribute('aria-busy')).toBe('false')
+    })
+  })
 })
 
 const groups = (view: { readonly container: HTMLElement }) => [...view.container.querySelectorAll<HTMLElement>('[data-group]')]

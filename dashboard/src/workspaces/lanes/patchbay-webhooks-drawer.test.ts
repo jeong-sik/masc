@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { useState } from 'react'
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, createEvent, fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import { DeleteButtons } from './patchbay-header-buttons'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
 
@@ -706,5 +707,117 @@ describe('the webhook drawer', () => {
     await act(async () => { fireEvent.click(outside) })
     expect(view.queryByTestId('patchbay-webhooks-drawer')).toBeNull()
     expect(document.activeElement).toBe(outside)
+  })
+
+  it('guards DeleteButtons against repeated Enter and Escape while saving without stealing external focus', () => {
+    const onPress = vi.fn()
+    const onCancel = vi.fn()
+    const renderButtons = (confirming: boolean, saving: boolean) => html`
+      <div>
+        <button type="button" data-testid="other-control">다른 버튼</button>
+        <${DeleteButtons}
+          confirming=${confirming}
+          warning=${null}
+          saving=${saving}
+          onPress=${onPress}
+          onCancel=${onCancel}
+        />
+      </div>
+    `
+
+    const view = render(renderButtons(false, false))
+    const deleteBtn = view.getByTestId('patchbay-delete-btn') as HTMLButtonElement
+    const repeatedEnter = createEvent.keyDown(deleteBtn, { key: 'Enter', repeat: true })
+    fireEvent(deleteBtn, repeatedEnter)
+    expect(repeatedEnter.defaultPrevented).toBe(true)
+    const freshEnter = createEvent.keyDown(deleteBtn, { key: 'Enter', repeat: false })
+    fireEvent(deleteBtn, freshEnter)
+    expect(freshEnter.defaultPrevented).toBe(false)
+
+    // While saving is in flight, cancel is disabled and Escape does not dismiss confirmation.
+    view.rerender(renderButtons(true, true))
+    const cancelBtn = view.getByTestId('patchbay-delete-cancel') as HTMLButtonElement
+    expect(cancelBtn.disabled).toBe(true)
+    fireEvent.keyDown(deleteBtn, { key: 'Escape' })
+    fireEvent.keyDown(cancelBtn, { key: 'Escape' })
+    expect(onCancel).not.toHaveBeenCalled()
+
+    // Once idle, Escape from cancel dismisses confirmation and restores focus to deleteBtn.
+    view.rerender(renderButtons(true, false))
+    cancelBtn.focus()
+    fireEvent.keyDown(cancelBtn, { key: 'Escape' })
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(deleteBtn)
+
+    // If focus is already on an unrelated connected control, canceling does not steal it.
+    const otherControl = view.getByTestId('other-control') as HTMLButtonElement
+    otherControl.focus()
+    fireEvent.click(cancelBtn)
+    expect(onCancel).toHaveBeenCalledTimes(2)
+    expect(document.activeElement).toBe(otherControl)
+  })
+
+  it('keeps wizard search IME Enter intact, isolates Escape from closing the drawer, and resets zero-match searches', async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({}, 404)) as typeof fetch
+    const onClose = vi.fn()
+    const nineKeepers = ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9']
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="wizard"
+        keepers=${nineKeepers}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId="webhook"
+        onSelectInstallation=${vi.fn()}
+        onClose=${onClose}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    // Step 1 trigger search: Escape clears query without closing drawer; 1-click reset clears and refocuses.
+    const searchInput = view.getByTestId('pb-wiz-search') as HTMLInputElement
+    searchInput.focus()
+    await act(async () => { fireEvent.input(searchInput, { target: { value: 'zzz-no-trigger-match' } }) })
+    expect(view.getByTestId('pb-wiz-reset-search')).not.toBeNull()
+    await act(async () => { fireEvent.keyDown(searchInput, { key: 'Escape' }) })
+    expect(searchInput.value).toBe('')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(view.getByTestId('pb-wiz-choice-wh-github')).not.toBeNull()
+
+    await act(async () => { fireEvent.input(searchInput, { target: { value: 'zzz-no-trigger-match' } }) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-reset-search')) })
+    expect(searchInput.value).toBe('')
+    expect(document.activeElement).toBe(searchInput)
+    expect(view.getByTestId('pb-wiz-choice-wh-github')).not.toBeNull()
+
+    // Step 2 target search: IME Enter is not swallowed, plain Enter is prevented, Escape stays isolated, 1-click reset restores targets.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github')) })
+    const targetSearch = view.getByTestId('pb-wiz-target-search') as HTMLInputElement
+    targetSearch.focus()
+    const imeEnter = createEvent.keyDown(targetSearch, { key: 'Enter', isComposing: true })
+    fireEvent(targetSearch, imeEnter)
+    expect(imeEnter.defaultPrevented).toBe(false)
+    const legacyImeEnter = createEvent.keyDown(targetSearch, { key: 'Enter', keyCode: 229 })
+    fireEvent(targetSearch, legacyImeEnter)
+    expect(legacyImeEnter.defaultPrevented).toBe(false)
+    const plainEnter = createEvent.keyDown(targetSearch, { key: 'Enter', isComposing: false })
+    fireEvent(targetSearch, plainEnter)
+    expect(plainEnter.defaultPrevented).toBe(true)
+
+    await act(async () => { fireEvent.input(targetSearch, { target: { value: 'zzz-no-keeper' } }) })
+    expect(view.queryByTestId('pb-wiz-target-keeper-k1')).toBeNull()
+    expect(view.getByTestId('pb-wiz-target-reset-search')).not.toBeNull()
+    await act(async () => { fireEvent.keyDown(targetSearch, { key: 'Escape' }) })
+    expect(targetSearch.value).toBe('')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(view.getByTestId('pb-wiz-target-keeper-k1')).not.toBeNull()
+
+    await act(async () => { fireEvent.input(targetSearch, { target: { value: 'zzz-no-keeper' } }) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-target-reset-search')) })
+    expect(targetSearch.value).toBe('')
+    expect(document.activeElement).toBe(targetSearch)
+    expect(view.getByTestId('pb-wiz-target-keeper-k1')).not.toBeNull()
   })
 })

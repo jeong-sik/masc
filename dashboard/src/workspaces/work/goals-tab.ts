@@ -98,7 +98,7 @@ import {
   type GoalsTabProps,
   type VerificationListRead,
 } from './goals-tab-reads'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 
 interface GoalListRead {
@@ -456,6 +456,7 @@ export function GoalsTab(props: GoalsTabProps) {
     && !verificationObservation.stale && verificationObservation.data.recovery === null
   const [phaseFilter, setPhaseFilter] = useState<GoalPhaseFilter>('OPEN')
   const [query, setQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const [detailVisible, setDetailVisible] = useState(false)
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (!isDismissEscape(e)) return
@@ -757,7 +758,9 @@ export function GoalsTab(props: GoalsTabProps) {
             ]}
           />
           <input
+            ref=${searchInputRef}
             type="search"
+            enterKeyHint="search"
             data-shortcut-search="true"
             className="wk-input wk-filter-search"
             placeholder="목표 검색"
@@ -791,11 +794,37 @@ export function GoalsTab(props: GoalsTabProps) {
               keyboardNavigation=${true}
               getItemKey=${(g: GoalItem) => g.id}
               selectedKey=${selectedGoal?.id ?? null}
-              empty=${goalsCurrent && html`<div className="wk-detail-pad"><span className="dtable-absent">${goals.length > 0
-                // Goals were read and the filter or search left none: say so,
-                // so an empty list is not read as no Goals at all.
-                ? `읽은 목표 ${goals.length}건 중 조건에 맞는 것이 없습니다.`
-                : goalRead.rejectedCount > 0 ? '읽은 범위에 표시할 목표가 없습니다.' : '표시할 목표가 없습니다.'}</span></div>`}
+              empty=${goalsCurrent && html`
+                <div className="wk-detail-pad">
+                  <span className="dtable-absent">${goals.length > 0
+                    // Goals were read and the filter or search left none: say so,
+                    // so an empty list is not read as no Goals at all.
+                    ? `읽은 목표 ${goals.length}건 중 조건에 맞는 것이 없습니다.`
+                    : goalRead.rejectedCount > 0 ? '읽은 범위에 표시할 목표가 없습니다.' : '표시할 목표가 없습니다.'}</span>
+                  ${goals.length > 0 && (query.trim() !== '' || phaseFilter !== 'ALL') && (() => {
+                    const phaseHasGoals = goals.some((g) => goalInPhaseFilter(g.phase, phaseFilter))
+                    const searchOnly = query.trim() !== '' && phaseHasGoals
+                    return html`
+                      <div className="wk-actions wk-mt-1">
+                        <button
+                          type="button"
+                          className="btn-ghost wk-btn-compact"
+                          data-testid="goals-filter-reset"
+                          onClick=${() => {
+                            setQuery('')
+                            if (!searchOnly) setPhaseFilter('ALL')
+                            queueMicrotask(() => {
+                              if (searchInputRef.current?.isConnected) searchInputRef.current.focus()
+                            })
+                          }}
+                        >
+                          ${searchOnly ? '검색어 지우기' : '필터 초기화'}
+                        </button>
+                      </div>
+                    `
+                  })()}
+                </div>
+              `}
               renderItem=${(g: GoalItem) => html`
                 <button
                   type="button"
@@ -1238,6 +1267,7 @@ export function GoalsTab(props: GoalsTabProps) {
                                 type="button"
                                 className="wk-btn-danger"
                                 disabled=${actionBusy !== null || !goalsCurrent || !verificationsCurrent}
+                                onKeyDown=${preventRepeatedEnter}
                                 onClick=${() => void handleVerificationVerdict(req, 'reject')}
                               >
                                 검증 반려

@@ -248,8 +248,8 @@ export function RemoteWebhookPanel(props: { readonly remote: RemoteWebhook }) {
         ${loading && html`<span className="pb-wiz-hint">대상 불러오는 중...</span>`}
       </div>
       ${loadError !== null && html`
-        <div className="ap-error" role="alert">
-          ${loadError}
+        <div className="ap-error">
+          <span role="alert">${loadError}</span>
           <button type="button" className="pb-btn pb-btn--sm" data-testid="pb-wiz-remote-retry" onClick=${remote.reload}>
             대상 다시 불러오기
           </button>

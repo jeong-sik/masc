@@ -203,6 +203,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [casConflict, setCasConflict] = useState(false)
   const [failure, setFailure] = useState<{ message: string; changes?: readonly ConfigPatchChange[] } | null>(null)
   const [busy, setBusy] = useState<'preview' | 'apply' | null>(null)
+  const busyRef = useRef<'preview' | 'apply' | null>(null)
   const previewPanelId = useId()
   const { rememberSubmitter, resultRef, errorRef } = useConfigActionFocus(busy !== null)
   const mountedRef = useRef(true)
@@ -233,6 +234,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   useEffect(() => {
+    busyRef.current = null
     if (!adminLocked) void loadSchema('mount')
   }, [epoch, adminLocked])
   // A save of this screen reads the file itself once it is answered.
@@ -465,91 +467,102 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const handlePreviewDiff = async () => {
     if (!canAccessAdmin(authSession.peek())) return
-    if (!schemaData || hasInvalidNumber || stagedList.length === 0 || busy) return
+    if (!schemaData || hasInvalidNumber || stagedList.length === 0 || busyRef.current !== null) return
     const startEpoch = currentSessionEpoch()
+    busyRef.current = 'preview'
     setBusy('preview')
     setPreview(null)
     setFailure(null)
     setCasConflict(false)
     setApplyResult(null)
+    try {
+      const res = await postConfigPatchApi({
+        target: RUNTIME_TARGET,
+        expectedSha256: schemaData.file_sha256,
+        dryRun: true,
+        changes: stagedList,
+      })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
 
-    const res = await postConfigPatchApi({
-      target: RUNTIME_TARGET,
-      expectedSha256: schemaData.file_sha256,
-      dryRun: true,
-      changes: stagedList,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
-
-    if (!res.ok) {
-      if (res.error.kind === 'conflict_cas') {
-        setCasConflict(true)
-      } else {
-        setFailure({
-          message: `바뀌는 것을 확인하지 못했습니다 · ${res.error.message}`,
-          changes: isConfigDraftRejection(res.error) ? stagedList : undefined,
-        })
+      if (!res.ok) {
+        if (res.error.kind === 'conflict_cas') {
+          setCasConflict(true)
+        } else {
+          setFailure({
+            message: `바뀌는 것을 확인하지 못했습니다 · ${res.error.message}`,
+            changes: isConfigDraftRejection(res.error) ? stagedList : undefined,
+          })
+        }
+        return
       }
-      return
+      setPreview({
+        sha256: schemaData.file_sha256,
+        changes: stagedList,
+        result: res.value,
+      })
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        busyRef.current = null
+        if (mountedRef.current) setBusy(null)
+      }
     }
-    setPreview({
-      sha256: schemaData.file_sha256,
-      changes: stagedList,
-      result: res.value,
-    })
   }
 
   const handleSave = async () => {
     if (!canAccessAdmin(authSession.peek())) return
-    if (!schemaData || hasInvalidNumber || stagedList.length === 0 || busy) return
+    if (!schemaData || hasInvalidNumber || stagedList.length === 0 || busyRef.current !== null) return
     const startEpoch = currentSessionEpoch()
     // The drafts this save writes, by identity: an edit made while it runs
     // (after leaving and coming back) is a new draft and keeps waiting.
     const sent = new Set<FieldDraft>(stagedList)
+    busyRef.current = 'apply'
     setBusy('apply')
     setDropped(null)
     setFailure(null)
     setCasConflict(false)
     setApplyResult(null)
-
-    const res = await postConfigPatchApi({
-      target: RUNTIME_TARGET,
-      expectedSha256: schemaData.file_sha256,
-      dryRun: false,
-      changes: stagedList,
-    })
-    // The written edits stop waiting even when this screen has gone: they
-    // are in the file now, and coming back must not offer them again.
-    if (res.ok && isEpochCurrent(startEpoch)) {
-      updateStagedEdits((prev) =>
-        Object.fromEntries(Object.entries(prev).filter(([, { draft }]) => !sent.has(draft))))
-    }
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-
-    if (!res.ok) {
-      setBusy(null)
-      // Somebody else's save was not read while this one ran.
-      void loadSchema('mount')
-      if (res.error.kind === 'conflict_cas') {
-        setCasConflict(true)
-      } else {
-        setFailure({
-          message: `저장하지 못했습니다 · ${res.error.message}`,
-          changes: isConfigDraftRejection(res.error) ? stagedList : undefined,
-        })
+    try {
+      const res = await postConfigPatchApi({
+        target: RUNTIME_TARGET,
+        expectedSha256: schemaData.file_sha256,
+        dryRun: false,
+        changes: stagedList,
+      })
+      // The written edits stop waiting even when this screen has gone: they
+      // are in the file now, and coming back must not offer them again.
+      if (res.ok && isEpochCurrent(startEpoch)) {
+        updateStagedEdits((prev) =>
+          Object.fromEntries(Object.entries(prev).filter(([, { draft }]) => !sent.has(draft))))
       }
-      return
-    }
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
 
-    // A runtime.toml commit makes every base read of it old, such as the
-    // text open in the raw editor.
-    announceRuntimeTomlWritten()
-    setApplyResult(res.value)
-    setPreview(null)
-    // The next save is checked against the file this one wrote, so it waits for that to be read.
-    await loadSchema('manual')
-    if (mountedRef.current && isEpochCurrent(startEpoch)) setBusy(null)
+      if (!res.ok) {
+        // Somebody else's save was not read while this one ran.
+        void loadSchema('mount')
+        if (res.error.kind === 'conflict_cas') {
+          setCasConflict(true)
+        } else {
+          setFailure({
+            message: `저장하지 못했습니다 · ${res.error.message}`,
+            changes: isConfigDraftRejection(res.error) ? stagedList : undefined,
+          })
+        }
+        return
+      }
+
+      // A runtime.toml commit makes every base read of it old, such as the
+      // text open in the raw editor.
+      announceRuntimeTomlWritten()
+      setApplyResult(res.value)
+      setPreview(null)
+      // The next save is checked against the file this one wrote, so it waits for that to be read.
+      await loadSchema('manual')
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        busyRef.current = null
+        if (mountedRef.current) setBusy(null)
+      }
+    }
   }
 
   const handleReloadAfterConflict = () => {
@@ -929,11 +942,23 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
         ${!adminLocked && readsFields && schemaObs.kind === 'loading' && html`<${LoadingState}>설정을 읽는 중…<//>`}
         ${!adminLocked && readsFields && schemaObs.kind === 'failed' && html`
-          <${ErrorState}
-            message=${schemaObs.error.kind === 'forbidden'
-              ? '관리자만 이 설정을 볼 수 있습니다 (HTTP 403).'
-              : `설정을 읽지 못했습니다 · ${readFailureMessage(schemaObs.error)}`}
-          />
+          <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+            <${ErrorState}
+              class="flex-1 min-w-0"
+              message=${schemaObs.error.kind === 'forbidden'
+                ? '관리자만 이 설정을 볼 수 있습니다 (HTTP 403).'
+                : `설정을 읽지 못했습니다 · ${readFailureMessage(schemaObs.error)}`}
+            />
+            ${schemaObs.error.kind !== 'forbidden' && html`
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick=${() => void loadSchema('manual')}
+              >
+                다시 시도
+              </button>
+            `}
+          </div>
         `}
 
         ${!effectiveSearchQuery && pageId === null && html`
@@ -945,7 +970,22 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
 
         ${effectiveSearchQuery && schemaObs.kind === 'value' && shownCount === 0 && html`
-          <${EmptyState} compact message="찾는 설정이 없습니다." />
+          <${EmptyState}
+            compact
+            message="찾는 설정이 없습니다."
+            action=${html`
+              <button
+                type="button"
+                className="btn-ghost btn-compact"
+                onClick=${() => {
+                  setSearchQuery('')
+                  searchRef.current?.focus()
+                }}
+              >
+                검색어 지우기
+              </button>
+            `}
+          />
         `}
 
         ${shownSections.length > 0 && html`

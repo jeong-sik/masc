@@ -28,7 +28,7 @@
 
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import { html } from '../../lib/html'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { listNavDelta, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
@@ -355,10 +355,10 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
           </div>
           ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
           ${taken !== null && html`
-            <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
-              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>
+            <div className="ap-inline-panel ap-inline-panel--err" data-testid="preset-taken">
+              <span role="alert" style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>
               <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
+                <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onKeyDown=${preventRepeatedEnter} onClick=${() => void save(taken, true)}>덮어쓰기</button>
                 <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
               </div>
             </div>
@@ -370,6 +370,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
         <input
           ref=${filterInputRef}
           type="search"
+          enterKeyHint="search"
           data-testid="preset-filter-input"
           data-shortcut-search="true"
           aria-label="프리셋 필터"
@@ -400,14 +401,14 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
       </div>
       ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋 목록을 읽지 못했습니다: ${obs.error.message}</div>`}
       ${listing !== null && listing.unreadable.length > 0 && html`
-        <div role="alert" className="ap-error" data-testid="presets-unreadable">
-          <div>읽지 못한 프리셋 ${listing.unreadable.length}개</div>
+        <div className="ap-error" data-testid="presets-unreadable">
+          <div role="alert">읽지 못한 프리셋 ${listing.unreadable.length}개</div>
           ${listing.unreadable.map(u => html`
             <div key=${u.name} style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}>
               <span className="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${u.name}: ${u.reason}</span>
               ${canEdit && isValidPresetName(u.name) && (unreadableDelete === u.name
                 ? html`
-                  <button type="button" className="btn-primary btn-compact ap-danger-solid" data-testid="preset-unreadable-delete-go" disabled=${busy} onClick=${() => void remove(u.name)}>정말 삭제</button>
+                  <button type="button" className="btn-primary btn-compact ap-danger-solid" data-testid="preset-unreadable-delete-go" disabled=${busy} onKeyDown=${preventRepeatedEnter} onClick=${() => void remove(u.name)}>정말 삭제</button>
                   <button type="button" className="btn-ghost btn-compact" disabled=${busy} onClick=${() => setUnreadableDelete(null)}>취소</button>
                 `
                 : html`<button type="button" className="btn-ghost btn-compact" data-testid="preset-unreadable-delete" disabled=${busy} onClick=${() => setUnreadableDelete(u.name)}>삭제</button>`)}
@@ -421,7 +422,19 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
           : listing.presets.length === 0
             ? html`<div className="dtable-absent">저장한 프리셋이 없습니다.</div>`
             : visiblePresets.length === 0
-              ? html`<div className="dtable-absent" data-testid="preset-filter-empty">필터와 일치하는 프리셋이 없습니다.</div>`
+              ? html`
+                <div className="dtable-absent" style=${{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--sp-2)' }}>
+                  <span data-testid="preset-filter-empty">필터와 일치하는 프리셋이 없습니다.</span>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-compact"
+                    onClick=${() => {
+                      setFilterQuery('')
+                      filterInputRef.current?.focus()
+                    }}
+                  >검색어 지우기</button>
+                </div>
+              `
               : visiblePresets.map(p => html`
               <div key=${p.name} role="listitem">
                 <button type="button" className="btn-ghost" data-preset-row=${p.name} aria-current=${p.name === selected ? 'true' : undefined}

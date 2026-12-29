@@ -35,14 +35,20 @@ export function groupWrites(input: {
 
   /** Sends one write and hands over the answer. Null when it failed, or the rack is gone. */
   const send = async <T>(write: () => Promise<Result<T, ApiError>>): Promise<T | null> => {
+    if (writes.inFlightRef.current) return null
+    writes.inFlightRef.current = true
     writes.setSaving(true)
     setNotice(null)
-    const res = await write()
-    if (!mountedRef.current) return null
-    writes.setSaving(false)
-    if (res.ok) return res.value
-    setNotice(res.error.message)
-    return null
+    try {
+      const res = await write()
+      if (!mountedRef.current) return null
+      if (res.ok) return res.value
+      setNotice(res.error.message)
+      return null
+    } finally {
+      writes.inFlightRef.current = false
+      if (mountedRef.current) writes.setSaving(false)
+    }
   }
 
   return {

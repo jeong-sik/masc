@@ -6,7 +6,7 @@ import type { BoardPostModerationDeleteMutation } from '../../../__generated__/B
 import type { BoardPostModerationPinMutation } from '../../../__generated__/BoardPostModerationPinMutation.graphql'
 import type { BoardPostModeration_post$key } from '../../../__generated__/BoardPostModeration_post.graphql'
 import { html } from '../../../lib/html'
-import { isDismissEscape } from '../../../lib/keyboard'
+import { isDismissEscape, preventRepeatedEnter } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import { useBoardWriteFeedback } from './board-entry-write'
 
@@ -114,13 +114,22 @@ export function BoardPostDeletion(props: {
         if (!isDismissEscape(event)) return
         event.preventDefault()
         event.stopPropagation()
+        event.nativeEvent.stopPropagation()
+        if (deleting) return
         props.onCancel()
       }}
     >
       <span>이 글을 지웁니다. 되돌릴 수 없습니다.</span>
       <div className="kn-actions">
-        <button type="button" className="btn-ghost" autoFocus=${true} onClick=${props.onCancel}>취소</button>
-        <button type="button" className="kn-btn-danger" disabled=${deleting} aria-busy=${deleting} onClick=${remove}>삭제 확인</button>
+        <button type="button" className="btn-ghost" autoFocus=${true} disabled=${deleting} onClick=${props.onCancel}>취소</button>
+        <button
+          type="button"
+          className="kn-btn-danger"
+          disabled=${deleting}
+          aria-busy=${deleting}
+          onKeyDown=${preventRepeatedEnter}
+          onClick=${remove}
+        >삭제 확인</button>
       </div>
     </div>
   `

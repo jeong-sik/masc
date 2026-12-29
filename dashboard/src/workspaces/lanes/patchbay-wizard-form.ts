@@ -1,9 +1,9 @@
 /** Step 2 of the trigger wizard: where the trigger is kept, whom it reaches and what signs it. */
 
-import { useEffect, useEffectEvent, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Eye, EyeOff, KeyRound, RefreshCw, Sparkles } from 'lucide-react'
 import { html } from '../../lib/html'
-import { isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import { needsWebhookKey, WEBHOOK_PROTOCOL_INFO, webhookGuide, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { ConditionDraft } from '../runtime/webhook-condition'
 import { WebhookConditionEditor } from '../runtime/webhook-condition-editor'
@@ -329,6 +329,7 @@ function TargetSection(props: Section & {
 }) {
   const { draft, busy, reroute, keepers, groups, target } = props
   const [search, setSearch] = useState('')
+  const targetSearchRef = useRef<HTMLInputElement>(null)
   const wanted = search.trim().toLowerCase()
   const shownKeepers = keepers.filter((k) => k.toLowerCase().includes(wanted))
   const shownGroups = groups.filter((g) => g.id.toLowerCase().includes(wanted) || g.name.toLowerCase().includes(wanted))
@@ -356,6 +357,7 @@ function TargetSection(props: Section & {
       <span className="pb-wiz-label">${draft.direction === 'inbound' ? '신호를 받을 대상' : '완료 신호를 보낼 대상'}</span>
       ${many && html`
         <input
+          ref=${targetSearchRef}
           type="search"
           enterKeyHint="search"
           className="pb-wiz-target-filter"
@@ -366,11 +368,12 @@ function TargetSection(props: Section & {
           disabled=${busy}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => setSearch(typed(e))}
           onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
-            // Enter in this box would submit the form around it.
-            if (e.key === 'Enter') e.preventDefault()
-            else if (e.key === 'Escape' && !isImeComposing(e) && search !== '') {
+            // Enter in this box would submit the form around it; keep IME commit untouched.
+            if (e.key === 'Enter' && !isImeComposing(e)) e.preventDefault()
+            else if (isDismissEscape(e) && search !== '') {
               e.preventDefault()
               e.stopPropagation()
+              e.nativeEvent.stopPropagation()
               setSearch('')
             }
           }}
@@ -412,6 +415,15 @@ function TargetSection(props: Section & {
       `)}
       ${wanted !== '' && shownKeepers.length + shownGroups.length === 0 && html`
         <span className="pb-wiz-hint">"${search}"에 맞는 Keeper나 그룹이 없습니다.</span>
+        <button
+          type="button"
+          className="pb-btn pb-btn--sm pb-btn--quiet"
+          data-testid="pb-wiz-target-reset-search"
+          onClick=${() => {
+            setSearch('')
+            targetSearchRef.current?.focus()
+          }}
+        >검색어 지우기</button>
       `}
     </div>
 

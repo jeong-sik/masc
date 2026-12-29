@@ -11,8 +11,9 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { RefreshButton } from '../../components/primitives'
 import { apiMutate, currentSessionEpoch, isEpochCurrent, type ApiError } from '../../core'
 import { apiReadOnce } from '../../core/transport'
+import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
-import { isDismissEscape } from '../../lib/keyboard'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   DECLARATION_PATH,
@@ -79,8 +80,17 @@ function RemovalImpact({ target, wiring, controls }: {
 export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
   const [step, setStep] = useState<Step>({ kind: 'idle' })
   const trigger = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const reading = useRef<AbortController | null>(null)
-  useEffect(() => () => reading.current?.abort(), [])
+  const mountedRef = useRef(true)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      reading.current?.abort()
+    }
+  }, [])
 
   const read = async (): Promise<Step> => {
     const startEpoch = currentSessionEpoch()
@@ -120,37 +130,50 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
     const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
       mode: 'remove', file_name: file.fileName, expected_source_revision: file.sourceRevision,
     }, { decode: decodeDeclarationReceipt })
-    if (!isEpochCurrent(startEpoch)) return { kind: 'idle' }
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return { kind: 'idle' }
     if (!res.ok) return { kind: 'stopped', reason: failureText(res.error) }
     pushShellToast(removedText(res.value), 'success')
     props.onRemoved()
     return { kind: 'idle' }
   }
 
-  const take = async (next: Promise<Step>) => {
+  const take = async (run: () => Promise<Step>) => {
+    if (busyRef.current) return
+    busyRef.current = true
     setStep({ kind: 'busy' })
-    setStep(await next)
+    try {
+      const next = await run()
+      if (mountedRef.current) setStep(next)
+    } finally {
+      busyRef.current = false
+      if (mountedRef.current) {
+        setStep((curr) => (curr.kind === 'busy' ? { kind: 'idle' } : curr))
+      }
+    }
   }
 
   const cancel = () => {
+    const active = deepestActiveElement()
+    const shouldRestore = canRestoreFocus(trigger.current) || (dialogRef.current?.contains(active) ?? false)
     setStep({ kind: 'idle' })
-    trigger.current?.focus()
+    if (shouldRestore && trigger.current?.isConnected) trigger.current.focus()
   }
 
   const controls = (checking: boolean) => step.kind === 'asking' && html`
     <div className="la-toolbar">
       <button type="button" className="btn-ghost" autoFocus=${true} onClick=${cancel}>취소</button>
       <button type="button" className="btn-primary ap-danger-solid" data-testid="addon-declaration-remove-go"
-        disabled=${props.disabled || checking} onClick=${() => void take(remove(step.file))}>파일 삭제 및 등록 해제</button>
+        disabled=${props.disabled || checking} onKeyDown=${preventRepeatedEnter} onClick=${() => void take(() => remove(step.file))}>파일 삭제 및 등록 해제</button>
     </div>
   `
 
   return html`
     <button ref=${trigger} type="button" className="btn-ghost ap-danger-btn" data-testid="addon-declaration-remove"
-      disabled=${props.disabled || step.kind === 'busy'} aria-busy=${step.kind === 'busy'} onClick=${() => void take(read())}>등록 해제</button>
+      disabled=${props.disabled || step.kind === 'busy'} aria-busy=${step.kind === 'busy'} onClick=${() => void take(read)}>등록 해제</button>
     ${step.kind === 'stopped' && html`<div className="ap-error" role="alert" style=${OWN_LINE}>${step.reason}</div>`}
     ${step.kind === 'asking' && html`
       <div
+        ref=${dialogRef}
         role="alertdialog"
         aria-label="등록 해제 확인"
         className="ap-inline-panel ap-inline-panel--col ap-inline-panel--err"

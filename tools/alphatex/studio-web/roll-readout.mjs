@@ -47,6 +47,7 @@ export function rollReadout(container, pitchName, drumNames) {
   }
   return {
     selection,
+    reveal: () => strip.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
     loop(state, range, moving) {
       if (!range) return show(state, '눈금자', null, moving
         ? '곡 안에서 한 칸 이상 끌어 주세요' : '클릭해 이동 · 끌어서 A–B 반복')

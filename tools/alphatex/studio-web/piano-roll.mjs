@@ -406,6 +406,9 @@ export function keyName({ key, code }) {
   return /^Key[A-Z]$/.test(code) ? code.at(-1).toLowerCase() : key
 }
 
+// Include the last key of the visible range.
+export const rollRows = octaves => 12 * octaves + 1
+
 export function pianoRoll(container, palette, actions) {
   const canvas = document.createElement('canvas')
   canvas.tabIndex = 0
@@ -436,7 +439,7 @@ export function pianoRoll(container, palette, actions) {
       gutter,
       bottom,
       beat: (rect.width - gutter) / (state?.beats ?? 16),
-      row: (bottom - RULER) / state.rows,
+      row: (bottom - RULER) / rollRows(state.octaves),
     }
   }
   // Include sustained notes that began before the visible beats. The
@@ -468,7 +471,8 @@ export function pianoRoll(container, palette, actions) {
     ctx.fillRect(0, 0, width, height)
     ctx.fillStyle = colors.panel
     ctx.fillRect(0, 0, width, RULER)
-    for (let r = 0; r < state.rows; r++) {
+    const rows = rollRows(state.octaves)
+    for (let r = 0; r < rows; r++) {
       const pitch = high - r,
         y = RULER + r * row,
         isBlack = blackKey(pitch)
@@ -528,7 +532,7 @@ export function pianoRoll(container, palette, actions) {
       t = next
     }
     const at = state.entry
-    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - state.rows
+    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - rows
     if (!cursor.hidden) {
       Object.assign(cursor.style, {
         left: gutter + ((at.tick - first) / ppq) * beat + 'px',
@@ -548,7 +552,7 @@ export function pianoRoll(container, palette, actions) {
         n.tick + n.duration <= first ||
         n.tick >= first + state.beats * ppq ||
         n.pitch > high ||
-        n.pitch <= high - state.rows
+        n.pitch <= high - rows
       )
         continue
       const x = gutter + ((n.tick - first) / ppq) * beat,
@@ -692,7 +696,10 @@ export function pianoRoll(container, palette, actions) {
   canvas.onpointermove = (e) => {
     if (!state || drag && drag.id !== e.pointerId) return
     const grid = metrics(), p = point(e, grid)
-    if (drag && resized(grid.rect)) return interrupt()
+    if (drag && changedBox(grid.rect)) {
+      if (hasMoved(e)) interrupt()
+      return
+    }
     if (!drag) {
       if (p.x >= grid.gutter && p.y < RULER) {
         if (canvas.style.cursor !== 'crosshair') canvas.style.cursor = 'crosshair'
@@ -754,8 +761,12 @@ export function pianoRoll(container, palette, actions) {
     }
     return ended
   }
-  function resized(rect) {
-    return drag.rect.width !== rect.width || drag.rect.height !== rect.height
+  function changedBox(rect) {
+    return drag.rect.width !== rect.width || drag.rect.height !== rect.height ||
+      drag.rect.left !== rect.left || drag.rect.top !== rect.top
+  }
+  function hasMoved(event) {
+    return drag.moved || movedPointer(drag.x, drag.y, event.clientX - drag.rect.left, event.clientY - drag.rect.top)
   }
   function interrupt(restore = true) {
     const interrupted = endDrag(restore)
@@ -765,9 +776,11 @@ export function pianoRoll(container, palette, actions) {
   canvas.onpointerup = (e) => {
     if (!drag || drag.id !== e.pointerId || !state) return
     const grid = metrics()
-    if (resized(grid.rect)) return interrupt()
-    const p = point(e, grid), start = endDrag(false),
-      moved = start.moved || movedPointer(start.x, start.y, p.x, p.y)
+    // A message can change the available space between press and release.
+    // A stationary click still belongs to the key where the press landed.
+    const moved = hasMoved(e), changed = changedBox(grid.rect)
+    if (container.hidden || !grid.rect.width || !grid.rect.height || changed && moved) return interrupt()
+    const p = changed ? drag : point(e, grid), start = endDrag(false)
     if (start.kind === 'loop') {
       if (!moved) actions.seek(Math.round(start.time))
       else actions.loop(rulerRange(start.time, onView(p, grid).time))
@@ -797,7 +810,7 @@ export function pianoRoll(container, palette, actions) {
   // Ordinary scroll and browser zoom belong to the surrounding page.
   // A trackpad can deliver many small deltas for a single zoom step.
   const zoomStepPixels = 60
-  let zoomPixels = 0
+  let zoomPixels = 0, panTicks = 0
   canvas.onwheel = e => {
     if (!state || drag || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey === e.shiftKey) return
     const delta = e.deltaY || e.deltaX
@@ -806,7 +819,12 @@ export function pianoRoll(container, palette, actions) {
     e.preventDefault()
     if (e.shiftKey) {
       zoomPixels = 0
-      actions.pan(e.deltaMode === 2 ? delta * state.beats : e.deltaMode === 1 ? delta : delta / grid.beat)
+      const beats = e.deltaMode === 2 ? delta * state.beats : e.deltaMode === 1 ? delta : delta / grid.beat
+      // At low PPQ a trackpad event can be a fraction of one tick.
+      const next = panTicks + beats * state.ppq
+      const whole = Math.trunc(next)
+      panTicks = state.first + next <= 0 ? 0 : next - whole
+      if (whole) actions.pan(whole / state.ppq)
     } else {
       if (Math.sign(zoomPixels) !== Math.sign(delta)) zoomPixels = 0
       zoomPixels += delta
@@ -868,19 +886,21 @@ export function pianoRoll(container, palette, actions) {
       state = { ...state, loop }
       drawLoop()
     },
-    viewport(first, high, beats, rows = state?.rows) {
-      if (state) this.draw({ ...state, first, high, beats, rows })
+    reveal: readout.reveal,
+    viewport(first, high, beats, octaves = state?.octaves) {
+      if (state) this.draw({ ...state, first, high, beats, octaves })
     },
     draw(next) {
       const newWindow = !state || next.notes !== state.notes || next.first !== state.first ||
         next.beats !== state.beats || next.ppq !== state.ppq
       if (newWindow) windowNotes = undefined
-      if (drag && (newWindow || next.step !== state.step || next.high !== state.high || next.rows !== state.rows ||
+      if (next.notes !== state?.notes || next.ppq !== state?.ppq || next.beats !== state?.beats) panTicks = 0
+      if (drag && (newWindow || next.step !== state.step || next.high !== state.high || next.octaves !== state.octaves ||
           drag.kind === 'loop' && (next.maxTick !== state.maxTick || next.loop !== state.loop) ||
           next.drum !== state.drum || next.writable !== state.writable || next.picked.size !== state.picked.size ||
           [...state.picked].some(id => !next.picked.has(id)))) interrupt(false)
-      if (next.rows !== state?.rows) {
-        const enlarged = next.rows === 13
+      if (next.octaves !== state?.octaves) {
+        const enlarged = next.octaves === 1
         container.classList.toggle('is-enlarged', enlarged)
         updateControl(zoomKeys, { pressed: enlarged })
         writeLabel(zoomKeys, enlarged ? '건반 −' : '건반 +')

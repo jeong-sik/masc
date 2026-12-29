@@ -149,7 +149,14 @@ function notesOf(field: (id: string) => HTMLInputElement) {
   vi.spyOn(roll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 862, 333))
   vi.spyOn(roll, 'getContext').mockReturnValue(null)
   Object.defineProperty(roll, 'setPointerCapture', { value() {} })
-  return { roll, pointer: (type: string, clientX: number, clientY: number) =>
+  const wheel = ({ deltaY = 100, ...options }: WheelEventInit) => {
+    const mouse = { clientX: 262, clientY: 150, altKey: false, shiftKey: false, ...options }
+    const event = new WheelEvent('wheel', { deltaY, cancelable: true, ...mouse })
+    // happy-dom's WheelEvent extends UIEvent and drops the MouseEvent fields.
+    if (!('clientX' in event)) Object.assign(event, mouse)
+    return roll.dispatchEvent(event)
+  }
+  return { roll, wheel, pointer: (type: string, clientX: number, clientY: number) =>
     roll.dispatchEvent(new PointerEvent(type, { button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, clientX, clientY })) }
 }
 
@@ -959,15 +966,8 @@ it('keeps the inspected passage under the mouse and preserves unapplied properti
     { kind: 'meta', tick: 5760, type: 0x2f, data: [] },
   ]], { ppq: 480 }))
   const { field, files } = await studio(kept.open(), 'Keys', kept.reply)
-  const { roll, pointer } = notesOf(field)
+  const { roll, pointer, wheel } = notesOf(field)
   const key = (key: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-  const wheel = (options: MouseEventInit) => {
-    const mouse = { clientX: 262, clientY: 150, altKey: false, shiftKey: false, ...options }
-    const event = new WheelEvent('wheel', { deltaY: 100, cancelable: true, ...mouse })
-    // happy-dom's WheelEvent extends UIEvent and drops the MouseEvent fields.
-    if (!('clientX' in event)) Object.assign(event, mouse)
-    return roll.dispatchEvent(event)
-  }
   const click = (x: number, y = 150) => {
     pointer('pointerdown', x, y)
     pointer('pointerup', x, y)
@@ -1157,6 +1157,56 @@ it('repeats the actual bars picked on the roll, after moving a note and after un
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
   selectedLoop()
   expect(asked.at(-1)).toMatchObject({ how: 'play', tick: 0, wish: { repeat: { startTick: 0, endTick: 3840 } } })
+})
+
+it('accumulates fine scrolling on a low PPQ file and keeps overlapping strikes paired through a group move', async () => {
+  const kept = savedSong(midiSourceFromTracks([[
+    { kind: 'meta', tick: 0, type: 3, data: [...new TextEncoder().encode('Keys')] },
+    { kind: 'channel', tick: 0, bytes: [0x90, 60, 90] },
+    { kind: 'channel', tick: 24, bytes: [0x90, 60, 70] },
+    { kind: 'channel', tick: 48, bytes: [0x80, 60, 6] },
+    { kind: 'channel', tick: 72, bytes: [0x80, 60, 8] },
+    { kind: 'meta', tick: 384, type: 0x2f, data: [] },
+  ]], { ppq: 96 }))
+  const { field, files } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer, roll, wheel } = notesOf(field)
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
+  for (let i = 0; i < 13; i++) wheel({ shiftKey: true, deltaY: 1 })
+  pointer('pointerdown', 62, 12)
+  pointer('pointerup', 62, 12)
+  expect(field('seek').valueAsNumber).toBe(6)
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toMatchObject([
+    { pitch: 60, start: 24, duration: 48, velocity: 90 }, { pitch: 60, start: 48, duration: 48, velocity: 70 },
+  ]))
+  field('stop').click()
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[24, 60], [48, 60]]]))
+})
+
+it('keeps a stationary entry at its pressed key but cancels an actual drag when the roll moves', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
+  const { field } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer, roll } = notesOf(field)
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
+  pointer('pointerdown', 370, 150)
+  vi.mocked(roll.getBoundingClientRect).mockReturnValue(new DOMRect(0, 40, 862, 373))
+  pointer('pointermove', 370, 150)
+  pointer('pointerup', 370, 150)
+  expect(field('tick').valueAsNumber).toBe(1.5)
+  expect(field('pitch').valueAsNumber).toBe(60)
+  pointer('pointerdown', 370, 210)
+  pointer('pointermove', 440, 186)
+  vi.mocked(roll.getBoundingClientRect).mockReturnValue(new DOMRect(0, 50, 862, 405))
+  pointer('pointerup', 440, 186)
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60], [720, 60]]]))
 })
 
 it('turns the page of a playing song only after a drag, which would carry the notes along', async () => {

@@ -31,6 +31,7 @@ on:
           - radio-boundary
           - radio-partition
           - radio-archive
+          - radio-initial-sound
           - radio-request-timing
           - radio-prefix-loss
           - radio-audio-history
@@ -2484,6 +2485,56 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cadence-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-initial-sound:
+    if: inputs.target == 'radio-initial-sound'
+    name: Check a real initial HLS start and keep the video clock when exactly one AAC packet is lost
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      AIR_RUN: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          sparse-checkout: |
+            scripts
+            addons/tests
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Inspect independent HLS and late transport files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/proof"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$out/source.txt"
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 240 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg
+          ffmpeg -version > "$out/environment.txt"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$AIR_RUN" = "52579879959"
+          gh run download "$AIR_RUN" --repo "$GITHUB_REPOSITORY" --name "radio-output-1f668c844eff2550f1a9f2e478fce7762463a6fd" --dir "$RUNNER_TEMP/data"
+          test "$(head -1 "$RUNNER_TEMP/data/source.txt")" = "1f668c844eff2550f1a9f2e478fce7762463a6fd"
+          python3 -u -B driver/scripts/ci/radio_endurance/initial_audio.py "$RUNNER_TEMP/data" "$out" 2>&1 | tee "$out/log.txt"
+      - name: Save initial timestamps and full decoded comparisons at the first picture
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: start-sound-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

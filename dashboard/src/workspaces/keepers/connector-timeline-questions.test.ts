@@ -89,6 +89,44 @@ describe('Connector timeline questions', () => {
     expect(thread().getByRole('checkbox')).toHaveProperty('checked', true)
   })
 
+  it('sends the selected loaded thread across page boundaries, including its older outgoing replies', async () => {
+    // Observed ranks of a conversation in an interleaved timeline. All
+    // outgoing messages were beyond the first display page.
+    const incoming = [1, 32, 36, 62, 84, 87, 91, 94]
+    const outgoing = [60, 65, 82, 83, 89]
+    const receiptId = (rank: number) => rank.toString(16).padStart(64, '0')
+    const records = Array.from({ length: 94 }, (_, index) => {
+      const rank = index + 1
+      const sent = outgoing.includes(rank)
+      const sameThread = sent || incoming.includes(rank)
+      return receiptRow({
+        id: receiptId(rank), keeper: 'moss', ts: 500 - rank, label: 'desk', tenantId: 'T1', service: 'slack', http: null,
+        ...(sent ? { kind: 'reply', state: 'confirmed' } as const : { kind: 'message', state: 'received' } as const),
+        message: { status: 'shown', author: null, authorId: null, writer: sent ? 'keeper' : 'sender',
+          text: 'private', truncated: false, context: { kind: 'thread', id: sameThread ? 'thread' : 'other-' + rank } },
+      })
+    })
+    const received: { activity_id: string; flow: string }[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+      if (url.pathname !== '/api/v1/keepers/chat/stream') return new Response(null, { status: 404 })
+      const request = JSON.parse(String(init?.body))
+      for (const { v } of request.surface_context.fields) received.push({ activity_id: v.activity_id, flow: v.flow })
+      return chatResponse([chatFrame(runStarted({ operationId: request.request_id, state: 'Running', queuedCount: 0 })),
+        chatFrame(runFinished())])
+    })
+    const view = render(timeline(records))
+    const thread = () => within(view.getByRole('region', { name: /^스레드 / }))
+    fireEvent.click(thread().getByRole('checkbox'))
+    fireEvent.click(view.getByRole('button', { name: /더 보기 ·/ }))
+    expect(thread().getByRole('checkbox')).toHaveProperty('checked', true)
+    fireEvent.click(view.getByRole('button', { name: 'Keeper에게 묻기' }))
+    fireEvent.click(await view.findByRole('button', { name: '흐름 정리' }))
+    fireEvent.click(view.getByRole('button', { name: '보내기' }))
+    await waitFor(() => expect(received).toEqual([...incoming, ...outgoing].sort((a, b) => b - a)
+      .map(rank => ({ activity_id: receiptId(rank), flow: outgoing.includes(rank) ? 'out' : 'in' }))))
+  })
+
   it('does not forward private content across Keepers or grant write access to a reader', () => {
     const stranger = gate('stranger', 5, { keeper_name: 'fern' })
     const view = render(timeline([first, stranger]))

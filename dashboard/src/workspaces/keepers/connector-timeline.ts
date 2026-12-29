@@ -409,26 +409,24 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     observer.observe(nav)
     return () => observer.disconnect()
   }, [filters.services, counts])
-  // A new row may push the keyboard selection just beyond the last page.
-  // Locate it before slicing so it never unmounts or loses its group.
-  const selectedIndex = useMemo(() => cursorRow === null ? -1
-    : results.findIndex(row => row.id === cursorRow), [results, cursorRow])
-  // Include the selection and its next neighbour so ArrowUp then ArrowDown
-  // can return across this boundary. Only paging changes the saved limit.
-  const originIndex = origin === null ? -1 : results.findIndex(row => row.id === origin)
-  const extent = Math.max(limit, selectedIndex + 2, originIndex + 1)
-  const shown = useMemo(() => results.slice(0, extent), [results, extent])
+  // Page the display items. The loaded members of a turn or a thread can
+  // be far apart in time, but its checkbox must reach them on the first page.
+  // Approval boundaries precede filtering. A direct receipt stays addressable.
+  const runs = useMemo(() => approvalRuns(received), [received])
+  const ordered = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(results, !linked, runs)
+    : results.map(row => ({ kind: 'row' as const, row })), [mode, results, linked, runs])
+  // Anchor the cursor and citation to their containing item across live
+  // inserts and layout changes. Keep a neighbour for the return arrow key.
+  const cursorIndex = useMemo(() => cursorRow === null ? -1 : itemForRow(ordered, cursorRow), [ordered, cursorRow])
+  const sourceGroup = useMemo(() => origin === null ? -1 : itemForRow(ordered, origin), [ordered, origin])
+  const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1)
+  const items = useMemo(() => ordered.slice(0, extent), [ordered, extent])
+  const shown = useMemo(() => items.flatMap<TimelineRow>(item =>
+    item.kind === 'row' ? [item.row] : item.rows), [items])
   const selection = useTimelineSelection(received, shown, accounts)
   const loadedIds = useMemo(() => new Set(received.map(row => row.id)), [received])
-  const runs = useMemo(() => approvalRuns(received), [received])
-  const loadMore = useCallback(() => setLimit(n => Math.max(n, shown.length) + batch), [shown.length])
-  // The one-column list shows a turn's calls behind one line; columns keep
-  // every call in its own cell so a column stays a column.
-  // A direct receipt link always keeps its target at the top level.
-  const items = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(shown, !linked, runs)
-    : shown.map(row => ({ kind: 'row' as const, row })), [mode, shown, linked, runs])
-  const sourceGroup = origin === null ? -1 : itemForRow(items, origin)
-  const outsideSource = origin && originIndex < 0 ? received.find(row => row.id === origin) : undefined
+  const loadMore = useCallback(() => setLimit(n => Math.max(n, items.length) + batch), [items.length])
+  const outsideSource = origin && sourceGroup < 0 ? received.find(row => row.id === origin) : undefined
   const reveal = (id: string) => {
     const pane = start.current?.closest('.ct-pane')
     const columns = start.current?.querySelector('.ct-column-scroll')
@@ -459,14 +457,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const repeats = useMemo(() => repeatedCalls(results), [results])
   const folded = useMemo(() => new Set(items.flatMap(item =>
     item.kind === 'turn' && item !== items[sourceGroup] && !groupOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded, sourceGroup])
-  const remaining = results.length - shown.length
+  const remaining = ordered.length - items.length
+  const grouped = ordered.length < results.length
   // A receipt can arrive, disappear or fold into a thread between keys.
   // Never open the new occupant of an old position.
   const navCount = items.length
-  const cursorIndex = cursorRow === null ? -1 : itemForRow(items, cursorRow)
   useLayoutEffect(() => {
-    if (cursorRow !== null && selectedIndex < 0) setCursorRow(null)
-  }, [cursorRow, selectedIndex])
+    if (cursorRow !== null && cursorIndex < 0) setCursorRow(null)
+  }, [cursorRow, cursorIndex])
   // Changing the layout or the time unit is an explicit action. A new
   // page may move the selected row while the reader is looking elsewhere.
   useLayoutEffect(() => {
@@ -675,7 +673,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     byOccurrence=${timeBasis === 'occurred'} remember=${remember} inKeeperColumn=${mode === 'keeper'}
     cited=${row.id === origin} open=${rowOpen(row)} toggle=${() => toggleDetail(row)} />`
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${loadMore}>
-    더 보기 · ${remaining}건 남음
+    더 보기 · ${remaining}${grouped ? '줄' : '건'} 남음
   </button>`
   const feed = mode !== 'stream' && shown.length > 0 ? html`
         <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts}
@@ -731,7 +729,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
           <h1><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</h1>
-          <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
+          <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건${grouped && ' · ' + ordered.length.toLocaleString() + '줄'}</span>
           ${scopeSwitch}
           ${!linked && summaryKeepers.length > 0 && html`<button type="button" className="ct-summary" aria-pressed=${summaryOpen}
             title="기간 요약" onClick=${() => setSummaryOpen(!summaryOpen)}>

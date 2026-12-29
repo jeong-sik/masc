@@ -145,6 +145,8 @@ export function ConversationCard({
   const scopeWord = group.scope === 'thread' ? '스레드' : '대화'
   const actionLabel = groupActionLabel(group)
   const span = timeSpan(group.rows)
+  const incoming = group.rows.filter(row => row.flow === 'in').length
+  const outgoing = group.rows.length - incoming
 
   const unconfirmed = others.filter(row => row.receipt.state === 'unconfirmed').length
   const notSent = others.filter(row => row.receipt.state === 'not_sent').length
@@ -195,7 +197,8 @@ export function ConversationCard({
           </button>
         `)}
         <div className="ct-conv-meta">
-          <span className="ct-conv-count">${group.rows.length}건</span>
+          <span className="ct-conv-count">표시 ${group.rows.length}건</span>
+          ${incoming > 0 && outgoing > 0 && html`<span>수신 ${incoming} · 발신 ${outgoing}</span>`}
           ${span && html`<span className="ct-conv-span">${span}</span>`}
           ${onKeeper && html`
             <button type="button" className="ct-conv-action" title=${keeperLabel + ' 대화 열기'}

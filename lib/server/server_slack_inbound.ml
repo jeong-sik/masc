@@ -141,7 +141,7 @@ let mark_receipt ~(app : Server_slack_gateway_app.gateway_app) ~clock ~base_dir 
   let authorize () =
     match accepted.reaction_target with
     | None -> false
-    | Some target -> Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route ()
+    | Some target -> Slack_sender_access.authorize_mark ~keeper:keeper_name ~token target.route ()
   in
   let marked =
     match receipt_reaction with

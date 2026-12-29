@@ -988,6 +988,7 @@ let a_queued_operation_cannot_cross_registrations () =
       let post check = check live ~keeper ~app_workspace:(Some team) route in
       let token = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
       check bool (label ^ " tool access") allowed (A.authorize_reply ~keeper ~token route ());
+      check bool (label ^ " mark") allowed (A.authorize_mark ~keeper ~token route ());
       check bool (label ^ " answer") allowed (post A.may_post_reply);
       check bool (label ^ " notice") allowed (post A.may_post_notice);
       check bool (label ^ " approval") allowed (post A.may_post_approval);

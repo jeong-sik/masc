@@ -74,6 +74,16 @@ type post =
     including retries after a rate limit. Return [Delivery_withdrawn] when
     authorization lapses so the worker can distinguish that from a failed send. *)
 
+type change =
+  | Put_on
+  | Take_off
+
+type react =
+  token:string -> authorize:(unit -> bool) -> target -> change ->
+  Slack_rest_client.reaction_name -> (unit, Slack_rest_client.add_reaction_error) result
+(** Changes one reaction of the app on the message. Check [authorize]
+    ({!Slack_sender_access.authorize_mark}) before every attempt. *)
+
 type t
 
 val start : sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
@@ -81,8 +91,10 @@ val start : sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t
     so a turn's [Working] lands before its end. *)
 
 val start_with :
-  post:post -> sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
-(** {!start} with the call that posts what {!tell} queues. *)
+  post:post -> react:react -> sw:Eio.Switch.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
+(** {!start} with the calls that reach Slack: [post] for the notices, [react]
+    for the marks. *)
 
 val show : t -> keeper_name:string -> target -> mark -> unit
 (** Queues one mark for a message that no chat operation answers, such as
@@ -91,9 +103,10 @@ val show : t -> keeper_name:string -> target -> mark -> unit
 val project :
   ?settled:Keeper_chat_operation.Operation_id.t ->
   t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
-(** Only the Owner's accepted settlement supplies [settled]. Its leader can
-    receive a private failure notice when it cannot receive reactions. A
-    queue snapshot, cancellation or restart never requests one.
+(** Marks the owner's messages and an invited guest's. Only the Owner's
+    accepted settlement supplies [settled]. When its leader is a guest's and
+    failed, the guest is also told in private that no answer comes. A queue
+    snapshot, cancellation or restart never requests that notice.
 
     Queues the {!marks_of_batch} of one batch, as its rows stand now. Never
     waits on Slack: the Keeper's Owner calls this while it settles a turn.

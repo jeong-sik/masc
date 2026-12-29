@@ -355,7 +355,18 @@ val authorize_reply
   -> unit
   -> bool
 (** Re-read the installation and the speaker's access before each attempt.
-    Applies to progress marks, uploads and the reply itself. *)
+    Applies to uploads and the reply itself. *)
+
+val authorize_mark
+  :  keeper:string
+  -> token:string
+  -> Keeper_continuation_channel.t
+  -> unit
+  -> bool
+(** Check a mark on the writer's own message, on every attempt: the owner's
+    under the original link, a guest's under the original invitation. It lets
+    the host show where the message stands, and gives a guest's turn no
+    reaction of its own ({!authorize_action}). *)
 
 (** Why a Slack read was refused ({!Connector_laws.refuse_read}). *)
 type read_refusal =

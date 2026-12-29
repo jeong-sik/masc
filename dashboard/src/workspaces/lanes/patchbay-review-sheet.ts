@@ -35,25 +35,23 @@ export function ReviewVersions(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
   const { draft, stored, dirty, isNew } = props
   const choices = useMemo<readonly Choice[]>(() => {
-    const versions = versionsFor(draft, stored, dirty, isNew)
+    const versions = versionsFor(draft, stored, dirty, isNew, props.preferSaved)
     if (!props.preferSaved || !dirty || !currentPatchEdit(draft, isNew, stored)) return versions
     const kind = isNew ? 'empty' : 'base'
     if (versions.some(choice => choice.kind === kind)) return versions
     // A new operator-only patch has no restorable empty version. A change
     // of authority also disallows restoring the base. Compare the current
     // edit only, without granting either document a restore action.
-    return [...versions, {
+    return [{
       kind, name: isNew ? '새 빈 패치' : '현재 저장본',
       document: stored ?? createEmptyPatch(draft.id), compareOnly: true,
-    }]
+    }, ...versions]
   }, [draft, stored, dirty, isNew, props.preferSaved])
   // A route transition may keep the old rack mounted until the next read.
   // Drop the open comparison, including the prior TOML, on the credential change.
   useEpochAdvance(props.epoch, () => setOpened(null))
   if (!isEpochCurrent(props.epoch)) return null
-  const first = props.preferSaved
-    ? choices.find(choice => choice.kind === 'base' || choice.kind === 'empty') ?? choices[0]
-    : choices[0]
+  const first = choices[0]
   const choose = (version: Choice) => setOpened({
     version, current: renderPatchToml(draft), revision: stored?.revision ?? null,
   })
@@ -110,14 +108,14 @@ function ReviewSheet(props: Props & {
           <button type="button" className="pb-btn" onClick=${close}>닫기</button>
         </header>
         ${changed ? html`<p role="alert">버전이 바뀌었습니다. 닫고 다시 비교해 주세요.</p>` : html`
-          <label>비교 기준
+          ${choices.length > 1 && html`<label>비교 기준
             <select value=${opened.version.kind} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
               const option = choices.find((choice) => choice.kind === e.currentTarget.value)
               if (option) props.choose(option)
             }}>
               ${choices.map((option) => html`<option key=${option.kind} value=${option.kind}>${option.name}</option>`)}
             </select>
-          </label>
+          </label>`}
           <p><strong>${opened.version.name}</strong> · ${summary(before)}</p>
           <p><strong>${props.dirty ? '현재 초안' : '현재 저장본'}</strong> · ${summary(draft)}</p>
           ${settings.length > 0 && html`<p>바뀐 설정 · ${settings.join(' · ')}</p>`}
@@ -134,8 +132,8 @@ function ReviewSheet(props: Props & {
               <pre className="pb-plan-answer">${renderPatchToml(doc)}</pre>
             </details>
           `)}
-          ${!version?.compareOnly && html`<p className="pb-plan-note">비교 기준을 복원하면 현재 초안을 바꿉니다. 저장하면 패치는
-            ${before.enabled ? '켜집니다.' : '꺼집니다.'} 실제로 전달된 신호나 그룹 배정은 그대로입니다.
+          ${!version?.compareOnly && html`<p className="pb-plan-note">복원하면 현재 초안을 비교 기준으로 바꿉니다. ${before.enabled
+            ? '복원 후 저장하면 패치가 켜집니다.' : '복원 후 저장하면 패치가 꺼집니다.'} 실제로 전달된 신호나 그룹 배정은 그대로입니다.
             이 탭의 비교 기록은 새로고침하거나 로그아웃하면 사라집니다.</p>`}
           <footer>
             ${!version?.compareOnly && html`

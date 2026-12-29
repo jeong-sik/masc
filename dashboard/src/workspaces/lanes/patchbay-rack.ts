@@ -23,6 +23,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { authSession, sessionEpoch } from '../../core/auth'
+import { canRestoreFocus } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
@@ -1118,7 +1119,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
       : preset !== null
         ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
         : undefined,
-    onSave: () => void saves.save(),
+    onSave: async event => {
+      const origin = event.currentTarget
+      const keyboard = event.detail === 0
+      if (await saves.save() && keyboard && canRestoreFocus(origin)) rackTitleRef.current?.focus()
+    },
   }
   const session = authSession.value
   const canPlan = onLivePatch && canWrite && snapshot !== null && (draft === null || !rights.readOnly)

@@ -57,19 +57,25 @@ export function useRackDraft(
   const [{ patchId, documentNumber }, setIdentity] = useState({ patchId: first.patchId, documentNumber: 0 })
   const [copy, setCopy] = useState(first.draft)
   const [startedNew, setStartedNew] = useState(first.isNew)
-  const [touched, setTouched] = useState(first.dirty)
+  const [dirty, setDirty] = useState(first.dirty)
   const [deleteTarget, setDeleteTarget] = useState<Pick<PatchbayPatch, 'id' | 'revision'> | null>(null)
   const laidOutRef = useRef<PatchbayPatch | null>(null)
   const draft = fixed === undefined ? copy : fixed
   const revision = draft?.editBase?.current?.revision
-  // Undoing the last change clears both the save bar and the leave prompt.
-  // Never dismiss a new draft or compare against another tab's newer version.
-  const dirty = useMemo(() => {
-    if (!touched || !draft || startedNew || !comparable) return touched
+  // Only an exact undo on the same writable revision can return to clean.
+  // A new draft or a save in flight still needs protection.
+  const undone = useMemo(() => {
+    if (!dirty || !draft || startedNew || !comparable) return null
     const stored = comparable.find(patch => patch.id === draft.id)
-    if (!stored || !currentPatchEdit(draft, false, stored)) return true
-    return renderPatchToml(draft) !== renderPatchToml(stored)
-  }, [touched, draft, startedNew, comparable, revision])
+    if (!stored || !currentPatchEdit(draft, false, stored)) return null
+    return renderPatchToml(draft) === renderPatchToml(stored) ? stored : null
+  }, [dirty, draft, startedNew, comparable, revision])
+  if (undone) {
+    // Reset the whole document before drawing it. A stage drop can leave a
+    // layout and a loop for the wire just removed, even with identical TOML.
+    setCopy(clonePatch(undone))
+    setDirty(false)
+  }
 
   const dropDelete = useCallback(() => setDeleteTarget(null), [])
   const put = useCallback((next: PatchOnRack) => {
@@ -77,7 +83,7 @@ export function useRackDraft(
       : { patchId: next.patchId, documentNumber: current.documentNumber + 1 })
     setCopy(next.draft)
     setStartedNew(next.isNew)
-    setTouched(next.dirty)
+    setDirty(next.dirty)
     setDeleteTarget(null)
   }, [])
 
@@ -90,7 +96,7 @@ export function useRackDraft(
     put,
     follow: (stored) => {
       setCopy(clonePatch(stored))
-      setTouched(false)
+      setDirty(false)
     },
     edit: (updater) => {
       setCopy((prev) => {
@@ -98,12 +104,12 @@ export function useRackDraft(
         const next = updater(prev)
         return { ...next, toml: renderPatchToml(next) }
       })
-      setTouched(true)
+      setDirty(true)
       setDeleteTarget(null)
     },
     replace: (next) => {
       setCopy(next)
-      setTouched(true)
+      setDirty(true)
     },
     markStored: () => setStartedNew(false),
     takeId: (takenId, freeId) => {

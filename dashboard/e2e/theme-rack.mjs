@@ -223,11 +223,22 @@ async function checkOfficeSettings(page, size, capture) {
   assert.equal(await bar.count(), 0)
   await timing.getByTestId('pb-wake-STEER').click()
   await bar.waitFor()
-  const initial = await checkDraftBar(bar, size, 'edit')
+  await checkDraftBar(bar, size, 'edit')
+  // At the very end of the rack a sticky footer rests above the page
+  // padding. Check the sticky position during a real scroll first.
+  const scrollTo = fraction => bar.evaluate((el, ratio) => {
+    const frame = el.closest('.ap-main')
+    frame.scrollTo({ top: (frame.scrollHeight - frame.clientHeight) * ratio, behavior: 'instant' })
+    return frame.scrollTop
+  }, fraction)
+  const start = await scrollTo(0)
+  const initial = await checkDraftBar(bar, size, 'start')
+  assert.ok(await scrollTo(0.5) > start, 'The rack did not scroll')
+  const middle = await checkDraftBar(bar, size, 'middle')
+  assert.ok(Math.abs(initial.bottom - middle.bottom) <= 1, 'The draft actions moved while scrolling')
   const bank = page.getByTestId('pb-connected')
   await bank.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   const scrolled = await checkDraftBar(bar, size, 'scroll')
-  assert.ok(Math.abs(initial.bottom - scrolled.bottom) <= 1, 'The draft actions scrolled away')
   if (size === 'desktop') {
     const panel = await inspector.boundingBox()
     assert.ok(panel && panel.y + panel.height <= scrolled.top + 1, 'Draft actions overlap the sticky inspector')

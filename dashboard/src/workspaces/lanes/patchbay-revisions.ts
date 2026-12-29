@@ -51,6 +51,7 @@ export interface Version {
 
 export function versionsFor(
   draft: PatchbayPatch, stored: PatchbayPatch | null, dirty: boolean, isNew: boolean,
+  preferSaved = false,
 ): readonly Version[] {
   const start = currentPatchEdit(draft, isNew, stored)
   if (!start) return []
@@ -64,18 +65,24 @@ export function versionsFor(
     rendered.add(text)
     choices.push(version)
   }
+  // A plan applied to an untouched patch has the same starting point as
+  // the saved file. Deduplicate under the label the user came to review.
+  const baseline: Version | null = stored
+    ? { kind: 'base', name: '현재 저장본', document: stored }
+    : start.creating && draft.cables.length > 0
+      ? { kind: 'empty', name: '새 빈 패치', document: createEmptyPatch(draft.id) }
+      : null
+  if (dirty && preferSaved && baseline) take(baseline)
   const plan = draft.editBase && beforePlan.get(draft.editBase)
   if (dirty && plan && plan.revision === (start.revision ?? null)) {
     take({ kind: 'plan', name: '제안 반영 전 초안', document: plan.before })
   }
-  if (dirty && stored) take({ kind: 'base', name: '현재 저장본', document: stored })
+  if (dirty && !preferSaved && baseline) take(baseline)
   if (stored) {
     const last = previous.get(stored.id)
     if (last && last.successor === start.revision) {
       take({ kind: 'previous', name: '직전 저장본', document: last.before })
     }
-  } else if (start.creating && dirty && draft.cables.length > 0) {
-    take({ kind: 'empty', name: '새 빈 패치', document: createEmptyPatch(draft.id) })
   }
   return choices
 }

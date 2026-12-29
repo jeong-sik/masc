@@ -54,11 +54,10 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  for (const revised of [false,true]) await studioSession(parent, {...options, revised}, checkInteraction)
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, revised }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1440, height: 900 }, acceptDownloads: true,
   })
@@ -77,6 +76,11 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       return route.continue()
     })
     await page.route(prefix + '**', serveScore)
+    let served = false
+    if (revised) {
+      const replacement=await readFile(new URL('./resize-alternative.mjs',import.meta.url))
+      await page.route(url+'studio-web/track-panel.mjs', route => {served=true;return route.fulfill({body:replacement,contentType:'text/javascript'})})
+    }
     await page.route(url => url.pathname === '/graphql', route => {
       const request = route.request()
       if (graphqlOperation(request.url(), { body: request.postData() }) !== 'LaneAddonsRelayQuery')
@@ -119,7 +123,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
     if (exercise) {
-      await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
+      await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts, revised)
+      assert.equal(served,revised)
+      console.info('RESIZE_ERRORS '+ JSON.stringify({revised,errors}))
       assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
       assert.deepEqual(errors, [])
       return

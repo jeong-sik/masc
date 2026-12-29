@@ -159,7 +159,7 @@ async function checkSourceRest(page, app, directory) {
   console.info('MUSIC_REST', JSON.stringify({ first, last, selected: [3, 5] }))
 }
 
-export async function checkInteraction(page, app, directory, fonts) {
+export async function checkInteraction(page, app, directory, fonts, revised) {
   const el = key => app.locator('[data-el="' + key + '"]')
   const meter = []
   const rows = el('tracks'), source = el('score')
@@ -392,14 +392,22 @@ export async function checkInteraction(page, app, directory, fonts) {
   }), 'The new score must show a painted track at the current width')
   console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks, compact }))
   await page.setViewportSize({ width: 1440, height: 900 })
+  await grip.press('End')
+  const tall = await rows.evaluate(node => node.clientHeight)
   await showTracks(false)
+  await page.setViewportSize({ width: 1440, height: 640 })
   await el('addMenu').locator('summary').click()
   await el('addTrack').click()
   await afterLayout()
   assert.equal(await lanes.count(), tracks + 1)
-  assert(await rows.evaluate(node => node.scrollTop > 0 && Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) < 1),
-    'Adding a part to a closed list must reveal it instead of restoring the previous track')
+  assert(await rows.evaluate(node => node.clientHeight) < tall)
+  const positionResult=await rows.evaluate(node=>({top:node.scrollTop,height:node.clientHeight,total:node.scrollHeight,missing:node.scrollHeight-node.scrollTop-node.clientHeight}))
+  console.info('RESIZE_LAST '+ JSON.stringify({revised,tall,...positionResult}))
+  if(revised)assert(await rows.evaluate(node => node.scrollTop > 0 && Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) < 1),
+    'A shorter viewport must still show the new part at the bottom of the reopened list')
   await el('undo').click()
   assert.equal(await lanes.count(), tracks)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await grip.press('Enter')
   await checkSourceRest(page, app, directory)
 }

@@ -19,7 +19,7 @@ council = importlib.util.module_from_spec(loader)
 sys.modules[loader.name] = council
 loader.loader.exec_module(council)
 
-from council_evidence import operation, read_submission, route, usage_by_turn
+from council_evidence import operation, read_submission, route, seat_usage, totals, usage_by_turn
 
 
 def brief() -> dict:
@@ -115,7 +115,7 @@ class Workspace:
             return None
         self.published.append({"author": self.user_id, "title": title, "hearth": board,
                                "visibility": "INTERNAL", "body": body, "authorRevision": "first",
-                               "comments": [], "closed": None})
+                               "comments": [], "createdAtIso": "2026-03-02T00:00:25Z", "closed": None})
         if self.unconfirmed:
             raise OSError("connection dropped")
         return "p-review"
@@ -139,11 +139,12 @@ class Workspace:
         actor = "planner" if failed else "ops"
         post["comments"] = [{**self.comment, "author": actor}]
         token = {"input_tokens": 9, "output_tokens": 2}
+        judge = {"input_tokens": 0, "output_tokens": 0} if no_usage else token
         answer = {"kind": "settled_evidence", "evidence": {
             "question": f"New post\n\nBoard post p-review by {author}: C-1\n" + post["body"] + extra,
             "panel": [["Answered", {"usage": token}]], "seat_routes": [],
             "judge": ["Ok", {"resolved_answer": "hold"}],
-            "judge_usage": {"input_tokens": 0, "output_tokens": 0} if no_usage else token}}
+            "judges": [["Synthesized", {"usage": judge}]], "judge_usage": judge}}
         evidence = root / "fusion/evidence" / (self.run + ".json")
         fixture(evidence, {"schema_version": 1, "run_id": self.run, "preset": "debate",
                            "target": {"kind": "patchbay_signal_target", "patch_id": "team",
@@ -160,7 +161,7 @@ class Workspace:
                                       "post_id": "p-review", "comment_id": "c-final",
                                       "parent_id": None, "author": actor}})
         fixture(root / "keepers" / actor / "turns.jsonl", {
-            "line": "opened", "turn_ref": actor + "#2",
+            "line": "opened", "turn_ref": actor + "#2", "at": 1772409640,
             "stimuli": [{"kind": "patchbay_event", "event": "pb-fusion-" + self.identity}]},
             {"line": "closed", "turn": 0, "outcome": "completed", "at": 1772409670})
         rows = [{"agent": n, "trace_id": n, "keeper_turn_id": t, "model": "m", **token,
@@ -220,6 +221,9 @@ class CouncilTest(unittest.TestCase):
         result = case.close(verdict())
         self.assertEqual(result["measurement"]["reported_tokens"], {"input_tokens": 54, "output_tokens": 12})
         self.assertEqual(result["measurement"]["first_round_seconds"], 20)
+        self.assertEqual(result["measurement"]["handoff_seconds"], 5)
+        self.assertEqual(result["measurement"]["fusion_and_delivery_seconds"], 15)
+        self.assertEqual(result["measurement"]["report_seconds"], 20)
         self.assertEqual(result["measurement"]["seconds_to_comment"], 60)
         self.assertEqual(result["verdict"]["changes"], verdict()["changes"])
         with self.assertRaises(ValueError):
@@ -422,6 +426,18 @@ class CouncilTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             case.close({**verdict(), "outcome": "degraded"})
         self.assertFalse(self.server.closures)
+
+    def test_judge_aggregate_cannot_mask_missing_usage_or_double_charge(self) -> None:
+        prior = ["Judge_failed", {"usage": {"input_tokens": 9, "output_tokens": 2}}]
+        final = ["Synthesized", {"usage": {"input_tokens": 8, "output_tokens": 4}}]
+        missing = ["Synthesized", {"usage": {"input_tokens": 0, "output_tokens": 0}}]
+        evidence = {"panel": [["Failed", {"usage": {"input_tokens": 2, "output_tokens": 1}}],
+                              ["Answered", {"usage": {"input_tokens": 6, "output_tokens": 3}}]],
+                    "judges": [prior, final], "judge_usage": {"input_tokens": 17, "output_tokens": 6}}
+        self.assertEqual(totals(seat_usage(evidence)), {"input_tokens": 25, "output_tokens": 10})
+        mismatch = {**evidence, "judge_usage": prior[1]["usage"]}
+        self.assertIsNone(totals(seat_usage(mismatch)))
+        self.assertIsNone(totals(seat_usage({**mismatch, "judges": [prior, missing]})))
 
     def test_missing_judge_usage_does_not_claim_a_total(self) -> None:
         case = self.prepare()

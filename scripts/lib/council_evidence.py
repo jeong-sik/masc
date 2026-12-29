@@ -172,6 +172,17 @@ def fusion_usage(value: dict | None) -> dict | None:
     return value
 
 
+def seat_usage(evidence: dict) -> list[dict | None]:
+    """Count each attempt with reported usage once, even for failed seats."""
+    panels = [fusion_usage(node.get("usage")) if kind in ("Answered", "Failed") else None
+              for kind, node in evidence["panel"]]
+    judges = totals(fusion_usage(node.get("usage")) if kind in ("Synthesized", "Judge_failed") else None
+                    for kind, node in evidence["judges"])
+    # judge_usage already sums every attempted judge. Its nonzero value can
+    # mask an unreported intermediate or final result.
+    return [*panels, judges if judges == evidence.get("judge_usage") else None]
+
+
 def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str) -> dict | None:
     """Join by exact route and subject. An emitted failure is not a verdict."""
     route_id = (spec["patch"], cable, spec["preset"], post_id)
@@ -211,8 +222,7 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
     expected = f"Board post {post_id} by {author}: {spec['case_id']}\n{body}"
     require(bool(separator) and content == expected, "Fusion received different or additional material")
     require(evidence["judge"][0] == "Ok", "Missing final judgment")
-    panels = [fusion_usage(item.get("usage")) if tag == "Answered" else None for tag, item in evidence["panel"]]
-    return {**proof, "usage": [*panels, fusion_usage(evidence.get("judge_usage"))],
+    return {**proof, "usage": seat_usage(evidence),
             "routes": [{"order": r["route"], "answered_by": r.get("answered_by"),
                         "failed_attempts": len(r["failed_attempts"])} for r in evidence["seat_routes"]],
             "answer": nonempty(evidence["judge"][1]["resolved_answer"])}
@@ -239,6 +249,7 @@ def rows(paths: Iterable[Path], needles: tuple[bytes, ...]) -> Iterator[dict]:
 @dataclass(frozen=True, slots=True)
 class FinalTurn:
     ref: str
+    opened_at: float
     shared: bool
     closed_at: float | None
     outcome: str | None
@@ -270,7 +281,7 @@ def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
     with turns.open("rb") as stream:
         offset = 0
         shared = False
-        opened = None
+        opened: tuple[int, float] | None = None
         token = ref.encode()
         for line in stream:
             if not line.endswith(b"\n"):
@@ -279,15 +290,16 @@ def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
                 row = json.loads(line)
                 if row["line"] == "opened" and row["turn_ref"] == ref:
                     require(event in row["stimuli"], "Comment does not belong to this Fusion event")
-                    opened, shared = offset, len(row["stimuli"]) > 1
+                    opened = (offset, float(row["at"]))
+                    shared = len(row["stimuli"]) > 1
             elif opened is not None:
                 row = json.loads(line)
-                if row["line"] == "closed" and row["turn"] == opened:
-                    return FinalTurn(ref, shared, float(row["at"]), nonempty(row["outcome"]))
+                if row["line"] == "closed" and row["turn"] == opened[0]:
+                    return FinalTurn(ref, opened[1], shared, float(row["at"]), nonempty(row["outcome"]))
             offset += len(line)
     if opened is None:
         raise ValueError("Comment turn is missing")
-    return FinalTurn(ref, shared, None, None)
+    return FinalTurn(ref, opened[1], shared, None, None)
 
 
 def totals(parts: Iterable[dict | None]) -> dict | None:
@@ -327,8 +339,11 @@ def usage_by_turn(root: Path, turns: tuple[tuple[str, str], ...], dates: Iterabl
     return [entry(*turn, deltas) for turn, deltas in records.items()]
 
 
-def measurement(base: Path, submissions: tuple[Submission, ...], review: dict, comment: dict) -> dict:
+def measurement(base: Path, submissions: tuple[Submission, ...], review: dict,
+                published_iso: str, comment: dict) -> dict:
     start = min(r.started_at for r in submissions)
+    received = max(r.completed_at for r in submissions)
+    published = datetime.fromisoformat(published_iso).timestamp()
     end = datetime.fromisoformat(comment["createdAtIso"]).timestamp()
     final = final_turn(base, comment, review["run_id"])
     turns = tuple((r.keeper, r.turn_ref) for r in submissions) + ((comment["author"], final.ref),)
@@ -338,6 +353,11 @@ def measurement(base: Path, submissions: tuple[Submission, ...], review: dict, c
         "keepers": keepers, "final_turn": final.ref, "fusion_usage": review["usage"],
         "final_closed_at": final.closed_at, "final_outcome": final.outcome, "shared_final_turn": final.shared,
         "reported_tokens": None if final.shared or final.outcome != "completed" else totals(components),
-        "first_round_seconds": max(r.completed_at for r in submissions) - start,
-        "seconds_to_comment": end - start, "cost_usd": None,
+        "first_round_seconds": received - start,
+        # Board timestamps have second precision. Preserve an unmeasurable
+        # boundary rather than inventing zero or reporting a negative duration.
+        "handoff_seconds": published - received if published >= received else None,
+        "fusion_and_delivery_seconds": final.opened_at - published if final.opened_at >= published else None,
+        "report_seconds": end - final.opened_at if end >= final.opened_at else None,
+        "seconds_to_comment": end - start if end >= start else None, "cost_usd": None,
     }

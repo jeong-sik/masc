@@ -76,7 +76,7 @@ class Operator(LocalOperator):
         while True:
             post = self.graphql("""query ReadCouncil($id:String!, $after:String) {
   boardPost(id:$id) { __typename ... on BoardPost {
-    id postId author authorRevision body visibility hearth title closed { closedBy summary }
+    id postId author authorRevision body visibility hearth title createdAtIso closed { closedBy summary }
     comments(first:50, after:$after) {
       pageInfo { hasNextPage endCursor }
       edges { node { author commentId parent { commentId } content createdAtIso } }
@@ -289,7 +289,7 @@ class Case:
         require(review is not None and decision["digest"] == review["digest"], "Fusion result changed")
         comment = self.final(post, review, decision["comment_id"])
         return {**detail, "verdict": decision, "measurement": measurement(
-            self.client.base, self.replies, review, comment)}
+            self.client.base, self.replies, review, post["createdAtIso"], comment)}
 
     def final(self, post: dict, review: dict, comment_id: str) -> dict:
         reporter = self.wiring[review["outcome"]]

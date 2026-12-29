@@ -227,6 +227,10 @@ function Out({ board, design, release }: { board: Board; design: string; release
 
 export function DesignStory({ board, design: name, shown }: { board: Board; design: string; shown: boolean }) {
   const { installationId, store, shelf } = board
+  const variant=(window as any).__mode
+  const keep=variant!=='hidden'
+  const cover=variant==='visibility'?{visibility:'hidden'}:variant==='opacity'?{opacity:0}:{opacity:0,contentVisibility:'hidden'}
+  const css=keep?{position:'absolute',inset:0,...(shown?{}:cover)}:undefined
   const { table, onScroll } = useTable(`${installationId}/${name}`, shown)
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : undefined
@@ -259,7 +263,7 @@ export function DesignStory({ board, design: name, shown }: { board: Board; desi
   useNear(table, shelf, shown)
 
   return html`
-    <div ref=${table} className="db-table" hidden=${!shown} onScroll=${onScroll}>
+    <div ref=${table} className="db-table" hidden=${!shown&&!keep} inert=${keep&&!shown} style=${css} onScroll=${onScroll}>
       <header className="db-title">
         <a className="db-sign db-back" href=${`#${designBoardPath(installationId)}`} aria-label="볼 것으로 돌아가기" title="볼 것">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>

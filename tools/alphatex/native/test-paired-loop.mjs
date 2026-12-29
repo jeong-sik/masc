@@ -1,5 +1,6 @@
 // Validate the real paired plan and retained owner admission without opening
 // audio/MIDI devices. Exact source/placement authority survives the short loop.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import {mkdtemp,writeFile,rm} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -42,8 +43,8 @@ func refuses(_ f:()throws->Void){do{try f();preconditionFailure("invalid paired 
 }}
 `
  await writeFile(join(root,'Probe.swift'),swift)
- const names=['WaveArrangement','WaveLoopClock','SourceAudioClock','CaptureAudioClock','PulseAudioClock','PulseLoopClock','MidiTransport','UmpTransport','UmpOutput','UmpRegions','UmpLoopTransport','HybridMidiTransport','UmpState']
- let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY','-D','ARRANGEMENT_LIBRARY',...names.map(n=>new URL(n+'.swift',import.meta.url).pathname),join(root,'Probe.swift'),'-o',join(root,'probe'),'-framework','AVFoundation','-framework','CoreAudio','-framework','CoreMIDI'],{encoding:'utf8'})
+ const files=programSources('music-arrangement')
+ let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY','-D','ARRANGEMENT_LIBRARY',...files,join(root,'Probe.swift'),'-o',join(root,'probe'),'-framework','AVFoundation','-framework','CoreAudio','-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(r.status,0,r.stderr)
  r=spawnSync(join(root,'probe'),[],{encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr);process.stdout.write(r.stdout)
 }finally{await rm(root,{recursive:true,force:true})}

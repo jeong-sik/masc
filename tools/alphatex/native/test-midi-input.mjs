@@ -1,5 +1,6 @@
 // Actual owned CoreMIDI source -> production input helper -> production JS consumer.
 // No physical devices, audio streams, output routes, playback, or TUI snapshots.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -143,11 +144,11 @@ const open = (selected, options = {}) => { const controller = new AbortControlle
 try {
   await writeFile(join(directory, 'Source.swift'), sourceCode)
   await writeFile(join(directory, 'Decisions.swift'), decisionCode)
-  for (const [files, output] of [[[new URL('./MidiInput.swift', import.meta.url).pathname], helper], [[join(directory, 'Source.swift')], fixture]]) {
+  for (const [files, output] of [[programSources('music-midi-input'), helper], [[join(directory, 'Source.swift')], fixture]]) {
     const built = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-O', ...files, '-o', output, '-framework', 'CoreMIDI'], { encoding: 'utf8' }); assert.equal(built.status, 0, built.stderr)
   }
   const decisionBinary = join(directory, 'decisions')
-  const builtDecisions = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-D', 'MIDI_INPUT_LIBRARY', '-O', new URL('./MidiInput.swift', import.meta.url).pathname, join(directory, 'Decisions.swift'), '-o', decisionBinary, '-framework', 'CoreMIDI'], { encoding: 'utf8' })
+  const builtDecisions = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-D', 'MIDI_INPUT_LIBRARY', '-O', ...programSources('music-midi-input'), join(directory, 'Decisions.swift'), '-o', decisionBinary, '-framework', 'CoreMIDI'], { encoding: 'utf8' })
   assert.equal(builtDecisions.status, 0, builtDecisions.stderr)
   const decisions = spawnSync(decisionBinary, [], { encoding: 'utf8' }); assert.equal(decisions.status, 0, decisions.stderr + decisions.stdout); console.log(decisions.stdout.trim())
   let selected = await source()

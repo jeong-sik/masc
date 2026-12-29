@@ -1,5 +1,6 @@
 // Compile an isolated production helper. Both refusals happen before engine
 // startup; no output is selected as a replacement and no default is changed.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -12,7 +13,7 @@ const directory = await mkdtemp(join(tmpdir(), 'masc-pcm-output-startup-'))
 try {
   const executable = join(directory, 'music-pcm-output')
   const compiled = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-O',
-    ...['PcmRing.swift', 'PcmOutput.swift'].map(name => new URL(name, import.meta.url).pathname),
+    ...programSources('music-pcm-output'),
     '-o', executable, '-framework', 'AVFoundation', '-framework', 'CoreAudio'], { encoding: 'utf8' })
   assert.equal(compiled.error, undefined)
   assert.equal(compiled.signal, null)

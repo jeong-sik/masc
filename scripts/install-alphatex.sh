@@ -93,112 +93,14 @@ if [ ! -f "$support_dir/.installed" ]; then
   chmod 755 "$support_dir/viewer.mjs"
   touch "$support_dir/.installed"
 fi
-# Capture uses the system CoreAudio/CoreMIDI drivers. Keep its binary in the
-# immutable runtime so updating a launcher cannot replace a running recorder.
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-native" ]; then
+# The audio and MIDI programs use the system CoreAudio/CoreMIDI drivers. Keep
+# them in the immutable runtime so updating a launcher cannot replace a running
+# recorder. native-programs.mjs lists each program and its sources.
+if [ "$(uname -s)" = Darwin ]; then
   if xcrun --find swiftc >/dev/null 2>&1; then
-    native_binary=$(mktemp "$support_dir/.music-native.XXXXXX")
-    trap 'rm -f "$native_binary"' EXIT HUP INT TERM
-    xcrun swiftc -parse-as-library -O "$support_dir/native/MusicSession.swift" -o "$native_binary" \
-      -framework AVFoundation -framework CoreAudio -framework CoreMIDI -framework AudioToolbox \
-      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$support_dir/native/Info.plist"
-    chmod 755 "$native_binary"
-    mv -f "$native_binary" "$support_dir/music-native"
-    trap - EXIT HUP INT TERM
+    node "$support_dir/native-programs.mjs" install "$support_dir"
   else
-    printf '%s\n' 'Audio/MIDI capture requires the Xcode command-line tools; score viewing remains available.' >&2
-  fi
-fi
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-cubase" ] && xcrun --find swiftc >/dev/null 2>&1; then
-  cubase_binary=$(mktemp "$support_dir/.music-cubase.XXXXXX")
-  trap 'rm -f "$cubase_binary"' EXIT HUP INT TERM
-  xcrun swiftc -O "$support_dir/native/CubaseProject.swift" -o "$cubase_binary" -framework AppKit
-  chmod 755 "$cubase_binary"
-  mv -f "$cubase_binary" "$support_dir/music-cubase"
-  trap - EXIT HUP INT TERM
-fi
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-transport" ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    transport_binary=$(mktemp "$support_dir/.music-transport.XXXXXX")
-    trap 'rm -f "$transport_binary"' EXIT HUP INT TERM
-    xcrun swiftc -O "$support_dir/native/MusicTransport.swift" -o "$transport_binary" \
-      -framework AVFoundation -framework CoreAudio
-    chmod 755 "$transport_binary"
-    mv -f "$transport_binary" "$support_dir/music-transport"
-    trap - EXIT HUP INT TERM
-  else
-    printf '%s\n' 'Native sequencer playback requires the Xcode command-line tools.' >&2
-  fi
-fi
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-pcm-output" ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    pcm_output_binary=$(mktemp "$support_dir/.music-pcm-output.XXXXXX")
-    trap 'rm -f "$pcm_output_binary"' EXIT HUP INT TERM
-    xcrun swiftc -parse-as-library -O "$support_dir/native/PcmRing.swift" "$support_dir/native/PcmOutput.swift" -o "$pcm_output_binary" \
-      -framework AVFoundation -framework CoreAudio
-    chmod 755 "$pcm_output_binary"
-    mv -f "$pcm_output_binary" "$support_dir/music-pcm-output"
-    trap - EXIT HUP INT TERM
-  fi
-fi
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-midi" ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    midi_binary=$(mktemp "$support_dir/.music-midi.XXXXXX")
-    trap 'rm -f "$midi_binary"' EXIT HUP INT TERM
-    xcrun swiftc -parse-as-library -O "$support_dir/native/MidiTransport.swift" "$support_dir/native/MidiRenderProjection.swift" -o "$midi_binary" -framework CoreMIDI
-    chmod 755 "$midi_binary"
-    mv -f "$midi_binary" "$support_dir/music-midi"
-    trap - EXIT HUP INT TERM
-  else
-    printf '%s\n' 'MIDI output requires the Xcode command-line tools.' >&2
-  fi
-fi
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-midi-clip" ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    clip_binary=$(mktemp "$support_dir/.music-midi-clip.XXXXXX")
-    trap 'rm -f "$clip_binary"' EXIT HUP INT TERM
-    xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O "$support_dir/native/MidiTransport.swift" "$support_dir/native/UmpTransport.swift" "$support_dir/native/UmpOutput.swift" "$support_dir/native/UmpState.swift" "$support_dir/native/MidiClipTransport.swift" -o "$clip_binary" -framework CoreMIDI
-    chmod 755 "$clip_binary"
-    mv -f "$clip_binary" "$support_dir/music-midi-clip"
-    trap - EXIT HUP INT TERM
-  else
-    printf '%s\n' 'Native MIDI2 Clip output requires the Xcode command-line tools.' >&2
-  fi
-fi
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-arrangement" ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    arrangement_binary=$(mktemp "$support_dir/.music-arrangement.XXXXXX")
-    trap 'rm -f "$arrangement_binary"' EXIT HUP INT TERM
-    xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O "$support_dir/native/WaveArrangement.swift" "$support_dir/native/WaveLoopClock.swift" "$support_dir/native/SourceAudioClock.swift" "$support_dir/native/CaptureAudioClock.swift" "$support_dir/native/PulseAudioClock.swift" "$support_dir/native/PulseLoopClock.swift" "$support_dir/native/MidiTransport.swift" "$support_dir/native/UmpTransport.swift" "$support_dir/native/UmpOutput.swift" "$support_dir/native/UmpRegions.swift" "$support_dir/native/HybridMidiTransport.swift" "$support_dir/native/UmpLoopTransport.swift" "$support_dir/native/UmpState.swift" -o "$arrangement_binary" \
-      -framework AVFoundation -framework CoreAudio -framework CoreMIDI
-    chmod 755 "$arrangement_binary"
-    mv -f "$arrangement_binary" "$support_dir/music-arrangement"
-    trap - EXIT HUP INT TERM
-  else
-    printf '%s\n' 'WAV arrangement playback requires the Xcode command-line tools.' >&2
-  fi
-fi
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-midi-input" ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    input_binary=$(mktemp "$support_dir/.music-midi-input.XXXXXX")
-    trap 'rm -f "$input_binary"' EXIT HUP INT TERM
-    xcrun swiftc -parse-as-library -O "$support_dir/native/MidiInput.swift" -o "$input_binary" -framework CoreMIDI
-    chmod 755 "$input_binary"
-    mv -f "$input_binary" "$support_dir/music-midi-input"
-    trap - EXIT HUP INT TERM
-  fi
-fi
-
-if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-midi-live" ]; then
-  if xcrun --find swiftc >/dev/null 2>&1; then
-    live_binary=$(mktemp "$support_dir/.music-midi-live.XXXXXX")
-    trap 'rm -f "$live_binary"' EXIT HUP INT TERM
-    xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O "$support_dir/native/MidiTransport.swift" "$support_dir/native/UmpTransport.swift" "$support_dir/native/UmpOutput.swift" "$support_dir/native/UmpState.swift" "$support_dir/native/UmpLiveInput.swift" "$support_dir/native/UmpRegions.swift" "$support_dir/native/HybridMidiTransport.swift" "$support_dir/native/UmpLoopTransport.swift" "$support_dir/native/CaptureAudioClock.swift" "$support_dir/native/WaveLoopClock.swift" "$support_dir/native/SourceAudioClock.swift" "$support_dir/native/PulseAudioClock.swift" "$support_dir/native/PulseLoopClock.swift" "$support_dir/native/LiveMidiReservations.swift" "$support_dir/native/LiveMidiMain.swift" -o "$live_binary" -framework CoreMIDI
-    chmod 755 "$live_binary"
-    mv -f "$live_binary" "$support_dir/music-midi-live"
-    trap - EXIT HUP INT TERM
-  else
-    printf '%s\n' 'Live MIDI input requires the Xcode command-line tools.' >&2
+    printf '%s\n' 'Recording, native playback and MIDI devices require the Xcode command-line tools; score viewing remains available.' >&2
   fi
 fi
 # The VST host lives inside this runtime: viewers start vst/host beside their

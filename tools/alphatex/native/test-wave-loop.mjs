@@ -1,4 +1,5 @@
 // Production PCM streaming and parser checks, without opening an audio device.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import {mkdtemp,writeFile,readFile,rm}from'node:fs/promises'
 import {join}from'node:path'
@@ -35,7 +36,7 @@ print("WAVE_LOOP_PCM_PASS")
 }}
 `
  await writeFile(join(root,'Probe.swift'),swift)
- const files=['WaveArrangement.swift','WaveLoopClock.swift','SourceAudioClock.swift','CaptureAudioClock.swift','PulseAudioClock.swift','PulseLoopClock.swift','MidiTransport.swift','UmpTransport.swift','UmpOutput.swift','UmpRegions.swift','HybridMidiTransport.swift','UmpLoopTransport.swift','UmpState.swift'].map(n=>new URL(n,import.meta.url).pathname)
+ const files=programSources('music-arrangement')
  let r=spawnSync('xcrun',['swiftc','-parse-as-library','-D','MIDI_LIBRARY','-D','ARRANGEMENT_LIBRARY',...files,join(root,'Probe.swift'),'-o',join(root,'probe'),'-framework','AVFoundation','-framework','CoreAudio','-framework','CoreMIDI'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr)
  r=spawnSync(join(root,'probe'),[root],{encoding:'utf8'});assert.equal(r.status,0,r.stderr)
  // Independently sample the authored half-open source signal in project time.

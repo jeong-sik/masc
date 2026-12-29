@@ -1,5 +1,6 @@
 // Production live-input decisions with only device/property/send effects replaced.
 // No CoreMIDI registration, discovery, audio, hardware sends or TUI snapshots.
+import { sourceGroups, sourcePaths } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -123,7 +124,7 @@ let protocolFailure=try owner();sent=[];input(protocolFailure,[0x20903c7f],proto
 print("LIVE_MIDI_DECISIONS_PASS: physical leases, UID pinning, routes refused one by one, raw variable packet fidelity, exact ordered future deadlines, filtering, queued callback stop barrier, scoped/uncertain cleanup, truncated framing, explicit bounded in-flight overflow, reusable capacity, protocol refusal")
 `
  await writeFile(join(directory,'main.swift'),main)
- const files=['MidiTransport.swift','UmpTransport.swift','UmpState.swift'].map(file=>new URL(file,import.meta.url).pathname)
+ const files=sourcePaths(sourceGroups.ump,{without:['UmpOutput']})
  let result=spawnSync('xcrun',['swiftc','-D','MIDI_LIBRARY',...files,join(directory,'Output.swift'),join(directory,'Live.swift'),join(directory,'main.swift'),'-o',join(directory,'probe'),'-framework','CoreMIDI'],{encoding:'utf8'})
  assert.equal(result.status,0,result.stderr)
  result=spawnSync(join(directory,'probe'),[],{encoding:'utf8'});assert.equal(result.status,0,JSON.stringify({error:result.error,signal:result.signal,stdout:result.stdout,stderr:result.stderr}));console.log(result.stdout.trim())

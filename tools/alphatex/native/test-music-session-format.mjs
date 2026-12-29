@@ -1,5 +1,6 @@
 // Build capture/monitor stream formats with the production functions and render
 // them through the monitor's AVAudioEngine graph offline. No device is opened.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -92,8 +93,7 @@ print("MUSIC_SESSION_FORMAT_PASS: mono/stereo formats unchanged, 3/4/8-channel c
 }
 `
   await writeFile(join(directory, 'Probe.swift'), swift)
-  const session = new URL('MusicSession.swift', import.meta.url).pathname
-  let result = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-D', 'MUSIC_INPUT_LIBRARY', session, join(directory, 'Probe.swift'),
+  let result = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-D', 'MUSIC_INPUT_LIBRARY', ...programSources('music-native'), join(directory, 'Probe.swift'),
     '-o', join(directory, 'probe'), '-framework', 'AVFoundation', '-framework', 'CoreAudio', '-framework', 'CoreMIDI', '-framework', 'AudioToolbox'], { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
   result = spawnSync(join(directory, 'probe'), [], { encoding: 'utf8' })

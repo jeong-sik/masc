@@ -1,12 +1,12 @@
 // End-to-end file decisions through the production native source-state projector.
 // No MIDI device, plug-in or terminal layout is involved.
+import { programSources } from '../native-programs.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import JZZ from 'jzz'
 import SMF from 'jzz-midi-smf'
@@ -16,12 +16,11 @@ import { exportArrangementMidi } from '../arrangement-midi-export.mjs'
 import { prepareArrangementMidiParts } from '../arrangement-vst.mjs'
 
 SMF(JZZ)
-const exec = promisify(execFile), native = dirname(fileURLToPath(import.meta.url))
+const exec = promisify(execFile)
 const owned = !process.argv[2], root = owned ? await mkdtemp(join(tmpdir(), 'masc-midi-export-')) : process.argv[2]
 const executable = join(root, 'music-midi'), observations = []
 try {
-  await exec('xcrun', ['swiftc', '-parse-as-library', '-O', join(native, 'MidiTransport.swift'),
-    join(native, 'MidiRenderProjection.swift'), '-o', executable, '-framework', 'CoreMIDI'])
+  await exec('xcrun', ['swiftc', '-parse-as-library', '-O', ...programSources('music-midi'), '-o', executable, '-framework', 'CoreMIDI'])
   const channel = (tick, bytes) => ({ tick, kind: 'channel', bytes })
   const meta = (tick, type, data) => ({ tick, kind: 'meta', type, data })
   const original = Buffer.from(await encodeMidiFile({ division: 1001, tracks: [[

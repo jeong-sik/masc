@@ -1,3 +1,4 @@
+import { compileProgram } from '../native-programs.mjs'
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { Worker } from 'node:worker_threads'
@@ -5,7 +6,6 @@ import { once } from 'node:events'
 import { readFile, readdir, mkdir, writeFile, chmod, mkdtemp, rm } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { practiceSourceFixture } from './helpers/practice-source-fixture.mjs'
@@ -22,11 +22,7 @@ let build, nativeExecutable
 before(async () => {
   build = await mkdtemp(join(tmpdir(), 'masc-practice-region-native-'))
   nativeExecutable = join(build, 'music-arrangement')
-  const native = ['WaveArrangement', 'WaveLoopClock', 'SourceAudioClock', 'CaptureAudioClock', 'PulseAudioClock',
-    'PulseLoopClock', 'MidiTransport', 'UmpTransport', 'UmpOutput', 'UmpRegions', 'HybridMidiTransport', 'UmpLoopTransport', 'UmpState']
-  await execute('xcrun', ['swiftc', '-parse-as-library', '-D', 'MIDI_LIBRARY', '-O',
-    ...native.map(name => fileURLToPath(new URL(`../native/${name}.swift`, import.meta.url))),
-    '-o', nativeExecutable, '-framework', 'AVFoundation', '-framework', 'CoreAudio', '-framework', 'CoreMIDI'])
+  await compileProgram('music-arrangement', nativeExecutable)
 })
 after(async () => { if (build) await rm(build, { recursive: true, force: true }) })
 

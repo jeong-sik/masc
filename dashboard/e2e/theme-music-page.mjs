@@ -118,10 +118,18 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       return route.fulfill({ status: 400 })
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
+    // Chromium can deliver a resize loop as a window error without a
+    // Playwright pageerror. Include these errors in both studio sessions.
+    const reported = await page.evaluateHandle(() => {
+      const messages = []
+      window.addEventListener('error', event => messages.push(event.message))
+      return messages
+    })
     if (exercise) {
       await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory, fonts)
       assert(fonts.length > 0, 'Choosing notes must reach the player and request an instrument')
       assert.deepEqual(errors, [])
+      assert.deepEqual(await reported.jsonValue(), [])
       return
     }
     const app = page.locator('.rt-music-studio .music-studio')
@@ -222,6 +230,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     await checkMeasureRepeats(page, app, el, gp, directory)
     assert.deepEqual(imports.slice(beforeRepeats).map(item => item.name), ['Repeats.gp'])
     assert.deepEqual(errors, [])
+    assert.deepEqual(await reported.jsonValue(), [])
   } catch (error) {
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
     await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })

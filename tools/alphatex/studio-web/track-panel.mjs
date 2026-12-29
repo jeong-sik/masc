@@ -6,17 +6,21 @@ export function trackPanel(ui, { list, repaint }) {
   for (const control of [toggle, grip]) control.setAttribute('aria-controls', tracks.id)
   const direction = () => area.classList.contains('is-scoring') ? -1 : 1
   let drag, requested, offset = 0
-  let gripWasVisible = false, restoring = false
+  let multiple = false, gripWasVisible = false, restoring = false
   function sizes() {
     const row = tracks.querySelector('.ms-track-row')?.offsetHeight ?? 0
     return { row, limit: Math.max(row, Math.min(tracks.scrollHeight, Math.round(area.clientHeight / 2))) }
   }
   function layout() {
-    if (tracks.hidden) return
+    if (tracks.hidden || !multiple) return
     const { row, limit } = sizes()
-    grip.hidden = !row || limit <= row
-    if (grip.hidden) return
+    if (!row) return
+    if (limit <= row) {
+      grip.hidden = true
+      return
+    }
     const height = tracks.clientHeight
+    grip.hidden = false
     grip.setAttribute('aria-valuemin', String(row))
     grip.setAttribute('aria-valuemax', String(limit))
     grip.setAttribute('aria-valuenow', String(Math.min(limit, height)))
@@ -80,10 +84,19 @@ export function trackPanel(ui, { list, repaint }) {
     // In score view the list itself can also be below the visible editor.
     tracks.querySelector('.ms-track-row.is-selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
-  // The track list and grip both change the space left for the score.
-  // Wait for layout before restoring scroll and drawing the canvases.
+  // A grip appearing or disappearing changes the score's height. The
+  // score and the track list can have observers at the same depth.
+  // Finish resize delivery before changing the space left to the score.
+  let frame = null
   const observer = new ResizeObserver(() => {
-    layout()
+    if (frame === null && multiple && !tracks.hidden) {
+      frame = requestAnimationFrame(() => {
+        frame = null
+        layout()
+      })
+    }
+    // Restore the list before its first visible paint, including a
+    // rapid collapse and reopen when the final size hasn't changed.
     if (!restoring || !tracks.clientHeight) return
     restoring = false
     if (offset === null) showAddedTrack()
@@ -96,6 +109,15 @@ export function trackPanel(ui, { list, repaint }) {
   // without resizing the scrollport. Watch the content as well.
   observer.observe(list)
   return {
+    // The first paint of a new project should already have the right
+    // row for the grip. Counting tracks doesn't require a layout read.
+    setTrackCount(count) {
+      const several = count > 1
+      if (several === multiple) return
+      multiple = several
+      gripWasVisible = multiple
+      grip.hidden = tracks.hidden || !multiple
+    },
     reset() {
       offset = 0
       tracks.scrollTop = 0
@@ -107,6 +129,9 @@ export function trackPanel(ui, { list, repaint }) {
       if (restoring) offset = null
       else showAddedTrack()
     },
-    close() { observer.disconnect() },
+    close() {
+      observer.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
+    },
   }
 }

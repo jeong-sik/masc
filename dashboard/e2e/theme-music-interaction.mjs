@@ -168,6 +168,21 @@ export async function checkInteraction(page, app, directory, fonts) {
   await lanes.nth(tracks - 1).waitFor({ state: 'attached' })
   await source.locator('svg').first().waitFor()
   assert.equal(await lanes.count(), tracks)
+  const firstInk = await source.locator(':scope > svg path').first().evaluateHandle(path => path)
+  try {
+    for (const part of [2, 1]) {
+      const finish = await observeGesture(app)
+      try {
+        await rows.locator('.ms-track-row').nth(part - 1).locator('button[aria-current]').click()
+        assert.equal(await el('trackName').innerText(), 'Part ' + part)
+        assert.equal(await source.evaluate(host => host.scrollTop), 0)
+        assert.equal(await firstInk.evaluate(path => path.isConnected), part === 1)
+      } finally {
+        console.info('MUSIC_TRACK_SWITCH', JSON.stringify({ part, ...await finish() }))
+      }
+    }
+  } finally { await firstInk.dispose() }
+  await page.keyboard.press('Escape')
   const position = {
     source: await wheel(page, source, 610),
     down: await wheel(page, rows, 1200),

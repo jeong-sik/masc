@@ -1270,7 +1270,7 @@ export function mountStudio(host, bridge) {
     updateControl(ui.rest, { disabled: locked })
     drawNotation()
   }
-  function drawScore() {
+  function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
@@ -1287,7 +1287,7 @@ export function mountStudio(host, bridge) {
       ui.score.append(scoreCursor)
       written = { score, index, profile: ui.profile.value, colors, width }
       lastBar = null
-      updateTime(tick)
+      if (updateCursor) updateTime(tick)
     }
   }
   function updateProposalPanel() {
@@ -1353,8 +1353,9 @@ export function mountStudio(host, bridge) {
   }
   function chooseTrack(id, at) {
     selectTrack(id, at)
-    render()
-    drawScore()
+    // Read the source width before changing the toolbar and track list.
+    // The width observer handles a different final size after layout.
+    try { drawScore(false) } finally { render() }
   }
   function updateArrangement() {
     if (!song) return
@@ -1384,12 +1385,14 @@ export function mountStudio(host, bridge) {
       }
       return items
     }
+    const tracks = all()
+    panel.setTrackCount(tracks.length)
     arrangement.draw({
       range,
       bars: song.bars,
       meters: timing.meters,
       ppq: song.ppq,
-      tracks: all(),
+      tracks,
       selected: selectedTrack,
       solo: soloed(),
       mute,
@@ -1523,7 +1526,6 @@ export function mountStudio(host, bridge) {
       panel.reset()
       for (const pane of [ui.document, ui.score, ui.paper]) pane.scrollTop = pane.scrollLeft = 0
     }
-    written = undefined
     song = s
     inspecting = false
     baseline = initialDraft(s)
@@ -1539,6 +1541,12 @@ export function mountStudio(host, bridge) {
     ui.warnings.open = false
     score = null
     written = undefined
+    // Clearing the original also releases its suspended track. An audio
+    // project won't replace that layout with another score.
+    scoreCursor = null
+    barBoxes.clear()
+    ui.score.replaceChildren()
+    sourceViewport.clear()
     if (s.kind === 'audio') {
       waveEditor.open(s.audio)
       return
@@ -1557,10 +1565,6 @@ export function mountStudio(host, bridge) {
     )
     resetLoop()
     anchor = null
-    scoreCursor = null
-    barBoxes.clear()
-    ui.score.replaceChildren()
-    sourceViewport.clear()
     const file = notationFile(song)
     if (song.kind === 'gp' && file) {
       try {

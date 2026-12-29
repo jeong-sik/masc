@@ -18,7 +18,8 @@ val read :
     When given a verification ID, keeps only rows for that submission and
     verdict. A per-file index of Task name hashes skips unchanged files
     that cannot contain the Task. Their damaged rows still count. Rows returned
-    to the caller are always read from storage. *)
+    to the caller are always read from storage. Both readers enumerate again
+    once if their file selection becomes invalid during a scan. *)
 
 val read_with_positions :
   Workspace_core.config -> task_id:string ->

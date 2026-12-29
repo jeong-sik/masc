@@ -1573,11 +1573,9 @@ let fold_all_day_file_paths_result t ~init ~f =
   visit_months init (List.rev months)
 ;;
 
-let iter_all_entries_result ?(on_file = ignore) t f =
+let iter_all_entries_result t f =
   fold_all_day_file_paths_result t ~init:()
-    ~f:(fun () path ->
-      on_file path;
-      iter_json_file_entries_result path f)
+    ~f:(fun () path -> iter_json_file_entries_result path f)
 ;;
 
 type directory_listing = (string * bool * string list) list
@@ -2300,6 +2298,16 @@ let fold_file_appended_complete_entries_result path =
 
 let fold_private_file_appended_entries_result path =
   fold_file_appended Direct path ~incomplete_tail:Include_final_line
+;;
+
+let fold_selected_private_file_result path ~init ~f =
+  let open Result.Syntax in
+  let* read = fold_file_appended Selected path ~incomplete_tail:Include_final_line
+      ~cursor:None ~init ~f in
+  match read with
+  | Appended ((complete, tail), cursor) ->
+    Ok (Option.fold ~none:complete ~some:(f complete) tail, cursor)
+  | Cursor_invalidated -> Error (appended_read_changed ~source:Selected path)
 ;;
 
 let find_committed_entry_result t select =

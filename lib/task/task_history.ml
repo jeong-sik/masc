@@ -37,17 +37,19 @@ let index_file path ~task_id ~visit =
         add (add tasks task) subject, malformed
   in
   let open Result.Syntax in
-  let* read = Dated_jsonl.fold_private_file_appended_entries_result path
-      ~cursor:None ~init:(Tasks.empty, 0) ~f:observe in
-  match read with
-  | Appended ((complete, tail), cursor) ->
-      (* A final row without its newline still contributes to this read.
-         The cursor stops before it, so it cannot justify a later skip. *)
-      let tasks, malformed = Option.fold ~none:complete ~some:(observe complete) tail in
-      Ok { cursor; tasks; malformed }
-  | Cursor_invalidated ->
-      Error (Dated_jsonl.Io_error
-        { operation = Check_selection; path; detail = "Task ledger file changed during read" })
+  let* (tasks, malformed), cursor =
+    Dated_jsonl.fold_selected_private_file_result path ~init:(Tasks.empty, 0) ~f:observe
+  in
+  Ok { cursor; tasks; malformed }
+;;
+
+(* An outbox replay may retouch a file even when the row is already there.
+   If the selected files change, start once more with fresh rows and ordinals.
+   A second invalidation or an actual storage failure reaches the caller. *)
+let with_selection read =
+  match read () with
+  | Error error when Dated_jsonl.needs_fresh_window error -> read ()
+  | result -> result
 ;;
 
 let scan ?verification_id (config : Workspace_core.config) ~task_id ~on_file ~project =
@@ -79,7 +81,8 @@ let scan ?verification_id (config : Workspace_core.config) ~task_id ~on_file ~pr
 ;;
 
 let read ?verification_id config ~task_id =
-  scan ?verification_id config ~task_id ~on_file:ignore ~project:Fun.id
+  with_selection (fun () ->
+    scan ?verification_id config ~task_id ~on_file:ignore ~project:Fun.id)
   |> Result.map (fun (changes, unreadable_rows) ->
     let changes =
       match verification_id with
@@ -98,6 +101,7 @@ let read ?verification_id config ~task_id =
 ;;
 
 let read_with_positions config ~task_id =
+  with_selection @@ fun () ->
   let day = ref "" and ordinal = ref 0 in
   let on_file path =
     let month = Filename.basename (Filename.dirname path) in

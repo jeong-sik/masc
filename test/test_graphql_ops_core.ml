@@ -749,6 +749,46 @@ let test_task_history_replaced_files () =
   | Ok _ -> Alcotest.fail "an old absence masked a replaced ledger file"
 ;;
 
+let test_task_history_changed_selection () =
+  with_workspace @@ fun ~base_path ~config ->
+  let task_id = add_history_task config in
+  write_ledger_day config ~day:5 [ transition ~task_id 1 ];
+  write_ledger_day config ~day:6 [ transition ~task_id 2; "{bad" ];
+  let path = ledger_day_path config ~day:6 in
+  let replacement = Filename.concat base_path "replacement" in
+  let replace n =
+    Out_channel.with_open_bin replacement (fun output ->
+      output_string output (verdict ~task_id n ^ "\n"));
+    Unix.rename replacement path
+  in
+  let reads = ref 0 in
+  let inspect acquired =
+    Dated_jsonl.For_testing.with_settled_read_contention ~path
+      ~contended:(fun () -> Alcotest.fail "no other writer")
+      ~acquired:(fun () -> incr reads; acquired ())
+  in
+  let recovered =
+    inspect (fun () -> if !reads = 1 then replace 3)
+      (fun () -> history_page ~config ~task_id 10)
+  in
+  Alcotest.(check (list int)) "discard the entire invalidated read" [ 3; 1 ]
+    (history_changes recovered);
+  Alcotest.(check int) "discard the previous damage count" 0
+    Yojson.Safe.Util.(recovered |> member "unreadableRows" |> to_int);
+  Alcotest.(check (list string)) "no stale ordinals in the resumed day"
+    (history_cursors (history_page ~config ~task_id 10)) (history_cursors recovered);
+  reads := 0;
+  let changed_twice =
+    inspect (fun () -> if !reads <= 2 then replace (3 + !reads))
+      (fun () -> Task.History.read config ~task_id)
+  in
+  match changed_twice with
+  | Error error when Dated_jsonl.needs_fresh_window error ->
+    Alcotest.(check int) "one retry on a changing file" 2 !reads
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  | Ok _ -> Alcotest.fail "a second invalidation must be visible"
+;;
+
 (* A Keeper and the screen read one history. *)
 let test_task_history_tool () =
   let open Yojson.Safe.Util in
@@ -813,6 +853,8 @@ let () =
             test_task_history_sparse_reads
         ; Alcotest.test_case "completed tails, replacements and unsafe files" `Quick
             test_task_history_replaced_files
+        ; Alcotest.test_case "discard partial rows and cursors if the file changes" `Quick
+            test_task_history_changed_selection
         ; Alcotest.test_case "the tool answers with the same changes" `Quick
             test_task_history_tool
         ] )

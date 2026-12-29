@@ -605,6 +605,14 @@ val fold_private_file_appended_entries_result :
     captured extent excludes writes still subject to rollback. Also returns
     the unterminated row, if nonblank, outside the accumulator and cursor. *)
 
+val fold_selected_private_file_result :
+  string -> init:'a -> f:('a -> recent_entry -> 'a) ->
+  ('a * append_cursor, read_error) result
+(** Scan a file selected by the dated inventory under the same locks as
+    {!fold_private_file_appended_entries_result}. Include any nonblank
+    final fragment in the result, but leave it out of the cursor. A file
+    that disappears or changes incompatibly invalidates the selection. *)
+
 val read_range : t -> since:string -> until:string -> Yojson.Safe.t list
 (** [read_range t ~since ~until] returns entries whose day-file falls
     within [[since, until]] (inclusive, format ["YYYY-MM-DD"]).
@@ -641,12 +649,12 @@ val fold_all_day_file_paths_result :
     the selected file or an existing cursor before using its contents. *)
 
 val iter_all_entries_result :
-  ?on_file:(string -> unit) -> t -> (recent_entry -> unit) -> (unit, read_error) result
+  t -> (recent_entry -> unit) -> (unit, read_error) result
 (** Stream every physical, non-empty JSONL row in chronological order. JSON
     syntax failures are delivered as {!Malformed_json} entries and do not stop
     iteration. The same closed layout and regular-file boundary as
     {!read_recent_result} applies; storage failures are returned explicitly.
-    Missing stores are empty. [on_file] receives each path before its rows. *)
+    Missing stores are empty. *)
 
 val iter_all_entries_with_path_result :
   t -> (path:string -> recent_entry -> unit) -> (unit, read_error) result

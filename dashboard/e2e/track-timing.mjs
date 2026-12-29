@@ -69,12 +69,12 @@ export async function trial(page, app, folder, mode, iteration) {
   const offset = await y()
   assert.ok(offset > 0)
   const clicks = []
-  for (let i = 0; i < 12; ++i) {
+  for (let i = 0; i < 48; ++i) {
     const opening = Boolean(i % 2)
     const stop = await observeGesture(app)
     await toggle.click()
     await frames()
-    const { dispatch, gaps, toPaint } = await stop()
+    const { dispatch, span, gaps, toPaint } = await stop()
     const elapsed = ['pointerdown', 'pointerup', 'click'].flatMap(k => dispatch[k]??[]).reduce((a, b) => a + b, 0)
     assert.equal(await toggle.getAttribute('aria-expanded'), String(opening))
     assert.equal(await list.isVisible(), opening)
@@ -84,7 +84,7 @@ export async function trial(page, app, folder, mode, iteration) {
       assert.equal(await height(), before)
       assert.equal(Number(await grip.getAttribute('aria-valuenow')), await list.evaluate(e => e.clientHeight))
     } else assert.ok(await height() > before)
-    clicks.push({opening,dispatch:+elapsed.toFixed(1),maxGap:+Math.max(...gaps,0).toFixed(1),paint:toPaint?.click??null})
+    clicks.push({opening,span:span==null?null:+span.toFixed(1),dispatch:+elapsed.toFixed(1),maxGap:+Math.max(...gaps,0).toFixed(1),paint:toPaint?.click??null})
   }
   console.info('STUDIO_TOGGLE ' + JSON.stringify({ mode, iteration, offset, before, resting, clicks }))
   const canvas = list.locator('.ms-track-lane canvas').last()

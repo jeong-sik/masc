@@ -23,7 +23,7 @@ export async function observeGesture(root) {
     const listener = new AbortController()
     const { signal } = listener
     const dispatch = {}, gaps = [], toPaint = {}
-    let start, previous, frame
+    let start, previous, frame, before, span, last
     // Event Timing includes input delay and rendering. Browsers round the
     // duration and omit short entries. An absent measurement is not zero.
     const collect = entries => {
@@ -40,6 +40,13 @@ export async function observeGesture(root) {
       previous = time
       frame = requestAnimationFrame(sample)
     }
+    function around() {
+      const now=performance.now()
+      if(start!==undefined&&span===undefined&&last!==undefined) span=now-last
+      last=now
+      before=requestAnimationFrame(around)
+    }
+    before=requestAnimationFrame(around)
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
       let began
       window.addEventListener(type, event => {
@@ -57,13 +64,14 @@ export async function observeGesture(root) {
       }, { signal })
     }
     return () => {
+      cancelAnimationFrame(before)
       listener.abort()
       if (frame !== undefined) cancelAnimationFrame(frame)
       if (timing) {
         collect(timing.takeRecords())
         timing.disconnect()
       }
-      return { dispatch, gaps, toPaint: timing ? toPaint : null }
+      return { dispatch, span, gaps, toPaint: timing ? toPaint : null }
     }
   })
   return async () => {

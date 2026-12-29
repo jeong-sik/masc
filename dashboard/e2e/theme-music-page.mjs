@@ -1,3 +1,4 @@
+import { compact } from './compact-tracks.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -60,11 +61,21 @@ export async function checkStudioPage(parent, options) {
   for (const [iteration,mode] of ['base','observe','observe','base','observe','base','base','observe'].entries()) {
     await studioSession(parent, { ...options, initial, mode }, (page,app,folder)=>trial(page,app,folder,mode,iteration))
   }
+  const sample=longScore('Short screen', 16)
+  const small=project({name:sample.name, data:sample.buffer.toString('base64')}, 'preview')
+  const issues=[]
+  for (const [width,height] of [[844,390],[667,375],[568,320]]) for (const view of ['source','roll','score']){
+     try{
+       await studioSession(parent,{ ...options, initial:small, mode:'observe',touch:true },(page,app)=>compact(page,app,width,height,view))
+     }catch(e){issues.push([width,height,view,e.message.slice(0,160)])}
+  }
+  console.info('COMPACT_PROBLEMS '+JSON.stringify(issues))
+  assert.deepEqual(issues,[])
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory, initial, mode }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, initial, mode, touch=false }, exercise) {
   const context = await parent.context().browser().newContext({
-    viewport: { width: 1512, height: 982 }, acceptDownloads: true,
+    viewport: touch ? {width:390,height:844}:{ width: 1512, height: 982 },hasTouch:touch,isMobile:touch,acceptDownloads:true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map([[initial.id, initial]])

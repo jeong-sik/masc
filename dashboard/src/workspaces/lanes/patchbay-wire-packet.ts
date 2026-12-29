@@ -9,22 +9,36 @@ export const previewStopLabel: Record<PreviewGateStop, string> = {
   dynamic: '미리보기 · 사건 확인 필요',
 }
 
-export function PatchbayPreviewStop({ path, stop, shelf }: {
+export const previewStopMark: Record<PreviewGateStop, string> = { closed: '×', dynamic: '?' }
+
+interface ShelfStop {
+  readonly mid: Point2D
+  readonly width: number
+}
+
+export function previewTag(stop: PreviewGateStop, compact: boolean, shelf?: ShelfStop) {
+  const label = compact ? previewStopMark[stop] : previewStopLabel[stop]
+  const width = compact ? 20 : Math.min(label.length * 11 + 12, shelf?.width ?? Infinity)
+  const x = shelf ? clamp(shelf.mid.x, width / 2, shelf.width - width / 2) : 0
+  return { x, y: shelf?.mid.y ?? 0, width, label }
+}
+
+export function PatchbayPreviewStop({ path, stop, shelf, compact }: {
   readonly path: string
   readonly stop: PreviewGateStop
-  readonly shelf?: { readonly mid: Point2D; readonly width: number }
+  readonly shelf?: ShelfStop
+  readonly compact: boolean
 }) {
-  const label = previewStopLabel[stop]
-  const width = Math.min(label.length * 11 + 12, shelf?.width ?? Infinity)
+  const { label, width, x, y } = previewTag(stop, compact, shelf)
   const motion = { offsetPath: `path("${path}")` }
-  const transform = shelf === undefined ? undefined
-    : `translate(${clamp(shelf.mid.x, width / 2, shelf.width - width / 2)}, ${shelf.mid.y})`
+  const transform = shelf === undefined ? undefined : `translate(${x}, ${y})`
   return html`
     <g className="pb-preview-stop" aria-hidden="true">
-      ${shelf !== undefined && html`<circle className="pb-preview-stop-pin pb-preview-stop-path" style=${motion} r="4" />`}
+      ${shelf !== undefined && html`<circle className="pb-preview-stop-pin"
+        cx=${shelf.mid.x} cy=${shelf.mid.y} r="4" />`}
       <g className=${shelf === undefined ? 'pb-cable-label pb-preview-stop-path' : 'pb-cable-label'}
         transform=${transform} style=${shelf === undefined ? motion : undefined}>
-        <rect x=${-width / 2} y="-10" width=${width} height="20" rx="4" />
+        <rect x=${-width / 2} y="-10" width=${width} height="20" rx=${compact ? 10 : 4} />
         <text textAnchor="middle" dominantBaseline="central">${label}</text>
       </g>
     </g>
@@ -35,10 +49,12 @@ export function PatchbayPreviewStop({ path, stop, shelf }: {
  * hours. The numeric curve belongs to this wire, with no shared path ID. */
 export function PatchbayWirePacket(props: {
   readonly path: string
+  readonly toMid?: string
   readonly testId: string
   readonly pulse: WirePulse
 }) {
   const { delayMs, durationMs, kind, stop } = props.pulse
+  const stopPath = stop === undefined ? undefined : props.toMid
   return html`
     <g
       className="pb-pulse-packet"
@@ -47,7 +63,8 @@ export function PatchbayWirePacket(props: {
       data-activity=${kind}
       data-preview-stop=${stop}
       style=${{
-        offsetPath: `path("${props.path}")`,
+        offsetPath: `path("${stopPath ?? props.path}")`,
+        '--pb-packet-end': stopPath === undefined ? undefined : '100%',
         animationDelay: `${delayMs}ms`,
         animationDuration: `${durationMs}ms`,
       }}

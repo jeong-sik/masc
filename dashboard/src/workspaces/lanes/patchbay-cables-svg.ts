@@ -28,7 +28,7 @@ import {
 } from '../../patchbay/patchbay-model'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { CableActivity } from './patchbay-cable-activity'
-import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel } from './patchbay-wire-packet'
+import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel, previewTag } from './patchbay-wire-packet'
 import type { PreviewGateStop } from './patchbay-signal-flow'
 import { clamp } from '../../components/common/pan-zoom'
 
@@ -81,6 +81,12 @@ function xy(point: Point2D): string {
   return `${fmt(point.x)} ${fmt(point.y)}`
 }
 
+type Caption = Point2D & { readonly width: number }
+
+function captionsOverlap(a: Caption, b: Caption) {
+  return Math.abs(a.y - b.y) < 22 && Math.abs(a.x - b.x) < (a.width + b.width) / 2 + 2
+}
+
 function cubicPointAndAngle(
   p0: Point2D,
   p1: Point2D,
@@ -115,6 +121,7 @@ export function computeCableGeometry(
   tensionLift: boolean,
 ): {
   readonly pathD: string
+  readonly toMid: string
   readonly mid: Point2D
   readonly arrow: { readonly x: number; readonly y: number; readonly deg: number }
   readonly isFeedback: boolean
@@ -131,25 +138,22 @@ export function computeCableGeometry(
     // enough room for the 20px label, its border and staggered neighbours.
     const inset = Math.min(12 + (laneIndex % 5) * 3, (corridor.bottom - corridor.top) / 2)
     const y = clamp(midPt.y, corridor.top + inset, corridor.bottom - inset)
-    if (y !== midPt.y) {
-      const mid = { x: midPt.x, y }
-      const before = { x: mid.x - dx / 4, y }
-      const after = { x: mid.x + dx / 4, y }
-      const exit = { x: from.x, y }
-      const entry = { x: to.x, y }
-      // SVG's S mirrors the handle before the join. At t = 0.68 the
-      // arrow is 36% of the way through the second cubic.
-      return {
-        pathD: `M ${xy(from)} C ${xy(exit)}, ${xy(before)}, ${xy(mid)} S ${xy(entry)}, ${xy(to)}`,
-        mid,
-        arrow: cubicPointAndAngle(mid, after, entry, to, 0.36),
-        isFeedback,
-      }
-    }
+    // Split at t = 1/2 (de Casteljau). The two halves can have very
+    // different lengths, so a stopped packet travels just the first path.
+    // Only flatten the join when we move it away from a jack bank.
+    const moved = y !== midPt.y
+    const mid = { x: midPt.x, y }
+    const exit = { x: from.x, y: moved ? y : (from.y + c1.y) / 2 }
+    const entry = { x: to.x, y: moved ? y : (to.y + c2.y) / 2 }
+    const bend = moved ? y : (c1.y + c2.y) / 2
+    const before = { x: mid.x - dx / 4, y: (exit.y + bend) / 2 }
+    const after = { x: mid.x + dx / 4, y: (entry.y + bend) / 2 }
+    const toMid = `M ${xy(from)} C ${xy(exit)}, ${xy(before)}, ${xy(mid)}`
     return {
-      pathD: `M ${xy(from)} C ${xy(c1)}, ${xy(c2)}, ${xy(to)}`,
-      mid: { x: midPt.x, y: midPt.y },
-      arrow: cubicPointAndAngle(from, c1, c2, to, 0.68),
+      pathD: `${toMid} S ${xy(entry)}, ${xy(to)}`,
+      toMid,
+      mid,
+      arrow: cubicPointAndAngle(mid, after, entry, to, 0.36),
       isFeedback,
     }
   }
@@ -373,21 +377,27 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   })
 
   // Paint captions after the cords without reordering their keyboard targets.
-  // If two tags would touch, keep the explicit selection. A preview and a
-  // closed gate have their own marks in the same spot as a delivery label.
+  // At a collision, prefer the stop reason, then selection, then hover.
+  const compact = props.previewStops.size > 1
+  const stops = props.previewStops.size === 0 ? [] : drawn.flatMap(item => {
+    const stop = props.previewStops.get(item.cable.id)
+    if (!stop) return []
+    const shelf = { mid: item.mid, width: layout.width }
+    return [{ item, stop, shelf, tag: previewTag(stop, compact, shelf) }]
+  })
   const caption = (item: typeof drawn[number] | undefined) => {
     if (!item || item.flowState === 'blocked' || props.previewStops.has(item.cable.id)) return null
     const delivery = cableDelivery(item.cable)
     const text = delivery?.kind === 'port' ? delivery.label
       : delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : '잘못된 연결'
-    const width = Math.max(54, text.replace(/\s+/g, '').length * 11 + 20)
+    const width = Math.max(54, text.replace(/\s+/g, '').length * 11 + 20) + 14
     const x = clamp(item.mid.x, width / 2, layout.width - width / 2)
-    return { id: item.cable.id, text, tone: item.tone, x, y: item.mid.y, width }
+    if (stops.some(({ tag }) => captionsOverlap(tag, { x, y: item.mid.y, width }))) return null
+    return { id: item.cable.id, text, tone: item.tone, x, y: item.mid.y, width, angle: item.arrow.deg }
   }
   const picked = caption(drawn.find(item => item.isSelected))
   const hover = caption(drawn.find(item => item.isHovered && !item.isSelected))
-  const overlap = picked && hover && Math.abs(picked.y - hover.y) < 22
-    && Math.abs(picked.x - hover.x) < (picked.width + hover.width) / 2 + 2
+  const overlap = picked && hover && captionsOverlap(picked, hover)
   const hasFocus = drawn.some((item) => item.isSelected || item.isHovered || item.isChipFocused)
 
   // Live rubber-band ghost cord when click-to-patch is armed.
@@ -429,6 +439,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     >
       ${drawn.map((item) => {
         const previewStop = props.previewStops.get(item.cable.id)
+        const captioned = item.cable.id === picked?.id || (!overlap && item.cable.id === hover?.id)
         const highlighted = item.isSelected || item.isHovered || item.isChipFocused || item.pulses !== undefined || previewStop !== undefined
         const dimmed = hasFocus && !highlighted
         const { flowState } = item
@@ -500,10 +511,11 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
                 testId=${`pb-shelf-${pulse.kind}-${item.cable.id}`}
                 pulse=${pulse}
                 path=${item.pathD}
+                toMid=${item.toMid}
               />
             `)}
 
-            ${previewStop === undefined && (isClosedGate
+            ${previewStop === undefined && !captioned && (isClosedGate
               ? html`
                   <g
                     className="pb-stop-mark"
@@ -575,17 +587,17 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         <g key=${tag.id} className=${`pb-cable-label pb-cable--${tag.tone}`}
           data-caption-for=${tag.id} aria-hidden="true" transform=${`translate(${fmt(tag.x)}, ${fmt(tag.y)})`}>
           <rect x=${fmt(-tag.width / 2)} y="-10" width=${fmt(tag.width)} height="20" rx="4" />
-          <text textAnchor="middle" dominantBaseline="central">${tag.text}</text>
+          <g className="pb-dir-arrow" transform=${`translate(${fmt(10 - tag.width / 2)}, 0) rotate(${fmt(tag.angle)})`}>
+            <polygon points="-4.4,-3.8 5.2,0 -4.4,3.8 -2.1,0" />
+          </g>
+          <text x="7" textAnchor="middle" dominantBaseline="central">${tag.text}</text>
         </g>
       `)}
-      ${props.previewStops.size > 0 && drawn.map(item => {
-        const stop = props.previewStops.get(item.cable.id)
-        return stop && html`
-          <g key=${item.cable.id} data-preview-for=${item.cable.id}>
-            <${PatchbayPreviewStop} path=${item.pathD} stop=${stop} shelf=${{ mid: item.mid, width: layout.width }} />
-          </g>
-        `
-      })}
+      ${stops.map(({ item, stop, shelf }) => html`
+        <g key=${item.cable.id} data-preview-for=${item.cable.id}>
+          <${PatchbayPreviewStop} path=${item.pathD} stop=${stop} compact=${compact} shelf=${shelf} />
+        </g>
+      `)}
     </svg>
   `
 }

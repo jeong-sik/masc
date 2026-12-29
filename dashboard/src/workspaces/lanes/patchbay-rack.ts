@@ -120,7 +120,7 @@ import { usePatchSaves, type LatestRack } from './patchbay-rack-save'
 import { rackScopeOf, type RackMode, type RackView } from './patchbay-rack-scope'
 import { BottomShelf, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
 import { useRackSignals } from './patchbay-rack-signals'
-import { TracePicker, WiringGuide } from './patchbay-rack-workspace'
+import { PreviewBranches, TracePicker, WiringGuide } from './patchbay-rack-workspace'
 import { useRackSnapshot } from './patchbay-rack-snapshot'
 import { drawnCableStates, patchListLines, readPatchStatus } from './patchbay-rack-status'
 import { useRackSync } from './patchbay-rack-sync'
@@ -561,6 +561,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
     drawn: chassisEl !== null,
     mountedRef,
   })
+
+  const previewStops = useMemo(() => {
+    const stops = preview.stoppedCables
+    if (stops.size === 0 || visibleCables === cables) return stops
+    const visible = new Set(visibleCables.map(c => c.id))
+    return new Map([...stops].filter(([id]) => visible.has(id)))
+  }, [preview.stoppedCables, visibleCables, cables])
 
   /* ── What the reader can do to the patch, the groups and a preset ── */
 
@@ -1433,7 +1440,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 hoveredCableId=${focus.hoveredCableId}
                 onHoverCable=${focus.setHoveredCableId}
                 activity=${activity}
-                previewStops=${preview.stoppedCables}
+                previewStops=${previewStops}
                 workByCable=${workByCable}
                 onOpenTriggerWizard=${canMutateWebhooks
                   ? () => webhooks.openDrawer(webhooks.drawer.target ?? undefined, 'wizard')
@@ -1528,7 +1535,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 unsavedCableIds=${wiring.unsavedIds}
                 ghostWire=${connection.ghostWire}
                 activity=${activity}
-                previewStops=${preview.stoppedCables}
+                previewStops=${previewStops}
                 workByCable=${workByCable}
                 layoutSignature=${shelfLayoutSignature({
                   mode: shown.mode,
@@ -1546,6 +1553,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onHoverCable=${focus.setHoveredCableId}
               />
             </div>
+            `}
+            ${rackView !== 'diagram' && previewStops.size > 1 && html`
+              <${PreviewBranches} picked=${selectedCableId} onPick=${toggleRackCable}
+                choices=${visibleCables.flatMap(cable => {
+                  const stop = previewStops.get(cable.id)
+                  return stop === undefined ? [] : [{
+                    id: cable.id, label: describeCableFlow(cable, groupNameById, utilById), stop,
+                  }]
+                })} />
             `}
             ${inspecting && html`
               <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"

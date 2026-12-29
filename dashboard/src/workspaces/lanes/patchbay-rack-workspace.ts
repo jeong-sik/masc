@@ -1,7 +1,27 @@
 import { html } from '../../lib/html'
 import { rejectReasonCode, type JackCompatibility, type PatchbayCable } from '../../patchbay/patchbay-model'
 import type { ChangeEvent, Ref } from 'react'
+import type { PreviewGateStop } from './patchbay-signal-flow'
+import { previewStopLabel, previewStopMark } from './patchbay-wire-packet'
 import './patchbay-rack-workspace.css'
+
+/** Separate the reasons of branches that may stop at the same point. */
+export function PreviewBranches({ choices, picked, onPick }: {
+  readonly choices: readonly { id: string; label: string; stop: PreviewGateStop }[]
+  readonly picked: string | null
+  readonly onPick: (id: string) => void
+}) {
+  return html`
+    <div className="pb-preview-branches" role="group" aria-label="미리보기에서 멈춘 연결">
+      ${choices.map(({ id, label, stop }) => html`
+        <button key=${id} className="pb-btn" type="button" aria-pressed=${id === picked} onClick=${() => onPick(id)}>
+          <strong><span aria-hidden="true">${previewStopMark[stop]}</span> ${previewStopLabel[stop]}</strong>
+          <span>${label}</span>
+        </button>
+      `)}
+    </div>
+  `
+}
 
 /** The guide points to the same sockets used by click, keyboard and drag. */
 export function WiringGuide({ source, receiver, cable, onFocusJack, onInspect, onDrop, onDismiss }: {

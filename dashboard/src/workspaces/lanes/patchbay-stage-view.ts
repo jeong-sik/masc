@@ -870,7 +870,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                         path=${d}
                       />
                     `)}
-                    ${previewStop !== undefined && html`<${PatchbayPreviewStop} path=${d} stop=${previewStop} />`}
+                    ${previewStop !== undefined && html`<${PatchbayPreviewStop} path=${d} stop=${previewStop}
+                      compact=${(previewStops?.size ?? 0) > 1} />`}
                     <circle className="pb-stage-plug-ring" cx=${from.x} cy=${from.y} r="5.2" />
                     <circle className="pb-stage-plug-dot" cx=${from.x} cy=${from.y} r="3" />
                     <circle className="pb-stage-plug-ring" cx=${to.x} cy=${to.y} r="5.2" />

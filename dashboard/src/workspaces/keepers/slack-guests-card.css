@@ -23,6 +23,7 @@
   background: var(--color-status-ok);
 }
 
+.sg-status[data-tone="neutral"] .sg-now::before { background: currentColor; }
 .sg-status[data-tone="warn"] .sg-now::before { background: var(--color-status-warn); }
 
 .sg-checks {

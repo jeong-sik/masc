@@ -9,8 +9,8 @@ import { formatDuration } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { patchbayPath, settingsConnectorsPath } from '../../routes/paths'
-import { currentRoute, keeperTabAddress, navigate } from '../../routes/router'
-import { pendingApprovals, pendingGateApprovals, pushShellToast } from '../../shell/shell-state'
+import { keeperTabAddress, navigate, type ResolvedRoute } from '../../routes/router'
+import { hitlSourceStatus, pendingApprovals, pendingGateApprovals, pushShellToast } from '../../shell/shell-state'
 import { chatApprovalsOf } from './keeper-chat-approvals'
 import {
   listSlackGuests,
@@ -31,6 +31,7 @@ import { isMoot } from '../../core/transport'
 
 export interface SlackGuestsCardProps {
   readonly keeperName: string
+  readonly route: ResolvedRoute
   /** The Keeper is known to have no Slack bot, so nobody can be registered yet. */
   readonly noBot?: boolean
 }
@@ -65,10 +66,9 @@ function HeldFor({ since }: { readonly since: number }) {
   return html`<p className="kp-wrap-text">${words.heldFor(formatDuration(Math.max(0, nowSecondsSignal.value - since)))}</p>`
 }
 
-/** Keeps the page's own id and query: a person's Keeper is addressed by them. */
-function openChat(keeperName: string): void {
-  const { workspace, entityId, query } = currentRoute.peek()
-  navigate(keeperTabAddress(workspace === 'keepers' && entityId ? entityId : keeperName, query, 'chat'))
+/** The page's own id when there is one: a person's Keeper is addressed by it and by its roster. */
+function chatAddress(keeperName: string, { workspace, entityId, query }: ResolvedRoute): string {
+  return keeperTabAddress(workspace === 'keepers' && entityId ? entityId : keeperName, query, 'chat')
 }
 
 /** What a guest's request meets between the Keeper and the answer. */
@@ -105,11 +105,11 @@ function stillPending(guests: SlackGuests, code: SlackGuestCode | null): boolean
       && invitation.issuedAtMs === ref.issuedAtMs && invitation.expiresAtMs === ref.expiresAtMs)
 }
 
-export function SlackGuestsCard({ keeperName, noBot }: SlackGuestsCardProps): ReactElement {
-  return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} noBot=${noBot} />`
+export function SlackGuestsCard({ keeperName, noBot, route }: SlackGuestsCardProps): ReactElement {
+  return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} noBot=${noBot} route=${route} />`
 }
 
-function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactElement | null {
+function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps): ReactElement | null {
   const [read, setRead] = useState<Read>({ kind: 'loading' })
   const [busy, setBusy] = useState<Busy | null>(null)
   const [confirming, setConfirming] = useState<Removal | null>(null)
@@ -419,6 +419,11 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
   const status = held ?? (guests && slackGuestStatus(guests))
   const guestPath = guests?.guestPath
   const path = guestPath?.state
+  const { approvals, gate } = hitlSourceStatus.value
+  const checkingApprovals = status?.tone === 'ok' && path === 'open'
+  const approvalsFailed = checkingApprovals && (approvals.kind === 'failed' || gate.kind === 'failed')
+  const approvalsUnread = checkingApprovals && (approvals.kind === 'unread' || gate.kind === 'unread')
+  const tone = approvalsFailed ? 'warn' : approvalsUnread ? 'neutral' : status?.tone
   const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
   const patchbayLink = html`
     <a className="btn-ghost btn-sm" href=${`#${patchbayPath()}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
@@ -433,12 +438,14 @@ function OwnerPanel({ keeperName, noBot = false }: SlackGuestsCardProps): ReactE
         </button>
       </div>
       ${status && html`
-        <div className="sg-status" role="status" data-testid="slack-guest-status" data-tone=${status.tone}>
+        <div className="sg-status" role="status" data-testid="slack-guest-status" data-tone=${tone}>
           <strong className="sg-now kp-wrap-text">${status.now}</strong>
           ${status.next !== null && html`<p className="kp-wrap-text">${status.next}</p>`}
+          ${approvalsFailed && html`<p className="kp-wrap-text">${words.approvalsUnavailable}</p>`}
           ${held && heldSince !== null && html`<${HeldFor} since=${heldSince} />`}
           ${held && html`
-            <button type="button" className="btn-primary btn-sm" data-action="open-approvals" onClick=${() => openChat(keeperName)}>
+            <button type="button" className="btn-primary btn-sm" data-action="open-approvals"
+              onClick=${() => { navigate(chatAddress(keeperName, route)) }}>
               ${words.openApprovals}
             </button>
           `}

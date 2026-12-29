@@ -223,7 +223,8 @@ let row purpose path item =
       in
       match purpose, parsed with
       | Display, Error _ -> Ok [{content = Unread (kind child); style = plain}]
-      | (Display | Post), result -> result) in
+      | Display, (Ok _ as result) -> result
+      | Post, result -> result) in
     Listing { ordered; offset; indent; items }
   | _ -> error (path ^ ".type") "requires a section, quote, list or preformatted element"
 

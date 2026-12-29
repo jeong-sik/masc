@@ -104,6 +104,8 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/test_radio_show_songs.py",
             "addons/tests/test_radio_recording_decider.py",
             "addons/tests/test_radio_canonical_recordings.py",
+            "addons/tests/test_radio_broadcast_station.py",
+            "config/patch-templates/preset-broadcast-station/patch.toml",
             "addons/tests/test_radio_station_in_ocaml.py",
             "addons/tests/test_radio_store_in_ocaml.py",
             "addons/tests/test_radio_catalog_in_ocaml.py",
@@ -155,7 +157,6 @@ class RadioWebInputs(unittest.TestCase):
 
     def test_paths_the_radio_tests_do_not_read(self) -> None:
         for path in (
-            "addons/tests/test_radio_broadcast_station.py",
             "addons/tests/radio_weather.test.cjs",
             "bin/main_eio.ml",
             "bin/masc_radio_recording_other.ml",

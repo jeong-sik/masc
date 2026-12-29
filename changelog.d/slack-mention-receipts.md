@@ -11,8 +11,8 @@
 
 ### Upgrade notes
 
-- Patchbay stores a generation with each Slack mention list. The first save
-  of an unversioned list starts a new grant. Finish pending replies before
-  that save. Older releases with Slack mention support ignore the metadata
-  comment and retain the list and other cables. They do not check generations
-  and drop the comment on save. Finish pending replies before downgrading.
+- Patchbay stores a generation with each Slack mention list. A list with no
+  identity starts a new grant on save or first matching ingress. Rechecks
+  cannot issue a grant. Older releases with Slack mention support ignore the
+  metadata comment and retain the list and other cables. They drop the comment
+  on save. Finish pending replies before both downgrade and re-upgrade.

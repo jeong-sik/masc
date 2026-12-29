@@ -305,6 +305,13 @@ type cable_read_error = Storage_unavailable | Wiring_rejected
 (** An I/O failure may clear on another delivery. Invalid or conflicting
     wiring needs a configuration change. Neither authorizes a request. *)
 
+val register_mentions_locked :
+  config_root:string -> patch_doc -> (unit, cable_read_error) result
+(** With the patches lock held, prepend the storage header to the matching
+    enabled operator patch only if it has unregistered mention lists. Write
+    no editable fields. Always read the current route again after success,
+    since a concurrent editor may already have changed the file. *)
+
 type cable_scan
 (** One request's directory read, including evidence from refused files.
     Never reuse across admission, turn start or delivery. *)

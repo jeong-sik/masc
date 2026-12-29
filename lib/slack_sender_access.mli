@@ -132,7 +132,10 @@ val decide
 (** Read the decision and private authorization together. Only a direct
     mention of the receiving app in a channel may consult the operator's
     mention list. A saved reference binds that decision to its owner,
-    writer, channel, cable and the lifetime of the stored selection. *)
+    writer, channel, cable and the lifetime of the stored selection.
+    [direct_mention:true] is for fresh ingress only. If the matching
+    operator list has no identity, this establishes one under the patches
+    lock before issuing any reference. Rechecks never issue identities. *)
 val decide_with_registration
   :  ?direct_mention:bool
   -> Runtime_account_access.keeper_access_environment

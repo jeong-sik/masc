@@ -11,8 +11,8 @@ val to_value : t -> string
 val allows : t -> channel_id:string -> user_id:string -> bool
 
 val generation : t -> string option
-(** Identity issued by the patch store, absent from drafts and lists
-    written outside the store. *)
+(** Identity issued by the patch store. Drafts and unregistered lists
+    have none. A saved request must always carry an issued identity. *)
 
 val restore_generation : t -> string -> (t, string) result
 (** Read the generation on the stored cable. *)

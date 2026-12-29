@@ -70,22 +70,6 @@ let ensure_dir dir =
       Error (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
   | exception Sys_error msg -> Error msg
 
-let with_patches_lock ~config_root (f : unit -> 'a) : ('a, string) result =
-  let lock_path =
-    File_lock_eio.lock_file_path (Patchbay_toml.patches_dir ~config_root)
-  in
-  match File_lock_eio.with_durable_lock_observed ~lock_path f with
-  | File_lock_eio.Lock_not_acquired err ->
-      Error (File_lock_eio.durable_lock_error_to_string err)
-  | File_lock_eio.Body_completed { value; release_error } ->
-      (match release_error with
-      | None -> ()
-      | Some err ->
-          Log.Keeper.warn
-            "patchbay_patch_store: patches lock release warning lock=%s: %s"
-            lock_path (File_lock_eio.durable_lock_error_to_string err));
-      Ok value
-
 type regular_file_read =
   | File_absent
   | File_contents of string
@@ -457,7 +441,7 @@ let submit ~publish ~(config : Workspace_utils.config)
       | Error detail -> Save_storage_failure (storage Make_config_dir detail)
       | Ok () -> (
           let write_res =
-            with_patches_lock ~config_root (fun () ->
+            Patchbay_patch_files.with_lock ~config_root (fun () ->
                 let replacing (doc : Patchbay_toml.patch_doc) =
                   Ok
                     ( Some doc,
@@ -633,7 +617,7 @@ let delete ~(config : Workspace_utils.config)
             (Printf.sprintf "%s is not a directory" config_root)
       | (_ : Unix.stats) -> (
           match
-            with_patches_lock ~config_root (fun () ->
+            Patchbay_patch_files.with_lock ~config_root (fun () ->
                 let remove existing =
                   match expected_revision, existing with
                   | None, _ -> unlink_patch_file ~config_root ~id:valid_id

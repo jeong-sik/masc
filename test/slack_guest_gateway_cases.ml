@@ -283,11 +283,14 @@ let save_mention_document (rig : Rig.t) toml =
   | Save_storage_failure _ -> fail "guest path could not be stored"
 ;;
 
-let read_mention_document (rig : Rig.t) =
+let mention_file (rig : Rig.t) =
   let base_path = rig.fixture.base_path in
   let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-  let path = Patchbay_toml.patch_file_path ~config_root ~id:mention_patch_id in
-  In_channel.with_open_bin path In_channel.input_all
+  Patchbay_toml.patch_file_path ~config_root ~id:mention_patch_id
+;;
+
+let read_mention_document rig =
+  In_channel.with_open_bin (mention_file rig) In_channel.input_all
 ;;
 
 let mention_patch rig ~enabled ~selection =
@@ -409,6 +412,59 @@ let mention_receipts_follow_patch_reads () =
       (List.for_all (String.equal "zone unreadable") (judged_at_turn_start rig)));
   check bool "unchanged registration still usable after recovery" true
     (List.for_all (String.equal "guest") (judged_at_turn_start rig))
+;;
+
+let registration_after_an_unversioned_save () =
+  Rig.with_rig @@ fun rig ->
+  let id = mention_patch_id in
+  let selection = "writer:guest;slack_mention:C123:U0ROBOT" in
+  mention_patch rig ~enabled:true ~selection;
+  let stored () = Result.get_ok (Patchbay_toml.parse_stored ~id (read_mention_document rig)) in
+  let issued () = List.exists (fun (c : Patchbay_signal.cable) ->
+    Option.is_some (Option.bind (Patchbay_signal.slack_mentions c.filter)
+      Patchbay_slack_mentions.generation)) (stored ()).cables in
+  let send ts = Rig.receipt_label (rig.with_bot (bot_mention ts)) in
+  let environment = Runtime_account_access.keeper_access_environment () in
+  let may_post = Slack_sender_access.may_post_guest_reply environment ~keeper:Rig.keeper
+      ~app_workspace:(Some Rig.team) in
+  check string "first registration" "durable" (send "1710000000.000830");
+  rig.drain ();
+  let prior = (List.hd !(rig.asked)).delivery.continuation_channel in
+  (* The preceding writer saved only the editable document. Its in-flight
+     reference used the same selection but did not identify a grant. *)
+  let body = Patchbay_toml.to_toml_string (stored ()) in
+  Result.get_ok (Fs_compat.save_file_atomic (mention_file rig) body);
+  let place = Slack_sender_access.Channel { team_id = Some Rig.team; channel_id = Rig.channel } in
+  let _, owner = Slack_sender_access.decide_with_registration environment ~keeper:Rig.keeper
+      ~sender_team_id:(Some Rig.team) ~sender_user_id:"U0ADMIN1" ~place in
+  let fields = [ "masc.slack.mention.v1"; Option.get owner; Rig.keeper; "AOWN"; Rig.team;
+                 Rig.channel; Rig.robot; id; "receive"; selection ] in
+  let v1 = Agent_core_sha256.hex (Yojson.Safe.to_string
+    (`List (List.map (fun value -> `String value) fields))) in
+  let unversioned = Keeper_continuation_channel.slack ~sender_team_id:(Some Rig.team)
+      ~team_id:(Some Rig.team) ~channel_id:Rig.channel ~thread_ts:(Some "1710000000.000831")
+      ~user_id:Rig.robot |> Result.get_ok in
+  let unversioned = Result.get_ok (Keeper_continuation_channel.with_slack_registration unversioned v1) in
+  let stale () =
+    List.iter (fun route ->
+      check string "no stale turn" "refused" (writer_label
+        (Keeper_chat_writer.of_route ~keeper_name:Rig.keeper (Some route)));
+      check bool "no stale post" false (may_post route))
+      [prior; unversioned]
+  in
+  stale ();
+  check string "unlisted writer" "bot_echo"
+    (Rig.receipt_label (rig.with_bot (bot_mention ~user:"UOTHER" "1710000000.000832")));
+  check bool "neither rechecks nor other writers issue a grant" false (issued ());
+  let left, right = Eio.Fiber.pair
+    (fun () -> send "1710000000.000833") (fun () -> send "1710000000.000834") in
+  check (pair string string) "both threads admitted" ("durable", "durable") (left, right);
+  rig.drain ();
+  check bool "the new identity is durable" true (issued ());
+  check (list string) "both threads share the new grant" ["refused"; "guest"; "guest"]
+    (judged_at_turn_start rig);
+  check bool "new answer" true (may_post (List.hd !(rig.asked)).delivery.continuation_channel);
+  stale ()
 ;;
 
 let a_mention_grant_has_one_lifetime () =
@@ -610,6 +666,7 @@ let cases =
   ; test_case "one listed bot handoff in a Slack thread" `Quick bot_handoff
   ; test_case "ACK follows patch read and recovery" `Quick mention_receipts_follow_patch_reads
   ; test_case "older TOML reader keeps the list and reply" `Quick older_reader_keeps_the_list_and_reply
+  ; test_case "fresh admission after an unversioned save" `Quick registration_after_an_unversioned_save
   ; test_case "one lifetime per effective mention selection" `Quick a_mention_grant_has_one_lifetime
   ; test_case "a G id needs Slack channel facts" `Quick channels_are_not_group_messages
   ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations

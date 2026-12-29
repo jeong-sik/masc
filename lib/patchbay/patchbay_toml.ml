@@ -2388,6 +2388,37 @@ let check_save ~config_root ~caller ~existing ~group_members ~is_operator_keeper
     ~is_operator_keeper ~receiver doc
   |> Result.map (fun ((_ : string), (_ : string)) -> ())
 
+let replace_patch_file path rendered =
+  let forget () = File_version_cache.Strict.forget patch_doc_cache path in
+  forget ();
+  Fun.protect ~finally:forget (fun () -> Fs_compat.save_file_atomic path rendered)
+
+let register_mentions_locked ~config_root (observed : patch_doc) =
+  let open Result.Syntax in
+  let* id = Result.map_error (fun _ -> Wiring_rejected) (validate_patch_id observed.id) in
+  let path = patch_file_path ~config_root ~id in
+  match read_regular_file path with
+  | File_error _ -> Error Storage_unavailable
+  | File_not_regular _ -> Error Wiring_rejected
+  | File_absent -> Ok ()
+  | File_contents content ->
+    let* current = Result.map_error (fun _ -> Wiring_rejected) (parse_stored ~id content) in
+    let needs_identity (c : Patchbay_signal.cable) =
+      Option.fold ~none:false
+        ~some:(fun allow -> Option.is_none (Patchbay_slack_mentions.generation allow))
+        (Patchbay_signal.slack_mentions c.filter)
+    in
+    if current.enabled && has_operator_authority current
+       && List.exists needs_identity current.cables && current = observed
+    then
+      (* Use the actual file, never the observed document, as the body.
+         Keep operator formatting, comments and all other cables. *)
+      let rendered = Patchbay_slack_generations.encode ~previous:[] ~cables:current.cables content in
+      let* (_ : patch_doc) = Result.map_error (fun _ -> Wiring_rejected)
+          (parse_stored ~id rendered) in
+      Result.map_error (fun _ -> Storage_unavailable) (replace_patch_file path rendered)
+    else Ok ()
+
 let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keeper
     ~receiver doc =
   match
@@ -2410,11 +2441,6 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
           Error (Save_storage_failed { step = Make_patches_dir; detail = msg })
       | () ->
           let path = patch_file_path ~config_root ~id:valid_id in
-          File_version_cache.Strict.forget patch_doc_cache path;
-          Fun.protect
-            ~finally:(fun () -> File_version_cache.Strict.forget patch_doc_cache path)
-            (fun () ->
-              Result.map_error
-                (fun detail ->
-                  Save_storage_failed { step = Write_patch_file; detail })
-                (Fs_compat.save_file_atomic path rendered)))
+          Result.map_error
+            (fun detail -> Save_storage_failed { step = Write_patch_file; detail })
+            (replace_patch_file path rendered))

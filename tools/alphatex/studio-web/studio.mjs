@@ -5,7 +5,7 @@ import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
-import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName, rollRows } from './piano-roll.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { trackPanel } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
@@ -665,7 +665,7 @@ export function mountStudio(host, bridge) {
   })
   const panel = trackPanel(ui, arrangement)
   const sourceViewport = originalViewport(ui.score)
-  const rows = () => octaves * 12 + 1
+  const rows = () => rollRows(octaves)
   const centered = pitch => clamp(pitch + octaves * 6, rows() - 1, 127)
   ui.zoom.title = 'Alt + 휠 확대·축소 · Shift + 휠 가로 이동 · F 선택 위치 · Shift + 방향키 길이·옥타브'
   const roll = pianoRoll(ui.roll, palette, {
@@ -674,8 +674,9 @@ export function mountStudio(host, bridge) {
       const pitch = lead()?.pitch ?? entry?.pitch ?? high - octaves * 6
       octaves = octaves === 2 ? 1 : 2
       high = centered(pitch)
-      roll.viewport(first, high, span(), rows())
+      roll.viewport(first, high, span(), octaves)
       roll.focus()
+      if (octaves === 1) roll.reveal()
     },
     page: direction => panRoll(direction * span()),
     pan: panRoll,
@@ -684,7 +685,8 @@ export function mountStudio(host, bridge) {
       show(at?.tick ?? tick, at?.pitch ?? high)
       roll.viewport(first, high, span())
     },
-    interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
+    interrupted: reason => message(notices(reason === 'layout'
+      ? '건반 위치나 크기가 바뀌어 끌기를 취소했습니다.' : '편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: note => editFromRoll(() => addNote(note)),
     pick(ids, audition) {
       if (busy) return
@@ -1290,7 +1292,7 @@ export function mountStudio(host, bridge) {
       beats: span(),
       first,
       high,
-      rows: rows(),
+      octaves,
       loop, maxTick,
       notes: t.notes,
       drum: t.channel === 9,

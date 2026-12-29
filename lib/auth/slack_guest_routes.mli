@@ -29,7 +29,9 @@ type guest_asks =
 (** Whether a guest's request can reach the Keeper through the patches now. *)
 type path_state =
   | Path_open of
-      { asks : guest_asks
+      { patch_id : string  (** The patch that takes the request. *)
+      ; mention_list : bool  (** It also takes allowlisted Slack mentions. *)
+      ; asks : guest_asks
       ; reviewed : bool  (** A walk reviews each answer to a guest before it goes. *)
       }
   | Path_not_wired  (** Issuing a code opens one. *)

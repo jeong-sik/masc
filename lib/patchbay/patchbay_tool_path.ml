@@ -39,7 +39,7 @@ let scan ~config_root ~keeper_name ~does =
      | Some (Patchbay_signal.Filter_effects _ as selected) ->
          Option.fold ~none:true ~some:(Patchbay_signal.selects_effect selected) does
      | Some
-         ( Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
+         ( Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_verdict _
          | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ )
      | None ->
          true)

@@ -185,17 +185,20 @@ let path_state ~base_path engine_name =
     match Patchbay_connector_gate.connector_path_shut ~keeper_name scan.T.active_patches with
     | None ->
       (match
+         Patchbay_connector_path.message_path ~keeper_name ~writer:Guest scan.T.active_patches,
          Patchbay_connector_path.answer_path ~keeper_name ~writer:Guest scan.T.active_patches
        with
-       | Patchbay_connector_path.Carried { patch = (_ : T.patch_doc); cable } ->
+       | Patchbay_connector_path.Carried { patch; cable = request }, Carried { cable; _ } ->
          Routes.Path_open
-           { asks
+           { patch_id = patch.T.id
+           ; mention_list = Option.is_some (Patchbay_signal.slack_mentions request.filter)
+           ; asks
            ; reviewed =
                Option.is_some (Patchbay_first_class.connector_review cable.Patchbay_signal.from_jack)
            }
-       | Filtered patch -> Path_writer_filtered { patch_id = patch.T.id }
-       | Turned_off patch -> Path_off { patch_id = patch.T.id }
-       | Not_wired -> Path_not_wired)
+       | Filtered patch, _ | _, Filtered patch -> Path_writer_filtered { patch_id = patch.T.id }
+       | Turned_off patch, _ | _, Turned_off patch -> Path_off { patch_id = patch.T.id }
+       | Not_wired, _ | _, Not_wired -> Path_not_wired)
     | Some Patchbay_connector_gate.Connector_path_unread -> Path_unreadable (refused_files scan)
     | Some Connector_path_not_wired ->
       (* {!opened} saves no path while a file is refused. *)

@@ -5,7 +5,9 @@
     rule, so the turn path and a thread read name the same workspace for the
     same writer. *)
 
-(** [user_team], else [team], of the message; [None] when it names neither,
+(** For an app's own post, take [bot_profile.team_id] when present and
+    refuse conflicting bot and writer identities. Otherwise [user_team],
+    else [team], of the message; [None] when it names neither,
     or names one empty or blank.
 
     A Slack link holds the team of the Sign in with Slack ID token's

@@ -127,10 +127,9 @@ let read_seconds () =
   | None -> Env_config_slack.read_before_ack_sec ()
 ;;
 
-let channel_for_display ~clock read =
+let channel_before_ack ~clock read =
   let timeout_sec = read_seconds () in
   read_within ~clock ~seconds:timeout_sec (fun () -> read ~timeout_sec)
-  |> Option.join
 ;;
 
 (* The writer's own workspace, asked of Slack when a person's message or

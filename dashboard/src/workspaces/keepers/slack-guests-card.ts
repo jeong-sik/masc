@@ -2,7 +2,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { registerSlackOwner, takeSlackOwnerCode, type SlackLinkCode } from '../account/slack-links-wire'
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
 import { formatDuration } from '../../lib/format-time'
@@ -425,8 +425,11 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
   const approvalsUnread = checkingApprovals && (approvals.kind === 'unread' || gate.kind === 'unread')
   const tone = approvalsFailed ? 'warn' : approvalsUnread ? 'neutral' : status?.tone
   const pathShut = path !== undefined && path !== 'open' && path !== 'not_wired'
+  const admin = canAccessAdmin(authSession.value)
+  const requestPatch = guestPath && 'patchId' in guestPath ? guestPath.patchId : undefined
+  const showMentions = guestPath?.state === 'open' && guestPath.patchId && admin
   const patchbayLink = html`
-    <a className="btn-ghost btn-sm" href=${`#${patchbayPath()}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
+    <a className="btn-ghost btn-sm" href=${`#${patchbayPath(requestPatch)}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
   `
 
   return html`
@@ -445,6 +448,10 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
             <div>
               <a href=${`#${ROUTE.accountProfile}`} target="_blank" rel="noopener noreferrer">${words.reviewAccount}</a>
             </div>
+            ${admin && html`
+              <p className="kp-wrap-text">운영 Keeper의 멘션 허용 목록은 관리자도 설정할 수 있습니다. Patchbay에서 ${keeperName}의 채널 메시지 케이블을 선택하세요.</p>
+              ${patchbayLink}
+            `}
           `}
           ${approvalsFailed && html`<p className="kp-wrap-text">${words.approvalsUnavailable}</p>`}
           ${held && heldSince !== null && html`<${HeldFor} since=${heldSince} />`}
@@ -458,6 +465,14 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
         </div>
       `}
       ${guestPath?.state === 'open' && html`<${GuestChecks} path=${guestPath} />`}
+      ${showMentions && html`
+        <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-mentions">
+          <strong>Slack 멘션 허용 목록 · ${guestPath.mentionList ? '사용 중' : '꺼짐'}</strong>
+          <p className="kp-roster-sub kp-wrap-text">운영 Keeper의 패치에서 편집 → 채널 메시지 → 채널과 멤버 지정을 선택하세요. 초대 코드와 별도로 관리하며, 허용 목록으로 들어온 요청에는 도구 없이 답합니다.</p>
+          <p className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</p>
+          ${patchbayLink}
+        </div>
+      `}
 
       ${banner !== null && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner.message}</div>
@@ -518,7 +533,7 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
           </button>
-          <span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>
+          ${!showMentions && html`<span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>`}
         </div>
         ${code && html`
           <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-code">
@@ -556,7 +571,7 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
           <p className="kp-roster-sub kp-wrap-text">${words.codeLead}</p>
           <p className="kp-roster-sub kp-wrap-text">${words.invitationLead}</p>
           <p className="kp-roster-sub kp-wrap-text">${words.personalRules}</p>
-          ${!pathShut && patchbayLink}
+          ${!pathShut && !showMentions && patchbayLink}
         </details>
       `}
     </section>

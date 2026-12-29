@@ -1,7 +1,7 @@
 (* Slack gateway external-attention round trips.
 
    Pins the durable producer the Slack gateway's triggered and ambient lanes
-   share ({!Server_slack_original_messages.record_external_attention})
+   share ({!Server_slack_original_messages.record_external_attention ~bot_mention:false})
    and the reply-time resolution ({!mark_attention_resolved}): a recorded
    Slack event is pending with its typed surface/urgency, a duplicate wire
    delivery dedups to the same event identity, and a sent reply retires the
@@ -28,7 +28,7 @@ let record ~base_path ?(thread_ts = None)
     ?(user_name = Some "user-one") ?(channel_name = None) ~ts ~route ~urgency ()
   =
   let content = "hello keeper" in
-  Server_slack_original_messages.record_external_attention
+  Server_slack_original_messages.record_external_attention ~bot_mention:false
     ~app:{ keeper_name = "alpha"; team_id = "T1"; bot_token = "xoxb-test" }
     ~admission:
       { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
@@ -191,7 +191,7 @@ let test_resolve_event_identity_maps_author_names () =
   (* A channel's first mention names its writer too. *)
   let mention =
     Slack_gateway_state.App_mention
-      { channel_id = "C1"
+      { conversation = None; channel_id = "C1"
       ; thread_ts = None
       ; user_id = "U09L0RHPW7P"
       ; user_name = None

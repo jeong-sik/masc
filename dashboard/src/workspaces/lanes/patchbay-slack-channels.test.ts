@@ -9,7 +9,7 @@ import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { CablePassageLog } from './patchbay-cable-passages'
-import { OwnerMentionChannels } from './patchbay-owner-mention'
+import { SlackChannelPicker } from './patchbay-channel-picker'
 import type { DockAnswer, DockQuestion } from '../../patchbay/patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import { slackChannelNames, useSlackAppChannels, type SlackAppChannels } from './patchbay-slack-channels'
@@ -26,13 +26,13 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
-describe('OwnerMentionChannels', () => {
+describe('SlackChannelPicker', () => {
   function mountPicker(initial: string, channels: SlackAppChannels | undefined) {
     let written = initial
     function Host() {
       const [value, setValue] = useState(initial)
       written = value
-      return h(OwnerMentionChannels, { value, disabled: false, channels, onChange: setValue })
+      return h(SlackChannelPicker, { value, disabled: false, channels, onChange: setValue })
     }
     return { view: render(h(Host, {})), written: () => written }
   }
@@ -68,7 +68,7 @@ describe('OwnerMentionChannels', () => {
   it('reports only confirmed gaps and never edits the selection as the app list changes', () => {
     const onChange = vi.fn()
     const picker = (channels?: SlackAppChannels) =>
-      h(OwnerMentionChannels, { value: 'channel:C0123456789,G0987', disabled: true, channels, onChange })
+      h(SlackChannelPicker, { value: 'channel:C0123456789,G0987', disabled: true, channels, onChange })
     const view = render(picker())
     expect(view.queryByRole('status')).toBeNull()
     view.rerender(picker({ kind: 'ready', channels: [] }))

@@ -138,7 +138,7 @@ import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay
 import { shelfLayoutSignature } from './patchbay-shelf-layout'
 import { useShelfModules, workspaceKeepers } from './patchbay-shelf-modules'
 import { useShelfView } from './patchbay-shelf-view'
-import { ownerMentionKeeper, slackChannelNames, useSlackAppChannels } from './patchbay-slack-channels'
+import { slackChannelKeeper, slackChannelNames, useSlackAppChannels } from './patchbay-slack-channels'
 import { PatchbayStageView } from './patchbay-stage-view'
 import type { WizardPatchActionTarget } from './patchbay-wizard-wire'
 import { UnsavedAsk } from './patchbay-unsaved-ask'
@@ -1307,7 +1307,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           tools=${shelf.allTools}
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
           effects=${snapshot?.outsideTextPolicy?.effects ?? NO_NAMES}
-          slackChannels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
+          canListSlackGuests=${isAdmin && !owned && !inWalkthrough}
+          slackChannels=${slackChannels.get(slackChannelKeeper(selectedCable) ?? '')}
           channelNames=${channelNamesFor(selectedCable)}
           gateChoices=${gateChoices}
           groupNameById=${groupNameById}

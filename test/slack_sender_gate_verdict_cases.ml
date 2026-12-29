@@ -41,8 +41,10 @@ let guest_refusals =
 
 let decisions =
   [ Access.Linked_and_allowed alice
-  ; Access.Guest { grant = guest_grant; linked = false }
-  ; Access.Guest { grant = guest_grant; linked = true }
+  ; Access.Guest { grant = Invitation guest_grant; linked = false }
+  ; Access.Guest { grant = Invitation guest_grant; linked = true }
+  ; Access.Guest { grant = Channel_mention; linked = false }
+  ; Access.Guest { grant = Channel_mention; linked = true }
   ; Access.Test_operator
   ; Access.Not_linked
   ; Access.Linked_not_allowed (Access.Keeper_refuses alice)
@@ -60,7 +62,8 @@ let decisions =
 
 let shape : type paths. paths Gate.verdict -> string = function
   | Gate.Admitted -> "admitted"
-  | Gate.Guest_admitted grant -> "guest " ^ Authz_types.Slack_guest_grant_id.to_string grant
+  | Gate.Guest_admitted (Invitation grant) -> "guest " ^ Authz_types.Slack_guest_grant_id.to_string grant
+  | Gate.Guest_admitted Channel_mention -> "channel guest"
   | Gate.Turned_away { notice; receipt } ->
     Slack_sender_gate_rig.receipt_label receipt
     ^
@@ -77,8 +80,10 @@ let each_decision_gives_its_verdict_on_each_path () =
     | Access.Linked_and_allowed (_ : Authz_types.User_id.t) ->
       "admitted", "admitted"
     | Access.Test_operator -> "admitted", "admitted"
-    | Access.Guest { grant = _; linked = false } -> "guest grant-1", "sender_not_linked silent"
-    | Access.Guest { grant = _; linked = true } -> "guest grant-1", "sender_not_allowed silent"
+    | Access.Guest { grant = Invitation _; linked = false } -> "guest grant-1", "sender_not_linked silent"
+    | Access.Guest { grant = Invitation _; linked = true } -> "guest grant-1", "sender_not_allowed silent"
+    | Access.Guest { grant = Channel_mention; linked = false } -> "channel guest", "sender_not_linked silent"
+    | Access.Guest { grant = Channel_mention; linked = true } -> "channel guest", "sender_not_allowed silent"
     | Access.Not_linked | Access.Guest_refused { linked = false; refusal = _ } ->
       "sender_not_linked told", "sender_not_linked silent"
     | Access.Linked_not_allowed (_ : Access.refusal) | Access.Guest_refused { linked = true; refusal = _ }

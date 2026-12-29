@@ -80,9 +80,10 @@ let resolve_channel_name ~writer ~conversation ~clock ~base_dir
   (* The label is optional. A failed lookup before the acknowledgement
      leaves the ID in place and a later message can try again. *)
   let read () =
-    Server_slack_names.channel_for_display ~clock @@ fun ~timeout_sec ->
-    Slack_rest_client.conversations_info ~clock ~timeout_sec ~token:app.bot_token ~channel_id ()
-    |> Result.to_option
+    let answer = Server_slack_names.channel_before_ack ~clock (fun ~timeout_sec ->
+      Slack_rest_client.conversations_info ~clock ~timeout_sec ~token:app.bot_token ~channel_id ())
+    in
+    Option.bind answer Result.to_option
   in
   prepare_channel_name ~writer ~conversation ~base_dir ~app ~channel_id ~read
   |> remember_channel_name
@@ -107,9 +108,9 @@ let attention_attachments files =
 
 (* Writes [item] once and gives back the row the log holds for its event:
    the first one, also when Slack sends the event again. *)
-let record_original_attention ?authored_text ~activity_text ~base_dir ~channel_id
+let record_original_attention ?once ?authored_text ~activity_text ~base_dir ~channel_id
     (item : Keeper_external_attention.item) =
-  match Keeper_external_attention.record_original ?authored_text
+  match Keeper_external_attention.record_original ?once ?authored_text
           ~activity_text ~base_path:base_dir item with
   | Ok (`Recorded original | `Duplicate original) -> Ok original
   | Error detail as failed ->
@@ -181,7 +182,7 @@ let read_admission ~(app : Server_slack_gateway_app.gateway_app) ~sender_team_id
   | Ok (fields, registration) -> read fields registration
 
 (* The timeline shows the message before its file lines, beside the files. *)
-let record_external_attention ~(app : Server_slack_gateway_app.gateway_app) ~admission ~base_dir ~channel_id
+let record_external_attention ~bot_mention ~(app : Server_slack_gateway_app.gateway_app) ~admission ~base_dir ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~reading ~files ~mentions_bot ~route ~urgency =
   let { Server_slack_names.authored_text; written_text; content; has_secondary_content; named_mentions } = reading in
   let surface =
@@ -225,7 +226,15 @@ let record_external_attention ~(app : Server_slack_gateway_app.gateway_app) ~adm
     ; attachments = Some (attention_attachments files)
     }
   in
-  record_original_attention ~authored_text ~activity_text:written_text ~base_dir ~channel_id item
+  (* The Keeper log is already scoped by base directory and Keeper. Apps
+     share one handoff, even across retries, restarts or list edits. *)
+  let once =
+    if bot_mention then
+      Some (Printf.sprintf "slack:bot-mention:%s:%s:%s"
+              app.team_id channel_id (Option.value thread_ts ~default:ts))
+    else None
+  in
+  record_original_attention ?once ~authored_text ~activity_text:written_text ~base_dir ~channel_id item
 
 let recorded_message_context ~base_path ~keeper_name ~channel_id ~ts =
   let event_id = Keeper_external_attention.event_id_of_dedupe_key (slack_attention_key ~channel_id ~ts) in

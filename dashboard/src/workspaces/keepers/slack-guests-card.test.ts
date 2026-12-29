@@ -271,6 +271,44 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(sent.filter(r => r.method === 'POST').map(r => r.url)).toEqual([SLACK_GUEST_CODES_PATH])
   })
 
+  it('takes an operator to the actual mention list without opening a new invitation', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const { sent } = guestServer({ list: () => jsonResp({
+      owner: OWNER, grants: [], invitations: [],
+      guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: true, asks: [], reviewed: false },
+    }) })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-guest-mentions')).toBeTruthy())
+    expect(view.getByRole('link').getAttribute('href')).toBe(`#${patchbayPath('partner-requests')}`)
+    expect(sent.map(r => r.method)).toEqual(['GET'])
+  })
+
+  it('ends a code invitation and leaves the separate mention list visible and editable', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: CSRF })
+    let invited = true
+    const { sent } = guestServer({
+      list: () => jsonResp({
+        owner: OWNER, grants: invited ? [PERSON] : [], invitations: [],
+        guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: true, asks: [], reviewed: true },
+      }),
+      revoke: () => {
+        invited = false
+        return new Response(null, { status: 204 })
+      },
+    })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await view.findByText(PERSON.slack_user_id)
+    fireEvent.click(button(view.container, 'revoke')!)
+    expect(view.getByTestId('slack-guest-revoke-confirm').textContent).toContain('멘션 허용 목록')
+    expect(sent.map(r => r.method)).toEqual(['GET'])
+    fireEvent.click(button(view.container, 'confirm-revoke')!)
+    await view.findByTestId('slack-guest-empty')
+    expect(view.queryByText(PERSON.slack_user_id)).toBeNull()
+    expect(view.getByTestId('slack-guest-status').textContent).toContain('직접 멘션')
+    expect(view.getByRole('link').getAttribute('href')).toBe(`#${patchbayPath('partner-requests')}`)
+    expect(sent.filter(r => r.method !== 'GET').map(r => r.url)).toEqual([`${SLACK_GUESTS_PATH}/guest-a?keeper=sangsu`])
+  })
+
   it('registers the owner only for the named Keeper and never sends a Slack ID', async () => {
     const { sent } = guestServer({ owner: { state: 'unregistered' } })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
@@ -436,7 +474,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.queryByTestId('slack-owner-code')).toBeNull()
   })
 
-  it('keeps guest management with the registering MASC account and lets another admin check only their own profile', async () => {
+  it('keeps guest management with the registering account and gives another admin links to their profile and Patchbay', async () => {
     const asAdmin = (accountId: string) => makeSignedInSession({ role: 'admin', accountId, csrfToken: CSRF })
     authSession.value = asAdmin('acct-owner')
     const switchAccount = (account: string) => act(async () => {
@@ -457,6 +495,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     const link = await view.findByRole('link', { name: /내 로그인 방식과 계정 ID 확인/ })
     expect(link.getAttribute('href')).toBe('#/account/profile')
     expect(link.getAttribute('target')).toBe('_blank')
+    expect(view.getByRole('link', { name: /Patchbay 열기/ }).getAttribute('href')).toBe(`#${patchbayPath()}`)
     expect(view.getByTestId('slack-guest-status').getAttribute('data-tone')).toBe('neutral')
     expect(view.queryByTestId('slack-guest-empty')).toBeNull()
     expect(view.queryByTestId('slack-invitation')).toBeNull()

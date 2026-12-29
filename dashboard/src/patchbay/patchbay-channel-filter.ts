@@ -6,6 +6,12 @@ export const EVERY_CHANNEL = `${CHANNEL_FILTER_PREFIX}any`
 export const NO_CHANNEL_YET = CHANNEL_FILTER_PREFIX
 const CHANNEL_ID = /^[CG][A-Z0-9]+$/
 
+/** Keep whitespace inside an ID invalid. Pasting two IDs without a comma
+ *  must never select another channel or member by concatenating them. */
+export function normalizeSlackIdList(text: string): string {
+  return text.split(',').map((id) => id.trim().replace(/[a-z]/g, (letter) => letter.toUpperCase())).join(',')
+}
+
 type ChannelFilter =
   | { readonly kind: 'every' }
   | { readonly kind: 'none_yet' }

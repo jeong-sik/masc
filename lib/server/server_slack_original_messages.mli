@@ -48,6 +48,7 @@ val read_admission :
   (message_admission, Slack_gateway_state.ingress_refusal) result
 
 val record_external_attention :
+  bot_mention:bool ->
   app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->
   channel_id:string ->
   channel_name:string option -> thread_ts:string option -> ts:string -> user_id:string ->
@@ -55,7 +56,9 @@ val record_external_attention :
   files:Slack_gateway_state.inbound_file list -> mentions_bot:bool -> route:string ->
   urgency:Masc.Keeper_external_attention.urgency ->
   (Masc.Keeper_external_attention.item, string) result
-(** The durable attention producer of both the triggered and ambient lanes. *)
+(** The durable attention producer of both the triggered and ambient lanes.
+    Bot mentions share a reservation per Keeper, workspace and thread. A
+    different message in that thread returns the first original. *)
 
 val recorded_message_context :
   base_path:string -> keeper_name:string -> channel_id:string -> ts:string ->

@@ -9,6 +9,8 @@ val submit_event :
   ?approval_operator_keeper_authorized:bool ->
   ?edit_message:(channel_id:string -> ts:string -> text:string -> blocks:Yojson.Safe.t list -> (unit, string) result) ->
   ?post_ephemeral:(authorize:(unit -> bool) -> channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, string) result) ->
+  ?read_mention_channel:(timeout_sec:float -> channel_id:string ->
+    (Slack_rest_client.conversation_info_ok, Slack_rest_client.error) result) ->
   ?reaction_reads:Server_slack_reaction_turn.reads -> Connector_ingress_lane.t ->
   dispatch_for_delivery:(Masc.Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> base_dir:string ->

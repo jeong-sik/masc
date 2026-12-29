@@ -1,6 +1,6 @@
 /** Whose Slack guests lose their answers with a patch, and what the rack says before it deletes one. */
 
-import { parseWriterFilter } from '../../lib/patchbay-channel-writers'
+import { parseWriterFilter } from '../../patchbay/patchbay-writer-filter'
 import { carriesConnector, parseInJack, parseOutJack, type PatchbayPatch } from '../../patchbay/patchbay-model'
 
 function mayCarryGuests(whenFilter: string): boolean {

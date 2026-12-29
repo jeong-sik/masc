@@ -13,7 +13,7 @@ type _ path =
 
 type _ verdict =
   | Admitted : _ verdict
-  | Guest_admitted : Authz_types.Slack_guest_grant_id.t -> takes_guests verdict
+  | Guest_admitted : Access.grant -> takes_guests verdict
   | Turned_away :
       { notice : string option
       ; receipt : (Gw.ingress_receipt, Gw.ingress_refusal) result
@@ -120,7 +120,8 @@ let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = functi
         ~place:(Access.Direct_message (Some app_workspace))
     in
     (match decision with
-     | Access.Guest { grant; linked = _ } -> Authz_types.Slack_guest_grant_id.equal grant grant_id
+     | Access.Guest { grant = Invitation grant; _ } -> Authz_types.Slack_guest_grant_id.equal grant grant_id
+     | Access.Guest { grant = Channel_mention; _ }
      | Access.Linked_and_allowed _ | Access.Test_operator | Access.Not_linked
      | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Zone_uncertain _
      | Access.No_access_environment | Access.Wrong_installation -> false)
@@ -538,7 +539,7 @@ let judged
   (match verdict with
    | Turned_away { notice = Some text; receipt = _ } -> tell (Information text)
    | Turned_away { notice = None; receipt = _ } | Admitted -> ()
-   | Guest_admitted (_ : Authz_types.Slack_guest_grant_id.t) -> ());
+   | Guest_admitted (_ : Access.grant) -> ());
   verdict
 ;;
 
@@ -702,10 +703,10 @@ let handle_codes
          judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)
 ;;
 
-let gate ~path ~base_path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text =
+let gate ~path ~direct_mention ~base_path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text =
   let environment = Runtime_account_access.keeper_access_environment () in
   let decision, registration =
-    Access.decide_with_registration environment ~keeper:keeper_name
+    Access.decide_with_registration ~direct_mention environment ~keeper:keeper_name
       ~sender_team_id ~sender_user_id:user_id ~place
   in
   (* An app put in place of the registered one is not the owner's yet, and an

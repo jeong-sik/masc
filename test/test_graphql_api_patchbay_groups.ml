@@ -97,14 +97,14 @@ let test_patchbay_shut_guest_paths () =
              ; Option.value ~default:"-" (gql_string_opt (gql_member "patchId" path))
              ])
   in
-  let path ~enabled ~vouched keeper =
+  let path ?(selection = "any") ~enabled ~vouched keeper =
     Printf.sprintf
       "[patch]\nname = \"Guests\"\nenabled = %b\n%s\n\n\
        [[cables]]\nid = \"in\"\nfrom = \"keeper:%s.out.connector_message\"\n\
-       to = \"keeper:%s.in.connector_turn\"\n\n\
+       to = \"keeper:%s.in.connector_turn\"\nwhen = %S\n\n\
        [[cables]]\nid = \"out\"\nfrom = \"keeper:%s.out.connector_answer\"\n\
        to = \"keeper:%s.in.connector_reply\"\nreview = \"\"\n"
-      enabled vouched keeper keeper keeper keeper
+      enabled vouched keeper keeper selection keeper keeper
   in
   let save ~caller ~keeper ~enabled ~operator =
     exec_ok ~config ~caller
@@ -113,8 +113,9 @@ let test_patchbay_shut_guest_paths () =
           [ ("id", `String (keeper ^ "-guests"))
           ; ( "toml",
               `String
-                (path ~enabled keeper
-                   ~vouched:(Printf.sprintf "operator_authority = %b" operator)) )
+                (path ~enabled
+                   ~selection:(if operator then "writer:guest;slack_mention:C123:U0PARTNER" else "any")
+                   ~vouched:(Printf.sprintf "operator_authority = %b" operator) keeper) )
           ])
       {|mutation($id: String!, $toml: String!) { savePatch(id: $id, toml: $toml) { __typename } }|}
     |> gql_member "data" |> gql_member "savePatch" |> gql_member "__typename"
@@ -126,7 +127,18 @@ let test_patchbay_shut_guest_paths () =
   Alcotest.(check (list string)) "a person reads their own"
     [ "nova NOT_WIRED -" ] (shut owner);
   Alcotest.(check (list string)) "another person reads none" [] (shut another);
-  save ~caller:admin ~keeper:"luna" ~enabled:true ~operator:true;
+  let reads_guest_patch ~caller =
+    exec_ok ~config ~caller "{ patchbay { patches { id toml cables { whenFilter } } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list |> List.exists (fun row -> gql_member "id" row = `String "luna-guests")
+  in
+  List.iter (fun enabled ->
+    save ~caller:admin ~keeper:"luna" ~enabled ~operator:true;
+    Alcotest.(check bool) "the operator can edit the Slack member list" true
+      (reads_guest_patch ~caller:admin);
+    Alcotest.(check bool) "another reader gets neither the TOML nor the member IDs" false
+      (reads_guest_patch ~caller:owner))
+    [ false; true ];
   save ~caller:owner ~keeper:"nova" ~enabled:false ~operator:false;
   Alcotest.(check (list string)) "a path that is on is not listed" [] (shut admin);
   Alcotest.(check (list string)) "one that is off names its patch"

@@ -659,7 +659,7 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   submit (message ~channel_id:"C915" ~conversation:None ~ts:"1710000915.000001");
   submit
     (Slack_gateway_state.App_mention
-       { channel_id = "C916"; thread_ts = None; user_id = "U123"; user_name = None
+       { conversation = None; channel_id = "C916"; thread_ts = None; user_id = "U123"; user_name = None
        ; text = "<@BAPP> wake"
        ; blocks = Slack_block_text.none
        ; ts = "1710000916.000001"; bot_id = None; files = []; team_id = Some "TAPP"; sender_team_id = None });
@@ -1020,7 +1020,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
       ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
-    (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; user_name = None; text
+    (Gw.App_mention { conversation = None; channel_id = "C123"; thread_ts = None; user_id = "U123"; user_name = None; text
       ; blocks = Slack_block_text.none
       ; ts = "1710000010.000002"; bot_id = None; files = []; team_id = None; sender_team_id = None });
   triggered (message "1710000010.000003");

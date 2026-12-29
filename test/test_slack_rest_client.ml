@@ -465,7 +465,7 @@ let test_parse_conversations_info_of_a_direct_message () =
     R.parse_conversations_info_response ~status:200
       ~body:{|{"ok":true,"channel":{"id":"C012AB3CD","is_im":true,"user":"U27FFLNF4"}}|}
   with
-  | Ok { channel_id = _; channel_name; is_im } ->
+  | Ok { channel_id = _; channel_name; is_im; is_mpim = _ } ->
     check (option string) "no name" None channel_name;
     check (option bool) "is_im" (Some true) is_im
   | Error e -> failf "unexpected error: %a" R.pp_error e

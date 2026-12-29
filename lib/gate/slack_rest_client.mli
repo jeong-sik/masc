@@ -357,6 +357,7 @@ type conversation_info_ok = {
   channel_id : string;
   channel_name : string option;
   is_im : bool option;  (** A direct message. [None] when Slack left it out. *)
+  is_mpim : bool option;  (** A group DM. Private channel IDs can have the same prefix. *)
 }
 (** [channel_name] is absent for a direct message and for a blank name, so a
     renderer never prints an empty label where a channel goes. *)

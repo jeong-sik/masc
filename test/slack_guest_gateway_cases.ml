@@ -132,7 +132,7 @@ let both_events_of_a_guest_s_mention_are_one_operation () =
     (Rig.receipt_label
        (rig.submit
           (Gw.App_mention
-             { channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
+             { conversation = None; channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
              ; text = "wake the keeper"; blocks = Slack_block_text.none; ts; bot_id = None; files = []
              ; team_id = Some Rig.team
              ; sender_team_id = Some Rig.team })));
@@ -269,11 +269,218 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
   check (list string) "nobody is told" [] !(rig.ephemerals)
 ;;
 
+let mention_patch (rig : Rig.t) ~enabled ~selection =
+  let base_path = rig.fixture.base_path in
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"partner-requests" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let toml = Printf.sprintf {|[patch]
+name = "Partner requests"
+operator_authority = true
+enabled = %b
+[[cables]]
+id = "receive"
+from = "keeper:luna.out.connector_message"
+to = "keeper:luna.in.connector_turn"
+when = %S
+[[cables]]
+id = "reply"
+from = "keeper:luna.out.connector_answer"
+to = "keeper:luna.in.connector_reply"
+when = "writer:guest"
+review = ""
+|} enabled selection in
+  match Fs_compat.save_file_atomic path toml with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
+let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.team)
+    ?(profile = []) ?(channel_type = Some "channel") ?thread ts =
+  let payload =
+    `Assoc
+      ([ "type", `String "app_mention"; "user", `String user; "channel", `String channel
+       ; "text", `String "<@UOWNBOT> please review"; "ts", `String ts
+       ; "bot_id", `String "B0PARTNER"; "username", `String "Same Name"
+       ; "bot_profile", `Assoc [ "id", `String "B0PARTNER"; "team_id", `String workspace ] ]
+       @ profile
+       @ Option.fold ~none:[] ~some:(fun kind -> [ "channel_type", `String kind ]) channel_type
+       @ Option.fold ~none:[] ~some:(fun root -> [ "thread_ts", `String root ]) thread)
+  in
+  match Gw.decode_event ~bot_user_id:(Some Rig.own_bot) ~team_id:(Some Rig.team)
+          ~event_type:"app_mention" ~payload with
+  | Ok event -> event
+  | Error detail -> fail detail
+;;
+
+let bot_handoff () =
+  Rig.with_rig @@ fun rig ->
+  let selection = "writer:guest;slack_mention:C123:U0ROBOT,UOWNBOT,U0SECOND" in
+  let submit event = Rig.receipt_label (rig.with_bot event) in
+  let root = "1710000000.000710" in
+  let first = bot_mention ~thread:root "1710000000.000711" in
+  mention_patch rig ~enabled:true ~selection:"writer:guest,bot";
+  check string "a bot writer filter is not an invitation" "bot_echo" (submit first);
+  mention_patch rig ~enabled:true ~selection;
+  List.iter (fun (what, event) -> check string what "bot_echo" (submit event))
+    [ "own bot even if listed", bot_mention ~user:Rig.own_bot "1710000000.000701"
+    ; "other user with same display name", bot_mention ~user:"U0THIRD" "1710000000.000702"
+    ; "other channel", bot_mention ~channel:Rig.other_channel "1710000000.000703"
+    ; "foreign workspace", bot_mention ~workspace:Rig.host_team "1710000000.000704"
+    ; "conflicting teams", bot_mention ~profile:[ "user_team", `String Rig.host_team ] "1710000000.000705"
+    ; "missing user", bot_mention ~user:"" "1710000000.000706"
+    ; "DM", bot_mention ~channel:"D0TEST" "1710000000.000707" ];
+  rig.drain ();
+  check (list string) "no bot notices" [] !(rig.ephemerals);
+  check int "no refused bot stored" 0 (fst (rig.kept ()));
+  check string "directly mentioned on the selected cable" "durable" (submit first);
+  check string "the first event can recover" "durable" (submit first);
+  check string "no ping-pong" "bot_echo" (submit (bot_mention ~thread:root "1710000000.000712"));
+  check string "one handoff even between bots" "bot_echo"
+    (submit (bot_mention ~user:"U0SECOND" ~thread:root "1710000000.000713"));
+  rig.drain ();
+  check int "one durable message" 1 (fst (rig.kept ()));
+  check int "one operation" 1
+    (List.length (List.sort_uniq String.compare
+       (List.map (fun (asked : Rig.asked) -> asked.operation_id) !(rig.asked))));
+  let route = (List.hd !(rig.asked)).delivery.continuation_channel in
+  let may post =
+    post (Runtime_account_access.keeper_access_environment ())
+      ~keeper:Rig.keeper ~app_workspace:(Some Rig.team) route
+  in
+  check bool "answer cable" true (may Slack_sender_access.may_post_guest_reply);
+  check bool "no ordinary post" false (may Slack_sender_access.may_post_reply);
+  check bool "no approval" false (may Slack_sender_access.may_post_approval);
+  check bool "no fork" false (List.exists Fun.id (offered_to_a_fork rig));
+  check string "new thread" "durable" (submit (bot_mention "1710000000.000714"));
+  check string "the root also reserves its thread" "bot_echo"
+    (submit (bot_mention ~thread:"1710000000.000714" "1710000000.000715"));
+  let competing = "1710000000.000730" in
+  let left, right =
+    Eio.Fiber.pair
+      (fun () -> submit (bot_mention ~thread:competing "1710000000.000731"))
+      (fun () -> submit (bot_mention ~thread:competing ~user:"U0SECOND" "1710000000.000732"))
+  in
+  check (list string) "competing handoffs have one winner" [ "bot_echo"; "durable" ]
+    (List.sort String.compare [left; right]);
+  rig.drain ();
+  check int "only the three distinct threads were recorded" 3 (fst (rig.kept ()));
+  mention_patch rig ~enabled:false ~selection;
+  check bool "off before reply" false (may Slack_sender_access.may_post_guest_reply);
+  check string "off before admission" "bot_echo" (submit (bot_mention "1710000000.000716"));
+  mention_patch rig ~enabled:true ~selection:"writer:guest";
+  check bool "removed before the turn" true
+    (List.for_all (String.equal "refused") (judged_at_turn_start rig))
+;;
+
+let channels_are_not_group_messages () =
+  let reads = ref [] in
+  let on_read = ref ignore in
+  let read_mention_channel ~timeout_sec:_ ~channel_id =
+    reads := channel_id :: !reads;
+    !on_read ();
+    let channel = match channel_id with
+      | "GPRIVATE" -> {|{"id":"GPRIVATE","is_im":false,"is_mpim":false}|}
+      | "GGROUP" -> {|{"id":"GGROUP","is_im":false,"is_mpim":true}|}
+      | "GUNKNOWN" -> {|{"id":"GUNKNOWN","is_im":false}|}
+      | "GOTHER" -> {|{"id":"GPRIVATE","is_im":false,"is_mpim":false}|}
+      | "GLATE" -> "{}"
+      | _ -> fail "no channel lookup before both lists match"
+    in
+    if String.equal channel_id "GLATE" then Error (Slack_rest_client.Http_status { code = 503; body = "" })
+    else Slack_rest_client.parse_conversations_info_response ~status:200
+           ~body:({|{"ok":true,"channel":|} ^ channel ^ "}")
+  in
+  Rig.with_rig ~read_mention_channel @@ fun rig ->
+  let enable () = mention_patch rig ~enabled:true
+    ~selection:"writer:guest;slack_mention:GPRIVATE,GGROUP,GUNKNOWN,GOTHER,GLATE:U0ROBOT,U0NEW" in
+  enable ();
+  let ask ?user ?channel_type channel ts =
+    Rig.receipt_label (rig.with_bot (bot_mention ~channel ~channel_type ?user ts))
+  in
+  check string "only a listed actor can trigger a channel lookup" "bot_echo"
+    (ask ~user:"U0OTHER" "GPRIVATE" "1710000000.000740");
+  check string "the event says group DM" "sender_not_allowed"
+    (ask ~channel_type:"mpim" "GGROUP" "1710000000.000741");
+  check (list string) "neither case asks Slack" [] !reads;
+  check string "group DM" "sender_not_allowed" (ask "GGROUP" "1710000000.000742");
+  check string "not enough evidence" "sender_not_allowed" (ask "GUNKNOWN" "1710000000.000743");
+  check string "the answer must identify the same channel" "sender_not_allowed"
+    (ask "GOTHER" "1710000000.000744");
+  check string "a temporary failure can recover" "retryable" (ask "GLATE" "1710000000.000745");
+  on_read := (fun () -> mention_patch rig ~enabled:true ~selection:"writer:guest");
+  check string "revoked during the lookup" "sender_not_allowed"
+    (ask "GPRIVATE" "1710000000.000746");
+  check int "no stale admission or thread reservation" 0 (fst (rig.kept ()));
+  on_read := ignore;
+  enable ();
+  check string "old private channel with the same prefix" "durable"
+    (ask "GPRIVATE" "1710000000.000746");
+  let person channel_id ts =
+    Rig.receipt_label (rig.with_bot
+      (Rig.message ~user_id:"U0NEW" ~channel_id ~conversation:None ~thread_ts:None
+         ~mentions_bot:true ~ts ()))
+  in
+  check string "a person's message without channel_type also needs a channel" "sender_not_allowed"
+    (person "GGROUP" "1710000000.000747");
+  check string "the same check accepts a person's channel mention" "durable"
+    (person "GPRIVATE" "1710000000.000748");
+  rig.drain ();
+  check int "only the private channel is recorded" 2 (fst (rig.kept ()))
+;;
+
+let direct_mentions_do_not_change_invitations () =
+  Rig.with_rig @@ fun rig ->
+  let invitation = Rig.grant_guest rig guest_subject in
+  let person = "U0NEW" in
+  let root = "1710000000.000720" in
+  let send ?(channel_id = Rig.channel) ?(mentions_bot = true)
+      ?(conversation = Gw.Public_channel) user_id ts =
+    Rig.receipt_label (rig.with_bot
+      (Rig.message ~channel_id ~thread_ts:None ~conversation:(Some conversation)
+         ~user_id ~ts ~mentions_bot ()))
+  in
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0NEW,U0ADMIN1";
+  check string "direct mention by a listed person" "durable" (send person root);
+  check string "no inherited join" "sender_not_linked"
+    (reply rig ~root ~user_id:person ~ts:"1710000000.000721" ());
+  check string "unmentioned" "sender_not_linked" (send ~mentions_bot:false person "1710000000.000722");
+  check string "another channel" "sender_not_linked"
+    (send ~channel_id:Rig.other_channel person "1710000000.000723");
+  check string "not a DM invitation" "sender_not_linked"
+    (send ~channel_id:"D0GUEST" ~conversation:Gw.Direct_message person "1710000000.000724");
+  check string "owner keeps their authority" "durable" (send "U0ADMIN1" "1710000000.000725");
+  check string "guest's own invitation still works elsewhere" "durable"
+    (send ~channel_id:Rig.other_channel guest "1710000000.000726");
+  rig.drain ();
+  check (list string) "roles" [ "guest"; "allowed"; "guest" ] (judged_at_turn_start rig);
+  mention_patch rig ~enabled:true ~selection:("writer:guest;slack_mention:C456:U0NEW," ^ guest);
+  check (list string) "moving the channel affects only the channel grant"
+    [ "refused"; "allowed"; "guest" ] (judged_at_turn_start rig);
+  Authz_slack_guest.revoke rig.fixture.zone ~author:rig.fixture.admin_user_id
+    (ok_or_fail (Authz_types.Slack_guest_grant_id.of_string invitation)) |> Result.get_ok;
+  check (list string) "the list cannot revive an invitation's queued turn"
+    [ "refused"; "allowed"; "refused" ] (judged_at_turn_start rig);
+  let ask = send ~channel_id:Rig.other_channel in
+  check string "the separate list permits a new direct mention" "durable"
+    (ask guest "1710000000.000727");
+  check string "the invitation no longer opens other channels" "sender_not_linked"
+    (send guest "1710000000.000728");
+  rig.drain ();
+  check (list string) "only the new guest turn can still answer"
+    [ "refused"; "allowed"; "refused"; "guest" ] (judged_at_turn_start rig);
+  mention_patch rig ~enabled:true ~selection:"writer:guest";
+  check string "both routes closed" "sender_not_linked" (ask guest "1710000000.000729")
+;;
+
 let cases =
   [ test_case "a direct message" `Quick a_guest_s_direct_message_is_a_turn
   ; test_case "the Messages tab" `Quick the_messages_tab_is_a_guest_s_turn
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
   ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
+  ; test_case "one listed bot handoff in a Slack thread" `Quick bot_handoff
+  ; test_case "a G id needs Slack channel facts" `Quick channels_are_not_group_messages
+  ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations
   ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join
   ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined

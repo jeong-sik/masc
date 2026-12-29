@@ -209,7 +209,7 @@ let test_app_mention_is_a_mention () =
   let (t, _) = S.step t ~now_mono:0.0 (S.Envelope_received hello) in
   let ev =
     S.App_mention
-      { channel_id = "C1"
+      { conversation = None; channel_id = "C1"
       ; thread_ts = None
       ; user_id = "U1"
       ; user_name = None

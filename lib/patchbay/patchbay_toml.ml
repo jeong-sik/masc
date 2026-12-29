@@ -153,7 +153,7 @@ let check_goal_id ~what goal_id =
         (Goal_id_rule.error_to_string error))
     (Goal_id_rule.validate goal_id)
 
-let parse_filter raw =
+let parse_simple_filter raw =
   let trimmed = String.trim raw in
   if String.equal trimmed "any" then
     Ok Patchbay_signal.Filter_any
@@ -218,10 +218,32 @@ let parse_filter raw =
     | Some (prefix, _) ->
         Error (Printf.sprintf "unknown filter prefix '%s'" prefix)
 
+let parse_filter raw =
+  match String.split_first ~sep:Patchbay_slack_mentions.separator (String.trim raw) with
+  | None -> parse_simple_filter raw
+  | Some (selection, value) ->
+      let add writers =
+        Result.map
+          (fun allow -> Patchbay_signal.Filter_slack_mentions { writers; allow })
+          (Patchbay_slack_mentions.of_value value)
+      in
+      match parse_simple_filter selection with
+      | Ok Filter_any -> add None
+      | Ok (Filter_writers writers) when Outside_text_laws.mem_standing writers Guest ->
+          add (Some writers)
+      | Ok (Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
+           | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
+      | Error _ -> Error "Slack mentions require a writer selection including guest"
+
+let writer_filter writers =
+  "writer:" ^ String.concat "," (List.map Outside_text_vocabulary.standing writers)
+
 let filter_to_string = function
   | Patchbay_signal.Filter_any -> "any"
-  | Patchbay_signal.Filter_writers writers ->
-      "writer:" ^ String.concat "," (List.map Outside_text_vocabulary.standing writers)
+  | Patchbay_signal.Filter_writers writers -> writer_filter writers
+  | Patchbay_signal.Filter_slack_mentions { writers; allow } ->
+      Option.fold ~none:"any" ~some:writer_filter writers
+      ^ Patchbay_slack_mentions.separator ^ Patchbay_slack_mentions.to_value allow
   | Patchbay_signal.Filter_channels channels -> Patchbay_channel_filter.to_string channels
   | Patchbay_signal.Filter_effects kinds ->
       "effect:" ^ String.concat "," (List.map Outside_text_vocabulary.effect_name kinds)
@@ -626,7 +648,7 @@ let parse_switch_branch ~ctx raw =
       else
         Result.map
           (fun f -> (name, f))
-          (map_schema_err ~ctx (parse_filter filter_raw))
+          (map_schema_err ~ctx (parse_simple_filter filter_raw))
 
 (* A switch branch is reached only through its jack, so a name the jack
    grammar refuses is refused where it is declared. *)
@@ -987,7 +1009,8 @@ let declares_operator_parts ~walks ~judges ~outside_text ~cables =
   || not (List.is_empty outside_text)
   || List.exists
        (fun (cable : Patchbay_signal.cable) ->
-         Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port
+         Option.is_some (Patchbay_signal.slack_mentions cable.filter)
+         || Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port
          || Patchbay_first_class.requires_operator_authority_out_port
               cable.from_jack.port)
        cables
@@ -998,7 +1021,7 @@ let needs_operator_authority (doc : patch_doc) =
 
 let operator_parts =
   "[[outside_text]], [[walks]], [[judges]] or in.act:<action_id>, in.deliberate, \
-   in.run, in.tool_run, out.tool_input or out.owner_mention cables"
+   in.run, in.tool_run, out.tool_input, out.owner_mention or slack_mention cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)

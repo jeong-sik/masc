@@ -676,7 +676,33 @@ let test_saving_holds_the_guest_path_to_its_laws () =
   List.iter (fun raw ->
       refused raw (asks ^ Printf.sprintf "when = %S\n" raw ^ replies))
     [ "verdict:approved"; "writer:"; "writer:guest,guest"; "writer:web";
-      "writer:guest,unknown_writer"; "writer:guest," ];
+      "writer:guest,unknown_writer"; "writer:guest,";
+      "writer:bot;slack_mention:C1:U1"; "any;slack_mention:any:U1";
+      "writer:guest;slack_mention:C1:"; "writer:guest;slack_mention::U1";
+      "writer:guest;slack_mention:C1:U1,U1"; "writer:guest;slack_mention:C1,C1:U1";
+      "writer:guest;slack_mention:D1:U1"; "writer:guest;slack_mention:C1:A1";
+      "writer:guest;slack_mention:C1:VictorBot"; "writer:guest;slack_mention:C1:*";
+      "writer:guest;slack_mention:C1:U1;slack_mention:C2:U2" ];
+  let selection = "when = \"writer:guest,linked_person;slack_mention:G2,C1:W2,U1\"\n" in
+  let body = asks ^ selection ^ replies in
+  refused "only incoming requests can admit guests" (asks ^ replies ^ selection);
+  Alcotest.(check bool) "a non-operator patch cannot open a mention list" true
+    (Result.is_error (Patchbay_toml.parse_toml ~id:"personal"
+       ("[patch]\nname = \"personal\"\noperator_authority = false\n" ^ body)));
+  let doc = must_parse_patch ~id:"guard" (head ^ body) in
+  let restored = must_parse_patch ~id:doc.id (Patchbay_toml.to_toml_string doc) in
+  (match Patchbay_connector_path.message_path ~keeper_name:"imp" ~writer:Guest
+           [ { restored with enabled = true } ] with
+   | Carried { cable; _ } ->
+       Alcotest.(check bool) "the other writer selection survives" true
+         (Patchbay_signal.selects_writer cable.filter Linked_person);
+       Alcotest.(check bool) "no raw bot writer admission" false
+         (Patchbay_signal.selects_writer cable.filter Bot);
+       let allow = Option.get (Patchbay_signal.slack_mentions cable.filter) in
+       let allows channel_id user_id = Patchbay_slack_mentions.allows allow ~channel_id ~user_id in
+       Alcotest.(check (list bool)) "both selections must match" [true; true; false; false]
+         [allows "C1" "W2"; allows "G2" "U1"; allows "C3" "U1"; allows "C1" "U2"]
+   | _ -> Alcotest.fail "the guest's message must still select the cable");
   refused "ordinary cables have no channel writer"
     (cable "other" "keeper:imp.out.all" "keeper:pat.in.inbox"
      ^ "when = \"writer:guest\"\n")

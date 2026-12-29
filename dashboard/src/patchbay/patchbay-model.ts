@@ -6,7 +6,7 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
-import { writerFilterLabel } from '../lib/patchbay-channel-writers'
+import { writerDraft, writerFilterLabel } from './patchbay-writer-filter'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
 import { GOAL_PHASES, parseCanonicalGoalPhase, type CanonicalGoalPhase as GoalPhase } from '../lib/goal-phase-tone'
@@ -1187,7 +1187,7 @@ export function patchRequiresOperatorAuthority(patch: PatchAuthoritySource): boo
     || (patch.walks !== undefined && patch.walks.length > 0)
     || (patch.judges?.length ?? 0) > 0
     || patch.cables.some((cable) => {
-      if (bringsOwnerMentions(cable) || judgesToolCalls(cable)) return true
+      if (bringsOwnerMentions(cable) || judgesToolCalls(cable) || writerDraft(cable.whenFilter).mentions) return true
       const port = parseInJack(cable.toJack)?.port
       if (port === undefined) return false
       return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.access?.owner == null)
@@ -1978,7 +1978,7 @@ export function humanFilterLabel(filter: string, channelNames?: ChannelNames): s
       return '검사 참조 포함'
     default:
       if (isEffectFilter(filter)) return effectFilterLabel(filter)
-      return isChannelFilter(filter) ? channelFilterLabel(filter, channelNames) : writerFilterLabel(filter)
+      return isChannelFilter(filter) ? channelFilterLabel(filter, channelNames) : writerFilterLabel(filter, channelNames)
   }
 }
 

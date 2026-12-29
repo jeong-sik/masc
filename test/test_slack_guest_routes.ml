@@ -199,17 +199,25 @@ let list_and_revoke () =
       let open Yojson.Safe.Util in
       let routes = { routes with G.path_state = (fun _ -> state) } in
       Yojson.Safe.from_string (G.list routes (read (Some t.admin_session)) ~query).R.body
-      |> member "guest_path" |> Yojson.Safe.to_string
+      |> member "guest_path"
     in
     Alcotest.(check string) "the refused file is named"
       {|{"state":"unreadable","files":[{"patch":"slack-guests","reason":"invalid_schema"}]}|}
-      (path_body (G.Path_unreadable [ { patch = "slack-guests"; reason = "invalid_schema" } ]));
-    Alcotest.(check string) "the calls that wait for a person are named"
-      {|{"state":"open","asks":["hands_off"],"reviewed":true}|}
-      (path_body (G.Path_open { asks = Asks [ Outside_text_laws.Hands_off ]; reviewed = true }));
-    Alcotest.(check string) "unread rules are not an empty list"
-      {|{"state":"open","asks":null,"reviewed":false}|}
-      (path_body (G.Path_open { asks = Asks_unread; reviewed = false }));
+      (path_body (G.Path_unreadable [ { patch = "slack-guests"; reason = "invalid_schema" } ])
+       |> Yojson.Safe.to_string);
+    let open_path ~mention_list ~asks ~reviewed =
+      let body = path_body (G.Path_open { patch_id = "custom"; mention_list; asks; reviewed }) in
+      let open Yojson.Safe.Util in
+      Alcotest.(check string) "the owner sees the request patch" "custom" (body |> member "patch_id" |> to_string);
+      Alcotest.(check bool) "mentions" mention_list (body |> member "mention_list" |> to_bool);
+      Alcotest.(check bool) "reviewed" reviewed (body |> member "reviewed" |> to_bool);
+      body |> member "asks"
+    in
+    Alcotest.(check (list string)) "the calls that wait for a person are named" [ "hands_off" ]
+      (open_path ~mention_list:true ~asks:(Asks [ Outside_text_laws.Hands_off ]) ~reviewed:true
+       |> Yojson.Safe.Util.to_list |> List.map Yojson.Safe.Util.to_string);
+    Alcotest.(check bool) "unread rules are not an empty list" true
+      (open_path ~mention_list:false ~asks:Asks_unread ~reviewed:false = `Null);
     Alcotest.(check int) "the owner takes a former guest off" 204
       (G.revoke routes (request (Some t.admin_session))
          ~grant_id:(Slack_guest_grant_id.to_string old_id) ~query |> code);

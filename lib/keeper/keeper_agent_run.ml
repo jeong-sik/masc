@@ -536,6 +536,12 @@ let run_turn
                ~keeper_name:meta.name operation_id
              |> Result.map_error Keeper_owner_registry.command_error_to_string))
       ~continuation:continuation_channel
+    |> Keeper_outside_text.prepare_for_tools ?clock:(Eio_context.get_clock_opt ())
+  in
+  let masc_tools, required_native_posture =
+    if Keeper_outside_text.reply_only outside_text then
+      Keeper_masc_tools.No_tools, Some Runtime_native_tools.Native_none
+    else Keeper_meta_contract.masc_tools meta, None
   in
   let setup = match Keeper_turn_resume.resume_scope resume repetition_execution with
     | Error detail -> Error (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
@@ -543,6 +549,7 @@ let run_turn
       ~writer:preview ~turn_ref:(Some turn_ref)
       ~phase:Keeper_turn_preview.Tool_preparation (fun () ->
       Keeper_run_tools_setup.prepare_agent_setup
+      ~masc_tools
       ~workspace_root:ctx.workspace_root
       ~approval_admission
       ~principal
@@ -851,7 +858,8 @@ let run_turn
                         { trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id })
                       ~raw_trace:(Keeper_turn_raw_trace.sink raw_trace)
                       ~system_prompt:turn_system_prompt
-                      ~masc_tools:(Keeper_meta_contract.masc_tools meta)
+                      ~masc_tools
+                      ?required_native_posture
                       ~tools:built_tools
                       ~loading_plan
                       ~agent_core_tools

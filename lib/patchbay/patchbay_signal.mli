@@ -200,6 +200,13 @@ val gate_never_opens : gate_condition -> bool
 type cable_filter =
   | Filter_any
   | Filter_writers of Outside_text_laws.standing list
+  | Filter_slack_mentions of {
+      writers : Outside_text_laws.standing list option;
+      allow : Patchbay_slack_mentions.t;
+    }
+      (** Operator-only, on [out.connector_message]. The ordinary writer
+          selection ([None] means all) must include guests. The additional
+          list never restricts existing invitations. *)
   | Filter_channels of string Connector_laws.channel_choice
       (** The channels an [out.owner_mention] cable takes posts from, by the
           connector's channel id. No other cable takes this filter. *)
@@ -213,6 +220,7 @@ type cable_filter =
   | Filter_has_ref of Patchbay_first_class.payload_ref_kind
 
 val connector_selection : cable_filter -> Outside_text_laws.connector_selection
+val slack_mentions : cable_filter -> Patchbay_slack_mentions.t option
 val selects_writer : cable_filter -> Outside_text_laws.standing -> bool
 val tool_effects : cable_filter -> Outside_text_laws.effect_kind list
 val selects_effect : cable_filter -> Outside_text_laws.effect_kind -> bool

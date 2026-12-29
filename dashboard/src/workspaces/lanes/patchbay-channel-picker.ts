@@ -1,12 +1,13 @@
 import { html } from '../../lib/html'
 import {
   CHANNEL_FILTER_PREFIX, channelFilterLabel, channelText, chosenChannels, EVERY_CHANNEL, parseChannelFilter,
-  toggleChannel, typedChannels,
+  normalizeSlackIdList, toggleChannel, typedChannels,
 } from '../../patchbay/patchbay-channel-filter'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import './patchbay-connector-filter.css'
 
 interface Props {
+  readonly purpose?: 'owner' | 'guest'
   readonly value: string
   readonly disabled: boolean
   /** The channels the Keeper's app is in. Undefined while they are not read, and for a reader who is not the operator. */
@@ -14,7 +15,8 @@ interface Props {
   readonly onChange: (value: string) => void
 }
 
-export function OwnerMentionChannels({ value, disabled, channels, onChange }: Props) {
+export function SlackChannelPicker({ value, disabled, channels, onChange, purpose = 'owner' }: Props) {
+  const label = purpose === 'owner' ? '주인을 부른 글을 받을 채널' : '직접 멘션을 허용할 채널'
   const known = channels?.kind === 'ready' ? channels.channels : []
   const names = new Map(known.map(({ id, name }) => [id, name]))
   const filter = parseChannelFilter(value)
@@ -28,7 +30,7 @@ export function OwnerMentionChannels({ value, disabled, channels, onChange }: Pr
   if (disabled) {
     return html`
       <div className="pb-connector-filter" data-testid="pb-cable-channels">
-        주인을 부른 글을 받을 채널 <strong>${channelFilterLabel(value, names)}</strong>
+        ${label} <strong>${channelFilterLabel(value, names)}</strong>
         ${notice}
       </div>
     `
@@ -37,10 +39,10 @@ export function OwnerMentionChannels({ value, disabled, channels, onChange }: Pr
   const listed = [...known.map(({ id }) => id), ...unlisted]
   return html`
     <fieldset className="pb-connector-filter" data-testid="pb-cable-channels">
-      <legend>주인을 부른 글을 받을 채널</legend>
+      <legend>${label}</legend>
       <div>
-        <button type="button" className="pb-seg-item" aria-pressed=${filter.kind === 'every'}
-          onClick=${() => onChange(EVERY_CHANNEL)}>모든 채널</button>
+        ${purpose === 'owner' && html`<button type="button" className="pb-seg-item" aria-pressed=${filter.kind === 'every'}
+          onClick=${() => onChange(EVERY_CHANNEL)}>모든 채널</button>`}
         ${listed.length > 0 && html`
           <div className="pb-channel-choices" role="group" aria-label="채널">
             ${listed.map((id) => html`
@@ -54,7 +56,7 @@ export function OwnerMentionChannels({ value, disabled, channels, onChange }: Pr
           aria-invalid=${filter.kind === 'unreadable'}
           value=${typedChannels(value)}
           onChange=${(event: { currentTarget: HTMLInputElement }) =>
-            onChange(`${CHANNEL_FILTER_PREFIX}${event.currentTarget.value.replace(/\s+/g, '').toUpperCase()}`)} />
+            onChange(`${CHANNEL_FILTER_PREFIX}${normalizeSlackIdList(event.currentTarget.value)}`)} />
       </div>
       ${channels?.kind === 'failed' && html`<p role="status">채널 이름을 읽지 못했습니다. ID로 적어 주세요.</p>`}
       ${notice}

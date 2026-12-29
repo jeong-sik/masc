@@ -1,5 +1,6 @@
 import type { ApiError } from '../../core/transport'
 import { SERVER_BOOTING_CODE } from '../../core/server-boot'
+import { SLACK_GUEST_REVOKE_NOTICE } from '../../lib/slack-guest-access'
 import type { EndedCredentials, StandingStatus } from './credentials-wire'
 import {
   formatIdentity,
@@ -185,7 +186,7 @@ export function endPatQuestion(who: string, name: string | null): string {
 
 /** What an Admin is asked before a Slack guest of an Operator Keeper ends. The server gives no Slack name. */
 export function endGuestQuestion(keeper: string): string {
-  return `${keeper}의 Slack 손님입니다. 끝내면 이 손님은 ${keeper}에게 말을 걸 수 없고, 다시 하려면 새로 허락받아야 합니다.`
+  return `${keeper}의 Slack 손님입니다. ${SLACK_GUEST_REVOKE_NOTICE}`
 }
 
 /** Why a list could not be read. `kept` is whether the one that was read before still shows. */

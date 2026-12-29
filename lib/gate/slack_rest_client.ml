@@ -509,6 +509,7 @@ type conversation_info_ok = {
   channel_id : string;
   channel_name : string option;
   is_im : bool option;
+  is_mpim : bool option;
 }
 
 let build_conversations_info_request ?(asking = []) ~token ~channel_id () =
@@ -538,7 +539,8 @@ let conversation_of_response ~status ~body read =
 
 let parse_conversations_info_response ~status ~body =
   conversation_of_response ~status ~body (fun ~channel_id ~channel_name channel ->
-    { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel })
+    { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel
+    ; is_mpim = Gate_rest_json.bool_field "is_mpim" channel })
 
 let conversations_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id () =

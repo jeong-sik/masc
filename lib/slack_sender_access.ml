@@ -10,10 +10,14 @@ type refusal =
       }
   | Keeper_refuses of Authz_types.User_id.t
 
+type grant =
+  | Invitation of Authz_types.Slack_guest_grant_id.t
+  | Channel_mention
+
 type decision =
   | Linked_and_allowed of Authz_types.User_id.t
   | Guest of
-      { grant : Authz_types.Slack_guest_grant_id.t
+      { grant : grant
       ; linked : bool
       }
   | Not_linked
@@ -45,8 +49,9 @@ let guest_refusal_code = function
 
 let decision_code = function
   | Linked_and_allowed (_ : Authz_types.User_id.t) -> "linked_and_allowed"
-  | Guest { grant = _; linked = true } -> "linked_guest"
-  | Guest { grant = _; linked = false } -> "guest"
+  | Guest { grant = Channel_mention; _ } -> "channel_mention_guest"
+  | Guest { grant = Invitation _; linked = true } -> "linked_guest"
+  | Guest { grant = Invitation _; linked = false } -> "guest"
   | Not_linked -> "not_linked"
   | Guest_refused { linked = true; refusal } -> "linked_guest_refused_" ^ guest_refusal_code refusal
   | Guest_refused { linked = false; refusal } -> "guest_refused_" ^ guest_refusal_code refusal
@@ -140,17 +145,22 @@ type place =
 (* A token rotation leaves the App ID and workspace unchanged. Do not
    substitute a fresh installation for the one the owner authorized. Keep
    checking the reservation during an unlink, before inspecting any code. *)
-let installed_workspace (trusted : Authz_zone.trusted) ~keeper =
+let installed_bot (trusted : Authz_zone.trusted) ~keeper =
   let open Option.Syntax in
   let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
   let* bot, _ = Slack_apps.open_keeper_bot ~keeper_name:keeper in
   let state = (trusted :> Authz_zone.snapshot).state in
   match Authz_slack_link_state.registration state.slack_links engine with
-  | None -> Some bot.team_id
+  | None -> Some bot
   | Some registered ->
     if Authz_slack_link_state.matches_installation registered
          ~app_id:bot.bot_app_id ~team_id:bot.team_id
-    then Some bot.team_id else None
+    then Some bot else None
+;;
+
+let installed_workspace trusted ~keeper =
+  Option.map (fun (bot : Slack_app.bot_identity) -> bot.team_id)
+    (installed_bot trusted ~keeper)
 ;;
 
 let receiving_workspace trusted ~keeper ~place =
@@ -170,7 +180,7 @@ let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id =
     (match
        Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id
      with
-     | Ok grant -> Guest { grant; linked }
+     | Ok grant -> Guest { grant = Invitation grant; linked }
      | Error refusal -> Guest_refused { linked; refusal })
 ;;
 
@@ -221,19 +231,67 @@ let guest_registration trusted ~keeper grant =
     (owner_registration trusted ~keeper)
 ;;
 
-let judged_registration trusted ~keeper ~sender_team_id ~sender_user_id =
+(* Only the registered app's own workspace can supply a member. The
+   authorization is read from the active Guest request cable itself. A
+   switched-off, ambiguous or unreadable path confers no authority. *)
+let mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place =
+  let open Option.Syntax in
+  let* workspace, channel_id =
+    match place, sender_team_id with
+    | Channel { team_id = Some received; channel_id }, Some sender
+      when String.equal received sender -> Some (received, channel_id)
+    | Channel _, _ | Direct_message _, _ -> None
+  in
+  let* _, _ = account ~sender_team_id ~sender_user_id in
+  let* owner = owner_registration trusted ~keeper in
+  let* bot = installed_bot trusted ~keeper in
+  let* base_path =
+    match Runtime_account_access.current () with
+    | Some (Multi_account { base_path; _ }) -> Some base_path
+    | Some (Host_tool _) | None -> None
+  in
+  if String.equal bot.bot_user_id sender_user_id || not (String.equal workspace bot.team_id)
+     || Runtime_account_access.trusted_engine_keeper_admission trusted keeper
+        <> Runtime_account_access.Registered_operator_keeper
+  then None
+  else
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+      match Patchbay_connector_path.read ~config_root ~keeper_name:keeper ~writer:Guest `Message with
+      | Ok (Carried { patch; cable }) when Patchbay_toml.has_operator_authority patch ->
+          let* allow = Patchbay_signal.slack_mentions cable.filter in
+          if Patchbay_slack_mentions.allows allow ~channel_id ~user_id:sender_user_id then
+            Some (Agent_core_sha256.hex (Yojson.Safe.to_string
+              (`List (List.map (fun value -> `String value)
+                [ "masc.slack.mention.v1"; owner; keeper; bot.bot_app_id; workspace;
+                  channel_id; sender_user_id; patch.id; cable.id;
+                  Patchbay_toml.filter_to_string cable.filter ]))))
+          else None
+      | Ok (Carried _ | Filtered _ | Turned_off _ | Not_wired) | Error () -> None)
+;;
+
+let judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~direct_mention =
   match judge trusted ~keeper ~sender_team_id ~sender_user_id with
   | Linked_and_allowed _ as decision -> decision, owner_registration trusted ~keeper
-  | Guest { grant; _ } as decision ->
+  | Guest { grant = Invitation grant; _ } as decision ->
     (match guest_registration trusted ~keeper grant with
      | Some _ as reference -> decision, reference
      | None -> Wrong_installation, None)
-  | (Guest_refused _ | Not_linked | Linked_not_allowed _ | Test_operator
+  | Guest { grant = Channel_mention; _ } -> Wrong_installation, None
+  | Guest_refused { refusal; linked } as refused ->
+    (match refusal with
+     | Not_a_guest when direct_mention ->
+       (match mention_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place with
+        | Some _ as reference -> Guest { grant = Channel_mention; linked }, reference
+        | None -> refused, None)
+     | Not_a_guest | Person_grant_revocation_pending _
+     | Owner_inactive _ | Owner_revocation_pending _ -> refused, None)
+  | (Not_linked | Linked_not_allowed _ | Test_operator
     | No_access_environment | Zone_uncertain _ | Wrong_installation) as decision ->
     decision, None
 ;;
 
-let decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id ~place =
+let decide_with_registration ?(direct_mention = false) environment ~keeper ~sender_team_id ~sender_user_id ~place =
   match environment with
   | Runtime_account_access.No_keeper_access -> No_access_environment, None
   | Runtime_account_access.Test_operator_access -> Test_operator, None
@@ -242,7 +300,7 @@ let decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id
      | Error uncertain -> Zone_uncertain uncertain, None
      | Ok trusted ->
        if receiving_workspace trusted ~keeper ~place then
-         judged_registration trusted ~keeper ~sender_team_id ~sender_user_id
+         judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~direct_mention
        else Wrong_installation, None)
 ;;
 
@@ -280,7 +338,8 @@ let check_saved ~registration (decision, current) =
 
 let decide_saved environment ~keeper ~sender_team_id ~sender_user_id ~place ~registration =
   check_saved ~registration
-    (decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id ~place)
+    (decide_with_registration ~direct_mention:(Option.is_some registration)
+       environment ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
 type givers =
@@ -371,11 +430,13 @@ let route_matches ~workspace ~direct_messages_team_id ~team_id =
 
 let judge_saved_route trusted ~keeper (route : Keeper_continuation_channel.t) =
   match route with
-  | Slack { sender_team_id; user_id; team_id; direct_messages_team_id; registration; _ } ->
+  | Slack { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; registration; _ } ->
     (match installed_workspace trusted ~keeper with
      | Some workspace when route_matches ~workspace ~direct_messages_team_id ~team_id ->
        check_saved ~registration
-         (judged_registration trusted ~keeper ~sender_team_id ~sender_user_id:user_id)
+         (judged_registration trusted ~keeper ~sender_team_id ~sender_user_id:user_id
+            ~place:(Channel { team_id; channel_id })
+            ~direct_mention:(Option.is_none direct_messages_team_id && Option.is_some registration))
      | Some _ | None -> Wrong_installation)
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     Wrong_installation
@@ -396,7 +457,8 @@ let with_writer environment ~keeper ~app_workspace route ~otherwise check =
       | None -> Channel { team_id; channel_id }
     in
     let decision, live =
-      decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id:user_id ~place
+      decide_with_registration ~direct_mention:(Option.is_some registration)
+        environment ~keeper ~sender_team_id ~sender_user_id:user_id ~place
     in
     let current_app = route_matches ~workspace ~direct_messages_team_id ~team_id in
     let original = same_registration registration live in
@@ -486,7 +548,9 @@ let current_guest_of_reviewer environment ~keeper ~app_workspace ~reviewer route
          && Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person owner.owner)
               ~scope:Keeper_access_scope.Private_mutate ~keeper
          && match judge trusted ~keeper ~sender_team_id ~sender_user_id:user_id with
-            | Guest { grant; _ } -> same_registration registration (guest_registration trusted ~keeper grant)
+            | Guest { grant = Invitation grant; _ } ->
+              same_registration registration (guest_registration trusted ~keeper grant)
+            | Guest { grant = Channel_mention; _ }
             | Linked_and_allowed _ | Not_linked | Guest_refused _ | Linked_not_allowed _
             | Test_operator | Zone_uncertain _ | No_access_environment | Wrong_installation -> false)
     in

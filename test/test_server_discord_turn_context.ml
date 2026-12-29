@@ -1216,7 +1216,7 @@ let test_each_slack_message_says_whom_it_mentions () =
     Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
     Eio_main.run @@ fun _env ->
     let record ?(has_secondary_content = false) ~ts content named_mentions =
-      Server_slack_original_messages.record_external_attention
+      Server_slack_original_messages.record_external_attention ~bot_mention:false
         ~app:{ Server_slack_gateway_app.keeper_name; team_id = "T123"; bot_token = "xoxb-test" }
         ~admission:
           { conversation = None; registration = None; is_app_mention = false; sender_team_id = None

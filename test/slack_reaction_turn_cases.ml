@@ -34,7 +34,7 @@ let page messages : Slack_rest_client.conversations_replies_ok =
 ;;
 
 let channel_info ?name ?is_im ~channel_id () : Slack_rest_client.conversation_info_ok =
-  { channel_id; channel_name = name; is_im }
+  { channel_id; channel_name = name; is_im; is_mpim = None }
 ;;
 
 let react ?(channel = fun ~channel_id -> Ok (channel_info ~channel_id ()))

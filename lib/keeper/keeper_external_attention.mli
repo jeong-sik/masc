@@ -154,12 +154,17 @@ val dedup_window_bytes : int
     window. *)
 
 val record_original :
-  ?activity_text:string -> ?authored_text:string ->
+  ?once:string -> ?activity_text:string -> ?authored_text:string ->
   base_path:string -> item -> ([ `Recorded of item | `Duplicate of item ], string) result
 (** Find the earliest event with this ID or append the new observation in
     one locked transaction. The complete log must decode. A damaged row or
     unfinished tail blocks admission. Sync the existing row on replay and
     return the stored observation including the original routing facts.
+
+    [once] also reserves a group of events in that same transaction.
+    A second event in the group returns [`Duplicate] with the first event's
+    own ID. Only a retry of that exact ID may resume its dispatch. No
+    additional event is written and individual ID lookups stay exact.
 
     [activity_text] is the message as written, before the gateway added a
     line per file for the Keeper; it defaults to [content_preview]. The item's

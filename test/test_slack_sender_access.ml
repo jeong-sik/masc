@@ -1475,9 +1475,9 @@ let guest_rules_read_the_recorded_writers_standing () =
       let resumed = L.principal_of (L.Resumed (L.principal_of L.Unverified_channel_person)) in
       let grant_id =
         match decide t ~keeper:operator_keeper user with
-        | A.Guest guest ->
-          check bool "guest link at admission" linked guest.linked;
-          guest.grant
+        | A.Guest { grant = Invitation id; linked = is_linked } ->
+          check bool "guest link at admission" linked is_linked;
+          id
         | other -> failf "expected guest admission, got %s" (code other)
       in
       let place =

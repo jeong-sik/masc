@@ -1,10 +1,14 @@
 (* See the interface. *)
 
-(* Both the stored TOML and the structured view carry seat instructions.
-   A panel in a disabled draft needs the same visibility as a live one. *)
+(* Both the stored TOML and the structured view carry seat instructions
+   and Slack member IDs. A disabled draft needs the same protection. *)
 let can_read ~access (doc : Patchbay_toml.patch_doc) =
   Lane_addon_visibility.can_read access Operator_only
-  || List.is_empty (Patchbay_fusion_wiring.presets ~utilities:doc.utilities)
+  || (List.is_empty (Patchbay_fusion_wiring.presets ~utilities:doc.utilities)
+      && List.for_all
+           (fun (cable : Patchbay_signal.cable) ->
+             Option.is_none (Patchbay_signal.slack_mentions cable.filter))
+           doc.cables)
 
 let writer (caller : Auth_gate.authenticated) : Patchbay_toml.caller =
   match caller.Auth_gate.principal with

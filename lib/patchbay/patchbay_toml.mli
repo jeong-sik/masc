@@ -73,7 +73,9 @@ val parse_filter : string -> (Patchbay_signal.cable_filter, string) result
 (** [tool:<name>] takes a name the [tool:<name>] address takes, and
     [goal:<id>] a goal id {!Goal_id_rule.validate} takes. A channel cable
     takes [writer:guest,linked_person] or any nonempty set of distinct
-    {!Outside_text_vocabulary.channel_writers}. *)
+    {!Outside_text_vocabulary.channel_writers}. On a connector message
+    cable that takes guests, [;slack_mention:C1,G2:U1,U2] additionally
+    allows directly addressed requests from those members in those channels. *)
 
 val filter_to_string : Patchbay_signal.cable_filter -> string
 
@@ -102,7 +104,8 @@ val needs_operator_authority : patch_doc -> bool
     [[[walks]]], [[[judges]]] or [[[outside_text]]] table, or a cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
     ([in.act:<action_id>], [in.deliberate], [in.run] or [in.tool_run]), or a
-    cable from [out.owner_mention] or [out.tool_input]. *)
+    cable from [out.owner_mention] or [out.tool_input], or a guest request
+    cable with a Slack mention list. *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:

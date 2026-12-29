@@ -82,9 +82,12 @@ export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
       }
       const shut = shutPath(guests.guestPath)
       if (shut !== null) return { tone: 'warn', now: '주인에게만 답합니다.', next: shut }
-      const now = invited === 0 ? '주인에게만 답합니다.' : `주인과 손님 ${invited}명에게 답합니다.`
+      const mentions = guests.guestPath?.state === 'open' && guests.guestPath.mentionList
+      const now = mentions
+        ? `주인${invited === 0 ? '' : `과 초대 손님 ${invited}명`}에게 답합니다. 지정한 채널에서는 허용 목록의 사람과 봇이 직접 멘션해도 답합니다.`
+        : invited === 0 ? '주인에게만 답합니다.' : `주인과 손님 ${invited}명에게 답합니다.`
       if (former > 0) return { tone: 'warn', now, next: `전에 허락한 ${former}명에게 새 코드를 보내 다시 초대하세요.` }
-      return { tone: 'ok', now, next: invited === 0 ? '다른 사람도 쓰게 하려면 손님 코드를 만들어 보내세요.' : null }
+      return { tone: 'ok', now, next: invited === 0 && !mentions ? '다른 사람도 쓰게 하려면 손님 코드를 만들어 보내세요.' : null }
     }
   }
 }

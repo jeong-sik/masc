@@ -233,7 +233,7 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
       Rig.receipt_label
         (rig.submit
            (Gw.App_mention
-              { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"; user_name = None
+              { conversation = None; channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"; user_name = None
               ; text = "<@UBOT> " ^ text; blocks = Slack_block_text.none; ts = mention_ts; bot_id = None; files = []
               ; team_id = Some Rig.team; sender_team_id = Some Rig.team })));
     sent "ambient owner message" (fun text ->

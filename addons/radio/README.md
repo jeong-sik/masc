@@ -3000,6 +3000,14 @@ and an open invitation available for retry. Rehearsal cannot publish a
 reply to a live invitation. Use `--runtime-tts` to include the workspace
 fallback for direct ElevenLabs calls.
 
+For Turbo, a `Dialogue synthesis unavailable` warning reports the failure
+category and the cooldown in seconds. A rejected WebSocket handshake can
+include an HTTP status. A `provider_error` means the connected provider
+returned an error event. `missing_final` means the stream closed without a
+completion marker. `invalid_mp3` means the completed clip failed validation.
+The warning omits response bodies, speech, voice IDs and credentials. Check
+the scheduled clip separately to see whether another renderer supplied it.
+
 Independently, `[participants.speech.<handle>]` in the
 external station TOML can set a private `dialect` and `direction` and an
 ordered `models` list of dialogue model IDs. The list is exhaustive for that

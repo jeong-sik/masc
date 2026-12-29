@@ -498,8 +498,8 @@ let test_detach_reply_names_the_declaration_it_removed () =
       (In_channel.with_open_bin path In_channel.input_all);
     detach clock config second)
 
-let test_detach_preserves_concurrent_edits () =
-  let verify edit = with_fixture (fun env _ config directory packages state ->
+let test_detach_preserves_concurrent_edits edit () =
+  with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
     let manifest = package packages "ready" in
     write manifest (In_channel.with_open_bin manifest In_channel.input_all ^
@@ -536,6 +536,7 @@ output_id = "updates"
     state.during_stop := (fun () -> write path changed);
     let answer = dispatch config Lane_addon_operation.Detach ["instance_id", `String id] in
     await_detached clock config id;
+    check (list string) "only the original worker stopped" [id] (stops state);
     check string "the edit survived cleanup" changed (In_channel.with_open_bin path In_channel.input_all);
     check string "the operator can see why the file remains"
       (if edit = `Invalid then "recheck_failed" else "changed_during_cleanup")
@@ -547,8 +548,9 @@ output_id = "updates"
     | `Concurrency | `Webhook | `Created | `New_binding ->
         let replacement = text "instance_id" (declared_instance config "observer") in
         check bool "the edited file can still start its worker" true (replacement <> id);
-        await_ready clock config replacement) in
-  List.iter verify [`Disable; `Concurrency; `Webhook; `New_binding; `Created; `Invalid]
+        await_ready clock config replacement;
+        detach clock config replacement;
+        check (list string) "both worker lifetimes ended once" [replacement; id] (stops state))
 
 let test_changed_binding_retires_before_replacement () =
   with_fixture (fun env _ config directory packages state ->
@@ -2960,10 +2962,14 @@ let test_unlistable_binding_store_stops_reconciliation () =
         (Result.is_error (Runtime.dispatch ~config ~operation (`Assoc []))))
       [Lane_addon_operation.Inspect; Lane_addon_operation.Inspect_live])
 
-let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension", [
+let () = run "Lane Add-on TOML reconciliation" [
+  "edits during Detach", List.map (fun (label, edit) ->
+    test_case label `Quick (test_detach_preserves_concurrent_edits edit))
+    ["disabled", `Disable; "concurrency changed", `Concurrency; "webhook added", `Webhook;
+     "binding changed", `New_binding; "file created", `Created; "invalid TOML", `Invalid];
+  "declarative optional extension", [
   test_case "Detach reply names the declaration file it removed" `Quick
     test_detach_reply_names_the_declaration_it_removed;
-  test_case "Detach checks source text across cleanup" `Quick test_detach_preserves_concurrent_edits;
   test_case "persistent runtime switch preserves old state and requires new installation" `Quick
     test_persistent_runtime_switch_requires_new_installation;
   test_case "created container waits for accepted startup" `Quick test_created_container_waits_for_start_acceptance;

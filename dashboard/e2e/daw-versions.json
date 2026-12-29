@@ -1,0 +1,63 @@
+{
+  "base": "f58f73f51a57c72204ab51198a93057bb2ea2171",
+  "head": "b4b82cc7de3ee345242b82d0c8b1f90317fa9b79",
+  "files": {
+    "song.ts": {
+      "base": "b87e0763e66626856fe6a09659b02bd8a771ac3e",
+      "change": "56c5dc8d815739d0f783a9f0d0aa998dd22e5b37",
+      "table": [
+        [
+          421,
+          1,
+          "      uses.hear(port, status, first, second)"
+        ],
+        [
+          414,
+          1,
+          "      const [port, status, first, second] = [messages[at]!, messages[at + 1]!, messages[at + 2]!, messages[at + 3]!]"
+        ],
+        [
+          358,
+          1,
+          "    line: lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end), pulses),"
+        ],
+        [
+          355,
+          2
+        ],
+        [
+          352,
+          0,
+          "  const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))"
+        ],
+        [
+          260,
+          2,
+          "  const ports = new Set(messages.map(message => message.port))"
+        ],
+        [
+          226,
+          0,
+          "const inOrder = (events: readonly Event[]) => [...events].sort((a, b) => a.at - b.at)",
+          ""
+        ],
+        [
+          223,
+          1,
+          "  return { time, messages, end: Math.max(end, (events.at(-1)?.at ?? 0) + 1), ...(pulses && { pulses }) }"
+        ],
+        [
+          185,
+          37,
+          "function lineOf(events: readonly Event[], end: number, pulses?: readonly PulseMark[]): Line {",
+          "  const time = new Int32Array(events.length)",
+          "  const messages = new Uint8Array(MESSAGE * events.length)",
+          "  events.forEach(({ at, port, status, first, second }, index) => {",
+          "    time[index] = at",
+          "    messages.set([port, status, first, second], MESSAGE * index)",
+          "  })"
+        ]
+      ]
+    }
+  }
+}

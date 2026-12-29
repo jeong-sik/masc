@@ -6,6 +6,75 @@ import AVFoundation
 import CoreAudio
 import CryptoKit
 
+// macOS 27 puts a node's audio unit behind a borrowing closure and lets
+// connecting, tapping and playing report failure. Each Mac compiles these
+// sources at install. An SDK before macOS 27 (its AVFAudio module version is
+// below 794) or an older running system keeps the earlier calls, which act on
+// the same device and unit.
+private func deviceID(of node: AVAudioNode) -> AudioDeviceID {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.deviceID } }
+    else { return node.auAudioUnit.deviceID }
+#else
+    return node.auAudioUnit.deviceID
+#endif
+}
+
+private func setDevice(_ device: AudioDeviceID, of node: AVAudioNode) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try node.withAUAudioUnit { try $0.setDeviceID(device) } }
+    else { try node.auAudioUnit.setDeviceID(device) }
+#else
+    try node.auAudioUnit.setDeviceID(device)
+#endif
+}
+
+private func maximumFramesToRender(_ node: AVAudioNode) -> AUAudioFrameCount {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.maximumFramesToRender } }
+    else { return node.auAudioUnit.maximumFramesToRender }
+#else
+    return node.auAudioUnit.maximumFramesToRender
+#endif
+}
+
+private func addRenderObserver(_ node: AVAudioNode, _ observer: @escaping AURenderObserver) -> Int {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.token(byAddingRenderObserver: observer) } }
+    else { return node.auAudioUnit.token(byAddingRenderObserver: observer) }
+#else
+    return node.auAudioUnit.token(byAddingRenderObserver: observer)
+#endif
+}
+
+private func removeRenderObserver(_ node: AVAudioNode, _ token: Int) {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { node.withAUAudioUnit { $0.removeRenderObserver(token) } }
+    else { node.auAudioUnit.removeRenderObserver(token) }
+#else
+    node.auAudioUnit.removeRenderObserver(token)
+#endif
+}
+
+private func connect(_ engine: AVAudioEngine, _ source: AVAudioNode, to destination: AVAudioNode,
+                     format: AVAudioFormat?) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try engine.connectNode(source, to: destination, format: format) }
+    else { engine.connect(source, to: destination, format: format) }
+#else
+    engine.connect(source, to: destination, format: format)
+#endif
+}
+
+private func play(_ player: AVAudioPlayerNode, at when: AVAudioTime) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try player.playAudio(at: when) }
+    else { player.play(at: when) }
+#else
+    player.play(at: when)
+#endif
+}
+
 func audioChecked(_ value: OSStatus, _ operation: String) throws {
     if value != noErr { throw AudioFailure("\(operation): OSStatus \(value)") }
 }
@@ -523,10 +592,10 @@ final class ArrangementTransport {
     init(plan: Plan, output: String?, loop: Bool = false) throws {
         guard loop == (plan.loop != nil) else { throw AudioFailure("audio loop selection differs from the prepared plan") }
         try plan.validate(); self.plan = plan; device = try OutputDevice(output)
-        try engine.outputNode.auAudioUnit.setDeviceID(device.object)
+        try setDevice(device.object, of: engine.outputNode)
         bufferFrames = try deviceNumber(device.object, kAudioDevicePropertyBufferFrameSize)
         guard bufferFrames > 0 else { throw AudioFailure("output hardware buffer size is unavailable") }
-        renderQuantum = engine.outputNode.auAudioUnit.maximumFramesToRender
+        renderQuantum = maximumFramesToRender(engine.outputNode)
         guard renderQuantum > 0 else { throw AudioFailure("output render quantum is unavailable") }
         let block = AVAudioFrameCount(64 * 1024 / MemoryLayout<Float>.size)
         capacity = ((block - 1) / renderQuantum + 1) * renderQuantum
@@ -553,7 +622,7 @@ final class ArrangementTransport {
             guard let asset = plan.assets.first(where: { $0.id == region.asset }) else { throw AudioFailure("missing WAV source") }
             let voice = try Voice(region: region, asset: asset, capacity: capacity, outputChannels: renderChannels, outputLayout: destinationFormat.channelLayout, loop: plan.loop)
             voices.append(voice); engine.attach(voice.player)
-            engine.connect(voice.player, to: engine.mainMixerNode, format: voice.format)
+            try connect(engine, voice.player, to: engine.mainMixerNode, format: voice.format)
         }
         if plan.hybrid, let notes = plan.midi, let captured = plan.umpRegions {
             let transport = try HybridMidiTransport(midi: notes, ump: captured, cycle: plan.loop?.midiCycle())
@@ -592,7 +661,7 @@ final class ArrangementTransport {
         guard currentBufferFrames == bufferFrames else { throw AudioFailure("output hardware buffer size changed during playback; restart or remeasure") }
         guard alive != 0, try outputChannels(device.object) >= Int(renderChannels),
               engine.outputNode.outputFormat(forBus: 0).channelCount == renderChannels, try deviceString(device.object, kAudioDevicePropertyDeviceUID) == device.uid,
-              engine.outputNode.auAudioUnit.deviceID == device.object else { throw AudioFailure("selected output is unavailable or changed") }
+              deviceID(of: engine.outputNode) == device.object else { throw AudioFailure("selected output is unavailable or changed") }
         if (state == .playing || state == .starting) && !engine.isRunning { throw AudioFailure("audio engine stopped after output configuration changed") }
         for region in plan.regions {
             try region.calibrationOutput?.validate(deviceUID: device.uid, rate: engine.outputNode.outputFormat(forBus: 0).sampleRate,
@@ -632,7 +701,7 @@ final class ArrangementTransport {
     func snapshot(_ kind: String) -> [String: Any] {
         var value: [String: Any] = ["kind": kind, "currentTime": max(0, backingTime()), "duration": plan.practice?.duration ?? plan.duration, "device": device.json,
          "loop": plan.loop != nil, "format": plan.kind, "streamBufferFrames": capacity, "regions": voices.count]
-        if let practice = plan.practice {
+        if plan.practice != nil {
             let remaining = introRemaining()
             value["practice"] = ["phase": remaining > 0 ? "count-in" : "backing", "remainingSeconds": remaining] as [String: Any]
         }
@@ -664,7 +733,7 @@ final class ArrangementTransport {
     }
     func clearRenderStart() {
         renderStartSource?.cancel(); renderStartSource = nil
-        if let observer = renderObserver { engine.mainMixerNode.auAudioUnit.removeRenderObserver(observer) }
+        if let observer = renderObserver { removeRenderObserver(engine.mainMixerNode, observer) }
         renderObserver = nil; startRefusal = nil
     }
     func stopVoices() { horizon?.cancel(); horizon = nil; horizonEnded = false; generation &+= 1; clearRenderStart(); for voice in voices { voice.stop() }; active.removeAll() }
@@ -719,11 +788,11 @@ final class ArrangementTransport {
         // Observe a real new render before reserving any audio/MIDI deadline.
         // The render callback only merges a notification; ownership and all
         // graph/control work remain on main, with no wait or startup timeout.
-        renderObserver = engine.mainMixerNode.auAudioUnit.token(byAddingRenderObserver: { flags, timestamp, _, _ in
+        renderObserver = addRenderObserver(engine.mainMixerNode) { flags, timestamp, _, _ in
             if flags.contains(.unitRenderAction_PostRender), !flags.contains(.unitRenderAction_PostRenderError),
                timestamp.pointee.mFlags.contains(.hostTimeValid),
                timestamp.pointee.mHostTime >= earliest { source.add(data: 1) }
-        })
+        }
         state = .starting
         engine.prepare(); try engine.start()
     }
@@ -766,7 +835,7 @@ final class ArrangementTransport {
                 report("audio start missed: region=\(voice.region.id) render=\(voice.player.lastRenderTime?.hostTime.description ?? "unavailable") deadline=\(when) frontier=\(frontier) active=\(active.count) quantum=\(renderQuantum) rate=\(rate)")
                 throw AudioFailure("audio node passed its common start deadline")
             }
-            voice.player.play(at: AVAudioTime(hostTime: when))
+            try play(voice.player, at: AVAudioTime(hostTime: when))
         }
         if let midi { try midi.runCoordinated(anchorNanoseconds: AudioConvertHostTimeToNanos(plan.practice?.loop == nil ? anchor : musicalAnchor)) }
         guard mach_absolute_time() < anchor else { throw AudioFailure("audio graph missed its common start deadline") }

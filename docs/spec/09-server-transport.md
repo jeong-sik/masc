@@ -466,6 +466,7 @@ credential 을 확인하므로 다른 요청처럼 센다
   local-operator.pat         -- masc mcp-config 가 마지막으로 발급한 PAT
   local-operator-link.html   -- masc dashboard 가 마지막으로 연 일회용 로그인 페이지
   credential-use.json        -- 자격 증명마다 마지막으로 맞은 요청의 시각과 User-Agent. 판단에 쓰지 않는다
+  slack-guest-codes.json     -- 아직 쓰지 않은 Slack 손님 초대 코드의 해시와 발급한 사람·Keeper·시각. 코드 원문은 없다
 ```
 
 ### 7.2 Credential

@@ -5,6 +5,7 @@ import { SLACK_SIGN_IN_SETUP } from '../runtime/slack-app-meta'
 export const SLACK_GUEST_WORDS = Object.freeze({
   title: 'Slack에서 말 걸 수 있는 사람',
   invitations: '아직 쓰지 않은 초대',
+  invitationsUnread: '아직 쓰지 않은 초대를 서버가 읽지 못했습니다. 읽을 때까지 초대 코드를 만들거나 쓸 수 없습니다. 서버 관리자에게 서버 로그 확인을 요청하세요.',
   invitationId: '초대 관리 ID',
   code: '초대 코드',
   issued: '발급',
@@ -43,7 +44,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   copied: '코드를 복사했습니다.',
   copyFailed: '코드를 선택해 직접 복사하세요.',
   hide: '코드 가리기',
-  codeWarning: '코드는 지금만 보입니다. 초대할 사람에게만 전달하세요. 새 코드를 만들어도 기존 초대는 유지됩니다. 서버를 재시작하면 미사용 코드는 모두 사라집니다.',
+  codeWarning: '코드는 지금만 보입니다. 초대할 사람에게만 전달하세요. 새 코드를 만들어도 기존 초대는 유지됩니다.',
   workspace: '워크스페이스 ID',
   slackUser: 'Slack 사용자 ID',
   reload: '새로고침',
@@ -123,6 +124,9 @@ export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: A
         return { reload: false, message: '초대 사용자 요청 경로를 준비하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 Patchbay 설정과 서버 로그 확인을 요청하세요.' }
       case 'guest_invitation_reference_failed':
         return { reload: false, message: '초대 관리 ID를 만들지 못해 코드를 발급하지 않았습니다. 다시 시도해도 같으면 서버 관리자에게 문의하세요.' }
+      // No code was given out, but the list can hold the reference of one that nobody knows.
+      case 'guest_invitation_not_saved':
+        return { reload: true, message: '초대를 저장하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 서버 로그 확인을 요청하세요.' }
     }
   }
   if (act === 'revoke' && error.code === OLDER_GRANTS_LEFT_CODE) {

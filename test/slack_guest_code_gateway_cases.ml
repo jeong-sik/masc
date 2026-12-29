@@ -35,23 +35,31 @@ let owner_link (rig : Rig.t) =
   Masc_test_rbac_fixture.slack_owner_link rig.fixture ~keeper:Rig.keeper
 ;;
 
+(* The codes of the workspace the rig's gateway serves, opened anew each time
+   as a server that just started opens them: nothing is kept between two calls.
+   The zone of the rig's fixture lives under a base path of its own. *)
+let codes () = Codes.in_workspace ~base_path:(Env_config_core.base_path ())
+
+let kept = function
+  | Ok value -> value
+  | Error error -> fail (Codes.storage_error_to_string error)
+;;
+
 let take_invitation rig ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
   let owner_link = owner_link rig in
-  match Codes.issue Server_slack_guest_codes.store ~now ~owner_link ~author ~engine_name:(engine_name keeper) with
+  match Codes.issue (codes ()) ~now ~owner_link ~author ~engine_name:(engine_name keeper) with
   | Ok issued -> issued
-  | Error error -> fail (Authz_id.error_to_string error)
+  | Error (Codes.Reference_refused error) -> fail (Authz_id.error_to_string error)
+  | Error (Codes.Storage error) -> fail (Codes.storage_error_to_string error)
 ;;
 
 let take_code rig ?keeper ?now author = (take_invitation rig ?keeper ?now author).code
 
 (* Whether [code] of [keeper] is still live: spent here. *)
 let still_live ?(keeper = Rig.keeper) code =
-  Option.is_some
-    (Codes.redeem
-       Server_slack_guest_codes.store
-       ~now:(Ptime_clock.now ())
-       ~engine_name:(engine_name keeper)
-       code)
+  Codes.redeem (codes ()) ~now:(Ptime_clock.now ()) ~engine_name:(engine_name keeper) code
+  |> kept
+  |> Option.is_some
 ;;
 
 let direct ~user_id ~text ~ts =
@@ -352,8 +360,9 @@ let a_withdrawn_code_stays_private () =
   let author = rig.fixture.admin_user_id in
   let issued = take_invitation rig author in
   check bool "owner withdrew the invitation" true
-    (Codes.withdraw Server_slack_guest_codes.store ~now:(Ptime_clock.now ())
-       ~owner_link:(owner_link rig) ~author ~engine_name:(engine_name Rig.keeper) issued.invitation.id);
+    (kept
+       (Codes.withdraw (codes ()) ~now:(Ptime_clock.now ())
+          ~owner_link:(owner_link rig) ~author ~engine_name:(engine_name Rig.keeper) issued.invitation.id));
   check string "consumed as a control message" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:issued.code ~ts:"1710000000.000817");
   check string "still outside" "sender_not_linked"
@@ -492,8 +501,46 @@ let quoted_and_repeated_invitations () =
   check (pair int int) "kept private" (0, 0) (rig.kept ())
 ;;
 
+(* The gateway cannot tell which codes are live, so it lets nobody in and does
+   not call the code used up. The same code works once the file is back. *)
+let a_code_waits_while_the_codes_cannot_be_read () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
+  let base_path = Env_config_core.base_path () and filename = "slack-guest-codes.json" in
+  let write text =
+    match Authz_local_operator.write_private_file ~base_path ~filename text with
+    | Ok (_ : string) -> ()
+    | Error error -> fail (Authz_local_operator.write_error_to_string error)
+  in
+  let saved =
+    match Authz_local_operator.read_private_file ~base_path ~filename with
+    | Ok (Some text) -> text
+    | Ok None -> fail "the code was not saved"
+    | Error detail -> fail detail
+  in
+  write {|{"invitations":[{"code":"unknown"}]}|};
+  check string "never conversation" "guest_code_sent"
+    (send_and_check_notice ~spent:false (fun () ->
+       sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000870"));
+  rig.drain ();
+  check_single_ephemeral "the writer is answered" !(rig.ephemerals);
+  check bool "neither welcomed nor told to get a new code" false
+    (List.mem welcomed !(rig.ephemerals) || List.mem not_welcomed !(rig.ephemerals));
+  check string "still no guest" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000871");
+  write saved;
+  rig.drain ();
+  rig.ephemerals := [];
+  check string "the same code" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000872");
+  rig.drain ();
+  check (list string) "lets the writer in" [ welcomed ] !(rig.ephemerals)
+;;
+
 let cases =
-  [ test_case "quoted and repeated invitations" `Quick quoted_and_repeated_invitations
+  [ test_case "a code waits while the codes cannot be read" `Quick
+      a_code_waits_while_the_codes_cannot_be_read
+  ; test_case "quoted and repeated invitations" `Quick quoted_and_repeated_invitations
   ; test_case "same workspace, different app" `Quick another_app_in_the_same_team_does_not_inherit_the_owner
   ; test_case "a prior registration cannot open a guest path" `Quick
       a_previous_registration_cannot_open_a_guest_path

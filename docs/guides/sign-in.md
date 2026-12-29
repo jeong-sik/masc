@@ -141,6 +141,7 @@ belongs in Git or in a message.
 | `local-operator.pat` | The last PAT that `masc mcp-config` issued. |
 | `local-operator-link.html` | The page that `masc dashboard` opened last. Its link is dead once used or two minutes old. |
 | `credential-use.json` | When each session and token last worked, and the name the program gave itself. It holds no secret and lets nobody in. |
+| `slack-guest-codes.json` | The Slack guest codes that nobody has used yet: a digest of each, who issued it and for which Keeper. The codes themselves are not in it. |
 
 ## When a key, a session or a token leaks
 

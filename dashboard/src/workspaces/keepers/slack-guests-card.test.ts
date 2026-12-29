@@ -541,6 +541,21 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(sent.map(r => r.method)).toEqual(['GET', 'POST'])
   })
 
+  it('keeps the guests in reach and offers no code while the invitations cannot be read', async () => {
+    const { sent } = guestServer({
+      list: () => jsonResp({ owner: OWNER, grants: [PERSON], invitations: null }),
+      code: () => jsonResp({ code: 'guest_invitation_not_saved', error: 'the invitation was not saved' }, 500),
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    expect((await view.findByTestId('slack-invitations-unread')).textContent).toContain('읽지 못했습니다')
+    expect(view.container.textContent).toContain(PERSON.slack_user_id)
+    await act(async () => { fireEvent.click(button(view.container, 'take-code')!) })
+    expect(view.getByTestId('slack-guest-banner').textContent).toContain('저장하지 못해')
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(view.getByTestId('slack-invitations-unread')).toBeTruthy()
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST', 'GET'])
+  })
+
   it.each(['lost', 'partial', 'unclassified 500'] as const)('reads the saved reference after a %s issue response without issuing again', async failure => {
     const invitations: typeof pending[] = []
     const { sent } = guestServer({ invitations, code: () => {

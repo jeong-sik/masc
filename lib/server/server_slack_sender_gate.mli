@@ -155,7 +155,7 @@ val notice_current
     nor by a guest grant, and whom a new grant would let in ([Not_linked],
     or [Guest_refused] with [Not_a_guest]), is read as a guest code (user
     decision 2026-12-18): when its trimmed text is a live code of
-    {!Server_slack_guest_codes.store} for [keeper_name], the code is spent,
+    {!Slack_guest_codes} under [base_path] for [keeper_name], the code is spent,
     the invitation must still name this owner registration before
     the guest path can be opened under [base_path], and the writer's account is granted as a guest of the Keeper with the code's
     taker as the author ({!Authz_slack_guest.grant}), the writer is told

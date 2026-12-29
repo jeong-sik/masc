@@ -47,7 +47,8 @@ export interface SlackGuests {
   /** How many there are, which an unregistered owner reads too. */
   readonly formerGuestCount: number
   readonly grants: readonly SlackGuestGrant[]
-  readonly invitations: readonly SlackInvitation[]
+  /** Null when the server could not read them, which is not the same as none. */
+  readonly invitations: readonly SlackInvitation[] | null
 }
 
 /** A one-time guest code and the instant it ends, in milliseconds since the epoch. */
@@ -147,20 +148,24 @@ function decodeFormerGuests(raw: unknown): readonly SlackFormerGuest[] {
   })
 }
 
-export function decodeSlackGuests(raw: unknown): SlackGuests {
-  if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
-  const owner = decodeOwner(raw.owner)
-  const pending = raw.invitations
-  if (!Array.isArray(pending)) throw new Error('Invalid pending invitations')
-  if (!('teamId' in owner) && (raw.grants.length || pending.length)) throw new Error('Missing owner link')
+function decodeInvitations(raw: unknown): readonly SlackInvitation[] | null {
+  if (raw === null) return null
+  if (!Array.isArray(raw)) throw new Error('Invalid pending invitations')
   const references = new Set<string>()
-  const invitations = pending.map((row: unknown) => {
+  return raw.map((row: unknown) => {
     if (!isRecord(row) || 'code' in row) throw new Error('Expected an invitation reference')
     const invitation = decodeInvitation(row)
     if (references.has(invitation.invitationId)) throw new Error('Duplicate invitation')
     references.add(invitation.invitationId)
     return invitation
   })
+}
+
+export function decodeSlackGuests(raw: unknown): SlackGuests {
+  if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
+  const owner = decodeOwner(raw.owner)
+  const invitations = decodeInvitations(raw.invitations)
+  if (!('teamId' in owner) && (raw.grants.length || invitations?.length !== 0)) throw new Error('Missing owner link')
   const seen = new Set<string>()
   const grants = raw.grants.map((row: unknown) => {
     if (!isRecord(row)) throw new Error('Invalid Slack invitation')

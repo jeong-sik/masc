@@ -599,7 +599,7 @@ let slack_guest_routes ~base_path (login : R.t) ~installation =
           ~caller:(session_caller state signed_in)
           ~scope:Keeper_access_scope.Private_mutate
           ~keeper:(Authz_types.Engine_name.to_string engine_name))
-  ; codes = Server_slack_guest_codes.store
+  ; codes = Slack_guest_codes.in_workspace ~base_path
   ; open_path = Server_slack_guest_patch.open_path ~base_path ~zone:login.zone
   ; path_state = Server_slack_guest_patch.path_state ~base_path
   ; guest_name = Server_slack_guest_names.recall ~base_path

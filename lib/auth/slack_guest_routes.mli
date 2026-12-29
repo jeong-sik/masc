@@ -75,8 +75,9 @@ val withdraw :
     owner sees no grants. For an active link, [disconnected], [app_changed]
     and [workspace_changed] allow withdrawal and revocation, but only [active]
     allows issue. The list includes the registration's code grants, including held
-    revocations, and unused invitation references. No Slack IDs or
-    invitation data are disclosed to another manager.
+    revocations, and unused invitation references. [invitations] is [null] when
+    the server could not read them. No Slack IDs or invitation data are
+    disclosed to another manager.
 
     The owner also reads [guest_path] ({!path_state}) and [former_guests]: the
     accounts let in before this registration, which nothing admits until they
@@ -120,5 +121,7 @@ val revoke
 
     On HTTP 500, [code] names a confirmed refusal before issuance only for
     [guest_path_patch_not_saved] and [guest_invitation_reference_failed].
-    Without a receipt, read the list before making another invitation. *)
+    [guest_invitation_not_saved] gives out no code either, and the list may
+    show its reference. Without a receipt, read the list before making another
+    invitation. *)
 val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

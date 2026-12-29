@@ -83,8 +83,8 @@ val add_slack_link_routes
     person of a browser session may change a Keeper when
     [Keeper_access.check] admits that session at [Private_mutate], with the
     role and the narrowing read in the same state and no PAT. Its guest codes
-    are {!Server_slack_guest_codes.store}, which the Slack gateway redeems.
-    {!Server_slack_guest_patch} opens the owner's guest path in [base_path]. *)
+    are the {!Slack_guest_codes} of [base_path], which the Slack gateway
+    redeems. {!Server_slack_guest_patch} opens the owner's guest path there. *)
 val slack_guest_routes
   :  base_path:string
   -> Login_routes.t

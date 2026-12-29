@@ -29,8 +29,8 @@
 #                      host that boots no microvm keeper needs neither
 #   --workspace-pool MODE  auto (default) prepares an offline Firecracker worker
 #                      on a supported Apple Silicon Mac with Lima 2 installed.
-#                      firecracker requires success. off preserves disks; if no
-#                      pool exists, pass off each time to skip provisioning.
+#                      firecracker requires success. off remembers your choice
+#                      across upgrades and preserves existing workspaces.
 #   --provider SERVICE Connect this model service without a screen, with the
 #                      login or key this computer has, also in an existing
 #                      workspace (e.g. claude-code, deepseek; incompatible
@@ -601,7 +601,7 @@ try:
 except (OSError, ValueError, KeyError, TypeError):
     pass
 ' "$worker_record" "$uninstall_base") && [ -n "$worker_name" ]; then
-        warn "Lima worker: $worker_name. After backing up its disks and stopping it, limactl delete $worker_name permanently removes it. See the Firecracker guide."
+        warn "After backing up Keeper disks, run limactl stop $worker_name. Running limactl delete $worker_name permanently removes the worker and all its disks. See the Firecracker guide."
       fi
     fi
     targets+=("$uninstall_base/.masc")
@@ -1416,6 +1416,9 @@ fi
 # --- 6. New-terminal PATH integration ----------------------------------------
 if [ "$DRY_RUN" -eq 1 ]; then
   case "$SHELL_PATH_MODE" in zsh|bash) configure_shell_path ;; esac
+  if [ "$SEED_CONFIG" -eq 1 ] && [ "$PLATFORM_SUFFIX" = macos-arm64 ] && [ "$GUEST_SHIM" -eq 1 ] && [ "$WORKSPACE_POOL" != off ]; then
+    log "[dry-run] on supported Macs with Lima, workspace pool $WORKSPACE_POOL may start a persistent 2 CPU, 3 GiB Linux VM with a 16 GiB disk. Use --workspace-pool off to opt out."
+  fi
   printf '\n%s[dry-run] no files written.%s\n\n' "$c_yel" "$c_off"
   exit 0
 fi

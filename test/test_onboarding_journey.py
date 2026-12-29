@@ -1758,7 +1758,7 @@ class QuickSetup(unittest.TestCase):
             self.assertEqual(plan['sandbox'], 'workspace_pool')
             self.assertEqual(SETUP.quick_sandbox('masc', plan['sandbox']), ['--sandbox-profile', 'remote_ssh'])
             run.assert_called_once()
-            self.assertIn('offline', SETUP.quick_plan_text(plan, '/workspace'))
+            self.assertFalse(plan['sandbox_ready'])
 
     def test_a_disabled_pool_falls_through_to_the_catalog(self):
         response = completed(json.dumps(dict(default_endpoint=None, managed=True, guest_checked=False)))

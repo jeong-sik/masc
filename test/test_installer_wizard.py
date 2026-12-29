@@ -266,17 +266,19 @@ print('init complete')
 
     def test_pool_setup_precedes_the_model_journey_even_on_failure(self):
         tail = SCRIPT.rsplit("\nconfigure_shell_path\n", 1)[1]
-        for mode, pool_status, model_status, expected_status in (
-            ("auto", 0, 0, 0),
-            ("firecracker", 1, 0, 1),
-            ("off", 0, 1, 1),
+        for mode, shim, pool_status, model_status, expected_status in (
+            ("auto", 1, 0, 0, 0),
+            ("auto", 1, 1, 0, 0),
+            ("auto", 0, 1, 0, 0),
+            ("firecracker", 1, 1, 0, 1),
+            ("off", 0, 0, 1, 1),
         ):
             with self.subTest(mode=mode, pool_status=pool_status, model_status=model_status):
                 fixture = f"""
 DRY_RUN=0
 SEED_CONFIG=1
 PLATFORM_SUFFIX=macos-arm64
-GUEST_SHIM=1
+GUEST_SHIM={shim}
 WORKSPACE_POOL={mode}
 MASC_HTTP_PORT=9876
 DEST=fixture_masc
@@ -294,12 +296,17 @@ print_install_summary() {{ echo summary; }}
 """
                 result, _ = run_shell(fixture + tail)
                 self.assertEqual(result.returncode, expected_status, result.stderr)
-                expected = ["addons", f"pool:{mode}", "model"]
+                expected = ["addons"]
+                if mode != "auto" or shim:
+                    expected.append(f"pool:{mode}")
+                expected.append("model")
                 if expected_status == 0:
                     expected.append("summary")
                 self.assertEqual(result.stdout.splitlines(), expected)
-                if pool_status:
+                if pool_status and mode == "firecracker":
                     self.assertIn("requested workspace pool setup failed", result.stderr)
+                if pool_status and shim and mode == "auto":
+                    self.assertIn("workspace-pool firecracker", result.stderr)
 
     def test_new_workspace_prompts_and_defaults_to_masc_under_home(self):
         with tempfile.TemporaryDirectory() as directory:

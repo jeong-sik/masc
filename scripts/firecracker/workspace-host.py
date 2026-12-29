@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import secrets
 import shutil
 import socket
 import stat
@@ -126,12 +127,39 @@ def record(path, data):
     os.replace(out.name, path)
 
 
+def instances():
+    return [json.loads(line) for line in capture("limactl", "list", "--format", "json").splitlines()]
+
+
 def instance(name):
-    for line in capture("limactl", "list", "--format", "json").splitlines():
-        row = json.loads(line)
-        if row["name"] == name:
-            return row
-    return None
+    return next((row for row in instances() if row["name"] == name), None)
+
+
+def worker_port():
+    # Stopped instances have no listener but will need the same port again.
+    # Pick below the Mac's usual ephemeral range, never move a recorded port.
+    used = {(row.get("config") or {}).get("ssh", {}).get("localPort") for row in instances()}
+    for _ in range(64):
+        port = 20000 + secrets.randbelow(10000)
+        if port not in used:
+            with socket.socket() as listener:
+                try:
+                    listener.bind((HOST, port))
+                except OSError:
+                    continue
+                return port
+    raise ValueError("no available local port for a Linux worker")
+
+
+def ensure_key(root, *, new):
+    key = root / KEY
+    if not key.exists() and not key.is_symlink() and new:
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            staged = Path(tmp) / KEY
+            capture("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", staged, "-N", "", "-C", "masc-pool")
+            staged.replace(key)
+            staged.with_suffix(".pub").replace(key.with_suffix(".pub"))
+    owned(key, private=True)
 
 
 def plan(port):
@@ -206,16 +234,12 @@ def prepare(base, root, source, expected_port, resume):
         require(saved["base"] == str(base) and re.fullmatch("masc-fc-[0-9a-f]{12}", name)
                 and type(port) is int and 1024 <= port <= 65535, "invalid workspace worker record")
         require(not expected_port or port == expected_port, "configured worker port changed")
-        owned(root / KEY, private=True)
     else:
         require(not expected_port and not any(root.iterdir()), "missing managed worker record, preserved endpoint")
         shim = guest_shim(base, source)
         name = "masc-fc-" + uuid.uuid4().hex[:12]
         require(instance(name) is None, "another instance owns this name")
-        with socket.socket() as s:
-            s.bind((HOST, 0))
-            port = s.getsockname()[1]
-        capture("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-f", root / KEY, "-N", "", "-C", "masc-pool")
+        port = worker_port()
         saved = dict(base=str(base), name=name, port=port, installed=False)
         record(state, json.dumps(saved).encode())
     row = instance(name)
@@ -223,10 +247,13 @@ def prepare(base, root, source, expected_port, resume):
     require(type(installed) is bool, "invalid installation state")
     if resume or expected_port:
         require(installed and row is not None, "managed worker missing, preserved configuration")
+    ensure_key(root, new=not installed and row is None)
     if not installed and shim is None:
         shim = guest_shim(base, source)
     if not row:
         require(not installed and not expected_port, "existing worker missing, preserved disks and endpoint")
+        print(f"Creating {name}. The Linux worker stays on (2 CPUs, 3 GiB RAM, 16 GiB disk). "
+              "Guests stop when idle. Use --workspace-pool off to skip automatic setup.", file=sys.stderr)
         capture("limactl", "create", "--tty=false", "--name=" + name, "-",
                 data=json.dumps(plan(port)).encode(), timeout=900)
         row = instance(name)

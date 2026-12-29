@@ -36,7 +36,8 @@ masc keeper-create --base-path "$base" --name review-local --instructions '로�
 게스트는 인터넷을 사용할 수 없다. 다른 환경이 필요한 Keeper는 생성할 때
 명시적으로 선택한다. `masc setup --base-path "$base" --workspace-pool off`는
 이후 자동 배정만 끄고 기존 선언과 디스크를 보존한다. 아직 관리 풀이 없으면
-생략하려는 설치나 설정 실행마다 `--workspace-pool off`를 지정한다.
+`.masc/workspace-pool.disabled`에 선택을 기록한다. 다음 설치도 이 선택을
+따른다. `--workspace-pool firecracker`로 검증과 설정 저장을 마치면 표시를 지운다.
 
 서버가 요청을 받을 준비를 마치면 이미 설치된 Linux 워커를 다시 켠다.
 설치가 끝난 워커의 패키지와 shim은 이 재개 과정에서 갱신되지 않는다.

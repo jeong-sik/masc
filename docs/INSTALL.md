@@ -234,8 +234,9 @@ inside the dedicated VM. No Mac directory or SSH agent is shared.
 failed guest check leaves the existing selection alone and reports the
 problem. Use `--workspace-pool firecracker` to require success or
 `--workspace-pool off` to skip provisioning and turn off automatic assignment.
-If no managed pool exists yet, pass `off` on each run where you want to skip
-provisioning.
+The workspace remembers `off` across updates. Before the first endpoint
+exists, it records the choice in `.masc/workspace-pool.disabled`. An explicit
+`firecracker` selection clears it after the guest check and configuration save.
 `--no-seed` and `--no-guest-shim` skip automatic provisioning.
 
 ```sh

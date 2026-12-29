@@ -57,6 +57,38 @@ class Installation(unittest.TestCase):
         self.guest.assert_called_once_with(self.root, self.port)
         self.assertEqual(sum("start" in argv for argv in self.calls), 1)
 
+    def test_stopped_worker_reserves_its_port_and_key_creation_is_retryable(self):
+        namespace = self.prepare.__globals__
+        socket = MagicMock()
+        with patch.dict(namespace, socket=socket, secrets=Mock(randbelow=Mock(side_effect=[0, 1]))):
+            self.config["ssh"]["localPort"] = 20000
+            self.assertEqual(self.host["worker_port"](), 20001)
+            socket.socket.return_value.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1", 20001))
+
+        self.key.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.prepare(self.base, self.root, "", self.port, True)
+        self.assertFalse(self.key.exists())
+
+        def keygen(*args):
+            key = args[args.index("-f") + 1]
+            key.write_text("partial")
+            key.chmod(0o600)
+            if fail:
+                raise OSError("interrupted")
+            key.write_text("complete")
+            key.with_suffix(".pub").write_text("public")
+
+        with patch.dict(namespace, capture=keygen):
+            fail = True
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                self.host["ensure_key"](self.root, new=True)
+            self.assertFalse(self.key.exists())
+            fail = False
+            self.host["ensure_key"](self.root, new=True)
+            self.assertEqual(self.key.read_text(), "complete")
+            self.assertEqual(self.key.with_suffix(".pub").read_text(), "public")
+
     def test_guest_failure_keeps_provisioning_retryable(self):
         self.record.write_text(json.dumps({**self.saved, "installed": False}))
         self.row["status"] = "Running"

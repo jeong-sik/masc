@@ -1,9 +1,11 @@
 """Real installer uninstall against disposable files; dependency/network calls forbidden."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -130,6 +132,24 @@ class Uninstall(unittest.TestCase):
         (self.prefix / 'assets').symlink_to(checkout)
         self.assertEqual(self.run_installer('--uninstall').returncode, 0)
         self.assertEqual((checkout / 'dashboard/file').read_text(), 'content')
+
+    def test_purge_reports_the_exact_worker_without_deleting_the_vm(self):
+        python = self.blocked / 'python3'
+        python.unlink()
+        python.symlink_to(sys.executable)
+        worker = self.base / '.masc/ssh/firecracker/worker.json'
+        worker.parent.mkdir(parents=True)
+        name = 'masc-fc-123456789abc'
+        worker.write_text(json.dumps(dict(base=str(self.base.resolve()), name=name)))
+        lima = self.blocked / 'limactl'
+        lima.write_text('#!/bin/sh\ntouch "$HOME/unexpected-lima-call"\nexit 1\n')
+        lima.chmod(0o755)
+        result = self.run_installer('--uninstall', '--purge-data', '--base-path', str(self.base))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'limactl stop {name}', result.stderr)
+        self.assertIn(f'limactl delete {name}', result.stderr)
+        self.assertFalse(worker.exists())
+        self.assertFalse((self.root / 'unexpected-lima-call').exists())
 
     def test_explicit_purge_removes_only_selected_workspace(self):
         other = self.root / 'other'

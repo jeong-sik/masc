@@ -223,7 +223,8 @@ let managed_workspace_pool cfg =
            ; host = "127.0.0.1"; user = "masc-pool"; port; identity_file; known_hosts_file; _ }
       when String.equal identity_file pool_key && String.equal known_hosts_file pool_hosts ->
       Ok (Managed_pool { port; selected })
-    | Some _ -> Error "the masc-firecracker endpoint is already in use"
+    | Some { channel = Shell | Firecracker_pool _; _ } ->
+      Error "the masc-firecracker endpoint is already in use"
 ;;
 
 let managed_workspace_pool_port text =

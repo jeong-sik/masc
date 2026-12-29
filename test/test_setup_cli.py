@@ -397,7 +397,11 @@ steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }
             runtime = config / 'runtime.toml'
             old = runtime.read_bytes()
             self.assertIsNone(json.loads(pool('status'))['default_endpoint'])
+            pool('off')
+            pool('auto')
+            self.assertTrue(json.loads(pool('status'))['automatic_disabled'])
             pool('firecracker', success=False)
+            self.assertTrue(json.loads(pool('status'))['automatic_disabled'])
             self.assertEqual(runtime.read_bytes(), old)
             with runtime.open('a') as out:
                 out.write("""
@@ -423,6 +427,7 @@ default_for_new_keepers = true
             result = json.loads(pool('status'))
             self.assertIsNone(result['default_endpoint'])
             self.assertTrue(result['managed'])
+            self.assertTrue(result['automatic_disabled'])
             self.assertEqual(runtime.read_bytes(), disabled)
             self.assertEqual(existing.read_bytes(), unchanged)
             self.assertFalse((base / '.masc/ssh/firecracker/worker.json').exists())

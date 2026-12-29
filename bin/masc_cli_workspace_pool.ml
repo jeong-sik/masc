@@ -39,7 +39,8 @@ let with_command ~base_path ~expected_port ~resume run =
 (* The terminal entry point runs before entering Eio. *)
 let prepare ~base_path ~expected_port =
   with_command ~base_path ~expected_port ~resume:false (fun argv ->
-    let channel = Unix.open_process_args_in (List.hd argv) (Array.of_list argv) in
+    let argv = Array.of_list argv in
+    let channel = Unix.open_process_args_in argv.(0) argv in
     let status = ref None in
     let output = Fun.protect
         ~finally:(fun () -> status := Some (Unix.close_process_in channel))
@@ -84,7 +85,6 @@ let resume_installed ~mgr ~base_path =
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception error -> warn (Printexc.to_string error)
 ;;
-;;
 
 let publish ~base_path ~port ~runtime_config_path ~expected ~worker_port ~selected =
   let edit = Config.set_workspace_pool ~expected ~port:worker_port ~selected in
@@ -102,7 +102,7 @@ let publish ~base_path ~port ~runtime_config_path ~expected ~worker_port ~select
         Error ("pool change is visible, durability unconfirmed. " ^ detail))
 ;;
 
-let status pool =
+let status ~opted_out pool =
   let name, managed =
     match pool with
     | Config.Managed_pool { selected; _ } ->
@@ -110,8 +110,15 @@ let status pool =
     | Operator_pool name -> `String name, false
     | No_pool -> `Null, false
   in
+  let automatic_disabled =
+    match pool with
+    | Config.No_pool -> opted_out
+    | Managed_pool { selected; _ } -> not selected
+    | Operator_pool _ -> false
+  in
   print_endline (Yojson.Safe.to_string (`Assoc
-    [ "default_endpoint", name; "managed", `Bool managed; "guest_checked", `Bool false ]))
+    [ "default_endpoint", name; "managed", `Bool managed
+    ; "automatic_disabled", `Bool automatic_disabled; "guest_checked", `Bool false ]))
 ;;
 
 let configure ~base_path ~port mode =
@@ -119,15 +126,21 @@ let configure ~base_path ~port mode =
   let* text = Runtime_config_file.load_file_result runtime_config_path in
   let* expected = Config.workspace_pool text in
   let save = publish ~base_path ~port ~runtime_config_path ~expected in
+  (* Before the first endpoint exists there is no default_for_new_keepers
+     field to turn off. Remember the choice without creating a dummy route. *)
+  let disabled = Filename.concat base_path ".masc/workspace-pool.disabled" in
+  let opted_out () = Sys.file_exists disabled in
   match mode, expected with
-  | Status, _ -> Ok (status expected)
+  | Status, _ -> Ok (status ~opted_out:(opted_out ()) expected)
+  | Auto, No_pool when opted_out () ->
+    Ok (print_endline "Automatic workspace provisioning is disabled. Use --workspace-pool firecracker to enable it.")
   | Auto, (Operator_pool _ | Managed_pool { selected = false; _ }) ->
     Ok (print_endline "Preserved the configured workspace pool preference.")
   | (Firecracker | Off), Operator_pool name ->
     Error ("preserved the operator's default workspace pool " ^ name)
   | Off, No_pool ->
-    Ok (print_endline
-      "Skipped workspace pool setup for this run. Pass --workspace-pool off on subsequent installs or setup runs to skip again.")
+    let* () = Fs_compat.save_file_atomic_strict disabled "off\n" in
+    Ok (print_endline "Disabled automatic workspace provisioning for this workspace.")
   | Off, Managed_pool { port = worker_port; _ } ->
     let* () = save ~worker_port ~selected:false in
     Ok (print_endline "New Keepers require an explicit sandbox. Existing workspaces are unchanged.")
@@ -136,7 +149,13 @@ let configure ~base_path ~port mode =
       match expected with Managed_pool pool -> pool.port | No_pool | Operator_pool _ -> 0
     in
     let* worker_port = prepare ~base_path ~expected_port in
+    let* () =
+      if mode = Auto && expected_port = 0 && opted_out () then
+        Error "automatic provisioning was disabled during setup. Preserved the selection."
+      else Ok ()
+    in
     let* () = save ~worker_port ~selected:true in
+    if mode = Firecracker && opted_out () then ignore (Fs_compat.unlink_if_exists disabled : bool);
     Ok (Printf.printf
       "Verified Firecracker workspace pool %s on port %d. New Keepers get an offline guest on demand.\n"
       Config.workspace_pool_name worker_port)

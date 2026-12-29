@@ -623,6 +623,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             onReadAgain=${() => void loadSchema()}
             error=${casConflict ? null : configError}
             saved=${patchResult?.applied ? patchResult : null}
+            previewWarnings=${preview?.validation_warnings ?? []}
             onCloseSaved=${() => setPatchOutcome(null)}
             errorRef=${errorRef}
             resultRef=${resultRef}

@@ -82,8 +82,7 @@ let container_title path block =
     | Some (`String "rich_text"), _ -> error (path ^ ".elements") "needs a non-empty array"
     | _ -> error (path ^ ".type") "must be rich_text"
 
-(* Older clients substitute these stable blocks for the grid. Validate
-   their types but keep this alternative out of the visible tree. *)
+(* Older clients substitute these stable blocks for the grid. *)
 let layout_fallback ~posting path block =
   let path = path ^ ".fallback" in
   let check path item =
@@ -264,24 +263,24 @@ let account path usage block =
     Ok { usage with table }
   | Some _ | None -> Ok usage
 
-let rec count usage node =
-  let usage = { usage with blocks = usage.blocks + 1 } in
+let rec count ~fallback usage node =
+  let counted = { usage with blocks = usage.blocks + 1 } in
   match node with
-  | Leaf { path; block } -> account path usage block
+  | Leaf { path; block } -> account path counted block
+  | Layout { fallback = blocks; _ } when fallback -> count_children ~fallback usage blocks
   | Layout { children; _ } | Container { children; _ } ->
-    List.fold_left (fun state child ->
-      let* usage = state in count usage child) (Ok usage) children
+    count_children ~fallback counted children
+
+and count_children ~fallback usage children =
+  List.fold_left (fun state child ->
+    let* usage = state in count ~fallback usage child) (Ok usage) children
 
 let message_block_count blocks =
-  let rec check i usage = function
-    | [] -> Ok usage.blocks
-    | block :: rest ->
-      let path = index "blocks" i in
-      let* node = top ~posting:true path block in
-      let* usage = count usage node in
-      check (i+1) usage rest
-  in
-  check 0 { blocks = 0; charts = 0; markdown = 0; table = 0; data_table = 0 } blocks
+  let* nodes = map_at "blocks" (top ~posting:true) blocks in
+  let empty = { blocks = 0; charts = 0; markdown = 0; table = 0; data_table = 0 } in
+  let* primary = count_children ~fallback:false empty nodes in
+  let+ alternative = count_children ~fallback:true empty nodes in
+  max primary.blocks alternative.blocks
 
 let rec find_action_id matches (json : Yojson.Safe.t) =
   match json with

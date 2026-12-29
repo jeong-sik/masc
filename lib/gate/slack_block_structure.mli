@@ -17,9 +17,9 @@ val read : Yojson.Safe.t -> (t, string) result
 
 val message_block_count : Yojson.Safe.t list -> (int, string) result
 (** Validate the message structure before enqueue or file upload. The
-    count includes group headers and all nested blocks. Check fallback
-    block types without counting this alternative view. Also check the
-    shared text and chart budgets across blocks, including formatted cells.
+    count is the larger of the primary and fallback views. In the
+    fallback view each layout is replaced by its fallback blocks.
+    Check shared text and chart budgets in each view, including table cells.
     Check message-specific text, image, card, plan and rich text structure.
     Slack remains authoritative for the remaining fields. *)
 

@@ -58,19 +58,24 @@ let timestamp path item =
   | Some (`Int seconds) -> Ok seconds
   | Some _ | None -> error (path ^ ".timestamp") "requires a Unix time in seconds"
 
-let date purpose path item =
+let date_label purpose path item =
   let* seconds = timestamp path item in
   let* format = match purpose with
     | Post -> required path "format" item
     | Display -> Ok (Option.value (Wire.string "format" item) ~default:"") in
+  match Wire.string "fallback" item with
+  | Some label -> Ok label
+  | None ->
+    match Time_codec.rfc3339_of_unix_checked (float_of_int seconds) with
+    | Ok time -> Ok time
+    | Error _ when format <> "" -> Ok format
+    | Error _ -> error (path ^ ".timestamp") "cannot be displayed"
+
+let date purpose path item =
   let* label =
-    match Wire.string "fallback" item with
-    | Some label -> Ok label
-    | None ->
-      match Time_codec.rfc3339_of_unix_checked (float_of_int seconds) with
-      | Ok time -> Ok time
-      | Error _ when format <> "" -> Ok format
-      | Error _ -> error (path ^ ".timestamp") "cannot be displayed"
+    match purpose, Wire.string "fallback" item with
+    | Display, Some label -> Ok label
+    | (Display | Post), _ -> date_label purpose path item
   in
   match Wire.string "url" item with
   | Some url -> Ok (as_link ~label:(Some label) url)
@@ -212,8 +217,13 @@ let row purpose path item =
     let* offset = number "offset" in
     let* indent = number "indent" in
     let+ items = elements path item (fun path child ->
-      if kind child = "rich_text_section" then line path child
-      else error (path ^ ".type") "a list item must be a rich_text_section") in
+      let parsed =
+        if kind child = "rich_text_section" then line path child
+        else error (path ^ ".type") "a list item must be a rich_text_section"
+      in
+      match purpose, parsed with
+      | Display, Error _ -> Ok [{content = Unread (kind child); style = plain}]
+      | (Display | Post), result -> result) in
     Listing { ordered; offset; indent; items }
   | _ -> error (path ^ ".type") "requires a section, quote, list or preformatted element"
 

@@ -119,10 +119,13 @@ let test_group_fields () =
     ; json {|{"type":"image","alt_text":"example","slack_file":{"id":"F1"}}|}
     ; json {|{"type":"rich_text","elements":[{"type":"rich_text_section",
                "elements":[{"type":"text","text":"one"}]}]}|}
-    ; section "details"; fallback "table"; fallback "video" ] in
-  List.iter (fun items ->
-    check (result int string) "only the layout and its visible child count"
-      (Ok 2) (Tree.message_block_count [grid (`List items)])) [ []; stable ];
+    ; section "details"
+    ; json {|{"type":"table","rows":[[{"type":"raw_text","text":"summary"}]]}|}
+    ; fallback "video" ] in
+  check (result int string) "the default view counts the layout and its child"
+    (Ok 2) (Tree.message_block_count [grid (`List [])]);
+  check (result int string) "fallback replaces the layout and its child"
+    (Ok 8) (Tree.message_block_count [grid (`List stable)]);
   invalid "fallback must be an array" (grid (`String "copy"));
   invalid "fallback items must be blocks" (grid (`List [`String "copy"]));
   invalid "a child layout is not a fallback" (grid (`List [grid (`List [])]));
@@ -163,6 +166,21 @@ let test_plain_tables () =
       "blocks[1].child_blocks[1].rows[0].items[0].block.rows[1][1].value"
       (List.hd (String.split_on_char ' ' reason))
   | Ok _ -> fail "accepted a malformed nested number"
+
+let test_fallback_table_limits () =
+  let cell text = `Assoc ["type", `String "raw_text"; "text", `String text] in
+  let table rows = `Assoc ["type", `String "table"; "rows", `List rows] in
+  let grid primary fallback = layout ~fallback:(`List [fallback]) [row [slot "standard" primary]] in
+  let short = `List [cell "x"] in
+  let wide = `List (List.init 21 (fun _ -> cell "x")) in
+  let large = table [`List [cell (String.make 6000 'x')]] in
+  let refused name blocks = check bool name true (Result.is_error (Tree.message_block_count blocks)) in
+  refused "fallback table row limit" [grid (section "x") (table (List.init 101 (fun _ -> short)))];
+  refused "fallback table column limit" [grid (section "x") (table [wide])];
+  refused "fallback shares the table budget with surrounding blocks"
+    [large; container [grid (section "x") large]];
+  check (result int string) "the two layouts spend separate table budgets"
+    (Ok 2) (Tree.message_block_count [grid large large])
 
 let test_cumulative_limits () =
   let valid name blocks =
@@ -414,6 +432,16 @@ let test_invalid_rich_text_and_message_fields () =
   invalid "list style" (bad "numbered");
   reads "unknown list is not silently rendered as bullets"
     ["one"; "[unread Slack content: rich_text_list]"] (wire ~text:"one" [bad "numbered"]);
+  let partial = json {|{"type":"rich_text","elements":[
+    {"type":"rich_text_list","style":"bullet","elements":[
+      {"type":"rich_text_section","elements":[{"type":"text","text":"before"}]},
+      {"type":"unknown"},
+      {"type":"rich_text_section","elements":42},
+      {"type":"rich_text_section","elements":[{"type":"date","fallback":"Nov 14"}]}]}]}|} in
+  reads "valid list entries survive unreadable siblings"
+    ["- before\n- [unread Slack content: unknown]\n- [unread Slack content: rich_text_section]\n- Nov 14"]
+    (wire [partial]);
+  invalid "a malformed list remains invalid for posting" partial;
   invalid "nesting a list directly" (json {|{"type":"rich_text","elements":[
     {"type":"rich_text_list","style":"bullet","elements":[{"type":"rich_text_list"}]}]}|});
   let pre = json {|{"type":"rich_text","elements":[{"type":"rich_text_preformatted",
@@ -474,6 +502,7 @@ let () =
       ; test_case "invalid layout" `Quick test_invalid_tree
       ; test_case "layout fallback and container headings" `Quick test_group_fields
       ; test_case "plain table rows and nested error paths" `Quick test_plain_tables
+      ; test_case "fallback table budgets" `Quick test_fallback_table_limits
       ; test_case "shared message budgets" `Quick test_cumulative_limits
       ; test_case "rich content and notifications" `Quick test_rich_content_and_notifications
       ; test_case "authored message fields" `Quick test_invalid_rich_text_and_message_fields

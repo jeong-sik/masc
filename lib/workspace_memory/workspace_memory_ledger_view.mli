@@ -38,6 +38,18 @@ val for_reader : reads_keeper:(string -> bool) -> view -> view
 (** The view as one reader is shown it. A cache may hold the view of
     {!observe}, which is the same for everybody, and cut it per answer. *)
 
+type entry_kind = Claim | Conflict
+
+type entry =
+  { id : string
+  ; text : string
+  ; members : fact_row list
+  }
+
+val entries : entry_kind -> view -> entry list
+(** Entries and the facts assigned to them in this reader's view, in ledger
+    order. A conflict is a classification, not a set of pairwise edges. *)
+
 val view_to_json : view -> Yojson.Safe.t
 
 val read : base_path:string -> (Yojson.Safe.t, string) result

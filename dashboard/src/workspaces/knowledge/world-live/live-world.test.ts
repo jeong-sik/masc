@@ -76,6 +76,11 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'] } = {}) {
         claims: [{ claimId: 'wf-1', claim: '부두 개방' }],
         log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: host.revision },
       }))
+      case 'CuratorConflictsQuery': return Response.json({ data: { workspaceMemoryLedger: {
+        status: 'AVAILABLE', conflicts: [{ id: 'group-id', text: '따로 읽은 분류', members: [
+          { sourceState: 'PRESENT', currentClaim: '분류 원문' },
+        ] }],
+      } } })
       case 'WorldBoardQuery': return board.fetch(input, init)
       case 'KeeperRosterRelayQuery': return Response.json(makeKeepersRosterGqlEnvelope({
         observer_instance_id: 'room', keepers: crew.map(name => ({ name, phase: 'running', health: 'healthy', keepalive_running: true })),
@@ -463,6 +468,20 @@ it('excludes mismatched memory revisions, never turns a failed ledger into a zer
   expect(kinds).not.toContain('candle')
   expect(host.requests[0]?.incomplete).toEqual(expect.arrayContaining(['candle', 'memory']))
   expect(view.queryByText('지어낸 답')).toBeNull()
+})
+
+it('keeps on-demand Curator classifications outside the World evidence and question', async () => {
+  const { view, host, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  click('분류 읽기')
+  await view.findByText('따로 읽은 분류')
+  expect(host.requests).toHaveLength(0)
+  click('지금 해설')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]?.evidence).toHaveLength(1)
+  expect(JSON.stringify(host.requests[0])).not.toMatch(/따로 읽은 분류|분류 원문|group-id/)
+  click('전체 장면')
+  expect(view.queryByText('따로 읽은 분류')).toBeNull()
 })
 
 it('measures a milli-Candle against the first reading without rounding a large balance', async () => {

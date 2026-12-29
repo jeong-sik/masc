@@ -142,7 +142,8 @@ describe('what the Memory tab says of the shared memory', () => {
 
   it.each([true, false])('reads Curator conflicts on demand after the first World read fails (history available=%s)', async historyAvailable => {
     authSession.value = makeSignedInSession({ role: 'worker' })
-    const entry = { id: 'conflict-1', text: 'The opening times differ.' }
+    const entry = { id: 'conflict-1', text: 'The opening times differ.',
+      members: [{ sourceState: 'UNAVAILABLE', currentClaim: null }] }
     const readLedger = vi.fn(() => Response.json({
       data: { workspaceMemoryLedger: { status: 'AVAILABLE', conflicts: [entry] } },
     }))

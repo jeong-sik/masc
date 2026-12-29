@@ -774,30 +774,57 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     let fact =
       Ledger.Ordinary { keeper_id = "fleet"; claim_sha256 = String.make 64 'a' }
     in
+    let side keeper_id digit =
+      Ledger.Ordinary { keeper_id; claim_sha256 = String.make 64 digit }
+    in
+    let north = side "fleet" 'b' and south = side "crew" 'c' in
+    let disagreement fact : Ledger.assignment =
+      { fact; decision = Ledger.Create_conflict "opposite opening times" }
+    in
     (match
        Result.bind
          (Ledger.apply Ledger.empty
-            ~selected:[ { Ledger.fact; claim = sentence } ]
-            [ { Ledger.fact; decision = Ledger.Create_claim sentence } ]
+            ~selected:[ { Ledger.fact; claim = sentence }
+                      ; { Ledger.fact = north; claim = "Opens at dawn" }
+                      ; { Ledger.fact = south; claim = "Opens at dusk" } ]
+            [ { Ledger.fact; decision = Ledger.Create_claim sentence }
+            ; disagreement north; disagreement south ]
           |> Result.map_error Ledger.apply_error_to_string)
          (Ledger.save ~base_path)
      with
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
-    let ledger_q = "{ workspaceMemoryLedger { status claims { text } } }" in
+    let ledger_q = {|{ workspaceMemoryLedger {
+      status claims { text members { sourceState } }
+      conflicts { text members { sourceState currentClaim disposition { kind } } }
+    } }|} in
     let told reads_keeper =
-      let answer =
-        Masc_test_graphql.handle_query_http ~config ~caller ~reads_keeper
-          ~allow_mutations:false ~query:ledger_q ()
-        |> expect_json_payload "workspaceMemoryLedger"
-      in
-      String_util.contains_substring (Yojson.Basic.to_string answer) sentence
+      let open Yojson.Basic.Util in
+      Masc_test_graphql.handle_query_http ~config ~caller ~reads_keeper
+        ~allow_mutations:false ~query:ledger_q ()
+      |> expect_json_payload "workspaceMemoryLedger"
+      |> member "data" |> member "workspaceMemoryLedger"
     in
     let reads_fleet = String.equal "fleet" in
-    Alcotest.(check (list bool))
-      "the ledger one caller gets is not the one the next caller gets"
-      [ true; false; true ]
-      (List.map told [ reads_fleet; Fun.const false; reads_fleet ]);
+    let check_reader reads_keeper ~claims ~conflict =
+      let open Yojson.Basic.Util in
+      let row = told reads_keeper in
+      let items name = row |> member name |> to_list in
+      Alcotest.(check (list string)) "claims of this reader" claims
+        (List.map (fun e -> member "text" e |> to_string) (items "claims"));
+      let groups = List.map (fun group ->
+        List.map (fun source ->
+          Alcotest.(check bool) "an absent store supplies no text" true
+            (member "currentClaim" source = `Null);
+          member "disposition" source |> member "kind" |> to_string)
+          (member "members" group |> to_list)) (items "conflicts") in
+      Alcotest.(check (list (list string))) "a conflict is visible with every member or none"
+        conflict groups
+    in
+    check_reader (Fun.const true) ~claims:[sentence] ~conflict:[["CONFLICT"; "CONFLICT"]];
+    check_reader reads_fleet ~claims:[sentence] ~conflict:[];
+    check_reader (Fun.const false) ~claims:[] ~conflict:[];
+    check_reader (Fun.const true) ~claims:[sentence] ~conflict:[["CONFLICT"; "CONFLICT"]];
     let denied_ledger =
       Masc_test_graphql.handle_query_http ~config ~caller:denied_caller
         ~allow_mutations:false ~query:ledger_q ()

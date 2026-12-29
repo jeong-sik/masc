@@ -115,6 +115,16 @@ let for_reader ~reads_keeper = function
       List.filter (fun row -> Option.is_some (Ledger.disposition ledger row.fact)) facts in
     Ledger_available { ledger_sha256 = Ledger.sha256 ledger; source_resolution; ledger; facts }
 
+let source_resolution_to_json = function
+  | Sources_resolved -> `Assoc ["status", `String "available"]
+  | Sources_unavailable detail ->
+    `Assoc ["status", `String "unavailable"; "detail", `String detail]
+
+let observation_fields row =
+  [ "current_claim", Json_encode.option (fun text -> `String text) row.current_claim
+  ; "source_state", `String (source_state_to_string row.source_state)
+  ]
+
 let view_to_json = function
   | Ledger_missing -> `Assoc ["status", `String "missing"]
   | Ledger_available { ledger_sha256; source_resolution; ledger; facts } ->
@@ -123,20 +133,14 @@ let view_to_json = function
       ledger_json |> Yojson.Safe.Util.member "facts" |> Yojson.Safe.Util.to_list in
     let enriched = List.map2 (fun row json ->
       match json with
-      | `Assoc fields -> `Assoc (fields @
-          ["current_claim", (match row.current_claim with
-             | None -> `Null | Some claim -> `String claim);
-           "source_state", `String (source_state_to_string row.source_state)])
+      | `Assoc fields -> `Assoc (fields @ observation_fields row)
       | _ -> json)
       facts fact_jsons in
     `Assoc
       [ "status", `String "available"
       ; "semantic_verification", `String "not_performed"
       ; "ledger_sha256", `String ledger_sha256
-      ; "source_resolution", (match source_resolution with
-          | Sources_resolved -> `Assoc ["status", `String "available"]
-          | Sources_unavailable detail ->
-            `Assoc ["status", `String "unavailable"; "detail", `String detail])
+      ; "source_resolution", source_resolution_to_json source_resolution
       ; "ledger", (match ledger_json with
           | `Assoc fields -> `Assoc (List.map (fun (key, value) ->
               if key = "facts" then key, `List enriched else key, value) fields)
@@ -144,61 +148,55 @@ let view_to_json = function
 
 let read ~base_path = Result.map view_to_json (observe ~base_path)
 
-let member_refs facts ~kind ~id =
-  facts |> List.filter_map (function
-    | `Assoc fields ->
-      (match List.assoc_opt "disposition" fields with
-       | Some (`Assoc disposition) when List.assoc_opt "kind" disposition = Some (`String kind)
-         && List.assoc_opt (kind ^ "_id") disposition = Some (`String id) ->
-         Some (`Assoc (List.filter (fun (key, _) -> key <> "disposition") fields))
-       | _ -> None)
-    | _ -> None)
+type entry_kind = Claim | Conflict
 
-let grouped_member_refs facts =
-  List.fold_left (fun (claims, conflicts) -> function
-    | `Assoc fields ->
-      let reference = `Assoc (List.filter (fun (key, _) ->
-        match key with
-        | "disposition" | "current_claim" | "source_state" -> false
-        | _ -> true) fields) in
-      (match List.assoc_opt "disposition" fields with
-       | Some (`Assoc disposition) ->
-         (match List.assoc_opt "kind" disposition with
-          | Some (`String "claim") ->
-            (match List.assoc_opt "claim_id" disposition with
-             | Some (`String id) ->
-               let previous = match String_map.find_opt id claims with
-                 | Some members -> members | None -> [] in
-               String_map.add id (reference :: previous) claims, conflicts
-             | _ -> claims, conflicts)
-          | Some (`String "conflict") ->
-            (match List.assoc_opt "conflict_id" disposition with
-             | Some (`String id) ->
-               let previous = match String_map.find_opt id conflicts with
-                 | Some members -> members | None -> [] in
-               claims, String_map.add id (reference :: previous) conflicts
-             | _ -> claims, conflicts)
-          | _ -> claims, conflicts)
-       | _ -> claims, conflicts)
-    | _ -> claims, conflicts)
-    (String_map.empty, String_map.empty) facts
+type entry =
+  { id : string
+  ; text : string
+  ; members : fact_row list
+  }
+
+(* Ids are scoped to their kind. Membership comes from the disposition of
+   the authorized row, never its wording or the position in a JSON array. *)
+let index kind ~disposition rows =
+  List.fold_left
+    (fun map row ->
+       match kind, disposition row with
+       | Claim, Ledger.Claim_member id | Conflict, Ledger.Conflict_member id ->
+         String_map.update id (fun old -> Some (row :: Option.value old ~default:[])) map
+       | Claim, Ledger.Conflict_member _ | Conflict, Ledger.Claim_member _
+       | _, Ledger.Excluded _ -> map)
+    String_map.empty (List.rev rows)
+;;
+
+let members index id = Option.value (String_map.find_opt id index) ~default:[]
+
+let descriptions = function Claim -> Ledger.claims | Conflict -> Ledger.conflicts
+
+let entries kind = function
+  | Ledger_missing -> []
+  | Ledger_available { ledger; facts; _ } ->
+    let by_id = index kind ~disposition:(fun row -> row.disposition) facts in
+    List.map (fun (id, text) -> { id; text; members = members by_id id }) (descriptions kind ledger)
+;;
 
 let summary_projection ~ledger_sha256 ledger =
-  let open Yojson.Safe.Util in
-  let facts = ledger |> member "facts" |> to_list in
-  let claim_members, conflict_members = grouped_member_refs facts in
-  let rows field id_field text_field members =
-    ledger |> member field |> to_list |> List.map (fun entry ->
-      let id = entry |> member id_field |> to_string in
-      let references = Option.value (String_map.find_opt id members) ~default:[] in
-      `Assoc ["id", `String id; "text", member text_field entry;
-              "members", `List (List.rev references)]) in
+  let facts = Ledger.dispositions ledger in
+  let rows kind =
+    let by_id = index kind ~disposition:snd facts in
+    List.map (fun (id, text) ->
+      let references = members by_id id
+        |> List.map (fun (fact, _) -> Ledger.fact_ref_to_json fact) in
+      `Assoc ["id", `String id; "text", `String text; "members", `List references])
+      (descriptions kind ledger)
+  in
   `Assoc ["status", `String "available";
           "semantic_verification", `String "not_performed";
           "ledger_sha256", `String ledger_sha256;
-          "claims", `List (rows "claims" "claim_id" "claim" claim_members);
-          "conflicts", `List (rows "conflicts" "conflict_id" "description" conflict_members);
+          "claims", `List (rows Claim);
+          "conflicts", `List (rows Conflict);
           "classified_count", `Int (List.length facts)]
+;;
 
 let summary_with_load ~load ~reads_keeper ~base_path =
   match Ledger.observe_curator ~base_path with
@@ -208,7 +206,7 @@ let summary_with_load ~load ~reads_keeper ~base_path =
     let* ledger = load_observed ~load ~base_path
         ~ledger_sha256:descriptor.ledger_sha256 in
     let shown = Ledger.for_reader ~reads_keeper ledger in
-    Ok (summary_projection ~ledger_sha256:(Ledger.sha256 shown) (Ledger.to_json shown))
+    Ok (summary_projection ~ledger_sha256:(Ledger.sha256 shown) shown)
 
 let summary ~reads_keeper ~base_path =
   summary_with_load ~load:Ledger.load ~reads_keeper ~base_path
@@ -322,46 +320,52 @@ module For_testing = struct
   let summary_with_load = summary_with_load
 end
 
-type resolved_snapshot = Yojson.Safe.t
+type resolved_snapshot =
+  | Missing
+  | Resolved of
+      { ledger : Ledger.t
+      ; ledger_sha256 : string
+      ; source_resolution : source_resolution
+      ; claim_members : fact_row list String_map.t
+      ; conflict_members : fact_row list String_map.t
+      }
 
 let resolve_snapshot ~reads_keeper ~base_path =
-  Result.map (fun view -> view_to_json (for_reader ~reads_keeper view)) (observe ~base_path)
+  let+ view = observe ~base_path in
+  match for_reader ~reads_keeper view with
+  | Ledger_missing -> Missing
+  | Ledger_available { ledger; ledger_sha256; source_resolution; facts } ->
+    let grouped kind = index kind ~disposition:(fun row -> row.disposition) facts in
+    Resolved { ledger; ledger_sha256; source_resolution
+             ; claim_members = grouped Claim; conflict_members = grouped Conflict }
+;;
 
-let summary_in_snapshot full =
-  let open Yojson.Safe.Util in
-  match member "status" full, member "ledger_sha256" full with
-  | `String "missing", _ -> Ok (`Assoc ["status", `String "missing"])
-  | `String "available", `String ledger_sha256 ->
-    Ok (summary_projection ~ledger_sha256 (member "ledger" full))
-  | _ -> Error "workspace ledger view has an invalid shape"
+let summary_in_snapshot = function
+  | Missing -> Ok (`Assoc ["status", `String "missing"])
+  | Resolved { ledger; ledger_sha256; _ } -> Ok (summary_projection ~ledger_sha256 ledger)
+;;
 
 let detail_in_snapshot full ~id =
   match full with
-  | `Assoc fields when List.assoc_opt "status" fields = Some (`String "missing") ->
-    Ok (`Assoc ["found", `Bool false; "status", `String "missing"; "id", `String id])
-  | `Assoc fields ->
-    let ledger = List.assoc "ledger" fields in
-    let entries kind field text_field =
-      let rows = Yojson.Safe.Util.member field ledger |> Yojson.Safe.Util.to_list in
-      List.find_map (function
-        | `Assoc values when List.assoc_opt (kind ^ "_id") values = Some (`String id) ->
-          Option.map (fun text -> kind, text) (match List.assoc_opt text_field values with
-            | Some (`String text) -> Some text | _ -> None)
-        | _ -> None) rows in
-    (match entries "claim" "claims" "claim" with
-     | Some row -> Some row
-     | None -> entries "conflict" "conflicts" "description")
-    |> (function
-      | None -> Ok (`Assoc ["found", `Bool false; "id", `String id])
-      | Some (kind, text) ->
-        let facts = Yojson.Safe.Util.member "facts" ledger |> Yojson.Safe.Util.to_list in
-        Ok (`Assoc ["found", `Bool true; "id", `String id;
-                    "ledger_sha256", List.assoc "ledger_sha256" fields;
-                    "kind", `String kind; "text", `String text;
-                    "semantic_verification", `String "not_performed";
-                    "source_resolution", List.assoc "source_resolution" fields;
-                    "members", `List (member_refs facts ~kind ~id)]))
-  | _ -> Error "workspace ledger view has an invalid shape"
+  | Missing -> Ok (`Assoc ["found", `Bool false; "status", `String "missing"; "id", `String id])
+  | Resolved { ledger; ledger_sha256; source_resolution; claim_members; conflict_members } ->
+    let found kind text by_id =
+      let member_json row = `Assoc (Ledger.fact_ref_fields row.fact @ observation_fields row) in
+      let facts = members by_id id in
+      Ok (`Assoc ["found", `Bool true; "id", `String id;
+                  "ledger_sha256", `String ledger_sha256;
+                  "kind", `String kind; "text", `String text;
+                  "semantic_verification", `String "not_performed";
+                  "source_resolution", source_resolution_to_json source_resolution;
+                  "members", `List (List.map member_json facts)])
+    in
+    (match Ledger.claim_text ledger id with
+     | Some text -> found "claim" text claim_members
+     | None ->
+       match Ledger.conflict_description ledger id with
+       | Some text -> found "conflict" text conflict_members
+       | None -> Ok (`Assoc ["found", `Bool false; "id", `String id]))
+;;
 
 let detail ~reads_keeper ~base_path ~id =
   let* snapshot = resolve_snapshot ~reads_keeper ~base_path in

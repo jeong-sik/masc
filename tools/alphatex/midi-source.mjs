@@ -422,16 +422,18 @@ function indexIndependentTracks(source) {
   const header = headerChunk(1, tracks.length, timing.ppq)
   const single = headerChunk(0, 1, timing.ppq)
   const originalTracks = tracks.map(encodeTrack)
-  // At most one alternate rendering per affected track, not one for
-  // every mute/solo combination. Never cache an edited version.
-  const variants = new Map()
+  // Keep one muted rendering per track. The full first track with a
+  // padded end must survive mute and solo too. Never cache an edit.
+  const mutedTracks = new Map()
+  let paddedFirst
   function variant(index, mask, pad) {
-    const prior = variants.get(index)
+    const prior = mask ? mutedTracks.get(index) : paddedFirst
     if (prior?.mask === mask && prior.pad === pad) return prior.bytes
     const events = parse(join([single, originalTracks[index]])).tracks[0]
     if (pad) events.at(-1).tick = pad
     const bytes = encodeAudibleTrack(events, mask)
-    variants.set(index, { mask, pad, bytes })
+    if (mask) mutedTracks.set(index, { mask, pad, bytes })
+    else paddedFirst = { mask, pad, bytes }
     return bytes
   }
   return {

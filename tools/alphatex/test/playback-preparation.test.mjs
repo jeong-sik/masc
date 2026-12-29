@@ -123,8 +123,10 @@ test('a partial final bar keeps the edited first track, silent tail and longer n
   const tracks = ['track-0-0', 'track-1-1']
   for (const [lasts, edits] of [[1920, []], [1920, [first]], [1920, [long]], [1920, [first, long]],
     [1920, []], [3840, [long]], [960, []], [1920, [{ ...first, duration: 2880 }]]]) {
-    const actual = encoded(source, edits, lasts, () => true)
-    assert.deepEqual(actual, await playbackBytes({ ...request, tracks, source, lasts, edits }))
+    for (const audible of [tracks, [tracks[1]], tracks]) {
+      const actual = encoded(source, edits, lasts, index => audible.includes(tracks[index]))
+      assert.deepEqual(actual, await playbackBytes({ ...request, tracks: audible, source, lasts, edits }))
+    }
   }
 })
 

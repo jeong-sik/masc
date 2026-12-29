@@ -708,6 +708,7 @@ let shared_logins_field ~base_path ~reads_keeper (provider : Provider.t) =
 ;;
 
 let attached_tools_json ?request_authority ~base_path ~reads_keeper ~keeper () =
+  let keepers_with = Keeper_identity_tools.keepers_with ~base_path ~excluding:keeper in
   (* Read once for the listing. The screen this feeds carries the on/off
      switch, so what it shows must be the store's answer — an unreadable
      store is shown as a problem on each attached row, never as "on". *)
@@ -736,51 +737,53 @@ let attached_tools_json ?request_authority ~base_path ~reads_keeper ~keeper () =
              Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
                ~provider_id:provider.Provider.id
            in
-           let accounts =
+           let load account =
+             Keeper_identity_tools.load ~base_path ~keeper_name:keeper ~provider_id:id ~account
+           in
+           (* A complete listing already checked for the default file. When
+              listing failed, the default can still be read on its own. *)
+           let default_catalog =
+             match listed with
+             | Ok names when not (List.exists Keeper_oauth_account.is_default names) -> Ok None
+             | Ok _ | Error _ -> load Keeper_oauth_account.default
+           in
+           let catalog account =
+             if Keeper_oauth_account.is_default account then default_catalog else load account
+           in
+           let account_row account =
+             let name = "account", `String (Keeper_oauth_account.to_string account) in
+             let ended =
+               match
+                 Keeper_oauth_pending.login_ended_at (pending_for_base_path base_path)
+                   ~keeper ~provider_id:id ~account
+               with
+               | None -> []
+               | Some at -> [ "login_ended_at", `Float at ]
+             in
+             let problem message = Some (`Assoc ([ name; "problem", `String message ] @ ended)) in
+             match catalog account with
+             | Ok None -> None (* Detached after listing. *)
+             | Error message -> problem message
+             | Ok (Some saved) ->
+               (match Keeper_shared_login.used_by ~base_path ~keeper ~provider_id:id ~account with
+                | Error message -> problem message
+                | Ok shared ->
+                  Some
+                    (`Assoc
+                       ([ name
+                        ; "tool_count", `Int (List.length saved.Keeper_identity_tools.tools)
+                        ; "discovered_at", `Float saved.discovered_at
+                        ; "shared", `Bool shared
+                        ]
+                        @ ended)))
+           in
+           let accounts, has_accounts =
              match listed with
              | Ok accounts ->
-               ( "accounts"
-               , `List
-                   (List.filter_map
-                      (fun account ->
-                        let name = "account", `String (Keeper_oauth_account.to_string account) in
-                        let ended =
-                          match
-                            Keeper_oauth_pending.login_ended_at (pending_for_base_path base_path)
-                              ~keeper ~provider_id:provider.Provider.id ~account
-                          with
-                          | None -> []
-                          | Some at -> [ "login_ended_at", `Float at ]
-                        in
-                        match
-                          ( Keeper_identity_tools.load ~base_path ~keeper_name:keeper
-                              ~provider_id:provider.Provider.id ~account
-                          , Keeper_shared_login.used_by ~base_path ~keeper
-                              ~provider_id:provider.Provider.id ~account )
-                        with
-                        | Ok (Some catalog), Ok shared ->
-                          Some
-                            (`Assoc
-                              ([ name
-                               ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
-                               ; "discovered_at", `Float catalog.Keeper_identity_tools.discovered_at
-                               ; "shared", `Bool shared
-                               ]
-                               @ ended))
-                        (* Detached between the listing and this read. *)
-                        | Ok None, (Ok _ | Error _) -> None
-                        | Error problem, (Ok _ | Error _) | Ok (Some _), Error problem ->
-                          Some (`Assoc ([ name; "problem", `String problem ] @ ended)))
-                      accounts) )
-             | Error problem -> "accounts_problem", `String problem
-           in
-           (* The switch is the service's, not an account's: off drops every
-              account's tools from turns. So a row held under any account
-              says where the switch stands, even when default is not held. *)
-           let held_by_another =
-             match listed with
-             | Ok (_ :: _) -> true
-             | Ok [] | Error _ -> false
+               let rows = List.filter_map account_row accounts in
+               (* The switch applies to every account that still holds a catalog. *)
+               ("accounts", `List rows), rows <> []
+             | Error problem -> ("accounts_problem", `String problem), false
            in
            (* What every row of a declared service says about its accounts,
               their apps and how it signs in, whether or not the default
@@ -801,14 +804,9 @@ let attached_tools_json ?request_authority ~base_path ~reads_keeper ~keeper () =
            let also_on () =
              ( "also_on"
              , Json_encode.string_list
-                 (List.filter reads_keeper
-                    (Keeper_identity_tools.keepers_with ~base_path
-                       ~provider_id:provider.Provider.id ~excluding:keeper)) )
+                 (List.filter reads_keeper (keepers_with ~provider_id:id)) )
            in
-           (match
-              Keeper_identity_tools.load ~base_path ~keeper_name:keeper
-                ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
-            with
+           (match default_catalog with
             (* The default account's catalog does not read. The other
                accounts are still listed, so they can be seen and detached. *)
             | Error problem ->
@@ -831,7 +829,7 @@ let attached_tools_json ?request_authority ~base_path ~reads_keeper ~keeper () =
                  @ account_fields
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
-                 @ (if held_by_another then switch_fields provider.Provider.id else [])
+                 @ (if has_accounts then switch_fields provider.Provider.id else [])
                  @ [ also_on () ])
             | Ok (Some catalog) ->
               `Assoc

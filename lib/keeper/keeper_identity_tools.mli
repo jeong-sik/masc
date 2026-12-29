@@ -21,7 +21,7 @@ type catalog = {
 }
 
 val keepers_with :
-  base_path:string -> provider_id:string -> excluding:string -> string list
+  base_path:string -> excluding:string -> (provider_id:string -> string list)
 (** Which Keepers hold a catalog for this provider, in any account, sorted.
 
     A Keeper attaches on its own account -- its token, and the client that
@@ -30,8 +30,10 @@ val keepers_with :
     can answer, and answering it by opening each of them in turn is how an
     operator loses track of which account went where.
 
-    [excluding] is the Keeper being looked at, left out because the screen
-    already says whether that one has it. *)
+    Supply [base_path] and [excluding] once per listing. The returned
+    lookup shares one scan of the other Keepers' readable catalogs across
+    all provider rows. Rebuild it for the next request. The caller filters
+    the names for its reader before returning them. *)
 
 val attached_provider_ids :
   base_path:string -> keeper_name:string -> (string list, string) result

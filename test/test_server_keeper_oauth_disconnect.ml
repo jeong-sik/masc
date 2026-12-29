@@ -601,6 +601,32 @@ let test_attached_tools_name_only_keepers_the_reader_may_read () =
     ; ( "the Member", Masc_test_rbac_fixture.worker_headers fx, members_own
       , ([], []), keeper )
     ];
+  (* Interleave a detach with rendering the shared login. The service
+     and its account chip must use the same default catalog, even if its
+     file disappears while the other users of the login are checked. *)
+  let removed = ref false in
+  let reads_keeper name =
+    if not !removed && String.equal name colleague then (
+      Sys.remove
+        (Masc.Keeper_identity_tools.catalog_path ~base_path ~keeper_name:keeper
+           ~provider_id ~account);
+      removed := true);
+    String.equal name colleague || String.equal name keeper
+  in
+  let providers = Server_keeper_oauth.attached_tools_json ~base_path ~reads_keeper ~keeper () in
+  let row = service_in (`Assoc [ "providers", providers ]) in
+  check bool "the detach ran during the listing" true !removed;
+  let has_default =
+    match member row "accounts" with
+    | Some (`List accounts) ->
+      List.exists (fun item -> member item "account" = Some (`String "default")) accounts
+    | _ -> Alcotest.fail "the listing did not return the accounts"
+  in
+  check bool "the service and default account agree" true
+    (member row "attached" = Some (`Bool has_default));
+  let _, next = read (Masc_test_rbac_fixture.admin_headers fx) keeper in
+  check bool "the next request observes the detach" true
+    (member (service_in next) "attached" = Some (`Bool false));
   (* A record of who uses the login is filed in a folder with its Keeper's
      name. One that does not read is told without saying whose it is. *)
   Out_channel.with_open_bin

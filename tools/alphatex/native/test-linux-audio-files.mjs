@@ -116,6 +116,9 @@ for (from, to) in [(48000.0, 44100.0), (44100, 48000), (96000, 44100), (22050, 4
     precondition(other == result, "\(from) to \(to): block size changed the result")
     print("RATE \(Int(from)) \(Int(to)) \(worst)")
 }
+// A file can name any rate, and its weights must not take all the memory.
+refuses { _ = try Resampler(from: Double(UInt32.max), to: 48000, channels: 2) }
+_ = try Resampler(from: 768000, to: 8000, channels: 2)
 // What the lower rate cannot carry is removed instead of folding back.
 let folded = try converted(tone(23000, 48000, 20000), to: 44100, block: 512)[0].dropFirst(1000).dropLast(1000).map(abs).max()!
 precondition(folded < 2e-4, "a 23 kHz tone left \(folded)")

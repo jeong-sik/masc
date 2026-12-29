@@ -8,6 +8,9 @@ final class Resampler {
     private static let zeroCrossings = 64, phases = 512, kaiserBeta = 9.0
     // Keeps the transition band below the lower of the two Nyquist limits.
     private static let passband = 0.95
+    // The weights grow with the ratio, and the rate comes from a file. This is
+    // 768 kHz to 8 kHz, whose weights take 27 MB.
+    static let greatestReduction = 96.0
     let channels: Int
     private let from: UInt64, to: UInt64
     private let half: Int // source frames on each side of an output frame
@@ -20,6 +23,9 @@ final class Resampler {
     init(from: Double, to: Double, channels: Int) throws {
         guard from >= 1, to >= 1, from == from.rounded(), to == to.rounded(), from <= Double(UInt32.max), to <= Double(UInt32.max), channels > 0 else {
             throw AudioFailure("sample-rate conversion needs whole rates")
+        }
+        guard from <= to * Self.greatestReduction else {
+            throw AudioFailure("cannot convert \(UInt64(from)) Hz to \(UInt64(to)) Hz: the source rate is more than \(Int(Self.greatestReduction)) times the output rate")
         }
         self.channels = channels; self.from = UInt64(from); self.to = UInt64(to)
         let cutoff = from == to ? 1 : min(1, to / from) * Self.passband

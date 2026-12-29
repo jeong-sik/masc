@@ -352,6 +352,11 @@ let export_error_response (error : Server_published_artifact_export.error) =
     refusal_response
       (Server_refusal.make Server_refusal.Code.(Draft No_table)
          "artifact contains no tables to export as xlsx")
+  | Input_too_large ->
+    refusal_response
+      (Server_refusal.make Server_refusal.Code.(Attachment Payload_too_large)
+         (Printf.sprintf "the page and its pictures exceed %d bytes"
+            Document_renderer.page_input_max_bytes))
   | Input_unavailable ->
     refusal_response
       (Server_refusal.make Server_refusal.Code.(Artifact Artifact_unavailable) withheld_message)
@@ -379,12 +384,27 @@ let export ?runner ~host_detail ~base_path ~actor ~request () =
     match read_document ~prefix:export_prefix ~host_detail ~base_path ~allow_private:true request with
     | Error response -> Export_refused response
     | Ok `Private -> Export_private
-    | Ok (`Allowed (_, artifact, selected, content)) ->
-      let media_refs =
-        Published_artifact.extract_media_refs selected.Published_artifact.format content in
+    | Ok (`Allowed (_, artifact, selected, _)) ->
+      (* The request may wait for others, so the body is read again in its turn. *)
+      let page () =
+        Systhread_host.run ~label:__FUNCTION__ (fun () ->
+          match
+            Store.read ~base_path ~id:artifact.Published_artifact.id
+              ~revision:(Some selected.Published_artifact.revision)
+          with
+          | Error error ->
+            Error (Server_published_artifact_export.input_unavailable (Store.error_message error))
+          | Ok (_, revision, content) ->
+            Ok
+              { Server_published_artifact_export.html = render_document revision content
+              ; media_refs =
+                  Published_artifact.extract_media_refs revision.Published_artifact.format content
+              })
+      in
+      let may_read store meta =
+        Server_routes_http_routes_attachments.authorize_http_read_meta ~store ~meta in
       match
-        Server_published_artifact_export.export ?runner ~base_path ~format
-          ~page:(render_document selected content) ~media_refs ()
+        Server_published_artifact_export.export ?runner ~may_read ~base_path ~format ~page ()
       with
       | Error error -> Export_refused (export_error_response error)
       | Ok bytes ->

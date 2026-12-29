@@ -135,6 +135,13 @@ val serve_get_subpath_with_runner :
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 
+val authorize_http_read_meta :
+  store:Attachment_store.t ->
+  meta:Attachment_store.meta ->
+  (bool, Attachment_store.get_error) result
+(** Whether the caller of the current request may read this attachment. Ask on
+    the fiber of the request. *)
+
 val format_content_disposition : download:bool -> fallback_name:string -> string -> string
 (** A [Content-Disposition] value for this file name. A name outside ASCII is
     also sent as [filename*], beside an ASCII one or [fallback_name]. *)

@@ -87,6 +87,14 @@ let check_refused name (status, code) = function
   | Routes.Exported _ -> Alcotest.fail (name ^ ": exported")
 ;;
 
+let media_entry digest = "media/" ^ digest ^ "."
+
+let input_of asked =
+  match !asked with
+  | [ (_, input) ] -> input
+  | _ -> Alcotest.fail "the renderer was not asked exactly once"
+;;
+
 let test_a_page_and_its_pictures_reach_the_renderer () =
   with_base (fun base_path ->
     let digest, url = store_picture ~base_path in
@@ -107,12 +115,115 @@ let test_a_page_and_its_pictures_reach_the_renderer () =
     | [ (command, input) ] ->
       Alcotest.(check (list string)) "worker command" [ "export-page"; "pdf" ] command;
       Alcotest.(check bool) "the stored picture is sent" true
-        (String_util.contains_substring input ("media/" ^ digest ^ ".png"));
+        (String_util.contains_substring input (media_entry digest ^ "png"));
       Alcotest.(check bool) "a picture nobody stored is left out" false
-        (String_util.contains_substring input ("media/" ^ missing ^ "."));
+        (String_util.contains_substring input (media_entry missing));
       Alcotest.(check bool) "with the styles a shared link shows" true
         (String_util.contains_substring input "data-masc-artifact-foundation")
     | _ -> Alcotest.fail "the renderer was not asked exactly once")
+;;
+
+(* An ephemeral attachment is open only to those its Keeper answers to, also
+   when somebody else may read the artifact that names it. *)
+let test_a_picture_the_reader_may_not_open_is_left_out () =
+  with_base (fun base_path ->
+    let meta =
+      match
+        Attachment_store.put (Attachment_store.create ~base_path) ~bytes:png
+          ~origin:Attachment_store.User_upload ~created_by:"other"
+          ~retention:(Attachment_store.Ephemeral { keeper = "other" })
+      with
+      | Ok meta -> meta
+      | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+    in
+    let digest = Agent_core_sha256.to_hex meta.Attachment_store.sha256 in
+    let html = Printf.sprintf "<!doctype html><p>글</p><img src=\"/api/v1/attachments/%s\">" meta.Attachment_store.id in
+    let id = publish ~base_path "html" html in
+    let runner, asked = renderer (reply_file ~token:"pdf" ~name:"export.pdf" pdf) in
+    (match export ~runner ~base_path (id ^ "?format=pdf") with
+     | Routes.Exported _ -> ()
+     | Routes.Export_private | Routes.Export_refused _ -> Alcotest.fail "the page was not exported");
+    Alcotest.(check bool) "no caller holds the picture" false
+      (String_util.contains_substring (input_of asked) (media_entry digest));
+    let sent ~allowed =
+      let runner, asked = renderer (reply_file ~token:"pdf" ~name:"export.pdf" pdf) in
+      match
+        Server_published_artifact_export.export ~runner ~may_read:(fun _ _ -> Ok allowed) ~base_path
+          ~format:(Page_export_format.Document Export_format.Pdf)
+          ~page:(fun () ->
+            Ok { Server_published_artifact_export.html; media_refs = [ meta.Attachment_store.sha256 ] })
+          ()
+      with
+      | Ok _ -> String_util.contains_substring (input_of asked) (media_entry digest)
+      | Error _ -> Alcotest.fail "the page was not exported"
+    in
+    Alcotest.(check (pair bool bool)) "sent only to one who may open it" (true, false)
+      (sent ~allowed:true, sent ~allowed:false))
+;;
+
+let test_a_waiting_request_reads_its_input_in_its_turn () =
+  with_base (fun base_path ->
+    let digest = Agent_core_sha256.(digest_string png |> to_hex) in
+    let id =
+      publish ~base_path "html"
+        (Printf.sprintf "<!doctype html><p>글</p><img src=\"/api/v1/media/%s\">" digest)
+    in
+    let reply = reply_file ~token:"pdf" ~name:"export.pdf" pdf in
+    let first_runs, first_started = Eio.Promise.create () in
+    let first_may_end, let_first_end = Eio.Promise.create () in
+    let slow, _ = renderer reply in
+    let slow =
+      { slow with
+        R.run =
+          (fun ~renderer:_ ~base_path:_ ~op:_ ~stdin:_ ->
+            Eio.Promise.resolve first_started ();
+            Eio.Promise.await first_may_end;
+            reply)
+      }
+    in
+    let next, asked = renderer reply in
+    let next_waits, next_asked_for_a_turn = Eio.Promise.create () in
+    let next =
+      { next with
+        R.resolve_renderer =
+          (fun () ->
+            Eio.Promise.resolve next_asked_for_a_turn ();
+            next.R.resolve_renderer ())
+      }
+    in
+    let run runner () = ignore (export ~runner ~base_path (id ^ "?format=pdf") : Routes.export_result) in
+    Eio.Fiber.all
+      [ run slow
+      ; (fun () -> Eio.Promise.await first_runs; run next ())
+      ; (fun () ->
+          Eio.Promise.await next_waits;
+          let stored, _ = store_picture ~base_path in
+          Alcotest.(check string) "the picture the page names" digest stored;
+          Eio.Promise.resolve let_first_end ())
+      ];
+    Alcotest.(check bool) "a picture stored during the wait is in the document" true
+      (String_util.contains_substring (input_of asked) (media_entry digest)))
+;;
+
+let test_an_input_over_the_limit_starts_no_container () =
+  with_base (fun base_path ->
+    let runner, asked = renderer (R.Reply_unavailable R.Timed_out) in
+    let html = String.make (R.page_input_max_bytes + 1) ' ' in
+    (match
+       Server_published_artifact_export.export ~runner ~may_read:(fun _ _ -> Ok true) ~base_path
+         ~format:Page_export_format.Html
+         ~page:(fun () -> Ok { Server_published_artifact_export.html; media_refs = [] })
+         ()
+     with
+     | Error Server_published_artifact_export.Input_too_large -> ()
+     | Ok _
+     | Error
+         ( Server_published_artifact_export.No_table
+         | Server_published_artifact_export.Input_unavailable
+         | Server_published_artifact_export.Refused _
+         | Server_published_artifact_export.Unavailable _ ) ->
+       Alcotest.fail "a page over the limit was accepted");
+    Alcotest.(check int) "the renderer was never asked" 0 (List.length !asked))
 ;;
 
 let test_an_older_markdown_revision_is_exported () =
@@ -195,6 +306,12 @@ let () =
       [ ( "export"
         , [ Alcotest.test_case "a page and its pictures reach the renderer" `Quick
               test_a_page_and_its_pictures_reach_the_renderer
+          ; Alcotest.test_case "a picture the reader may not open is left out" `Quick
+              test_a_picture_the_reader_may_not_open_is_left_out
+          ; Alcotest.test_case "a waiting request reads its input in its turn" `Quick
+              test_a_waiting_request_reads_its_input_in_its_turn
+          ; Alcotest.test_case "an input over the limit starts no container" `Quick
+              test_an_input_over_the_limit_starts_no_container
           ; Alcotest.test_case "an older Markdown revision is exported" `Quick
               test_an_older_markdown_revision_is_exported
           ; Alcotest.test_case "requests that start no container" `Quick

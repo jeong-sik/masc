@@ -66,7 +66,8 @@ let first_page ~base_path ~format source_bytes =
   | Error (Renderer.Page_unavailable reason) -> unavailable reason
 
 (* A page with what only a browser can read: a drawing, a folded part, two
-   lines that only CSS separates, and a table with merged cells. *)
+   lines that only CSS separates, a table with merged cells, and a picture that
+   nobody stored and that has no alternative text. *)
 let export_page_in_every_format ~base_path ~picture ~save =
   let module Export = Server_published_artifact_export in
   let page =
@@ -77,18 +78,22 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <svg viewBox="0 0 40 20" width="400" height="200" role="img" aria-label="추이">
 <rect width="40" height="20" fill="#7a1fa2"/></svg>
 <p><img src="/api/v1/attachments/%s?max_px=640" alt="사진" width="200"></p>
+<p><img src="/api/v1/media/%s"></p>
 <h2>지점별</h2><table><tr><th rowspan="2">지점</th><th colspan="2">건수</th></tr>
 <tr><th>11월</th><th>12월</th></tr><tr><td>서울</td><td>10</td><td>12</td></tr></table>
 <details><summary>근거</summary><p>접힌 설명</p></details>
 <script>document.body.textContent = '스크립트'</script></body></html>|}
       picture
+      (String.make 64 '0')
     |> Server_artifact_foundation.inject
   in
   let media_refs = Masc.Published_artifact.(extract_media_refs Html page) in
+  let page () = Ok { Export.html = page; media_refs } in
   let export format =
-    match Export.export ~base_path ~format ~page ~media_refs () with
+    match Export.export ~may_read:(fun _ _ -> Ok true) ~base_path ~format ~page () with
     | Ok bytes -> bytes
     | Error Export.No_table -> failwith "the page has a table"
+    | Error Export.Input_too_large -> failwith "the page is small"
     | Error Export.Input_unavailable -> failwith "the page's picture was not read"
     | Error (Export.Refused reason) -> refusal reason
     | Error (Export.Unavailable reason) -> unavailable reason

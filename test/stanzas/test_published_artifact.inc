@@ -8,8 +8,8 @@
 (test
  (name test_published_artifact_export)
  (modules test_published_artifact_export)
- (libraries masc masc.agent_core.digest masc.server masc.media_format masc.fs_compat masc.string_util
-  alcotest eio_main yojson httpun))
+ (libraries masc masc.agent_core.digest masc.server masc.attachment_store masc.media_format masc.fs_compat masc.string_util
+  alcotest eio eio_main yojson httpun))
 
 (test
  (name test_server_artifact_foundation)

@@ -27,6 +27,8 @@ function failureMessage(error: ApiError, label: string): string {
       return `표가 없어 ${label}로 내보낼 수 없습니다.`
     case 'image_missing':
       return `${DOCUMENT_RENDERER_MISSING_MESSAGE} (${DOCUMENT_RENDERER_SETUP_COMMAND})`
+    case 'payload_too_large':
+      return '글과 그림을 합친 크기가 커서 내보낼 수 없습니다.'
     case 'document_refused':
       return `이 산출물을 ${label}로 바꾸지 못했습니다.`
     case 'renderer_unavailable':

@@ -106,7 +106,7 @@ class DraftRoundtrip(unittest.TestCase):
         for name in ("page.docx.md", "page.pptx.md", "page.hwpx.md", "page.hwp.md", "page.md"):
             text = (root / name).read_text(encoding="utf-8")
             with self.subTest(name):
-                for word in ("운영 보고", "지점별", "서울", "12", "접힌 설명"):
+                for word in ("운영 보고", "지점별", "서울", "12", "접힌 설명", "그림을 불러오지 못했습니다"):
                     self.assertIn(word, text)
                 self.assertNotIn("매출12억", text)
                 self.assertNotIn("스크립트", text)

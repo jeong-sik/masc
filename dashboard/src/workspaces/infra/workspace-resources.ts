@@ -37,9 +37,9 @@ export function WorkerResources({ worker, source }: { worker: RunningWorker; sou
           caption=${u.cpu_percent === null ? '측정 불가' : `${u.cpu_percent}%`}
           detail=${`워커 전체 · ${worker.cpus} vCPU`} />
         <${Gauge} label="메모리" value=${memory} total=${u.memory_total}
-          caption=${bytes(memory)} detail=${`사용 가능 ${bytes(u.memory_available)}`} />
+          caption=${bytes(memory)} detail=${`${Math.round(100 * memory / u.memory_total)}% 사용 · ${bytes(u.memory_available)} 여유`} />
         <${Gauge} label="디스크" value=${disk} total=${u.disk_total}
-          caption=${bytes(disk)} detail=${`사용 가능 ${bytes(u.disk_available)}`} />
+          caption=${bytes(disk)} detail=${`${Math.round(100 * disk / u.disk_total)}% 사용 · ${bytes(u.disk_available)} 여유`} />
       </div>
       ${u.guests.length === 0
         ? html`<p>지금은 Linux 워커만 켜져 있습니다. Keeper가 파일을 열거나 명령을 실행하면 VM이 켜집니다.</p>`

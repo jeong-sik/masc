@@ -144,11 +144,11 @@ export function FirecrackerWorkspaces({ pools, filtering, complete, refreshKey, 
             </div>
             <${KeeperDispatchWarnings} pool=${pool} />
             ${pool.shim.kind === 'answered' && pool.shim.parity.status.kind === 'known' && pool.shim.parity.status.code === 'mismatch' &&
-              html`<p>마지막 게스트 응답의 빌드가 서버와 다릅니다. 이 표시는 점검 당시의 기록입니다. 명령의 성공 여부는 최근 실행에서 확인하세요.</p>`}
+              html`<p>점검 당시의 빌드입니다. 현재 워커를 업데이트한 뒤에도 다음 게스트 응답이 올 때까지 남습니다.</p>`}
           </div>
         `
       })}
-      ${!empty && html`<p>SSH 한도는 동시에 보낼 수 있는 요청 수입니다. 최근 명령과 점검은 서로 다른 게스트의 기록일 수 있습니다.</p>`}
+      ${!empty && html`<p>최근 명령과 점검은 서로 다른 게스트의 기록일 수 있습니다.</p>`}
       ${(!empty || shellOnly) && html`<${WorkspaceGuide} />`}
     </section>
   `

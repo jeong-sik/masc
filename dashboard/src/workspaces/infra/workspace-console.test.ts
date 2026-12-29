@@ -113,6 +113,19 @@ describe('Firecracker setup in the workspace', () => {
     await waitFor(() => expect(writes).toEqual([{ action: 'disable', revision: 'installed' }]))
   })
 
+  it('blocks changes and does not report an empty worker when the resource sample is inconsistent', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    view = { ...installed, worker: { ...installed.worker, usage: { ...installed.worker.usage, disk_available: 99999 } } }
+    render(surface(0))
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('meter')).toBeNull()
+    expect(screen.queryByRole('button', { name: '기본 배정 끄기' })).toBeNull()
+    view = installed
+    await click('상태 확인')
+    await screen.findByRole('meter', { name: '디스크' })
+    expect(writes).toEqual([])
+  })
+
   it('invalidates the review when a different endpoint takes over', async () => {
     const ui = render(surface(0))
     await click('새 Keeper 기본으로 설정')

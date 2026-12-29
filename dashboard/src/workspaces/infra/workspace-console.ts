@@ -82,7 +82,7 @@ function Review({ action, view, onCancel, onConfirm }: {
     <div className="fc-note fc-review" role="group" aria-label="적용 내용 확인">
       <h4 ref=${title} tabIndex="-1">${actions[action]} · 적용 내용 확인</h4>
       ${action === 'disable' ? html`
-        <p>새 Keeper를 만들 때 이 풀을 자동 선택하지 않습니다. Linux 워커는 켜져 있고 기존 Keeper의 연결과 파일은 유지됩니다.</p>
+        <p>새 Keeper를 만들 때 이 풀을 자동 선택하지 않습니다. 워커의 전원 상태와 기존 Keeper의 연결, 파일은 그대로 유지합니다.</p>
       ` : html`
         <ol>
           <li>${first ? '필요한 파일을 내려받고 Linux 워커를 준비합니다. 처음에는 몇 분이 걸릴 수 있습니다.'
@@ -153,6 +153,15 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
         : view?.operation ? html`<${Operation} op=${view.operation} />` : null}
       ${!view && !failure && html`<p role="status">워커 확인 중…</p>`}
       ${notice && html`<p className="fc-notice">${notice}</p>`}
+      ${!applying && !failure && view?.selection !== 'operator'
+        && (worker?.state === 'empty' || worker?.state === 'incomplete') && html`
+        <div className="sbx-inline" role="group" aria-label="설치 전 확인">
+          <span className="sbx-pill" data-tone="ok">가상화 지원</span>
+          <span className="sbx-pill" data-tone="ok">Lima 설치됨</span>
+          <span className="sbx-pill" data-tone=${worker.local_shim ? 'ok' : 'warn'}>
+            ${worker.local_shim ? '게스트 실행 파일 확인됨' : '게스트 실행 파일 필요'}
+          </span>
+        </div>`}
       ${(worker?.state === 'lima_missing' || worker?.state === 'lima_version') && html`
         <a href="https://lima-vm.io/docs/installation/" target="_blank" rel="noopener noreferrer">Lima 설치 안내 ↗</a>`}
       ${worker?.state === 'running' && view && html`<${WorkerResources} worker=${worker} source=${view.source} />`}

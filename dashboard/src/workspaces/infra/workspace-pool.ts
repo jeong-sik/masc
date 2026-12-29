@@ -1,49 +1,50 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import * as v from 'valibot'
 import { apiGetV2, apiMutateV2, authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core'
+import { Schema } from '../../lib/wire-schema'
 
 const path = '/api/v1/infra/sandboxes/workspace-pool'
-const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1))
-const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0))
-const name = v.pipe(v.string(), v.nonEmpty())
-const usage = v.pipe(v.object({
-  cpu_percent: v.nullable(v.pipe(v.number(), v.minValue(0), v.maxValue(100))),
+const positive = Schema.Int.pipe(Schema.between(1, Number.MAX_SAFE_INTEGER))
+const count = Schema.NonNegativeInt.pipe(Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+const name = Schema.NonEmptyString
+const usage = Schema.Struct({
+  cpu_percent: Schema.NullOr(Schema.Finite.pipe(Schema.between(0, 100))),
   memory_total: positive, memory_available: count, disk_total: positive, disk_available: count,
   max_cpus: positive, max_memory_mib: positive, guest_cpus: positive, guest_memory_mib: positive,
   idle_sec: positive, shim_source: name,
-  guests: v.array(v.object({
-    keeper: name, state: v.picklist(['running', 'stopped']), cpus: positive, memory: positive,
+  guests: Schema.Array(Schema.Struct({
+    keeper: name, state: Schema.Literal('running', 'stopped'), cpus: positive, memory: positive,
   })),
-}), v.check(row => row.memory_available <= row.memory_total && row.disk_available <= row.disk_total
+}).pipe(Schema.filter(row => row.memory_available <= row.memory_total && row.disk_available <= row.disk_total
   && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
-const linux = { name, local_shim: v.boolean(), cpus: positive, memory: positive, disk: positive }
-const worker = v.union([
-  v.object({ state: v.picklist(['unsupported', 'lima_missing', 'lima_version', 'unavailable']) }),
-  v.object({ state: v.picklist(['empty', 'missing', 'incomplete']), local_shim: v.boolean() }),
-  v.object({ state: v.picklist(['stopped', 'transition']), ...linux }),
-  v.object({ state: v.literal('running'), ...linux, usage }),
-])
-const operation = v.object({
+const linux = { name, local_shim: Schema.Boolean, cpus: positive, memory: positive, disk: positive }
+const worker = Schema.Union(
+  Schema.Struct({ state: Schema.Literal('unsupported', 'lima_missing', 'lima_version', 'unavailable') }),
+  Schema.Struct({ state: Schema.Literal('empty', 'missing', 'incomplete'), local_shim: Schema.Boolean }),
+  Schema.Struct({ state: Schema.Literal('stopped', 'transition'), ...linux }),
+  Schema.Struct({ state: Schema.Literal('running'), ...linux, usage }),
+)
+const operation = Schema.Struct({
   id: name,
-  action: v.picklist(['enable', 'disable', 'verify']),
-  phase: v.picklist(['running', 'succeeded', 'failed']),
-  started_at: v.number(), finished_at: v.nullable(v.number()),
-  progress: v.union([
-    v.object({ step: v.picklist(['preflight', 'assets', 'disk', 'worker', 'image', 'identity', 'guest', 'saving']) }),
-    v.object({ step: v.picklist(['firecracker', 'kernel', 'debian']), received: count, total: positive }),
-  ]),
+  action: Schema.Literal('enable', 'disable', 'verify'),
+  phase: Schema.Literal('running', 'succeeded', 'failed'),
+  started_at: Schema.Finite, finished_at: Schema.NullOr(Schema.Finite),
+  progress: Schema.Union(
+    Schema.Struct({ step: Schema.Literal('preflight', 'assets', 'disk', 'worker', 'image', 'identity', 'guest', 'saving') }),
+    Schema.Struct({ step: Schema.Literal('firecracker', 'kernel', 'debian'), received: count, total: positive })
+      .pipe(Schema.filter(row => row.received <= row.total)),
+  ),
 })
-const snapshot = v.object({
-  selection: v.picklist(['empty', 'disabled', 'default', 'manual', 'operator']),
-  endpoint: v.nullable(name), revision: name, source: v.nullable(name),
-  refreshing: v.boolean(), observed_at: v.nullable(v.number()),
-  operation: v.nullable(operation), worker: v.nullable(worker),
+const snapshot = Schema.Struct({
+  selection: Schema.Literal('empty', 'disabled', 'default', 'manual', 'operator'),
+  endpoint: Schema.NullOr(name), revision: name, source: Schema.NullOr(name),
+  refreshing: Schema.Boolean, observed_at: Schema.NullOr(Schema.Finite),
+  operation: Schema.NullOr(operation), worker: Schema.NullOr(worker),
 })
 
-export type PoolView = v.InferOutput<typeof snapshot>
-export type PoolOperation = v.InferOutput<typeof operation>
+export type PoolView = Schema.Schema.Type<typeof snapshot>
+export type PoolOperation = Schema.Schema.Type<typeof operation>
 export type PoolAction = PoolOperation['action']
-export type RunningWorker = Extract<v.InferOutput<typeof worker>, { state: 'running' }>
+export type RunningWorker = Extract<Schema.Schema.Type<typeof worker>, { state: 'running' }>
 
 const OPERATION_POLL_MS = 1_000
 const RESOURCE_POLL_MS = 6_000
@@ -87,7 +88,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       const url = manual.current ? path + '?refresh=1' : path
       manual.current = false
       const result = await apiGetV2<PoolView>(url, {
-        signal: controller.signal, decode: raw => v.parse(snapshot, raw),
+        signal: controller.signal, decode: Schema.decodeUnknownSync(snapshot),
       })
       pending = false
       if (!current()) return
@@ -125,7 +126,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
   }, [tick, refreshKey, paused, writing])
 
   const start = async (action: PoolAction, revision: string) => {
-    if (posting.current || failure || view?.revision !== revision || view.operation?.phase === 'running'
+    if (posting.current || awaiting.current || failure || view?.revision !== revision || view.operation?.phase === 'running'
       || !canAccessAdmin(authSession.peek())) return
     posting.current = true
     serial.current++
@@ -133,7 +134,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
     setUncertain(null)
     const epoch = currentSessionEpoch()
     const result = await apiMutateV2<PoolOperation>('POST', path, { action, revision }, {
-      decode: raw => v.parse(operation, raw),
+      decode: Schema.decodeUnknownSync(operation),
     })
     posting.current = false
     if (!isEpochCurrent(epoch)) return

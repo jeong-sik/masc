@@ -772,7 +772,7 @@ let prepare_step ~(config : Workspace.config) ~config_root ~reading
   in
   rosters, decide
 
-let preview_draft ~(config : Workspace.config) ~reading ~caller ~patch ~source =
+let preview_draft ~(config : Workspace.config) ~reading ~caller ~patch ~source ~owner =
   let can_read_approvals = Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) in
   let declarations = Hashtbl.create (List.length patch.Patchbay_toml.cables) in
   let keeper_absent name =
@@ -786,7 +786,7 @@ let preview_draft ~(config : Workspace.config) ~reading ~caller ~patch ~source =
   let rosters, decide =
     prepare_step ~config ~config_root:(config_root_of config) ~reading
       ~step:Patchbay_engine.step_trigger ~enabled_patches:[patch]
-      ~subject_owner:(Owner_at_event None)
+      ~subject_owner:(Owner_at_event owner)
       ~reader:(read_gate ~can_read_approvals)
       ~keeper_absent ~prior_delivery:(fun _ -> Patchbay_engine.Receipt_absent)
   in

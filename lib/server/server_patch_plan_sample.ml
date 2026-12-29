@@ -156,6 +156,18 @@ let report input effects =
 
 type trial = Selection | Rehearsal
 
+(* Mirror the owner committed by Patchbay_kept_sources for these examples.
+   In a fresh example the performer of the move is the Keeper supplied.
+   A check starter or a Task creator makes no claim of ownership. *)
+let example_owner : Producer.t -> string option = function
+  | Verdict_given {producer; _} -> producer
+  | Task_moved {move = (Submitted _ | Transitioned (Task_claimed | Task_started | Task_done));
+                actor; _} -> actor
+  | Task_moved {move = (Created | Transitioned (Task_cancelled | Task_released)); _}
+  | Check_finished _ | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _
+  | Schedule_due _ | Addon_output_committed _ | Addon_action_completed _
+  | Group_all_idle _ | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Walk_finished _ -> None
+
 (* Keep every other field, including the producer of the work. The Goal
    of a Goal event is its subject and cannot be removed. *)
 let without_goal : Producer.t -> Producer.t option = function
@@ -176,7 +188,7 @@ let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft
   let reading = Runtime_account_access.reading_of_trusted caller.trusted in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let decide = Patchbay_routing.preview_draft ~config ~reading ~caller:caller.who
-      ~patch:draft ~source:input.source.owner in
+      ~patch:draft ~source:input.source.owner ~owner:(example_owner first) in
     let run sample producer =
       match decide producer with
       | None -> Error "The example does not originate at this source. Check its group membership."

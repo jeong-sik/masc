@@ -20,6 +20,26 @@ let paths sample =
 
 let check_paths = Alcotest.(check (list (pair string (list string))))
 
+let add_team ~base_path router writer keeper =
+  let module M = Test_server_login_http_mcp in
+  Alcotest.(check string) "second personal Keeper" "false"
+    (fst (M.tool_answer router writer "masc_my_keeper_create"
+      ~arguments:(`Assoc ["keeper_id", `String "peer"])));
+  let team = snd (M.tool_answer router writer "masc_my_keepers")
+    |> Yojson.Safe.from_string |> U.member "keepers" |> U.to_list
+    |> List.map (fun item -> U.member "engine_name" item |> U.to_string) in
+  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let groups = Filename.concat root "groups" in
+  Fs_compat.mkdir_p groups;
+  Fs_compat.save_file (Filename.concat groups "review.toml")
+    "[group]\nname = \"Review\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  List.iter (fun name ->
+    Fs_compat.save_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name)
+      (Printf.sprintf "[keeper]\nname = %S\ngroup = \"review\"\ninstructions = \"review\"\n" name)) team;
+  match List.filter (fun name -> not (String.equal name keeper)) team with
+  | [peer] -> peer
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected the two registered Keepers"
+
 let editor_rehearsal () =
   Plan.with_person ~model:false (fun t router me csrf ->
     with_zone_published t @@ fun () ->
@@ -141,6 +161,29 @@ when = "goal:launch"
     let approval = "keeper:" ^ keeper ^ ".out.approval_requested" in
     check_paths "a tool approval is only an event" ["wake", ["audit"]]
       (paths (fst (results (run approval (Plan.draft ^ cable "audit" approval)))));
+    (* No names leak from group delivery. A direct cable to the first
+       Keeper and a group cable coalesce iff the group picked that Keeper. *)
+    let peer = add_team ~base_path:t.base router writer keeper in
+    let by_owner ?producer ?actor from =
+      let routes = Plan.draft ^ cable "direct" from ^ Printf.sprintf {|
+[[cables]]
+id = "owner"
+from = "%s"
+to = "group:review.in.route_owner"
+wake = "carry"
+exclude_actor = false
+|} from in
+      let primary, other = results (run ?producer ?actor ~goal_id:(`String goal) from routes) in
+      check_paths "removing the Goal keeps the same owner" (paths primary) (paths other);
+      paths primary
+    in
+    let one = ["wake", ["direct"; "owner"]] and two = ["wake", ["direct"]; "wake", ["owner"]] in
+    check_paths "the verdict goes to the submitter" one (by_owner ~producer:keeper approved);
+    check_paths "another submitter changes the recipient" two (by_owner ~producer:peer approved);
+    check_paths "the move carries its new owner" one (by_owner ~actor:(`String keeper) task);
+    check_paths "a different mover" two (by_owner ~actor:(`String peer) task);
+    let creation name = by_owner ~actor:(`String name) "domain:tasks.out.task_created" in
+    check_paths "a creator does not own the Task" (creation keeper) (creation peer);
     let masc_root = Common.masc_dir_from_base_path ~base_path:t.base in
     let recorded () = get_ok (Passages.read ~masc_root ~now:(Unix.gettimeofday ())) in
     Alcotest.(check bool) "no passage was recorded" true ((recorded ()).oldest_at = None);

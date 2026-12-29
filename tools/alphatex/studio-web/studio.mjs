@@ -2404,6 +2404,8 @@ export function mountStudio(host, bridge) {
     bridge.remember(song.id, state, unsaved)
   }
   async function open(command, { reload = false, signal, restore } = {}) {
+    // First, because the song to open can be the one that is open.
+    remember()
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
     const result = prior?.song ?? (command.op === 'save-as' ? await saveProject(command) : await bridge.command(command, signal))
     if (!active() || signal?.aborted) return
@@ -2425,7 +2427,6 @@ export function mountStudio(host, bridge) {
         waveform: (range, signal) => bridge.command({ op: 'waveform', id: song.id, revision: song.revision, ...range }, signal),
       })
     }
-    remember()
     install(result)
     if (prior?.draft) {
       // Older Dashboard drafts stored inserted source notes without IDs. An
@@ -3008,15 +3009,33 @@ export function mountStudio(host, bridge) {
     if (active() && !busy && song?.id === id && document.activeElement === document.body &&
         host.contains(target)) target.focus({ preventScroll: true })
   }
+  function showManual(open) {
+    const inside = ui.manualMenu.contains(document.activeElement)
+    ui.manualMenu.open = open
+    if (!open && inside) ui.manualMenu.querySelector('summary').focus()
+  }
+  // The manual lies over the score, so Escape closes it before the score drops a selection.
+  host.querySelector('.music-studio').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !ui.manualMenu.open || document.querySelector('dialog[open]')) return
+    e.preventDefault()
+    e.stopPropagation()
+    showManual(false)
+  }, true)
   function keys(e) {
     if (e.defaultPrevented || !e.target?.matches) return
     if (e.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
-    if (!song || inspecting) return
     const alone = !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
+    const typing = e.target.matches('textarea, input:not([type=range])') || e.target.isContentEditable
+    // It opens beside the score, which keeps the keyboard.
+    if (e.key === '?' && !typing && !(e.ctrlKey || e.altKey || e.metaKey)) {
+      e.preventDefault()
+      if (!e.repeat) showManual(!ui.manualMenu.open)
+      return
+    }
+    if (!song || inspecting) return
     const property = fields.some(name => e.target === ui[name])
     const editor = e.target === ui.paper || ui.roll.contains(e.target)
     const free = !busy && !e.repeat && !held.size && !roll.dragging()
-    const typing = e.target.matches('textarea, input:not([type=range])') || e.target.isContentEditable
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && keyName(e) === 's' &&
         host.contains(e.target) && (!typing || property)) {
       e.preventDefault()
@@ -3056,11 +3075,6 @@ export function mountStudio(host, bridge) {
       if (e.repeat) return
       if (song.kind === 'audio') waveEditor.toggle()
       else play()
-    }
-    // It opens beside the score, which keeps the keyboard.
-    if (e.key === '?' && !(e.ctrlKey || e.altKey || e.metaKey)) {
-      e.preventDefault()
-      ui.manualMenu.open = !ui.manualMenu.open
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault()

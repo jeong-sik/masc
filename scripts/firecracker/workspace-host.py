@@ -182,7 +182,7 @@ def verified(cache, url, digest, size):
                     if offset and code in (33, 36):
                         progress(f"{name} server cannot resume. Starting over.")
                         stream.truncate(0)
-                    elif code not in (0, 5, 6, 7, 16, 18, 22, 28, 52, 55, 56, 92):
+                    elif code not in (0, 5, 6, 7, 16, 18, 22, 28, 35, 52, 55, 56, 92):
                         raise Refused(f"download of {name} failed (curl {code})")
                     else:
                         reason = "Timed out" if code == 28 else f"Incomplete transfer (curl {code})"
@@ -252,7 +252,7 @@ def directory(path, *, create=True):
         path.mkdir(exist_ok=True, mode=0o700)
     info = path.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022,
-            "worker setup requires owned directories without writable links")
+            f"{path} must be an owned directory without group or public write access or symlinks")
     return path
 
 
@@ -433,10 +433,11 @@ def prepare(base, root, source, expected_port, resume):
     except BaseException:
         if was_stopped and not installed:
             progress(f"Stopping the incomplete worker {name}. Setup will reuse it.")
-            result = subprocess.run(["limactl", "stop", name], stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, timeout=90)
-            if result.returncode:
-                progress(f"Could not stop {name}. Check its state with limactl list.")
+            try:
+                capture("limactl", "stop", name, quiet=True, timeout=90)
+            except (OSError, subprocess.SubprocessError) as error:
+                # Surface cleanup trouble without hiding the failed step.
+                progress(f"Could not stop {name} ({error}). Check its state with limactl list.")
         raise
 
 

@@ -97,7 +97,6 @@ class Installation(unittest.TestCase):
     def test_guest_failure_keeps_provisioning_retryable(self):
         (self.base / ".masc").mkdir()
         self.record.write_text(json.dumps({**self.saved, "installed": False}))
-        self.row["status"] = "Running"
         capture = self.prepare.__globals__["capture"]
 
         def capture_provisioning(*args, **kwargs):
@@ -106,6 +105,8 @@ class Installation(unittest.TestCase):
             if "sudo" in args:
                 self.calls.append(args)
                 return b""
+            if "stop" in args:
+                raise subprocess.TimeoutExpired(args, 90)
             return capture(*args, **kwargs)
 
         archive = MagicMock()
@@ -114,9 +115,13 @@ class Installation(unittest.TestCase):
                         guest_shim=Mock(return_value=b"shim"), bundle=Mock(return_value=b"bundle"),
                         ZipFile=Mock(return_value=archive)):
             self.guest.side_effect = ValueError("guest not ready")
-            with self.assertRaisesRegex(ValueError, "guest not ready"):
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaisesRegex(ValueError, "guest not ready"):
                 self.prepare(self.base, self.root, "old", 0, False)
+            self.assertIn(self.name, errors.getvalue().splitlines()[-1])
+            self.assertIn("timed out", errors.getvalue().splitlines()[-1])
             self.assertFalse(json.loads(self.record.read_text())["installed"])
+            self.row["status"] = "Running"
             self.guest.side_effect = None
             self.prepare(self.base, self.root, "new", 0, False)
         self.assertTrue(json.loads(self.record.read_text())["installed"])
@@ -265,6 +270,34 @@ class Installation(unittest.TestCase):
             (self.root / digest).write_bytes(contents + b" trailing")
             self.assertEqual(fetch(*args), contents)
         self.assertFalse((self.root / (digest + ".partial")).exists())
+
+    def test_transient_tls_failure_keeps_the_offset_and_unsafe_cache_is_identified(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        cache.chmod(0o770)
+        with self.assertRaises(ValueError) as error:
+            self.host["directory"](cache)
+        self.assertIn(str(cache), str(error.exception))
+        cache.chmod(0o700)
+        self.host["directory"](cache)
+        content = b"a kernel"
+        digest = hashlib.sha256(content).hexdigest()
+        starts = []
+
+        def transfer(_url, output, _size, offset, _limit):
+            starts.append(offset)
+            if len(starts) == 1:
+                output.write(content[:3])
+                return 28
+            if len(starts) == 2:
+                return 35
+            output.write(content[offset:])
+            return 0
+
+        fetch = self.host["verified"]
+        with patch.dict(fetch.__globals__, transfer=transfer, time=Mock(monotonic=lambda: 0)):
+            self.assertEqual(fetch(cache, "https://fixture.invalid/kernel", digest, len(content)), content)
+        self.assertEqual(starts, [0, 3, 3])
 
     def test_failed_ranges_and_corrupt_responses_do_not_publish_untrusted_bytes(self):
         fetch = self.host["verified"]

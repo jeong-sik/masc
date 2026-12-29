@@ -746,6 +746,17 @@ let test_owner_schedule () =
   check_delivery ()
 ;;
 
+let tools_across_hello ~clock pending =
+  check bool "no tools before the app verifies the guest" true
+    (Outside.reply_only (Outside.prepare_for_tools pending));
+  let turn, () =
+    Eio.Fiber.pair
+      (fun () -> Outside.prepare_for_tools ~clock pending)
+      (fun () -> Eio.Fiber.yield (); hello ~team ~app_id:"A0LUNA")
+  in
+  turn
+;;
+
 let test_mention_guest_can_only_answer () =
   with_slack @@ fun () ->
   let source (installation : F.t) =
@@ -781,13 +792,20 @@ review = ""
         Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
     | _ -> fail "a channel mention should reach the answer cable"
   in
-  with_session ~source @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place:_ ~write:_ ->
-  check bool "the tool surface stays closed" true (Outside.reply_only turn);
-  List.iter (fun tool_name ->
-    match Outside.check turn ~identity_tool_index ~tool_name ~input with
-    | Reject _ -> ()
-    | Ask _ | Run -> failf "no tools for a mention-only guest: %s" tool_name)
-    [ "Execute"; "slack_slack_read_thread"; "masc_keeper_msg" ]
+  with_session ~source @@ fun ~clock ~installation:_ ~turn ~restart ~place:_ ~write:_ ->
+  let check_closed turn =
+    check bool "the tool surface stays closed" true (Outside.reply_only turn);
+    List.iter (fun tool_name ->
+      match Outside.check turn ~identity_tool_index ~tool_name ~input with
+      | Reject _ -> ()
+      | Ask _ | Run -> failf "no tools for a mention-only guest: %s" tool_name)
+      [ "Execute"; "slack_slack_read_thread"; "masc_keeper_msg" ]
+  in
+  check_closed turn;
+  let pending = restart ~before_create:(fun _ -> verifying ()) () in
+  check_closed (tools_across_hello ~clock pending);
+  (* A call that was already waiting during setup rechecks the same route. *)
+  check_closed pending
 ;;
 
 let with_registered_invitation ?persist run =
@@ -1020,6 +1038,9 @@ let test_slack_sender () =
         (writer = Slack_turn_admission_laws.Guest);
       verifying ()) ()
   in
+  let restored = tools_across_hello ~clock (setup_during_hello ()) in
+  check bool "the original invitation keeps its tool policy after hello" false
+    (Outside.reply_only restored);
   let pending = setup_during_hello () in
   let checks = ref 0 in
   let before_review () =

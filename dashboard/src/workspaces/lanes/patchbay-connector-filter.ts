@@ -1,6 +1,6 @@
 import { html } from '../../lib/html'
 import { channelWriterLabels, isChannelWriter } from '../../lib/patchbay-channel-writers'
-import { NO_CHANNEL_YET } from '../../patchbay/patchbay-channel-filter'
+import { NO_CHANNEL_YET, normalizeSlackIdList } from '../../patchbay/patchbay-channel-filter'
 import { joinWriterFilter, writerDraft, writerFilterLabel } from '../../patchbay/patchbay-writer-filter'
 import { SlackChannelPicker } from './patchbay-channel-picker'
 import type { SlackAppChannels } from './patchbay-slack-channels'
@@ -61,7 +61,8 @@ export function ConnectorFilter({ value, writers, disabled, onChange, allowMenti
           </button>
         </div>
         <p>${!guests ? '먼저 작성자 조건에 손님을 포함하세요.'
-          : '기존 초대는 유지됩니다. 같은 워크스페이스에서 아래 두 조건을 모두 충족하면 초대 없이도 이 앱을 직접 멘션할 수 있습니다.'}</p>
+          : '기존 초대는 유지됩니다. 같은 워크스페이스의 지정한 멤버가 선택한 모든 채널에서 이 앱을 직접 부를 수 있습니다.'}</p>
+        <p>도구 없이 답하며, 이 Keeper의 대화와 기억은 다른 대화에도 쓰일 수 있습니다.</p>
         ${mentions && html`
           <${SlackChannelPicker} purpose="guest" value=${mentions.channelFilter}
             channels=${channels} disabled=${disabled || !allowMentions}
@@ -70,12 +71,13 @@ export function ConnectorFilter({ value, writers, disabled, onChange, allowMenti
             <input type="text" className="pb-dsl-select" placeholder="U012ABC, U034DEF" autoComplete="off"
               value=${mentions.members}
               onChange=${(event: { currentTarget: HTMLInputElement }) => onChange(joinWriterFilter(selection, {
-                ...mentions, members: event.currentTarget.value.replace(/\s+/g, '').toUpperCase(),
+                ...mentions, members: normalizeSlackIdList(event.currentTarget.value),
               }))} />
           </label>
           <p>Slack 프로필에서 멤버 ID를 복사하세요. 봇도 U로 시작하는 멤버 ID를 씁니다. 여러 명은 쉼표로 구분하세요.</p>
           ${error && html`<p className="pb-mention-error" role="status">${error}</p>`}
-          <p>허용 목록으로 받은 요청에는 도구 없이 답합니다. 봇 요청은 한 스레드에서 첫 한 건만 받습니다.</p>
+          <p>봇 요청은 스레드당 첫 한 건만 받습니다. 채널 종류가 빠진 멘션은 봇의 공개 채널 조회(channels:read) 또는 비공개 채널 조회(groups:read) 권한으로 확인합니다.</p>
+          <p>이 목록을 변경하면 이전 조건으로 대기 중인 답장이 중단됩니다.</p>
         `}
       </fieldset>
     `}

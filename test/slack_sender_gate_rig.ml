@@ -140,7 +140,8 @@ let install_apps ~workspace =
   claim other_keeper host_team "UOTHERBOT" "AOTHER"
 ;;
 
-let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) f =
+let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
+    ?(read_mention_channel = fun ~timeout_sec:_ ~channel_id:_ -> fail "unexpected conversations.info") f =
   let previous = Env_config_slack.connector_state () in
   Fun.protect ~finally:(fun () ->
     Slack_apps.set_keeper_apps ~folder_problems:[] [];
@@ -271,7 +272,7 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) f =
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; with_bot =
         Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache
-          ~bot_user_id:own_bot ~deliver:mark ~user_directory
+          ~bot_user_id:own_bot ~deliver:mark ~user_directory ~read_mention_channel
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; thread =

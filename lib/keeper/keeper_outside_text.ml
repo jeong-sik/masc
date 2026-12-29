@@ -144,10 +144,13 @@ let reply_only turn =
 
 type sender_status = Current of t | Changed | Pending of Registry.verification
 
-let same_invitation (left : Slack_sender_access.grant) (right : Slack_sender_access.grant) =
+let same_grant (left : Slack_sender_access.grant) (right : Slack_sender_access.grant) =
   match left, right with
   | Invitation a, Invitation b -> Grant.equal a b
-  | Channel_mention, _ | _, Channel_mention -> false
+  (* [read_sender] already checked the saved registration, including the
+     sender, channel and full cable selection, against the live one. *)
+  | Channel_mention, Channel_mention -> true
+  | Channel_mention, Invitation _ | Invitation _, Channel_mention -> false
 ;;
 
 let sender_status turn facts =
@@ -167,9 +170,29 @@ let sender_status turn facts =
     | Observation, Observation -> Current turn
     | Manager expected, Manager person when Person.equal expected person -> Current turn
     | Guest (grant, linked), Guest (now, person)
-      when same_invitation grant now && Option.equal Person.equal linked person -> Current turn
+      when same_grant grant now && Option.equal Person.equal linked person -> Current turn
     | (Manager _ | Guest _ | Other_channel | Observation | Refused | Unverified _),
       (Manager _ | Guest _ | Other_channel | Observation | Refused) -> Changed
+;;
+
+let verify_app turn clock () =
+  match Slack_apps.await_verified_app ~keeper_name:turn.meta.name ~clock ~timeout_sec:None with
+  | App_ready -> Ok ()
+  | App_unavailable -> Error "The Slack app is unavailable. The tool did not run."
+  | Verification_timed_out -> Error "Slack app verification timed out. The tool did not run."
+;;
+
+let prepare_for_tools ?clock turn =
+  match turn.sender, clock with
+  | Unverified Registry.Slack_verification, Some clock when reply_only turn ->
+    (match verify_app turn clock () with
+     | Error _ -> turn
+     | Ok () ->
+       match sender_status turn (lazy (facts turn)) with
+       | Current verified -> verified
+       | Changed | Pending _ -> turn)
+  | (Unverified (Registry.Slack_verification | Authority_snapshot)
+    | Other_channel | Observation | Manager _ | Refused | Guest _), _ -> turn
 ;;
 
 let record turn =
@@ -291,9 +314,6 @@ let answers_past_unread_rules turn ~rules (kind : Law.effect_kind) =
 
 let rec check ?before_review ?(approval_requested = false) turn
     ~identity_tool_index ~tool_name ~input =
-  if reply_only turn then
-    Reject "This Slack guest may receive an answer only. The tool did not run."
-  else
   (* The ordinary tool policy may already have asked. Bind that question
      to this Slack request without introducing any new prompts. *)
   let bind_slack =
@@ -307,6 +327,8 @@ let rec check ?before_review ?(approval_requested = false) turn
   let with_sender ~review proceed =
     let snapshot = lazy (facts turn) in
     match sender_status turn snapshot, before_review with
+    | Current turn, _ when reply_only turn ->
+      Reject "This Slack guest may receive an answer only. The tool did not run."
     | Current turn, _ -> proceed turn snapshot
     | (Changed | Pending _), _
       when not (Connector_laws.recheck_sender (tool_origin turn snapshot) review) -> Run
@@ -634,14 +656,7 @@ let gate review ?live ?(cycle_grants = []) ~causal_context ~on_deferred () =
 let before_call ?clock turn ~identity_tool_index ~on_review (event : Agent_core.Hooks.hook_event) =
   match event with
   | PreToolUse { tool_name; input; _ } ->
-    let before_review =
-      Option.map (fun clock () ->
-        match Slack_apps.await_verified_app ~keeper_name:turn.meta.name ~clock ~timeout_sec:None with
-        | App_ready -> Ok ()
-        | App_unavailable -> Error "The Slack app is unavailable. The tool did not run."
-        | Verification_timed_out -> Error "Slack app verification timed out. The tool did not run.")
-        clock
-    in
+    let before_review = Option.map (verify_app turn) clock in
     (match check ?before_review turn ~identity_tool_index ~tool_name ~input with
      | Run -> Agent_core.Hooks.Continue
      | Reject reason -> Agent_core.Hooks.Block reason

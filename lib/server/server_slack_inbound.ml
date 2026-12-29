@@ -196,7 +196,7 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
     None
   | Gw.App_mention
       { channel_id; thread_ts; user_id; user_name; text; blocks; ts; bot_id; files; team_id = _
-      ; sender_team_id } ->
+      ; sender_team_id; conversation = _ } ->
     let reading = read ~blocks ~files text in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;

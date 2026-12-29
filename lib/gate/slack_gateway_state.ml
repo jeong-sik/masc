@@ -99,6 +99,7 @@ type slack_event =
       }
   | App_mention of
       { channel_id : string
+      ; conversation : conversation_kind option
       ; thread_ts : string option
       ; user_id : string
       ; user_name : string option
@@ -622,6 +623,10 @@ let non_empty_opt = function
   | Some _ | None -> None
 ;;
 
+let message_conversation payload =
+  Option.bind (string_field_opt "channel_type" payload) conversation_kind_of_channel_type
+;;
+
 let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   match event_type with
   | "message" -> (
@@ -643,10 +648,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
         | Some id -> List.mem id mentioned_user_ids
         | None -> false
       in
-      let conversation =
-        Option.bind (string_field_opt "channel_type" payload)
-          conversation_kind_of_channel_type
-      in
+      let conversation = message_conversation payload in
       let context_entities = decode_context_entities payload in
       if String.equal channel_id "" || String.equal ts "" then
         Error "message event missing channel/ts"
@@ -683,6 +685,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       Ok
         (App_mention
            { channel_id
+           ; conversation = message_conversation payload
            ; thread_ts
            ; user_id
            ; user_name = string_field_opt "username" payload

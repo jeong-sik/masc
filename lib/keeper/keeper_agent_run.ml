@@ -536,6 +536,7 @@ let run_turn
                ~keeper_name:meta.name operation_id
              |> Result.map_error Keeper_owner_registry.command_error_to_string))
       ~continuation:continuation_channel
+    |> Keeper_outside_text.prepare_for_tools ?clock:(Eio_context.get_clock_opt ())
   in
   let masc_tools, required_native_posture =
     if Keeper_outside_text.reply_only outside_text then

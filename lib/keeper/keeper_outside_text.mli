@@ -21,6 +21,11 @@ val create :
 
 type decision = Run | Reject of string | Ask of review
 
+val prepare_for_tools : ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t -> t
+(** If a previously admitted Slack guest encountered an app reconnect,
+    wait within the existing hello deadline and verify the original
+    registration before deciding which tools to expose. *)
+
 val reply_only : t -> bool
 (** An explicit channel mention opens only the guest answer path. A
     guest whose original invitation cannot be verified gets no tools

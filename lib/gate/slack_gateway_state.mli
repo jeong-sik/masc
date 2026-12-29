@@ -145,6 +145,9 @@ type slack_event =
       }
   | App_mention of
       { channel_id : string
+      ; conversation : conversation_kind option
+          (** Slack may omit [channel_type]. Membership in an allowlisted
+              channel then requires an explicit conversation lookup. *)
       ; thread_ts : string option
       ; user_id : string
       ; user_name : string option

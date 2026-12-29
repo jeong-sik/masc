@@ -49,9 +49,8 @@ val with_sender_team :
     the event as it came. The callback runs inside this message's read
     deadline. A display lookup can only use the time still available. *)
 
-val channel_for_display :
-  clock:_ Eio.Time.clock -> (timeout_sec:float -> Slack_rest_client.conversation_info_ok option) ->
-  Slack_rest_client.conversation_info_ok option
+val channel_before_ack :
+  clock:_ Eio.Time.clock -> (timeout_sec:float -> 'a) -> 'a option
 (** Start a channel lookup only if some time remains. The HTTP request
     and the watcher both receive the remaining time. *)
 

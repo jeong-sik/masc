@@ -243,6 +243,29 @@ let test_first_admission_returns_the_decoded_original () =
     (A.record_original ~base_path incoming = Ok (`Duplicate first))
 ;;
 
+let test_once_across_keepers_and_cold_reads () =
+  with_temp_base "original-once-" @@ fun base_path ->
+  let once = "thread-7" in
+  let first = item () in
+  let later = item ~dedupe_key:"different-post" () in
+  let admit ?once value =
+    match A.record_original ?once ~base_path value with
+    | Ok (`Recorded original) -> original
+    | Ok (`Duplicate _) -> Alcotest.fail "independent admission was blocked"
+    | Error detail -> Alcotest.fail detail
+  in
+  let original = admit ~once first in
+  (* Read a different log so the next admission must rebuild its index. *)
+  ignore (admit ~once { first with keeper_name = "beta" });
+  Alcotest.(check bool) "the first post owns the group even with a cold index" true
+    (A.record_original ~base_path ~once later = Ok (`Duplicate original));
+  Alcotest.(check bool) "the refused post was not recorded under either ID" true
+    (A.confirm_original ~base_path ~keeper_name:first.keeper_name ~event_id:later.event_id = Ok None);
+  let ordinary = admit later in
+  Alcotest.(check bool) "a normal admission still has its own identity" true
+    (String.equal ordinary.event_id later.event_id)
+;;
+
 let test_original_admission_across_the_tail () =
   with_temp_base "original-admission-" @@ fun base_path ->
   let first = item ~preview:"first @alpha" () in
@@ -731,6 +754,8 @@ let () =
           Alcotest.test_case "strict reader waits for timestamped admission" `Quick
             test_strict_reader_waits_for_admission;
           (* Run the process-isolation case before starting Eio workers. *)
+          Alcotest.test_case "once survives reading a different Keeper" `Quick
+            test_once_across_keepers_and_cold_reads;
           Alcotest.test_case "competing originals have one winner" `Quick test_competing_originals;
           Alcotest.test_case "admission refuses a torn log" `Quick
             test_admission_refuses_an_incomplete_log;

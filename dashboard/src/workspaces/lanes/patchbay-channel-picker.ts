@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import {
   CHANNEL_FILTER_PREFIX, channelFilterLabel, channelText, chosenChannels, EVERY_CHANNEL, parseChannelFilter,
-  toggleChannel, typedChannels,
+  normalizeSlackIdList, toggleChannel, typedChannels,
 } from '../../patchbay/patchbay-channel-filter'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import './patchbay-connector-filter.css'
@@ -56,7 +56,7 @@ export function SlackChannelPicker({ value, disabled, channels, onChange, purpos
           aria-invalid=${filter.kind === 'unreadable'}
           value=${typedChannels(value)}
           onChange=${(event: { currentTarget: HTMLInputElement }) =>
-            onChange(`${CHANNEL_FILTER_PREFIX}${event.currentTarget.value.replace(/\s+/g, '').toUpperCase()}`)} />
+            onChange(`${CHANNEL_FILTER_PREFIX}${normalizeSlackIdList(event.currentTarget.value)}`)} />
       </div>
       ${channels?.kind === 'failed' && html`<p role="status">채널 이름을 읽지 못했습니다. ID로 적어 주세요.</p>`}
       ${notice}

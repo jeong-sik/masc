@@ -191,7 +191,7 @@ let test_resolve_event_identity_maps_author_names () =
   (* A channel's first mention names its writer too. *)
   let mention =
     Slack_gateway_state.App_mention
-      { channel_id = "C1"
+      { conversation = None; channel_id = "C1"
       ; thread_ts = None
       ; user_id = "U09L0RHPW7P"
       ; user_name = None

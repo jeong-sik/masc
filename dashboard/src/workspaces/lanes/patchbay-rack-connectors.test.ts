@@ -279,7 +279,7 @@ describe('connector paths and walks on the rack', () => {
     expect(reply).not.toContain('gate =')
   })
 
-  it('adds Slack members in selected channels on the request cable only, preserving the answer cable', async () => {
+  it('adds Slack members in selected channels on the request cable only, preserving answer review', async () => {
     resetRelayEnvironmentForTest()
     onTestFinished(resetAuthStateForTests)
     authSession.value = makeSignedInSession({ role: 'admin' })
@@ -296,9 +296,10 @@ describe('connector paths and walks on the rack', () => {
     const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
     const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
     const rack = await mountConnectorPatch({
-      walks: [], cables: [
+      walks: [{ id: 'answer-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' }],
+      cables: [
         { ...request, whenFilter: 'writer:guest,linked_person' },
-        { ...answer, whenFilter: 'writer:guest' },
+        { ...answer, whenFilter: 'writer:guest', review: 'answer-check' },
       ],
     }, { saved })
     const select = async (id: string) => {
@@ -321,17 +322,26 @@ describe('connector paths and walks on the rack', () => {
     const enter = async (value: string) => {
       await act(async () => { fireEvent.change(panel().getByLabelText('사람·봇의 Slack 멤버 ID'), { target: { value } }) })
     }
-    await enter('U123,U123')
+    for (const invalid of ['U123,U123', 'U123 W456', 'B0123', 'A0123']) {
+      await enter(invalid)
+      await save()
+      expect(saved).toHaveLength(0)
+    }
+    const typeChannel = async (value: string) => {
+      await act(async () => { fireEvent.change(panel().getByLabelText('채널 ID'), { target: { value } }) })
+    }
+    await enter('U123, W456')
+    await typeChannel('C123 G456')
     await save()
     expect(saved).toHaveLength(0)
-    await enter('U123, W456')
+    await typeChannel(' C123 ')
     await save()
     expect(saved).toHaveLength(1)
     const parsed = parseToml(saved[0]!.toml)
     expect(parsed.patch).toMatchObject({ operator_authority: true })
     expect(parsed.cables).toMatchObject([
       { id: 'receive', when: 'writer:guest,linked_person;slack_mention:C123:U123,W456' },
-      { id: 'reply', when: 'writer:guest' },
+      { id: 'reply', when: 'writer:guest', review: 'answer-check' },
     ])
   })
 

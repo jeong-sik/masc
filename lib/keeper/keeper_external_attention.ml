@@ -845,7 +845,7 @@ let admit_with_clock ?once ~now ~base_path item =
   | Ok () ->
     access ~base_path ~keeper_name:item.keeper_name ~event_id:item.event_id ~once
       ~when_missing:(fun () ->
-        let metadata = List.remove_assoc once_key item.metadata in
+        let metadata = List.filter (fun (key, _) -> not (String.equal once_key key)) item.metadata in
         let metadata = match once with
           | None -> metadata
           | Some key -> (once_key, key) :: metadata

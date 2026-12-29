@@ -132,7 +132,7 @@ let both_events_of_a_guest_s_mention_are_one_operation () =
     (Rig.receipt_label
        (rig.submit
           (Gw.App_mention
-             { channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
+             { conversation = None; channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
              ; text = "wake the keeper"; blocks = Slack_block_text.none; ts; bot_id = None; files = []
              ; team_id = Some Rig.team
              ; sender_team_id = Some Rig.team })));
@@ -296,14 +296,16 @@ review = ""
 ;;
 
 let bot_mention ?(channel = Rig.channel) ?(user = Rig.robot) ?(workspace = Rig.team)
-    ?(profile = []) ?thread ts =
+    ?(profile = []) ?(channel_type = Some "channel") ?thread ts =
   let payload =
     `Assoc
       ([ "type", `String "app_mention"; "user", `String user; "channel", `String channel
        ; "text", `String "<@UOWNBOT> please review"; "ts", `String ts
        ; "bot_id", `String "B0PARTNER"; "username", `String "Same Name"
        ; "bot_profile", `Assoc [ "id", `String "B0PARTNER"; "team_id", `String workspace ] ]
-       @ profile @ Option.fold ~none:[] ~some:(fun root -> [ "thread_ts", `String root ]) thread)
+       @ profile
+       @ Option.fold ~none:[] ~some:(fun kind -> [ "channel_type", `String kind ]) channel_type
+       @ Option.fold ~none:[] ~some:(fun root -> [ "thread_ts", `String root ]) thread)
   in
   match Gw.decode_event ~bot_user_id:(Some Rig.own_bot) ~team_id:(Some Rig.team)
           ~event_type:"app_mention" ~payload with
@@ -371,6 +373,53 @@ let bot_handoff () =
     (List.for_all (String.equal "refused") (judged_at_turn_start rig))
 ;;
 
+let channels_are_not_group_messages () =
+  let reads = ref [] in
+  let on_read = ref ignore in
+  let read_mention_channel ~timeout_sec:_ ~channel_id =
+    reads := channel_id :: !reads;
+    !on_read ();
+    let channel = match channel_id with
+      | "GPRIVATE" -> {|{"id":"GPRIVATE","is_im":false,"is_mpim":false}|}
+      | "GGROUP" -> {|{"id":"GGROUP","is_im":false,"is_mpim":true}|}
+      | "GUNKNOWN" -> {|{"id":"GUNKNOWN","is_im":false}|}
+      | "GOTHER" -> {|{"id":"GPRIVATE","is_im":false,"is_mpim":false}|}
+      | "GLATE" -> "{}"
+      | _ -> fail "no channel lookup before both lists match"
+    in
+    if String.equal channel_id "GLATE" then Error (Slack_rest_client.Http_status { code = 503; body = "" })
+    else Slack_rest_client.parse_conversations_info_response ~status:200
+           ~body:({|{"ok":true,"channel":|} ^ channel ^ "}")
+  in
+  Rig.with_rig ~read_mention_channel @@ fun rig ->
+  let enable () = mention_patch rig ~enabled:true
+    ~selection:"writer:guest;slack_mention:GPRIVATE,GGROUP,GUNKNOWN,GOTHER,GLATE:U0ROBOT" in
+  enable ();
+  let ask ?user ?channel_type channel ts =
+    Rig.receipt_label (rig.with_bot (bot_mention ~channel ~channel_type ?user ts))
+  in
+  check string "only a listed actor can trigger a channel lookup" "bot_echo"
+    (ask ~user:"U0OTHER" "GPRIVATE" "1710000000.000740");
+  check string "the event says group DM" "sender_not_allowed"
+    (ask ~channel_type:"mpim" "GGROUP" "1710000000.000741");
+  check (list string) "neither case asks Slack" [] !reads;
+  check string "group DM" "sender_not_allowed" (ask "GGROUP" "1710000000.000742");
+  check string "not enough evidence" "sender_not_allowed" (ask "GUNKNOWN" "1710000000.000743");
+  check string "the answer must identify the same channel" "sender_not_allowed"
+    (ask "GOTHER" "1710000000.000744");
+  check string "a temporary failure can recover" "retryable" (ask "GLATE" "1710000000.000745");
+  on_read := (fun () -> mention_patch rig ~enabled:true ~selection:"writer:guest");
+  check string "revoked during the lookup" "sender_not_allowed"
+    (ask "GPRIVATE" "1710000000.000746");
+  check int "no stale admission or thread reservation" 0 (fst (rig.kept ()));
+  on_read := ignore;
+  enable ();
+  check string "old private channel with the same prefix" "durable"
+    (ask "GPRIVATE" "1710000000.000746");
+  rig.drain ();
+  check int "only the private channel is recorded" 1 (fst (rig.kept ()))
+;;
+
 let direct_mentions_do_not_change_invitations () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
@@ -407,6 +456,7 @@ let cases =
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
   ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
   ; test_case "one listed bot handoff in a Slack thread" `Quick bot_handoff
+  ; test_case "a G id needs Slack channel facts" `Quick channels_are_not_group_messages
   ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations
   ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join
   ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message

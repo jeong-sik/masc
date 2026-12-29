@@ -464,6 +464,7 @@ function OwnerPanel({ keeperName, noBot = false, route }: SlackGuestsCardProps):
         <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-mentions">
           <strong>Slack 멘션 허용 목록 · ${guestPath.mentionList ? '사용 중' : '꺼짐'}</strong>
           <p className="kp-roster-sub kp-wrap-text">운영 Keeper의 패치에서 편집 → 채널 메시지 → 채널과 멤버 지정을 선택하세요. 초대 코드와 별도로 관리하며, 허용 목록으로 들어온 요청에는 도구 없이 답합니다.</p>
+          <p className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</p>
           ${patchbayLink}
         </div>
       `}

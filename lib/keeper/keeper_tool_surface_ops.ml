@@ -1048,29 +1048,23 @@ let operation_reference_arg args =
   Result.map_error invalid_operation_input (operation_reference_of_json args)
 ;;
 
-let owner_command_error_data error =
-  let class_ =
+let owner_command_error_data ?(on_not_queued = fun () -> []) error =
+  let class_, detail =
     match error with
     | Keeper_owner_registry.Command_rejected (Keeper_owner_error.Operation_rejected error) ->
       if Keeper_owner_error.operation_error_kind error = Keeper_owner_error.Operation_not_queued
-      then Tool_result.Workflow_rejection
-      else Tool_result.Runtime_failure
+      then Tool_result.Workflow_rejection, on_not_queued ()
+      else Tool_result.Runtime_failure, []
     | Command_rejected
         (Owner_stopping | Owner_closed | Store_unavailable _ | Store_fenced _ | Reducer_rejected _)
     | Command_lookup_failed _ | Command_lifecycle_reserved _ ->
-      Tool_result.Runtime_failure
+      Tool_result.Runtime_failure, []
   in
   ( class_
   , `Assoc
-      [ "error", `String (owner_operation_error_code error)
-      ; "message",
-        `String (Keeper_owner_registry.command_error_to_string error)
-      ] )
-;;
-
-let owner_command_error_result error =
-  let class_, data = owner_command_error_data error in
-  tool_result_error_data ~class_ data
+      ([ "error", `String (owner_operation_error_code error)
+       ; "message", `String (Keeper_owner_registry.command_error_to_string error) ]
+       @ detail) )
 ;;
 
 let own_operation_error_data = function
@@ -1346,7 +1340,38 @@ let keeper_delegate_status_many_body
   | _ -> rejected "operations lookup requires exactly an operations list"
 ;;
 
-let keeper_delegate_cancel_body ?judged_keeper ~(config : Workspace.config) ~caller args =
+(* A target can claim a queued operation between the ownership check and
+   cancellation. Read the state after the refusal, under the status tool's
+   own access rule. The exact reference is still useful if that read fails. *)
+let cancel_refusal_fields ~keeper_caller ~base_path ~caller ~keeper_name operation_id () =
+  let module Operation = Keeper_owner.Chat_operation in
+  let lookup =
+    `Assoc
+      [ "target", `String keeper_name
+      ; "operation_id", `String (Operation.Operation_id.to_string operation_id) ]
+  in
+  let observed =
+    match
+      Keeper_access.judge_named_keeper
+        ~caller:keeper_caller ~scope:Keeper_access_scope.Private_read
+        ~allow_unregistered_for_admin:false ~keeper:keeper_name
+    with
+    | Error _ -> []
+    | Ok () ->
+      (match Keeper_delegate_own_operation.find ~base_path ~caller ~keeper_name operation_id with
+       | Ok (Keeper_delegate_own_operation.Own operation) ->
+         let state = Operation.(State_name.to_wire (state_name operation.state)) in
+         [ "state_after_refusal", `String state ]
+       | Ok (Keeper_delegate_own_operation.Not_own _) | Error _ -> [])
+  in
+  [ "status_lookup", lookup
+  ; "next", `String
+      "Use masc_keeper_delegate_status with status_lookup before handing the work to \
+       another Keeper. The original request may have taken effect." ]
+  @ observed
+;;
+
+let keeper_delegate_cancel_body ?judged_keeper ~keeper_caller ~(config : Workspace.config) ~caller args =
   let args =
     match judged_keeper with
     | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
@@ -1377,7 +1402,15 @@ let keeper_delegate_cancel_body ?judged_keeper ~(config : Workspace.config) ~cal
             ~keeper_name
             operation_id
         with
-        | Error error -> owner_command_error_result error
+        | Error error ->
+          let class_, data =
+            owner_command_error_data
+              ~on_not_queued:
+                (cancel_refusal_fields ~keeper_caller ~base_path:config.base_path
+                   ~caller ~keeper_name operation_id)
+              error
+          in
+          tool_result_error_data ~class_ data
         | Ok operation ->
           tool_result_ok_data (Keeper_owner.Chat_operation.to_json operation)))
 ;;

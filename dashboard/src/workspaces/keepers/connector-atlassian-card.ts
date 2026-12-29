@@ -119,7 +119,7 @@ export function AtlassianCard({ item }: { readonly item: ConnectorItem }) {
             ${path.map((value, i) => html`<span key=${i}><${ChevronRight} size=${13} aria-hidden="true" /><bdi>${value}</bdi></span>`)}
           </div>
           ${status && statusInfo && html`
-            <span className="ca-status" data-category=${statusInfo.category}>
+            <span className="ca-status" data-category=${statusInfo.category} aria-description=${statusInfo.description}>
               <${statusInfo.icon} size=${13} aria-hidden="true" />
               <span>${status}</span>
             </span>`}

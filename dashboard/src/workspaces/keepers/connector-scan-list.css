@@ -237,6 +237,7 @@ button.cr-status-pill:focus-visible {
   box-shadow: 0 0 0 2px var(--focus);
 }
 
+.cr-status-pill[data-cat="unknown"] { background: var(--bg-2); color: var(--fg-2); border-color: var(--line-1); }
 .cr-status-pill[data-cat="done"] { background: var(--cr-pill-done-bg); color: var(--cr-pill-done-fg); }
 .cr-status-pill[data-cat="resolved"] { background: var(--cr-pill-resolved-bg); color: var(--cr-pill-resolved-fg); }
 .cr-status-pill[data-cat="progress"] { background: var(--cr-pill-progress-bg); color: var(--cr-pill-progress-fg); }

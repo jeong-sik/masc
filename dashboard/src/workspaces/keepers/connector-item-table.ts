@@ -115,7 +115,7 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
         if (value === undefined) return html`<span className="dtable-absent">${tCommon('empty')}</span>`
         if (field === 'status' && (item.kind === 'issue' || item.kind === 'pull_request')) {
           const visual = statusVisual(item)
-          return html`<span className="cr-status-pill" data-cat=${visual.category} title=${value}>
+          return html`<span className="cr-status-pill" data-cat=${visual.category} title=${value} aria-description=${visual.description}>
             <${visual.icon} size=${13} aria-hidden="true" />
             <span>${value}</span>
           </span>`

@@ -205,6 +205,7 @@ function ScanRow({ item, service, scope, hasAnyScope, hasAnyDiff, hasAnyPerson, 
             type="button"
             className="cr-status-pill"
             data-cat=${visual.category}
+            aria-description=${visual.description}
             data-active=${activeStatus === status}
             aria-pressed=${activeStatus === status}
             title=${status + ' 상태로 목록 필터'}
@@ -214,7 +215,7 @@ function ScanRow({ item, service, scope, hasAnyScope, hasAnyDiff, hasAnyPerson, 
             <span>${status}</span>
           </button>
         ` : html`
-          <span className="cr-status-pill" data-cat=${visual.category}>
+          <span className="cr-status-pill" data-cat=${visual.category} aria-description=${visual.description}>
             <${visual.icon} size=${13} aria-hidden="true" />
             <span>${status}</span>
           </span>

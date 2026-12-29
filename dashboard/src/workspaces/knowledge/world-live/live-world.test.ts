@@ -448,6 +448,24 @@ it('pins a historical change across a new reading and keeps a hypothetical separ
   expect(source()).toBe(href)
   click('최신 기록 따라가기')
   expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
+  // A question pins the record being followed, even though the last
+  // explicit navigation was to follow. The visible button must resume it.
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '새 항로는 어디로 가?' } })
+  log.changes = [...log.changes, change(4, '서쪽 항구')]
+  log.observedRev = host.revision = 4
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
+  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 3, updatedSeq: 3 }))
+  click('최신 기록 따라가기')
+  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 4, updatedSeq: 4 }))
+  expect(view.getByRole('button', { name: '이 기록 고정' })).toBeTruthy()
+  expect(view.getByRole('textbox')).toHaveProperty('value', '')
+  log.changes = [...log.changes, change(5, '서쪽 항구 출항')]
+  log.observedRev = host.revision = 5
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 5건/ })
+  expect(source()).toBe(worldMemoryReplyHref({ factId: 'wf-1', revision: 5, updatedSeq: 5 }))
+  expect(host.requests).toHaveLength(1)
   expect(log.faults).toEqual([])
 })
 

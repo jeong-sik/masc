@@ -260,7 +260,7 @@
   }
   [data-reading="true"] .wl-place { flex-direction: row; gap: 0; }
   [data-reading="true"] .wl-place svg { display: none; }
-  .wl-archive .wl-browser { grid-template-columns: minmax(0, 1fr); gap: .85rem; }
+  .wl-archive .wl-browser { grid-template-columns: minmax(0, 1fr); gap: .85rem; scroll-margin-block-end: var(--sp-3); }
   .wl-archive .wl-index { height: clamp(13rem, 30svh, 18rem); }
   .wl-archive .wl-detail { height: clamp(20rem, 46svh, 30rem); }
   .wl-options.wl-flex, .wl-options .wl-actions { gap: .3rem; }

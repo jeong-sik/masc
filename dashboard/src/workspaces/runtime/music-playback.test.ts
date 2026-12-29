@@ -192,6 +192,9 @@ it('shows the snapped roll edit before release, then discards a cancelled move o
   const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
   const { host, field, files } = await studio(kept.open(), 'Keys', kept.reply)
   const { roll, pointer } = notesOf(field)
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
   const read = (name: string) => host.querySelector('.ms-roll-' + name)?.textContent
   const move = async () => {
     pointer('pointerdown', 80, 150)

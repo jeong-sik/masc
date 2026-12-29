@@ -1,0 +1,236 @@
+{
+  "base": "caecfffbe01953fe1b7ffea01ba1327c17309f03",
+  "head": "42aa2ce56d707cbca286b1ba74a122ae4f4ef3ce",
+  "files": {
+    "piano-roll.mjs": {
+      "base": "69cad74bfb5dfca8421349c18b050ac5d654a7db",
+      "change": "57ac17278eede8fa5d496800f87f96fb7b7f94ec",
+      "table": [
+        [
+          825,
+          11,
+          "      if (!state || next.notes !== state.notes || next.first !== state.first || next.beats !== state.beats || next.ppq !== state.ppq) {",
+          "        windowNotes = undefined",
+          "        if (drag) {",
+          "          const interrupted = endDrag(false)",
+          "          if (canvas.hasPointerCapture?.(interrupted.id)) canvas.releasePointerCapture(interrupted.id)",
+          "          if (interrupted.moved) actions.interrupted()",
+          "        }"
+        ],
+        [
+          819,
+          5
+        ],
+        [
+          798,
+          3
+        ],
+        [
+          791,
+          4,
+          "      ArrowLeft: { tick: -state.step },",
+          "      ArrowRight: { tick: state.step },",
+          "      ArrowUp: { pitch: 1 },",
+          "      ArrowDown: { pitch: -1 },"
+        ],
+        [
+          789,
+          1
+        ],
+        [
+          779,
+          1,
+          "    if (!state || e.altKey) return"
+        ],
+        [
+          756,
+          22
+        ],
+        [
+          731,
+          3,
+          "    const grid = metrics(), p = point(e, grid),",
+          "      start = endDrag(false),"
+        ],
+        [
+          721,
+          8
+        ],
+        [
+          674,
+          1
+        ],
+        [
+          666,
+          2,
+          "    drag = { ...p, note, more, kind: !note ? 'frame' : strength ? 'velocity' : atEnd(note, p, grid) ? 'length' : 'note', id: e.pointerId }"
+        ],
+        [
+          549,
+          1,
+          "        n.pitch <= high - ROWS"
+        ],
+        [
+          529,
+          1,
+          "    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - ROWS"
+        ],
+        [
+          512,
+          8,
+          "      ctx.fillStyle = boundary ? colors.bar : colors.beat",
+          "      ctx.fillRect(x, RULER, 1, height - RULER)",
+          "      if (boundary || beat >= 65) {",
+          "        ctx.fillStyle = boundary ? colors.ink : colors.muted",
+          "        ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)"
+        ],
+        [
+          469,
+          1,
+          "    for (let r = 0; r < ROWS; r++) {"
+        ],
+        [
+          437,
+          1,
+          "      row: (bottom - RULER) / ROWS,"
+        ],
+        [
+          421,
+          1,
+          "  container.append(canvas, cursor, frame, head)"
+        ],
+        [
+          418,
+          2
+        ],
+        [
+          413,
+          1,
+          "    '피아노롤. 클릭으로 입력, 빈 곳을 끌거나 Shift+클릭으로 여러 음 선택, 방향키로 이동, Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄, Q로 격자 맞춤. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',"
+        ],
+        [
+          7,
+          0,
+          "const ROWS = 25"
+        ]
+      ]
+    },
+    "roll-readout.css": {
+      "base": "de7a71a48b2bf8c6307bfd8eeb400b22f135c20d",
+      "change": "e6e7a61390388c3af6e76763aae1439e3a67ce62",
+      "table": [
+        [
+          0,
+          14
+        ]
+      ]
+    },
+    "studio.mjs": {
+      "base": "a9c158ed08ce7465f70edaf9209d61bc9785e193",
+      "change": "022766fbd5fb7ebfedfd89f34c8bd997d238ade9",
+      "table": [
+        [
+          2459,
+          1,
+          "      draft = from.pop()()",
+          "      render()"
+        ],
+        [
+          2444,
+          1
+        ],
+        [
+          2427,
+          16,
+          "  ui.zoom.onchange = () => {",
+          "    first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()",
+          "    drawRoll()"
+        ],
+        [
+          2420,
+          1,
+          "    high = Math.max(24, high - 12)"
+        ],
+        [
+          2407,
+          8,
+          "  listen(ui.prev, () => {",
+          "    first = Math.max(0, first - song.ppq * span())",
+          "    drawRoll()",
+          "  })",
+          "  listen(ui.next, () => {",
+          "    first += song.ppq * span()",
+          "    drawRoll()",
+          "  })"
+        ],
+        [
+          2400,
+          1
+        ],
+        [
+          2390,
+          4
+        ],
+        [
+          1692,
+          1
+        ],
+        [
+          1663,
+          1
+        ],
+        [
+          1593,
+          1
+        ],
+        [
+          1380,
+          2,
+          "    if (track()?.channel === 9) high = 55",
+          "    else if (n) high = clamp(n.pitch + 12, 24, 127)"
+        ],
+        [
+          1269,
+          1
+        ],
+        [
+          1050,
+          1,
+          "    if (pitch > high || pitch <= high - 25) high = clamp(pitch + 12, 24, 127)"
+        ],
+        [
+          975,
+          1,
+          "    draft = state",
+          "    render()"
+        ],
+        [
+          960,
+          10
+        ],
+        [
+          659,
+          15
+        ],
+        [
+          655,
+          3
+        ],
+        [
+          234,
+          1
+        ]
+      ]
+    },
+    "track-panel.mjs": {
+      "base": "91316499d06dd1fe9cdf88f9811c021d23131a07",
+      "change": "46c7447d02840ba768d3dcba233ab85d804f31a9",
+      "table": [
+        [
+          30,
+          1
+        ]
+      ]
+    }
+  }
+}

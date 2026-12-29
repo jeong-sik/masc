@@ -971,8 +971,7 @@ let with_stored_bytes_named snapshot entries =
           ~path:(consumed_path snapshot entry) entry.json )) entries)
 
 let retire_entries snapshot entries =
-  Receipts.fold (fun _ (entry, names_stored_bytes) acc ->
-    let* () = acc in
+  let retire (entry, names_stored_bytes) =
     let* () = pending_matches entry in
     let* () =
       if not names_stored_bytes then Ok ()
@@ -986,47 +985,63 @@ let retire_entries snapshot entries =
     Keeper_fs.remove_file_durable ~ownership_root:snapshot.directory entry.path
     |> Result.map_error (fun (error : Keeper_fs.durable_remove_error) ->
       Printf.sprintf "tool outbox pending retirement failed: removed=%b %s"
-        error.removed (Keeper_fs.durable_remove_error_to_string error)))
+        error.removed (Keeper_fs.durable_remove_error_to_string error))
+  in
+  Receipts.fold (fun id item acc ->
+    let* () = acc in
+    retire item |> Result.map_error (fun detail -> id, detail))
     (with_stored_bytes_named snapshot entries) (Ok ())
 
+(* Whether the batch finished and which retained inputs were durably
+   acknowledged are independent facts. Keep the public result intact. *)
 let retire_snapshot snapshot =
   let entries = snapshot.entries in
   match snapshot.authority with
-  | _ when Receipts.is_empty entries -> Ok None
-  | Inspection -> Error "an outbox inspection cannot acknowledge delivery"
+  | _ when Receipts.is_empty entries -> Ok (), None
+  | Inspection -> Error "an outbox inspection cannot acknowledge delivery", None
   | Host_frontier ->
-    let* () = retire_entries snapshot entries in
-    Ok None
+    Result.map_error snd (retire_entries snapshot entries), None
   | Turn {keeper_name; journal; viewer; loaded_owners} ->
     (* The read transaction ends before publication. Serialize new grants
        through the durable unlink, without retaining a SQLite lock during
        file I/O. Cancellation and settlement can only release ownership. *)
     Keeper_receipt_admission.with_lock ~path:journal (fun () ->
-      let* current = read_receipt_owners ~path:journal in
-      let allowed entry =
-        Receipt_laws.may_retire Keeper_execution_scope_id.equal (Receipt_laws.Carry viewer)
-          (entry_owner loaded_owners entry) (entry_owner current entry)
-      in
-      let retiring = Receipts.filter (fun _ -> allowed) entries in
-      let* () = retire_entries snapshot retiring in
-      Ok (Some (keeper_name, retiring)))
+      match read_receipt_owners ~path:journal with
+      | Error detail -> Error detail, None
+      | Ok current ->
+        let allowed entry =
+          Receipt_laws.may_retire Keeper_execution_scope_id.equal (Receipt_laws.Carry viewer)
+            (entry_owner loaded_owners entry) (entry_owner current entry)
+        in
+        let retiring = Receipts.filter (fun _ -> allowed) entries in
+        match retire_entries snapshot retiring with
+        | Ok () -> Ok (), Some (keeper_name, retiring)
+        | Error (failed_id, detail) ->
+          (* Map.fold visits increasing keys and the first Error stops I/O.
+             Even an unlink that failed its directory sync stays out. *)
+          let confirmed, _, _ = Receipts.split failed_id retiring in
+          Error detail, Some (keeper_name, confirmed))
 
-let acknowledge snapshot = Result.map ignore (retire_snapshot snapshot)
+let acknowledge snapshot = fst (retire_snapshot snapshot)
 
 (* Report after releasing the admission lock. A later, spent queue hint
    cannot identify the turn that acknowledged these particular receipts. *)
-let report_retained_ack ?turn_id = function
+let report_retained_ack ?turn_id ~batch_complete = function
   | Some (keeper_name, entries) when not (Receipts.is_empty entries) ->
     Log.Keeper.emit_lazy Log.Info ~keeper_name ?turn_id (fun () ->
       let ids = List.map (fun id -> `String id) (entry_ids entries) in
       ( Printf.sprintf "Acknowledged %d retained tool receipts" (List.length ids)
       , `Assoc [ "event_kind", `String "retained_tool_receipts_acknowledged"
+               ; "batch_complete", `Bool batch_complete
                ; "receipt_ids", `List ids ] ))
   | Some _ | None -> ()
 
 let settle_after_turn ?turn_id snapshot ~(stop_reason : Runtime_agent_context.stop_reason) =
   match stop_reason with
-  | Completed _ -> Result.map (report_retained_ack ?turn_id) (retire_snapshot snapshot)
+  | Completed _ ->
+    let outcome, acknowledged = retire_snapshot snapshot in
+    report_retained_ack ?turn_id ~batch_complete:(Result.is_ok outcome) acknowledged;
+    outcome
   (* A rolled-over turn leaves its inputs to the turn that takes the work up
      (RFC turn-rolls-over-when-one-turn-overflows-the-window, R6). *)
   | Yielded_to_durable_stimulus _

@@ -451,11 +451,14 @@ val settle_after_turn :
     scheduling handoff and input wait preserves their original content across
     vendor session replacement. Provider failures never call this function.
 
-    After a successful ACK of a nonempty set of retained inputs, the Keeper
-    log reports their receipt IDs and [turn_id] (the Keeper turn, when known).
-    This reports the host's settlement of the snapshot, including idempotent
-    ACKs. It cannot establish which bytes a model saw. A host frontier of
-    results produced during this turn is not a set of retained inputs. *)
+    The Keeper log reports the receipt IDs whose durable ACK succeeded
+    and [turn_id] (the Keeper turn, when known). If a later entry returns
+    an error, the log marks the confirmed prefix with [batch_complete=false]
+    and the caller still receives the error. An unconfirmed unlink, an
+    unattempted entry and an empty prefix contribute no IDs. Cancellation
+    may prevent the report. This includes idempotent ACKs and cannot
+    establish which bytes a model saw. Results produced during this turn
+    belong to the host frontier and are excluded. *)
 
 type consumption
 val pending_consumption : snapshot list -> consumption

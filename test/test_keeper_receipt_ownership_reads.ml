@@ -176,11 +176,12 @@ let observed_acks f =
     | `Assoc fields when List.assoc_opt "event_kind" fields
                          = Some (`String "retained_tool_receipts_acknowledged") ->
       let ids = Yojson.Safe.Util.(row.details |> member "receipt_ids" |> to_list |> List.map to_string) in
-      Some (row.keeper_name, row.turn_id, ids)
+      let complete = Yojson.Safe.Util.(row.details |> member "batch_complete" |> to_bool) in
+      Some (row.keeper_name, row.turn_id, (complete, ids))
     | _ -> None)
 ;;
 
-let check_acks = check (list (triple (option string) (option int) (list string)))
+let check_acks = check (list (triple (option string) (option int) (pair bool (list string))))
 
 let test_new_owner_protected_after_load viewer () =
   with_workspace (fun base_path ->
@@ -193,7 +194,7 @@ let test_new_owner_protected_after_load viewer () =
       get (Outbox.settle_after_turn ~turn_id:37 loaded
              ~stop_reason:(Completed {provider_turn_ordinal=1}))) in
     check_acks "only the still unowned input was acknowledged"
-      [Some keeper_name, Some 37, Outbox.receipt_ids free] acks;
+      [Some keeper_name, Some 37, (true, Outbox.receipt_ids free)] acks;
     check bool "newly owned receipt stays pending" true
       (holds (Outbox.Owner_and_unowned owner) base_path owned_request);
     check bool "unchanged free receipt is acknowledged" false
@@ -247,6 +248,43 @@ let test_journal_damaged_after_load () =
     check bool "original still pending" true (holds Outbox.Every_receipt base_path free_request))
 ;;
 
+let test_partial_retirement () =
+  with_workspace (fun base_path ->
+    List.iter (retain base_path) [free_request; owned_request; "third-request"];
+    let load () = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in
+    let loaded = load () in
+    let first, middle, last =
+      match Outbox.receipt_ids loaded with
+      | [a; b; c] -> a, b, c
+      | _ -> fail "expected three distinct pending results"
+    in
+    let session = get (Keeper_official_client_session_store.path ~base_path ~keeper_name) in
+    let pending = Filename.concat (Filename.dirname session) "undelivered-tools" in
+    let path id = Filename.concat pending (id ^ ".json") in
+    let settle turn_id snapshot =
+      Outbox.settle_after_turn ~turn_id snapshot ~stop_reason:(Completed {provider_turn_ordinal=1})
+    in
+    let original = Fs_compat.load_file (path middle) in
+    Fs_compat.save_file (path middle) "{broken";
+    let acks = observed_acks (fun () ->
+      let result = settle 39 loaded in
+      check bool "a later unreadable receipt still fails settlement" true (Result.is_error result)) in
+    check_acks "only the durably settled prefix is reported"
+      [Some keeper_name, Some 39, (false, [first])] acks;
+    check bool "the first result was retired" false (Sys.file_exists (path first));
+    check string "the failed entry was left alone" "{broken" (Fs_compat.load_file (path middle));
+    check bool "the last result is still pending" true (Sys.file_exists (path last));
+    Fs_compat.save_file (path middle) original;
+    let remaining = load () in
+    check (list string) "the next turn reads only the remainder" [middle; last]
+      (Outbox.receipt_ids remaining);
+    let next = observed_acks (fun () -> get (settle 40 remaining)) in
+    check_acks "the new turn accounts only for its own results"
+      [Some keeper_name, Some 40, (true, [middle; last])] next;
+    check bool "both turns together settled all three results" true
+      (get (Outbox.holds_nothing ~base_path ~keeper_name)))
+;;
+
 let test_official_client_retained_inputs () =
   with_workspace (fun base_path ->
     retain base_path free_request;
@@ -277,7 +315,7 @@ let test_official_client_retained_inputs () =
       (List.sort String.compare (Outbox.receipt_ids inputs @ Outbox.receipt_ids frontier))
       (remaining ());
     check_acks "official completion distinguishes retained inputs from its own tool responses"
-      [Some keeper_name, Some 42, Outbox.receipt_ids inputs]
+      [Some keeper_name, Some 42, (true, Outbox.receipt_ids inputs)]
       (settle 42 (Completed {provider_turn_ordinal=2}));
     check (list string) "both snapshots were settled" [] (remaining ()))
 ;;
@@ -350,6 +388,8 @@ let () =
         ; test_case "admission and retirement share the journal lock" `Quick
             test_admission_waits_for_retirement
         ; test_case "journal damaged between load and ACK" `Quick test_journal_damaged_after_load
+        ; test_case "a later failure reports the durable prefix before recovery" `Quick
+            test_partial_retirement
         ; test_case "an official client reports only the earlier inputs it settles" `Quick
             test_official_client_retained_inputs
         ] )

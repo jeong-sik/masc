@@ -1267,8 +1267,10 @@ let test_done_receipt_is_bound_to_the_captured_request () =
     Atomic.set Workspace_hooks.verification_prepare_request_fn
       (fun config ~task_id ~assignee ~verification_id ~claim:_ -> Ok (fun ~task:_ ->
         let open Workspace_verification_store in
+        let content = "private artifact body " ^ verification_id in
         let items = [Evidence_artifact { reference = "artifact:repo/present";
-            content = "private artifact body"; bytes = 21 };
+            content; bytes = String.length content };
+          Evidence_note "private narrative";
           Evidence_artifact_unreadable { reference = "artifact:evidence/missing";
             reason = Evidence_read_error ("No such file: " ^ verification_id) }] in
         match Masc.Verification.create_request ~base_path:config.base_path
@@ -1296,7 +1298,18 @@ let test_done_receipt_is_bound_to_the_captured_request () =
       let capture = U.member "evidence_capture" receipt in
       let id = U.(capture |> member "verification_id" |> to_string) in
       let diagnostics = U.(capture |> member "diagnostics" |> to_list) in
-      check int "only failed evidence metadata is returned" 1 (List.length diagnostics);
+      let expected = "private artifact body " ^ id in
+      (match U.(capture |> member "text_files" |> to_list) with
+       | [ file ] ->
+         check string "the captured text path" "artifact:repo/present"
+           U.(file |> member "reference" |> to_string);
+         check int "size in bytes" (String.length expected) U.(file |> member "bytes" |> to_int);
+         check string "the saved text of this submission" (Agent_core_sha256.hex expected)
+           U.(file |> member "content_sha256" |> to_string);
+         check bool "inline content has no blob address" true (U.member "sha256" file = `Null);
+         check bool "no text returned" true (U.member "content" file = `Null)
+       | _ -> fail "expected only the captured text file");
+      check int "only failed evidence enters diagnostics" 1 (List.length diagnostics);
       check string "saved detail belongs to this exact request"
         ("No such file: " ^ id)
         U.(List.hd diagnostics |> member "reason" |> member "detail" |> to_string);

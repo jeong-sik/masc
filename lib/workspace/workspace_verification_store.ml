@@ -504,7 +504,10 @@ let captured_files ~base_path items =
    and the record keeps the address, so the same bytes stored twice name one
    blob and the sweep counts the reference. *)
 let store_text_artifact ~base_path ~reference ~content ~bytes =
-  if bytes <= verification_evidence_max_bytes
+  if String.length content <> bytes then
+    Evidence_artifact_unreadable
+      { reference; reason = Evidence_read_error "The text did not match its reported byte count" }
+  else if bytes <= verification_evidence_max_bytes
   then Evidence_artifact { reference; content; bytes }
   else
     let store = Tool_blob_store.create ~base_path in
@@ -623,7 +626,13 @@ let submission_receipt ~base_path ~request_id ~task_id ~worker =
       | Evidence_artifact_body _
       | Evidence_artifact_binary _ | Evidence_note _ | Evidence_collaboration _ -> None)
       items in
-    Ok (`Assoc ["verification_id", `String request_id;
+    let text_files = List.filter_map (function
+      | (Evidence_artifact _ | Evidence_artifact_body _) as item ->
+        Some (submitted_evidence_item_metadata_to_yojson item)
+      | Evidence_artifact_binary _ | Evidence_check _ | Evidence_note _
+      | Evidence_collaboration _ | Evidence_artifact_unreadable _ | Evidence_invalid_reference ->
+        None) items in
+    Ok (`Assoc ["verification_id", `String request_id; "text_files", `List text_files;
       "diagnostics", `List diagnostics])
 ;;
 

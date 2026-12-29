@@ -643,11 +643,15 @@ let submitted_evidence_item_metadata_to_yojson = function
       ]
   | Evidence_note note ->
     `Assoc [ "kind", `String "note"; "bytes", `Int (String.length note) ]
-  | Evidence_artifact { reference; bytes; _ } ->
+  | Evidence_artifact { reference; bytes; content } ->
+    (* The same path may be corrected after submission. Hash the captured
+       text so a handoff can identify that revision without the body.
+       Keep [sha256] for text a Keeper can open by its blob address. *)
     `Assoc
       [ "kind", `String "artifact"
       ; "reference", `String reference
       ; "bytes", `Int bytes
+      ; "content_sha256", `String (Agent_core_sha256.hex content)
       ]
   | Evidence_artifact_body { reference; blob } ->
     `Assoc
@@ -789,7 +793,9 @@ let submitted_evidence_item_of_yojson = function
                 (Json_util.excerpt value))
          | None -> Error "submitted evidence snapshot is missing bytes"
        in
-       Ok (Evidence_artifact { reference; content; bytes })
+       if String.length content <> bytes then
+         Error "submitted evidence text does not match its recorded byte count"
+       else Ok (Evidence_artifact { reference; content; bytes })
      | Some (`String "artifact_body") ->
        let open Result.Syntax in
        let* () =

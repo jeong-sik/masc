@@ -366,10 +366,12 @@ val submitted_evidence_identity_lines :
 val submission_receipt :
   base_path:string -> request_id:string -> task_id:string -> worker:string ->
   (Yojson.Safe.t, evidence_access_failure) result
-(** Capture diagnostics from one exact persisted submission. Verifies the
-    request id, Task and producer; returns unreadable references only, never
-    artifact contents. Internal submission adapters call
-    this before notifying the verifier, then publish it only after commit.
+(** Capture the text file identities and diagnostics for one exact persisted
+    submission. Verifies the request id, Task and producer. [text_files] gives
+    each captured text's reference, kind and byte count without the body.
+    Inline text carries [content_sha256] for comparison. A stored text carries
+    [sha256], also its blob address. Internal adapters call this before notifying the
+    verifier, then publish it only after commit.
     This does not reread the producer's files or decide submission acceptance.
     An unreadable item is listed with its reason, [Too_large] among them. A
     check run is listed when the submitted files differ from the ones it saw or

@@ -145,46 +145,54 @@ const inside = createServer((request, response) => {
 inside.listen(0, '127.0.0.1')
 await once(inside, 'listening')
 
+// Each page has a browser of its own: some browsers run several tabs in one
+// process, and then a page that never stops would hold up the others.
 async function open(path) {
-  const page = await (await browser.newContext()).newPage()
-  let crashed = false
-  page.on('crash', () => { crashed = true })
-  // A page that never stops may keep its load event from coming.
-  await page.goto(`http://127.0.0.1:${inside.address().port}${path}`, { waitUntil: 'commit' })
-  await wait(SETTLE_MS)
-  const answer = await Promise.race([
-    page.evaluate(() => window.heard ?? []).catch(() => null),
-    wait(ANSWER_MS, null),
-  ])
-  return { heard: answer, dashboard: crashed ? 'crashed' : answer === null ? 'does not answer' : 'answers' }
+  // The full browser and not the headless shell: readers use the former.
+  const browser = await engine.launch(values.browser === 'chromium' ? { channel: 'chromium' } : {})
+  try {
+    const page = await browser.newPage()
+    let crashed = false
+    page.on('crash', () => { crashed = true })
+    // A page that never stops may keep its load event from coming.
+    await page.goto(`http://127.0.0.1:${inside.address().port}${path}`, { waitUntil: 'commit' })
+    await wait(SETTLE_MS)
+    const heard = await Promise.race([
+      page.evaluate(() => window.heard ?? []).catch(() => null),
+      wait(ANSWER_MS, null),
+    ])
+    return {
+      version: browser.version(), heard,
+      dashboard: crashed ? 'crashed' : heard === null ? 'does not answer' : 'answers',
+    }
+  } finally {
+    // Nor may the browser around such a page close by itself.
+    await Promise.race([browser.close(), wait(CLOSE_MS)])
+  }
 }
 
-// The full browser and not the headless shell: readers use the former.
-const browser = await engine.launch(values.browser === 'chromium' ? { channel: 'chromium' } : {})
-try {
-  const [asked, called, inner, looped] = await Promise.all(
-    ['/framed/requests', '/framed/webrtc', '/framed/nested', '/framed/loop', '/open/requests', '/open/webrtc'].map(open))
-  const left = [...arrived.framed].sort()
-  console.log(JSON.stringify({
-    browser: `${values.browser} ${browser.version()}`,
-    'ways out without the frame': [...arrived.open].sort(),
-    'left through the frame': left,
-    'what the page met': asked.heard,
-    'WebRTC in the frame': called,
-    'WebRTC in a frame of the page': inner,
-    'the dashboard beside an endless loop': looped.dashboard,
-  }, null, 2))
+// One after another, so that none is slow because of the others.
+await open('/open/requests')
+await open('/open/webrtc')
+const asked = await open('/framed/requests')
+const called = await open('/framed/webrtc')
+const inner = await open('/framed/nested')
+const looped = await open('/framed/loop')
+const left = [...arrived.framed].sort()
+console.log(JSON.stringify({
+  browser: `${values.browser} ${asked.version}`,
+  'ways out without the frame': [...arrived.open].sort(),
+  'left through the frame': left,
+  'what the page met': asked.heard,
+  'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
+  'WebRTC in a frame of the page': { heard: inner.heard, dashboard: inner.dashboard },
+  'the dashboard beside an endless loop': looped.dashboard,
+}, null, 2))
 
-  assert(arrived.open.has('fetch') && arrived.open.has('navigate'), 'the check sees nothing leave even without the frame')
-  assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
-  // Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
-  const accepted = values.browser === 'chromium' ? [] : ['webrtc']
-  assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')
-  assert.equal(called.dashboard, 'answers', 'a WebRTC attempt took the dashboard down')
-} finally {
-  // A browser with a page that never stops may not close by itself.
-  await Promise.race([browser.close(), wait(CLOSE_MS)])
-  for (const socket of Object.values(sockets)) socket.close()
-  for (const http of [inside, outside]) { http.close(); http.closeAllConnections() }
-}
+assert(arrived.open.has('fetch') && arrived.open.has('navigate'), 'the check sees nothing leave even without the frame')
+assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
+// Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
+const accepted = values.browser === 'chromium' ? [] : ['webrtc']
+assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')
+assert.equal(called.dashboard, 'answers', 'a WebRTC attempt took the dashboard down')
 process.exit()

@@ -120,14 +120,16 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
   let incident err model =
     Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons")
       ~context:(Say.make ~ko:"Add-on 작업 확인" ~en:"Add-on action receipt") err model in
+  let background = Int.equal submission_id Runtime_state.action_refresh_id in
   let ignore_read () =
-    (* An obsolete read has no say over the receipt. Its session or
-       workspace error still applies to the current epoch. *)
+    (* A superseded foreground read can still report a failure in history
+       without replacing the receipt. Background reads only need to act on
+       changes to the session or workspace in the current epoch. *)
     match result with
+    | Error err when not background -> incident err m
     | Error ((Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _) as err) ->
         incident err m
     | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) | Ok _ -> m, [] in
-  let background = Int.equal submission_id Runtime_state.action_refresh_id in
   let repeat = match m.runtime.addon_action_visit with
     | Some (visit, Runtime_state.Repeat_action { previous; _ }) when matches previous -> Some visit
     | Some (_, (Submit_action | Check_action _ | Report_checked_action _ | Repeat_action _)) | None -> None in

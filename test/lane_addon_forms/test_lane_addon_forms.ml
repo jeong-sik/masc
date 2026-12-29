@@ -347,21 +347,35 @@ let concurrent_status () =
     (mismatched.runtime.addon_action_visit = checking.runtime.addon_action_visit &&
      List.length mismatched.runtime.addon_pending_actions = 1);
   let settled = receive checking automatic confirmed in
-  let late_error = receive settled manual lost in
-  Alcotest.(check bool) "a manual read error cannot hide the completed request" true
-    (late_error.toast == settled.toast && Option.is_some settled.toast);
+  let late_error error =
+    let after = receive settled manual error in
+    Alcotest.(check bool) "a failed manual read stays in history alongside the confirmation" true
+      (after.toast == settled.toast && Option.is_some after.toast &&
+       Incidents.count after.incidents = Incidents.count settled.incidents + 1 &&
+       match after.incidents.entries with
+       | { source = Health.Source_runtime "addons"; status = Health.Resolved; _ } :: _ -> true
+       | _ -> false);
+    let quiet = receive after automatic error in
+    Alcotest.(check bool) "a stale refresh cannot duplicate a manual incident" true
+      (Incidents.count quiet.incidents = Incidents.count after.incidents && quiet.toast == settled.toast);
+    quiet in
+  let unavailable = Error (Msg.Http_error {status=503;body="";api_error=None}) in
   List.iter (fun (model : Model.t) ->
     let receipt = Option.get (Observed.to_option model.runtime.addon_last_action_receipt) in
     Alcotest.(check bool) "the matching completion wins in either order" true
       (receipt.request_id = id && receipt.state = Confirmed &&
        model.runtime.addon_pending_actions = [] && model.runtime.addon_action_visit = None &&
        Option.exists (fun (t : Model.toast) -> t.level = Model.Toast_success) model.toast))
-    [late_error; receive (receive checking manual lost) automatic confirmed;
+    [late_error lost; late_error unavailable; receive (receive checking manual lost) automatic confirmed;
      receive mismatched manual confirmed];
-  let forgotten, _ = slash checking ("/addon forget " ^ instance_id ^ " " ^ id ^ " --allow-duplicate") in
-  let stale = receive forgotten manual confirmed in
-  Alcotest.(check bool) "forget releases a manual read already in flight" true
-    (stale.runtime.addon_action_visit = None && stale.toast == forgotten.toast);
+  let forget_during_read model number =
+    let forgotten, _ = slash model ("/addon forget " ^ instance_id ^ " " ^ id ^ " --allow-duplicate") in
+    let stale = receive forgotten number confirmed in
+    Alcotest.(check bool) "forget releases the read and prevents a follow-up submission" true
+      (stale.runtime.addon_action_visit = None && stale.toast == forgotten.toast) in
+  forget_during_read checking manual;
+  let repeating, commands = slash queued run in
+  forget_during_read repeating (lookup id commands);
   let expired = Error (Msg.Http_error {status=401;body="";api_error=None}) in
   let signed_out, _ = step settled id manual `Lookup expired in
   Alcotest.(check bool) "an obsolete lookup still reports a revoked session" false

@@ -794,7 +794,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      the final result still appears as a notification without changing your
      draft. Another action or status request takes over the notification.
      If a refresh confirms the same tracked request while `/addon status`
-     is waiting, a later error from that read leaves the confirmation visible.
+     is waiting, a later connection error from that read leaves the confirmation
+     visible. You can find the failed manual lookup in the incident history.
      Pending IDs and input digests survive a reconnect to the same account,
      credentials and workspace in this process. A change of owner or workspace,
      signing out or closing the TUI clears them. An `outcome_unknown` result

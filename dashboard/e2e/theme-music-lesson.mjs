@@ -79,6 +79,12 @@ export async function checkLesson(page, app, directory) {
   await reach(10)
   await el('stop').click()
   await el('scales').click()
+  // The page moves as the panel opens. Playwright misses a button that moves under
+  // the pointer, and then scrolls the page to another place to press it again.
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-el=scalePractice]'), view = panel.closest('[data-el=document]')
+    return panel.open && panel.getBoundingClientRect().bottom <= view.getBoundingClientRect().bottom + 1
+  })
   await app.locator('[data-scale=run]').click()
   const lit = app.locator('[data-el=scalePractice] .is-sounding').first()
   await lit.waitFor()

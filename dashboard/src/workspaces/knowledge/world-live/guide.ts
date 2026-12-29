@@ -101,7 +101,7 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
     <${Scope} gaps=${edition.gaps} />
     <ol aria-label="해설의 근거">
       ${story.sources.map((row, i) => html`<li key=${row.key}>
-        <a href=${row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
+        <a href=${row.versionHref ?? row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
         ${!point ? null : ended.has(row.key) ? html`<small> · 턴 종료</small>`
           : html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
             aria-disabled=${scene[row.place].state !== 'ready'}
@@ -118,7 +118,7 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
         <small>빠진 조건이나 반대 관측이 있는지 함께 읽은 자료입니다. 답변의 인용 수에는 포함되지 않습니다.</small>
         <ul aria-label="인용 외에 검토한 기억">
           ${story.reviewedMemory.map(row => html`<li key=${row.key}>
-            <a href=${row.href}>${row.title}</a> <small>${row.line}</small>
+            <a href=${row.versionHref ?? row.href}>${row.title}</a> <small>${row.line}</small>
           </li>`)}
         </ul>
       </div>`}

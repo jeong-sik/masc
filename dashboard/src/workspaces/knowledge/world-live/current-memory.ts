@@ -1,18 +1,19 @@
 import { useMemo } from 'react'
+import { isWorldMemorySequence, worldMemoryEventHref, worldMemoryReplyHref } from '../../../routes/world-memory-link'
 import type { WorldEdgeKind } from '../memory-graph-model'
 import type { WorldMemoryNow } from '../world-memory-chronology-model'
 import { worldMemoryHash } from '../world-memory-location'
 import { archive, ready, unread, type District, type MemoryPeer, type RecordView, type Scene } from './scene'
 import type { LiveWorldProps } from './use-scene'
 
-export function useMemoryDistrict({ memory, current, scope, lastRead }: LiveWorldProps): District {
+export function useMemoryDistrict({ memory, current, scope, lastRead, sequence }: LiveWorldProps): District {
   const onlyAdditions = !!lastRead
   return useMemo(() => {
     const snapshot = scope === 'current'
       ? typeof current === 'string' ? { ...unread(current), memoryScope: scope } : currentMemory(current)
-      : typeof memory === 'string' ? unread(memory) : archive(memory)
+      : typeof memory === 'string' ? unread(memory) : archive(memory, sequence)
     return onlyAdditions ? { ...snapshot, onlyAdditions } : snapshot
-  }, [memory, current, scope, onlyAdditions])
+  }, [memory, current, scope, onlyAdditions, sequence])
 }
 
 /** The current shared claims are a separate read from the period's log.
@@ -35,8 +36,9 @@ export function currentMemory(now: WorldMemoryNow): District {
     connect(to, from, kind, seq, reason, false)
   }
   const records: RecordView[] = []
-  const recent = [...now.claims.values()].sort((a, b) => (b.updatedSeq ?? 0) - (a.updatedSeq ?? 0))
-  for (const { claimId, claim, stage, revision, supportingKeepers, category } of recent) {
+  const recent = [...now.claims.values()].sort((a, b) =>
+    (b.updatedSeq ?? 0) - (a.updatedSeq ?? 0) || (a.claimId < b.claimId ? -1 : a.claimId > b.claimId ? 1 : 0))
+  for (const { claimId, claim, stage, revision, updatedSeq, supportingKeepers, category } of recent) {
     if (revision === null || revision < 1) continue
     const links = (peers.get(claimId) ?? []).sort((a, b) => a.seq - b.seq)
     records.push({
@@ -45,6 +47,10 @@ export function currentMemory(now: WorldMemoryNow): District {
       title: claim, line: [`현재 기억 · ${revision}판`, ...supportingKeepers].join(' · '),
       detail: [stage, category?.replaceAll('_', ' ')].filter(Boolean).join(' · '),
       at: null, peers: links, href: worldMemoryHash({ kind: 'claim', id: claimId }),
+      ...(isWorldMemorySequence(updatedSeq) && {
+        changeHref: worldMemoryEventHref(updatedSeq),
+        versionHref: worldMemoryReplyHref({ factId: claimId, revision, updatedSeq }),
+      }),
     })
   }
   const missing = now.claims.size - records.length

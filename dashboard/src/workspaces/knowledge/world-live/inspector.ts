@@ -78,12 +78,12 @@ function relativeLabel(link: MemoryPeer) {
   return link.fromHere ? `선택한 기억이 ${relation}한 문장` : `선택한 기억을 ${relation}한 문장`
 }
 
-export function Selected({ scene, row, select, reader = false }: Reading & { reader?: boolean }) {
+export function Selected({ scene, row, select, reader = false, exact = false }: Reading & { reader?: boolean; exact?: boolean }) {
   const [, ...links] = trail(scene, row)
   const group = participants(scene, row)
   const peers = relatedMemory(scene, row)
   return html`<article className="wl-selected">
-    <small>${row.line} ${timestamp(row)}</small>
+    <small>${row.line} ${timestamp(row)}${row.editions && ` · ${row.editions}`}</small>
     ${row.before && html`<p>${reader && html`<small>이전 문장</small>`}${row.before}</p><span aria-hidden="true">↓</span>`}
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>
@@ -106,11 +106,14 @@ export function Selected({ scene, row, select, reader = false }: Reading & { rea
       })}
     </div>`}
     <div className="wl-actions">
-      <a href=${scene[row.place].reportRead ? undefined : row.href}
+      ${reader && row.changeHref && html`<a href=${row.changeHref}>이 판의 변경 보기 →</a>`}
+      ${!exact && html`<a href=${scene[row.place].reportRead ? undefined : row.href}
          aria-disabled=${!!scene[row.place].reportRead}>${reader
-           ? row.state === 'current' ? '관계 지도에서 열기' : '관련 기억 열기'
-           : `${PLACES[row.place]}에서 열기`} →</a>
-      <${Replacements} scene=${scene} row=${row} select=${select} />
+           ? row.state === 'current' ? '관계 지도에서 열기' : '이 변경만 열기'
+           : `${PLACES[row.place]}에서 열기`} →</a>`}
+      ${exact && row.versionHref && html`<a href=${row.versionHref}>기록된 판 분석 →</a>`}
+      ${exact && row.graphHref && html`<a href=${row.graphHref}>현재 기억을 지도에서 열기 →</a>`}
+      ${!exact && html`<${Replacements} scene=${scene} row=${row} select=${select} />`}
       ${links.map(link => html`<button type="button" key=${link.key} className="btn-ghost btn-sm"
         disabled=${!!scene[link.place].reportRead} onClick=${() => select(choose(link))}>${PLACES[link.place]} · ${link.title}</button>`)}
     </div>

@@ -1116,6 +1116,7 @@ it('sends the selected bars and reopens the approved take while protecting pendi
   })))
   expect(diagnostic.mock.calls).toEqual([['context_menu', 'ok', 'arrangement_selection']])
   current = { ...current!, state: 'proposed' }
+  const approvedRequest = current.request_id
   k('refresh').click()
   await vi.waitFor(() => expect(k('apply').hidden).toBe(false))
   field('seek').value = '0'
@@ -1127,15 +1128,25 @@ it('sends the selected bars and reopens the approved take while protecting pendi
   expect(action.mock.calls.some(([kind]) => kind === 'apply_arrangement')).toBe(false)
   field('undo').click()
   expect(k('apply').disabled).toBe(false)
+  // Selecting the note moved the editor to bar 1. Extend that selection
+  // so restoring the default or the original request would both be wrong.
+  lane.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }))
+  expect(k('range').textContent).toContain('1–2마디')
   command.mockImplementation(async req => req.op === 'list' ? { projects: [song] } : {
     ...song, revision: 'r2', parts: [{ id: 'take', name: 'Keeper Bass', channel: 1, notes: [] }],
   })
   k('apply').click()
   await vi.waitFor(() => expect(field('count').textContent).toBe('2'))
-  expect(action.mock.calls.filter(([kind]) => kind === 'apply_arrangement')).toHaveLength(1)
+  expect(action.mock.calls.filter(([kind]) => kind === 'apply_arrangement')).toEqual([
+    ['apply_arrangement', { project_id: song.id, request_id: approvedRequest }],
+  ])
   expect(command.mock.calls.filter(([req]) => req.op === 'save')).toHaveLength(0)
   expect(k('detail').textContent).toContain('적용됨')
-  expect(k('range').textContent).toContain('2–4마디')
+  form.querySelector<HTMLTextAreaElement>('[name=instruction]')!.value = '다음 구간'
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({
+    project_id: song.id, expected_revision: 'r2', part_id: source.tracks[0]!.id, start_tick: 0, end_tick: 3840,
+  })))
 })
 
 it('sends a Cubase audio track as the source of the selected bars', async () => {

@@ -623,7 +623,7 @@ let a_person_who_may_change_the_keeper_takes_a_code () =
       (List.mem ("cache-control", "no-store") answer.R.headers);
     let guest_code =
       match Yojson.Safe.from_string answer.R.body with
-      | `Assoc [ ("code", `String guest_code); ("invitation_id", `String _);
+      | `Assoc [ ("code", `String guest_code); ("app_name", `Null); ("invitation_id", `String _);
                  ("issued_at_ms", `Int issued); ("expires_at_ms", `Int expires) ]
         when expires > issued -> guest_code
       | _ -> Alcotest.fail "missing invitation reference, lifetime or code"

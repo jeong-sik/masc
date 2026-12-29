@@ -272,23 +272,31 @@ final class AVAudioEngine {
               let mix = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(frames)), let samples = mix.floatChannelData else {
             throw AudioFailure("cannot allocate the audio output mix")
         }
-        var interleaved = [Float](repeating: 0, count: frames * channels)
-        var due: UInt64? // when the block after an underrun should have been heard
-        var next: UInt64 = 0
+        let silence = [Float](repeating: 0, count: frames * channels)
+        var interleaved = silence
+        // When the block after the last rendered one is due. A device that ran
+        // dry goes on at another time, and the sources have to meet it there;
+        // a block it lost counts as heard.
+        var next: UInt64?, resumed = false
         while !run.lock.withLock({ run.cancelled }) {
             switch try playback.waitForPeriod() {
             case .waiting: continue
-            case .underrun: try playback.prepare(); due = due ?? next; continue
+            case .broken: try playback.prepare(); resumed = true; continue
             case .ready: break
             }
             guard let engine = engine() else { return }
             let host = playback.nextHostTime()
             let (sources, observers) = engine.lock.withLock { (engine.sources, Array(engine.observers.values)) }
-            if let missed = due, host > missed {
-                let lost = Int((Double(host - missed) * playback.rate / 1e9).rounded())
-                for source in sources { source.skip(lost, rate: playback.rate) }
+            if resumed, let next {
+                let late = Int(((Double(host) - Double(next)) * playback.rate / 1e9).rounded())
+                // A computer that wakes up finds sound that was never heard.
+                guard late >= 0 else {
+                    if try !playback.write(silence, frames: frames) { try playback.prepare() }
+                    continue
+                }
+                for source in sources { source.skip(late, rate: playback.rate) }
             }
-            due = nil
+            resumed = false
             for channel in 0..<channels { samples[channel].update(repeating: 0, count: frames) }
             let block = RenderBlock(mix: samples, channels: channels, frames: frames, rate: playback.rate, host: host)
             for source in sources { source.render(block) }
@@ -296,7 +304,7 @@ final class AVAudioEngine {
                 for frame in 0..<frames { interleaved[frame * channels + channel] = max(-1, min(1, samples[channel][frame])) }
             }
             next = block.hostTime(after: Double(frames))
-            guard try playback.write(interleaved, frames: frames) else { try playback.prepare(); due = host; continue }
+            guard try playback.write(interleaved, frames: frames) else { try playback.prepare(); resumed = true; continue }
             engine.lock.withLock { engine.render = AVAudioTime(hostTime: host) }
             for observer in observers { observer(host) }
         }

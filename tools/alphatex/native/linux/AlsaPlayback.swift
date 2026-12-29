@@ -7,6 +7,26 @@ func audioChecked(_ status: Int32, _ operation: String) throws -> Int32 {
     return status
 }
 
+extension SoundCard {
+    static func connected() throws -> [SoundCard] {
+        var found: [SoundCard] = [], index: Int32 = -1
+        while try audioChecked(snd_card_next(&index), "list sound cards") >= 0, index >= 0 {
+            var control: OpaquePointer?, info: OpaquePointer?
+            // A card that cannot be opened cannot be used; it may just have left.
+            do { try audioChecked(snd_ctl_open(&control, "hw:\(index)", 0), "open sound card \(index)") }
+            catch { report(String(describing: error)); continue }
+            defer { snd_ctl_close(control) }
+            try audioChecked(snd_ctl_card_info_malloc(&info), "allocate card description")
+            defer { snd_ctl_card_info_free(info) }
+            try audioChecked(snd_ctl_card_info(control, info), "describe sound card \(index)")
+            found.append(SoundCard(index: index, id: String(cString: snd_ctl_card_info_get_id(info)),
+                                   name: String(cString: snd_ctl_card_info_get_name(info)), usb: UsbIdentity(card: index)))
+        }
+        return found
+    }
+    static func find(_ uid: String) throws -> (card: SoundCard?, pcm: String) { try find(uid, in: connected) }
+}
+
 // One open ALSA playback device, interleaved Float32. ALSA's plug layer
 // converts when the hardware has another format.
 final class AlsaPlayback {
@@ -17,7 +37,8 @@ final class AlsaPlayback {
     private let handle: OpaquePointer
     let rate: Double, channels: Int, period: Int
     private let bufferFrames: Int
-    init(_ name: String) throws {
+    init(_ uid: String) throws {
+        let name = try SoundCard.find(uid).pcm
         var opened: OpaquePointer?
         try audioChecked(snd_pcm_open(&opened, name, SND_PCM_STREAM_PLAYBACK, 0), "open audio output \(name)")
         guard let handle = opened else { throw AudioFailure("audio output \(name) did not open") }
@@ -58,13 +79,14 @@ final class AlsaPlayback {
     }
     // Discards what has not been heard.
     func drop() { snd_pcm_drop(handle) }
-    enum Room { case ready, waiting, underrun }
-    // Waits a bounded time, so that its thread can notice a stop.
+    enum Room { case ready, waiting, broken }
+    // Waits a bounded time, so that its thread can notice a stop. `broken`
+    // means that the device ran dry.
     func waitForPeriod() throws -> Room {
         let available = snd_pcm_avail_update(handle)
         if available >= period { return .ready }
         let status = available < 0 ? Int32(available) : snd_pcm_wait(handle, 50)
-        if status == -EPIPE || status == -ESTRPIPE { return .underrun }
+        if status == -EPIPE || status == -ESTRPIPE { return .broken }
         try audioChecked(status, "wait for audio output")
         return .waiting
     }
@@ -88,7 +110,7 @@ final class AlsaPlayback {
     }
 }
 
-// The output chosen by its exact ALSA name, or the system's default output.
+// The output chosen by its ID, or the system's default output.
 struct OutputDevice {
     static let systemDefault = "default"
     let uid: String
@@ -99,24 +121,11 @@ struct OutputDevice {
     init(_ requested: String?) throws {
         uid = requested ?? Self.systemDefault
         playback = try AlsaPlayback(uid)
-        name = try Self.card(uid).map { card in
-            var text: UnsafeMutablePointer<CChar>?
-            try audioChecked(snd_card_get_name(card, &text), "read audio card name")
-            guard let text else { throw AudioFailure("audio card name is unavailable") }
-            defer { free(text) }
-            return String(cString: text)
-        } ?? uid
-    }
-    // The card an ALSA name points at; nil for a name such as "default".
-    private static func card(_ uid: String) throws -> Int32? {
-        guard let range = uid.range(of: "CARD=") else { return nil }
-        let card = snd_card_get_index(String(uid[range.upperBound...].prefix { $0 != "," }))
-        guard card >= 0 else { throw AudioFailure("selected audio output was removed or changed") }
-        return card
+        name = try SoundCard.find(uid).card?.name ?? uid
     }
     func select(for engine: AVAudioEngine) throws { engine.outputNode.playback = playback }
     func check(_ engine: AVAudioEngine) throws {
-        _ = try Self.card(uid)
+        _ = try SoundCard.find(uid)
         guard engine.outputNode.playback === playback else { throw AudioFailure("audio engine did not retain the selected output") }
     }
     func currentChannels() throws -> Int { channels }

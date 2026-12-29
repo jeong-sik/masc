@@ -15,7 +15,7 @@ const linux = process.platform === 'linux'
 // The device calls of each system are in their own sources. Linux also has its
 // edition of the AVFoundation types that the audio programs are written with.
 export const midiDriver = linux ? 'AlsaMidi' : 'CoreMidi'
-const audioDevice = linux ? ['AudioFormat', 'AudioFile', 'Resampler', 'AlsaPlayback', 'AudioEngine'].map(name => `linux/${name}`)
+const audioDevice = linux ? ['Digest', 'UsbIdentity', ...['AudioFormat', 'AudioFile', 'Resampler', 'SoundCard', 'AlsaPlayback', 'AudioEngine'].map(name => `linux/${name}`)]
   : ['CoreAudioDevice']
 const audition = linux ? 'linux/Audition' : 'Audition'
 const midi = ['Program', 'HostClock', 'MidiEndpoints', 'MidiWire', midiDriver, ...(linux ? ['Digest', 'UsbIdentity'] : [])]

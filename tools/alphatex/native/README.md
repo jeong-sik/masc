@@ -20,6 +20,11 @@ that it cannot be identified, and it cannot be selected. Ports that share all of
 these are not offered while more than one is connected. A command that is already
 playing or recording stops when its device leaves, whatever takes its place.
 
+An audio device on Linux is `default`, `plughw:CARD=NAME,DEV=NUMBER` for a card
+that is built in, or `usb:ID,DEV=NUMBER`. The ID of a USB card is made from its
+name and serial number, with the same rules as for MIDI: ALSA names two devices
+of one model in the order they are connected, so their ALSA names are refused.
+
 Build the standalone helper with the Xcode command-line tools. The sources and
 frameworks of every helper are in `../native-programs.mjs`:
 

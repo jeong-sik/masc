@@ -134,6 +134,28 @@ try {
     console.log('PASS sought to an exact frame')
   }
   {
+    // Held up for longer than its queue lasts, the program runs dry.
+    const file = await ramp(60_000), dry = 2, position = 1024
+    const heard = await record(async () => {
+      const program = transport('--file', file.path)
+      await playing(program)
+      for (let count = 0; count < dry; count++) {
+        await delay(250); program.child.kill('SIGSTOP'); await delay(100); program.child.kill('SIGCONT')
+      }
+      return finished(program)
+    })
+    const parts = sounds(heard.left).map(part => ({ start: part[0], frames: sourceFrames(heard, part) }))
+    assert.equal(parts.length, dry + 1, JSON.stringify(parts.map(({ start, frames }) => [start, frames.length])))
+    for (const { start, frames } of parts) {
+      assert.deepEqual(breaks(frames, Infinity), [])
+      // The driver knows its position to within a block.
+      const early = (start - parts[0].start) - (frames[0] - parts[0].frames[0])
+      assert.ok(Math.abs(early) <= position, `the file went on ${early} frames off its time`)
+    }
+    assert.equal(parts.at(-1).frames.at(-1), 59_999)
+    console.log(`PASS went on at the right time after the output ran dry ${dry} times`)
+  }
+  {
     const from = 44_100, tone = await wave(from / 2, from, 1, frame => Math.sin(2 * Math.PI * 1000 * frame / from) / 2)
     const heard = await record(async () => finished(transport('--file', tone.path)))
     const loud = heard.left.findIndex(sample => Math.abs(sample) > 1e-3)

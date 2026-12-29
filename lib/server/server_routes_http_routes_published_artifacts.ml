@@ -336,8 +336,11 @@ let view_shared state request reqd =
   | Error response -> respond_operation request reqd response
   | Ok `Private -> respond_private request reqd
   | Ok (`Allowed (_, _, selected, content)) ->
-    Http.Response.html ~headers:shared_view_headers
-      (render_document selected content) reqd
+    let page = render_document selected content in
+    (match selected.Published_artifact.format with
+     | Html_with_scripts ->
+       Server_shared_scripted_page.respond ~title:selected.Published_artifact.title ~page reqd
+     | Markdown | Html -> Http.Response.html ~headers:shared_view_headers page reqd)
 
 let export_prefix = "/api/v1/published-artifact-exports/"
 
@@ -483,6 +486,8 @@ let add_routes router =
     | Response response -> respond_operation request reqd response
     | Private -> respond_private request reqd))
   |> Server_route.prefix_get Server_route.Ready_read_anyone shared_view_prefix view_shared
+  |> Server_route.get Server_route.Always_public Server_page_frame.shared_path
+       (fun _ reqd -> Server_page_frame.respond_shared reqd)
   |> Server_route.prefix_get Server_route.Ready_read_signed_in export_prefix (capability_read (fun state ~host_detail actor request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
     match export ~host_detail ~base_path ~actor ~request () with

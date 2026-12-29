@@ -1,4 +1,5 @@
-(** The one place where a page with scripts runs inside the dashboard.
+(** The one place where a page with scripts runs, inside the dashboard or a
+    shared page.
 
     [GET /dashboard/page-frame] answers a fixed document that names no origin
     and holds no user data. It hands the window that opened it a one-use port,
@@ -12,7 +13,7 @@
 
     What the page frames is refused here. Where the page itself moves is up to
     the document that frames it, so that document needs a [frame-src] that
-    names only {!path}, as the dashboard page has.
+    names only {!path}, as the dashboard page has, or {!shared_path}.
 
     Firefox and Safari have no way yet to refuse a WebRTC connection that the
     page opens by itself (RFC-published-pages-that-move, section 3). *)
@@ -20,4 +21,12 @@
 (** [/dashboard/page-frame], the only address the dashboard page may frame. *)
 val path : string
 
+(** Only the dashboard's own origin may frame it. *)
 val respond : Http_reqd.t -> unit
+
+(** [/shared/page-frame], the same document for {!Server_shared_scripted_page}. *)
+val shared_path : string
+
+(** Any document may frame it: a shared page has no origin that a policy could
+    name. Until that document gives it a page it is empty. *)
+val respond_shared : Http_reqd.t -> unit

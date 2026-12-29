@@ -1,6 +1,5 @@
 sandbox allow-scripts
 default-src 'none'
-frame-ancestors 'self'
 base-uri 'none'
 form-action 'none'
 connect-src 'none'

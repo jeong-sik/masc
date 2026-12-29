@@ -123,7 +123,8 @@ export interface Stand {
  * The browser's own scrolling holds the place: down is the place on the page, the same for every draft. For a draft that
  * stands alone, across is which draft that is. So a finger, a wheel and a key all move the same thing.
  */
-export function useStand({ count, page, tall, chosen }: {
+export function useStand({ stage, count, page, tall, chosen }: {
+  readonly stage: Stand['stage']
   readonly count: number
   /** The width of the pages, and the height of the longest, in CSS pixels. */
   readonly page: number
@@ -131,7 +132,6 @@ export function useStand({ count, page, tall, chosen }: {
   /** The draft that is marked as the one. It keeps its place when another comes. */
   readonly chosen: number | null
 }): Stand {
-  const stage = useRef<HTMLDivElement>(null)
   const [{ outer, width, height }, setSize] = useState({ outer: 0, width: 0, height: 0 })
   const [viewChoice, setViewChoice] = useState<ViewMode>('beside')
   const [zoom, setZoom] = useState<ZoomMode>('fit')

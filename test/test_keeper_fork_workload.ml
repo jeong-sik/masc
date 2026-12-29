@@ -150,6 +150,22 @@ let audit_orders ~case ~run_trial ~records ~blind =
                                         :: List.tl usage));
   let reject label result =
     match result with Error _ -> () | Ok _ -> Alcotest.fail label in
+  let first_arm = List.hd records in
+  let finished = J.to_float (field first_arm "input_ready_at")
+                 +. J.to_float (field first_arm "run_elapsed_ms") /. 1000. in
+  let released = J.to_float (field first_arm "batch_released_at") in
+  let premature = List.map (fun review ->
+    if string review "candidate_id" = string first_arm "arm_id"
+    then change review "decided_at" (`Float ((finished +. released) /. 2.))
+    else review) reviews in
+  reject "scored before the blind file was released" (evaluate ~observations ~reviews:premature ~usage);
+  let duplicate = `Assoc (("input_ready_at", `Float 0.) :: J.to_assoc (List.hd observations)) in
+  reject "two clocks for one arm"
+    (evaluate ~observations:(duplicate :: List.tl observations) ~reviews ~usage);
+  let understated = List.map (fun r ->
+    change r "attempts" (`List (List.map (fun a -> change a "output_tokens" (`Int 0))
+      (elements r "attempts")))) usage in
+  reject "the provider ledger omits observed output" (evaluate ~observations ~reviews ~usage:understated);
   let first = List.hd reviews in
   let bad_review key value = evaluate ~observations ~usage
       ~reviews:(change first key value :: List.tl reviews) in
@@ -301,7 +317,14 @@ let evidence_case mode =
         (elements summary "modes") in
     Alcotest.(check int) "a failed run stays in its own denominator" 1
       (J.to_int (field serial "failed"));
-    Alcotest.(check int) "missing orders stay distinct" 5 (J.to_int (field serial "missing"))
+    Alcotest.(check int) "missing orders stay distinct" 5 (J.to_int (field serial "missing"));
+    let failed = List.find (fun row -> string row "mode" = "serial-forks") records in
+    let prior = List.find (fun d -> string d "status" = "answered") (elements failed "deliveries") in
+    let usage = [`Assoc ["request_id", field prior "request_id"; "receipt_ref", `String "ledger";
+                         "attempt_count", `Int 0; "attempts", `List []]] in
+    (match Keeper_fork_evidence_score.evaluate ~case ~observations:records ~reviews:[] ~usage with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "an answered call in a failed arm had zero provider attempts")
 ;;
 
 let () =

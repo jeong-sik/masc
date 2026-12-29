@@ -390,7 +390,8 @@ shows the fields for one review.
 {"case_id":"case-A","candidate_id":"opaque-id","candidate_sha256":"<line digest>","review_id":"review-1","reviewer":"reader-2","rubric":"v1","evidence_ref":"grades/1","blind":true,"decision":"accepted","decided_at":1798506000.5}
 ```
 
-Use `accepted` or `rejected` and UTC Unix seconds for the decision. Retain
+Use `accepted` or `rejected` and UTC Unix seconds for the decision. The
+decision must follow the release of the whole blind batch. Retain
 item-level reasons and evidence at the referenced location. The reviewer
 attests to blindness. The scorer can check links and timing, but cannot
 verify the reviewer's independence or judgment.
@@ -410,7 +411,9 @@ Save these rows in `usage.jsonl`. Use mutually exclusive counts. Subtract
 any cache tokens already included in the provider's input before recording
 uncached input. If the split is unknown, omit the incomplete attempt and
 keep the full attempt count. A documented human review without model calls
-has zero attempts. Keep the source receipts for checking completeness.
+has zero attempts. A complete worker ledger must cover at least the token
+counts reported with the answer, even in an interrupted run. Keep the
+source receipts for checking completeness.
 
 ```sh
 "$probe" --score-evidence case.json observations.jsonl reviews.jsonl usage.jsonl

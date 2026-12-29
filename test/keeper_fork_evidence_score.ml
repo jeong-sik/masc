@@ -36,17 +36,19 @@ let sum values =
     Ok (total + n)) (Ok 0) values
 ;;
 
-type attempt = { provider_id : string; model : string; tokens : int }
+type attempt = { provider_id : string; model : string; input : int; output : int }
 type receipt = { attempts : attempt list; complete : bool }
 
 let attempt row =
-  let fields = ["uncached_input_tokens"; "cache_read_tokens"; "cache_write_tokens"; "output_tokens"] in
-  let* _ = D.object_fields ~context:"attempt" ~required:("provider_request_id" :: "model" :: fields) row in
+  let fields = ["uncached_input_tokens"; "cache_read_tokens"; "cache_write_tokens"] in
+  let* _ = D.object_fields ~context:"attempt"
+      ~required:("provider_request_id" :: "model" :: "output_tokens" :: fields) row in
   let* provider_id = name row "provider_request_id" in
   let* model = name row "model" in
   let* counts = D.decode_list "token counts" (D.required_nonnegative_int_field row) fields in
-  let* tokens = sum counts in
-  Ok {provider_id; model; tokens}
+  let* input = sum counts in
+  let* output = D.required_nonnegative_int_field row "output_tokens" in
+  Ok {provider_id; model; input; output}
 ;;
 
 let receipt row =
@@ -89,6 +91,19 @@ let review case_id row =
 
 type request = { key : string option * string; id : string; ms : float }
 
+let validate_answer receipts id row =
+  let* input = D.required_nullable_int_field row "reported_input_tokens" in
+  let* output = D.required_nullable_int_field row "reported_output_tokens" in
+  let covered total = function None -> true | Some n -> n >= 0 && n <= total in
+  match List.assoc_opt id receipts with
+  | None | Some {complete=false; _} -> Ok ()
+  | Some {complete=true; attempts} ->
+    let* inputs = sum (List.map (fun a -> a.input) attempts) in
+    let* outputs = sum (List.map (fun a -> a.output) attempts) in
+    ensure (attempts <> [] && covered inputs input && covered outputs output)
+      "usage contradicts a delivered answer"
+;;
+
 let request time row =
   let* stage = D.required_nullable_string_field row "stage_id" in
   let* call = name row "call_id" in
@@ -101,9 +116,15 @@ type outcome = Reviewed of review | Pending | Failed | Timed_out | Harness_error
 
 type arm =
   { trial : int; mode : comparison_mode; arm_id : string; setup : string * string * int * float
-  ; ready : float; started : string list; arrivals : string list; outcome : outcome }
+  ; ready : float; released : float; started : string list; arrivals : string list; outcome : outcome }
 
-let observation case reviews row =
+let observation case reviews receipts row =
+  let* _ = D.object_fields ~context:"observation" ~optional:["harness_error"]
+      ~required:["run_id";"loopback_runtime";"requested_max_output_tokens";"case_id";
+                 "manifest_json_sha256";"trial";"position";"mode";"arm_id";"input_ready_at";
+                 "batch_released_at";"worker_starts";"status";"planned_requests";"budget_ms";
+                 "run_elapsed_ms";"last_parent_intake_ms";"candidate_id";"candidate_sha256";
+                 "deliveries"] row in
   let case_id, digest = Trial.identity case in
   let* actual_case = name row "case_id" in
   let* actual_digest = name row "manifest_json_sha256" in
@@ -124,10 +145,16 @@ let observation case reviews row =
   let* arm_id = name row "arm_id" in
   let* ready = number row "input_ready_at" in
   let* elapsed = number row "run_elapsed_ms" in
+  let* released = number row "batch_released_at" in
+  let* () = ensure (released >= ready) "batch released before input" in
   let* planned = D.required_int_field row "planned_requests" in
   let expected = Trial.requests case mode in
   let* () = ensure (planned = List.length expected) "wrong request plan" in
-  let* starts = entries row "worker_starts" (request "worker_start_ms") in
+  let start json =
+    let* _ = D.object_fields ~context:"worker start"
+        ~required:["stage_id";"call_id";"request_id";"worker_start_ms"] json in
+    request "worker_start_ms" json in
+  let* starts = entries row "worker_starts" start in
   let* () = distinct "worker call" (List.map (fun r -> r.key) starts) in
   let* () = ensure (List.for_all (fun r ->
       let stage, call = r.key in
@@ -135,6 +162,9 @@ let observation case reviews row =
       && r.id = Trial.request_id ~arm_id ~stage ~call) starts)
       "worker does not match the scheduled arm, stage and call" in
   let delivery json =
+    let* _ = D.object_fields ~context:"delivery" ~optional:["runtime";"reason"]
+        ~required:["stage_id";"call_id";"request_id";"parent_intake_ms";"parent_queue_receipt";
+                   "status";"reported_input_tokens";"reported_output_tokens"] json in
     let* d = request "parent_intake_ms" json in
     let* () = ensure (d.ms <= elapsed && List.exists (fun r ->
         r.id = d.id && r.key = d.key && r.ms <= d.ms) starts)
@@ -145,6 +175,7 @@ let observation case reviews row =
     | "answered" ->
       let* actual = name json "runtime" in
       let* () = ensure (actual = runtime) "answer came from another runtime" in
+      let* () = validate_answer receipts d.id json in
       Ok (d.id, receipt, true)
     | "failed" -> Ok (d.id, receipt, false)
     | _ -> Error "unexpected delivery outcome" in
@@ -162,7 +193,7 @@ let observation case reviews row =
        | None -> Ok Pending
        | Some review ->
          let* () = ensure (review.digest = hash) "review names a different answer" in
-         let* () = ensure (review.at >= ready +. elapsed /. 1000.
+         let* () = ensure (review.at >= released && review.at >= ready +. elapsed /. 1000.
                           && Float.is_finite ((review.at -. ready) *. 1000.))
              "invalid review time or review predates the answer" in
          Ok (Reviewed review))
@@ -172,7 +203,7 @@ let observation case reviews row =
     | _ -> Error "inconsistent candidate and outcome" in
   let started = List.map (fun r -> r.id) starts in
   let arrivals = List.map (fun (_,receipt,_) -> receipt) deliveries in
-  Ok {trial; mode; arm_id; setup=(run_id, runtime, limit, budget); ready; started; arrivals; outcome}
+  Ok {trial; mode; arm_id; setup=(run_id, runtime, limit, budget); ready; released; started; arrivals; outcome}
 ;;
 
 let decision_ids arm =
@@ -189,7 +220,7 @@ let measure receipts arm =
   let ids = arm.started @ reviewed in
   let found = List.filter_map (fun id -> List.assoc_opt id receipts) ids in
   let attempts = List.concat_map (fun (r : receipt) -> r.attempts) found in
-  let* known = sum (List.map (fun a -> a.tokens) attempts) in
+  let* known = sum (List.concat_map (fun a -> [a.input; a.output]) attempts) in
   let elapsed = match arm.outcome with
     | Reviewed review -> Some ((review.at -. arm.ready) *. 1000.)
     | Pending | Failed | Timed_out | Harness_error -> None in
@@ -228,7 +259,7 @@ let evaluate ~case ~observations ~reviews ~usage =
   let* () = distinct "candidate review" (List.map fst reviews) in
   let* receipts = D.decode_list "usage" receipt usage in
   let* () = distinct "usage receipt" (List.map fst receipts) in
-  let* arms = D.decode_list "observations" (observation case reviews) observations in
+  let* arms = D.decode_list "observations" (observation case reviews receipts) observations in
   let* () = distinct "arm" (List.map (fun r -> r.arm_id) arms) in
   let* () = distinct "trial position" (List.map (fun r -> r.trial,r.mode) arms) in
   let* () = distinct "parent queue receipt" (List.concat_map (fun r -> r.arrivals) arms) in
@@ -249,12 +280,9 @@ let evaluate ~case ~observations ~reviews ~usage =
   let models = List.concat_map (fun (_, (r : receipt)) ->
     List.map (fun a -> a.model) r.attempts) worker_receipts in
   let* () = consistent models "mixed worker models" in
-  let* () = ensure (List.for_all (fun (id, (r : receipt)) ->
-    not (r.complete && r.attempts = [] && List.exists (fun arm ->
-      match arm.outcome with
-      | Reviewed _ | Pending -> List.mem id arm.started
-      | Failed | Timed_out | Harness_error -> false) arms)) worker_receipts)
-      "answered worker did not record any provider attempt" in
+  let* () = ensure (List.for_all (fun arm ->
+      List.for_all (fun other -> arm.trial <> other.trial || arm.released = other.released) arms)
+      arms) "different release times for the same blind batch" in
   let* rows = D.decode_list "measurements" (measure receipts) arms in
   (* Derive every position, including entirely absent trials, from the actual
      execution schedule. Never infer the denominator from successful answers. *)

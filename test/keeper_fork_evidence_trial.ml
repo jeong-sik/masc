@@ -203,7 +203,10 @@ let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
     let error_fields = match outcome with
       | Harness_error detail -> ["harness_error", str detail]
       | Complete _ | Failed_request | Timed_out -> [] in
-    let observation = obj (["run_id", str run_id; "loopback_runtime", str runtime;
+    let run_elapsed_ms = elapsed_ms () in
+    let observation released_at =
+      obj (["run_id", str run_id; "loopback_runtime", str runtime;
+                            "batch_released_at", `Float released_at;
                             "requested_max_output_tokens", int max_output_tokens;
                             "case_id", str case.id; "manifest_json_sha256", str case.digest;
                             "trial", int trial; "position", int position; "mode", str (mode_name mode);
@@ -211,7 +214,7 @@ let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
                             "worker_starts", `List (List.rev !starts);
                             "status", str (status outcome); "planned_requests", int (match mode with
                                   | Single_request -> 1 | Serial_forks | Independent_forks -> fork_jobs);
-                            "budget_ms", `Float (deadline *. 1000.); "run_elapsed_ms", `Float (elapsed_ms ());
+                            "budget_ms", `Float (deadline *. 1000.); "run_elapsed_ms", `Float run_elapsed_ms;
                             "last_parent_intake_ms", optional (fun value -> `Float value) last_parent_ms;
                             "candidate_id", optional (fun (id, _) -> str id) candidate;
                             "candidate_sha256", optional (fun (_, row) -> str (F.digest row)) candidate;
@@ -222,5 +225,6 @@ let run ?deadline_s env ~case ~trial ~run_id ~runtime ~max_output_tokens
   List.filter_map snd arms
   |> List.sort (fun (left, _) (right, _) -> String.compare left right)
   |> List.iter (fun (_, json) -> blind json);
-  List.iter (fun (observation, _) -> record observation) arms
+  let released_at = Eio.Time.now env#clock in
+  List.iter (fun (observation, _) -> record (observation released_at)) arms
 ;;

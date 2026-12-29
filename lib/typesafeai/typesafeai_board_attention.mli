@@ -17,6 +17,19 @@ type judged =
           below its settle floor to the LLM lane. *)
   }
 
+type review_reason = Low_confidence | Comment_relevance
+type settlement = Settle | Review of review_reason
+
+val settlement :
+  floor:float ->
+  confidence:float ->
+  signal:Board_dispatch.board_signal ->
+  Keeper_board_attention_judgment.t ->
+  settlement
+(** Only candidates selected for discovery reach this policy. A positive
+    comment needs the full lane to establish who should act on it. Direct
+    addresses use their ordinary delivery path. *)
+
 val judge_candidate :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   destinations:Typesafeai_config.destinations ->
@@ -24,8 +37,8 @@ val judge_candidate :
   unit ->
   (judged, string) result
 (** Evaluates the current signal with explicit relevant, not_relevant and
-    uncertain choices. Uncertainty is [Needs_review]; the caller compares
-    [confidence] with its floor. Returns [Error] for transport, invalid
+    uncertain choices. Uncertainty is [Needs_review]. For a decision the
+    caller checks {!settlement}. Returns [Error] for transport, invalid
     response or unoffered choice. *)
 
 val judge_candidates :

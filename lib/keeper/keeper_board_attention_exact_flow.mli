@@ -91,8 +91,9 @@ val execute :
   ( Keeper_board_attention_candidate.judgment
   , 'callback_error execution_error )
   result
-(** Ask Jev first when the lane declares an HTTP slot, then walk the prepared
-    slots once. [before_visit] binds a slot before the walk calls it: an HTTP
+(** Ask Jev first when the lane declares an HTTP slot. A positive discovery
+    on a comment, low confidence or uncertainty goes to the prepared slots.
+    [before_visit] binds a slot before the walk calls it: an HTTP
     slot with its flow's receipt before dispatch, a CLI slot before its client
     ([cli_runner], default the real client) runs. [on_advance] records the
     move from a failed slot to the next one the walk calls. An [Error] from

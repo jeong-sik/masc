@@ -179,7 +179,10 @@ let run ~clock ~base_path ~wake ~admit candidates =
            | Error detail -> report candidate detail
            | Ok ({ Jev.assessment = Jev.Needs_review _; _ }) -> ()
            | Ok ({ Jev.assessment = Jev.Decided verdict; confidence; _ } as judged) ->
-             if Float.compare confidence (Typesafeai_config.board_attention_confidence_floor ()) >= 0 then
+             match Jev.settlement ~floor:(Typesafeai_config.board_attention_confidence_floor ())
+                     ~confidence ~signal:candidate.Candidate.signal verdict with
+             | Jev.Review _ -> ()
+             | Jev.Settle ->
                match List.find_opt (fun (c, _) -> String.equal c.Candidate.candidate_id candidate.Candidate.candidate_id) !claimed with
                | None -> ()
                | Some (_, partition) ->

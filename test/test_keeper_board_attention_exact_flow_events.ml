@@ -122,18 +122,19 @@ type jev_run =
   ; exact_output : Yojson.Safe.t
   }
 
-(* Runs the exact flow with Jev switched on and answering [jev_choice], in
-   front of one LLM slot that answers relevant. *)
+(* Run the exact flow with Jev in front of one independently answering slot. *)
 let execute_behind_jev
       ?(jev_confidence = 0.6)
       ?jev_probabilities
+      ?(make_candidate = candidate)
+      ?(answer = judgment_output)
       ~name
       ~jev_choice
       ()
   =
   with_prompt_registry (fun () ->
     run_eio_with_http_pool (fun ~sw ~net ~clock ->
-      let candidate = candidate name in
+      let candidate = make_candidate name in
       let jev =
         Fixture.start_server
           ~sw
@@ -153,7 +154,7 @@ let execute_behind_jev
           ~clock
           (Fixture.Reply
              (Fixture.openai_response
-                (judgment_output ~candidate_id:candidate.candidate_id)))
+                (answer ~candidate_id:candidate.candidate_id)))
       in
       publish_lane [ target (name ^ "-llm") llm.base_url ];
       let prepared =
@@ -311,6 +312,61 @@ let check_judged_by_the_llm_lane label run =
      | Judgment.Not_relevant ->
        Alcotest.failf "%s: the LLM lane's relevant verdict was not the one kept" label)
   | Error _ -> Alcotest.failf "%s: the LLM lane did not complete the flow" label
+;;
+
+let discovery_comment name =
+  let c = candidate name in
+  let comment_id =
+    match Board.Comment_id.of_string "c-1234567890abcdef1234567890abcdef" with
+    | Ok id -> id
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  let signal =
+    { c.signal with
+      kind = Board_dispatch.Board_comment_added { comment_id; parent_id = None }
+    ; title = "A different service's release"
+    ; content = "The team will check its runtime before the next release."
+    }
+  in
+  { c with signal; audience = Board.Thread_participants
+  ; candidate_id = Candidate.candidate_id_of_signal ~keeper_name:c.keeper_name signal }
+;;
+
+let test_comment_requires_a_confirmed_positive () =
+  let answer ~candidate_id =
+    `Assoc ["verdicts", `List [`Assoc
+      [ "candidate_id", `String candidate_id
+      ; "decision", `String "not_relevant"
+      ; "rationale", `String "Another team is checking its own runtime." ]]]
+  in
+  let reviewed =
+    execute_behind_jev ~name:"board-comment-review" ~make_candidate:discovery_comment
+      ~jev_choice:"relevant" ~jev_confidence:0.35
+      ~jev_probabilities:["relevant", 0.57; "not_relevant", 0.41; "uncertain", 0.02]
+      ~answer ()
+  in
+  check_terminal_jev "discovery" ~answer:"comment_review" ~rejudged:(Some "not_relevant") reviewed;
+  check_terminal_provenance "discovery" reviewed (expected_jev_provenance reviewed);
+  (match reviewed.result with
+   | Ok ({ Candidate.verdict = { decision = Judgment.Not_relevant; _ }
+         ; source = Candidate.Exact_attempt _; _ } as result) ->
+     Alcotest.(check bool) "only the full verdict becomes the durable judgment" true
+       (reviewed.exact_output = Candidate.judgment_to_yojson result)
+   | Ok _ | Error _ -> Alcotest.fail "a tentative comment would have woken its reader");
+  let confirmed =
+    execute_behind_jev ~name:"board-comment-confirm" ~make_candidate:discovery_comment
+      ~jev_choice:"relevant" ~jev_confidence:1.
+      ~jev_probabilities:["relevant", 1.; "not_relevant", 0.; "uncertain", 0.] ()
+  in
+  check_judged_by_the_llm_lane "confirmed discovery" confirmed;
+  check_terminal_jev "confirmed discovery" ~answer:"comment_review" ~rejudged:(Some "relevant") confirmed;
+  let negative =
+    execute_behind_jev ~name:"board-comment-negative" ~make_candidate:discovery_comment
+      ~jev_choice:"not_relevant" ~jev_confidence:1.
+      ~jev_probabilities:["relevant", 0.; "not_relevant", 1.; "uncertain", 0.] ()
+  in
+  Alcotest.(check int) "unrelated comments take no full slot" 0 negative.llm_posts;
+  check_terminal_jev "unrelated comment" ~answer:"not_relevant" ~rejudged:None negative
 ;;
 
 let test_jev_confident_not_relevant_is_kept () =
@@ -1246,6 +1302,8 @@ let suites =
             "a relevant Jev answer is kept"
             `Quick
             test_jev_relevant_is_kept
+      ; Alcotest.test_case "discovered comment needs full confirmation before delivery" `Quick
+            test_comment_requires_a_confirmed_positive
       ; Alcotest.test_case
             "a confident not-relevant Jev answer is kept"
             `Quick

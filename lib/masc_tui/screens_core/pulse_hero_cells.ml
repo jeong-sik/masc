@@ -127,35 +127,27 @@ let disk_alert t =
       Some (status t token (marked Glyph.Warning_triangle (name ^ used)))
   | Some _ | None -> None
 
-(* The turns of every company added up. The series end at the same hour, and a
-   shorter one starts later. *)
+(* Only join complete series when roster size and count agree with the scorecard. *)
 let fleet_trend t =
-  if List.exists (fun (group : Keeper_companies.company_group) -> not group.turns_complete)
-       t.groups
-  then [||]
-  else
-  let series =
-    List.map
-      (fun (group : Keeper_companies.company_group) ->
-        Array.of_list group.sparkline_24h)
-      t.groups
+  let groups = t.groups in
+  let complete (group : Keeper_companies.company_group) =
+    group.turns_complete && List.length group.sparkline_24h = Wire_turn_pulse.pulse_window_slots_24h
   in
-  let hours = List.fold_left (fun n one -> Int.max n (Array.length one)) 0 series in
-  Array.init hours (fun hour ->
-      let seen =
-        List.filter_map
-          (fun one ->
-            let at = hour - (hours - Array.length one) in
-            if at >= 0 && Float.is_finite one.(at) then Some one.(at) else None)
-          series
-      in
-      match seen with
-      | [] -> Chart.Series.Unread
-      | _ :: _ ->
-          let sum =
-            List.fold_left (fun sum v -> sum +. Float.max 0.0 v) 0.0 seen
-          in
-          if sum > 0.0 then Chart.Series.Value sum else Chart.Series.Zero)
+  let sum f =
+    List.fold_left (fun n (group : Keeper_companies.company_group) -> n + f group) 0 groups
+  in
+  match Observed.to_option t.hero.turns_24h, Observed.to_option t.hero.turns_coverage with
+  | Some total, Some coverage
+    when not (Observed.is_stale t.hero.turns_coverage)
+         && List.for_all complete groups
+         && sum (fun g -> List.length g.keepers) = coverage.target_keepers
+         && sum (fun g -> g.turns_24h) = total ->
+      let counts = Array.make Wire_turn_pulse.pulse_window_slots_24h 0. in
+      List.iter (fun (group : Keeper_companies.company_group) ->
+        List.iteri (fun i n -> counts.(i) <- counts.(i) +. n) group.sparkline_24h)
+        groups;
+      Array.map (fun n -> if n > 0. then Chart.Series.Value n else Chart.Series.Zero) counts
+  | Some _, Some _ | None, _ | _, None -> [||]
 
 let heap t =
   match t.model.server_identity.health with

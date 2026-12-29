@@ -379,7 +379,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(gap.sparklineData[1]![1]).toBe(0)
     expect(group(makeKeeper({ name: 'a' })).observedTurns).toBeNull()
     const keepers = observedValue([a])
-    const costs = observedAbsent<readonly never[]>()
+    const costs = observedAbsent()
     const shell = {
       generated_at: null, version: null, project: null, configured_keepers: 2, groups: [],
       scorecard: {
@@ -394,7 +394,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatObserved(card.value)).toBe('0')
     expect(card.exactTooltip).toContain('1/2')
     expect(card.exactTooltip).toContain('10분')
-    const error = { kind: 'server' as const, status: 503, message: 'unavailable', retryable: true }
+    const error = { kind: 'server' as const, status: 503, code: null, message: 'unavailable', retryable: true }
     const failed = buildPulseKpis({ shell: observedFailed(error), keepers, costs })[2]!
     expect(failed.value.kind).toBe('failed')
     const retained = buildPulseKpis({

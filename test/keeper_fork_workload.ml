@@ -77,8 +77,13 @@ type model =
   { source : [ `Loopback | `Fixture ]
   ; question : int -> F.input -> F.input
   ; compute : base_path:string -> S.row -> (F.draft, R.failure) result
-  ; correct : S.row -> F.draft -> bool
+  ; correct : (S.row -> F.draft -> bool) option
   }
+
+type reply = Answer of F.draft | Failed of string
+
+type delivery =
+  { request_id : string; source : F.source; ticket : int64; receipt : string; reply : reply }
 
 type result_counts =
   { joined : int
@@ -97,9 +102,12 @@ let run_deadline_s ~jobs ~delay ~spacing ~uses_model =
   60. +. float jobs *. (spacing +. if uses_model then 120. else 2. *. delay)
 ;;
 
-let run ?(emit=print_endline) ?model ?deadline_s env ~jobs ~delay ~spacing ~varied ~trial dependencies =
+let run ?(emit=print_endline) ?(observe_delivery=ignore) ?model ?deadline_s env
+    ~jobs ~delay ~spacing ~varied ~trial dependencies =
+  (* A caller's remaining budget includes the next workspace setup. *)
+  let started = Mtime_clock.counter () in
   let dir = Filename.temp_dir "bench-forks-" ".workspace" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () -> Fs_compat.remove_tree dir)) (fun () ->
     let directory = Filename.concat dir ".masc" in
     Unix.mkdir directory 0o700;
     let db = ok (S.open_store ~directory) in
@@ -107,7 +115,7 @@ let run ?(emit=print_endline) ?model ?deadline_s env ~jobs ~delay ~spacing ~vari
     let wall = Eio.Time.now clock and timer = Mtime_clock.counter () in
     let elapsed () = Mtime.Span.to_float_ns (Mtime_clock.count timer) /. 1e9 in
     let now () = wall +. elapsed () in
-    let correct = ref 0 and errors = ref 0 and prompt = ref 0 and output = ref 0 in
+    let correct = ref 0 and wrong = ref 0 and errors = ref 0 and prompt = ref 0 and output = ref 0 in
     let unreported = ref 0 in
     let service_starts = Hashtbl.create jobs in
     let next_for_key = Hashtbl.create jobs and durations = Hashtbl.create jobs in
@@ -159,21 +167,25 @@ let run ?(emit=print_endline) ?model ?deadline_s env ~jobs ~delay ~spacing ~vari
       let queued = now () in
       Hashtbl.replace delivered row.id queued;
       if Hashtbl.length delivered = jobs then complete := Some (queued, Sys.time (), !reads);
+      let observe reply =
+        observe_delivery {request_id=row.id;source=row.input.source;ticket=row.ticket;receipt;reply} in
       (match row.phase, row.settled with
        | Ready (Proposed answer),Some (seq,_) ->
          (match model with
           | None -> if answer.text=row.id then incr correct else report "different draft"
           | Some m ->
-            if m.correct row answer then incr correct;
+            Option.iter (fun check -> if check row answer then incr correct else incr wrong) m.correct;
             Option.iter (fun n -> prompt := !prompt + n) answer.input_tokens;
             Option.iter (fun n -> output := !output + n) answer.output_tokens;
             if Option.is_none answer.input_tokens || Option.is_none answer.output_tokens
             then incr unreported);
-         steps := seq :: !steps
-       | Ready (Failed _),Some (seq,_) when Option.is_some model ->
+         steps := seq :: !steps;
+         observe (Answer answer)
+       | Ready (Failed why),Some (seq,_) when Option.is_some model ->
          incr errors;
          incr unreported;
-         steps := seq :: !steps
+         steps := seq :: !steps;
+         observe (Failed why)
        | _ -> report "unexpected terminal state");
       Ok receipt in
     let io : R.io = {run=(fun f -> incr reads; Eio_unix.run_in_systhread f)} in
@@ -186,8 +198,10 @@ let run ?(emit=print_endline) ?model ?deadline_s env ~jobs ~delay ~spacing ~vari
       match model with None -> original | Some m -> m.question i original) in
     let start = elapsed () in
     let cpu = Sys.time () in
-    let timeout = Option.value deadline_s
-        ~default:(run_deadline_s ~jobs ~delay ~spacing ~uses_model:(Option.is_some model)) in
+    let timeout = match deadline_s with
+      | None -> run_deadline_s ~jobs ~delay ~spacing ~uses_model:(Option.is_some model)
+      | Some budget -> budget -. Mtime.Span.to_float_ns (Mtime_clock.count started) /. 1e9 in
+    if timeout <= 0. then raise Eio.Time.Timeout;
     Eio.Time.with_timeout_exn clock timeout (fun () ->
       Eio.Switch.run (fun sw ->
         (if spacing = 0. then (
@@ -240,7 +254,7 @@ let run ?(emit=print_endline) ?model ?deadline_s env ~jobs ~delay ~spacing ~vari
     if ok (S.owners db) <> [] then failwith "replay queued another job";
     let answered = jobs - !errors in
     let result = {joined=List.length rows;elapsed_ms=elapsed;peak_active= !peak;
-                  answered;correct= !correct;wrong=answered - !correct;
+                  answered;correct= !correct;wrong= !wrong;
                   failed= !errors;input_tokens= !prompt;output_tokens= !output;missing_usage= !unreported} in
     let rate n = float n *. 1000. /. elapsed in
     let workload = match model with
@@ -289,6 +303,10 @@ let comparison_orders =
    |]
 ;;
 
+let comparison_order ~trial =
+  comparison_orders.((trial - 1) mod Array.length comparison_orders)
+;;
+
 type comparison_outcome = Measured of result_counts | Deadline_expired
 
 let compare_trial ~record ~model_for env ~sources ~trial =
@@ -309,6 +327,5 @@ let compare_trial ~record ~model_for env ~sources ~trial =
     in
     record ~position:(position + 1) ~mode ~requests:jobs outcome
   in
-  let order = comparison_orders.((trial - 1) mod Array.length comparison_orders) in
-  List.iteri run_mode order
+  List.iteri run_mode (comparison_order ~trial)
 ;;

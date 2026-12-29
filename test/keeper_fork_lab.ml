@@ -12,10 +12,22 @@ let runtime_id = "lab.local-fork"
 
 let require = function Ok x -> x | Error why -> failwith why
 
-let runtime ~base_path ~port =
+let configure_runtime ~base_path ~port ~request_max_tokens =
   if port < 1 || port > 65535 then invalid_arg "invalid loopback port";
+  let max_output_tokens = Option.value request_max_tokens ~default:64 in
+  let request_limit = match request_max_tokens with
+    | None -> ""
+    | Some limit -> Printf.sprintf ", max-tokens = %d" limit in
   let catalog =
-    "[[models]]\nmodel_id=\"local-fork\"\nprovider_name=\"lab\"\nbase=\"openai_chat\"\nmax_context_tokens=4096\nmax_output_tokens=64\nsupports_tools=true\nsupports_native_streaming=false\n" in
+    Printf.sprintf {|[[models]]
+model_id="local-fork"
+provider_name="lab"
+base="openai_chat"
+max_context_tokens=4096
+max_output_tokens=%d
+supports_tools=true
+supports_native_streaming=false
+|} max_output_tokens in
   Agent_core.Llm_provider.Model_catalog.of_toml_string ~source:"fork-test" catalog
     |> require |> (fun models -> Agent_core.Llm_provider.Catalog_snapshot.publish
       (Masc_test_deps.admit_catalogs ~models:(Some models)));
@@ -29,14 +41,16 @@ protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
 max-concurrent = 4
 [runtime.orders.main]
-steps = [{ service = "lab", model = "local-fork" }]
+steps = [{ service = "lab", model = "local-fork"%s }]
 [runtime.services.lab.models.local-fork]
 max-context = 4096
 tools-support = true
 streaming = false
-|} port);
+|} port request_limit);
   (match Runtime.init_default ~config_path:path with Ok () -> () | Error why -> failwith why)
 ;;
+
+let runtime ~base_path ~port = configure_runtime ~base_path ~port ~request_max_tokens:None
 
 type t =
   { base_path:string; config:Workspace.config; uid:Keeper_id.Uid.t

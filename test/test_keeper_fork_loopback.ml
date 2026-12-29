@@ -1,6 +1,6 @@
 (** Optional loopback measurement. This is an executable, not a test run
-    by the test alias. It uses synthetic inputs, the isolated walk and a
-    temporary test operator. No connector, user workspace or external URL. *)
+    by the test alias. It uses the isolated walk, a temporary test operator,
+    and the caller's loopback provider. Evidence mode reads a frozen manifest. *)
 open Masc
 open Keeper_fork_workload
 
@@ -11,22 +11,23 @@ let code ~trial call =
   "KF" ^ String.uppercase_ascii (String.sub hash 0 7)
 ;;
 
+let compute ~config_dir ~base_path (r:S.row) =
+  let recheck () =
+    match Eio_unix.run_in_systhread (fun () -> S.can_compute r.database r) with
+    | Ok true -> Ok ()
+    | Ok false -> Error R.Reservation_released
+    | Error e -> Error (R.Reservation_unavailable (S.describe e)) in
+  Keeper_fork_walk.For_testing.run ~base_path ~config_dir:(Some config_dir) ~recheck r.input
+;;
+
 let worker ~config_dir ~question ~expected =
-  let compute ~base_path (r:S.row) =
-    let recheck () =
-      match Eio_unix.run_in_systhread (fun () -> S.can_compute r.database r) with
-      | Ok true -> Ok ()
-      | Ok false -> Error R.Reservation_released
-      | Error e -> Error (R.Reservation_unavailable (S.describe e)) in
-    Keeper_fork_walk.For_testing.run ~base_path ~config_dir:(Some config_dir)
-      ~recheck r.input in
   let correct (r:S.row) (answer:F.draft) =
     match r.input.source with
     | Thought t ->
         answer.runtime = Keeper_fork_lab.runtime_id
         && matches_codes ~expected:(expected t.call) answer.text
     | Dialogue _ | Panel _ | Panel_delivery _ -> false in
-  {source=`Loopback;question;compute;correct}
+  {source=`Loopback;question;compute=compute ~config_dir;correct=Some correct}
 ;;
 
 let question ~subject ~context (input : F.input) =
@@ -93,15 +94,53 @@ let run_comparison ~env ~config_dir ~jobs ~trials =
   done
 ;;
 
+let with_evidence_output ~env ~config_dir ~case ~blind_output ~max_output_tokens ~trials =
+  let worker prepare =
+    let question index input =
+      let prepared : F.input = prepare index input in
+      question ~subject:prepared.subject ~context:prepared.context prepared in
+    {source=`Loopback;question;compute=compute ~config_dir;correct=None} in
+  let new_candidate_id () = Random_id.prefixed ~prefix:"candidate-" ~bytes:16 in
+  let run_id = Random_id.prefixed ~prefix:"fork-evidence-" ~bytes:16 in
+  let write output json =
+    Yojson.Safe.to_channel output json;
+    Out_channel.output_char output '\n';
+    Out_channel.flush output in
+  let record observation =
+    match observation with
+    | `Assoc fields ->
+      write stdout (`Assoc (["run_id", `String run_id; "loopback_runtime", `String Keeper_fork_lab.runtime_id;
+                            "requested_max_output_tokens", `Int max_output_tokens] @ fields))
+    | _ -> failwith "expected a trial observation object" in
+  let output = Out_channel.open_gen [Open_wronly; Open_creat; Open_excl; Open_binary]
+      0o600 blind_output in
+  Fun.protect ~finally:(fun () -> Out_channel.close output) @@ fun () ->
+  for trial = 1 to trials do
+    Keeper_fork_evidence_trial.run env ~case ~trial ~new_candidate_id ~worker ~record
+      ~blind:(write output)
+  done
+;;
+
+type workload = Series of int | Comparison of int | Evidence of Keeper_fork_evidence_trial.t * string
+
 let () =
-  let compare, port, jobs, trials =
+  let port, trials, max_output_tokens, run =
     match Array.to_list Sys.argv with
-    | [ _; port; jobs; trials ] -> false, port, jobs, trials
-    | [ _; port; jobs; trials; "--compare" ] -> true, port, jobs, trials
-    | _ -> invalid_arg "expected PORT JOBS TRIALS [--compare]"
+    | [ _; port; jobs; trials ] -> port, trials, 64, Series (int_of_string jobs)
+    | [ _; port; jobs; trials; "--compare" ] -> port, trials, 64, Comparison (int_of_string jobs)
+    | [ _; port; trials; "--evidence"; manifest; blind_output; max_output_tokens ] ->
+      let case = match Keeper_fork_evidence_trial.of_json (Yojson.Safe.from_file manifest) with
+        | Ok case -> case
+        | Error why -> invalid_arg why in
+      port, trials, int_of_string max_output_tokens, Evidence (case, blind_output)
+    | _ -> invalid_arg "expected PORT JOBS TRIALS [--compare] or PORT TRIALS --evidence MANIFEST BLIND_JSONL MAX_OUTPUT_TOKENS"
   in
-  let port = int_of_string port and jobs = int_of_string jobs and trials = int_of_string trials in
-  if port < 1 || port > 65535 || jobs < 1 || trials < 1 then invalid_arg "invalid benchmark arguments";
+  let port = int_of_string port and trials = int_of_string trials in
+  if port < 1 || port > 65535 || trials < 1 || max_output_tokens < 1 || max_output_tokens >= 4096
+  then invalid_arg "invalid benchmark arguments";
+  (match run with
+   | Series jobs | Comparison jobs when jobs < 1 -> invalid_arg "expected at least one job"
+   | Series _ | Comparison _ | Evidence _ -> ());
   let base_path = Filename.temp_dir "fork-run-" ".lab" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -114,9 +153,15 @@ let () =
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1 |> require;
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Prompt_defaults.init ();
-  Keeper_fork_lab.runtime ~base_path ~port;
+  let request_max_tokens = match run with
+    | Evidence _ -> Some max_output_tokens
+    | Series _ | Comparison _ -> None in
+  Keeper_fork_lab.configure_runtime ~base_path ~port ~request_max_tokens;
   let config_dir = Filename.concat base_path "settings" in
   Fs_compat.mkdir_p config_dir;
-  let run = if compare then run_comparison else run_series in
-  run ~env ~config_dir ~jobs ~trials
+  match run with
+  | Series jobs -> run_series ~env ~config_dir ~jobs ~trials
+  | Comparison jobs -> run_comparison ~env ~config_dir ~jobs ~trials
+  | Evidence (case, blind_output) ->
+    with_evidence_output ~env ~config_dir ~case ~blind_output ~max_output_tokens ~trials
 ;;

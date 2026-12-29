@@ -16,12 +16,14 @@ type service = {
   answer : (unit -> (string, string) result) ref;
 }
 
+let initial_key = "offline"
+
 let with_studio act =
   Eio_main.run (fun env ->
       ok (Radio_voices.Master.in_a_folder (fun folder ->
           let supplied = Filename.concat folder "fixture" in
           Out_channel.with_open_gen [ Open_creat; Open_excl; Open_wronly ] 0o600 supplied
-            (fun out -> output_string out "offline");
+            (fun out -> output_string out initial_key);
           let service = {
             replace_key = (fun key -> Out_channel.with_open_bin supplied (fun out -> output_string out key));
             calls = ref 0; number = ref "firstVoiceId"; answer = ref (fun () -> Ok line)

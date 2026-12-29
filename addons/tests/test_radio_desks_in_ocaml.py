@@ -370,7 +370,8 @@ class DesksInOcaml(unittest.TestCase):
         retry = self.broadcast("sangsu", "good", "new-key")
         steps = [health, self.broadcast("sangsu", "invalid_key", "first"), health,
                  self.broadcast("other", "good", "second"), health, ["write", str(station.key), "replacement"],
-                 health, retry, health, retry, health]
+                 health, ["write", str(station.key), "a secret"], health,
+                 ["write", str(station.key), "replacement"], health, retry, health, retry, health]
         with station.service() as address:
             answers = ocaml_visit(self.driver, station, address, None, 500_000, steps)
         snapshots = []
@@ -378,7 +379,7 @@ class DesksInOcaml(unittest.TestCase):
             answer = answers[index]
             self.assertEqual((answer["changed"], answer["reads only"]), ("nothing", True))
             snapshots.append(answer["ok"])
-        initial, refused, skipped, rotated, restored, cached = snapshots
+        initial, refused, skipped, rotated, original, observed, restored, cached = snapshots
         self.assertEqual(initial, {"elevenlabs_key": "untested", "latest_render": None, "engines": []})
         self.assertEqual(refused["elevenlabs_key"], "rejected")
         engines = {item["engine"]: item for item in refused["engines"]}
@@ -388,6 +389,8 @@ class DesksInOcaml(unittest.TestCase):
             latest = item["latest_render"]
             self.assertEqual((latest["requested"], latest["used"], latest["fallback"]), ("flash", "runtime", True))
         self.assertEqual(rotated["elevenlabs_key"], "untested")
+        self.assertEqual(original, skipped)  # Health reads alone cannot reset a refusal.
+        self.assertEqual(observed, rotated)
         self.assertEqual(restored["elevenlabs_key"], "accepted")
         self.assertEqual((restored["latest_render"]["used"], restored["latest_render"]["fallback"]), ("flash", False))
         self.assertEqual(cached, restored)

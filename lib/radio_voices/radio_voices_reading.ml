@@ -44,7 +44,7 @@ let create env voices =
   { env; voices; health = Health.create ~now; rests = Hashtbl.create 16 }
 
 let voices t = t.voices
-let health t = Health.snapshot t.health (Eleven.key_id (Eleven.service t.health t.voices.eleven))
+let health t = Health.snapshot t.health (Eleven.configured_key t.voices.eleven)
 
 let limits (station : Config.t) = {
   service = {

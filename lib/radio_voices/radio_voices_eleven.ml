@@ -43,8 +43,11 @@ type service = {
   credentials : (string * Health.key, refusal) result;
 }
 
+let configured_key config = Result.to_option (key config) |> Option.map Health.fingerprint
+
 let service health config =
-  let credentials = Result.map (fun secret -> secret, Health.key secret) (key config) in
+  let credentials = Result.map
+    (fun secret -> secret, Health.activate health (Health.fingerprint secret)) (key config) in
   { config; health; credentials }
 
 let key_id service = Result.to_option service.credentials |> Option.map snd

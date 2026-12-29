@@ -405,6 +405,26 @@ it('refuses unverified or excessive health data without presenting a provider re
   expect(calls.map(call => call.action)).toEqual(['health', 'health', 'health', 'health'])
 })
 
+it.each([401, 403, 'demoted'] as const)('removes an existing observation when access is lost (%s)', async denial => {
+  let allowed = true
+  const calls = stub(() => {
+    if (allowed || denial === 'demoted') return voiceHealth
+    return Response.json({ error: 'fixture access refused' }, { status: denial })
+  })
+  const screen = mount()
+  fireEvent.click(screen.getByRole('button', { name: /음성 합성 상태/ }))
+  await screen.findByText(/HTTP 401/)
+  allowed = false
+  if (denial === 'demoted') {
+    act(() => { authSession.value = makeSignedInSession({ role: 'worker' }) })
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: '상태 새로고침' }))
+  }
+  await waitFor(() => expect(screen.queryByRole('region', { name: '방송 음성 합성 기록' })).toBeNull())
+  expect(screen.queryByText(/키가 거부됐습니다/)).toBeNull()
+  expect(calls).toHaveLength(denial === 'demoted' ? 1 : 2)
+})
+
 it('drops a late health result after an account switch', async () => {
   let answer!: (data: unknown) => void
   const calls = stub(() => new Promise(resolve => { answer = resolve }))

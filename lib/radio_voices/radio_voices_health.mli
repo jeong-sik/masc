@@ -5,10 +5,13 @@ type t
 
 val create : now:(unit -> float) -> t
 
+type fingerprint
 type key
-(** An in-memory identity. It is never part of the report. *)
+(** One uninterrupted use of a credential by this station. Rotating away
+    and back starts a new use, even when the secret is identical. *)
 
-val key : string -> key
+val fingerprint : string -> fingerprint
+val activate : t -> fingerprint -> key
 val equal_key : key -> key -> bool
 val admit : t -> key -> bool
 (** A different key starts with no verdict. The same explicitly rejected
@@ -41,6 +44,6 @@ val rendered :
 (** Record a fresh rendering. Cache hits and private auditions cannot attest
     to a new recording for this station. *)
 
-val snapshot : t -> key option -> Yojson.Safe.t
+val snapshot : t -> fingerprint option -> Yojson.Safe.t
 (** Read the observations for the operator. Looking at the currently
     configured key changes no verdict and makes no network request. *)

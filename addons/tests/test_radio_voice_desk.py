@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 from io import BytesIO
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from pathlib import Path
 import sys
 import tempfile
@@ -192,7 +192,8 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_late_refusal_cannot_disable_the_new_key(self):
         health = self.voices.health
-        previous = health.begin(self.key.return_value)
+        first_key = self.key.return_value
+        previous = health.begin(first_key)
         self.assertFalse(self.voice._cooling(previous))
         self.key.return_value = "replacement"
         current = health.begin(self.key.return_value)
@@ -207,6 +208,29 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["elevenlabs_key"], "accepted")
         self.assertEqual(result, recovered)
         self.assertIsNotNone(health.begin(self.key.return_value))
+        # Return to the same key while a request from its first use is still outstanding.
+        self.key.return_value = first_key
+        restored = health.begin(first_key)
+        self.assertFalse(self.voice._cooling(restored))
+        health.accepted(restored)
+        health.rendered(Engine.FLASH, Engine.FLASH)
+        before = await self.invoke("health")
+        self.voice._rest(previous, 120.0)
+        health.failed(Engine.FLASH, Reason.INVALID_KEY, tag=previous, status=401)
+        self.assertEqual(await self.invoke("health"), before)
+        self.assertFalse(self.voice._cooling(restored))
+        self.assertIsNotNone(health.begin(first_key))
+
+    async def test_transport_timeout_including_a_wrapped_connection_timeout(self):
+        self.config.voices_path.write_text('{"default":"privateVoiceId2"}')
+        for failure, expected in ((TimeoutError(), "timeout"), (URLError(TimeoutError()), "timeout"),
+                                  (URLError(ConnectionRefusedError()), "connection")):
+            with self.subTest(failure=failure), patch("voice.urllib.request.urlopen", side_effect=failure):
+                dest = self.root / "trial.mp3"
+                self.assertFalse(self.voice._synth_elevenlabs_sync("reporter", "words", dest, "ko"))
+                seen = await self.invoke("health")
+                self.assertEqual(seen["engines"][0]["failure"]["reason"], expected)
+                self.assertEqual(seen["elevenlabs_key"], "untested")
 
     async def test_an_in_flight_transport_failure_does_not_cover_a_new_success(self):
         self.config.voices_path.write_text('{"default":"privateVoiceId2"}')

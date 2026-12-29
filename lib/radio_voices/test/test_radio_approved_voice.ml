@@ -85,7 +85,7 @@ let withdrawn ~folder service settings prepare _capture =
   in
   Alcotest.(check (list string)) "no recording installed" [] recordings
 
-let late_failure () =
+let late_failure ~restore () =
   with_studio (fun ~folder:_ service studio ->
     let settings = station () in
     let capture words =
@@ -97,6 +97,9 @@ let late_failure () =
       service.replace_key "replacement";
       service.answer := (fun () -> Ok line);
       ignore (taken (capture "After rotation"));
+      if restore then (
+        service.replace_key initial_key;
+        ignore (taken (capture "After restoring the first key")));
       Error "the old socket closed");
     let _, failures = capture "Before rotation" in
     let old = List.find (fun (failure : Reading.failure) -> failure.by = Some R_turbo) failures in
@@ -109,12 +112,13 @@ let late_failure () =
     Alcotest.(check bool) "success remains the last result" true
       (member "last_success_at" turbo <> `Null && member "failure" turbo = `Null);
     ignore (taken (capture "A third line"));
-    Alcotest.(check int) "the new key can still record" 3 !(service.calls))
+    Alcotest.(check int) "the new key can still record" (if restore then 4 else 3) !(service.calls))
 
 let () =
   let case name run = Alcotest.test_case name `Quick (recording run) in
   Alcotest.run "approved voice" [
-    "recording", [ Alcotest.test_case "old credential fails after the new one records" `Quick late_failure;
+    "recording", [ Alcotest.test_case "old credential fails after the new one records" `Quick (late_failure ~restore:false);
+                   Alcotest.test_case "failures cannot cross a return to the original key" `Quick (late_failure ~restore:true);
                    case "changing a shared voice during and after a recording" changed;
                    case "a damaged file cannot wake a resting service" damaged;
                    case "withdrawal during synthesis leaves no recording" withdrawn ] ]

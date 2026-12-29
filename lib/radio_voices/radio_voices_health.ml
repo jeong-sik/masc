@@ -1,9 +1,10 @@
 module Laws = Radio_voices_laws
 module Digest = Digestif.SHA256
 
-type key = Digest.t
-let key secret = Digest.digest_string secret
-let equal_key = Digest.equal
+type fingerprint = Digest.t
+type key = { fingerprint : fingerprint; generation : int }
+let fingerprint secret = Digest.digest_string secret
+let equal_key a b = a.generation = b.generation && Digest.equal a.fingerprint b.fingerprint
 
 type detail = Invalid_key | Quota | Voice_not_found | Unspecified
 
@@ -57,12 +58,19 @@ let same t key = Option.exists (equal_key key) t.active
 
 let is_current t key = Mutex.protect t.lock (fun () -> same t key)
 
-let admit t key =
+let activate t fingerprint =
   Mutex.protect t.lock (fun () ->
-    if not (same t key) then (
+    match t.active with
+    | Some current when Digest.equal current.fingerprint fingerprint -> current
+    | (Some _ | None) as previous ->
+      let generation = match previous with None -> 0 | Some key -> key.generation + 1 in
+      let key = { fingerprint; generation } in
       t.active <- Some key;
-      t.credential <- Untested);
-    t.credential <> Rejected)
+      t.credential <- Untested;
+      key)
+
+let admit t key =
+  Mutex.protect t.lock (fun () -> same t key && t.credential <> Rejected)
 
 let accepted t key =
   Mutex.protect t.lock (fun () ->
@@ -122,7 +130,7 @@ let snapshot t key : Yojson.Safe.t =
   let credential, latest, entries = Mutex.protect t.lock (fun () ->
     let state = match key with
       | None -> "missing"
-      | Some id when not (same t id) -> "untested"
+      | Some id when not (Option.exists (fun k -> Digest.equal k.fingerprint id) t.active) -> "untested"
       | Some _ -> (match t.credential with
           | Untested -> "untested" | Accepted -> "accepted" | Rejected -> "rejected"
           | Unconfirmed -> "unconfirmed") in

@@ -90,8 +90,13 @@ def bounded_settings(value, ceilings: dict):
     return profiles, limits
 
 
-def job_request(value) -> dict:
-    args = fields(value, {"request_id", "profile", "argv"}, {"inputs", "outputs"})
+def job_request(value, *, group_request: str | None = None) -> dict:
+    identifier = "name" if group_request is not None else "request_id"
+    args = fields(value, {identifier, "profile", "argv"}, {"inputs", "outputs"})
+    request_id = label(args[identifier], identifier)
+    if group_request is not None:
+        # Neither component can contain a slash. A single job cannot claim a member's ID.
+        request_id = f"{group_request}/{request_id}"
     argv = args["argv"]
     if (not isinstance(argv, list) or not argv or not argv[0]
             or any(not isinstance(arg, str) or "\0" in arg for arg in argv)
@@ -128,10 +133,20 @@ def job_request(value) -> dict:
     if len(set(outputs)) != len(outputs):
         raise Refusal("duplicate output file")
     return {
-        "request_id": label(args["request_id"], "request ID"),
+        "request_id": request_id,
         "profile": label(args["profile"], "profile"),
         "argv": argv, "inputs": decoded, "outputs": outputs,
     }
+
+
+def group_outcome(members: list[sqlite3.Row]) -> Result | None:
+    if any(row["phase"] != Phase.FINISHED for row in members):
+        return None
+    outcomes = {Result(row["outcome"]) for row in members}
+    for outcome in (Result.UNKNOWN, Result.FAILED, Result.CANCELLED):
+        if outcome in outcomes:
+            return outcome
+    return Result.SUCCEEDED
 
 
 class Jobs:
@@ -173,6 +188,19 @@ class Jobs:
             );
             CREATE INDEX IF NOT EXISTS jobs_pending_completion ON jobs(owner)
                 WHERE phase='finished' AND notify_retained=0;
+            CREATE TABLE IF NOT EXISTS job_groups (
+                id TEXT PRIMARY KEY,
+                owner TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                UNIQUE(owner, request_id)
+            );
+            CREATE TABLE IF NOT EXISTS group_members (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+                group_id TEXT NOT NULL REFERENCES job_groups(id),
+                name TEXT NOT NULL,
+                UNIQUE(group_id, name)
+            );
             CREATE TABLE IF NOT EXISTS files (
                 job TEXT NOT NULL REFERENCES jobs(id),
                 name TEXT NOT NULL,
@@ -266,6 +294,26 @@ class Jobs:
             return {"revision": row["revision"], "settings": json.loads(row["value"]),
                     "ceilings": self.ceilings}
 
+    def available_profiles(self) -> dict:
+        with self.changed:
+            reserved = self.db.execute("""
+                SELECT COALESCE(sum(cpus), 0), COALESCE(sum(memory_mib), 0)
+                FROM jobs WHERE phase IN (?, ?)
+            """, (Phase.RUNNING, Phase.RELEASING)).fetchone()
+            return {
+                "profiles": [{"name": name, **vars(profile)} for name, profile in sorted(self.profiles.items())],
+                "capacity": {
+                    "max_cpus": self.max_cpus, "max_memory_mib": self.max_memory_mib,
+                    "max_queued": self.max_queued, "queue_slots": self.queue_slots(),
+                    "available_cpus": max(0, self.max_cpus - reserved[0]),
+                    "available_memory_mib": max(0, self.max_memory_mib - reserved[1]),
+                },
+            }
+
+    def queue_slots(self) -> int:
+        queued = self.db.execute("SELECT count(*) FROM jobs WHERE phase=?", (Phase.QUEUED,)).fetchone()[0]
+        return max(0, self.max_queued - queued)
+
     def apply_settings(self, value: dict):
         profiles, limits = bounded_settings(value, self.ceilings)
         self.profiles = profiles
@@ -307,51 +355,124 @@ class Jobs:
             )],
         }
 
+    def enqueue(self, owner: str, request: dict) -> str:
+        profile = self.profiles.get(request["profile"])
+        if profile is None:
+            raise Refusal("unknown compute profile")
+        body = canonical(request)
+        job = uuid4().hex
+        self.db.execute("""
+            INSERT INTO jobs(id,owner,request_id,digest,request,profile,profile_config,cpus,memory_mib,phase)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
+        """, (job, owner, request["request_id"], sha256(body.encode()).hexdigest(), body, request["profile"],
+              canonical(vars(profile)), profile.cpus, profile.memory_mib, Phase.QUEUED))
+        return job
+
+    def check_admission(self, count: int):
+        if self.stopping:
+            raise Refusal("compute worker is stopping")
+        if count > self.queue_slots():
+            raise Refusal("not enough compute queue slots for this submission")
+
     def submit(self, owner: str, value: dict) -> dict:
         request = job_request(value)
-        body = canonical(request)
-        digest = sha256(body.encode()).hexdigest()
         with self.write():
             row = self.db.execute(
                 "SELECT * FROM jobs WHERE owner=? AND request_id=?", (owner, request["request_id"])
             ).fetchone()
             if row is not None:
-                if row["digest"] != digest:
+                if row["digest"] != sha256(canonical(request).encode()).hexdigest():
                     raise Refusal("request ID was used for different work")
                 return self.view(row)
-            if self.stopping:
-                raise Refusal("compute worker is stopping")
-            profile = self.profiles.get(request["profile"])
-            if profile is None:
-                raise Refusal("unknown compute profile")
-            count = self.db.execute("SELECT count(*) FROM jobs WHERE phase=?", (Phase.QUEUED,)).fetchone()[0]
-            if count >= self.max_queued:
-                raise Refusal("compute queue is full")
-            job = uuid4().hex
-            self.db.execute("""
-                INSERT INTO jobs(id,owner,request_id,digest,request,profile,profile_config,cpus,memory_mib,phase)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
-            """, (job, owner, request["request_id"], digest, body, request["profile"],
-                  canonical(vars(profile)), profile.cpus, profile.memory_mib, Phase.QUEUED))
+            if self.db.execute("SELECT 1 FROM job_groups WHERE owner=? AND request_id=?",
+                               (owner, request["request_id"])).fetchone():
+                raise Refusal("request ID was used for a compute group")
+            self.check_admission(1)
+            job = self.enqueue(owner, request)
             self.changed.notify_all()
             return self.view(self.find(owner, job))
 
-    def cancel(self, owner: str, job: str) -> dict:
+    def submit_group(self, owner: str, value: dict) -> dict:
+        args = fields(value, {"request_id", "jobs"})
+        request_id = label(args["request_id"], "group request ID")
+        if not isinstance(args["jobs"], list) or not args["jobs"]:
+            raise Refusal("a compute group needs at least one job")
+        requests = [job_request(item, group_request=request_id) for item in args["jobs"]]
+        if len({request["request_id"] for request in requests}) != len(requests):
+            raise Refusal("each compute group member needs a unique name")
+        digest = sha256(canonical(requests).encode()).hexdigest()
+        with self.write():
+            existing = self.db.execute(
+                "SELECT id,digest FROM job_groups WHERE owner=? AND request_id=?", (owner, request_id)
+            ).fetchone()
+            if existing is not None:
+                if existing["digest"] != digest:
+                    raise Refusal("group request ID was used for different work")
+                return self.group_status(owner, existing["id"])
+            if self.db.execute("SELECT 1 FROM jobs WHERE owner=? AND request_id=?", (owner, request_id)).fetchone():
+                raise Refusal("request ID was used for a single job")
+            self.check_admission(len(requests))
+            group = uuid4().hex
+            self.db.execute("INSERT INTO job_groups(id,owner,request_id,digest) VALUES(?,?,?,?)",
+                            (group, owner, request_id, digest))
+            for item, request in zip(args["jobs"], requests, strict=True):
+                job = self.enqueue(owner, request)
+                self.db.execute("INSERT INTO group_members(job_id,group_id,name) VALUES(?,?,?)",
+                                (job, group, item["name"]))
+            self.changed.notify_all()
+            return self.group_status(owner, group)
+
+    def members(self, owner: str, group: str) -> list[sqlite3.Row]:
+        rows = self.db.execute("""
+            SELECT g.request_id AS group_request, m.name, j.id, j.profile, j.phase, j.outcome,
+                   j.cancel_requested, j.notify_retained, j.guest, j.cleanup_error
+            FROM job_groups g JOIN group_members m ON m.group_id=g.id
+            JOIN jobs j ON j.id=m.job_id AND j.owner=g.owner
+            WHERE g.owner=? AND g.id=? ORDER BY j.rowid
+        """, (owner, group)).fetchall()
+        if not rows:
+            raise Refusal("no such compute group for this Keeper")
+        return rows
+
+    def group_status(self, owner: str, group: str) -> dict:
         with self.changed:
-            with self.db:
-                row = self.find(owner, job)
-                phase = Phase(row["phase"])
-                if phase == Phase.QUEUED:
+            rows = self.members(owner, group)
+            outcome = group_outcome(rows)
+            return {
+                "group_id": group, "request_id": rows[0]["group_request"],
+                "finished": outcome is not None, "outcome": outcome,
+                "completion_retained": all(row["notify_retained"] for row in rows),
+                "jobs": [{
+                    "job_id": row["id"], "name": row["name"], "profile": row["profile"],
+                    "phase": row["phase"], "outcome": row["outcome"],
+                    "cancel_requested": bool(row["cancel_requested"]), "cleanup_error": row["cleanup_error"],
+                    "guest": json.loads(row["guest"])["generation"] if row["guest"] is not None else None,
+                } for row in rows],
+            }
+
+    def cancel_rows(self, rows: list[sqlite3.Row]):
+        with self.db:
+            for row in rows:
+                if row["phase"] == Phase.QUEUED:
                     self.db.execute("""
                         UPDATE jobs SET phase=?,outcome=?,cancel_requested=1,request=NULL WHERE id=?
-                    """, (Phase.FINISHED, Result.CANCELLED, job))
-                if phase == Phase.RUNNING:
-                    self.db.execute("UPDATE jobs SET cancel_requested=1 WHERE id=?", (job,))
-            if phase == Phase.RUNNING:
-                cancellation = self.active.get(job)
-                if cancellation is not None:
-                    cancellation.cancel()
-            self.changed.notify_all()
+                    """, (Phase.FINISHED, Result.CANCELLED, row["id"]))
+                elif row["phase"] == Phase.RUNNING:
+                    self.db.execute("UPDATE jobs SET cancel_requested=1 WHERE id=?", (row["id"],))
+        # Signal running guests only after every cancellation is durable.
+        for row in rows:
+            if row["phase"] == Phase.RUNNING and row["id"] in self.active:
+                self.active[row["id"]].cancel()
+        self.changed.notify_all()
+
+    def cancel_group(self, owner: str, group: str) -> dict:
+        with self.changed:
+            self.cancel_rows(self.members(owner, group))
+            return self.group_status(owner, group)
+
+    def cancel(self, owner: str, job: str) -> dict:
+        with self.changed:
+            self.cancel_rows([self.find(owner, job)])
             return self.view(self.find(owner, job))
 
     def status(self, owner: str, job: str) -> dict:
@@ -369,22 +490,46 @@ class Jobs:
                 raise Refusal("no such retained file for this job")
             return {"name": name, "data": encode(row["data"])}
 
-    def completion(self, owner: str) -> dict:
+    def completions(self, owners: Set[str]) -> dict:
+        pending = {}
         with self.changed:
-            row = self.db.execute("""
-                SELECT id, request_id, outcome FROM jobs
-                WHERE owner=? AND phase='finished' AND notify_retained=0 ORDER BY rowid LIMIT 1
-            """, (owner,)).fetchone()
-            if row is None:
-                return {"completion": None}
-            return {"completion": {"job_id": row["id"], "request_id": row["request_id"],
-                                   "outcome": row["outcome"]}}
+            for owner in owners:
+                row = self.db.execute("""
+                    SELECT j.id, j.request_id, j.outcome, m.group_id
+                    FROM jobs j LEFT JOIN group_members m ON m.job_id=j.id
+                    WHERE j.owner=? AND j.phase='finished' AND j.notify_retained=0
+                      AND NOT EXISTS (
+                          SELECT 1 FROM group_members sibling JOIN jobs other ON other.id=sibling.job_id
+                          WHERE sibling.group_id=m.group_id AND other.phase!='finished')
+                    ORDER BY j.rowid LIMIT 1
+                """, (owner,)).fetchone()
+                if row is None:
+                    continue
+                if row["group_id"] is None:
+                    pending[owner] = {"job_id": row["id"], "request_id": row["request_id"], "outcome": row["outcome"]}
+                else:
+                    members = self.members(owner, row["group_id"])
+                    pending[owner] = {"group_id": row["group_id"], "request_id": members[0]["group_request"],
+                                      "outcome": group_outcome(members)}
+        return {"completions": pending}
 
     def acknowledge(self, owner: str, job: str) -> dict:
         with self.write():
             if self.find(owner, job)["phase"] != Phase.FINISHED:
                 raise Refusal("job has no settled completion")
+            if self.db.execute("SELECT 1 FROM group_members WHERE job_id=?", (job,)).fetchone():
+                raise Refusal("a group member is acknowledged with its group")
             self.db.execute("UPDATE jobs SET notify_retained=1 WHERE id=?", (job,))
+            return {"retained": True}
+
+    def acknowledge_group(self, owner: str, group: str) -> dict:
+        with self.write():
+            if group_outcome(self.members(owner, group)) is None:
+                raise Refusal("compute group is still active")
+            self.db.execute("""
+                UPDATE jobs SET notify_retained=1 WHERE owner=? AND id IN
+                    (SELECT job_id FROM group_members WHERE group_id=?)
+            """, (owner, group))
             return {"retained": True}
 
     def schedule(self):

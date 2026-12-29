@@ -126,11 +126,12 @@ still run with their submitted profiles.
 
 ## Use from a Keeper
 
-1. Call `compute_profiles` to see the available profiles.
+1. Call `compute_profiles` to see the profiles, CPU and memory available,
+   free queue slots and whether completion notifications are configured.
 2. Call `compute_submit` with a profile, a stable request ID, argv and
-   optional inputs and output names. Use two request IDs for two
-   independent jobs. If a reply is lost, reuse the exact request ID and
-   request body.
+   optional inputs and output names. For independent work on multiple VMs
+   use `compute_group_submit`. If a reply is lost, reuse the exact request
+   ID and request body.
 3. Call `compute_status` with the returned job ID. A `finished` job has a
    confirmed VM release. A `releasing` job has a recorded outcome and may
    still hold capacity. If a job reports `outcome_unknown`, inspect its
@@ -154,9 +155,42 @@ The compute tools use the existing MASC tool approval path. Job progress
 and results are available by ID. A Keeper can finish gathering results
 in its next turn even when the Mac or the Add-on worker was restarted.
 
+## Run several machines from one Keeper
+
+The installed `compute-orchestration` skill describes when to use a group,
+how to stage inputs and how to resume from a completion. The Keeper chooses
+the independent work units. For example, it can submit these arguments to
+`compute_group_submit` on a worker with an `arm64` profile.
+
+```json
+{
+  "request_id": "experiment-42",
+  "jobs": [
+    {"name": "baseline", "profile": "arm64", "argv": ["/bin/sh", "-c", "echo $((12 * 12)) > result"], "outputs": ["result"]},
+    {"name": "variant", "profile": "arm64", "argv": ["/bin/sh", "-c", "echo $((13 * 13)) > result"], "outputs": ["result"]}
+  ]
+}
+```
+
+Each name must be unique within its group. The worker queues every member in
+one transaction or refuses the whole submission. Each member uses one queue
+slot until it starts. The worker starts as many VMs as its CPU and memory
+allow, then starts waiting jobs as VMs are released. A group can span
+several waves within the queue limit. The SSH frame must fit in 4 MiB,
+including the encoded inputs of every member.
+
+Use `compute_group_status` or `compute_group_cancel` with the returned
+`group_id`. Each member also has a job ID for inspection, cancellation and
+file collection. The Dashboard lists each job as `experiment-42/baseline`
+or `experiment-42/variant`. A group reports `finished` once every member
+has released its VM. An uncertain result takes precedence over a failure,
+then a cancellation. Inspect the individual jobs for details.
+
 ## Wake the submitting Keeper
 
-For automatic delivery, give each participating Keeper its own `masc_v1`
+Deploy the Add-on and the Linux launcher together. Both use the v2 forced
+SSH commands. Configure `--operator-identity` for the batch completion read
+and give each participating Keeper its own `masc_v1`
 webhook input in MASC. Connect that input to that Keeper's Patchbay inbox
 with waking enabled. Point the compute Add-on at a private TOML file
 using the installation argument `--completion-routes`. Each route must
@@ -180,8 +214,9 @@ that exact event. The Keeper wakes through its Patchbay connection and
 reads the retained result by job ID. Logs, command arguments and file
 contents stay out of the wake event.
 
-For multiple routes, configure the separate operator SSH key on the Add-on and
-update the Linux worker to the matching release. One read then checks all
-configured routes for pending completions. Each delivery and acknowledgement
-still uses its Keeper's route and job identity. Older Linux workers and
-installations without an operator SSH key use the per-Keeper read.
+One operator request checks all configured routes. A failed read leaves
+pending completions available for the next batch read. A group produces
+one `compute_group_finished` event with its group ID, request ID and outcome
+after every member settles. An individual submission produces one
+`compute_finished` event. Acknowledgements use the submitting Keeper's
+scoped connection.

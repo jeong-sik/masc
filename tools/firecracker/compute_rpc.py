@@ -31,11 +31,17 @@ def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mappi
     match call["operation"]:
         case "profiles":
             fields(args, set())
-            with jobs.changed:
-                return {"profiles": [{"name": name, **vars(profile)}
-                                     for name, profile in sorted(jobs.profiles.items())]}
+            return jobs.available_profiles()
         case "submit":
             return jobs.submit(owner, args)
+        case "group_submit":
+            return jobs.submit_group(owner, args)
+        case "group_status":
+            fields(args, {"group_id"})
+            return jobs.group_status(owner, label(args["group_id"], "group ID"))
+        case "group_cancel":
+            fields(args, {"group_id"})
+            return jobs.cancel_group(owner, label(args["group_id"], "group ID"))
         case "status":
             fields(args, {"job_id"})
             return jobs.status(owner, label(args["job_id"], "job ID"))
@@ -47,12 +53,12 @@ def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mappi
             if not isinstance(args["name"], str):
                 raise Refusal("invalid file name")
             return jobs.file(owner, label(args["job_id"], "job ID"), args["name"])
-        case "completion":
-            fields(args, set())
-            return jobs.completion(owner)
         case "acknowledge":
             fields(args, {"job_id"})
             return jobs.acknowledge(owner, label(args["job_id"], "job ID"))
+        case "group_acknowledge":
+            fields(args, {"group_id"})
+            return jobs.acknowledge_group(owner, label(args["group_id"], "group ID"))
         case _:
             raise Refusal("unknown compute operation")
 
@@ -77,13 +83,7 @@ def operator_dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], reque
             if not isinstance(args["keepers"], list):
                 raise Refusal("invalid compute completion Keeper list")
             owners = keepers.intersection(label(owner, "Keeper name") for owner in args["keepers"])
-            pending = {}
-            with jobs.changed:
-                for owner in owners:
-                    completion = jobs.completion(owner)["completion"]
-                    if completion is not None:
-                        pending[owner] = completion
-            return {"completions": pending}
+            return jobs.completions(owners)
         case "status" | "cancel" | "file":
             if not isinstance(args, dict):
                 raise Refusal("invalid compute job request")
@@ -223,7 +223,7 @@ def serve(config: Path) -> None:
 def forward(state: Path, *, operator: bool = False):
     # This process is the SSH key's forced command. It has no shell,
     # profile switching or filesystem input selected by the SSH caller.
-    command = "masc-compute-operator-v1" if operator else "masc-compute-v1"
+    command = "masc-compute-operator-v2" if operator else "masc-compute-v2"
     original = os.environ.get("SSH_ORIGINAL_COMMAND")
     if original is not None and original != command:
         raise Refusal("this SSH key only accepts " + command)

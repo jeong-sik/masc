@@ -59,37 +59,28 @@ type memory_os_internals = {
 val decode_memory_os_internals :
   Yojson.Safe.t -> (memory_os_internals, string) result
 
-type memory_journal_entry = {
-  structural_id : string;
-  ok : bool;
-  outcome : string option;
-  recorded_at : float option;
-  revision : int option;
-  source_kind : string option;
-  added : int;
-  removed : int;
-  retained : int option;  (** Not known when the Keeper's memory file does not read. *)
-  invalidated : int;
-  error : string option;
-}
-
-type journal_activity_event = {
-  identity : string;
-  recorded_at : float;
-  revision : int;
-  kind : string;
-  before_claims : string list;
-  after_claims : string list;
-  reason : string option;
-}
+type memory_journal_entry =
+  | Committed of {
+      structural_id : string;
+      recorded_at : float;
+      revision : int;
+      source_kind : string;
+      added : int;
+      removed : int;
+      retained : int option;  (** The current memory file may be unreadable. *)
+      invalidated : int;
+    }
+  | Undecodable of { structural_id : string; error : string }
 
 type keeper_memory_journal = {
   keeper : string;
   returned : int;
   undecodable_lines : int;
   entries : memory_journal_entry list;
-  activity_events : journal_activity_event list;
-  activity_notes : string list;
+  activity : Wire_keeper_memory.keeper_memory_activity option;
 }
+
 val decode_keeper_memory_journal :
   Yojson.Safe.t -> (keeper_memory_journal, string) result
+(** A malformed response fails the read. A server-reported unreadable log
+    line remains visible alongside the committed entries in the same page. *)

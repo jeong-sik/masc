@@ -248,17 +248,23 @@ let keeper_memory_journal ~now ~keeper
        Msg.http_error)
       result)
     (m : Model.t) =
+  let active_keeper =
+    match Model.selected_keeper_name m with
+    | Some _ as name -> name
+    | None -> m.knowledge.memory_diff_keeper
+  in
+  let matches_keeper =
+    Option.is_none (Model.active_inspector m)
+    && Option.fold ~none:true ~some:(String.equal keeper) active_keeper
+  in
+  let result =
+    match result with
+    | Ok journal when not (String.equal journal.keeper keeper) ->
+        Error (Msg.Decode_error "Memory journal belongs to a different Keeper")
+    | Ok _ | Error _ -> result
+  in
   match result with
   | Ok journal ->
-      let matches_keeper =
-        match Model.active_inspector m with
-        | Some _ ->
-            false
-        | None -> (
-            match Model.selected_keeper_name m with
-            | Some name -> String.equal name keeper
-            | None -> true)
-      in
       if not matches_keeper then (m, [])
       else
         ( {
@@ -269,24 +275,6 @@ let keeper_memory_journal ~now ~keeper
           }
         , [] )
   | Error err -> (
-      let active_keeper =
-        match Model.active_inspector m with
-        | Some _ ->
-            None
-        | None -> (
-            match Model.selected_keeper_name m with
-            | Some name -> Some name
-            | None -> m.knowledge.memory_diff_keeper)
-      in
-      let matches_keeper =
-        match Model.active_inspector m with
-        | Some _ ->
-            false
-        | None -> (
-            match Model.selected_keeper_name m with
-            | Some name -> String.equal name keeper
-            | None -> true)
-      in
       match err with
       | Msg.Http_error { status = 401 | 403; _ } ->
           let knowledge =
@@ -305,27 +293,23 @@ let keeper_memory_journal ~now ~keeper
           ({ m with knowledge }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          let m_failed =
-            if matches_keeper then
-              {
-                m with
-                knowledge =
-                  Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:now
-                    ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
-                    ~retryable:true ~auth_denied:false m.knowledge;
-              }
-            else m
-          in
-          let next, cmds =
-            Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-              ~context:
-                (Say.make ~ko:"Keeper 기억 저널 조회"
-                   ~en:"Keeper memory journal fetch")
-              err m_failed
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_error
-              (Msg.http_error_summary err) next
-          , cmds ))
+          if not matches_keeper then (m, [])
+          else
+            let knowledge =
+              Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:now
+                ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
+                ~retryable:true ~auth_denied:false m.knowledge
+            in
+            let next, cmds =
+              Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+                ~context:
+                  (Say.make ~ko:"Keeper 기억 저널 조회"
+                     ~en:"Keeper memory journal fetch")
+                err { m with knowledge }
+            in
+            ( Model.with_toast ~now ~level:Model.Toast_error
+                (Msg.http_error_summary err) next
+            , cmds ))
 
 let personal_memory ~now ~keeper ~generation
     ~(answer : (Wire_personal_memory.inventory, Wire_personal_memory.read_failure) result Msg.personal_memory_answer) (m : Model.t) =

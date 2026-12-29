@@ -345,34 +345,38 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
           | Observed.Value _ ->
               push "  (loading /api/v1/keepers/:name/memory-journal...)")
       | Some j ->
+          if Observed.is_stale k.keeper_memory_journal then
+            push ~tone:Detail_text.Line_warn "  Last known journal (stale)";
+          let activity_count =
+            match j.activity with
+            | None -> "unreported"
+            | Some a -> string_of_int (List.length a.events)
+          in
           push
-            (Printf.sprintf "  Entries: %d · Activity: %d · Undecodable: %d"
-               (List.length j.entries) (List.length j.activity_events)
-               j.undecodable_lines);
+            (Printf.sprintf "  Entries: %d · Activity: %s · Undecodable: %d"
+               j.returned activity_count j.undecodable_lines);
           List.iter
-            (fun (e : Wire_keeper_memory_journal.memory_journal_entry) ->
-              let rev_s =
-                match e.revision with Some r -> Printf.sprintf "r%d" r | None -> "-"
-              in
-              let st = if e.ok then "OK" else "ERR" in
-              let out = Option.value ~default:"-" e.outcome in
-              let retained = Option.fold ~none:"?" ~some:string_of_int e.retained in
-              push
-                (Printf.sprintf "  [%s] %s %s (+%d/-%d ret=%s inv=%d) %s" st
-                   rev_s out e.added e.removed retained e.invalidated
-                   e.structural_id);
-              Option.iter (fun err -> push ("    err: " ^ err)) e.error)
+            (function
+              | Wire_keeper_memory_journal.Undecodable { structural_id; error } ->
+                  push ~tone:Detail_text.Line_error
+                    (Printf.sprintf "  [ERR] %s %s" structural_id error)
+              | Wire_keeper_memory_journal.Committed e ->
+                  let retained = Option.fold ~none:"?" ~some:string_of_int e.retained in
+                  push ~tone:Detail_text.Line_ok
+                    (Printf.sprintf "  [OK] r%d committed (+%d/-%d ret=%s inv=%d) %s"
+                       e.revision e.added e.removed retained e.invalidated e.structural_id))
             j.entries;
-          if j.activity_events <> [] then (
-            push ~tone:Detail_text.Line_section "Activity Stream";
-            List.iter
-              (fun (ev : Wire_keeper_memory_journal.journal_activity_event) ->
-                push
-                  (Printf.sprintf "  r%d [%s] %s (before=%d after=%d)"
-                     ev.revision ev.kind ev.identity
-                     (List.length ev.before_claims)
-                     (List.length ev.after_claims));
-                Option.iter (fun r -> push ("    reason: " ^ r)) ev.reason)
-              j.activity_events);
-          List.iter (fun note -> push ("  note: " ^ note)) j.activity_notes);
+          Option.iter
+            (fun (a : Wire_keeper_memory.keeper_memory_activity) ->
+              if a.events <> [] then push ~tone:Detail_text.Line_section "Activity Stream";
+              List.iter
+                (fun (ev : Wire_keeper_memory.memory_activity_event) ->
+                  push
+                    (Printf.sprintf "  r%d [%s] %s (before=%d after=%d)"
+                       ev.revision (Wire_keeper_memory.memory_activity_kind_to_string ev.kind)
+                       ev.identity (List.length ev.before) (List.length ev.after));
+                  Option.iter (fun r -> push ("    reason: " ^ r)) ev.reason)
+                a.events;
+              List.iter (fun note -> push ("  note: " ^ note)) a.notes)
+            j.activity);
       List.rev !lines

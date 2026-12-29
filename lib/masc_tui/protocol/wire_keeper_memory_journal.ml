@@ -173,143 +173,110 @@ let keeper_memory_journal_path ~keeper ?(limit = 50) ?(activity = true) () =
     (percent_encode keeper) (max 1 limit)
     (if activity then "&activity=1" else "")
 
-type memory_journal_entry = {
-  structural_id : string;
-  ok : bool;
-  outcome : string option;
-  recorded_at : float option;
-  revision : int option;
-  source_kind : string option;
-  added : int;
-  removed : int;
-  retained : int option;
-  invalidated : int;
-  error : string option;
-}
-
-type journal_activity_event = {
-  identity : string;
-  recorded_at : float;
-  revision : int;
-  kind : string;
-  before_claims : string list;
-  after_claims : string list;
-  reason : string option;
-}
+type memory_journal_entry =
+  | Committed of {
+      structural_id : string;
+      recorded_at : float;
+      revision : int;
+      source_kind : string;
+      added : int;
+      removed : int;
+      retained : int option;  (** The current memory file may be unreadable. *)
+      invalidated : int;
+    }
+  | Undecodable of { structural_id : string; error : string }
 
 type keeper_memory_journal = {
   keeper : string;
   returned : int;
   undecodable_lines : int;
   entries : memory_journal_entry list;
-  activity_events : journal_activity_event list;
-  activity_notes : string list;
+  activity : Wire_keeper_memory.keeper_memory_activity option;
 }
 
+(* Changes contain stored facts, which have claims and categories, not the
+   memory IDs of the activity stream's references. Only project the counts. *)
+let check_fact json =
+  let* _ = required_nonblank_string json "claim" in
+  let* _ = required_nonblank_string json "category" in
+  Ok ()
+
+let check_invalidation json =
+  let* fact = required_object_field json "fact" in
+  let* () = check_fact fact in
+  let* ids = required_string_list json "missing_premise_ids" in
+  if ids = [] || List.exists (fun id -> String.equal (String.trim id) "") ids then
+    Error "invalidated fact needs missing premise IDs"
+  else Ok ()
+
+let count change key check =
+  let* items = required_list_field change key in
+  let* _ = decode_list key check items in
+  Ok (List.length items)
+
 let decode_memory_journal_entry json =
-  let structural_id =
-    match optional_string_field json "structural_id" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let ok =
-    match optional_bool_field json "ok" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> true
-  in
-  let* outcome = optional_nonblank_string json "outcome" in
-  let* recorded_at = optional_finite_float json "recorded_at" in
-  let* revision = optional_int_field json "revision" in
-  let source_kind =
-    match optional_object_field json "source" with
-    | Ok (Some s) -> (
-        match optional_nonblank_string s "kind" with Ok v -> v | Error _ -> None)
-    | Ok None | Error _ -> None
-  in
-  let count_list_or_int obj key =
-    match member key obj with
-    | `List xs -> List.length xs
-    | `Int n -> n
-    | `Float f -> int_of_float f
-    | _ -> 0
-  in
-  let* added, removed, retained, invalidated =
-    match optional_object_field json "change" with
-    | Ok (Some c) ->
-        let* retained = optional_int_field c "retained" in
-        Ok
-          ( count_list_or_int c "added",
-            count_list_or_int c "removed",
-            retained,
-            count_list_or_int c "invalidated" )
-    | Ok None | Error _ -> Ok (0, 0, None, 0)
-  in
-  let* error = optional_nonblank_string json "error" in
-  Ok
-    {
-      structural_id;
-      ok;
-      outcome;
-      recorded_at;
-      revision;
-      source_kind;
-      added;
-      removed;
-      retained;
-      invalidated;
-      error;
-    }
-
-let extract_claim_texts json key =
-  match optional_list_field json key with
-  | Error _ -> []
-  | Ok items ->
-      List.filter_map
-        (fun item ->
-          match optional_nonblank_string item "claim" with
-          | Ok (Some c) -> Some c
-          | Ok None | Error _ -> None)
-        items
-
-let decode_journal_activity_event json =
-  let identity =
-    match optional_string_field json "identity" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let recorded_at = Wire_common.float_or_0_kc json "recorded_at" in
-  let revision = Wire_common.int_or_0_kc json "revision" in
-  let* kind = required_nonblank_string json "kind" in
-  let before_claims = extract_claim_texts json "before" in
-  let after_claims = extract_claim_texts json "after" in
-  let* reason = optional_nonblank_string json "reason" in
-  Ok { identity; recorded_at; revision; kind; before_claims; after_claims; reason }
+  let* structural_id = required_nonblank_string json "structural_id" in
+  let* ok = required_bool_field json "ok" in
+  if not ok then
+    let* error = required_nonblank_string json "error" in
+    if List.exists (has_field json) [ "outcome"; "change"; "source"; "revision"; "recorded_at" ] then
+      Error "undecodable journal entry also reports a commit"
+    else Ok (Undecodable { structural_id; error })
+  else
+    let* outcome = required_string_field json "outcome" in
+    let* () =
+      if String.equal outcome "committed" && not (has_field json "error") then Ok ()
+      else Error "journal entry does not confirm a commit"
+    in
+    let* recorded_at = required_nonnegative_float json "recorded_at" in
+    let* revision = required_nonnegative_int_field json "revision" in
+    let* source = required_object_field json "source" in
+    let* source_kind = required_nonblank_string source "kind" in
+    let* _ = required_nonblank_string source "trace_id" in
+    let* change = required_object_field json "change" in
+    let* added = count change "added" check_fact in
+    let* removed = count change "removed" check_fact in
+    let* invalidated = count change "invalidated" check_invalidation in
+    let* retained = required_nullable_int_field change "retained" in
+    if invalidated > removed then Error "more invalidated than removed facts"
+    else if Option.fold ~none:false ~some:(fun n -> n < 0) retained then
+      Error "negative retained count"
+    else
+      Ok (Committed { structural_id; recorded_at; revision; source_kind;
+                      added; removed; retained; invalidated })
 
 let decode_keeper_memory_journal json =
   let* _, body = unwrap_v2_or_raw json in
   let* keeper = required_nonblank_string body "keeper" in
-  let returned = Wire_common.int_or_0_kc body "returned" in
-  let undecodable_lines = Wire_common.int_or_0_kc body "undecodable_lines" in
-  let* entry_items = optional_list_field body "entries" in
-  let* entries = decode_list "entries" decode_memory_journal_entry entry_items in
-  let* activity_events, activity_notes =
-    match optional_object_field body "activity" with
-    | Error _ as err -> err
-    | Ok None -> Ok ([], [])
-    | Ok (Some act) ->
-        let* ev_items = optional_list_field act "events" in
-        let* events =
-          decode_list "activity.events" decode_journal_activity_event ev_items
-        in
-        let* notes = optional_string_list act "notes" in
-        Ok (events, notes)
+  let* () =
+    if has_field body "read_error" then Error "journal read failed" else Ok ()
   in
-  Ok
-    {
-      keeper;
-      returned;
-      undecodable_lines;
-      entries;
-      activity_events;
-      activity_notes;
-    }
+  let* returned = required_nonnegative_int_field body "returned" in
+  let* undecodable_lines = required_nonnegative_int_field body "undecodable_lines" in
+  let* entry_items = required_list_field body "entries" in
+  let* entries = decode_list "entries" decode_memory_journal_entry entry_items in
+  let* () =
+    let ids =
+      List.map
+        (function
+          | Committed { structural_id; _ } | Undecodable { structural_id; _ } ->
+              structural_id)
+        entries
+    in
+    let unreadable =
+      List.fold_left
+        (fun n -> function Committed _ -> n | Undecodable _ -> n + 1)
+        0 entries
+    in
+    if returned <> List.length entries || undecodable_lines <> unreadable then
+      Error "journal counts disagree with entries"
+    else if List.length (List.sort_uniq String.compare ids) <> returned then
+      Error "duplicate journal entry"
+    else Ok ()
+  in
+  let* activity =
+    if has_field body "activity" then
+      Result.map Option.some (Wire_keeper_memory.decode_keeper_memory_activity body)
+    else Ok None
+  in
+  Ok { keeper; returned; undecodable_lines; entries; activity }

@@ -177,16 +177,13 @@ let log_failure failed =
   Log.Server.warn "world observer model=%s failure=%s" slot why
 ;;
 
-(* The advance callback never sees a failure at the end of the order.
-   Read the completed walk once, including a failed last or only model. *)
-let log_ruled_out = function
-  | Walk.Failed { failure; _ } -> log_failure failure
-  | Walk.Held _ -> ()
-;;
-
-let log_passed = function
-  | Walk.Ruled_out visit -> log_ruled_out visit
-  | Walk.Seats_full _ -> ()
+(* [on_failed] runs before the next wait, even if that wait is cancelled.
+   Only a failure that left no slot did not reach it. If the last step
+   merely held the remaining slots, the earlier failure was already heard. *)
+let log_terminal_failure passed =
+  match List.rev passed with
+  | Walk.Failed { failure; _ } :: _ -> log_failure failure
+  | Walk.Held _ :: _ | [] -> ()
 ;;
 
 let answer ~base_path body =
@@ -227,22 +224,21 @@ let answer ~base_path body =
          ~validate_http
          ~validate_cli:validate
          ~before_cli_visit:(fun ~runtime_id:_ -> proceed ())
-         ~on_failed:(fun ~failed:_ -> proceed ())
+         ~on_failed:(fun ~failed ->
+           log_failure failed;
+           proceed ())
          ~on_advance:(fun ~failed:_ ~next:_ -> proceed ())
          slots
      with
-     | Walk.Answered { value = Slots.Http_answered { slot_id; success }; passed; _ } ->
-       List.iter log_passed passed;
+     | Walk.Answered { value = Slots.Http_answered { slot_id; success }; _ } ->
        Ok (result slot_id success.accepted)
-     | Walk.Answered { value = Slots.Cli_answered { runtime_id; accepted }; passed; _ } ->
-       List.iter log_passed passed;
+     | Walk.Answered { value = Slots.Cli_answered { runtime_id; accepted }; _ } ->
        Ok (result runtime_id accepted)
-     | Walk.Stopped { slot; passed; _ } ->
-       List.iter log_passed passed;
+     | Walk.Stopped { slot; _ } ->
        Log.Server.warn "world observer model=%s dispatch stopped" (Slots.id slot);
        Error (unavailable "해설 요청이 중단되었습니다.")
      | Walk.Exhausted { standing; passed } ->
-       List.iter log_ruled_out passed;
+       log_terminal_failure passed;
        (match standing with
         | Walk.Every_slot_resting ->
           Error (unavailable "현재 해설을 맡을 모델이 모두 쉬고 있습니다.")

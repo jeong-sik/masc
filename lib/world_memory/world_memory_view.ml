@@ -36,20 +36,12 @@ let contradictions ~facts edges =
   | _ :: _ as edges -> edges_between facts edges
 ;;
 
-(* The newest change that this reader gets, [0] when there is none. A change of
-   a record that it may not read leaves the answer where it was. *)
-let last_seq_for_reader ~reads_keeper snapshot events =
-  let change_of = World_memory_changes.change_for_reader ~reads_keeper snapshot in
-  List.filter (fun event -> World_memory_changes.advances_reader (change_of event)) events
-  |> World_memory_change_log.head
-;;
-
 let of_snapshot ~reads_keeper (snapshot : World_memory_snapshot.t) change_log =
   let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
   { facts
   ; edges = edges_between facts snapshot.edges
   ; digest = World_memory_digest.for_reader ~reads_keeper snapshot
-  ; last_committed_seq = Result.map (last_seq_for_reader ~reads_keeper snapshot) change_log
+  ; last_committed_seq = Result.map (World_memory_changes.reader_head ~reads_keeper snapshot) change_log
   }
 ;;
 

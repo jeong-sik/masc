@@ -27,37 +27,42 @@ val history_reader : unit -> base_path:string -> (history option, World_memory_d
 (** A reader that keeps its answer until the database changes; an answer without
     its log is not kept. [Ok None] is a missing database. *)
 
-(** A replacement that anybody who gets both facts may be told: the predecessor
-    was superseded before the edge was written. The claims are the texts of the
-    snapshot. *)
+(** An edge whose two texts are established at the time of the change.
+    The reader still has to be allowed both facts today. *)
+type relation = private
+  { edge : world_edge
+  ; from_claim : string
+  ; to_claim : string
+  ; replaces_retired : bool
+  }
+
+(** A replacement that retired the predecessor before the edge was written. *)
 type public_replacement =
   { predecessor_fact_id : string
   ; predecessor_claim : string
   ; successor_claim : string
   }
 
+val replacement : relation -> public_replacement option
+(** [None] when the relation does not establish a dated replacement. *)
+
 type shared_change =
   | Claim_added of fact_version
   | Claim_updated of { previous : fact_version option; current : fact_version }
   | Claim_retracted of { previous : fact_version option; current : fact_version }
-  | Shared_edge of public_replacement option
+  | Shared_edge of relation option
   | Shared_index
   | Private_change  (** {!read_log} leaves it out for this reader, or it told of
                         a scope that was private then. *)
   | Missing_change_evidence
 
-val advances_reader : shared_change -> bool
-(** The view and its history count the same readable changes. A missing
-    piece of evidence is a gap the reader gets to see. A private change
-    advances neither cursor. *)
-
-val change_for_reader
+val reader_head
   :  reads_keeper:(string -> bool)
   -> World_memory_snapshot.t
-  -> change_event
-  -> shared_change
-(** Told from the evidence the change was written with, never from the fact as
-    it stands now. *)
+  -> change_event list
+  -> int
+(** The newest sequence this reader gets, including gaps in the evidence,
+    or zero when there is none. This does not resolve any edge texts. *)
 
 type balance_snapshot =
   { inventory : World_memory_snapshot.t

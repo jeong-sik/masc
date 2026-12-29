@@ -1147,19 +1147,66 @@ let test_an_edge_row_names_where_it_starts () = with_base @@ fun base_path ->
       ~from_fact_id:first.fact_id ~to_fact_id:second.fact_id ~kind:Refines ~reason:"more exact"
     |> require_world in
   let told () =
-    match Masc.World_memory_changes.history_reader () ~base_path |> require_world with
-    | Some (snapshot, Ok log) ->
-      List.filter (fun (event : World.change_event) -> event.seq = edge.created_seq) log
-      |> List.map (Masc.World_memory_changes.change_for_reader ~reads_keeper:reads_all snapshot)
-    | Some (_, Error error) -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
-    | None -> Alcotest.fail "the World database is missing" in
-  Alcotest.(check bool) "the edge is told" true
-    (told () = [ Masc.World_memory_changes.Shared_edge None ]);
+    world_changes ~base_path (world_range edge.created_seq edge.created_seq) in
+  (match (told ()).changes with
+   | [ Diff.World_edge { relation = Some relation; _ } ] ->
+     Alcotest.(check (pair string string)) "the dated relation" ("beta", "gamma")
+       (relation.from_claim, relation.to_claim);
+     Alcotest.(check bool) "a refinement is not a replacement" true
+       (Masc.World_memory_changes.replacement relation = None)
+   | _ -> Alcotest.fail "the public refinement lost an endpoint");
+  let _ = world_write ~base_path ~scope:"workspace" ~fact_id:second.fact_id
+      ~now:107. ~actor:"writer" "edited target" in
+  (match (told ()).changes with
+   | [ Diff.World_edge { relation = Some relation; _ } ] ->
+     Alcotest.(check string) "the target has not been rewritten" "gamma" relation.to_claim
+   | _ -> Alcotest.fail "the relation disappeared after an edit");
   change_history_fixture ~base_path
     (Printf.sprintf "UPDATE world_change_log SET target_id = '%s' WHERE seq = %d" other.fact_id
        edge.created_seq);
+  let diff = told () in
   Alcotest.(check bool) "a row of another fact lacks its evidence" true
-    (told () = [ Masc.World_memory_changes.Missing_change_evidence ])
+    (diff.changes = [] && diff.missing_evidence = 1)
+
+let test_replacement_keeps_the_versions_at_the_edge () = with_base @@ fun base_path ->
+  let old = publish ~base_path 100. "before" in
+  let successor = publish ~base_path ~proposers:["other"] 101. "first draft" in
+  let revise ?(scope = "workspace") now text =
+    world_write ~base_path ~scope ~proposers:["other"] ~fact_id:successor.fact_id
+      ~now ~actor:"other" text in
+  let then_ = revise 102. "as adopted" in
+  let _ = Masc.World_memory_facts.transition ~base_path ~now:103. ~actor:"writer"
+      ~fact_id:old.fact_id ~to_lifecycle:Superseded ~reason:"replaced" |> require_world in
+  let edge = Masc.World_memory_facts.add_edge ~base_path ~now:104. ~actor:"writer"
+      ~from_fact_id:successor.fact_id ~to_fact_id:old.fact_id ~kind:Supersedes
+      ~reason:"correction" |> require_world in
+  let range = world_range edge.created_seq edge.created_seq in
+  let read ?reads_keeper range =
+    let diff = world_changes ~base_path ?reads_keeper range in
+    List.filter_map (function
+      | Diff.World_edge row -> Option.bind row.relation Masc.World_memory_changes.replacement
+      | World_claim _ | World_index _ -> None) diff.changes in
+  let check_replacement range =
+    match read range with
+    | [ replacement ] ->
+      Alcotest.(check (triple string string string)) "the replacement as recorded"
+        (old.fact_id, old.claim, then_.claim)
+        (replacement.predecessor_fact_id, replacement.predecessor_claim, replacement.successor_claim)
+    | _ -> Alcotest.fail "expected one dated replacement" in
+  check_replacement range;
+  (* The clock moved backwards. Neither later write was the one adopted. *)
+  let _ = revise 99. "later wording" in
+  let _ = revise 98. "today" in
+  check_replacement range;
+  check_replacement (Range_window Window_24h);
+  Alcotest.(check bool) "reader without the proposer sees no edge" true
+    ((world_changes ~base_path ~reads_keeper:(String.equal "writer") range).changes = []);
+  change_history_fixture ~base_path
+    (Printf.sprintf "DELETE FROM world_fact_history WHERE seq = %d" then_.updated_seq);
+  Alcotest.(check bool) "an archive gap never borrows the next edit" true (read range = []);
+  let _ = revise ~scope:"keeper:other" 111. "private now" in
+  Alcotest.(check bool) "privacy now also withdraws the historical edge" true
+    ((world_changes ~base_path range).changes = [])
 
 let test_a_promotion_leaves_another_claim_alone () = with_base @@ fun base_path ->
   let scope = "workspace" and claim = "what the Keeper promotes" in
@@ -1307,6 +1354,8 @@ let () = Alcotest.run "workspace memory ledger view"
     ; Alcotest.test_case "visibility crossing" `Quick test_world_balance_visibility
     ; Alcotest.test_case "an edge row names where the edge starts" `Quick
         test_an_edge_row_names_where_it_starts
+    ; Alcotest.test_case "a replacement keeps its dated sentences under edits and revocation" `Quick
+        test_replacement_keeps_the_versions_at_the_edge
     ; Alcotest.test_case "a promotion leaves another claim alone" `Quick
         test_a_promotion_leaves_another_claim_alone
     ; Alcotest.test_case "gaps, retention and dates" `Quick test_world_balance_gaps

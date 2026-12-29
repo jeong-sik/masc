@@ -58,14 +58,41 @@ let matches archived version =
 ;;
 
 module Disputed = Set.Make (String)
+module By_seq = Map.Make (Int)
+module By_id = Set_util.StringMap
 
-type t = { complete : bool; inconsistent : Disputed.t }
+type t =
+  { complete : bool
+  ; inconsistent : Disputed.t
+  ; prior : (int * fact_version) option By_seq.t By_id.t
+  }
 let complete t = t.complete
 let disputed t (event : change_event) = Disputed.mem event.target_id t.inconsistent
+
+(* Every write after a retained edge belongs to the same retained suffix.
+   Index the previous version from the existing two-sided check. Index a
+   missing predecessor too, so lookup cannot skip a gap to a later edit. *)
+let version_before t ~before (fact : world_fact) =
+  if fact.created_seq >= before || Disputed.mem fact.fact_id t.inconsistent
+     || is_private_scope fact.scope then None
+  else if fact.updated_seq < before then Some (fact_version fact)
+  else
+    let open Option.Syntax in
+    let* changes = By_id.find_opt fact.fact_id t.prior in
+    let* _, prior = By_seq.find_first_opt (fun seq -> seq > before) changes in
+    let* position, version = prior in
+    if position >= before || is_private_scope version.version_scope then None
+    else Some version
+;;
 
 let check ~facts ~(events : change_event list) ~first ~next_seq ~witnesses =
   let complete = ref (next_seq - 1 = World_memory_change_log.head events) in
   let inconsistent = ref Disputed.empty in
+  let prior = ref By_id.empty in
+  let index (event : change_event) version =
+    prior := By_id.update event.target_id (fun previous ->
+      Some (By_seq.add event.seq version (Option.value previous ~default:By_seq.empty))) !prior
+  in
   let dispute id =
     complete := false;
     inconsistent := Disputed.add id !inconsistent
@@ -76,6 +103,12 @@ let check ~facts ~(events : change_event list) ~first ~next_seq ~witnesses =
   let check_fact (event : change_event) previous current =
     let id = event.target_id in
     let recorded = Hashtbl.find_opt archive event.seq in
+    index event
+      (match previous, Option.bind recorded (fun row -> row.earlier) with
+       | Some version, Some archived
+         when current.version_revision = version.version_revision + 1
+              && matches archived version -> Some (archived.position, version)
+       | _ -> None);
     let previous_scope = Option.map (fun p -> p.version_scope) previous in
     let public =
       World_memory_fact_history.is_public ~scope:current.version_scope ~previous_scope
@@ -116,6 +149,7 @@ let check ~facts ~(events : change_event list) ~first ~next_seq ~witnesses =
     | (Fact_upserted | Fact_lifecycle_changed), Some (Fact_written {previous; current}) ->
       check_fact event previous current
     | (Fact_upserted | Fact_lifecycle_changed), (None | Some (Edge_written _)) ->
+      index event None;
       complete := false
     | (Edge_added | Index_upserted | Digest_committed), _ -> ()) events;
   List.iter (fun (fact : world_fact) ->
@@ -126,12 +160,12 @@ let check ~facts ~(events : change_event list) ~first ~next_seq ~witnesses =
     | None ->
       if fact.updated_seq >= first then complete := false) facts;
   Hashtbl.iter (fun id _ -> dispute id) versions;
-  { complete = !complete; inconsistent = !inconsistent }
+  { complete = !complete; inconsistent = !inconsistent; prior = !prior }
 ;;
 
 let on_db db ~facts ~(events : change_event list) =
   match events with
-  | [] -> Ok { complete = false; inconsistent = Disputed.empty }
+  | [] -> Ok { complete = false; inconsistent = Disputed.empty; prior = By_id.empty }
   | { seq = first; _ } :: _ ->
     let* next_seq = World_memory_db.cursor db in
     let+ witnesses = read_witnesses db ~from_seq:first in

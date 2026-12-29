@@ -937,6 +937,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           `}
         </div>`}
 
+        ${pageId === 'sandbox' && !searching && !adminLocked && html`
+          <div className="set-card-b">
+            <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.infraSandboxes)}>
+              ${uiLang === 'en' ? 'Firecracker setup and resource monitor →' : 'Firecracker 설정과 자원 모니터 열기 →'}
+            </button>
+          </div>`}
+
         ${/* A search hides the panel and keeps it: what was typed in it and what it waits for stay. */
         panel !== null && html`<div key=${pageId} className="set-panel" hidden=${searching}>${panel}</div>`}
 

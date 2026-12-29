@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { apiGetV2, apiMutateV2, authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core'
+import { Schema } from '../../lib/wire-schema'
+
+const path = '/api/v1/infra/sandboxes/workspace-pool'
+const positive = Schema.Int.pipe(Schema.between(1, Number.MAX_SAFE_INTEGER))
+const count = Schema.NonNegativeInt.pipe(Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+const name = Schema.NonEmptyString
+const usage = Schema.Struct({
+  cpu_percent: Schema.NullOr(Schema.Finite.pipe(Schema.between(0, 100))),
+  memory_total: positive, memory_available: count, disk_total: positive, disk_available: count,
+  max_cpus: positive, max_memory_mib: positive, guest_cpus: positive, guest_memory_mib: positive,
+  idle_sec: positive, shim_source: name,
+  guests: Schema.NullOr(Schema.Array(Schema.Struct({
+    keeper: name, state: Schema.Literal('running', 'stopped'), cpus: positive, memory: positive,
+  }))),
+}).pipe(Schema.filter(row => row.memory_available <= row.memory_total && row.disk_available <= row.disk_total
+  && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
+const linux = { name, local_shim: Schema.Boolean, cpus: positive, memory: positive, disk: positive }
+const worker = Schema.Union(
+  Schema.Struct({ state: Schema.Literal('linux', 'unsupported', 'lima_missing', 'lima_version', 'unavailable') }),
+  Schema.Struct({ state: Schema.Literal('empty', 'missing', 'incomplete'), local_shim: Schema.Boolean }),
+  Schema.Struct({ state: Schema.Literal('stopped', 'transition'), ...linux }),
+  Schema.Struct({ state: Schema.Literal('running'), ...linux, usage }),
+)
+const operation = Schema.Struct({
+  id: name,
+  action: Schema.Literal('enable', 'disable', 'verify'),
+  phase: Schema.Literal('running', 'succeeded', 'failed'),
+  started_at: Schema.Finite, finished_at: Schema.NullOr(Schema.Finite),
+  progress: Schema.Union(
+    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'guest', 'saving') }),
+    Schema.Struct({ step: Schema.Literal('firecracker', 'kernel', 'debian'), received: count, total: positive })
+      .pipe(Schema.filter(row => row.received <= row.total)),
+  ),
+})
+const snapshot = Schema.Struct({
+  selection: Schema.Literal('empty', 'disabled', 'default', 'manual', 'operator'),
+  endpoint: Schema.NullOr(name), revision: name, source: Schema.NullOr(name),
+  refreshing: Schema.Boolean, observed_at: Schema.NullOr(Schema.Finite),
+  operation: Schema.NullOr(operation), worker: Schema.NullOr(worker),
+})
+
+export type PoolView = Schema.Schema.Type<typeof snapshot>
+export type PoolOperation = Schema.Schema.Type<typeof operation>
+export type PoolAction = PoolOperation['action']
+export type RunningWorker = Extract<Schema.Schema.Type<typeof worker>, { state: 'running' }>
+
+const OPERATION_POLL_MS = 1_000
+const RESOURCE_POLL_MS = 6_000
+
+// One pending read per mounted view. A write or a manual refresh retires
+// that read. A lost acknowledgement is reconciled by id, never resubmitted.
+export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
+  const [view, setView] = useState<PoolView | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const [writing, setWriting] = useState(false)
+  const [rejected, setRejected] = useState<string | null>(null)
+  const [uncertain, setUncertain] = useState<string | null>(null)
+  const [paused, setPaused] = useState(false)
+  const [tick, setTick] = useState(0)
+  const serial = useRef(0)
+  const manual = useRef(false)
+  const fleetKey = useRef(refreshKey)
+  const posting = useRef(false)
+  const awaiting = useRef<string | null>(null)
+  const settle = useRef(onSettled)
+  settle.current = onSettled
+  const refresh = useCallback(() => {
+    manual.current = true
+    setTick(x => x + 1)
+  }, [])
+
+  useEffect(() => {
+    if (writing || !canAccessAdmin(authSession.peek())) return
+    const fleetRefresh = fleetKey.current !== refreshKey
+    fleetKey.current = refreshKey
+    if (paused && !manual.current && !fleetRefresh && !awaiting.current) return
+    const controller = new AbortController()
+    const mine = ++serial.current
+    const epoch = currentSessionEpoch()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let pending = false
+    const current = () => !controller.signal.aborted && serial.current === mine && isEpochCurrent(epoch)
+    const read = async () => {
+      clearTimeout(timer)
+      if (!current() || pending || document.hidden) return
+      pending = true
+      const url = manual.current ? path + '?refresh=1' : path
+      manual.current = false
+      const result = await apiGetV2<PoolView>(url, {
+        signal: controller.signal, decode: Schema.decodeUnknownSync(snapshot),
+      })
+      pending = false
+      if (!current()) return
+      if (!result.ok) {
+        if (result.error.kind === 'unauthorized' || result.error.kind === 'forbidden') setView(null)
+        setFailure('워커 상태를 읽지 못했습니다. 연결과 관리자 권한을 확인하세요.')
+        if (!paused || awaiting.current) timer = setTimeout(read, RESOURCE_POLL_MS)
+        else document.removeEventListener('visibilitychange', read)
+        return
+      }
+      const next = result.value
+      setFailure(null)
+      setView(next)
+      const op = next.operation
+      if (op?.id === awaiting.current) setUncertain(null)
+      if (op?.phase === 'running') awaiting.current = op.id
+      else if (awaiting.current !== null) {
+        if (op?.id !== awaiting.current) setUncertain('요청 결과를 확인하지 못했습니다. 현재 배정과 워커를 확인하세요.')
+        else settle.current()
+        awaiting.current = null
+      }
+      if (next.refreshing || op?.phase === 'running') timer = setTimeout(read, OPERATION_POLL_MS)
+      else if (!paused && next.worker && ['running', 'transition', 'stopped', 'unavailable'].includes(next.worker.state)) {
+        timer = setTimeout(read, RESOURCE_POLL_MS)
+      }
+      else if (paused) document.removeEventListener('visibilitychange', read)
+    }
+    document.addEventListener('visibilitychange', read)
+    void read()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [tick, refreshKey, paused, writing])
+
+  const start = async (action: PoolAction, revision: string) => {
+    if (posting.current || awaiting.current || failure || view?.revision !== revision || view.operation?.phase === 'running'
+      || !canAccessAdmin(authSession.peek())) return
+    posting.current = true
+    serial.current++
+    setWriting(true)
+    setRejected(null)
+    setUncertain(null)
+    const epoch = currentSessionEpoch()
+    const result = await apiMutateV2<PoolOperation>('POST', path, { action, revision }, {
+      decode: Schema.decodeUnknownSync(operation),
+    })
+    posting.current = false
+    if (!isEpochCurrent(epoch)) return
+    if (result.ok && result.value.id === revision && result.value.action === action) {
+      awaiting.current = revision
+      setView({ ...view, operation: result.value })
+    } else if (!result.ok && result.error.kind === 'conflict_cas') {
+      setRejected('다른 작업이 시작됐거나 설정이 바뀌었습니다. 새 상태를 확인하세요.')
+    } else if (!result.ok && ['forbidden', 'unauthorized', 'csrf_rejected'].includes(result.error.kind)) {
+      setRejected('요청이 거절되었습니다. 관리자 로그인을 확인한 뒤 다시 시도하세요.')
+    } else if (!result.ok && (result.error.kind === 'validation' || result.error.kind === 'not_found')) {
+      setRejected('현재 설정에서는 이 작업을 시작할 수 없습니다. 상태를 다시 확인하세요.')
+    } else if (!result.ok && (result.error.code === 'store_unavailable' || result.error.code === 'server_booting')) {
+      setRejected('서버가 아직 설정을 읽을 수 없어 작업을 시작하지 않았습니다. 잠시 후 다시 시도하세요.')
+    } else {
+      awaiting.current = revision
+      setUncertain('요청 결과를 확인 중입니다. 같은 요청을 다시 보내지 않습니다.')
+    }
+    setWriting(false)
+    refresh()
+  }
+  return { view, failure, writing, rejected, uncertain, paused, setPaused, refresh, start }
+}

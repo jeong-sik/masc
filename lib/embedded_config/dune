@@ -27,6 +27,7 @@
  (deps ../../scripts/firecracker/package-workspace.py
        ../../scripts/firecracker/workspace-host.py
        ../../scripts/firecracker/workspace-linux.py
+       ../../scripts/firecracker/workspace-usage.py
        ../../scripts/firecracker/workspace-image.py
        ../../scripts/firecracker/build-rootfs.sh
        ../../scripts/firecracker/masc-init

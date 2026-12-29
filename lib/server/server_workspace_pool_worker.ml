@@ -1,0 +1,135 @@
+module Pool = Managed_workspace_pool
+open Result.Syntax
+
+type stage =
+  | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
+  | Worker | Image | Identity | Guest | Saving
+
+type progress = { stage : stage; transfer : (int * int) option }
+
+let initial = { stage = Preflight; transfer = None }
+
+let wire = function
+  | Preflight -> "preflight"
+  | Busy -> "busy"
+  | Assets -> "assets"
+  | Firecracker -> "firecracker"
+  | Kernel -> "kernel"
+  | Debian -> "debian"
+  | Disk -> "disk"
+  | Worker -> "worker"
+  | Image -> "image"
+  | Identity -> "identity"
+  | Guest -> "guest"
+  | Saving -> "saving"
+;;
+
+let progress_json { stage; transfer } : Yojson.Safe.t =
+  let counts =
+    match transfer with
+    | None -> []
+    | Some (received, total) -> ["received", `Int received; "total", `Int total]
+  in
+  `Assoc (("step", `String (wire stage)) :: counts)
+;;
+
+let parse_progress line =
+  let simple stage = Some { stage; transfer = None } in
+  let download fields stage =
+    match List.assoc_opt "received" fields, List.assoc_opt "total" fields with
+    | Some (`Int n), Some (`Int total) when n >= 0 && n <= total && total > 0 ->
+      Some { stage; transfer = Some (n, total) }
+    | _ -> None
+  in
+  match Yojson.Safe.from_string line with
+  | `Assoc fields ->
+    (match List.assoc_opt "step" fields with
+     | Some (`String "preflight") -> simple Preflight
+     | Some (`String "busy") -> simple Busy
+     | Some (`String "assets") -> simple Assets
+     | Some (`String "firecracker") -> download fields Firecracker
+     | Some (`String "kernel") -> download fields Kernel
+     | Some (`String "debian") -> download fields Debian
+     | Some (`String "disk") -> simple Disk
+     | Some (`String "worker") -> simple Worker
+     | Some (`String "image") -> simple Image
+     | Some (`String "identity") -> simple Identity
+     | Some (`String "guest") -> simple Guest
+     | Some _ | None -> None)
+  | _ | exception Yojson.Json_error _ -> None
+;;
+
+(* The final installer-owned summary is suitable for the server log.
+   Nested command output, terminal prompts and credentials stay private. *)
+let failure_detail stderr =
+  let fallback = "worker helper did not complete the check" in
+  let text = String.trim stderr in
+  let start = match String.rindex_opt text '\n' with None -> 0 | Some pos -> pos + 1 in
+  let length = String.length text - start in
+  if length > 512 then fallback
+  else
+    let last = String.sub text start length in
+    if String.starts_with ~prefix:"worker setup failed" last
+       || String.starts_with ~prefix:"worker setup timed out" last
+    then String.escaped last
+    else fallback
+;;
+
+let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
+  (* Read the event stream, not the bounded preview or human stderr. *)
+  let pending = Buffer.create 256 in
+  let on_stdout_chunk chunk =
+    let rec append start =
+      match String.index_from_opt chunk start '\n' with
+      | None -> Buffer.add_substring pending chunk start (String.length chunk - start)
+      | Some stop ->
+        Buffer.add_substring pending chunk start (stop - start);
+        let value = Buffer.contents pending in
+        Buffer.clear pending;
+        line value;
+        append (stop + 1)
+    in
+    append 0
+  in
+  Pool.with_command ~base_path ~expected_port purpose (fun argv ->
+    let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
+    (* Use the same instance registry as the host CLI, even when the
+       operator keeps Lima disks on a separate volume. *)
+    let env = match Sys.getenv_opt "LIMA_HOME" with
+      | None -> env
+      | Some dir -> Array.append [| "LIMA_HOME=" ^ dir |] env
+    in
+    match Process_eio.run_argv_observed ~env ~stdin_content:"" ~fallback_policy:Eio_only
+            ~on_stdout_chunk ?timeout_sec argv with
+    | Ok (Child_status (Unix.WEXITED 0), _, _) when Buffer.length pending = 0 -> Ok ()
+    | Ok (Child_status (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, stderr) ->
+      Error (failure_detail stderr)
+    | Ok (Deadline_expired _, _, _) -> Error "worker inspection timed out"
+    | Ok (Runner_failed, _, _) | Error _ -> Error "worker helper could not run")
+;;
+
+let inspect ~base_path ~expected_port =
+  let view = ref None in
+  let line text = view := Some text in
+  (* A non-mutating SSH inspection has no reason to wait on a wedged limactl. *)
+  let* () = invoke ~base_path ~expected_port Inspect ~timeout_sec:30. ~line () in
+  match !view with
+  | None -> Error "worker inspection returned no data"
+  | Some text ->
+    (match Yojson.Safe.from_string text with
+     | `Assoc _ as report -> Ok report
+     | _ | exception Yojson.Json_error _ -> Error "worker inspection returned invalid data")
+;;
+
+let prepare ~base_path ~expected_port ~update =
+  let final = ref None in
+  let line text =
+    match parse_progress text with
+    | Some next -> final := None; update next
+    | None -> final := Some text
+  in
+  let* () = invoke ~base_path ~expected_port Web_setup ~line () in
+  match !final with
+  | Some text -> Pool.receipt text
+  | None -> Error "missing guest receipt"
+;;

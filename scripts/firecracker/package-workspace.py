@@ -24,7 +24,7 @@ def package():
         "__main__.py": (scripts / "workspace-host.py").read_bytes(),
         "worker.pyz": archive(worker),
         **{name: (scripts / name).read_bytes() for name in (
-            "workspace-linux.py", "workspace-image.py", "build-rootfs.sh", "masc-init",
+            "workspace-linux.py", "workspace-image.py", "workspace-usage.py", "build-rootfs.sh", "masc-init",
         )},
     })
 

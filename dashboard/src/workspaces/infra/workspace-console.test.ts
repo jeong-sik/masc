@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { html } from '../../lib/html'
+import { WorkspaceConsole } from './workspace-console'
+import type { PoolView } from './workspace-pool'
+
+const preflight: PoolView = {
+  selection: 'empty', endpoint: null, revision: 'initial', source: 'abc/clean',
+  operation: null, worker: { state: 'empty', local_shim: true },
+  refreshing: false, observed_at: 1788504000,
+}
+const installed: PoolView = {
+  ...preflight, selection: 'default', endpoint: 'managed', revision: 'installed',
+  worker: {
+    name: 'worker', state: 'running', local_shim: true, cpus: 2, memory: 3 * 2 ** 30, disk: 16 * 2 ** 30,
+    usage: {
+      cpu_percent: 0, memory_total: 2048, memory_available: 128, disk_total: 8192, disk_available: 0,
+      max_cpus: 2, max_memory_mib: 1024, guest_cpus: 1, guest_memory_mib: 512, idle_sec: 30,
+      shim_source: 'abc/clean', guests: [{ keeper: 'alpha', state: 'running', cpus: 1, memory: 512 * 2 ** 20 }],
+    },
+  },
+}
+const accepted = {
+  id: 'initial', action: 'enable', phase: 'running', started_at: 1788504010, finished_at: null,
+  progress: { step: 'kernel', received: 4096, total: 8192 },
+} as const
+const envelope = (data: unknown) => new Response(JSON.stringify({ data, schema_version: 1 }), {
+  status: 200, headers: { 'Content-Type': 'application/json' },
+})
+
+const button = (name: string) => screen.findByRole('button', { name })
+const click = async (name: string) => fireEvent.click(await button(name))
+
+describe('Firecracker setup in the workspace', () => {
+  const settled = vi.fn()
+  const surface = (refreshKey: number) => html`<${WorkspaceConsole} refreshKey=${refreshKey} onSettled=${settled} />`
+  let writes: unknown[]
+  let view: PoolView
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    settled.mockClear()
+    writes = []
+    view = preflight
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+      if (init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)))
+        view = { ...preflight, revision: 'pending', operation: accepted }
+        return envelope(accepted)
+      }
+      return envelope(view)
+    }))
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+  })
+
+  it('previews without writes, sends one intent and waits for the worker receipt across remounts', async () => {
+    const first = render(surface(0))
+    await click('새 Keeper 기본으로 설정')
+    await click('취소')
+    expect(writes).toEqual([])
+    await click('새 Keeper 기본으로 설정')
+    const confirm = await button('설치하고 기본값 저장')
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    const bar = await screen.findByRole('progressbar')
+    expect(bar.getAttribute('value')).toBe('4096')
+    expect(writes).toEqual([{ action: 'enable', revision: 'initial' }])
+    expect(settled).not.toHaveBeenCalled()
+    first.unmount()
+    const next = render(surface(1))
+    await screen.findByRole('progressbar')
+    view = { ...installed, operation: { ...accepted, phase: 'succeeded', finished_at: 1788504100 } }
+    next.rerender(surface(2))
+    await button('기본 배정 끄기')
+    expect(settled).toHaveBeenCalledOnce()
+    expect(writes).toHaveLength(1)
+  })
+
+  it('counts actual guests and reads CPU, memory and disk independently, without waking a stopped worker', async () => {
+    view = installed
+    const ui = render(surface(0))
+    const meter = async (name: string) => screen.findByRole('meter', { name })
+    const guests = await meter('실행 중인 VM')
+    expect(guests.getAttribute('max')).toBe('2')
+    expect(guests.getAttribute('value')).toBe('1')
+    expect((await meter('CPU')).getAttribute('value')).toBe('0')
+    expect((await meter('메모리')).getAttribute('value')).toBe('1920')
+    expect((await meter('디스크')).getAttribute('value')).toBe('8192')
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    view = { ...view, worker: { ...installed.worker, usage: { ...installed.worker.usage, guests: [], cpu_percent: null } } }
+    ui.rerender(surface(1))
+    await waitFor(() => expect(guests.getAttribute('value')).toBe('0'))
+    expect(screen.queryByRole('meter', { name: 'CPU' })).toBeNull()
+    view = { ...view, worker: { state: 'unavailable' } }
+    ui.rerender(surface(2))
+    await waitFor(() => expect(screen.queryByRole('meter', { name: '실행 중인 VM' })).toBeNull())
+    expect(screen.queryByRole('button', { name: '실행 점검' })).toBeNull()
+    view = { ...view, worker: { state: 'stopped', local_shim: true, name: 'worker', cpus: 2, memory: 1024, disk: 4096 } }
+    ui.rerender(surface(3))
+    await button('실행 점검')
+    expect(writes).toEqual([])
+    await click('기본 배정 끄기')
+    await click('자동 배정만 끄기')
+    await waitFor(() => expect(writes).toEqual([{ action: 'disable', revision: 'installed' }]))
+  })
+
+  it('blocks changes and does not report an empty worker when the resource sample is inconsistent', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    view = { ...installed, worker: { ...installed.worker, usage: { ...installed.worker.usage, disk_available: 99999 } } }
+    render(surface(0))
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('meter')).toBeNull()
+    expect(screen.queryByRole('button', { name: '기본 배정 끄기' })).toBeNull()
+    view = installed
+    await click('상태 확인')
+    await screen.findByRole('meter', { name: '디스크' })
+    expect(writes).toEqual([])
+  })
+
+  it('keeps independent resource meters while the VM inventory is locked', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    view = { ...installed, worker: { ...installed.worker, usage: { ...installed.worker.usage, guests: null } } }
+    const ui = render(surface(0))
+    await screen.findByRole('meter', { name: '디스크' })
+    expect(screen.queryByRole('meter', { name: '실행 중인 VM' })).toBeNull()
+    expect(screen.getAllByRole('meter')).toHaveLength(3)
+    view = installed
+    ui.rerender(surface(1))
+    const meter = await screen.findByRole('meter', { name: '실행 중인 VM' })
+    expect((meter as HTMLMeterElement).value).toBe(1)
+    expect(writes).toEqual([])
+  })
+
+  it('invalidates the review when a different endpoint takes over', async () => {
+    const ui = render(surface(0))
+    await click('새 Keeper 기본으로 설정')
+    await button('설치하고 기본값 저장')
+    view = { ...preflight, revision: 'changed', selection: 'operator', endpoint: 'elsewhere', worker: null }
+    ui.rerender(surface(1))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '설치하고 기본값 저장' })).toBeNull())
+    expect(screen.queryByRole('button', { name: '기본 배정 끄기' })).toBeNull()
+    view = preflight
+    ui.rerender(surface(2))
+    await button('새 Keeper 기본으로 설정')
+    expect(screen.queryByRole('button', { name: '설치하고 기본값 저장' })).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  it('stops sampling across visibility changes and allows a fresh measurement on demand', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    view = installed
+    render(surface(0))
+    const cpu = await screen.findByRole('meter', { name: 'CPU' })
+    const read = vi.mocked(fetch)
+    const count = read.mock.calls.length
+    await click('자동 측정 일시정지')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(read.mock.calls).toHaveLength(count)
+    view = { ...installed, worker: { ...installed.worker, usage: { ...installed.worker.usage, cpu_percent: 32 } } }
+    await click('상태 확인')
+    await waitFor(() => expect((cpu as HTMLMeterElement).value).toBe(32))
+    expect(String(read.mock.calls.at(-1)?.[0])).toContain('refresh=1')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(read.mock.calls).toHaveLength(count + 1)
+    view = installed
+    await click('자동 측정 재개')
+    await waitFor(() => expect((cpu as HTMLMeterElement).value).toBe(0))
+    expect(writes).toEqual([])
+  })
+
+  it.each([[422, 'validation_failed'], [503, 'store_unavailable']] as const)(
+    'handles a definitive %i refusal without waiting for an operation or repeating the request', async (status, code) => {
+      vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+        if (init?.method !== 'POST') return envelope(preflight)
+        writes.push(JSON.parse(String(init.body)))
+        return new Response(JSON.stringify({ schema_version: 1, error: { code, message: 'refused' } }), {
+          status, headers: { 'Content-Type': 'application/json' },
+        })
+      }))
+      render(surface(0))
+      await click('새 Keeper 기본으로 설정')
+      await click('설치하고 기본값 저장')
+      await screen.findByRole('alert')
+      await click('상태 확인')
+      await click('새 Keeper 기본으로 설정')
+      await button('설치하고 기본값 저장')
+      expect(writes).toHaveLength(1)
+      expect(settled).not.toHaveBeenCalled()
+    },
+  )
+
+  it('does not replay a setup when the POST acknowledgement disappears', async () => {
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+      if (init?.method === 'POST') {
+        attempts++
+        view = { ...preflight, revision: 'after', operation: accepted }
+        throw new TypeError('disconnected after dispatch')
+      }
+      return envelope(view)
+    }))
+    const ui = render(surface(0))
+    await click('새 Keeper 기본으로 설정')
+    await click('설치하고 기본값 저장')
+    await screen.findByRole('progressbar')
+    view = { ...preflight, revision: 'retry', worker: { state: 'incomplete', local_shim: true },
+      operation: { ...accepted, phase: 'failed', finished_at: 1788504111 } }
+    ui.rerender(surface(1))
+    await screen.findByRole('alert')
+    await click('이어서 설정')
+    await button('설치하고 기본값 저장')
+    expect(attempts).toBe(1)
+  })
+})

@@ -26,6 +26,8 @@ type keeper_efficiency_row = {
   cache_hit_pct : float Observed.t;
   cost_usd : float;
   cost_complete : bool;
+  raw_only_turns : int;
+  manual_rows : int;
   calls : int;
   failed : int;
   deferred : int;

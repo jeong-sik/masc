@@ -803,7 +803,7 @@ let make_rich_model ~lang ~cols ~rows =
             output_tokens = 1_100_000;
             cache_hit_pct = Observed.known ~observed_at:now_mono 96.4;
             cost_usd = 63.10;
-            cost_complete = true;
+            cost_complete = true; raw_only_turns = 0; manual_rows = 0;
             calls = 2418;
             failed = 12;
             deferred = 3;
@@ -822,7 +822,7 @@ let make_rich_model ~lang ~cols ~rows =
             output_tokens = 720_000;
             cache_hit_pct = Observed.known ~observed_at:now_mono 95.1;
             cost_usd = 21.40;
-            cost_complete = true;
+            cost_complete = true; raw_only_turns = 0; manual_rows = 0;
             calls = 1142;
             failed = 4;
             deferred = 1;
@@ -2064,7 +2064,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   let group = List.hd (Runtime_spend_store.grouped_keeper_spend_rows rt_kp_only) in
   Alcotest.(check (option int)) "group does not invent calls" None group.calls;
   Alcotest.(check (option (float 1e-9))) "same per-turn denominator for the group"
-    (Some (7.83 /. 40.)) (Runtime_spend_store.cost_per_turn ~cost_usd:group.total_cost_usd ~turns:group.turns);
+    (Some (7.83 /. 40.)) (Runtime_spend_store.cost_per_turn ~linked:group.cost_linked_to_turns ~cost_usd:group.total_cost_usd ~turns:group.turns);
   let partial_costs =
     { keeper_costs with rows = List.map (fun (row : Wire_keeper_costs.keeper_cost_row) ->
         { row with cost_missing_samples = 1; cost_reported_samples = 39 }) keeper_costs.rows }
@@ -2190,7 +2190,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           output_tokens = 12_000;
           cache_hit_pct = Observed.unreported;
           cost_usd = 16.0;
-          cost_complete = true;
+          cost_complete = true; raw_only_turns = 0; manual_rows = 0;
           calls = 250;
           failed = 1;
           deferred = 0;
@@ -2210,7 +2210,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           output_tokens = 4_000;
           cache_hit_pct = Observed.unreported;
           cost_usd = 20.05;
-          cost_complete = true;
+          cost_complete = true; raw_only_turns = 0; manual_rows = 0;
           calls = 120;
           failed = 0;
           deferred = 0;

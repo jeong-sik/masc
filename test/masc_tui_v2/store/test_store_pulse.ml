@@ -77,7 +77,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       output_tokens = 500;
       cache_hit_pct = Observed.known ~observed_at:t0 80.0;
       cost_usd;
-      cost_complete = true;
+      cost_complete = true; raw_only_turns = 0; manual_rows = 0;
       calls;
       failed = 0;
       deferred = 0;
@@ -133,9 +133,23 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
   Alcotest.(check (option int)) "grouped turns" (Some 20) first_group.turns;
   Alcotest.(check (option (float 1e-9))) "USD per turn, independent of call counts"
     (Some 0.6)
-    (Runtime_spend_store.cost_per_turn ~cost_usd:first_group.total_cost_usd ~turns:first_group.turns);
+    (Runtime_spend_store.cost_per_turn ~linked:first_group.cost_linked_to_turns ~cost_usd:first_group.total_cost_usd ~turns:first_group.turns);
   Alcotest.(check (option (float 0.))) "calls do not replace a missing denominator"
-    None (Runtime_spend_store.cost_per_turn ~cost_usd:(Some 12.) ~turns:(Some 0));
+    None (Runtime_spend_store.cost_per_turn ~linked:true ~cost_usd:(Some 12.) ~turns:(Some 0));
+  let manual = { (mk_eff "high-1" 10. 50) with manual_rows = 1 } in
+  let month = { eff with keepers = [manual; mk_eff "high-2" 2. 20] } in
+  let mixed = Runtime_spend_store.apply_efficiency ~observed_at:t0 month m2.runtime in
+  let group = List.hd (Runtime_spend_store.grouped_keeper_spend_rows mixed) in
+  let amount = Alcotest.(check (option (float 1e-9))) in
+  amount "manual charge still contributes to the total" (Some 12.) group.total_cost_usd;
+  amount "manual charge is not spread across other turns" None
+    (Runtime_spend_store.cost_per_turn ~linked:group.cost_linked_to_turns
+       ~cost_usd:group.total_cost_usd ~turns:group.turns);
+  let rate (k : Runtime_spend_store.keeper_spend_row) =
+    Runtime_spend_store.cost_per_turn ~linked:k.cost_linked_to_turns ~cost_usd:k.cost_usd ~turns:k.turns
+  in
+  amount "manual charge prevents its own rate" None (rate (List.hd group.members));
+  amount "the other member still has a rate" (Some 0.2) (rate (List.nth group.members 1));
   let display_names =
     Runtime_spend_store.keeper_spend_display_rows m_rt.runtime
     |> List.map (fun (r : Runtime_spend_store.keeper_spend_row) -> r.keeper)
@@ -180,6 +194,7 @@ let test_company_cache_hit_uses_paired_tokens () =
       company = "core";
       calls = Some calls;
       turns = Some calls;
+      cost_linked_to_turns = true;
       cache_paired_input_tokens = paired_input;
       cache_paired_read_tokens = paired_read;
       cache_hit_pct;

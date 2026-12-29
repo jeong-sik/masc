@@ -910,11 +910,21 @@ query KeeperMonthlyMeasurements {
       keeper
       turns
       calls
+      rawOnlyTurns
+      manualRows
+      inputTokensComplete
+      outputTokensComplete
       toolTiming { rowsComplete measured missing invalid overflowed subtotalMs totalMs }
     }
   }
 }
 ```
+
+Enable these fields only on servers that expose them. `rawOnlyTurns`
+counts turns with raw observations but no resolved usage row for that
+Keeper, UTC day and turn number. `manualRows` counts manual entries that
+have no turn number. Either can make a spend rate unavailable even if
+the month has turns. Read the token completeness flags with the subtotals.
 
 **An old query can lose the entire response data.** The direct rates and
 `toolMs` still have type `Float!`. A zero denominator or incomplete

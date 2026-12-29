@@ -18,6 +18,7 @@ type keeper_spend_row = {
   company : string;
   calls : int option;
   turns : int option;
+  cost_linked_to_turns : bool;
   cache_paired_read_tokens : int option;
   cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
@@ -29,6 +30,7 @@ type company_spend_group = {
   total_cost_usd : float option;
   calls : int option;
   turns : int option;
+  cost_linked_to_turns : bool;
   members : keeper_spend_row list;
 }
 
@@ -158,6 +160,6 @@ val keeper_spend_display_rows : Runtime_state.t -> keeper_spend_row list
 val selected_keeper_spend_row : Runtime_state.t -> keeper_spend_row option
 (** Currently selected keeper row in {!keeper_spend_display_rows}. *)
 
-val cost_per_turn : cost_usd:float option -> turns:int option -> float option
+val cost_per_turn : linked:bool -> cost_usd:float option -> turns:int option -> float option
 (** Cost divided by the number of reported turns, when both are available
-    and at least one turn was observed. *)
+    and at least one turn was observed. Manual charges lack a turn. *)

@@ -42,6 +42,7 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
   cache_hit_pct : float option;
   cost_usd : float;
   cost_complete : bool;
+  usage_coverage : Keeper_efficiency_day.usage_coverage;
   calls : int;
   failed : int;
   deferred : int;
@@ -58,7 +59,11 @@ type keeper_month = Keeper_efficiency_day.keeper_totals = {
     those totals rather than averaging percentages. [cost_usd] sums only charges with
     consistent evidence, and [cost_complete] is false when any resolved row lacks an
     authoritative cost observation; partial or unpriced spend is not a
-    complete total. *)
+    complete total. A day that observed a turn without any resolved
+    amount for that turn cannot establish complete spend. A Keeper with only
+    tool rows has no evidence of either price or token totals. [usage_coverage]
+    describes the input and output subtotals separately. A later settlement
+    of that same daily turn fills the gap in either arrival order. *)
 
 val tool_ms : keeper_month -> float option
 (** Sum of tool durations only when the row set and durations are complete. *)
@@ -75,7 +80,10 @@ type fleet = {
 }
 (** Run-weighted fleet row. Rates require a positive observed denominator
     and readable source rows. Cost and tool duration also require complete
-    measurement of their respective amounts.
+    measurement of their respective amounts. Missing token counts withhold
+    their own rate. A raw-only turn or a charge outside any named turn
+    withholds all three spend rates. The amount of a valid manual charge
+    still contributes to the monthly subtotal.
     [cache_hit_pct] is weighted over rows reporting cache reads and stays
     [None] when unreported. *)
 

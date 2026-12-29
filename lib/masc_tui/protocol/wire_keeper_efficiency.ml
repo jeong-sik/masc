@@ -27,6 +27,8 @@ type keeper_efficiency_row = {
   cache_hit_pct : float Observed.t;
   cost_usd : float;
   cost_complete : bool;
+  raw_only_turns : int;
+  manual_rows : int;
   calls : int;
   failed : int;
   deferred : int;
@@ -97,6 +99,13 @@ let decode_keeper_efficiency_row ~observed_at
     (r : Keeper_efficiency_graphql_t.row) =
   let* keeper = required_text ~what:"keeperEfficiency keeper" r.keeper in
   let* turns = nonnegative ~what:"keeperEfficiency turns" r.turns in
+  let* raw_only_turns = nonnegative ~what:"keeperEfficiency rawOnlyTurns" r.raw_only_turns in
+  let* manual_rows = nonnegative ~what:"keeperEfficiency manualRows" r.manual_rows in
+  let* () =
+    if raw_only_turns > turns || (raw_only_turns > 0 && r.cost_complete)
+    then Error "keeperEfficiency settlement coverage contradicts the month"
+    else Ok ()
+  in
   let* input_tokens =
     nonnegative ~what:"keeperEfficiency inputTokens" r.input_tokens
   in
@@ -137,6 +146,8 @@ let decode_keeper_efficiency_row ~observed_at
        cache_hit_pct = observed_of_nullable ~observed_at r.cache_hit_pct;
        cost_usd;
        cost_complete = r.cost_complete;
+       raw_only_turns;
+       manual_rows;
        calls;
        failed;
        deferred;

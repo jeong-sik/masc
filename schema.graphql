@@ -2902,6 +2902,10 @@ type KeeperEfficiencyRow {
   cacheHitPct: Float
   costUsd: Float!
   costComplete: Boolean!
+  rawOnlyTurns: Int!
+  manualRows: Int!
+  inputTokensComplete: Boolean!
+  outputTokensComplete: Boolean!
   calls: Int!
   failed: Int!
   deferred: Int!

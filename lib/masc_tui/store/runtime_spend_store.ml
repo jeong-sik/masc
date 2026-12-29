@@ -12,6 +12,7 @@ type keeper_spend_row = {
   company : string;
   calls : int option;
   turns : int option;
+  cost_linked_to_turns : bool;
   cache_paired_read_tokens : int option;
   cache_paired_input_tokens : int option;
   cache_hit_pct : float Observed.t;
@@ -23,6 +24,7 @@ type company_spend_group = {
   total_cost_usd : float option;
   calls : int option;
   turns : int option;
+  cost_linked_to_turns : bool;
   members : keeper_spend_row list;
 }
 
@@ -358,6 +360,7 @@ let keeper_spend_rows t : keeper_spend_row list =
             ; cache_paired_read_tokens = k.cache_paired_read_tokens
             ; cache_paired_input_tokens = k.cache_paired_input_tokens
             ; cache_hit_pct = k.cache_hit_pct
+            ; cost_linked_to_turns = k.manual_rows = 0 && k.raw_only_turns = 0
             ; cost_usd = if k.cost_complete then Some k.cost_usd else None })
           eff.keepers
         |> List.stable_sort compare_keeper_spend
@@ -374,6 +377,7 @@ let keeper_spend_rows t : keeper_spend_row list =
                 ; company = company_of r.keeper_name
                 ; calls = None
                 ; turns = if r.rows_unread then None else Some r.sample_count
+                ; cost_linked_to_turns = true
                 ; cache_paired_read_tokens = None
                 ; cache_paired_input_tokens = None
                 ; cache_hit_pct = Observed.unreported
@@ -431,7 +435,10 @@ let grouped_keeper_spend_rows t : company_spend_group list =
       let total_cost_usd = sum amount 0. (fun m -> m.cost_usd) in
       let calls = sum plus 0 (fun m -> m.calls) in
       let turns = sum plus 0 (fun m -> m.turns) in
-      { company; total_cost_usd; calls; turns; members } :: acc)
+      let cost_linked_to_turns =
+        List.for_all (fun (m : keeper_spend_row) -> m.cost_linked_to_turns) members
+      in
+      { company; total_cost_usd; calls; turns; cost_linked_to_turns; members } :: acc)
     comp_tbl []
   |> List.sort (fun (a : company_spend_group) (b : company_spend_group) ->
          let c = Option.compare Float.compare b.total_cost_usd a.total_cost_usd in
@@ -446,8 +453,8 @@ let selected_keeper_spend_row t =
   let rows = keeper_spend_display_rows t in
   List.nth_opt rows (Text_util.clamp_index (List.length rows) t.Runtime_state.selected_index)
 
-let cost_per_turn ~cost_usd ~turns =
+let cost_per_turn ~linked ~cost_usd ~turns =
   match cost_usd, turns with
-  | Some cost, Some count when count > 0 && Float.is_finite cost && cost >= 0. ->
+  | Some cost, Some count when linked && count > 0 && Float.is_finite cost && cost >= 0. ->
     Some (cost /. float_of_int count)
   | (None | Some _), (None | Some _) -> None

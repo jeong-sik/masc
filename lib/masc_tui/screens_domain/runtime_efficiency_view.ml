@@ -554,6 +554,10 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
     | None -> plain
     | Some reading ->
       let rejected = reading.tool_rows_rejected in
+      let raw, manual =
+        List.fold_left (fun (raw, manual) (k : Wire_keeper_efficiency.keeper_efficiency_row) ->
+          raw + k.raw_only_turns, manual + k.manual_rows) (0, 0) reading.keepers
+      in
       let notes =
         [ (if rejected = 0 then "" else
              Say.resolve lang (Say.make ~ko:(Printf.sprintf "도구 기록 누락 %d" rejected)
@@ -561,6 +565,12 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         ; (if reading.cost_rows_rejected = 0 then "" else
              Say.resolve lang (Say.make ~ko:(Printf.sprintf "비용 기록 누락 %d" reading.cost_rows_rejected)
                ~en:(Printf.sprintf "%d unread cost rows" reading.cost_rows_rejected)))
+        ; (if raw = 0 then "" else
+             Say.resolve lang (Say.make ~ko:(Printf.sprintf "미정산 %d턴" raw)
+               ~en:(Printf.sprintf "%d turns without settlement" raw)))
+        ; (if manual = 0 then "" else
+             Say.resolve lang (Say.make ~ko:(Printf.sprintf "턴 미연결 수동 기록 %d" manual)
+               ~en:(Printf.sprintf "%d manual rows outside turns" manual)))
         ; plain ]
       in
       String.concat " · " (List.filter (fun note -> note <> "") notes)
@@ -634,8 +644,8 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         | Some n -> Format_val.format_value Format_val.Usd n
         | None -> missing
       in
-      let per_turn cost_usd turns =
-        Table.text_cell (usd (Runtime_spend_store.cost_per_turn ~cost_usd ~turns))
+      let per_turn ~linked cost_usd turns =
+        Table.text_cell (usd (Runtime_spend_store.cost_per_turn ~linked ~cost_usd ~turns))
       in
       let counts calls turns =
         let count = function
@@ -683,7 +693,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                         (usd tot_usd) );
                     ("calls", counts grp.calls grp.turns);
                     ("cache", comp_cache_cell);
-                    ("efficiency", per_turn tot_usd grp.turns);
+                    ("efficiency", per_turn ~linked:grp.cost_linked_to_turns tot_usd grp.turns);
                   ];
               }
             in
@@ -727,7 +737,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                         ("spend", Table.text_cell (usd m.cost_usd));
                         ("calls", counts m.calls m.turns);
                         ("cache", cache_cell);
-                        ("efficiency", per_turn m.cost_usd m.turns);
+                        ("efficiency", per_turn ~linked:m.cost_linked_to_turns m.cost_usd m.turns);
                       ];
                   })
                 members

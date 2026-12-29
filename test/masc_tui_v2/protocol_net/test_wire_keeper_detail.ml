@@ -9,7 +9,7 @@ let test_keeper_efficiency_wire () =
       {|{"keeper":"%s","turns":2,"inputTokens":10000,"outputTokens":200,
          "cacheReadTokens":%s,"cacheCreationTokens":null,
          "cachePairedReadTokens":400,"cachePairedInputTokens":1000,
-         "cacheHitPct":%s,"costUsd":0.2,"costComplete":true,"calls":2,
+         "cacheHitPct":%s,"costUsd":0.2,"costComplete":true,"manualRows":1,"rawOnlyTurns":0,"calls":2,
          "failed":1,"deferred":0,"toolTiming":{"measured":1,"missing":1,"invalid":0,
            "overflowed":false,"rowsComplete":true,"subtotalMs":0.0,"totalMs":%s}}|}
       keeper cache_read cache_hit total
@@ -56,6 +56,7 @@ let test_keeper_efficiency_wire () =
       Alcotest.(check (option (float 0.))) "observed zero" (Some 0.) r.tool_timing.subtotal_ms;
       Alcotest.(check (option (float 0.))) "incomplete duration" None r.tool_timing.total_ms;
       Alcotest.(check int) "failed calls" 1 r.failed;
+      Alcotest.(check int) "unlinked row is preserved" 1 r.manual_rows;
       Alcotest.(check bool) "cost complete" true r.cost_complete
   | _ -> Alcotest.fail "expected 1 keeper efficiency row");
   (* A reported percent and the in-progress month. *)

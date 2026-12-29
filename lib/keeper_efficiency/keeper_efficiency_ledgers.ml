@@ -3,7 +3,7 @@
 module Day = Keeper_efficiency_day
 
 let saved_dirname = "keeper-efficiency"
-let saved_schema = "masc.keeper-efficiency-cache/v10"
+let saved_schema = "masc.keeper-efficiency-cache/v11"
 
 (* A restart reads at most this much again. The saved month is under 1 MB and
    a busy day adds some 600 MB of rows (2026-12), so this is under 40 writes a

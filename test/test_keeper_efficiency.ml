@@ -219,6 +219,88 @@ let month_tests =
               [4;80;4] [owner.turns;owner.input_tokens;owner.output_tokens];
             near "only consistent amounts count" 1.25 owner.cost_usd;
             check bool "a later valid charge cannot fill earlier gaps" false owner.cost_complete)) )
+  ; ( "token rates require their own counter and a representable sum"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+        let costs = costs_store root in
+        let add turn input_tokens output_tokens cost_usd =
+          Dated_jsonl.append costs (CL.to_json
+            (cost_row ~agent:"meter" ~turn ~input_tokens ~output_tokens ~cost_usd Resolved))
+        in
+        let read () =
+          let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+          Option.get (keeper_row view "meter"), view.fleet
+        in
+        let rate = check (option (float 1e-9)) in
+        Fun.protect ~finally:(fun () -> Dated_jsonl.close costs) (fun () ->
+          add 1 (-1) 0 0.25;
+          let owner, fleet = read () in
+          rate "rejected input has no rate" None fleet.input_tokens_per_turn;
+          rate "a real output zero survives" (Some 0.) fleet.output_tokens_per_turn;
+          rate "payment evidence is independent" (Some 0.25) fleet.cost_usd_per_turn;
+          check (pair bool bool) "only input is incomplete" (false, true)
+            (owner.usage_coverage.input_complete, owner.usage_coverage.output_complete);
+          add 2 30 max_int 1e308;
+          add 3 40 1 1e308;
+          let owner, fleet = read () in
+          rate "token overflow cannot yield a rate" None fleet.output_tokens_per_turn;
+          rate "cost overflow cannot yield a rate" None fleet.cost_usd_per_turn;
+          check bool "the known subtotal stays incomplete" false owner.cost_complete;
+          check bool "turn count still known" true (fleet.turns_total = 3))) )
+  ; ( "a rejected usage report cannot contribute positive token or cache counts"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+        let costs = costs_store root in
+        let add turn marker =
+          let row = cost_row ~agent:"stale" ~turn ~input_tokens:20 ~output_tokens:4
+                      ~cost_usd:0.25 Resolved in
+          Dated_jsonl.append costs
+            (CL.to_json ~extra_fields:
+               [ marker; "cache_read_tokens", `Int 6; "cache_creation_tokens", `Int 1 ] row)
+        in
+        Fun.protect ~finally:(fun () -> Dated_jsonl.close costs) (fun () ->
+          add 1 ("usage_trust", `String "untrusted");
+          add 2 ("usage_anomaly", `Bool true);
+          add 3 ("usage_anomaly_reasons", `List [`String "negative_input_tokens"]));
+        let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+        let owner = Option.get (keeper_row view "stale") in
+        check (list int) "only settled turns" [3;0;0]
+          [owner.turns;owner.input_tokens;owner.output_tokens];
+        check (pair (option int) (option int)) "no cache totals" (None, None)
+          (owner.cache_read_tokens, owner.cache_creation_tokens);
+        let rate = check (option (float 1e-9)) in
+        rate "no cache pairs" None view.fleet.cache_hit_pct;
+        rate "no input rate" None view.fleet.input_tokens_per_turn;
+        rate "no output rate" None view.fleet.output_tokens_per_turn;
+        rate "independent charges" (Some 0.25) view.fleet.cost_usd_per_turn) )
+  ; ( "a manual charge contributes to spend without borrowing a turn"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+        let costs = costs_store root in
+        let row = cost_row ~agent:"manual" ~turn:1 ~input_tokens:12 ~output_tokens:3
+            ~cost_usd:0.25 Resolved in
+        Fun.protect ~finally:(fun () -> Dated_jsonl.close costs) (fun () ->
+          Dated_jsonl.append costs (CL.to_json row);
+          Dated_jsonl.append costs (CL.to_json {row with source = CL.Manual_cli});
+          let manual = CL.manual_json ~agent:"manual" ~task_id:None ~model:"manual"
+              ~ts_unix:row.ts_unix {input = None; output = Some 0; price = Some 0.}
+            |> Result.get_ok in
+          Dated_jsonl.append costs manual);
+        let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+        let owner = Option.get (keeper_row view "manual") in
+        check int "manual entry count" 2 owner.usage_coverage.manual_rows;
+        check (pair bool bool) "the omitted manual counter cannot certify zero"
+          (false, true) (owner.usage_coverage.input_complete, owner.usage_coverage.output_complete);
+        check int "no invented turn" 1 view.fleet.turns_total;
+        check bool "price coverage is still complete" true owner.cost_complete;
+        near "both amounts count" 0.50 owner.cost_usd;
+        let rate = check (option (float 1e-9)) in
+        rate "cost outside the turn" None view.fleet.cost_usd_per_turn;
+        rate "tokens outside the turn" None view.fleet.input_tokens_per_turn;
+        rate "calls still use the observed turns" (Some 0.) view.fleet.calls_per_turn) )
   ; ( "appended rows count once across calls; a shrunk day file rebuilds"
     , `Quick
     , fun () ->
@@ -274,6 +356,9 @@ let month_tests =
           let no_turn = read () in
           check (option (float 0.)) "measured zero" (Some 0.) (KE.tool_ms (owner no_turn));
           check (option (float 0.)) "no denominator" None no_turn.fleet.tool_s_per_turn;
+          check bool "a tool call cannot certify free usage" false (owner no_turn).cost_complete;
+          check bool "a tool call cannot certify zero tokens" false
+            (owner no_turn).usage_coverage.input_complete;
           Dated_jsonl.append (costs_store root)
             (CL.to_json
                (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:1 ~output_tokens:1
@@ -298,7 +383,13 @@ let month_tests =
           Dated_jsonl.append tools (tool_row ());
           let overflow = (owner (read ())).tool_timing in
           check bool "overflow persists after another reading" true overflow.overflowed;
-          check (option (float 0.)) "no saturated subtotal" None overflow.subtotal_ms) )
+          check (option (float 0.)) "no saturated subtotal" None overflow.subtotal_ms;
+          Dated_jsonl.append tools (tool_row ~keeper:"other" ());
+          let mixed = read () in
+          check (option (float 0.)) "a tool-only Keeper cannot borrow another denominator"
+            None mixed.fleet.calls_per_turn;
+          check (option (float 0.)) "no implicit token contribution from a tool-only Keeper"
+            None mixed.fleet.input_tokens_per_turn) )
   ; ( "invalid month is an error; empty ledgers are an empty view"
     , `Quick
     , fun () ->
@@ -583,6 +674,12 @@ let counted_once_tests =
                   ~cost_usd:0.5 Resolved));
           append_gateway_row costs ~agent:"polisher" ~turn:1 ~billing_source:"go-plus"
             ~allowance_usd:0.25 Raw_per_request;
+          let reading projection =
+            CL.to_json (cost_row ~agent:"settling" ~turn:7 ~input_tokens:40
+              ~output_tokens:2 ~cost_usd:0.1 projection)
+          in
+          Dated_jsonl.append costs (reading Raw_per_request);
+          Dated_jsonl.append costs (reading Raw_turn_total);
           Dated_jsonl.append (tool_store root) (tool_row ());
           check int "a short read" 1 (calls_of root ~keeper:"polisher");
           check bool "is not worth a save" false (Sys.file_exists (saved_file root));
@@ -595,6 +692,29 @@ let counted_once_tests =
              files are what a new process finds. *)
           let restarted = Filename.concat parent "restarted" in
           Unix.rename root restarted;
+          let read_settling () =
+            KE.read_month_for_reader ~masc_root:restarted ~month:(today_month ())
+              ~reads_keeper:(String.equal "settling") |> Result.get_ok
+          in
+          let pending = read_settling () in
+          let owner = Option.get (keeper_row pending "settling") in
+          check int "one raw-only turn after reload" 1 owner.usage_coverage.raw_only_turns;
+          check bool "missing settlement is not free" false owner.cost_complete;
+          check int "the raw rows have a single denominator" 1 pending.fleet.turns_total;
+          let rate = check (option (float 1e-9)) in
+          rate "raw cost is not spend" None pending.fleet.cost_usd_per_turn;
+          rate "raw tokens cannot establish zero" None pending.fleet.input_tokens_per_turn;
+          rate "unaffected tool ledger" (Some 0.) pending.fleet.calls_per_turn;
+          let after = costs_store restarted in
+          Dated_jsonl.append after (reading Resolved_attempt);
+          Dated_jsonl.append after (reading Raw_per_request);
+          let settled = read_settling () in
+          check int "late raw row cannot unsettle a turn" 0
+            (Option.get (keeper_row settled "settling")).usage_coverage.raw_only_turns;
+          check int "the same turn is counted once" 1 settled.fleet.turns_total;
+          rate "late price" (Some 0.1) settled.fleet.cost_usd_per_turn;
+          rate "settled input only" (Some 40.) settled.fleet.input_tokens_per_turn;
+          rate "settled output only" (Some 2.) settled.fleet.output_tokens_per_turn;
           Dated_jsonl.append (tool_store restarted) (tool_row ());
           Dated_jsonl.append (costs_store restarted)
             (CL.to_json
@@ -782,7 +902,10 @@ let cache_and_window_tests =
           let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           let row = keeper_row view "missing-keeper" |> Option.get in
           check bool "missing usage keeper cost is incomplete" false row.KE.cost_complete;
-          check bool "missing usage fleet cost is incomplete" false view.KE.fleet.KE.cost_complete) )
+          check bool "missing usage fleet cost is incomplete" false view.KE.fleet.KE.cost_complete;
+          let rate = check (option (float 0.)) in
+          rate "missing input" None view.fleet.input_tokens_per_turn;
+          rate "missing output" None view.fleet.output_tokens_per_turn) )
   ; ( "a past month is complete and the month of generated_at is in progress"
     , `Quick
     , fun () ->

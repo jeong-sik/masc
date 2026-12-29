@@ -134,32 +134,45 @@ let check_turns ~config sent =
   Alcotest.(check (list string)) "each exact delivery entered a closed turn once"
     (List.map (fun d -> d.event_id) sent) actual
 
+let selection_file base_path = Filename.concat base_path "admitted-wake-sources.json"
+
+(* An automatic ACK can displace the previous one from the live queue.
+   The reaction ledger holds every projected receipt. Read it with the
+   exact source snapshot and admission revision recorded before the turn. *)
 let check_receipts ~(config : Workspace.config) sent =
-  let module State = Keeper_event_queue_state in
+  let module Outcomes = Keeper_reaction_ledger_source_outcomes in
+  let open Yojson.Safe.Util in
   let base_path = config.base_path in
   let state = match Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name with
     | Ok state -> state | Error detail -> Alcotest.fail detail in
-  let completed = function
-    | State.Current_receipt {transition = Ack_source_terminal {source; source_receipt = Turn_completed; _}; _} ->
-        source.post_id
-    | State.Projected_witness {source_kind = Source_patchbay_event; kind = Projected_turn_completed; post_id; _} ->
-        post_id
-    | _ -> Alcotest.fail "expected a turn-completed receipt, not a removal or cancellation"
-  in
-  let expected = List.map (fun d -> Keeper_event_queue.patchbay_post_id ~event_id:d.event_id) sent in
-  Alcotest.(check (list string)) "cold queue retains one completion per event"
-    (List.sort String.compare expected)
-    (List.map completed (State.projected_dispositions state) |> List.sort String.compare);
   Alcotest.(check int) "every completion was projected before restart" 0
-    (List.length (State.transition_outbox state))
+    (List.length (Keeper_event_queue_state.transition_outbox state));
+  let admitted = selection_file base_path |> read_raw |> Yojson.Safe.from_string in
+  let selections = match Outcomes.selections_of_yojson admitted with
+    | Some selections -> selections
+    | None -> Alcotest.fail "malformed or duplicate exact admissions" in
+  let observed = Outcomes.observe ~base_path ~keeper_name selections in
+  Alcotest.(check string) "cold reader recovered the complete reaction ledger" "read"
+    (observed |> member "coverage" |> member "state" |> to_string);
+  let sources = observed |> member "sources" |> to_list in
+  Alcotest.(check int) "one observation per delivery" (List.length sent) (List.length sources);
+  List.iter (fun source ->
+    Alcotest.(check (list string)) "one completed turn receipt for this exact source"
+      ["ack_turn_completed"]
+      (source |> member "receipts" |> to_list
+       |> List.map (fun receipt -> receipt |> member "kind" |> to_string))) sources
 
+let strict_backlog config =
+  match Workspace_backlog.read_backlog_r config with
+  | Ok backlog -> backlog
+  | Error detail -> Alcotest.fail detail
 let run_phase ~env ~base_path phase =
   let config = Workspace_utils.default_config base_path in
   (match phase with
    | Reopen -> check_receipts ~config (deliveries ~config)
    | Restore | Consume -> ());
   with_installed_runtime ~config (fun () -> Patchbay_kept_sources.recover_sources ~config);
-  let backlog = Workspace.read_backlog config in
+  let backlog = strict_backlog config in
   Alcotest.(check bool) "recovery has no Task submission left to dispatch" true
     (List.for_all (fun (row : Patchbay_task_input.committed) ->
        Option.is_none row.input.submission_verification_id)
@@ -182,7 +195,9 @@ let run_phase ~env ~base_path phase =
             | None -> Alcotest.fail "unexpected reviewer source") queued)
    | Reopen -> Alcotest.(check int) "no delivery after a durable ACK" 0 (List.length queued));
   match phase with
-  | Restore -> ()
+  | Restore ->
+      queued |> Batch.of_selections |> Batch.observed_sources_to_yojson
+      |> Yojson.Safe.to_string |> write_raw (selection_file base_path)
   | Consume ->
       consume ~env ~config sent;
       Alcotest.(check int) "completion acknowledged every selected source" 0 (List.length (pending ()))

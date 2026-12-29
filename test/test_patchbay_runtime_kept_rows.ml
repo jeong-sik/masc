@@ -636,7 +636,7 @@ exclude_actor = false
    | Blocked_queue ->
        Alcotest.(check int) "no successful delivery while blocked" 0 (List.length (delivered ()));
        let pending = Patchbay_task_input.pending
-         (Workspace.read_backlog config).Masc_domain.patchbay_task_inputs in
+         (Replay.strict_backlog config).Masc_domain.patchbay_task_inputs in
        let held = List.filter_map (fun (row : Patchbay_task_input.committed) ->
          Option.map (fun id -> row.input.task_id, id) row.input.submission_verification_id) pending in
        Alcotest.(check (list (pair string string))) "blocked outbox retains every exact submission"
@@ -646,7 +646,7 @@ exclude_actor = false
   Alcotest.(check (list (pair string string))) "one recovered wake per committed submission"
     committed (delivered ());
   let effects () =
-    (Workspace.read_backlog config).tasks
+    (Replay.strict_backlog config).tasks
     |> List.filter_map (fun (task : Masc_domain.task) ->
            if task.created_by = Some Replay.keeper_name then Some task.title else None)
     |> List.sort String.compare

@@ -67,6 +67,7 @@ async function run(){
       const watched=document.getElementById("studio-screen");
       const p=window.probe.find(x=>x.at>=epoch&&x.db>-60&&x.rate>=1&&x.rate<=1.061&&Math.abs(x.hz-hz*x.rate)<9);
       const badge=document.getElementById("live-state").textContent;
+      const source=document.getElementById("np-kind").textContent;
       const controls=["studio-link","studio-watch"].some(id=>!document.getElementById(id).hidden);
       const probe=document.createElement("canvas");
       probe.width=80;probe.height=45;
@@ -74,7 +75,7 @@ async function run(){
       c.drawImage(watched,0,0,80,45);
       const rgb=c.getImageData(0,0,80,45).data;
       const pixels=rgb.reduce((h,x)=>(h*31+x)>>>0,0);
-      return {phase,badge,controls,pixels,elapsedMs:p.at-epoch,frequency:p.hz,rate:p.rate,reference:hz,db:p.db,
+      return {phase,badge,source,controls,pixels,elapsedMs:p.at-epoch,frequency:p.hz,rate:p.rate,reference:hz,db:p.db,
         width:watched.width,visible:!watched.hidden&&watched.getBoundingClientRect().height>0,
         caption:watched.getAttribute("aria-label"),choice:document.getElementById("air-screen").getAttribute("aria-pressed")};
     },{hz,phase,epoch});
@@ -82,7 +83,8 @@ async function run(){
     console.error(JSON.stringify(row));
     await page.screenshot({path:path.join(out,phase+".png")});
     assert(row.visible&&row.choice==="true"&&row.width===1920&&row.pixels>0&&!row.controls,phase);
-    assert.equal(row.badge,hz===1000?"예비 방송":"방송 중");
+    assert.equal(row.badge,"방송 중");
+    assert.equal(row.source.startsWith("예비 방송"),hz===1000);
     assert(row.caption.includes(hz===1000?"임시 안내 신호":hz===600?"원본 첫 신호":"복귀 신호"));
     if(hz!==600)assert(!row.caption.includes("원본 첫 신호"));
   }

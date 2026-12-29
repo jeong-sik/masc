@@ -386,6 +386,69 @@ let rejected_while_read ~pending = with_task (fun config -> with_deletion @@ fun
        (W.read_backlog config).pending_completion_rejections))
 ;;
 
+(* Use the same owner, text and rejection twice. A handoff timestamp
+   cannot distinguish two verdicts in one clock tick. *)
+let repeated_rejection_while_read = with_task (fun config -> with_deletion @@ fun () ->
+  write_host config;
+  let reject () =
+    let verification_id, accepted = submit config true in
+    ignore (require accepted);
+    ignore (require (W.commit_verdict_r config ~task_id ~verification_id
+      ~authority:(D.Human_operator {operator_id="judge"})
+      ~verdict:(D.Verdict_rejected {reason="the figure is missing"; flaws=None}) ()));
+    verification_id in
+  ignore (reject ());
+  let first = List.hd (W.read_backlog config).tasks in
+  let current = ref None in
+  let while_read () =
+    current := Some (reject ());
+    let fresh = W.read_backlog config in
+    let task = List.hd fresh.tasks in
+    check bool "the same producer is back in progress" true
+      (D.equal_task_status first.task_status task.task_status);
+    (* A run crossing a second boundary must exercise the same case. *)
+    Workspace_backlog.write_backlog config
+      {fresh with tasks = [{task with handoff_context=first.handoff_context}]} in
+  let old, refused = submit ~while_read config true in
+  (match refused with
+   | Error error -> overtaken error
+   | Ok _ -> fail "old evidence answered a later rejection with the same text");
+  no_request config old;
+  let acknowledge () =
+    let module O = Workspace_task_rejection_outbox in
+    match (W.read_backlog config).pending_completion_rejections with
+    | [item] ->
+      (match O.acknowledge config ~item ~delivery:O.Queued with
+       | Ok O.Acknowledged -> ()
+       | Ok O.Already_retired | Error _ -> fail "the intervening rejection was lost")
+    | _ -> fail "expected the current rejection" in
+  let id, accepted = submit ~while_read:acknowledge config true in
+  ignore (require accepted);
+  match Masc.Task.History.read ~verification_id:id config ~task_id with
+  | Ok {changes=[submission]; unreadable_rows=0} ->
+    check (option string) "confirming delivery keeps the rejection's identity" !current
+      Yojson.Safe.Util.(member "follows_rejected_verification_id" submission |> to_string_option)
+  | Ok _ | Error _ -> fail "missing correction in Task history")
+;;
+
+let released_after_rejection = with_task (fun config -> with_deletion @@ fun () ->
+  write_host config;
+  let verification_id, accepted = submit config true in
+  ignore (require accepted);
+  ignore (require (W.commit_verdict_r config ~task_id ~verification_id
+    ~authority:(D.Human_operator {operator_id="judge"})
+    ~verdict:(D.Verdict_rejected {reason="update the figures"; flaws=None}) ()));
+  ignore (require (W.transition_task_r config ~agent_name:owner ~task_id ~action:D.Release ()));
+  ignore (require (W.claim_task_r config ~agent_name:owner ~task_id ~auto_start:true ()));
+  let id, accepted = submit config true in
+  ignore (require accepted);
+  match Masc.Task.History.read ~verification_id:id config ~task_id with
+  | Ok {changes=[submission]; unreadable_rows=0} ->
+    check bool "returning to a released Task cannot restore a retired rejection" true
+      (Yojson.Safe.Util.member "follows_rejected_verification_id" submission = `Null)
+  | Ok _ | Error _ -> fail "missing submission after a release")
+;;
+
 (* A refused submission takes back the file that was stored for it. *)
 let leaves_nothing ?(while_read=ignore) reason config = with_deletion @@ fun () ->
   write_host config;
@@ -467,6 +530,8 @@ let () = run "verification_producer_route" [
       test_case "the Task is submitted again" `Quick submitted_again_while_read;
       test_case "the pending request is rejected" `Quick (rejected_while_read ~pending:true);
       test_case "a newer request is rejected" `Quick (rejected_while_read ~pending:false);
+      test_case "a new rejection has identical text" `Quick repeated_rejection_while_read;
+      test_case "release retires the previous rejection" `Quick released_after_rejection;
       test_case "the submitted Task is cancelled" `Quick cancelled_while_read;
       test_case "the reading fails" `Quick reading_fails
     ];

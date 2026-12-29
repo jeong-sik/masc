@@ -22,12 +22,13 @@ type obligation =
   { seen : Masc_domain.task
   ; assignee : string
   ; verification_id : string
+  ; follows_rejected_verification_id : string option
   ; claim : Masc_domain.verification_claim
   }
 
-(* The note is compared for a Task that was submitted and rejected meanwhile.
-   A rejection puts it back in progress as it was and leaves what must be fixed
-   as its note. *)
+(* A new rejection can put the Task back in progress under the same
+   producer, with the same reason and timestamp. The verification being
+   answered must still be the one seen before the evidence read. *)
 let same_obligation a b =
   let (Masc_domain.Completion_evidence { evidence_refs = refs_a }) = a.claim in
   let (Masc_domain.Completion_evidence { evidence_refs = refs_b }) = b.claim in
@@ -38,6 +39,7 @@ let same_obligation a b =
        b.seen.handoff_context
   && String.equal a.assignee b.assignee
   && String.equal a.verification_id b.verification_id
+  && Option.equal String.equal a.follows_rejected_verification_id b.follows_rejected_verification_id
   && List.equal String.equal refs_a refs_b
 ;;
 
@@ -514,11 +516,17 @@ let perform_task_transition
                       "submit_for_verification requires non-empty notes or handoff_context.summary \
                        describing the deliverable and evidence references"))
             else
+              let* follows_rejected_verification_id =
+                Workspace_task_rejection_outbox.unanswered_verification backlog ~task_id
+                |> Result.map_error (fun detail ->
+                  Masc_domain.Task (Masc_domain.Task_error.InvalidState detail))
+              in
               Ok
                 (Some
                    { seen = task
                    ; assignee
                    ; verification_id
+                   ; follows_rejected_verification_id
                    ; claim =
                        Masc_domain.Completion_evidence
                          { evidence_refs =
@@ -638,6 +646,8 @@ let perform_task_transition
             transition_log_event
               ~actor_kind ~agent_name ~task_id ~from_status:task.task_status
               ~to_status:new_status ~action:action_s ~now
+              ?follows_rejected_verification_id:(Option.bind submitted
+                (fun ((obligation : obligation), _) -> obligation.follows_rejected_verification_id))
               ?assignee:(Masc_domain.task_assignee_of_status task.task_status)
               ?notes:(String_util.option_trim (Some notes)) ?reason:stated_reason
               ?handoff_context:backlog_update.persisted_handoff_context

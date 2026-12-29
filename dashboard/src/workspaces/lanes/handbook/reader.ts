@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
 import { html } from '../../../lib/html'
 import { isSubmitEnter } from '../../../lib/keyboard'
@@ -36,23 +36,27 @@ function TryHere({ topic, choose }: { readonly topic: Topic; readonly choose: Ch
   const go = (id: Topic, label: string) => html`
     <button type="button" className="pb-btn" onClick=${() => choose(id)}>${label} →</button>
   `
-  const sample = () => {
-    switch (topic) {
-      case 'rack': return html`<${Wiring} />`
-      case 'judges': return html`<${SplitExample} />`
-      case 'approval': return html`<${Rack} next=${go('trace', '승인 기록 따라가기')} />`
-      case 'trace': return html`<${Trace} next=${go('approval', '예시 승인 규칙 보기')} />`
-      default: return null
-    }
-  }
+  const sample = (exercise: ReactNode) => html`
+    <section className="pb-book-example" aria-label="예시로 실습">
+      <div className="pb-book-launch">
+        <span>연습용 · 장을 떠나면 초기화</span>
+        <button className="pb-btn" type="button" onClick=${() => reset(n => n + 1)}>예시 초기화</button>
+      </div>
+      <div className="pb-lessons" key=${revision}>${exercise}</div>
+    </section>
+  `
   switch (topic) {
+    case 'rack': return sample(html`<${Wiring} />`)
+    case 'judges': return sample(html`<${SplitExample} />`)
+    case 'approval': return sample(html`<${Rack} next=${go('trace', '승인 기록 따라가기')} />`)
+    case 'trace': return sample(html`<${Trace} next=${go('approval', '예시 승인 규칙 보기')} />`)
     case 'start':
       return html`
         <${PracticeLinks} ids=${['course-1', 'example']} />
         <div className="pb-book-launch">
-          ${go('rack', '여기서 한 가닥 잇기')}
+          ${go('rack', '한 가닥 잇기')}
           ${go('approval', '공용 승인 규칙')}
-          ${go('judges', '작업별 심판 체험')}
+          ${go('judges', '작업별 심판')}
           ${go('trouble', '문제 해결')}
         </div>
       `
@@ -69,30 +73,36 @@ function TryHere({ topic, choose }: { readonly topic: Topic; readonly choose: Ch
     case 'delivery': return go('rack', '검수팀이 바쁠 때 시험하기')
     case 'trouble': return go('trace', '기록에서 막힌 곳 찾기')
     case 'channel': return go('approval', '마지막 답장과 도구 게시 비교하기')
-    default: {
-      const exercise = sample()
-      return exercise && html`
-        <section className="pb-book-example" aria-label="예시로 실습">
-          <div className="pb-book-launch">
-            <strong>여기서 해보기</strong>
-            <span>예시 데이터 · 장을 떠나면 초기화됩니다.</span>
-            <button className="pb-btn" type="button" onClick=${() => reset(n => n + 1)}>예시 초기화</button>
-          </div>
-          <div className="pb-lessons" key=${revision}>${exercise}</div>
-        </section>
-      `
-    }
+    default: return null
   }
 }
 
 // Keep links usable both when browsing the Markdown files and in a reader on top of unsaved work.
 const chapterLinks = new Map(chapters.map(({ id }) => [`${id}.md`, { href: `#${patchbayManualPath(id)}` }]))
-const searchable = (text: string) => text.normalize().toLowerCase().replace(/\s+/g, '')
+const searchable = (text: string) => text.normalize().toLowerCase().replace(/[\s*`]+/g, '')
 const index = chapters.map((chapter, i) => {
   const number = String(i + 1).padStart(2, '0')
   const text = searchable([number, chapter.title, chapter.lead, ...chapter.route, chapter.body, chapter.id === 'toml' ? fileIndex : ''].join(' '))
   return { chapter, number, text }
 })
+
+// A search hit can be far below the interactive example or inside a closed TOML file.
+// Scroll only the page, never the work behind the dialog.
+function readPage(page: HTMLElement | null, term: string) {
+  if (!page) return
+  page.focus({ preventScroll: true })
+  page.scrollTop = 0
+  page.querySelector('[data-match]')?.removeAttribute('data-match')
+  if (!term) return
+  const sections = page.querySelectorAll<HTMLElement>(
+    ':scope > h2, .pb-book-lead, .pb-book-file, .pb-book-text :is(h3, h4, p, li, tr, pre)',
+  )
+  const hit = [...sections].find(node => searchable(node.textContent ?? '').includes(term))
+  if (!hit || hit.matches('h2, .pb-book-lead')) return
+  if (hit instanceof HTMLDetailsElement) hit.open = true
+  hit.setAttribute('data-match', '')
+  page.scrollTop = hit.getBoundingClientRect().top - page.getBoundingClientRect().top - 12
+}
 
 export function Handbook({ first, onNavigate }: {
   readonly first: string
@@ -108,36 +118,36 @@ export function Handbook({ first, onNavigate }: {
   const article = useRef<HTMLElement>(null)
   const last = useRef(selected)
   const contents = useRef<HTMLElement>(null)
-  const focusPage = useRef(false)
+  const requested = useRef<{ id: Topic; term: string } | null>(null)
   const pos = index.findIndex(item => item.chapter.id === selected)
   const current = index[pos]
   const term = searchable(query)
   const matches = term ? index.filter(item => item.text.includes(term)) : index
   const toc = expanded || !!term
-  const readFromTop = () => {
-    article.current?.focus({ preventScroll: true })
-    if (article.current) article.current.scrollTop = 0
-  }
   const choose: Choose = id => {
+    requested.current = { id, term }
     show(false)
     search('')
     if (id === selected) {
-      if (toc) focusPage.current = true
-      else readFromTop()
+      if (!toc) {
+        requested.current = null
+        readPage(article.current, '')
+      }
     } else if (onNavigate) onNavigate(patchbayManualPath(id))
     else setLocal(id)
   }
   useLayoutEffect(() => {
-    if (last.current !== selected) {
-      last.current = selected
+    const changed = last.current !== selected
+    if (changed && toc) {
       show(false)
       search('')
-      focusPage.current = true
+      return
     }
-    if (focusPage.current && !toc) {
-      focusPage.current = false
-      readFromTop()
-    }
+    const target = requested.current
+    if (!changed && (toc || target?.id !== selected)) return
+    last.current = selected
+    requested.current = null
+    readPage(article.current, target?.id === selected ? target.term : '')
   }, [selected, toc])
   useLayoutEffect(() => {
     const nav = contents.current
@@ -198,9 +208,9 @@ export function Handbook({ first, onNavigate }: {
             </div>
             <h2>${current.chapter.title}</h2>
             <p className="pb-book-lead">${current.chapter.lead}</p>
-            <ol className="pb-book-flow" aria-label="배선 예시">
+            ${current.chapter.route.length > 0 && html`<ol className="pb-book-flow" aria-label="배선 예시">
               ${current.chapter.route.map((label, i) => html`<li key=${i}>${label}</li>`)}
-            </ol>
+            </ol>`}
             <${TryHere} key=${current.chapter.id} topic=${current.chapter.id} choose=${choose} />
             <${MarkdownContent} key=${`body-${current.chapter.id}`} document linkRewrites=${chapterLinks} text=${current.chapter.body} class="pb-book-text" />
             <div className="pb-book-turn">

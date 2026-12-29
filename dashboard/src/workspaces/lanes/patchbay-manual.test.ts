@@ -50,13 +50,13 @@ describe('handbook at the rack', () => {
     const { getByRole, container } = render(h(Handbook, { first: 'rack' }))
     const click = (name: RegExp) => fireEvent.click(getByRole('button', { name }))
     const result = () => container.querySelector('p[data-outcome]')?.getAttribute('data-outcome')
-    const run = getByRole<HTMLButtonElement>('button', { name: '제출 신호 보내기' })
+    const run = getByRole('button', { name: '제출 신호 보내기' })
     click(/작업 제출/)
     click(/채널로 답장/)
-    expect(run.disabled).toBe(true)
+    expect(run.matches(':disabled')).toBe(true)
     expect(result()).toBe('armed')
     click(/디자인 검수팀/)
-    expect(run.disabled).toBe(false)
+    expect(run.matches(':disabled')).toBe(false)
     fireEvent.click(getByRole('checkbox'))
     fireEvent.click(run)
     expect(result()).toBe('closed')
@@ -106,6 +106,10 @@ describe('handbook at the rack', () => {
     fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
     expect(container.querySelector('[data-reading="start"]')).not.toBeNull()
     fireEvent.keyDown(search, { key: 'Enter' })
+    const opened = container.querySelector('details[open] code')
+    expect(parseToml(opened!.textContent!).cables).toContainEqual(expect.objectContaining({
+      from: 'group:watch-analysts.out.all_idle', to: 'addon:ops/radar-feed.in.refresh',
+    }))
     const files = container.querySelectorAll('details pre code')
     expect(files).toHaveLength(7)
     for (const file of files) {

@@ -16,7 +16,15 @@ import { useDialogWhileMounted } from './patchbay-dialog'
 
 const book = createPreloadableLazy(async () => (await import('./handbook/reader')).Handbook)
 
-function pageFor(cable: PatchbayCable | null, practice: PatchbayPractice | null): Topic {
+interface ReadingContext {
+  readonly cable: PatchbayCable | null
+  readonly practice: PatchbayPractice | null
+  readonly tracing?: boolean
+  readonly guiding?: boolean
+  readonly approvalOnly?: boolean
+}
+
+function pageFor({ cable, practice, tracing, guiding, approvalOnly }: ReadingContext): Topic {
   switch (practice) {
     case 'course-1':
     case 'example':
@@ -25,7 +33,9 @@ function pageFor(cable: PatchbayCable | null, practice: PatchbayPractice | null)
     case 'it-studio': return 'studio'
     case null: break
   }
-  if (cable === null) return 'start'
+  if (tracing) return 'trace'
+  if (guiding) return 'rack'
+  if (cable === null) return approvalOnly ? 'approval' : 'start'
   if (judgesToolCalls(cable)) return 'judges'
   if (carriesConnector(cable) || bringsOwnerMentions(cable)) return 'channel'
   const source = parseOutJack(cable.fromJack)?.owner
@@ -68,15 +78,12 @@ export function PatchbayManualPage({ chapter, onNavigate }: {
   `
 }
 
-export function PatchbayManualButton({ cable, practice }: {
-  readonly cable: PatchbayCable | null
-  readonly practice: PatchbayPractice | null
-}) {
+export function PatchbayManualButton(context: ReadingContext) {
   const [first, open] = useState<Topic | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   return html`
     <button className="pb-btn" type="button" aria-haspopup="dialog" ref=${trigger}
-      data-testid="pb-open-manual" onClick=${() => open(pageFor(cable, practice))}>
+      data-testid="pb-open-manual" onClick=${() => open(pageFor(context))}>
       <${ShellIcon} name="knowledge" size=${15} /> 사용 매뉴얼
     </button>
     ${first !== null && html`

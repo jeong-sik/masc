@@ -24,6 +24,8 @@
   .panel button.run:enabled:hover { background: var(--pb-primary-hover); }
   .panel button:disabled, .jack:disabled { color: var(--pb-muted); cursor: default; }
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(19rem, 27%); gap: var(--sp-4); align-items: start; }
+  .pb-book & .split:not(.trace) { grid-template-columns: minmax(0, 1fr) minmax(17.5rem, 25%); }
+  .pb-book & :is(.pb-route, .panel) { padding: var(--sp-4); }
   .trace { grid-template-columns: minmax(17rem, 24%) minmax(0, 1fr); }
   .bench, .panel { display: grid; min-width: 0; gap: var(--sp-4); }
   .panel, .bench .pb-route, .wiring .pb-route {
@@ -135,7 +137,7 @@
     .pb-route .pb-approval-node { padding: 10px; }
   }
   @container pb-lessons (max-width: 940px) {
-    .split { grid-template-columns: minmax(0, 1fr); }
+    .split, .pb-book & .split:not(.trace) { grid-template-columns: minmax(0, 1fr); }
     .split-example, .split-example .panel { gap: var(--sp-2); }
     .split-example aside { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .split-example aside > :is(h2, p) { grid-column: 1 / -1; }

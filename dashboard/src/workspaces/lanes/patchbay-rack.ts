@@ -1648,7 +1648,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
               <span className="pb-deck-picture" aria-hidden="true"></span>
               <div className="pb-deck-actions">
-                <${PatchbayManualButton} cable=${selected} practice=${practice} />
+                <${PatchbayManualButton} cable=${selected} practice=${practice}
+                  tracing=${tracing} guiding=${guiding}
+                  approvalOnly=${!forms.naming && cables.length === 0 && (draft?.outsideText?.length ?? 0) > 0} />
                 ${offersConnected && viewing && html`
                   <button type="button" className="pb-btn" data-testid="pb-view-horizontal" aria-pressed=${connected}
                     onClick=${() => shown.showConnected(!connected)}>좌우 배선</button>

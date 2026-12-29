@@ -22,12 +22,12 @@ export const chapters = [
   {
     id: 'start', title: '첫 두 선 잇기', body: start,
     lead: '새 작업은 구현팀, 제출된 결과는 다른 리뷰어 한 명에게 보냅니다.',
-    route: ['작업 생성', '구현 한 명이 작업을 제출', '리뷰 한 명'],
+    route: ['작업 생성', '구현자가 제출', '리뷰 한 명'],
   },
   {
     id: 'rack', title: '랙에 한 가닥 잇기', body: rack,
     lead: '작업 제출을 누른 뒤 디자인 검수팀을 선택하고 제출 신호 보내기를 누르세요.',
-    route: ['작업 제출', '통과 조건', '검수팀'],
+    route: [],
   },
   {
     id: 'delivery', title: '전달 조건과 인원', body: delivery,
@@ -52,12 +52,12 @@ export const chapters = [
   {
     id: 'approval', title: '공용 승인과 규칙', body: approval,
     lead: '다른 대화에 게시만 해제한 뒤 예시 저장 전후에 같은 신호를 시험하세요.',
-    route: ['도구 호출', '요청자와 출처', '사람 또는 공용 Judge'],
+    route: [],
   },
   {
     id: 'judges', title: '작업별 심판 배선', body: judges,
     lead: '코드 실행만 떼어 낸 뒤 두 게시 작업은 기존 심판에 남는지 눌러 봅니다.',
-    route: ['한 Keeper', '작업 범위 선택', '패치 전용 심판'],
+    route: [],
   },
   {
     id: 'overlap', title: '작업 겹침 풀기', body: overlap,
@@ -72,7 +72,7 @@ export const chapters = [
   {
     id: 'trace', title: '승인 뒤 신호 추적', body: trace,
     lead: '예시 기록을 고르고 승인 Gate와 결과를 눌러 당시 판정 이유를 확인하세요.',
-    route: ['사건 한 건', '승인과 후속 턴', '호출별 결과'],
+    route: [],
   },
   {
     id: 'assistant', title: 'AI로 연결 제안받기', body: assistant,

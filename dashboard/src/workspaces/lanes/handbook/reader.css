@@ -119,7 +119,7 @@
 .pb-book-number, .pb-book-turn { justify-content: space-between; }
 .pb-book-number, .pb-book-launch span { color: var(--pb-muted); font-size: var(--fs-13); }
 .pb-book-number a, .pb-book-text a { color: var(--pb-blue); text-underline-offset: 3px; text-decoration: underline; }
-.pb-book-page > h2 { margin: var(--sp-1) 0; font-size: clamp(1.25rem, 2.4cqi, 1.8rem); line-height: 1.3; }
+.pb-book .pb-book-page > h2 { margin: var(--sp-1) 0; font-size: clamp(1.25rem, 2.4cqi, 1.8rem); line-height: 1.3; }
 .pb-book .pb-book-lead { font-size: var(--fs-15); }
 .pb-book-flow {
   display: grid;
@@ -156,7 +156,7 @@
 .pb-book-launch a.pb-btn { color: var(--pb-blue); border-color: currentColor; }
 .pb-book-example .pb-book-launch button { margin-inline-start: auto; }
 .pb-book .pb-book-text {
-  max-width: 78ch;
+  max-width: 88ch;
   margin-block: var(--sp-4);
   font-size: var(--fs-15);
   line-height: 1.8;
@@ -169,6 +169,11 @@
 .pb-book-turn { border-block-start: 1px solid var(--pb-hairline); padding-block-start: var(--sp-3); }
 .pb-book-files { background: var(--pb-surface); border-radius: var(--card-radius); }
 .pb-book-file { padding-inline: var(--sp-3); border-bottom: 1px solid var(--pb-hairline); }
+.pb-book-page [data-match] {
+  background-color: var(--pb-in-tint);
+  outline: 2px solid var(--pb-blue);
+  outline-offset: 2px;
+}
 .pb-book-file summary { cursor: pointer; padding-block: var(--sp-3); font-weight: 600; }
 .pb-book-file p { margin-bottom: var(--sp-2); }
 .pb-book-file [role="status"] { padding-inline-start: var(--sp-2); }
@@ -176,6 +181,7 @@
   background: var(--pb-chassis-bg);
   color: var(--pb-ink);
   font: var(--fs-13)/1.6 var(--font-mono);
+  margin-block: var(--sp-2);
   padding: var(--sp-3);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -195,10 +201,12 @@
   .pb-book-flow { gap: 1rem; font-size: var(--fs-13); }
   .pb-book-flow li { padding-inline: var(--sp-1); }
   .pb-book-flow li + li::before { width: 1rem; }
-  .pb-book-launch .pb-btn, .pb-book-turn .pb-btn { flex: 1 1 10rem; }
+  .pb-book-page > .pb-book-launch .pb-btn { flex: 1 1 7rem; padding-inline: var(--sp-1); }
+  .pb-book-launch span { text-wrap: balance; flex: 1 1 8rem; }
+  .pb-book-turn .pb-btn { flex: 1 1 10rem; }
   .pb-book-text :is(td, th) { min-width: 6em; }
 }
-@container pb-book (max-width: 380px) {
+@container pb-book (max-width: 260px) {
   .pb-book-flow { grid-template-columns: 1fr; }
   .pb-book-flow li + li::before {
     content: '↓';

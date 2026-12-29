@@ -230,6 +230,11 @@ let test_same_id_new_kind_and_stale_index () =
   alter_index
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
      VALUES ('unrecognized','new-kind','heading','other document','')";
+  let unknown = Reader.handle ~keeper_name ~base_path ~args:(lookup "document") in
+  check bool "unknown storage data stays out of the tool failure" true
+    (unknown.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+     && not (String_util.contains_substring unknown.raw_output "unrecognized")
+     && not (String_util.contains_substring unknown.raw_output "new-kind"));
   check bool "unknown format refuses the refresh" true
     (Result.is_error (Index.sync ~base_path ~now:8. ~actor:keeper_name ~unread:[] []));
   check int "no sequence consumed by failed reconciliation" before (cursor ());

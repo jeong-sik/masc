@@ -55,11 +55,32 @@ let update_fact db (fact : world_fact) =
   else remove db ~kind:Fts_world_fact ~target_id:fact.fact_id
 ;;
 
-(* The first five columns are the same for reconciliation and lookup. *)
+(* The physical locator is only for reconciliation and operator diagnostics.
+   A target ID may contain a private URI. Never put it, the query or the
+   unknown value in a diagnostic. *)
+let select_document =
+  "SELECT entry_type, target_id, title, body, facets, world_memory_fts.rowid"
+;;
+
+let rowid_column = 5
+let score_column = rowid_column + 1
+
+type row_problem = Unknown_kind | Stale_projection
+
+let invalid_row stmt problem =
+  let detail =
+    match problem with
+    | Unknown_kind -> "World search row has an unsupported kind"
+    | Stale_projection -> "World search row disagrees with the current record"
+  in
+  Log.Server.warn "world_memory_fts rowid=%Ld: %s" (Sqlite3.column_int64 stmt rowid_column) detail;
+  Error (World_memory_db.Invalid_state detail)
+;;
+
 let row_key stmt =
-  let+ kind = Sqlite3.column_text stmt 0
-      |> World_memory_rows.known ~what:"search row kind" fts_entry_kind_of_string in
-  kind, Sqlite3.column_text stmt 1
+  match fts_entry_kind_of_string (Sqlite3.column_text stmt 0) with
+  | None -> invalid_row stmt Unknown_kind
+  | Some kind -> Ok (kind, Sqlite3.column_text stmt 1)
 ;;
 
 let matches (row : document) stmt =
@@ -79,14 +100,14 @@ let reconcile db ({shared_facts = facts; resources = entries} : World_memory_row
      exact copy consumes its key. A stale copy never hides a later good one. *)
   let* obsolete =
     Sql.fold db ~operation:"compare World search rows"
-      "SELECT entry_type, target_id, title, body, facets, rowid FROM world_memory_fts"
+      (select_document ^ " FROM world_memory_fts")
       [] ~init:[] (fun obsolete stmt ->
         let* key = row_key stmt in
         match Hashtbl.find_opt pending key with
         | Some row when matches row stmt ->
           Hashtbl.remove pending key;
           Ok obsolete
-        | Some _ | None -> Ok ([Sqlite3.column stmt 5] :: obsolete))
+        | Some _ | None -> Ok ([Sqlite3.column stmt rowid_column] :: obsolete))
   in
   let* () =
     Sql.run_each db ~operation:"retire obsolete World search rows"
@@ -125,21 +146,20 @@ let distinct_words query =
   List.rev words
 ;;
 
-(* Each statement gives the kind, the id, the title, the body, the facets and
-   the full-text score, and none has a LIMIT: the rows a reader does not get
-   would take the places of the rows it gets. *)
+(* Each lookup adds a score to the same document columns. A SQL LIMIT
+   here would let rows the reader cannot use take places on the page. *)
 let statement (words : Fts5_query.words) =
   match words.matching, words.short with
   | None, _ ->
-    "SELECT entry_type, target_id, title, body, facets, NULL FROM world_memory_fts", []
+    select_document ^ ", NULL FROM world_memory_fts", []
   | Some expression, [] ->
-    ( "SELECT entry_type, target_id, title, body, facets, bm25(world_memory_fts) \
-       FROM world_memory_fts WHERE world_memory_fts MATCH ?1"
+    ( select_document
+      ^ ", bm25(world_memory_fts) FROM world_memory_fts WHERE world_memory_fts MATCH ?1"
     , [ Sqlite3.Data.TEXT expression ] )
   | Some expression, _ :: _ ->
     ( Fts5_query.matched_once ~table:"world_memory_fts" ~match_param:1
-      ^ "SELECT m.entry_type, m.target_id, m.title, m.body, m.facets, f.score \
-         FROM world_memory_fts AS m LEFT JOIN f ON m.rowid = f.rowid"
+      ^ select_document
+      ^ ", f.score FROM world_memory_fts LEFT JOIN f ON world_memory_fts.rowid = f.rowid"
     , [ Sqlite3.Data.TEXT expression ] )
 ;;
 
@@ -182,10 +202,10 @@ let observe_row ~visible ~terms ~seen scan stmt =
   | Some subject ->
     let ({kind = expected; id = _; title; body; facets} as row) = document subject in
     if expected <> entry_type || not (matches row stmt) then
-      Error (World_memory_db.Invalid_state "World search row disagrees with the current record")
+      invalid_row stmt Stale_projection
     else if Hashtbl.mem seen (entry_type, target_id) then Ok ()
     else
-      let+ full_text = Fts5_query.full_text_score stmt 5 |> World_memory_db.invalid in
+      let+ full_text = Fts5_query.full_text_score stmt score_column |> World_memory_db.invalid in
       Hashtbl.add seen (entry_type, target_id) ();
       let searchable = title ^ " " ^ body ^ " " ^ facets in
       Fts5_query.observe scan ~full_text ~text:searchable (fun () ->

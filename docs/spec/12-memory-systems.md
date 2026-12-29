@@ -681,6 +681,15 @@ and restores missing rows, including entries kept because their source
 could not be opened. A repair alone consumes no fact revision, digest
 revision or change sequence. Keeper searches never run this repair.
 
+For a mismatch or unknown search kind, look up `world_memory_fts rowid=`
+in the server log. The number locates the affected SQLite row in that
+database before another write. It is not a durable document ID. The tool
+error omits the row number and the stored value. A matching stale row
+can keep failing searches until the next successful index refresh. An
+unknown kind aborts the entire refresh, including Wiki and artifact updates.
+Use a build that understands the stored kinds before the next startup
+refresh. Do not delete rows or rewrite the source facts to bypass this check.
+
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
 `truncated` indicates more results. The first `all_terms_count` matches in the

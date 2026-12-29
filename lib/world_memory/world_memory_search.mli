@@ -25,7 +25,9 @@ val reconcile :
   Sqlite3.db -> World_memory_rows.index_inventory -> (unit, World_memory_db.error) result
 (** In the Curator's index transaction only, compare the complete shared
     inventory with the FTS table. Retain one exact row per document and
-    repair missing, obsolete or duplicate projections. *)
+    repair missing, obsolete or duplicate projections. An unknown kind
+    aborts the batch. The operator log identifies the physical row without
+    exposing its contents. *)
 
 type hit =
   | Fact_hit of search_hit * world_fact

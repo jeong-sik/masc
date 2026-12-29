@@ -42,7 +42,7 @@ let check name key property json =
       | `String s -> Text s
       | _ -> failwith (Printf.sprintf "%s.%s has an unsupported default" name key)
 
-let fields (schema : Masc_domain.tool_schema) =
+let properties (schema : Masc_domain.tool_schema) =
   let rec walk prefix object_schema =
     let required = Contract.required_names object_schema in
     Contract.schema_properties object_schema
@@ -50,32 +50,37 @@ let fields (schema : Masc_domain.tool_schema) =
         let path = prefix @ [key] in
         let own =
           match default property with
-          | None -> []
+          | None -> None
           | Some json ->
               if List.mem key required then
                 failwith (Printf.sprintf "%s.%s cannot be required and defaulted" schema.name key);
-              [path, check schema.name key property json]
+              Some (check schema.name key property json)
         in
         let items =
           match property with
           | `Assoc fields -> List.assoc_opt "items" fields
           | _ -> None
         in
-        own @ walk path property @ Option.fold ~none:[] ~some:(walk path) items)
+        (path, own) :: (walk path property @ Option.fold ~none:[] ~some:(walk path) items))
   in
   walk [] schema.input_schema
   |> List.sort (fun (a, _) (b, _) -> List.compare String.compare a b)
+
+let defaults fields =
+  List.filter_map (fun (path, value) ->
+    Option.map (fun v -> path, v) value) fields
 
 let field_name path = String.uncapitalize_ascii (String.concat "__" (List.map identifier path))
 
 let binding (tool : Tool_definition_toml.loaded) =
   let name = tool.schema.name in
-  let declared = fields tool.schema in
+  let declared = defaults (properties tool.schema) in
   let check_projection (projection : Masc_domain.tool_schema) =
-    let projected = fields projection in
-    let has key = List.mem_assoc key (Contract.schema_properties projection.input_schema) in
-    let visible = List.filter (fun (path, _) -> has (List.hd path)) declared in
-    if visible <> projected then
+    (* A projection can select an array while exposing only some of its
+       item fields. Compare the complete path, including omitted defaults. *)
+    let projected = properties projection in
+    let visible = List.filter (fun (path, _) -> List.mem_assoc path projected) declared in
+    if visible <> defaults projected then
       failwith (Printf.sprintf "%s defaults disagree with its projection" name)
   in
   Option.iter check_projection tool.keeper_projection;
